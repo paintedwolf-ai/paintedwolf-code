@@ -5,31 +5,33 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // query runs an admitted statement and returns its rows. SQLite computes the
 // RETURNING list of a virtual table from the values the statement gave, which
 // lack the columns the host fills in. So that list is read from the new rows.
-func (s *session) query(ctx context.Context, p *admit.Plan) (*sql.Rows, error) {
+func (s *workspaceStore) query(ctx context.Context, p *admit.Plan, records *recordsql.Module, arguments []any) (*sql.Rows, error) {
 	returning, ok := admit.SplitReturning(p.Tokens)
 	if !p.HasRequestWrites() || !ok {
-		return s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
+		return s.c.QueryContext(ctx, p.SQL, arguments...)
 	}
-	if _, err := s.store.c.ExecContext(ctx, returning.Insert, s.arguments...); err != nil {
+	inserted, listed := returning.Arguments(arguments)
+	if _, err := s.c.ExecContext(ctx, returning.Insert, inserted...); err != nil {
 		return nil, err
 	}
-	text := returning.Read(s.records.StatementInserts())
-	tokens, _, err := sqlconn.Lex(s.store.c, text)
+	text := returning.Read(records.StatementInserts())
+	tokens, _, err := sqlconn.Lex(s.c, text)
 	if err != nil {
 		return nil, err
 	}
-	read, err := s.store.policy.Compile(ctx, s.store.c, text, tokens)
+	read, err := s.policy.Compile(ctx, s.c, text, tokens)
 	if err != nil {
 		return nil, err
 	}
-	if err := sqlconn.Authorize(s.store.c, read.Check); err != nil {
+	if err := sqlconn.Authorize(s.c, read.Check); err != nil {
 		return nil, err
 	}
-	return s.store.c.QueryContext(ctx, text, s.arguments[returning.Anonymous:]...)
+	return s.c.QueryContext(ctx, text, listed...)
 }

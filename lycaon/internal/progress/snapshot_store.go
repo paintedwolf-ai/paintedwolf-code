@@ -12,21 +12,28 @@ import (
 )
 
 func querySnapshot(ctx context.Context, tx db.DBTX, key string) (Snapshot, error) {
+	snapshot, _, err := queryPlan(ctx, tx, key)
+	return snapshot, err
+}
+
+// queryPlan reads the plan and every check of its items by number, replaced ones
+// included. The checks of removed items stay in the session's events only.
+func queryPlan(ctx context.Context, tx db.DBTX, key string) (Snapshot, []Check, error) {
 	queries := db.New(tx)
 	header, err := queries.GetSessionProgressHeader(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) {
-		return snapshotFromDB("", nil, "", 0, 1, 1), nil
+		return snapshotFromDB("", nil, "", 0, 1, 1), nil, nil
 	}
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	items, err := queries.ListSessionProgressItems(ctx, key)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	checks, err := itemChecks(ctx, tx, key, items)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
 	current := make(map[string]*VerificationRecord, len(checks))
 	for _, c := range checks {
@@ -47,17 +54,7 @@ func querySnapshot(ctx context.Context, tx db.DBTX, key string) (Snapshot, error
 		uint64(header.DocumentVersion), //nolint:gosec // G115 — constrained >= 1 in SQLite.
 		uint64(header.NextItemSeq),     //nolint:gosec // G115 — constrained >= 1 in SQLite.
 		uint64(header.NextCheckSeq),    //nolint:gosec // G115 — constrained >= 1 in SQLite.
-	), nil
-}
-
-// queryChecks reads the checks of the plan's items by number. Those of removed
-// items stay in the session's events only.
-func queryChecks(ctx context.Context, tx db.DBTX, key string) ([]Check, error) {
-	items, err := db.New(tx).ListSessionProgressItems(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	return itemChecks(ctx, tx, key, items)
+	), checks, nil
 }
 
 func itemChecks(ctx context.Context, tx db.DBTX, key string, items []db.ListSessionProgressItemsRow) ([]Check, error) {
@@ -73,13 +70,14 @@ func itemChecks(ctx context.Context, tx db.DBTX, key string, items []db.ListSess
 	}), nil
 }
 
-// Checks reads every check of the session's plan, replaced ones included.
-func (s *SQLStore) Checks(ctx context.Context, sessionID string) (checks []Check, err error) {
+// Plan reads the session's plan and every check of its items, replaced ones
+// included, as they are at one moment.
+func (s *SQLStore) Plan(ctx context.Context, sessionID string) (snapshot Snapshot, checks []Check, err error) {
 	err = s.reading(ctx, func(tx db.DBTX) error {
-		checks, err = queryChecks(ctx, tx, normalizeKey(sessionID))
+		snapshot, checks, err = queryPlan(ctx, tx, normalizeKey(sessionID))
 		return err
 	})
-	return checks, err
+	return snapshot, checks, err
 }
 
 // Snapshot reads the current session progress header and ordered items.

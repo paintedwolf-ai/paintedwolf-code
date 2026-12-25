@@ -200,7 +200,7 @@ func TestRecordCommitsWaitForAMissingRoot(t *testing.T) {
 }
 
 // A root file with another history proves nothing about the commit, so the
-// record stays until a person discards it.
+// record stays as it is.
 func TestRecordCommitsNeverTrustAReplacedRoot(t *testing.T) {
 	w := newRecordWorld(t, "s")
 	path := w.rootPath("s", "one")
@@ -214,19 +214,6 @@ func TestRecordCommitsNeverTrustAReplacedRoot(t *testing.T) {
 		if got := w.bench.Unsettled(); !slices.Equal(got, []string{"prepared:root_replaced"}) || w.applied("replaced") != [2]int{} {
 			t.Fatalf("records %v, applied %v", got, w.applied("replaced"))
 		}
-	}
-	key := recordcommits.Key{SessionID: "s", OperationID: "replaced", Position: 1}
-	settled, err := w.bench.Store.Discard(t.Context(), key, "person")
-	testutil.FailErr(t, "discard", err)
-	if settled.CommitOutcome.Status != recordcommits.StatusDiscarded || settled.EndOutcome.By != "person" || len(w.bench.Unsettled()) != 0 {
-		t.Fatalf("discarded record %+v", settled)
-	}
-	testutil.FailErr(t, "recover after discard", w.bench.Store.RecoverAll(t.Context()))
-	if w.applied("replaced") != [2]int{} {
-		t.Fatalf("a discarded record applied %v", w.applied("replaced"))
-	}
-	if _, err := w.bench.Store.Discard(t.Context(), key, "person"); !errors.Is(err, recordcommits.ErrNotSetAside) {
-		t.Fatalf("second discard: %v", err)
 	}
 }
 

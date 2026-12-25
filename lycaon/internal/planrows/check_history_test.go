@@ -113,7 +113,7 @@ func (h *checkHistory) giveUp() {
 // of its checks.
 func (h *checkHistory) read() []progress.Check {
 	h.t.Helper()
-	got, err := progress.NewSQLStore(h.bench.DB()).Checks(h.t.Context(), session)
+	_, got, err := progress.NewSQLStore(h.bench.DB()).Plan(h.t.Context(), session)
 	testutil.FailErr(h.t, "read checks", err)
 	for i, c := range got {
 		got[i] = progress.Check{ItemID: c.ItemID, SupersededBy: c.SupersededBy, Record: c.Record}

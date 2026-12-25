@@ -81,6 +81,11 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
 			return nil, txErr
 		}
+		if mutation.HasRowEdits() {
+			if txErr := checkPlan(opts.ReportTurn, before.Rows, edited.plan.rows); txErr != nil {
+				return nil, txErr
+			}
+		}
 		if opts.Observation != nil {
 			if result.ObservedCheck, txErr = observeCheckTx(ctx, tx, key, opts, &edited.plan); txErr != nil {
 				return nil, txErr

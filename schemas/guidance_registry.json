@@ -2145,16 +2145,16 @@
       "summary": "{% if paintedwolf.changed_ids %}Prepared update_progress targeted rows whose labels changed since preparation: {{ paintedwolf.changed_ids }}.{% else %}Prepared update_progress ran after the progress plan was replaced or cleared.{% endif %}"
     },
     "PROGRESS_SYNTHESIS_RECONCILE_ONLY": {
-      "branch_instruction": "Reconcile existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
+      "branch_instruction": "Close existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "You called **`update_progress`** on **`{{ paintedwolf.surface }}`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
+      "summary": "This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of an open one."
     },
     "PROGRESS_TOO_MANY_ROWS": {
       "branch_instruction": "Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "update_progress produced {{ paintedwolf.row_count }} rows; the limit is {{ paintedwolf.max_rows }}."
+      "summary": "update_progress produced {{ paintedwolf.row_count }} rows that are not `state: \"na\"`; the limit is {{ paintedwolf.max_rows }}."
     },
     "PROJECT_HAS_NO_ROOTS": {
       "branch_instruction": "Chat, web research, and plan-read tools remain available until a folder is attached",

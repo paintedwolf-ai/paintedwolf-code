@@ -1,9 +1,14 @@
 package shell
 
 import (
+	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 )
@@ -25,6 +30,7 @@ func TestReturningReadsTheRowsTheInsertMade(t *testing.T) {
 		{name: "no rows", insert: insert + "(summary, body) SELECT 's', 'b' WHERE 0", list: "finding_id"},
 		{name: "an alias", insert: insert + " AS f(summary, body) VALUES ('s', 'b')", list: "shared_findings.finding_id", rows: 1},
 		{name: "values on both sides", insert: insert + "(summary, body) VALUES (?, ?)", list: "finding_id, ?", params: []any{"s", "b", "after"}, rows: 1},
+		{name: "only in the list", insert: insert + "(summary, body) VALUES ('s', 'b')", list: "finding_id, ?", params: []any{"after"}, rows: 1},
 	} {
 		for _, transaction := range []bool{false, true} {
 			if c.list == "*" && !transaction {
@@ -43,13 +49,169 @@ func TestReturningReadsTheRowsTheInsertMade(t *testing.T) {
 				got, err := executeAll(conn, c.insert+" RETURNING "+c.list, c.params...)
 				testutil.FailErr(t, c.insert, err)
 				var after []any
-				if len(c.params) > 2 {
-					after = c.params[2:]
+				if n := strings.Count(c.insert, "?"); len(c.params) > n {
+					after = c.params[n:]
 				}
 				want, err := executeAll(conn, "SELECT "+c.list+" FROM shared_findings WHERE summary <> 'earlier' ORDER BY rowid", after...)
 				testutil.FailErr(t, "read back", err)
 				if len(got) != c.rows || fmt.Sprint(got) != fmt.Sprint(want) {
 					t.Fatalf("returned %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// productInsert is one insert that the product's catalog declares.
+type productInsert struct {
+	relation recordrelations.Relation
+	op       recordrelations.WriteOperation
+}
+
+func productInserts(t *testing.T) []productInsert {
+	t.Helper()
+	var out []productInsert
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil {
+			continue
+		}
+		for _, op := range rel.Write.Operations {
+			if slices.ContainsFunc(op.Forms, func(f recordrelations.WriteFormSpec) bool { return f.Kind == recordrelations.WriteFormInsert }) {
+				out = append(out, productInsert{rel, op})
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("the product declares no insert")
+	}
+	return out
+}
+
+// hostKey is the column of the row's key that the host gives, if there is one.
+func (p productInsert) hostKey() (string, bool) {
+	at := slices.IndexFunc(p.op.StableKey, func(col string) bool {
+		return p.relation.Write.Columns[col].Authority == recordrelations.ColumnHost
+	})
+	if at < 0 {
+		return "", false
+	}
+	return p.op.StableKey[at], true
+}
+
+const readableTask = "task-1"
+
+// statement inserts one row, with a value in every column its author may write.
+func (p productInsert) statement() string {
+	var columns, values []string
+	for _, col := range p.relation.Columns {
+		spec := p.relation.Write.Columns[col]
+		if spec.Authority != recordrelations.ColumnAgent || slices.Contains(p.op.Owner[0].ForbiddenColumns, col) {
+			continue
+		}
+		value := "'text'"
+		switch {
+		case spec.References != nil && spec.References.Relation == recordrelations.Tasks:
+			value = "'" + readableTask + "'"
+		case len(spec.Values) > 0:
+			value = "'" + spec.Values[0] + "'"
+		case spec.Shape == recordrelations.ShapeInteger:
+			value = "1"
+		}
+		columns, values = append(columns, col), append(values, value)
+	}
+	return fmt.Sprintf("INSERT INTO records.%s(%s) VALUES (%s)", p.relation.Name, strings.Join(columns, ", "), strings.Join(values, ", "))
+}
+
+// host lets the session that the operation belongs to write the row.
+func (p productInsert) host(t *testing.T) *writableRecordsHost {
+	t.Helper()
+	h := newRecordsHost(t)
+	h.bench.Services = map[string]recordcommits.Service{p.op.Service: h.bench.Service(recordcommitstest.Findings)}
+	h.bench.Open()
+	h.more = func(r *recordrelations.Readers) {
+		r.Workers = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, error) { return nil, nil })
+		r.Plan = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PlanRow, error) { return nil, nil })
+		r.PlanChecks = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PlanChecksRow, error) {
+			return nil, nil
+		})
+		r.ResultAcknowledgements = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, error) {
+			return nil, nil
+		})
+		r.Tasks = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.TasksRow, error) {
+			return []recordrelations.TasksRow{{Id: readableTask}}, nil
+		})
+	}
+	return h
+}
+
+func (p productInsert) authorize(h *writableRecordsHost) {
+	h.reach.WriteOperations = map[string]bool{p.op.ID: true}
+	if p.op.Owner[0].Role == recordrelations.OwnerWorkerLeg {
+		h.reach.Topology = recordrelations.Topology{SessionID: "s", RootSessionID: "root", WorkerID: "w", LegID: "leg", IsWorker: true}
+	}
+}
+
+// requests numbers rows as the product does: the plan's by number, others by text.
+func (p productInsert) requests(h *writableRecordsHost, minted *any) *RecordRequestHost {
+	reqs := h.requests(nil)
+	reqs.IDMinter = func(_ context.Context, relation, _ string) (any, error) {
+		*minted = "id-7"
+		if relation == string(recordrelations.Plan) || relation == string(recordrelations.PlanChecks) {
+			*minted = int64(7)
+		}
+		return *minted, nil
+	}
+	return reqs
+}
+
+// Every insert the product declares returns the key that the host gives its row,
+// or declares that the key is known only once the row has applied.
+func TestEveryDeclaredInsertReturnsItsKeyOrSaysWhen(t *testing.T) {
+	for _, p := range productInserts(t) {
+		key, ok := p.hostKey()
+		if !ok {
+			continue
+		}
+		t.Run(p.op.ID, func(t *testing.T) {
+			h := p.host(t)
+			p.authorize(h)
+			var minted any
+			conn := h.session(t, "op", p.requests(h, &minted).Begin("call"))
+			defer func() { testutil.FailErr(t, "close", conn.Close()) }()
+			_, err := executeAll(conn, "BEGIN")
+			testutil.FailErr(t, "begin", err)
+			got, err := executeAll(conn, strings.Replace(p.statement(), "records.", "", 1)+" RETURNING "+key)
+			testutil.FailErr(t, "insert", err)
+			if len(got) != 1 || got[0][0] != minted || (got[0][0] == nil) != p.op.KeyAtCommit {
+				t.Fatalf("returned %v for the number %v, key_at_commit %t", got, minted, p.op.KeyAtCommit)
+			}
+			_, err = executeAll(conn, "ROLLBACK")
+			testutil.FailErr(t, "rollback", err)
+		})
+	}
+}
+
+// Saved text that an insert's RETURNING list reads counts as read, in every
+// relation the product writes: it cannot be kept in a project table afterwards.
+// The new row's own values are no saved text.
+func TestSavedTextInAReturningListCannotBeKept(t *testing.T) {
+	for _, p := range productInserts(t) {
+		for list, refused := range map[string]bool{
+			"(SELECT body FROM records.shared_findings LIMIT 1)": true,
+			p.op.StableKey[0]: false,
+		} {
+			t.Run(fmt.Sprintf("%s/saved=%t", p.op.ID, refused), func(t *testing.T) {
+				h := p.host(t)
+				_, _, err := h.run("seed", recordcommitstest.Relations(), recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('saved', 'text')")
+				testutil.FailErr(t, "seed", err)
+				_, _, err = h.run("table", recordcommitstest.Relations(), mainPath, "CREATE TABLE kept(body TEXT)")
+				testutil.FailErr(t, "project table", err)
+				p.authorize(h)
+				var minted any
+				_, _, err = h.runWith("keep", p.requests(h, &minted), mainPath,
+					"ATTACH '"+recordsPath+"' AS records; BEGIN; "+p.statement()+" RETURNING "+list+"; ROLLBACK; INSERT INTO main.kept VALUES ('text')")
+				if got := Kind(err) == RecordsCopyRefused; got != refused || !refused && err != nil {
+					t.Fatalf("saving after it: %v, want refused = %t", err, refused)
 				}
 			})
 		}

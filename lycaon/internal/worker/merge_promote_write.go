@@ -90,12 +90,11 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		if !ok {
 			continue
 		}
-		target, err := textfile.EncodeBounded(result.Content, result.Encoding,
-			textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-		if err != nil {
-			if assessment.checkpointID != "" && (errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported)) {
-				target = []byte(result.Content)
-			} else {
+		// A checkpoint holds the merged bytes themselves.
+		target := []byte(result.Content)
+		if assessment.checkpointID == "" {
+			var err error
+			if target, err = textfile.EncodeBounded(result.Content, result.Encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
 				return nil, err
 			}
 		}
@@ -323,8 +322,8 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
 	for _, rel := range mergePaths {
 		if identity, fErr := promote.locateIdentity(task, rel); fErr == nil {
-			b, ex, mode, _ := readOptionalPromoteFile(identity.Primary)
-			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode}
+			b, ex, mode, readErr := readOptionalPromoteFile(identity.Primary)
+			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode, unread: readErr != nil}
 		}
 	}
 	seen := make(map[string]bool, len(mergePaths))
@@ -361,7 +360,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 			}
 		}
 		seen[rel] = true
-		pc := convertCheckpointConflict(store, out.primary[rel], conf, rel)
+		primary, located := out.primary[rel]
+		primary.unread = primary.unread || !located
+		pc := convertCheckpointConflict(store, primary, conf, rel)
 		if svc != nil {
 			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
@@ -380,22 +381,52 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, chat ChatResul
 }
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
-	var baseStr, branchStr string
-	if conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.Base.SHA256); err == nil {
-			baseStr = string(b)
-		}
-	}
-	if conf.WorkerFinal.SHA256 != "" {
-		if b, err := store.ReadBlob(conf.WorkerFinal.SHA256); err == nil {
-			branchStr = string(b)
-		}
-	}
-	return PromoteConflict{
+	out := PromoteConflict{
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Base: baseStr, Primary: string(prim.content), Branch: branchStr,
 		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
 	}
+	var unread, tooLarge []string
+	text := func(side string, body []byte, read bool) string {
+		switch {
+		case !read:
+			unread = append(unread, side)
+		case len(body) > promoteConflictMaxFileBytes:
+			tooLarge = append(tooLarge, side)
+		}
+		return string(body)
+	}
+	stored := func(side, sha string) string {
+		body, err := store.ReadBlob(sha)
+		return text(side, body, err == nil)
+	}
+	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
+	if project {
+		out.Primary = text("project", prim.content, !prim.unread)
+	}
+	// A deleted path, a folder and a link have no content digest.
+	worker := conf.WorkerFinal.SHA256 != ""
+	if worker {
+		out.Branch = stored("worker", conf.WorkerFinal.SHA256)
+	}
+	switch {
+	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
+		out.Base = stored("base", conf.Base.SHA256)
+	case conf.Base.Kind != layeredfs.EntryAbsent:
+		out.baseUnknown = true
+	}
+	if len(unread) > 0 {
+		out.Reason = promoteReasonUnreadable
+		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
+	}
+	if len(tooLarge) > 0 {
+		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
+	}
+	if len(unread)+len(tooLarge) > 0 {
+		out.Base, out.Primary, out.Branch = "", "", ""
+		return out
+	}
+	out.comparable = project && worker && !out.baseUnknown
+	return out
 }
 
 // taskCheckpointPreview previews what promoting a task's checkpoint would do. A stacked checkpoint

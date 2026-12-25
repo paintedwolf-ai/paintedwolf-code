@@ -488,6 +488,8 @@ func (r *continuationTrackingRunner) PromptWorkerContinuation(ctx context.Contex
 
 type stubSettlementRounds map[string]api.WorkerRoundStartedBy
 
+func (stubSettlementRounds) TextCopied(context.Context, string) (bool, error) { return false, nil }
+
 func (m stubSettlementRounds) SettlementRoundStartedBy(_ context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
 	sb, ok := m[jobID]
 	return sb, ok, nil
@@ -1282,7 +1284,7 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 			t.Fatalf("stop_requested_seq after second stop = %d, want %d", w.StopRequestedSeq, post.Seq)
 		}
 
-		won, next, err := f.q.store.cancelJob(t.Context(), claimed.ID, nil, "")
+		won, next, err := f.q.store.cancelJob(t.Context(), claimed.ID, nil, "", nil)
 		testutil.FailErr(t, "settle stopped round", err)
 		if !won || next.nextJobID != "" {
 			t.Fatalf("a second stop covers the message: won=%v next=%+v", won, next)

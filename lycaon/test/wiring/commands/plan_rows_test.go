@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,7 +40,7 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		stdout, code  string
 	}{
 		{name: "committed", program: recordsProgram("BEGIN; " + editsPlan + readsPlan + "; COMMIT; " + readsPlan), plan: edited, stdout: read + read},
-		{name: "in Ask without a workflow", program: recordsProgram("INSERT INTO plan(label) VALUES ('answer the question')"), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: string(progress.WriteNoWorkflow)},
+		{name: "in Ask without a workflow", program: recordsProgram("INSERT INTO plan(label) VALUES ('answer the question')"), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: `"change_without_workflow":true`},
 		{name: "rolled back", program: recordsProgram("BEGIN; " + editsPlan + "ROLLBACK; " + readsPlan), plan: []string{seededPlan}, stdout: "1|pending||\n"},
 		{
 			name: "with an unknown result", plan: []string{seededPlan}, code: policycode.CommandPlanInvalid.String(),
@@ -50,6 +49,7 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := p.withClient(t, programModel(map[string]any{"command": c.program}), c.request, "")
+			s.coordinates(t)
 			if c.plan != nil {
 				s.h.SeedProgress(t, t.Context(), s.session)
 			}
@@ -66,6 +66,9 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 			if got := s.outcome(t, "program-1"); got.Status != 0 || got.Stdout != c.stdout {
 				t.Errorf("read %q, want %q (%+v)", got.Stdout, c.stdout, got)
 			}
+			if s.h.Store.Evidence.SessionUntrustedContent(s.session) {
+				t.Error("a chat that read its own plan counts as one that read untrusted content")
+			}
 		})
 	}
 }
@@ -76,6 +79,7 @@ func TestAPythonProgramEditsThePlanInOneCommit(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	s := &commandProgramSession{h: run.h, session: run.session}
+	s.coordinates(t)
 	before := s.plan(t)
 	results := runRecordSteps(t, run, recordScript(`import os, sqlite3
 con = sqlite3.connect(os.environ["db"] + "/records.db")

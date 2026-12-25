@@ -137,7 +137,9 @@ func TestEndOfAHoldWakesTheWaitingCommit(t *testing.T) {
 					_, pending := prepare(t, b, "s", "held")
 					done := make(chan error, 1)
 					call := b.Store.Begin("s", "waiting", "worker")
-					waiting := propose(t, call, "waiting")
+					prepared := &numbering{}
+					waiting, err := call.Propose(context.Background(), "waiting", finding("waiting"), preparedBy(prepared))
+					testutil.FailErr(t, "propose", err)
 					go func() {
 						_, err := call.Commit(context.Background(), waiting)
 						done <- err
@@ -146,6 +148,9 @@ func TestEndOfAHoldWakesTheWaitingCommit(t *testing.T) {
 					b.Faults.Arm(lastStep(end.name), fault)
 					end.run(b, pending)
 					testutil.FailErr(t, "waiting commit", <-done)
+					if prepared.n < 2 {
+						t.Error("the waiting commit was applied as it was prepared before the wait")
+					}
 					if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, end.want) {
 						t.Fatalf("applied %v, want %v", got, end.want)
 					}

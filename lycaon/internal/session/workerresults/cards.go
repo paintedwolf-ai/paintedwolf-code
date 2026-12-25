@@ -23,7 +23,7 @@ type TranscriptWriter interface {
 	Append(context.Context, string, ...api.Message) error
 }
 type TaskLookup interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type CloseoutRecovery interface {
 	ResumeWork(context.Context, string)
@@ -207,7 +207,11 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 	}
 	var task *api.WorkerTask
 	if m.queue != nil {
-		if found, ok := m.queue.Get(jobID); ok && found != nil {
+		found, ok, err := m.queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return fmt.Errorf("read worker job %s for its card: %w", jobID, err)
+		}
+		if ok {
 			task = found
 			populateSummaryRoundWire(ws, task)
 		}

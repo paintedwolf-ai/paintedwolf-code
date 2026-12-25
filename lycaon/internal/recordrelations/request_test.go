@@ -27,7 +27,7 @@ func TestStoredRequestsKeepEveryValueApart(t *testing.T) {
 			requests = append(requests, WriteRequest{
 				Relation: SharedFindings, Service: "findings", Op: op, Columns: []string{"body"},
 				Values: map[string]any{"body": v}, Before: map[string]any{"ref": v}, ID: v,
-				Settles: SettleInvocationEnd, Effect: EffectHostState,
+				Settles: SettleInvocationEnd, Effect: EffectHostState, Tool: "record_finding",
 			})
 		}
 	}

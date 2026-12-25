@@ -40,7 +40,7 @@ type blockedNoticeKey struct {
 type BlockedPrerequisites struct {
 	List func(ctx context.Context) ([]BlockedPrerequisite, error)
 	Jobs interface {
-		Get(string) (*api.WorkerTask, bool)
+		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
 	// Notify records and delivers the notice. One that fails is raised again.
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string) error
@@ -69,7 +69,12 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		if !b.first(key) {
 			continue
 		}
-		task, ok := b.Jobs.Get(p.ConsumerJobID)
+		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
+		if err != nil {
+			b.forget(key)
+			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
+			continue
+		}
 		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
 			continue
 		}
@@ -104,6 +109,7 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	return true
 }
 
+// forget lets a later check raise the notice again.
 func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

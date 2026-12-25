@@ -63,11 +63,6 @@ CREATE TABLE IF NOT EXISTS projects (
         'hot', 'cold'
         -- codegen:StorageTier:end
     )),
-    promotion_residual_code TEXT NOT NULL DEFAULT '' CHECK (promotion_residual_code IN ('',
-        -- values:internal/project.PromotionResidualCode
-        'unowned_draft_content'
-    )),
-    promotion_residual_path TEXT NOT NULL DEFAULT '',
     source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
@@ -133,7 +128,6 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     )),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
-    last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     draft_identity TEXT NOT NULL DEFAULT '',
@@ -5647,6 +5641,9 @@ CREATE TABLE workers (
     stop_reason TEXT NOT NULL DEFAULT '',
     -- Whether the stop also closes the worker once its round has settled.
     stop_withdraws INTEGER NOT NULL DEFAULT 0 CHECK (stop_withdraws IN (0, 1)),
+    -- Whether its assignment holds text copied from saved rows, or from text
+    -- this app did not author.
+    text_copied INTEGER NOT NULL DEFAULT 0 CHECK (text_copied IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -6935,12 +6932,13 @@ CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_session
 CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_epoch
     ON task_visible_watermarks(visible_epoch);
 
--- Immutable decision requests and lifecycle transitions (opened, answered, cleared).
+-- Immutable decision requests and lifecycle transitions.
 CREATE TABLE IF NOT EXISTS worker_decision_log (
     decision_id TEXT NOT NULL CHECK (decision_id != ''),
     transition TEXT NOT NULL CHECK (transition IN (
-        -- values:internal/questionledgers.DecisionTransition
+        -- codegen:DecisionTransition:start
         'opened', 'answered', 'cleared'
+        -- codegen:DecisionTransition:end
     )),
     parent_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     child_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

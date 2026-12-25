@@ -1,14 +1,18 @@
 package admit
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Returning is an INSERT taken apart from its RETURNING list.
 type Returning struct {
-	Insert string
-	list   string
-	target string
-	// Anonymous counts the "?" parameters of Insert.
-	Anonymous int
+	Insert       string
+	list, target string
+	// inserts counts the statement's parameters up to the list. reads has the
+	// numbers in the statement of the list's parameters, in the list's order.
+	inserts int
+	reads   []int
 }
 
 // SplitReturning takes the RETURNING list off an INSERT.
@@ -42,9 +46,14 @@ func SplitReturning(tokens []string) (Returning, bool) {
 		list:   strings.TrimSuffix(strings.Join(tokens[at+1:], " "), ";"),
 		target: strings.Join(tokens[into+1:end], " "),
 	}
+	var statement parameters
 	for _, token := range tokens[:at] {
-		if token == "?" {
-			r.Anonymous++
+		statement.number(token)
+	}
+	r.inserts = len(statement)
+	for _, token := range tokens[at+1:] {
+		if n, ok := statement.number(token); ok && !slices.Contains(r.reads, n) {
+			r.reads = append(r.reads, n)
 		}
 	}
 	return r, true
@@ -54,4 +63,30 @@ func SplitReturning(tokens []string) (Returning, bool) {
 // list knows the table by its name, not by an alias of the INSERT.
 func (r Returning) Read(rowids []string) string {
 	return "SELECT " + r.list + " FROM " + r.target + " WHERE rowid IN (" + strings.Join(rowids, ", ") + ") ORDER BY rowid"
+}
+
+// Arguments divides the statement's arguments between Insert and Read.
+func (r Returning) Arguments(all []any) (insert, read []any) {
+	read = make([]any, len(r.reads))
+	for i, n := range r.reads {
+		read[i] = all[n]
+	}
+	return all[:r.inserts], read
+}
+
+// parameters are the names of a statement's parameters in SQLite's order: each
+// "?" is another one, and a name is one wherever it stands. Compile admits no
+// numbered parameters.
+type parameters []string
+
+// number returns the parameter's place, or false if the token is none.
+func (p *parameters) number(token string) (int, bool) {
+	if token == "" || !strings.Contains("?:@$", token[:1]) {
+		return 0, false
+	}
+	if at := slices.Index(*p, token); at >= 0 && token != "?" {
+		return at, true
+	}
+	*p = append(*p, token)
+	return len(*p) - 1, true
 }

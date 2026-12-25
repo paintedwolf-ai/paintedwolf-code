@@ -38,7 +38,6 @@ func cloneToolProfiles(in []ToolProfile) []ToolProfile {
 			CommandEffects:            p.CommandEffects,
 			MergeReconcileWrites:      p.MergeReconcileWrites,
 			Records:                   slices.Clone(p.Records),
-			RecordWrites:              slices.Clone(p.RecordWrites),
 			RecordWriteOperations:     slices.Clone(p.RecordWriteOperations),
 			DenyRecordWriteOperations: slices.Clone(p.DenyRecordWriteOperations),
 			CommandScope:              p.CommandScope,
@@ -100,9 +99,12 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 			return nil, fmt.Errorf("%s: %w", at, err)
 		}
 		if len(p.DenyTools) > 0 {
-			deniedOps, _, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
+			deniedOps, unknown, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", at, err)
+			}
+			if len(unknown) > 0 {
+				return nil, fmt.Errorf("%s: %w", at, unknownDenial(unknown[0]))
 			}
 			if len(deniedOps) > 0 {
 				p.DenyRecordWriteOperations = mergeUniqueSorted(p.DenyRecordWriteOperations, deniedOps)

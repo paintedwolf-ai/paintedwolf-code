@@ -3,6 +3,7 @@ package findings_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func newRowsFixture(t *testing.T) *rowsFixture {
 	f.store.SetEventOutbox(eventoutbox.New(b.DB(), events.NewMemoryHub()))
 	b.Services = map[string]recordcommits.Service{findingRows: &findings.RowService{Store: f.store}}
 	b.Open()
-	f.preparer = findings.RowPreparer{RootSession: rowSession, Author: "coordinator", Ground: func(context.Context, findings.Note) error { return nil }}
+	f.preparer = findings.RowPreparer{RootSession: rowSession, Author: "coordinator", Ground: func(context.Context, findings.Note, bool) error { return nil }}
 	return f
 }
 
@@ -52,7 +53,7 @@ func (f *rowsFixture) commit(t *testing.T, requests ...recordrelations.WriteRequ
 	f.ops++
 	op := "op-" + strings.Repeat("i", f.ops)
 	call := f.bench.Store.Begin(rowSession, "call-"+op, "coordinator")
-	p, err := call.Propose(t.Context(), op, requests, map[string]recordcommits.Preparer{findingRows: f.preparer})
+	p, err := call.Propose(t.Context(), op, requests, recordcommitstest.Admit(map[string]recordcommits.Preparer{findingRows: f.preparer}))
 	if err != nil {
 		return recordcommits.Record{}, err
 	}
@@ -98,7 +99,7 @@ func TestARefusedFindingLeavesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRowsFixture(t)
-			f.preparer.Ground = func(_ context.Context, n findings.Note) error {
+			f.preparer.Ground = func(_ context.Context, n findings.Note, _ bool) error {
 				if n.Summary == "good" {
 					return nil
 				}
@@ -130,5 +131,47 @@ func TestFindingRowsNeedTheirAuthorities(t *testing.T) {
 				t.Fatal("a finding was taken")
 			}
 		})
+	}
+}
+
+// Each finding of a commit is audited once, those behind a refused one too, so
+// that a commit counts for its author as the same calls of the tool do.
+func TestEveryFindingOfACommitIsAuditedOnce(t *testing.T) {
+	f := newRowsFixture(t)
+	var audited []string
+	f.preparer.Ground = func(_ context.Context, n findings.Note, _ bool) error {
+		audited = append(audited, n.Summary)
+		if n.Summary == "seen" {
+			return nil
+		}
+		return &findings.InvalidError{Code: policycode.FindingUngrounded, Data: map[string]any{"about": n.Summary}}
+	}
+	_, err := f.commit(t, finding("seen", "", "a.go"), finding("first", "", "b.go"), finding("second", "", "c.go"))
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Data["about"] != "first" {
+		t.Fatalf("refused with %v, want the first refused finding", err)
+	}
+	if want := []string{"seen", "first", "second"}; !slices.Equal(audited, want) {
+		t.Fatalf("audited %v, want %v", audited, want)
+	}
+}
+
+// A row that waited for a person is judged by what is true then, as one that was
+// judged before.
+func TestARowIsJudgedAgainAfterItsApproval(t *testing.T) {
+	f := newRowsFixture(t)
+	var judged []bool
+	f.preparer.Ground = func(_ context.Context, _ findings.Note, again bool) error {
+		judged = append(judged, again)
+		return nil
+	}
+	call := f.bench.Store.Begin(rowSession, "call", "coordinator")
+	p, err := call.Propose(t.Context(), "op", []recordrelations.WriteRequest{finding("new", "", "a.go")}, recordcommitstest.Admit(map[string]recordcommits.Preparer{findingRows: f.preparer}))
+	testutil.FailErr(t, "propose", err)
+	p.Approved("approval")
+	record, err := call.Commit(t.Context(), p)
+	testutil.FailErr(t, "commit", errors.Join(err, record.Err()))
+	if !slices.Equal(judged, []bool{false, true}) {
+		t.Errorf("judged again = %v", judged)
 	}
 }

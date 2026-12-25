@@ -28,7 +28,7 @@ type plan struct {
 }
 
 func (p *plan) takeItemID() string {
-	id := itemID(p.nextItem)
+	id := ItemID(p.nextItem)
 	p.nextItem++
 	return id
 }
@@ -39,7 +39,8 @@ func (p *plan) takeCheckID() uint64 {
 	return id
 }
 
-func itemID(n uint64) string { return "p" + strconv.FormatUint(n, 10) }
+// ItemID is the name of the item with that number.
+func ItemID(n uint64) string { return "p" + strconv.FormatUint(n, 10) }
 
 // Hold keeps every other writer of the session's plan waiting until release.
 func (s *SQLStore) Hold(ctx context.Context, sessionID string) (release func(), err error) {
