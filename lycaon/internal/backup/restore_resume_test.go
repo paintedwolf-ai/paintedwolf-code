@@ -241,8 +241,8 @@ func TestCompletedRestoreSurvivesStagingThatCannotBeRemoved(t *testing.T) {
 	t.Parallel()
 	root, decision := stageDraftRestore(t, 3)
 	stuck := filepath.Join(decision.StagingDir, "drafts")
-	testutil.FailErr(t, "deny removal of staged files", os.Chmod(stuck, 0o500)) //nolint:gosec // A directory needs its search bit.
-	t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })                            //nolint:gosec // A directory needs its search bit.
+	testutil.FailErr(t, "deny removal of staged files", os.Chmod(stuck, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
 	testutil.FailErr(t, "complete restore", ApplyPending(t.Context(), root))
 	requireRestored(t, root, decision)
 
@@ -257,7 +257,7 @@ func TestCompletedRestoreSurvivesStagingThatCannotBeRemoved(t *testing.T) {
 		t.Fatal("a completed restore was applied again")
 	}
 
-	if err := os.Chmod(stuck, 0o700); err != nil && !os.IsNotExist(err) { //nolint:gosec // A directory needs its search bit.
+	if err := os.Chmod(stuck, 0o700); err != nil && !os.IsNotExist(err) {
 		t.Fatal("allow removal of staged files: ", err)
 	}
 	testutil.FailErr(t, "clean up at start", CleanupInterruptedTransfers(root))

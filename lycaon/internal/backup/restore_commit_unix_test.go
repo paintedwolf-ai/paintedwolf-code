@@ -24,9 +24,9 @@ func TestRestoreStaysRepeatableUntilItsEndIsDurable(t *testing.T) {
 	testutil.FailErr(t, "delete files", restore.deleteFiles(root))
 
 	// The marker can be removed, but its directory cannot be opened for the sync.
-	testutil.FailErr(t, "deny directory sync", os.Chmod(root, 0o300)) //nolint:gosec // A directory needs its search bit.
+	testutil.FailErr(t, "deny directory sync", os.Chmod(root, 0o300))
 	err = restore.commit()
-	testutil.FailErr(t, "allow directory sync", os.Chmod(root, 0o700)) //nolint:gosec // A directory needs its search bit.
+	testutil.FailErr(t, "allow directory sync", os.Chmod(root, 0o700))
 	if os.Geteuid() != 0 && err == nil {
 		t.Fatal("restore ended although the marker's removal may not be durable")
 	}
@@ -51,8 +51,8 @@ func TestUnrecordedRestoreFailureIsReported(t *testing.T) {
 
 	// Only the blocked deletion is left, and its folder is not the root, so
 	// nothing but the marker needs the root to be writable.
-	testutil.FailErr(t, "deny marker replacement", os.Chmod(root, 0o500)) //nolint:gosec // A directory needs its search bit.
-	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })                       //nolint:gosec // A directory needs its search bit.
+	testutil.FailErr(t, "deny marker replacement", os.Chmod(root, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
 	err = ApplyPending(t.Context(), root)
 	if err == nil {
 		t.Fatal("restore completed although a deletion is blocked")
