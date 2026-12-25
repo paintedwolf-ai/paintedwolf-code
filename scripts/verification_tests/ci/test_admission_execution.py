@@ -176,10 +176,10 @@ class AdmissionTests(unittest.TestCase):
 
     def test_package_memory_guard_attributes_own_process(self):
         monitor = resources.Monitor(123, 100)
-        with patch.object(resources, 'proc_status_memory', return_value=(101, 105)):
+        with patch.object(resources, 'proc_status_memory', return_value=(99, 105)):
             self.assertEqual(monitor.sample(), [123])
-        self.assertEqual(monitor.violation, {'kind': 'package_rss', 'measured_bytes': 101, 'limit_bytes': 100})
-        self.assertEqual(monitor.peak, 101)
+        self.assertEqual(monitor.violation, {'kind': 'package_rss', 'measured_bytes': 105, 'limit_bytes': 100})
+        self.assertEqual(monitor.peak, 99)
         self.assertEqual(monitor.hwm, 105)
         self.assertEqual(monitor.finalize(), {
             'peak_bytes': 105, 'limit_bytes': 100, 'ratio': 1.05, 'source': 'proc_vmhwm', 'lower_bound': True,
