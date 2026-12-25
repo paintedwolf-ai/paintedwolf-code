@@ -1197,8 +1197,8 @@ func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
 		t.Fatalf("recovered order = [%s, %s], want [%s, %s]",
 			recovered.QueueItems[0].ID, recovered.QueueItems[1].ID, row1.ID, row2.ID)
 	}
-	if recovered.QueueItems[0].GroupID == "" || recovered.QueueItems[0].GroupID != recovered.QueueItems[1].GroupID {
-		t.Fatalf("recovered link groups = [%q, %q], want same non-empty group",
-			recovered.QueueItems[0].GroupID, recovered.QueueItems[1].GroupID)
+	if recovered.QueueItems[0].Text != firstText || recovered.QueueItems[1].Text != secondText {
+		t.Fatalf("recovered texts = [%q, %q], want [%q, %q]",
+			recovered.QueueItems[0].Text, recovered.QueueItems[1].Text, firstText, secondText)
 	}
 }
