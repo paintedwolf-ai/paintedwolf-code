@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -236,25 +237,28 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 // Recover settles requests after a restart: applied effects complete and
 // unfinished work is interrupted for explicit retry.
 func (s *Store) Recover(ctx context.Context, reconcile func(context.Context, Request) (Outcome, bool, error)) error {
+	var left bootrecovery.Items
 	cursor := ""
 	for {
-		requests, err := s.recoveryPage(ctx, cursor)
-		if err != nil {
-			return err
+		requests, last, err := s.recoveryPage(ctx, cursor)
+		if err := left.Listed(err); err != nil {
+			return errors.Join(err, left.Err())
 		}
-		if len(requests) == 0 {
-			return nil
+		if last == "" {
+			return left.Err()
 		}
 		for _, r := range requests {
-			if err := s.recoverRequest(ctx, r, reconcile); err != nil {
+			if err := left.Settled(ctx, bootrecovery.ItemFileChange, r.ID, s.recoverRequest(ctx, r, reconcile)); err != nil {
 				return err
 			}
-			cursor = r.ID
 		}
+		cursor = last
 	}
 }
 
-func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, error) {
+// recoveryPage also returns the last ID it visited, empty at the end. A request it cannot read is
+// an item error.
+func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, string, error) {
 	const limit = 100
 	var requests []Request
 	if s.db == nil {
@@ -266,21 +270,33 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 			}
 		}
 		sort.Slice(requests, func(i, j int) bool { return requests[i].ID < requests[j].ID })
-		return requests[:min(len(requests), limit)], nil
+		requests = requests[:min(len(requests), limit)]
+		if len(requests) == 0 {
+			return nil, "", nil
+		}
+		return requests, requests[len(requests)-1].ID, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+recoveryPageSQL, after, limit)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
+	last := ""
 	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
-			return nil, err
+		r, readErr := scanRequest(rows)
+		if r.ID == "" {
+			return nil, "", readErr
 		}
-		requests = append(requests, r)
+		last = r.ID
+		if err := left.Settled(ctx, bootrecovery.ItemFileChange, r.ID, readErr); err != nil {
+			return nil, "", err
+		}
+		if readErr == nil {
+			requests = append(requests, r)
+		}
 	}
-	return requests, rows.Err()
+	return requests, last, errors.Join(rows.Err(), left.Err())
 }
 
 func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(context.Context, Request) (Outcome, bool, error)) error {

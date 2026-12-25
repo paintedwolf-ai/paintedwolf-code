@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -13,20 +14,24 @@ import (
 // RecoverProgramPublications replays sealed output publication after restart.
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context, outputDir func(context.Context, string) (string, error)) error {
 	const batchSize = 64
+	var left bootrecovery.Items
 	var after string
 	for {
 		keys, err := r.Provenance.ListRecoverableProgramPublications(ctx, after, batchSize)
 		if err != nil {
-			return err
+			return errors.Join(err, left.Err())
 		}
 		for _, key := range keys {
 			if err := r.recoverProgramPublication(ctx, key, outputDir); err != nil {
 				slog.WarnContext(ctx, "command output publication remains pending", "program_id", key.ProgramID, "error", err)
+				if err := left.Settled(ctx, bootrecovery.ItemChat, key.SessionID, err); err != nil {
+					return err
+				}
 			}
 			after = key.ProgramID
 		}
 		if len(keys) < batchSize {
-			return nil
+			return left.Err()
 		}
 	}
 }

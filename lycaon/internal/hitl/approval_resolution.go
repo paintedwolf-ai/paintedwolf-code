@@ -23,6 +23,10 @@ type approvalAuthorityRecovery interface {
 	RollbackApprovalOption(ctx context.Context, checkpointID string, option ApprovalOption) error
 }
 
+type approvalOperationTrustWithdrawer interface {
+	WithdrawApprovalOperationTrust(ctx context.Context, checkpointID string) error
+}
+
 // SetNativeAuthorityAdmission wires the aggregate state ledger that admits
 // restoring native authority for resolution, recovery and chat grant replay.
 func (m *ApprovalAuthority) SetNativeAuthorityAdmission(state toolcontract.ReviewStateAdmission) {
@@ -269,6 +273,12 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 func (m *ApprovalAuthority) RecoverApprovalOperations(ctx context.Context) error {
 	release := m.LockApprovalAuthority()
 	defer release()
+	var onFailure func(string) error
+	if withdrawer, ok := m.authorityInstaller.(approvalOperationTrustWithdrawer); ok {
+		onFailure = func(checkpointID string) error {
+			return withdrawer.WithdrawApprovalOperationTrust(ctx, checkpointID)
+		}
+	}
 	return m.store.eachPreparedApprovalOperation(ctx, m.nativeAdmission, func(op preparedApprovalOperation) error {
 		recovery, ok := m.authorityInstaller.(approvalAuthorityRecovery)
 		if !ok {
@@ -278,7 +288,7 @@ func (m *ApprovalAuthority) RecoverApprovalOperations(ctx context.Context) error
 			return err
 		}
 		return m.store.rollbackApprovalOperation(ctx, op.CheckpointID)
-	})
+	}, onFailure)
 }
 
 type ApprovalAuthority struct {
@@ -301,7 +311,7 @@ type approvalAuthorityStore interface {
 	prepareApprovalOperation(context.Context, string, string, approvedAuthority) error
 	commitApprovalOperation(context.Context, StoredCheckpoint, *DecisionResult, time.Time, Resolution, func(*sql.Tx) error) (bool, error)
 	rollbackApprovalOperation(context.Context, string) error
-	eachPreparedApprovalOperation(context.Context, toolcontract.ReviewStateAdmission, func(preparedApprovalOperation) error) error
+	eachPreparedApprovalOperation(context.Context, toolcontract.ReviewStateAdmission, func(preparedApprovalOperation) error, func(string) error) error
 	eachChatGrant(context.Context, toolcontract.ReviewStateAdmission, time.Time, func(ChatGrant) error) error
 	recordChatGrant(context.Context, db.UpsertChatGrantParams) error
 	forgetChatGrant(context.Context, string) (bool, error)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
@@ -112,6 +113,7 @@ func nullableSourceResponse(response json.RawMessage) any {
 	return string(response)
 }
 
+// pending returns the readable changes in flight, with an item error for each other one.
 func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationRow, error) {
 	if s.db == nil {
 		s.stateMu.Lock()
@@ -144,17 +146,18 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	var left bootrecovery.Items
 	out := make([]*sourceMutationRow, 0, len(ids))
 	for _, id := range ids {
-		row, found, err := s.load(ctx, id)
-		if err != nil {
+		row, found, loadErr := s.load(ctx, id)
+		if err := left.Settled(ctx, bootrecovery.ItemFileChange, id, loadErr); err != nil {
 			return nil, err
 		}
-		if found {
+		if loadErr == nil && found {
 			out = append(out, row)
 		}
 	}
-	return out, nil
+	return out, left.Err()
 }
 
 // ObservationScope reads the same durable plans used to recover publication.

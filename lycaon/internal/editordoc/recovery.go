@@ -3,10 +3,10 @@ package editordoc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -17,42 +17,46 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 	s := c.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
+	var left bootrecovery.Items
 	mutations, err := s.store.PendingMutations(ctx)
-	if err != nil {
-		return err
+	if err := left.Listed(err); err != nil {
+		return errors.Join(err, left.Err())
 	}
-	var failures []error
 	for _, mutation := range mutations {
-		p, err := s.projectBranch(ctx, mutation.ProjectID, mutation.BranchID)
-		if err != nil {
-			if mutation.Status == MutationPrepared && isCheckoutGone(err) {
-				document, getErr := s.store.Get(ctx, mutation.DocumentID)
-				if getErr == nil {
-					if settleErr := s.settlePublicationFailure(ctx, document, mutation, MutationFailed, err); settleErr == nil {
-						continue
-					}
-				}
-			}
-			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
-			continue
-		}
-		if err := s.recoverMutation(ctx, p, mutation); err != nil && !errors.Is(err, ErrRecoveryUnavailable) {
-			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
+		if err := left.Settled(ctx, bootrecovery.ItemDocument, mutation.DocumentID, c.recoverSave(ctx, mutation)); err != nil {
+			return err
 		}
 	}
 	if _, err := s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE NOT EXISTS(SELECT 1 FROM source_mutations m WHERE m.id=editor_retargets.source_operation_id)`); err != nil {
-		return err
+		return errors.Join(err, left.Err())
 	}
 	retargets, err := s.pendingRetargets(ctx)
 	if err != nil {
-		return errors.Join(append(failures, err)...)
+		return errors.Join(err, left.Err())
 	}
 	for _, id := range retargets {
-		if err := s.reconcileRetargetLocked(ctx, id); err != nil {
-			failures = append(failures, err)
+		if err := left.Settled(ctx, bootrecovery.ItemFileChange, id, s.reconcileRetargetLocked(ctx, id)); err != nil {
+			return err
 		}
 	}
-	return errors.Join(failures...)
+	return left.Err()
+}
+
+func (c saveCommitter) recoverSave(ctx context.Context, mutation *Mutation) error {
+	s := c.s
+	p, err := s.projectBranch(ctx, mutation.ProjectID, mutation.BranchID)
+	if err != nil {
+		if mutation.Status == MutationPrepared && isCheckoutGone(err) {
+			if document, getErr := s.store.Get(ctx, mutation.DocumentID); getErr == nil && s.settlePublicationFailure(ctx, document, mutation, MutationFailed, err) == nil {
+				return nil
+			}
+		}
+		return err
+	}
+	if err := s.recoverMutation(ctx, p, mutation); err != nil && !errors.Is(err, ErrRecoveryUnavailable) {
+		return err
+	}
+	return nil
 }
 
 func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, mutation *Mutation) error {

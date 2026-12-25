@@ -66,6 +66,8 @@ type Config struct {
 	// TestFileOperationHold runs before each file operation's work, while it
 	// is still cancelable.
 	TestFileOperationHold func(context.Context, fileops.Request)
+	// TestRecoveryResult replaces what each startup recovery returned.
+	TestRecoveryResult func(entry string, err error) error
 	// TestProgramClock overrides the clock used for program inline wait budgets.
 	TestProgramClock commandprogram.Clock
 	// TestPresenceClock overrides the clock editor presence expires on.

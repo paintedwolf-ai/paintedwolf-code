@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	storedb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -196,7 +197,11 @@ func (s *Store) insertMutation(ctx context.Context, x execer, m *Mutation) error
 }
 
 func (s *Store) Mutation(ctx context.Context, id string) (*Mutation, error) {
-	return s.scanMutation(ctx, s.db.QueryRowContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE id=?`, id))
+	m, err := s.scanMutation(ctx, s.db.QueryRowContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE id=?`, id))
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 const mutationColumns = `id, input_digest, document_id, project_id, branch_id, file_id, root_id, path, expected_sha256, after_sha256, encoding, content, before_bytes, after_bytes, status, session_id, turn, error, COALESCE(response_json, ''), created_at, updated_at, draft_revision, eol, origin, COALESCE(person_id, ''), tool_call_id, tool_name, checkpoint, before_checkpoint, replay_compacted, client_id`
@@ -211,6 +216,9 @@ func (s *Store) scanMutation(ctx context.Context, row rowScanner) (*Mutation, er
 		return nil, ErrNotFound
 	}
 	if err != nil {
+		if m.DocumentID != "" {
+			return &m, err
+		}
 		return nil, err
 	}
 	m.Origin = api.SourceChangeOrigin(origin)
@@ -233,12 +241,14 @@ func (s *Store) updateMutation(ctx context.Context, x execer, m *Mutation) error
 	return err
 }
 
+// PendingMutations returns the readable pending saves, with an item error for each other one.
 func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var out []*Mutation
 	for rows.Next() {
 		m, err := s.scanMutation(ctx, rows)
@@ -247,12 +257,17 @@ func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 		if errors.Is(err, ErrRecoveryUnavailable) {
 			continue
 		}
-		if err != nil {
+		if m == nil {
 			return nil, err
 		}
-		out = append(out, m)
+		if ended := left.Settled(ctx, bootrecovery.ItemDocument, m.DocumentID, err); ended != nil {
+			return nil, ended
+		}
+		if err == nil {
+			out = append(out, m)
+		}
 	}
-	return out, rows.Err()
+	return out, errors.Join(rows.Err(), left.Err())
 }
 
 func nullableString(value string) any {

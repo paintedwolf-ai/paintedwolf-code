@@ -47,17 +47,25 @@ type Entry struct {
 	Phase Phase
 	// After names entries that must complete first.
 	After []string
-	// Run settles the subsystem owner's recoverable state.
+	// Foundation says that every part of the app stands on this recovery: when it fails, the
+	// app does not start. Any other failure leaves its data alone and the start goes on.
+	Foundation bool
+	// Run settles the subsystem owner's recoverable state, each item on its own. It joins an
+	// ItemError for each item it leaves; any other error means that the recovery itself failed.
 	Run func(context.Context) error
 }
 
 // Outcome is what one entry did.
 type Outcome struct {
-	Name     string
-	Kind     Kind
-	Phase    Phase
-	Err      error
-	Duration time.Duration
+	Name  string
+	Kind  Kind
+	Phase Phase
+	// Err is why the recovery itself failed.
+	Err error
+	// Items are the ones it left unsettled.
+	Items      []*ItemError
+	Foundation bool
+	Duration   time.Duration
 	// Blocked names degraded dependencies that kept this entry from running.
 	Blocked []string
 }
@@ -105,24 +113,51 @@ func (r Report) Degraded() []Outcome {
 	return out
 }
 
-// Err blocks normal serving while an entry remains unsettled.
+// Err blocks serving while something every part stands on is unsettled.
 func (r Report) Err() error {
-	degraded := r.Degraded()
-	if len(degraded) == 0 {
+	var blocking []Outcome
+	for _, o := range r.Degraded() {
+		if o.Foundation {
+			blocking = append(blocking, o)
+		}
+	}
+	if len(blocking) == 0 {
 		return nil
 	}
-	return &UnsettledError{Phase: r.Phase, Outcomes: degraded}
+	return &UnsettledError{Phase: r.Phase, Outcomes: blocking}
 }
 
 // Registry contains every startup recovery entry.
 type Registry struct {
+	// TestResult, when set, replaces what an entry returned.
+	TestResult func(entry string, err error) error
+
 	mu      sync.Mutex
 	entries map[string]Entry
+	reports map[Phase]Report
+}
+
+// Unsettled lists what the last run of each phase left unsettled.
+func (r *Registry) Unsettled() []Outcome {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Outcome
+	for _, phase := range []Phase{PhaseBuild, PhaseServe} {
+		for _, o := range r.reports[phase].Outcomes {
+			if o.Degraded() || o.Skipped() || len(o.Items) > 0 {
+				out = append(out, o)
+			}
+		}
+	}
+	return out
 }
 
 // New builds an empty registry.
 func New() *Registry {
-	return &Registry{entries: make(map[string]Entry)}
+	return &Registry{entries: make(map[string]Entry), reports: make(map[Phase]Report)}
 }
 
 // Register adds one entry. A malformed or duplicate registration is a wiring
@@ -161,8 +196,8 @@ func (r *Registry) Register(e Entry) error {
 // Run executes one phase in dependency order.
 //
 // An unknown After edge or a cycle returns an error: the registry itself is
-// wrong. A failing recovery is recorded in the report so the caller can expose
-// every unsettled subsystem owner while serving remains closed.
+// wrong. So does the end of ctx. A failing recovery is recorded in the report,
+// and the entries that do not depend on it still run.
 func (r *Registry) Run(ctx context.Context, phase Phase) (Report, error) {
 	if r == nil {
 		return Report{Phase: phase}, nil
@@ -182,26 +217,39 @@ func (r *Registry) Run(ctx context.Context, phase Phase) (Report, error) {
 	report := Report{Phase: phase, Outcomes: make([]Outcome, 0, len(order))}
 	failed := make(map[string]struct{})
 	for _, name := range order {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		e := all[name]
 		if blocked := blockedBy(e, all, failed); len(blocked) > 0 {
 			report.Outcomes = append(report.Outcomes, Outcome{
-				Name: e.Name, Kind: e.Kind, Phase: e.Phase, Blocked: blocked,
+				Name: e.Name, Kind: e.Kind, Phase: e.Phase, Foundation: e.Foundation, Blocked: blocked,
 			})
 			failed[name] = struct{}{}
 			continue
 		}
 		startupTasks.Inc(e.Name)
 		started := time.Now()
-		runErr := e.Run(workcount.Operation(ctx, startupOperation))
+		result := e.Run(workcount.Operation(ctx, startupOperation))
+		if r.TestResult != nil {
+			result = r.TestResult(e.Name, result)
+		}
+		items, runErr := splitItems(result)
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		outcome := Outcome{
 			Name: e.Name, Kind: e.Kind, Phase: e.Phase,
-			Err: runErr, Duration: time.Since(started),
+			Err: runErr, Items: items, Foundation: e.Foundation, Duration: time.Since(started),
 		}
 		if runErr != nil {
 			failed[name] = struct{}{}
 		}
 		report.Outcomes = append(report.Outcomes, outcome)
 	}
+	r.mu.Lock()
+	r.reports[phase] = report
+	r.mu.Unlock()
 	return report, nil
 }
 

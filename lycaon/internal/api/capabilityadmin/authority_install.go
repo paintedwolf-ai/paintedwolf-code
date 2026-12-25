@@ -182,3 +182,13 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 	}
 	return nil
 }
+
+// WithdrawApprovalOperationTrust withdraws any durable provider secret trust
+// attributed to checkpointID when the prepared approval operation's option
+// record cannot be decoded during startup recovery.
+func (s *Installation) WithdrawApprovalOperationTrust(ctx context.Context, checkpointID string) error {
+	if s == nil || s.LLMService == nil {
+		return nil
+	}
+	return s.LLMService.WithdrawProviderSecretTrustByOperation(ctx, checkpointID)
+}

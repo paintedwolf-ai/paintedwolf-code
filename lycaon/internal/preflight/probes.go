@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -263,6 +264,46 @@ func (commandPathProbe) Run(_ context.Context, env Env) Result {
 		detail["reason"] = string(env.UserPathFailure)
 	}
 	return Result{Status: StatusDegraded, Code: CodeCommandPathLimited, Detail: detail}
+}
+
+// ---------------------------------------------------------------------------
+// startup_recovery
+// ---------------------------------------------------------------------------
+
+type recoveryProbe struct{}
+
+func (recoveryProbe) ID() string { return "startup_recovery" }
+
+func (recoveryProbe) Run(ctx context.Context, env Env) Result {
+	if env.UnsettledRecovery == nil {
+		return Result{Status: StatusOK}
+	}
+	left := env.UnsettledRecovery(ctx)
+	if len(left.Items) == 0 && len(left.Recoveries) == 0 {
+		return Result{Status: StatusOK}
+	}
+	var ids, names []string
+	for _, item := range left.Items {
+		ids = append(ids, item.ID)
+		if !slices.Contains(names, item.Name) {
+			names = append(names, item.Name)
+		}
+	}
+	detail, shown := make(map[string]string), make(map[string]string)
+	listSome(detail, "items", ids)
+	listSome(detail, "recoveries", left.Recoveries)
+	listSome(shown, "items", names)
+	return Result{Status: StatusDegraded, Code: CodeRecoveryUnsettled, Detail: detail, Names: shown}
+}
+
+// listSome puts the first entries under key and the number of the others under more_<key>.
+func listSome(values map[string]string, key string, entries []string) {
+	const shown = 5
+	values[key] = strings.Join(entries[:min(shown, len(entries))], ", ")
+	values["more_"+key] = ""
+	if more := len(entries) - shown; more > 0 {
+		values["more_"+key] = strconv.Itoa(more)
+	}
 }
 
 // ---------------------------------------------------------------------------

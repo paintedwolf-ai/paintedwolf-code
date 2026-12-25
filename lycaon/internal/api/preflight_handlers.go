@@ -42,7 +42,7 @@ func (s *Activity) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	facts := preflightHostFacts(s.preflightEnv)
 	now := time.Now()
 	for _, res := range results {
-		report.Probes = append(report.Probes, s.preflightProbeWire(res, facts, now))
+		report.Probes = append(report.Probes, s.preflightProbeWire(res, res.Names, facts, now))
 	}
 
 	httpio.WriteJSON(w, http.StatusOK, report)
@@ -104,8 +104,8 @@ func buildRevision() string {
 	return ""
 }
 
-// preflightProbeWire renders one probe result.
-func (s *Activity) preflightProbeWire(res preflight.Result, facts preflight.HostFacts, now time.Time) wire.PreflightProbe {
+// preflightProbeWire renders one probe result. names replaces values of its detail in the notice.
+func (s *Activity) preflightProbeWire(res preflight.Result, names map[string]string, facts preflight.HostFacts, now time.Time) wire.PreflightProbe {
 	probe := wire.PreflightProbe{
 		ID:     res.ID,
 		Status: string(res.Status),
@@ -117,6 +117,9 @@ func (s *Activity) preflightProbeWire(res preflight.Result, facts preflight.Host
 	}
 
 	ctx := preflightNoticeContext(res.Detail)
+	for key, name := range names {
+		ctx[key] = name
+	}
 	copy := s.responses.Notices.RenderWire(res.Code, ctx)
 	probe.Title = copy.Title
 	probe.Message = copy.Message
@@ -151,9 +154,6 @@ func withResolution(res preflight.Result, resolution string) preflight.Result {
 
 // preflightNoticeContext feeds a probe's structured detail to the copy template.
 func preflightNoticeContext(detail map[string]string) map[string]any {
-	if len(detail) == 0 {
-		return nil
-	}
 	ctx := make(map[string]any, len(detail))
 	for k, v := range detail {
 		ctx[k] = v

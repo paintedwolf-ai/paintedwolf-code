@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"time"
@@ -265,30 +266,23 @@ func recoverStore(ctx context.Context, s *Store) error {
 	s.heap.Reset()
 	s.sampler = newSampler()
 	s.manifests = newManifestStore()
-	if err := recoverStoppedSessions(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverRequests(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverLiveWatches(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverArmedLeases(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverWakeRetries(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverStandingWatches(ctx, s.Standing(), s.clock.Now()); err != nil {
-		return err
+	var left bootrecovery.Items
+	for _, settle := range []func(context.Context, *Store) error{
+		recoverStoppedSessions, recoverRequests, recoverLiveWatches, recoverArmedLeases, recoverWakeRetries,
+		func(ctx context.Context, s *Store) error {
+			return recoverStandingWatches(ctx, s.Standing(), s.clock.Now())
+		},
+	} {
+		if err := left.Listed(settle(ctx, s)); err != nil {
+			return errors.Join(err, left.Err())
+		}
 	}
 	// Deadline errors are reported and rearmed per key. Recovery of
 	// unrelated waits must continue even when a gate is unavailable.
-	if err := s.AdvanceDue(ctx); err != nil {
+	if err := s.AdvanceDue(ctx); err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return nil
+	return left.Err()
 }
 
 func recoverStoppedSessions(ctx context.Context, s *Store) error {
@@ -310,12 +304,14 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 		return err
 	}
 	_ = stoppedRows.Close()
-	if len(stoppedIDs) > 0 {
-		if _, err := s.ReconcileStoppedSessions(ctx, stoppedIDs...); err != nil {
+	var left bootrecovery.Items
+	for _, id := range stoppedIDs {
+		_, settleErr := s.ReconcileStoppedSessions(ctx, id)
+		if err := left.Settled(ctx, bootrecovery.ItemChat, id, settleErr); err != nil {
 			return err
 		}
 	}
-	return nil
+	return left.Err()
 }
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
@@ -325,13 +321,19 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
+	var left bootrecovery.Items
 	var liveRegs []Registration
 	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return sErr
+		reg, readErr := scanRegistration(rows)
+		if reg.WatchID == "" {
+			return readErr
 		}
-		liveRegs = append(liveRegs, reg)
+		if err := left.Settled(ctx, bootrecovery.ItemWatch, reg.WatchID, readErr); err != nil {
+			return err
+		}
+		if readErr == nil {
+			liveRegs = append(liveRegs, reg)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -354,7 +356,7 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 		subscribeWatchSampler(s, reg, now)
 		replayAfterSubscription(ctx, s, reg)
 	}
-	return nil
+	return left.Err()
 }
 
 func recoverArmedLeases(ctx context.Context, s *Store) error {
