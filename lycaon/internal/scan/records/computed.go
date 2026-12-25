@@ -126,7 +126,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, append(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)...), nil
+	return rows, slices.Concat(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)), nil
 }
 
 func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
