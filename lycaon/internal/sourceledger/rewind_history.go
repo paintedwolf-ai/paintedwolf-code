@@ -13,8 +13,10 @@ const maxRewindHistoryBytes = 64 << 20
 type RewindStep struct {
 	Undone        bool
 	Before, After RestorableVersion
-	// Restores is the version an earlier undo, or its rollback, brought back.
-	Restores string
+	// Restores is the version an earlier undo went back to, and RollsBack says
+	// that the change took such an undo back.
+	Restores  string
+	RollsBack bool
 }
 
 // VisitRewindHistory visits file's changes in order, those that stay included.
@@ -27,10 +29,13 @@ func (s *History) VisitRewindHistory(ctx context.Context, file RewindFile, visit
 	for _, id := range file.undone {
 		undone[id] = true
 	}
-	type row struct{ effect, before, after, restores string }
+	type row struct {
+		effect, before, after, restores string
+		rollsBack                       bool
+	}
 	var steps []row
 	rows, err := s.sqlDB.QueryContext(ctx, `SELECT e.id,COALESCE(e.before_version_id,''),e.after_version_id,
-      CASE WHEN o.cause IN (?,?) THEN COALESCE(v.derived_from_version_id,'') ELSE '' END
+      CASE WHEN o.cause=? THEN COALESCE(v.derived_from_version_id,'') ELSE '' END, o.cause=?
     FROM source_effects e JOIN source_operations o ON o.id=e.operation_id
     JOIN source_versions v ON v.id=e.after_version_id
     WHERE e.project_id=? AND e.file_id=? AND o.branch_id=? AND v.landing=?
@@ -43,7 +48,7 @@ func (s *History) VisitRewindHistory(ctx context.Context, file RewindFile, visit
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var step row
-		if err := rows.Scan(&step.effect, &step.before, &step.after, &step.restores); err != nil {
+		if err := rows.Scan(&step.effect, &step.before, &step.after, &step.restores, &step.rollsBack); err != nil {
 			return err
 		}
 		steps = append(steps, step)
@@ -80,7 +85,7 @@ func (s *History) VisitRewindHistory(ctx context.Context, file RewindFile, visit
 		if last, err = read(step.after); err != nil {
 			return err
 		}
-		if err := visit(RewindStep{Undone: undone[step.effect], Before: before, After: last, Restores: step.restores}); err != nil {
+		if err := visit(RewindStep{Undone: undone[step.effect], Before: before, After: last, Restores: step.restores, RollsBack: step.rollsBack}); err != nil {
 			return err
 		}
 	}

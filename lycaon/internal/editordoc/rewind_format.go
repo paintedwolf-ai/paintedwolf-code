@@ -20,19 +20,15 @@ func (w semanticRewinder) undoneFileText(ctx context.Context, d *Document, text 
 	if err != nil {
 		return fileText{}, err
 	}
-	now, known := versionFormat(present)
+	now, kept, known, err := w.keptFormat(ctx, *selected, present)
+	if err != nil {
+		return fileText{}, err
+	}
 	if known {
-		var kept fileFormat
-		kept, known, err = w.keptFormat(ctx, *selected, present)
-		if err != nil {
-			return fileText{}, err
-		}
-		if known {
-			file.encoding = kept.encoding
-			// Text of a single line has no line ending to go back to.
-			if kept.lines != now.lines && kept.lines.eol != "" {
-				file.content, file.eol, file.guessed = textfile.WithLineEndingsOf(kept.text, text)
-			}
+		file.encoding = kept.encoding
+		// Text of a single line has no line ending to go back to.
+		if kept.lines != now.lines && kept.lines.eol != "" {
+			file.content, file.eol, file.guessed = textfile.WithLineEndingsOf(kept.text, text)
 		}
 	}
 	if file.guessed {
@@ -76,47 +72,44 @@ type formatHistory struct {
 	at map[string][2]fileFormat
 }
 
-// keptFormat is the format that the changes which stay leave the file in. It is
-// not known if one of the versions does not name its own.
-func (w semanticRewinder) keptFormat(ctx context.Context, selected sourceledger.RewindFile, present sourceledger.RestorableVersion) (fileFormat, bool, error) {
-	errUnknown := errors.New("format not known")
-	var history *formatHistory
-	reach := func(version sourceledger.RestorableVersion, undone bool, restores string) error {
-		format, known := versionFormat(version)
-		if !known {
-			return errUnknown
+// keptFormat is the present format and the one that the changes which stay leave
+// the file in. They are not known if a version does not name its own.
+func (w semanticRewinder) keptFormat(ctx context.Context, selected sourceledger.RewindFile, present sourceledger.RestorableVersion) (now, kept fileFormat, known bool, err error) {
+	history := formatHistory{at: map[string][2]fileFormat{}}
+	known = true
+	reach := func(version sourceledger.RestorableVersion, undone bool, restores string) {
+		format, named := versionFormat(version)
+		if known = known && named; known {
+			history.reach(version.ID, format, undone, restores)
 		}
-		if history == nil {
-			history = &formatHistory{now: format, kept: format, at: map[string][2]fileFormat{}}
-		}
-		history.reach(version.ID, format, undone, restores)
-		return nil
 	}
-	err := w.s.history.VisitRewindHistory(ctx, selected, func(step sourceledger.RewindStep) error {
+	err = w.s.history.VisitRewindHistory(ctx, selected, func(step sourceledger.RewindStep) error {
+		// Taking an undo back wrote the undone text anew, out of its inverse's reach.
+		if step.RollsBack {
+			return errNoExactUndo
+		}
 		// A state that no change produced was not made by an undone one either.
-		if err := reach(step.Before, false, ""); err != nil {
-			return err
-		}
-		return reach(step.After, step.Undone, step.Restores)
+		reach(step.Before, false, "")
+		reach(step.After, step.Undone, step.Restores)
+		return nil
 	})
-	if err == nil {
-		err = reach(present, false, "")
+	if errors.Is(err, sourceledger.ErrVersionUnavailable) || errors.Is(err, sourceledger.ErrHistoryNotFound) {
+		err = errNoExactUndo
 	}
-	switch {
-	case errors.Is(err, errUnknown):
-		return fileFormat{}, false, nil
-	case errors.Is(err, sourceledger.ErrVersionUnavailable), errors.Is(err, sourceledger.ErrHistoryNotFound):
-		return fileFormat{}, false, errNoExactUndo
-	case err != nil:
-		return fileFormat{}, false, err
+	if err != nil {
+		return fileFormat{}, fileFormat{}, false, err
 	}
-	return history.kept, true, nil
+	reach(present, false, "")
+	return history.now, history.kept, known, nil
 }
 
 // reach passes to the next version. A change that stays decides what it
 // changed; one that brought a version back also brings back who had decided there.
 func (h *formatHistory) reach(version string, format fileFormat, undone bool, restores string) {
-	if !undone {
+	switch {
+	case len(h.at) == 0:
+		h.kept = format
+	case !undone:
 		restored, passed := h.at[restores]
 		if format.encoding != h.now.encoding {
 			h.kept.encoding = format.encoding

@@ -109,9 +109,21 @@ func (c *changedFile) wantUndone(t *testing.T, format string) *sourcerewind.Oper
 	plan, err := c.undo(t)
 	testutil.FailErr(t, "preview the undo", err)
 	if want := c.undone(format); len(plan.Files) != 1 || string(plan.Files[0].Target.Content) != want {
-		t.Fatalf("undo leaves %+v, want %q", plan.Files, want)
+		var got []string
+		for _, file := range plan.Files {
+			got = append(got, string(file.Target.Content))
+		}
+		t.Fatalf("undo leaves %q, want %q", got, want)
 	}
 	return plan
+}
+
+func (c *changedFile) wantRefused(t *testing.T) {
+	t.Helper()
+	var blocked *sourceledger.RewindBlockedError
+	if plan, err := c.undo(t); !errors.As(err, &blocked) {
+		t.Fatalf("undone (%v) or failed otherwise: %v", plan != nil, err)
+	}
 }
 
 // eachFormat runs a test with three line endings and with three encodings of
@@ -162,21 +174,43 @@ func TestSourceRewindKeepsTheFormatThatChangesWhichStayChose(t *testing.T) {
 	})
 }
 
-// An undo that was itself taken back decides nothing: the format it brought
-// back is still the undone turn's.
-func TestSourceRewindAfterARollbackGivesBackTheUndoneFormat(t *testing.T) {
+func (c *changedFile) apply(t *testing.T, plan *sourcerewind.Operation) {
+	t.Helper()
+	owner, err := c.store.people.HostOwner(t.Context())
+	testutil.FailErr(t, "resolve the person", err)
+	plan.PersonID = owner.ID
+	testutil.FailErr(t, "undo", c.rewind.Apply(t.Context(), c.project, plan, func() error { return nil }))
+}
+
+// An earlier undo decides nothing: the format it went back to is still that of
+// the turn undone now.
+func TestSourceRewindAfterAnotherUndoGivesBackTheTurnsOwnFormat(t *testing.T) {
+	eachFormat(t, func(t *testing.T, first, second, third string, write func([]string, string) string) {
+		f := newChangedFile(t, first, write)
+		f.change(t, 0, fileChange{undoneChat, second})
+		f.change(t, 1, fileChange{person, second})
+		f.change(t, 2, fileChange{stayChat, third})
+		later, err := f.rewind.Prepare(t.Context(), f.project, stayChat, f.anchors[stayChat])
+		testutil.FailErr(t, "preview the later turn's undo", err)
+		f.apply(t, later)
+		f.lines[2], f.format = strings.TrimSuffix(f.lines[2], " by "+stayChat), second
+		f.wantUndone(t, first)
+	})
+}
+
+// Taking an undo back writes the turn's text anew. Once somebody typed after
+// that, the turn's own undo would leave its text standing.
+func TestSourceRewindIsRefusedAfterARollbackAndLaterTyping(t *testing.T) {
 	eachFormat(t, func(t *testing.T, first, second, _ string, write func([]string, string) string) {
 		f := newChangedFile(t, first, write)
 		f.change(t, 0, fileChange{undoneChat, second})
 		f.change(t, 1, fileChange{person, second})
 		plan := f.wantUndone(t, first)
-		owner, err := f.store.people.HostOwner(t.Context())
-		testutil.FailErr(t, "resolve the person", err)
-		plan.PersonID = owner.ID
-		testutil.FailErr(t, "undo", f.rewind.Apply(t.Context(), f.project, plan, func() error { return nil }))
+		f.apply(t, plan)
 		testutil.FailErr(t, "take the undo back", f.rewind.RollbackProject(t.Context(), f.project, plan, func() error { return nil }))
-		f.change(t, 2, fileChange{person, second})
 		f.wantUndone(t, first)
+		f.change(t, 2, fileChange{person, second})
+		f.wantRefused(t)
 	})
 }
 
@@ -206,8 +240,5 @@ func TestSourceRewindDoesNotGuessALineEnding(t *testing.T) {
 	f.lines = content("new top", "new bottom")
 	f.change(t, 0, fileChange{undoneChat, "alternating"})
 	f.change(t, len(f.lines)-1, fileChange{person, "alternating"})
-	var blocked *sourceledger.RewindBlockedError
-	if plan, err := f.undo(t); !errors.As(err, &blocked) {
-		t.Fatalf("undone with a guessed line ending: %v, %v", plan != nil, err)
-	}
+	f.wantRefused(t)
 }
