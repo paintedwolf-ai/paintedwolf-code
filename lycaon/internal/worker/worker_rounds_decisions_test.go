@@ -538,7 +538,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 			_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
 			roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Data["reason"] != tc.reason {
+			if !errors.As(err, &reject) || reject.Data["reason"] != tc.reason || reject.Data["worker_run_paused"] != (tc.reason == "run_paused") {
 				t.Fatalf("refusal = %+v, want reason %q", reject, tc.reason)
 			}
 		})
