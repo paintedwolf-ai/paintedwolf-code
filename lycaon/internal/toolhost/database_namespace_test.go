@@ -58,6 +58,8 @@ type namespaceFixture struct {
 	writableCtx        context.Context
 	readOnlyCtx        context.Context
 	latest             tools.ToolContext
+	// recordsFault is why the chat's records cannot be bound, if they cannot.
+	recordsFault error
 }
 
 // setMode switches the session mode and the profile's command effects with it.
@@ -114,6 +116,9 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 		tc.Source.AskMode = n.sess.Mode == api.SessionModeAsk
 		tc.Source.ReadOnly = tc.Source.AskMode
 		tc.Host.Databases, tc.Host.DatabaseFault = live.Host.Databases, live.Host.DatabaseFault
+		if n.recordsFault != nil {
+			tc.Host.BindRecords = func(context.Context, *tools.ToolContext) error { return n.recordsFault }
+		}
 		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
 		tc.Turn.TurnOfferedToolBindings = map[string]string{"command": "", "python": ""}
 		n.latest = *tc

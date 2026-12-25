@@ -47,9 +47,9 @@ export class PendingRequest<W> {
     return this.kept;
   }
 
-  /** Records progress. A request that ended keeps its result, unless a receipt proves that it saved something. */
+  /** Records progress. A request that ended keeps its result. */
   update(progress: Partial<RequestValue<W>>) {
-    if (this.kept.state === "ended" && progress.generation === undefined) return;
+    if (this.kept.state === "ended") return;
     const next = { ...this.kept, ...progress };
     this.kept = next.state === "ended" ? { ...next, work: undefined } : next;
     this.revision.changed();

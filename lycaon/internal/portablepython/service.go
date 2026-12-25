@@ -538,8 +538,8 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 	}
 	// A refused or revoked optional frame must not suppress ordinary
 	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
-	d, err := req.Databases.Open(ctx, execID)
-	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+	d := req.Databases.Open(ctx, execID)
+	if d.Fault != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return ordinary, ctx.Err()
 	}
 	text, err := req.Databases.Help(ctx, d.Namespace, d.Order[0])

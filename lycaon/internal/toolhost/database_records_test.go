@@ -385,8 +385,8 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	if allProvider == nil {
 		t.Fatal("all-roots host boundary returned nil provider")
 	}
-	allDBs, err := allProvider(ctx, "all-boundary-check")
-	testutil.FailErr(t, "all-roots host boundary", err)
+	allDBs := allProvider(ctx, "all-boundary-check")
+	testutil.FailErr(t, "all-roots host boundary", allDBs.Fault)
 	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
 		t.Fatalf("all-roots host boundary order: %+v", allDBs.Order)
 	}
@@ -475,8 +475,8 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 	if narrowProvider == nil {
 		t.Fatal("narrowed host boundary returned nil provider")
 	}
-	narrowDBs, err := narrowProvider(ctx, "narrow-boundary-check")
-	testutil.FailErr(t, "narrowed host boundary", err)
+	narrowDBs := narrowProvider(ctx, "narrow-boundary-check")
+	testutil.FailErr(t, "narrowed host boundary", narrowDBs.Fault)
 	if !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
 		t.Fatalf("narrowed host boundary order/roots: %+v %+v", narrowDBs.Order, narrowDBs.Roots)
 	}
@@ -591,8 +591,8 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	if req.Databases.Help != nil || req.Databases.Open == nil {
 		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.Databases.Help != nil, req.Databases.Open != nil)
 	}
-	rootlessDBs, err := req.Databases.Open(ctx, "rootless-boundary-check")
-	testutil.FailErr(t, "rootless host boundary", err)
+	rootlessDBs := req.Databases.Open(ctx, "rootless-boundary-check")
+	testutil.FailErr(t, "rootless host boundary", rootlessDBs.Fault)
 	if !slices.Equal(rootlessDBs.Order, []string{workspace.RecordsName}) {
 		t.Fatalf("rootless host boundary order: %+v", rootlessDBs.Order)
 	}
