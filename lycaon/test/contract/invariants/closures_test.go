@@ -119,18 +119,18 @@ func words(list []Word) {
 `
 	rule := invariantstest.Rule(t, closure.Family, "plan-walks-enter-whatever-holds-a-command")
 	for name, tc := range map[string]struct {
-		source string
-		want   invariantstest.Outcome
-		sites  int
+		source   string
+		sites    int
+		key, row string
 	}{
-		"every holder entered":       {types + clone + walk, invariantstest.Passes, 0},
-		"a kind left out":            {types + clone + strings.Replace(walk, "words([]Word{*c.Operand})", "", 1), invariantstest.Violates, 2},
-		"a new field of a kind":      {strings.Replace(types, "Name  string\n", "Name  string\n\tArray []Word\n", 1) + clone + walk, invariantstest.Violates, 2},
-		"a copy that shares a field": {types + "\nfunc cloneStatements(list []Statement) { _ = list[0].Command }\n" + walk, invariantstest.Violates, 4},
+		"every holder entered":       {source: types + clone + walk},
+		"a kind left out":            {types + clone + strings.Replace(walk, "words([]Word{*c.Operand})", "", 1), 2, "WalkPlan:Test.Operand", "Operand *Word"},
+		"a new field of a kind":      {strings.Replace(types, "Name  string\n", "Name  string\n\tArray []Word\n", 1) + clone + walk, 2, "WalkPlan:Simple.Array", "Array []Word"},
+		"a copy that shares a field": {types + "\nfunc cloneStatements(list []Statement) { _ = list[0].Command }\n" + walk, 4, "cloneStatements:Word.Parts", "Parts []Part"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: tc.source}), rule), tc.want, tc.sites)
+			expectPlanSites(t, rule, tc.source, tc.sites, tc.key, tc.row)
 		})
 	}
 }
@@ -155,17 +155,31 @@ func (ParameterPart) wordNode()    {}
 `
 	rule := invariantstest.Rule(t, closure.Family, "reference-forms-cover-the-grammar")
 	for name, tc := range map[string]struct {
-		source string
-		want   invariantstest.Outcome
-		sites  int
+		source   string
+		sites    int
+		key, row string
 	}{
-		"places the forms reach": {types, invariantstest.Passes, 0},
-		"a new place":            {strings.Replace(types, "Argument *DeferredWord", "Argument, Default *DeferredWord", 1), invariantstest.Violates, 1},
-		"a new kind":             {types + "\ntype Loop struct{ Until []Statement }\n\nfunc (Loop) commandNode() {}\n", invariantstest.Violates, 1},
+		"places the forms reach": {source: types},
+		"a new place":            {strings.Replace(types, "Argument *DeferredWord", "Argument, Default *DeferredWord", 1), 1, "ParameterPart.Default", "Default *DeferredWord"},
+		"a new kind":             {types + "\ntype Loop struct{ Until []Statement }\n\nfunc (Loop) commandNode() {}\n", 1, "Loop.Until", "Until []Statement"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: tc.source}), rule), tc.want, tc.sites)
+			expectPlanSites(t, rule, tc.source, tc.sites, tc.key, tc.row)
 		})
 	}
+}
+
+// expectPlanSites checks a rule against one version of the plan's types: how
+// many fields it reports, and that one of them is the field declared at row.
+func expectPlanSites(t *testing.T, rule invariants.Invariant, source string, sites int, key, row string) {
+	t.Helper()
+	result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{commandPlan: source}), rule)
+	if sites == 0 {
+		invariantstest.Expect(t, result, invariantstest.Passes, 0)
+		return
+	}
+	invariantstest.Expect(t, result, invariantstest.Violates, sites)
+	before, _, _ := strings.Cut(source, row)
+	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(commandPlan, "lycaon/"), strings.Count(before, "\n")+1, key)
 }

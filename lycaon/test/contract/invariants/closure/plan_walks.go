@@ -36,7 +36,7 @@ var planWalkRules = []invariants.Invariant{{
 			read := fieldsReadFrom(pkg, name)
 			for _, holder := range holders {
 				if !read[holder.field] {
-					r.Report("%s never enters %s.%s, which can hold a command", name, holder.owner, holder.field.Name())
+					r.ReportAt(holder.field.Pos(), name+":"+holder.place(), "%s never enters %s, which can hold a command", name, holder.place())
 				}
 			}
 		}
@@ -57,8 +57,8 @@ var planWalkRules = []invariants.Invariant{{
 		holders := newPlanTypes(r.TypedPackage(commandPlanPackage).Types).holders("ParameterPart")
 		r.Expect(len(holders), "plan fields that can hold a variable reference")
 		for _, holder := range holders {
-			if place := holder.owner + "." + holder.field.Name(); !reached[place] {
-				r.Report("no reference form puts a variable into %s", place)
+			if place := holder.place(); !reached[place] {
+				r.ReportAt(holder.field.Pos(), place, "no reference form puts a variable into %s", place)
 			}
 		}
 	},
@@ -120,6 +120,8 @@ type planField struct {
 	owner string
 	field *types.Var
 }
+
+func (f planField) place() string { return f.owner + "." + f.field.Name() }
 
 func newPlanTypes(pkg *types.Package) planTypes {
 	plan := planTypes{root: pkg.Scope().Lookup("Statement").Type()}
