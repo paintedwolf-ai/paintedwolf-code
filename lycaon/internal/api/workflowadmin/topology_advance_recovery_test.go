@@ -280,3 +280,96 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		t.Fatalf("dispatched stages = %d (%v), want 4 (hunt must not re-run)", len(got), got)
 	}
 }
+
+type failingOrchestrator struct {
+	fail func(context.Context, string) error
+	err  error
+}
+
+func (f failingOrchestrator) Run(ctx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+	if runID, _ := req.Input["workflow_run_id"].(string); f.fail != nil && runID != "" {
+		_ = f.fail(ctx, runID)
+	}
+	return nil, f.err
+}
+
+func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+
+	f.handler.Topology.Orchestrator = failingOrchestrator{
+		fail: func(failCtx context.Context, runID string) error {
+			_, err := wfMgr.Controls.Fail(failCtx, runID, wire.WorkflowRunFailure{
+				Phase: "hunt", Reason: "stage execution failed",
+			})
+			return err
+		},
+		err: errors.New("stage dispatch failed"),
+	}
+
+	var (
+		mu       sync.Mutex
+		nudged   bool
+		prompted bool
+	)
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			GetMessages: f.sessions.Transcript.GetMessages,
+			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+		}),
+		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {
+			mu.Lock()
+			nudged = true
+			mu.Unlock()
+		},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			prompted = true
+			mu.Unlock()
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+	loop := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop()
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	loop.Waits.ParkForHostObligation(ctx, sess.ID)
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	testutil.WaitFor(t, "non-advance failure marks run failed and unparks coordinator", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		if getErr != nil || cur == nil || cur.Status != wire.WorkflowRunStatusFailed {
+			return false
+		}
+		_, armed := loop.Waits.ActiveSleepRecord(sess.ID)
+		return !armed
+	})
+
+	mu.Lock()
+	gotNudged, gotPrompted := nudged, prompted
+	mu.Unlock()
+	if gotNudged || gotPrompted {
+		t.Fatalf("non-advance topology failure triggered wake: nudged=%v prompted=%v, want false/false", gotNudged, gotPrompted)
+	}
+}

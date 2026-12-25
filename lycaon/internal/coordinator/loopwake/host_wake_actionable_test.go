@@ -2,8 +2,10 @@ package loopwake_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -325,6 +327,60 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 				if (actionable == "") != hasRequest {
 					t.Fatalf("with request=%v, actionable=%v", hasRequest, actionable)
 				}
+			}
+		})
+	}
+}
+
+func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
+	in := loopwake.HostWakeActionableInput{
+		SessionID: "sess",
+		Wake:      anchor.PhaseAdvanced,
+		Env:       anchor.Envelope{Vars: map[string]any{"advance_held_phase": "hunt"}},
+	}
+	for _, tc := range []struct {
+		name   string
+		run    *api.WorkflowRun
+		runErr error
+		want   api.WakeReason
+	}{
+		{
+			name: "running in held phase is actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt"},
+			want: "",
+		},
+		{
+			name: "already advanced to another phase is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "triage"},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "failed run is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusFailed, CurrentPhase: "hunt"},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "paused run is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusPaused, CurrentPhase: "hunt"},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "absent active run is non-actionable",
+			run:  nil,
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name:   "active run lookup error returns lookup failed",
+			runErr: errors.New("db unavailable"),
+			want:   api.WakeReasonLookupFailed,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
+			})
+			if got := fn(t.Context(), in); got != tc.want {
+				t.Fatalf("HostWakeActionable(%s) = %q, want %q", tc.name, got, tc.want)
 			}
 		})
 	}

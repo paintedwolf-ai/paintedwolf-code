@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -20,6 +21,13 @@ type advancePhaseError struct {
 
 func (e *advancePhaseError) Error() string { return e.err.Error() }
 func (e *advancePhaseError) Unwrap() error { return e.err }
+
+// IsAdvancePhaseError reports whether err came from the host's post-recording
+// advance attempt (leaving the run running with its stage outputs recorded).
+func IsAdvancePhaseError(err error) bool {
+	var advanceErr *advancePhaseError
+	return errors.As(err, &advanceErr)
+}
 
 func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string) error {
 	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
