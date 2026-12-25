@@ -20,13 +20,11 @@ type Transcript interface {
 	PreserveStoppedPrompt(ctx context.Context, sessionID, messageID string, inputs []promptinput.Input, notice *api.Message) error
 }
 
-// PromptNotRestoredCode is the notice of a canceled prompt whose text is lost.
+// PromptNotRestoredCode is the notice of a canceled prompt whose text is lost,
+// the one notice a stop leaves in the chat.
 const PromptNotRestoredCode = "PROMPT_NOT_RESTORED"
 
-// NoticeCodes lists every notice a stop leaves in the chat.
-func NoticeCodes() []string { return []string{PromptNotRestoredCode} }
-
-// SetNotices binds the copy of the notices and refuses a catalog without them.
+// SetNotices binds the copy of the notice and refuses a catalog without it.
 func (m *Service) SetNotices(catalog *usernotice.Catalog) error {
 	rendered, ok := catalog.Render(PromptNotRestoredCode, nil)
 	if !ok {
