@@ -201,7 +201,8 @@ func createWorkerWorkspaceFromSources(
 	}
 	binding.Preparation = placementPreparation(decision)
 	if err := snapshotSourceRoots(ctx, m, binding, sources.Roots, parentCheckpointID, decision); err != nil {
-		return nil, SandboxLayout{}, errors.Join(err, m.destroyHeldBranch(ctx, hold, binding))
+		// The caller giving up is a reason to clear the unfinished tree, so it does not stop that.
+		return nil, SandboxLayout{}, errors.Join(err, m.destroyHeldBranch(context.WithoutCancel(ctx), hold, binding))
 	}
 	return binding, layout, nil
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -587,10 +588,16 @@ func TestARecoveryTheStoreRefusedIsFinishedByThePass(t *testing.T) {
 // Receipts that cannot be read are asked for again, and only a pass ends the wait
 // without them. A command completed or was interrupted only if they say so.
 func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
-	for state, outcome := range map[api.CommandProgramState]awaitstore.Outcome{
+	outcomes := map[api.CommandProgramState]awaitstore.Outcome{
 		api.CommandProgramStateCompleted: awaitstore.OutcomeCompleted, api.CommandProgramStateFailed: awaitstore.OutcomeCompleted,
-		api.CommandProgramStateInterrupted: awaitstore.OutcomeInterrupted, api.CommandProgramStateRunning: awaitstore.OutcomeUnavailable,
-	} {
+		api.CommandProgramStateRejected: awaitstore.OutcomeCompleted, api.CommandProgramStateInterrupted: awaitstore.OutcomeInterrupted,
+		api.CommandProgramStateRunning: awaitstore.OutcomeUnavailable, api.CommandProgramStateWaiting: awaitstore.OutcomeUnavailable,
+	}
+	for _, state := range api.AllCommandProgramStateValues() {
+		outcome, ok := outcomes[state]
+		if !ok {
+			t.Fatalf("how a lost command in state %q ends has no case here", state)
+		}
 		// The restart reads, then what happens elsewhere, then the first pass.
 		for unread := range 4 {
 			for _, published := range []bool{true, false} {
@@ -647,5 +654,44 @@ func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// passedQueue says when a pass has asked for all that is over.
+type passedQueue struct {
+	*worker.SQLQueue
+	passed chan struct{}
+}
+
+func (q passedQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
+	defer func() { q.passed <- struct{}{} }()
+	return q.SQLQueue.ResumeReadyWaits(ctx)
+}
+
+// A pass that finds no work asks the store as often as its loop declares: an
+// idle engine is judged by that number.
+func TestAnIdlePassAsksWhatItsLoopDeclares(t *testing.T) {
+	const loop = "worker.LocalWorkerPoller.askAgain"
+	f := newEndingFixture(t, false)
+	queue := passedQueue{SQLQueue: f.queue, passed: make(chan struct{}, 1)}
+	poller := worker.NewLocalWorkerPoller(queue, f.tasks, struct{ worker.WorkerExecutor }{}, worker.DefaultWorkersConfig(), struct{ worker.OutcomeRecorder }{})
+	poller.MaintenanceInterval = time.Hour
+	asked := func() int64 { return workcount.Snapshot()["store_statements_by_loop"][loop] }
+	before := asked()
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- poller.Run(ctx) }()
+	select {
+	case <-queue.passed:
+	case err := <-ended:
+		t.Fatalf("the poller ended before its first pass: %v", err)
+	}
+	got := asked() - before
+	stop()
+	<-ended
+	if _, _, declared := workcount.PeriodicGauges(); got == 0 || got != declared[loop] {
+		t.Fatalf("an idle pass asked %d times, its loop declares %d", got, declared[loop])
 	}
 }

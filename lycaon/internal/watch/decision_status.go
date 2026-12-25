@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -164,10 +163,11 @@ func closeAnsweredDecisions(ctx context.Context, s *Store, sessionID, watchID st
 		return err
 	}
 	for _, decision := range damaged {
-		if _, said := s.unreadable.LoadOrStore([2]string{decision.JobID, decision.AskedAt}, true); !said {
-			slog.ErrorContext(ctx, "a worker's question cannot be read and is left out until it is repaired",
-				"job_id", decision.JobID, "session_id", sessionID)
-		}
+		s.unreadable.LeaveOut(ctx, [2]string{decision.JobID, decision.AskedAt}, "a worker's question cannot be read and is left out until it is repaired",
+			"job_id", decision.JobID, "session_id", sessionID)
+	}
+	for _, decision := range open {
+		s.unreadable.Read([2]string{decision.JobID, decision.AskedAt})
 	}
 	asking := map[string]bool{}
 	for _, decision := range slices.Concat(open, damaged) {

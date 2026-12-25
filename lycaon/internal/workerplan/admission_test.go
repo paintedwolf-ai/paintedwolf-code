@@ -1,9 +1,12 @@
 package workerplan_test
 
 import (
+	"context"
+	"database/sql"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -179,6 +182,48 @@ func TestRoundsAreRefusedOnARunThatCannotTakeWork(t *testing.T) {
 	data := wantReject(t, outcome.ToolError(), "workflow_run_not_runnable")
 	if data["tool"] != "instruct_worker" || data["workflow_run_id"] != "run-1" || data["workflow_run_status"] != string(api.WorkflowRunStatusPaused) {
 		t.Fatalf("rejection data = %v", data)
+	}
+}
+
+// closeFirstHandle runs onBegin once, before the next transaction.
+type closeFirstHandle struct {
+	db.Handle
+	onBegin func()
+}
+
+func (h *closeFirstHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	if onBegin := h.onBegin; onBegin != nil {
+		h.onBegin = nil
+		onBegin()
+	}
+	return h.Handle.BeginTx(ctx, opts)
+}
+
+// A worker that a person closes at the same moment is out of the way as well.
+func TestAPlanDropsAWorkerSomebodyJustClosed(t *testing.T) {
+	env := newPlanEnv(t)
+	env.workflowRun(t, "run-1", "implement")
+	env.blueprintWith(gatesPlan, `[{"id":"w1","title":"First","files":["pkg/a.go"]}]`)
+	_, err := env.plan(t, "op-1", gatesPlan)
+	testutil.FailErr(t, "plan", err)
+	w, _, found, err := env.prepare(t, "w1")
+	if err != nil || !found {
+		t.Fatalf("planned worker found = %t, %v", found, err)
+	}
+	person := env.records
+	env.records = workerrecords.New(&closeFirstHandle{Handle: env.db, onBegin: func() {
+		_, err := person.Close(t.Context(), env.coord, workerrecords.Op{ID: "person"}, w.ID, "not needed")
+		testutil.FailErr(t, "close by a person", err)
+	}})
+	env.svc, err = workerplan.New(env.deps())
+	testutil.FailErr(t, "new plan service", err)
+	env.blueprintWith(gatesPlan, `[{"id":"w2","title":"Second","files":["pkg/b.go"]}]`)
+	_, err = env.plan(t, "op-2", gatesPlan)
+	testutil.FailErr(t, "plan without that work", err)
+	closed, err := person.Worker(t.Context(), env.coord, w.ID)
+	testutil.FailErr(t, "reload", err)
+	if closed.ClosedReason != "not needed" {
+		t.Fatalf("worker closed as %q want the person's reason", closed.ClosedReason)
 	}
 }
 

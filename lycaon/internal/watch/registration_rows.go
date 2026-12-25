@@ -3,7 +3,6 @@ package watch
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
@@ -34,15 +33,14 @@ func queryRegistrations(ctx context.Context, s *Store, q db.DBTX, query string, 
 		reg, err := scanRegistration(rows)
 		var unreadable *unreadableRegistrationError
 		if errors.As(err, &unreadable) {
-			if _, said := s.unreadable.LoadOrStore(unreadable.watchID, true); !said {
-				slog.ErrorContext(ctx, "a watch cannot be read and is left out until it is repaired",
-					"watch_id", unreadable.watchID, "session_id", unreadable.sessionID, "error", unreadable.cause)
-			}
+			s.unreadable.LeaveOut(ctx, unreadable.watchID, "a watch cannot be read and is left out until it is repaired",
+				"watch_id", unreadable.watchID, "session_id", unreadable.sessionID, "error", unreadable.cause)
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
+		s.unreadable.Read(reg.WatchID)
 		regs = append(regs, reg)
 	}
 	return regs, rows.Err()

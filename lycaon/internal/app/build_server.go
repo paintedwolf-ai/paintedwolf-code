@@ -217,7 +217,7 @@ func chatGrantLedger(checkpoints hitl.CheckpointManager) capabilityadmin.ChatGra
 func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJournal) error {
 	// Publish execution failures before queued follow-up work can delay the caller.
 	b.sessions.Manager.Runner.Turns.SetFailureSink(b.server.Server.Admin.Prompt.Execution.PublishTurnFailure)
-	b.sessions.Manager.Admission.SetPromotion(b.server.Server.Admin.Project.Promotion.SchedulePromotion)
+	b.sessions.Manager.Admission.SetPromotion(b.server.Server.Admin.Project.Promotion.TryRunPromotion)
 	b.sessions.Manager.Runner.Settlement.SetSandboxReconcile(b.server.Server.Admin.Project.Sandboxes.ScheduleProjectSandboxReconcile)
 	// Source views addressed by a chat end with it.
 	if err := b.sessions.Manager.Resources.RegisterDisposal("source-views", 60, func(_ context.Context, sessionID string) error {
@@ -262,8 +262,11 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
-		Run: b.server.Server.Admin.Project.Promotion.RecoverPromotions,
+		// A save waits for what uses its project, so it asks once the chats and
+		// merges of the last engine are settled.
+		Name: "project-promotions", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		After: []string{"session-turns", "worker-merge-applies"},
+		Run:   b.server.Server.Admin.Project.Promotion.RecoverPromotions,
 	}); err != nil {
 		return err
 	}

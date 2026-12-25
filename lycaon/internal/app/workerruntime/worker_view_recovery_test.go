@@ -502,6 +502,23 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	}
 }
 
+// A workspace whose tree and record are both missing is reported as gone, not as a failed read.
+func TestAWorkspaceWithoutItsRecordIsGone(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "changed\n")
+	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	if err != nil || !won {
+		t.Fatalf("fail the round: %v, %v", won, err)
+	}
+	engine := f.boot()
+	testutil.FailErr(t, "remove the tree", os.RemoveAll(task.WorkspaceRoot))
+	testutil.FailErr(t, "remove the record", os.RemoveAll(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)))
+	if _, _, _, err := engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID); !errors.Is(err, worker.ErrWorkerBranchGone) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
 	t.Helper()
 	deps := engine.BranchRetentionDeps()

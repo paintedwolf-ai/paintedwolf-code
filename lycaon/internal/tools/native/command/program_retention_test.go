@@ -229,6 +229,6 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 
 // startJob starts a supervised job and returns the ID $! would name.
 func startJob(ctx context.Context, s *ProgramSupervisor, root toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (string, error) {
-	started, err := s.StartJob(ctx, root, "background job", run)
+	started, err := s.StartJob(ctx, root, "background job", nil, run)
 	return started.ID, err
 }

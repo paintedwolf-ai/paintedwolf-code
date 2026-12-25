@@ -125,6 +125,9 @@ func (m *Service) runSessionStopLeader(ctx context.Context, rootID string, fligh
 				"panic", fmt.Sprintf("%v", r), "stack", string(debug.Stack()))
 		}
 		m.gate.Finish(rootID, flight, err)
+		if m.stopped != nil {
+			m.stopped(ctx, rootID)
+		}
 	}()
 	err = m.stopSessionTree(ctx, rootID, reason, options)
 	return err

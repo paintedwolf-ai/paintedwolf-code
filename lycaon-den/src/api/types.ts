@@ -14859,10 +14859,15 @@ export interface components {
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
             /**
-             * @description Typed recovery state when a promotion step stopped and kept its phase.
+             * @description Typed reason why the promotion stopped and kept its phase.
              * @enum {string}
              */
-            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed" | "store_failed";
+            /**
+             * @description What the save waits for while the project is in use.
+             * @enum {string}
+             */
+            waiting_for?: "chat" | "worker" | "changes" | "command" | "in_use";
             /** Format: date-time */
             updated_at: string;
         };

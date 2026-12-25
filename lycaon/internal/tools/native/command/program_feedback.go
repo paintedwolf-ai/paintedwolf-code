@@ -6,9 +6,11 @@ import (
 	"io"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -20,8 +22,8 @@ import (
 )
 
 // programFeedback renders the first native owner rejection through the program
-// feedback boundary, with the program's completed and uncertain effects.
-func programFeedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
+// feedback boundary, with the program's effects and unstarted statements.
+func programFeedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, unstarted bgprocess.UnstartedStatements, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
 	defer func() {
 		if release == nil {
 			release = func() {}
@@ -105,6 +107,7 @@ func programFeedback(ctx context.Context, run *programRun, dispatcher *ProgramDi
 		} else {
 			return nil, nil, evalErr
 		}
+		annotateUnstarted(rejection, unstarted)
 		delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, errors.Join(rejection, evalErr), nil, run.recorder)
 		if err != nil {
 			return nil, nil, errors.Join(evalErr, err)
@@ -121,6 +124,7 @@ func programFeedback(ctx context.Context, run *programRun, dispatcher *ProgramDi
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
 	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
 	annotateLiveSecretVariables(ctx, reject, run)
+	annotateUnstarted(reject, unstarted)
 	failedDelivery := func(deliveryErr error) (*ProgramRefusal, func(), error) {
 		var capacity *toolcontract.ProgramMemoryLimitError
 		if !errors.As(deliveryErr, &capacity) && !errors.Is(deliveryErr, context.Canceled) && !errors.Is(deliveryErr, context.DeadlineExceeded) {
@@ -149,6 +153,37 @@ func programFeedback(ctx context.Context, run *programRun, dispatcher *ProgramDi
 		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
 	}
 	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
+}
+
+// maxUnstartedText bounds the quoted first line of a statement.
+const maxUnstartedText = 80
+
+// unstartedStatements names what a stop kept from starting: the first
+// statement, shortened to one line, and how many there are.
+func (r *programRun) unstartedStatements(left []commandprogram.UnstartedStatement) bgprocess.UnstartedStatements {
+	if len(left) == 0 {
+		return bgprocess.UnstartedStatements{}
+	}
+	source, span := r.sourceText(left[0].SourceUnitID), left[0].Span
+	if span.StartByte < 0 || span.StartByte >= span.EndByte || span.EndByte > len(source) {
+		return bgprocess.UnstartedStatements{Count: len(left)}
+	}
+	whole := strings.TrimSpace(source[span.StartByte:span.EndByte])
+	first, _, _ := strings.Cut(whole, "\n")
+	if first = runeclamp.ClampBytes(first, maxUnstartedText); first != whole {
+		first += "…"
+	}
+	return bgprocess.UnstartedStatements{First: first, Count: len(left)}
+}
+
+func annotateUnstarted(reject *toolrejection.ToolReject, rest bgprocess.UnstartedStatements) {
+	if reject == nil || rest.Count == 0 {
+		return
+	}
+	if reject.Data == nil {
+		reject.Data = map[string]any{}
+	}
+	reject.Data["program_unstarted"], reject.Data["program_unstarted_first"] = rest.Count, rest.First
 }
 
 func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) {

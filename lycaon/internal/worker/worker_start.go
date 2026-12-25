@@ -379,7 +379,7 @@ func startingWorker(ctx context.Context, records *workerrecords.Store, p Prepare
 		return workerrecords.WorkerReceipt{WorkerID: planned.ID, Name: planned.Name}, nil
 	}
 	if p.Replaces != "" {
-		if _, err := records.Close(ctx, p.actor(), p.op("supersede"), p.Replaces, workerrecords.CloseSuperseded); err != nil {
+		if _, err := records.CloseIfOpen(ctx, p.actor(), p.op("supersede"), p.Replaces, workerrecords.CloseSuperseded); err != nil {
 			return workerrecords.WorkerReceipt{}, err
 		}
 	}

@@ -56,7 +56,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
 		return nil, err
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
-	before, err := loadProject(ctx, q, id)
+	before, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +378,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			return nil, err
 		}
 	}
-	after, err := loadProject(ctx, q, id)
+	after, err := r.loadProject(ctx, q, id)
 	if err != nil {
 		return nil, err
 	}
