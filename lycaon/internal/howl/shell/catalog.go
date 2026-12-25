@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sort"
 	"strconv"
@@ -161,7 +162,7 @@ type dotAction struct {
 
 // parseDot validates one dot command line without mutating session state so
 // preflight and execution share the exact same admission and stop outcomes.
-func (s *session) parseDot(line string) (dotAction, bool, error) {
+func parseDot(c *sql.Conn, line string) (dotAction, bool, error) {
 	if len(line) > sqlconn.MaxSQL {
 		return dotAction{}, false, fail(Unsupported, "oversized dot command")
 	}
@@ -177,7 +178,7 @@ func (s *session) parseDot(line string) (dotAction, bool, error) {
 	case ".quit":
 		return dotAction{cmd: cmd}, true, errQuit
 	case ".parameter":
-		act, err := s.parseParameter(line)
+		act, err := parseParameter(c, line)
 		return act, true, err
 	case ".tables", ".indexes", ".schema":
 		if len(fields) > 2 {
@@ -217,8 +218,8 @@ func (s *session) parseDot(line string) (dotAction, bool, error) {
 	}
 }
 
-func (s *session) parseParameter(line string) (dotAction, error) {
-	toks, _, err := sqlconn.Lex(s.store.c, line)
+func parseParameter(c *sql.Conn, line string) (dotAction, error) {
+	toks, _, err := sqlconn.Lex(c, line)
 	if err != nil {
 		return dotAction{cmd: ".parameter"}, err
 	}
@@ -259,7 +260,7 @@ func (s *session) parseParameter(line string) (dotAction, error) {
 }
 
 func (s *session) dot(ctx context.Context, line string) error {
-	act, present, parseErr := s.parseDot(line)
+	act, present, parseErr := parseDot(s.store.c, line)
 	if !present {
 		return parseErr
 	}

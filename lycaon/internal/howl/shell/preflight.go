@@ -138,7 +138,7 @@ func (f *preflight) dot(ctx context.Context, line string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, present, parseErr := f.s.parseDot(line)
+	_, present, parseErr := parseDot(f.s.store.c, line)
 	if present {
 		if err := f.count(ctx); err != nil {
 			return err
