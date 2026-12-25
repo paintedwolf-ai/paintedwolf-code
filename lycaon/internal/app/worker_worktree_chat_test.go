@@ -152,9 +152,19 @@ func (f *worktreeChatWorkerFixture) claimNextAndBranch(t *testing.T, wantJobID s
 	if wantJobID != "" && claimed.ID != wantJobID {
 		t.Fatalf("ClaimNext returned %s, want %s", claimed.ID, wantJobID)
 	}
+	if strings.TrimSpace(claimed.ChildSessionID) == "" {
+		child, err := f.app.Sessions.Store.Sessions.CreateChild(t.Context(), f.sess, wire.SpawnChildRequest{
+			AgentType: claimed.AgentType,
+			Prompt:    claimed.Prompt,
+		})
+		testutil.FailErr(t, "CreateChild", err)
+		testutil.FailErr(t, "SetChildSessionID", f.app.Workers.Queue.SetChildSessionID(t.Context(), claimed.ID, child.ID))
+		claimed.ChildSessionID = child.ID
+	}
 	branched, err := f.app.Workers.Queue.Branches.ClaimWorkerBranch(t.Context(), claimed.ID)
 	testutil.FailErr(t, "ClaimWorkerBranch", err)
 	branched.ClaimToken = claimed.ClaimToken
+	branched.ChildSessionID = claimed.ChildSessionID
 	return branched
 }
 
@@ -309,12 +319,11 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 		}
 	})
 
-	t.Run("stacked_worker_and_reader_with_branch", func(t *testing.T) {
+	t.Run("reader_worker_with_branch", func(t *testing.T) {
 		f := newWorktreeChatWorkerFixture(t, false)
-		// 1. Parent write worker
-		_, eff1, err := f.runTool(t, "task", "call-stack-parent", map[string]any{
+		_, eff1, err := f.runTool(t, "task", "call-rev-parent", map[string]any{
 			"agent_type": "implementer",
-			"name":       "parent-writer",
+			"name":       "rev-parent-writer",
 			"scope":      map[string]any{"mode": "write"},
 			"brief":      worktreeBrief("write parent.txt"),
 		})
@@ -322,9 +331,7 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 		parentClaimed := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
 		testutil.FailErr(t, "write parent.txt", os.WriteFile(filepath.Join(parentClaimed.WorkspaceRoot, "parent.txt"), []byte("from-parent\n"), 0o644))
 		parentHandle := f.completeAndHandle(t, parentClaimed)
-		t.Logf("parent completed handle=%s", parentHandle)
 
-		// 2. Reader worker with a branch (review_of parentHandle)
 		revOut, revEff, revErr := f.runTool(t, "task", "call-review-1", map[string]any{
 			"agent_type": "repo-researcher",
 			"name":       "wt-reviewer",
@@ -346,8 +353,22 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 			t.Errorf("reviewer with branch did NOT see parent.txt from sealed result")
 		}
 		_, _ = f.app.Workers.Queue.Complete(t.Context(), revClaimed, wire.WorkerResult{Status: "complete", Summary: "reviewed"})
+	})
 
-		// 3. Stacked write worker on parentHandle
+	t.Run("stacked_worker_on_another_workers_result", func(t *testing.T) {
+		f := newWorktreeChatWorkerFixture(t, false)
+		_, eff1, err := f.runTool(t, "task", "call-stack-parent", map[string]any{
+			"agent_type": "implementer",
+			"name":       "parent-writer",
+			"scope":      map[string]any{"mode": "write"},
+			"brief":      worktreeBrief("write parent.txt"),
+		})
+		testutil.FailErr(t, "spawn parent", err)
+		parentClaimed := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+		testutil.FailErr(t, "write parent.txt", os.WriteFile(filepath.Join(parentClaimed.WorkspaceRoot, "parent.txt"), []byte("from-parent\n"), 0o644))
+		parentHandle := f.completeAndHandle(t, parentClaimed)
+		t.Logf("parent completed handle=%s", parentHandle)
+
 		stackOut, stackEff, stackErr := f.runTool(t, "task", "call-stack-child", map[string]any{
 			"agent_type": "implementer",
 			"name":       "stacked-writer",
