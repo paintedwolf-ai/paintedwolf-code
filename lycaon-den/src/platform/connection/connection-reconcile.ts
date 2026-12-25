@@ -27,8 +27,6 @@ type ReconcilePorts = {
   resubscribeForeground(appStore: AppStore): void;
 };
 export function createConnectionReconcile(host: Pick<ConnectionHost, "generation" | "client" | "connection" | "assertCurrent" | "handshake">, ports: ReconcilePorts) {
-  /** Read-only project registry for actions that resolve path → id. */
-
   /** The host answered that a chat is gone: retire it and leave its conversation. */
   function handleSessionGone(scope: SessionScope): void {
     ports.retire()?.session(scope);
