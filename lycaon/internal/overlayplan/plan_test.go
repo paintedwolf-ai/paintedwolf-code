@@ -79,12 +79,12 @@ func TestOverlayPlansOnlyJudgeWhatCanLand(t *testing.T) {
 			if !slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
 				continue
 			}
-			if status == api.WorkerMergeStatusPending {
+			if status.IsUnclaimed() {
 				admitted = append(admitted, id)
 			}
 			if job == api.WorkerStatusComplete {
 				listed = append(listed, id)
-				if status == api.WorkerMergeStatusPending {
+				if status.IsUnclaimed() {
 					suggested = append(suggested, id)
 				}
 			}
