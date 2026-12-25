@@ -209,19 +209,36 @@ func (c *changedFile) apply(t *testing.T, plan *sourcerewind.Operation) {
 	testutil.FailErr(t, "undo", c.rewind.Apply(t.Context(), c.project, plan, func() error { return nil }))
 }
 
-// An earlier undo decides nothing: the format it went back to is still that of
-// the turn undone now.
+// An earlier undo decides nothing, wherever the turn that it took back stood: the
+// format it went back to is still that of whoever chose it.
 func TestSourceRewindAfterAnotherUndoGivesBackTheTurnsOwnFormat(t *testing.T) {
 	eachFormat(t, func(t *testing.T, first, second, third string, write func([]string, string) string) {
-		f := newChangedFile(t, first, write)
-		f.change(t, 0, fileChange{undoneChat, second})
-		f.change(t, 1, fileChange{person, second})
-		f.change(t, 2, fileChange{stayChat, third})
-		later, err := f.rewind.Prepare(t.Context(), f.project, stayChat, f.anchors[stayChat])
-		testutil.FailErr(t, "preview the later turn's undo", err)
-		f.apply(t, later)
-		f.lines[2], f.format = strings.TrimSuffix(f.lines[2], " by "+stayChat), second
-		f.wantUndone(t, first)
+		for name, tc := range map[string]struct {
+			changes []fileChange
+			// earlier is what the undo of the other chat's turn left.
+			earlier string
+		}{
+			"of a later turn":    {[]fileChange{{undoneChat, second}, {person, second}, {stayChat, third}}, second},
+			"of an earlier turn": {[]fileChange{{stayChat, second}, {undoneChat, second}, {person, second}}, first},
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := newChangedFile(t, first, write)
+				for line, change := range tc.changes {
+					f.change(t, line, change)
+				}
+				other, err := f.rewind.Prepare(t.Context(), f.project, stayChat, f.anchors[stayChat])
+				testutil.FailErr(t, "preview the other turn's undo", err)
+				f.apply(t, other)
+				for i, line := range f.lines {
+					f.lines[i] = strings.TrimSuffix(line, " by "+stayChat)
+				}
+				f.format = tc.earlier
+				if got, want := f.disk(t, "a.txt"), write(f.lines, tc.earlier); got != want {
+					t.Fatalf("the other undo left %q, want %q", got, want)
+				}
+				f.wantUndone(t, first)
+			})
+		}
 	})
 }
 
