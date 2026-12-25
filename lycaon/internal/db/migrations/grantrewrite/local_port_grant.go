@@ -219,7 +219,7 @@ func rewriteLegacyPortChatDelta(d map[string]any, listField string, listen, conn
 		}
 		if i > 0 {
 			if baseID, _ := g["id"].(string); baseID != "" {
-				g["id"] = derivedExtraGrantID(baseID, i)
+				g["id"] = DerivedExtraGrantID(baseID, i)
 			}
 		}
 		if ttl := d["ttl_seconds"]; ttl != nil {
