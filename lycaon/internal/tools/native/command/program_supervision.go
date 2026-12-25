@@ -87,15 +87,15 @@ func (s *ProgramSupervisor) Jobs(sessionID, projectID string) *SessionJobs {
 	return jobs
 }
 
-// jobRest is what a job's stop kept from starting: its record of starts and
+// jobRest is what a job that ended did not start: its record of starts and
 // how its program names statements.
 type jobRest struct {
 	starts *commandprogram.StatementStarts
 	name   func([]commandprogram.UnstartedStatement) bgprocess.UnstartedStatements
 }
 
-func (r *jobRest) after(err error) bgprocess.UnstartedStatements {
-	if r == nil || err == nil {
+func (r *jobRest) unstarted() bgprocess.UnstartedStatements {
+	if r == nil {
 		return bgprocess.UnstartedStatements{}
 	}
 	return r.name(r.starts.Unstarted())
