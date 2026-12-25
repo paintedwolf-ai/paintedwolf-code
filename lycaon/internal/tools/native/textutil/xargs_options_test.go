@@ -102,24 +102,16 @@ func (printfChild) RunNested(_ context.Context, _ commandprogram.OperationReques
 	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectAttempted}, err
 }
 
-func quotedWords(words []string) string {
-	out := make([]string, len(words))
-	for i, word := range words {
-		out[i] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
-	}
-	return strings.Join(out, " ")
-}
-
-// Any two options the catalogue declares for xargs, in either order, give the
-// output, trace and success of GNU xargs, whatever the input holds. Options
-// that ask for different batches are refused, where GNU drops one of them.
-func TestXargsOptionPairsAgainstGNU(t *testing.T) {
-	t.Parallel()
+// gnuXargs runs GNU xargs and gives its output, its standard error and whether
+// it succeeded.
+func gnuXargs(t *testing.T) func(t *testing.T, words []string, stdin string) (string, string, bool) {
+	t.Helper()
 	reference, ok := gnuref.GNUReference(t.Context(), "xargs", gnuref.GNUFindutils, "v0")
 	if !ok {
 		t.Fatal("the comparison requires xargs from GNU findutils on PATH")
 	}
-	gnu := func(t *testing.T, words []string, stdin string) (string, string, bool) {
+	return func(t *testing.T, words []string, stdin string) (string, string, bool) {
+		t.Helper()
 		cmd := exec.CommandContext(t.Context(), reference, words...)
 		cmd.Args[0] = "xargs"
 		cmd.Env = []string{"LC_ALL=C.UTF-8", "PATH=" + filepath.Dir(reference) + ":/usr/bin:/bin"}
@@ -135,6 +127,22 @@ func TestXargsOptionPairsAgainstGNU(t *testing.T) {
 		said := strings.ReplaceAll(stderr.String(), filepath.Base(reference)+": ", "xargs: ")
 		return stdout.String(), said, err == nil
 	}
+}
+
+func quotedWords(words []string) string {
+	out := make([]string, len(words))
+	for i, word := range words {
+		out[i] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	return strings.Join(out, " ")
+}
+
+// Any two options the catalogue declares for xargs, in either order, give the
+// output, trace and success of GNU xargs for each of xargsInputs. Options that
+// ask for different batches are refused, where GNU drops one of them.
+func TestXargsOptionPairsAgainstGNU(t *testing.T) {
+	t.Parallel()
+	gnu := gnuXargs(t)
 	options := slices.DeleteFunc(xargsOptions(t), func(o xargsOption) bool { return o.key == "-J" }) // BSD only
 	command := []string{"printf", "<%s>", "[{}]"}
 	for _, first := range options {
@@ -168,6 +176,33 @@ func TestXargsOptionPairsAgainstGNU(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Three inputs get another answer than GNU's on purpose: the end marker counts
+// on a last line that no newline ends, an escaped blank is part of its item and
+// does not continue the line, and a quote that opens at the end is refused.
+func TestXargsAnswersThatDifferFromGNU(t *testing.T) {
+	gnu := gnuXargs(t)
+	for _, c := range []struct {
+		option              []string
+		stdin, theirs, ours string
+		refused             bool
+	}{
+		{[]string{"-E", "STOP"}, "a STOP", "<-><a><STOP>", "<-><a>", false},
+		{[]string{"-L", "1"}, "a\\ \nb\n", "<-><a ><b>", "<-><a ><-><b>", false},
+		{nil, "'", "<->", "", true},
+		{nil, "a\n'", "<-><a>", "", true},
+	} {
+		words := slices.Concat(c.option, []string{"printf", "<%s>", "-"})
+		if stdout, stderr, ok := gnu(t, words, c.stdin); !ok || stdout != c.theirs {
+			t.Errorf("GNU xargs %q with %q: %q, %q", words, c.stdin, stdout, stderr)
+		}
+		h := newHarness(t)
+		h.nested = printfChild{}
+		if r := h.run("xargs "+quotedWords(words), c.stdin); (r.err != nil) != c.refused || r.stdout != c.ours {
+			t.Errorf("xargs %q with %q: %q, %v", words, c.stdin, r.stdout, r.err)
+		}
 	}
 }
 

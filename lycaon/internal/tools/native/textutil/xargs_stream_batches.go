@@ -67,7 +67,7 @@ func (b *xargsBatcher) next() (commandprogram.Fields, error) {
 		}
 		if item.present {
 			if strings.IndexByte(item.value, 0) >= 0 {
-				return nil, b.inv.usage(b.inv.commandWord(), "items without NUL bytes")
+				return nil, b.inv.usage(b.inv.commandWord(), "items without NUL bytes, or -0, which ends an item at each")
 			}
 			if b.plan.replacing {
 				argv, err := b.plan.replaced(b.inv, b.command, item.value)

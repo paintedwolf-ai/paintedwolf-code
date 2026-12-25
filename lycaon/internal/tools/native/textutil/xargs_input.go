@@ -20,6 +20,9 @@ type xargsSyntax struct {
 	marker string
 }
 
+// quotesAsText names the options for input whose quotes are part of its items.
+const quotesAsText = "-0 or -d '\\n', which read quotes as text"
+
 // xargsInput keeps one bounded item and the quoting state between reads.
 type xargsInput struct {
 	inv             *invocation
@@ -85,7 +88,7 @@ func (in *xargsInput) next() (xargsItem, error) {
 				quote = 0
 				continue
 			case quote != 0 && b == '\n':
-				return xargsItem{}, in.inv.usage(in.inv.commandWord(), "input with matched quotes on one line")
+				return xargsItem{}, in.inv.usage(in.inv.commandWord(), "input with each quote closed on its line, or "+quotesAsText)
 			case quote == 0 && (b == '\'' || b == '"'):
 				quote, present, in.blankEnd = b, true, false
 				continue
@@ -111,7 +114,7 @@ func (in *xargsInput) last(value string, quote byte) (xargsItem, error) {
 	in.ended = true
 	switch {
 	case quote != 0:
-		return xargsItem{}, in.inv.usage(in.inv.commandWord(), "input with matched quotes")
+		return xargsItem{}, in.inv.usage(in.inv.commandWord(), "input with each quote closed, or "+quotesAsText)
 	case value == "" || in.marks(value):
 		return xargsItem{}, io.EOF
 	}
