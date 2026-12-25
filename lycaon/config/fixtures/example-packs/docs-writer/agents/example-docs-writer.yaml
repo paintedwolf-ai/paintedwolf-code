@@ -2,7 +2,6 @@ id: example-docs-writer
 name: Example Docs Writer
 description: Writes docs from code that already exists. No commands, no code edits.
 tool_profile: example_docs_only
-exec_mode: none
 topology_roles:
   - worker
 spawn:
