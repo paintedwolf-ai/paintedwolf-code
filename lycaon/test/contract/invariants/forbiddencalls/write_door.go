@@ -209,7 +209,7 @@ var doorExemptions = []invariants.Exemption{
 const runVarsHome = "internal/workflow/runstate/variables.go"
 
 // runVarsCallerHoldsLock participates in a wider caller-managed critical section.
-const runVarsCallerHoldsLock = "stampLocked"
+const runVarsCallerHoldsLock = "StampLocked"
 
 var runVars = []invariants.Invariant{{
 	// Scaffold vars are written only by the primitive, which loads the run

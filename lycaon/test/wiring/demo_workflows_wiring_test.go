@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -159,8 +160,8 @@ func TestBugbashWorkflowEndToEnd(t *testing.T) {
 	if run.CurrentPhase != "approve" {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
-	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir)
-	testutil.FailErr(t, "SyncHumanApproval approve", err)
+	run, err = planapproval.AsShown(ctx, h.Workflows.Manager.Approvals, h.Workflows.Manager.Store.Runs, run.ID, dir)
+	testutil.FailErr(t, "approve plan", err)
 
 	child, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "get implementation child", err)

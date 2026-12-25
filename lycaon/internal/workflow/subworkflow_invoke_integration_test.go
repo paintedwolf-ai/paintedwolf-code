@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
@@ -48,8 +49,8 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, parent.BlueprintPath)
 	parent, err = advancePlanToApprovePhase(ctx, mgr, parent)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	parent, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), parent.ID, dir)
-	testutil.FailErr(t, "SyncHumanApproval", err)
+	parent, err = planapproval.AsShown(workflowCaller(t, sessStore), mgr.Approvals, mgr.Store.Runs, parent.ID, dir)
+	testutil.FailErr(t, "approve plan", err)
 
 	parentRow, err := wfStore.Runs.Get(ctx, parent.ID)
 	testutil.FailErr(t, "Get parent", err)
@@ -183,8 +184,8 @@ func TestChildCompleteAutoFinishesParentPlan(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
-	testutil.FailErr(t, "SyncHumanApproval", err)
+	run, err = planapproval.AsShown(workflowCaller(t, repositories), mgr.Approvals, mgr.Store.Runs, run.ID, projectDir)
+	testutil.FailErr(t, "approve plan", err)
 	parentID := run.ID
 
 	child, err := mgr.Store.Runs.ActiveBySession(ctx, "sess-1")
@@ -236,8 +237,8 @@ func TestExitChildRunResumesParent(t *testing.T) {
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanToApprovePhase", err)
-	run, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
-	testutil.FailErr(t, "SyncHumanApproval", err)
+	run, err = planapproval.AsShown(workflowCaller(t, repositories), mgr.Approvals, mgr.Store.Runs, run.ID, projectDir)
+	testutil.FailErr(t, "approve plan", err)
 	parentID := run.ID
 	child, err := mgr.Store.Runs.ActiveBySession(ctx, "sess-1")
 	testutil.FailErr(t, "GetActive child", err)
