@@ -262,7 +262,7 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 
 const declarationStoreDirName = "declarations-v1"
 
-// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode)
+// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
 	stamp := directoryStampOf(info)
@@ -411,11 +411,11 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 			if !declindex.PathInSubtree(e.Path, subtree) {
 				continue
 			}
+			// The structural index is not updated on in-place content edits, so
+			// it supplies file membership only and never offers size/mtime as
+			// freshness proof.
 			out = append(out, declindex.DiscoveredFile{
-				Path:            e.Path,
-				RevisionKey:     declindex.CatalogMetaPrefix(e.Size, e.Modified),
-				CatalogMetaOnly: true,
-				Size:            e.Size,
+				Path: e.Path,
 			})
 		}
 		if len(entries) < TreeFilePageLimit {
