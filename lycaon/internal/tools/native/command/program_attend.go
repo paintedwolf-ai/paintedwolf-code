@@ -442,7 +442,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
 	}
-	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
+	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evaluated.Unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
 		return programSettlement{}, errors.Join(feedbackErr, settleErr)

@@ -67,6 +67,8 @@ type frame struct {
 	functions  int
 	sources    int
 	returnable bool
+	// job marks the frames of a background job.
+	job bool
 	// errexitIgnored marks contexts whose failure never exits: conditions,
 	// the non-final side of && and ||, and negated statements.
 	errexitIgnored bool
