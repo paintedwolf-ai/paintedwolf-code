@@ -119,8 +119,8 @@ func (m *Asks) answeredInRuns(ctx context.Context, sessionID string) ([]runstate
 }
 
 // answerWaits reports whether the chat still holds the question, as the card of
-// a workflow or the call of the model, and the model has no answer to it: neither in a message of its own, nor in a call's result
-// that was recorded with it.
+// a workflow or the call of the model, and the model has no answer to it:
+// neither in a message of its own nor in a call's result recorded with it.
 func (m *Asks) answerWaits(ctx context.Context, sessionID string, ask runstate.CoordinatorAsk) (bool, error) {
 	if _, err := m.TranscriptStore.GetMessage(ctx, sessionID, answerMessageID(ask)); err == nil {
 		return false, nil
