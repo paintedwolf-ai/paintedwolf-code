@@ -16,9 +16,19 @@ type sarifRun struct {
 	Results *[]*sarifResult `json:"results"`
 }
 
-// sarifLocation avoids go-sarif's uint Location.ID; SARIF 2.1.0 defaults id to -1.
+// sarifLocation avoids go-sarif's uint Location.ID and ArtifactLocation.Index;
+// SARIF 2.1.0 defaults both to -1.
 type sarifLocation struct {
-	PhysicalLocation *sarif.PhysicalLocation `json:"physicalLocation"`
+	PhysicalLocation *sarifPhysicalLocation `json:"physicalLocation"`
+}
+
+type sarifPhysicalLocation struct {
+	ArtifactLocation *sarifArtifactLocation `json:"artifactLocation"`
+	Region           *sarif.Region          `json:"region"`
+}
+
+type sarifArtifactLocation struct {
+	URI *string `json:"uri"`
 }
 
 func sarifToLocations(in []*sarifLocation) []*sarif.Location {
@@ -31,7 +41,14 @@ func sarifToLocations(in []*sarifLocation) []*sarif.Location {
 			out = append(out, nil)
 			continue
 		}
-		out = append(out, &sarif.Location{PhysicalLocation: loc.PhysicalLocation})
+		var pl *sarif.PhysicalLocation
+		if loc.PhysicalLocation != nil {
+			pl = &sarif.PhysicalLocation{Region: loc.PhysicalLocation.Region}
+			if loc.PhysicalLocation.ArtifactLocation != nil {
+				pl.ArtifactLocation = &sarif.ArtifactLocation{URI: loc.PhysicalLocation.ArtifactLocation.URI}
+			}
+		}
+		out = append(out, &sarif.Location{PhysicalLocation: pl})
 	}
 	return out
 }
