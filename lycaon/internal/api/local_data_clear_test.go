@@ -34,7 +34,9 @@ func TestClearingSaysThatAProgramKeepsFiles(t *testing.T) {
 			registry.SetSessionScratchReclaim(func(context.Context) error { return tc.failure })
 			data := &LocalData{localData: registry, responses: &httpio.Responder{Logger: slog.Default()}}
 			w := httptest.NewRecorder()
-			data.handleClearLocalData(w, httptest.NewRequest(http.MethodPost, "/v1/local-data/clear", strings.NewReader(`{"buckets":["session_scratch"]}`)))
+			r := httptest.NewRequest(http.MethodPost, "/v1/local-data/clear", strings.NewReader(`{"buckets":["session_scratch"]}`))
+			r.Header.Set("Content-Type", httpio.MediaTypeJSON)
+			data.handleClearLocalData(w, r)
 			var cleared wire.LocalDataClearResponse
 			testutil.FailErr(t, "decode", json.NewDecoder(w.Body).Decode(&cleared))
 			if len(cleared.Results) != 1 || cleared.Results[0].OK || cleared.Results[0].Code != tc.code || cleared.Results[0].Message == "" {
