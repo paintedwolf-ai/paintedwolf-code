@@ -142,19 +142,18 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 	}
 }
 
-// A chat that loses the permission to its folder says so and works again once
-// it has it back.
-func TestSaveNamesALostPermission(t *testing.T) {
+// A chat whose folder is gone says so and works again once it is back.
+func TestSaveNamesAMissingFolder(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
 	d := NewDirectory(dir, func() error { return os.Mkdir(dir, 0o700) })
 	t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 	testutil.FailErr(t, "capture", openChat(t, d))
 	testutil.FailErr(t, "first save", saveIn(t.Context(), d))
-	testutil.FailErr(t, "take the permission", os.Chmod(dir, 0o000))
+	testutil.FailErr(t, "move the folder away", os.Rename(dir, dir+".away"))
 	err := saveIn(t.Context(), d)
-	testutil.FailErr(t, "give it back", os.Chmod(dir, 0o700))
-	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), ledgerName) {
-		t.Fatalf("save without permission = %v, want one that names the file and the missing permission", err)
+	testutil.FailErr(t, "move it back", os.Rename(dir+".away", dir))
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), ledgerName) {
+		t.Fatalf("save without the folder = %v, want one that names the file and what is missing", err)
 	}
 	testutil.FailErr(t, "next save", saveIn(t.Context(), d))
 }
