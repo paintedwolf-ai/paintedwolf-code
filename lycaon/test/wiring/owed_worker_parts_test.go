@@ -17,12 +17,18 @@ func TestAWorkersPartsAreShownWithItsLastRound(t *testing.T) {
 	h.Start(t)
 	session := startOwedWork(t, h, model)
 	model.work.Open()
-	testutil.WaitFor(t, "every round has ended", func() bool {
-		all, _ := owedCounts(t, h, session)
-		return all == parts+1
+	testutil.WaitFor(t, "the worker carries on no further", func() bool {
+		// A round that carries on opens the next one as it settles.
+		var ended bool
+		testutil.FailErr(t, "read rounds", h.DB.QueryRowContext(t.Context(),
+			`SELECT count(*) > 0 AND count(*) = count(settled_at) FROM worker_rounds`).Scan(&ended))
+		return ended
 	})
 	waitForOwedShown(t, h, session, owedWorker.last())
 
+	if rounds, _ := owedCounts(t, h, session); rounds != parts+1 {
+		t.Fatalf("%d rounds were owed, want %d", rounds, parts+1)
+	}
 	var messages, hostTurns int
 	testutil.FailErr(t, "count messages and turns", h.DB.QueryRowContext(t.Context(), `SELECT
 		(SELECT count(DISTINCT closed_ref) FROM owed_results WHERE session_id = ?1),

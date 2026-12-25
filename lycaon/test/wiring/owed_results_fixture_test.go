@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/owedresults"
@@ -154,9 +155,9 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 		return owedCall("ask-1", "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
 	}
 	if m.parts.Add(-1) >= 0 {
-		return &modelcall.Completion{Content: MockWorkerCompletionJSON("partial", "Read half of main.go.", []string{"main.go half read"})}, nil
+		return owedReport("partial", "Read half of main.go.", "The other half is unread."), nil
 	}
-	return &modelcall.Completion{Content: MockWorkerCompletionJSON("complete", "Read main.go.", []string{"main.go read"})}, nil
+	return owedReport("complete", "Read main.go."), nil
 }
 
 func (m *owedModel) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -172,6 +173,14 @@ func (m *owedModel) Stream(ctx context.Context, req modelcall.CompletionRequest)
 
 func owedCall(id, tool string, args map[string]any) *modelcall.Completion {
 	return &modelcall.Completion{ToolCalls: []wire.ToolCall{{ID: id, Name: tool, Args: args}}}
+}
+
+// owedReport ends a round the way a worker does, so the finish that is owed is
+// its report and not a failed round.
+func owedReport(status, brief string, risks ...any) *modelcall.Completion {
+	return owedCall(uuid.NewString(), "complete_leg", map[string]any{
+		"leg_status": status, "brief": brief, "objectives_met": []any{brief}, "remaining_risk": append([]any{}, risks...),
+	})
 }
 
 func calledTool(messages []wire.Message, tool string) bool {
