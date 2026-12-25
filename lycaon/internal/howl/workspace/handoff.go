@@ -14,8 +14,9 @@ type peerRegistry interface {
 // Assignment binds both opaque actor views, one attachment and the exact
 // ledger generations displayed at review. Guard is the host task owner's
 // noninteractive assignment check held through the destination commit. Admit
-// runs each check and the commit while the chat admits new work. The copy
-// between them does not hold the chat, so stopping the chat ends the copy.
+// runs each check and the commit while the chat admits new work: a stop in
+// progress refuses them. The copy between them does not hold up a stop, and
+// ends when its caller leaves.
 type Assignment struct {
 	ID, Table, As, From, To                    string
 	Project, SourceSession, DestinationSession string
