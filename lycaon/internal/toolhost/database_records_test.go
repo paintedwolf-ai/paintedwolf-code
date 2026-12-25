@@ -576,11 +576,13 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
 	requireRecordsReadOnly(t, "rootless live recovery", ddlOut, *observed)
 
-	// Python code needs a folder to run in, so without one it is refused and
-	// only modules of the image run.
-	var refusal *toolrejection.ToolReject
-	if _, err := f.Invoke(t, ctx, "python", map[string]any{"code": "print(1)"}, runner.Run); !errors.As(err, &refusal) || refusal.Code != policycode.CwdOutOfScope {
-		t.Fatalf("python code without a folder = %v, want %s", err, policycode.CwdOutOfScope)
+	// Python code starts in the session scratch folder and reads the records.
+	code := `import os, sqlite3
+with sqlite3.connect(os.path.join(os.environ["db"], "records.db")) as con:
+    print(con.execute("SELECT count(*) FROM pragma_table_list WHERE name='messages'").fetchone()[0], len(con.execute("SELECT message_id FROM messages").fetchall()) >= 0)
+`
+	if got := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": code}); got.Stdout != "1 True\n" {
+		t.Fatalf("records read from Python without a folder: %+v", got)
 	}
 	// Structured guidance consistency: buildPortablePythonRequest omits database help
 	// when no workspace root is matched, authorizes only records.db, and

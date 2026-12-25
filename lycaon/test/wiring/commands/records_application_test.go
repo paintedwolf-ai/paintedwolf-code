@@ -327,6 +327,59 @@ func TestApplicationSavedRecordRowsStayUntrusted(t *testing.T) {
 	}
 }
 
+// A program that catches a refused copy still saves nothing it staged, before
+// or after the refusal, in the database or in files.
+func TestApplicationCaughtCopyRefusalSavesNothing(t *testing.T) {
+	r := newRecordsRoots(t)
+	_, err := r.run.h.Store.Sessions.SetMode(t.Context(), r.run.session, wire.SessionModeAgent)
+	testutil.FailErr(t, "let the session write", err)
+	for _, copies := range []bool{false, true} {
+		t.Run(fmt.Sprintf("copies=%t", copies), func(t *testing.T) {
+			made := filepath.Join(r.run.dir, "made.txt")
+			out := recordsTurn(t, r.run, recordScript(fmt.Sprintf(`import os, sqlite3
+db = os.environ["db"]
+root = sqlite3.connect(f"{db}/alpha.db")
+root.execute("CREATE TABLE before_copy(x)")
+root.commit()
+with open("made.txt", "w") as f:
+    f.write("made")
+if %s:
+    rows = sqlite3.connect(f"{db}/records.db").execute("SELECT body FROM messages").fetchall()
+    assert rows
+    try:
+        root.execute("CREATE TABLE copied(body)")
+        root.executemany("INSERT INTO copied VALUES(?)", rows)
+        root.commit()
+    except sqlite3.DatabaseError as err:
+        print("refused~" + err.host_code)
+        root.rollback()
+try:
+    root.execute("CREATE TABLE after_copy(x)")
+    root.commit()
+except sqlite3.DatabaseError:
+    pass
+`, map[bool]string{false: "False", true: "True"}[copies])))
+			if copies != strings.Contains(fmt.Sprintf("%+v", out[0]), policycode.CommandRecordsCopyRefused.String()) {
+				t.Fatalf("refusal reported=%t, want %t: %+v", !copies, copies, out[0])
+			}
+			saved := recordsTurn(t, r.run, wiring.CitableStep{Command: `sqlite3 -readonly "$db/alpha.db" "SELECT count(*) FROM sqlite_schema WHERE name IN ('before_copy','copied','after_copy')"`})
+			want := "2"
+			if copies {
+				want = "0"
+			}
+			if got := strings.TrimSpace(completedProbeStdout(t, saved[0], "command")); got != want {
+				t.Errorf("saved tables = %s, want %s", got, want)
+			}
+			if _, err := os.Stat(made); (err == nil) == copies {
+				t.Errorf("file saved = %t, want %t", err == nil, !copies)
+			}
+			if !copies {
+				recordsTurn(t, r.run, wiring.CitableStep{Command: `sqlite3 "$db/alpha.db" "DROP TABLE before_copy; DROP TABLE after_copy"; rm made.txt`})
+			}
+		})
+	}
+}
+
 func TestApplicationRecordsListWorkflowTemplates(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
