@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-// Reader exposes a single serialized, read-only workspace to host integrations.
+// Reader exposes a single serialized workspace to host integrations.
 // It retains only connection-local TEMP effects. One cursor may be active.
 type Reader struct {
 	mu     sync.Mutex
@@ -41,16 +41,28 @@ type Parameters struct {
 func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
 	in.Previews = nil
 	in.AdmitWrite = nil
+	return OpenSession(ctx, in, true)
+}
+
+// OpenSession opens a serialized workspace connection. When readOnly is false,
+// persistent writes follow the same admission, transaction, and invocation
+// CopyState rules as Run.
+func OpenSession(ctx context.Context, in Invocation, readOnly bool) (*Reader, error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
 	in.Stdout, in.Stderr = io.Discard, io.Discard
-	s, err := openWorkspace(ctx, in, in.Args[0], true)
+	s, err := openWorkspace(ctx, in, in.Args[0], readOnly)
 	if err != nil {
 		return nil, &diagnostic{err}
 	}
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+	}
+	if !readOnly {
+		if err = s.store.deliverIntents(ctx); err != nil {
+			return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+		}
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil

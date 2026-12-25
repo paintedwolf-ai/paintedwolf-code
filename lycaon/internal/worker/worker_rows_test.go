@@ -24,8 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -385,7 +385,7 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
 		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Settles: recordrelations.SettleCommit,
-		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRequested, "stop_reason": reason}, Copied: f.copied,
+		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": nil}, Values: map[string]any{"stop": stopRowRequested, "stop_reason": reason}, Copied: f.copied,
 	}}, f.admission(call))
 	if err != nil {
 		return err

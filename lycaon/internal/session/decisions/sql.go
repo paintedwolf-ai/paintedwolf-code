@@ -104,8 +104,8 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 			if err := tx.Commit(); err != nil {
 				return api.WorkerDecisionRequest{}, err
 			}
-			if s.onPut != nil {
-				s.onPut(ctx, existing)
+			if s.changed != nil {
+				s.changed(ctx, decision.ChildSessionID)
 			}
 			return existing, nil
 		}

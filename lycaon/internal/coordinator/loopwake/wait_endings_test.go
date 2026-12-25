@@ -432,7 +432,7 @@ func TestAReadInstructionLeavesItsWorkerWaiting(t *testing.T) {
 	f := newEndingFixture(t, true)
 	instruction := f.instruct()
 	reader := workerrecords.Actor{SessionID: endingSession, Role: workerrecords.RoleWorker, PrincipalID: endingSession}
-	_, err := f.records.Messages.RecordReads(t.Context(), reader, []workerrecords.MessageRef{instruction}, workerrecords.ReadSourcePresented, "response")
+	_, err := f.records.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{instruction}}, "response")
 	testutil.FailErr(t, "read the instruction", err)
 	leaseID := f.armWait(time.Time{})
 	f.pass()

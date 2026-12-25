@@ -68,7 +68,7 @@ const (
 	workerStopping  = "stopping"
 	workerWithdrawn = "withdrawn"
 
-	stopRequested = "requested"
+	stopRowRequested = "requested"
 )
 
 // WorkerRowPreparer completes the starts that one tool call's rows ask for.
@@ -194,7 +194,7 @@ func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any
 			args["results_ahead"] = ahead
 		}
 		return toolcontract.ToolTask, args, nil
-	case r.Values["stop"] == stopRequested && r.Before["stop"] != stopRequested:
+	case r.Values["stop"] == stopRowRequested && r.Before["stop"] != stopRowRequested:
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason := r.Values["stop_reason"]; reason != nil && reason != "" {
 			args["reason"] = reason

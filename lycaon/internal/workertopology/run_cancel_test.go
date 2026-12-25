@@ -395,9 +395,10 @@ func TestCancelOfARunEndsAWorkerThatWaitsForADecision(t *testing.T) {
 	testutil.FailErr(t, "dispatch", err)
 	testdbseed.InsertChildSession(t, f.sqlDB, "asking", f.run.SessionID)
 	testutil.FailErr(t, "bind the child", f.sql.SetChildSessionID(t.Context(), unit.JobID, "asking"))
-	testutil.FailErr(t, "ask", sessiondecisions.NewSQL(f.sqlDB).Put(t.Context(), api.WorkerDecisionRequest{
+	_, err = sessiondecisions.NewSQL(f.sqlDB).Put(t.Context(), api.WorkerDecisionRequest{
 		WorkerID: unit.JobID, ChildSessionID: "asking", Question: "Which one?", Options: []string{"one", "two"},
-	}))
+	})
+	testutil.FailErr(t, "ask", err)
 	claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
 	won, err := f.sql.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "which one"})

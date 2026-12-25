@@ -147,7 +147,9 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		return env
 	}
 	env.Subject = jobID
-	if task, ok := m.TaskByID(jobID); ok {
+	if task, ok, err := m.TaskByID(ctx, jobID); err != nil {
+		slog.WarnContext(ctx, "load worker job for coordinator envelope", "job_id", jobID, "error", err)
+	} else if ok {
 		env.CompletedAt = task.CompletedAt
 	}
 	if digest := m.digests.Take(jobID); digest != "" {

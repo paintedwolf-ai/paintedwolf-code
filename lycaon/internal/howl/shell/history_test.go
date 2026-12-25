@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Model append-only transactions as lists of values grouped by publication.

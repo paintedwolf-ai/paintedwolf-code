@@ -143,7 +143,7 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 			cfg := worker.DefaultWorkersConfig()
 			cfg.Poller.MaintenanceIntervalMs = int(time.Hour / time.Millisecond)
 			log := &deliveryLog{}
-			poller := worker.NewLocalWorkerPoller(services.Queue, services.Tasks, log, cfg, log)
+			poller := worker.NewLocalWorkerPoller(c.queue, c.tasks, log, cfg, log)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- poller.Run(ctx) }()

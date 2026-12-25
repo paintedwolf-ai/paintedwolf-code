@@ -226,6 +226,10 @@ func (e emptySources) WorkerRounds(context.Context, string) ([]workerrecords.Rou
 	return nil, nil, e.err
 }
 
+func (e emptySources) MessageStates(context.Context, string) (map[int64]workerrecords.MessageState, error) {
+	return nil, e.err
+}
+
 func (e emptySources) Reservations(context.Context, string) ([]api.BoardReservationEntry, error) {
 	return nil, e.err
 }

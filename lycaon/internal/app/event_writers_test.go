@@ -130,10 +130,10 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	_, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)}, claimed.ClaimToken, "", false, "", "", "")
 	testutil.FailErr(t, "complete part of a job", err)
 	failed := startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	_, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "", "")
+	_, _, err = jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "", "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "", nil)
+	_, err = jobs.CancelJob(ctx, "job-canceled", nil, "")
 	testutil.FailErr(t, "cancel job", err)
 
 	// A workflow's reviewer works on that result and asks its coordinator to
@@ -368,10 +368,10 @@ func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	jobs := worker.NewSQLStore(store)
 	startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	failed, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "kept-failed", "")
+	failed, _, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "kept-failed", "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled", nil)
+	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled")
 	testutil.FailErr(t, "cancel job", err)
 	if !failed || !canceled {
 		t.Fatalf("failed = %v, canceled = %v, want both committed", failed, canceled)

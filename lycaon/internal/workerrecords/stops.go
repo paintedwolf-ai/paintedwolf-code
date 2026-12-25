@@ -94,7 +94,7 @@ func (s *Store) JobStop(ctx context.Context, jobID string) (*JobStop, error) {
 
 // SessionStops reads the stops of every job a session started, by job.
 func (s *Store) SessionStops(ctx context.Context, sessionID string) (map[string]*JobStop, error) {
-	rows, err := s.q.ListSessionWorkerStops(ctx, sessionID)
+	rows, err := s.q.ListSessionWorkerStops(ctx, nullString(sessionID))
 	if err != nil {
 		return nil, err
 	}

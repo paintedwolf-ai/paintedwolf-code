@@ -154,14 +154,14 @@ func restartOn(t *testing.T, store *awaitstore.Store, host *restoredHost, sessio
 	deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
 		return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 	}
-	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) { return "", nil }
 	deps.ParentWorkerReading = func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
 		if host.read(host.idle, sess.ID) {
 			return idleParentReading(ctx, sess)
 		}
 		return busyParentReading(ctx, sess)
 	}
-	deps.HostWakeOverlayPromoteDue = func(_ context.Context, id string) bool { return host.read(host.overlay, id) }
+	deps.HostWakeOverlayPromoteDue = func(_ context.Context, id string) (bool, error) { return host.read(host.overlay, id), nil }
 	deps.ScanCycleOpen = func(context.Context, string) bool { return true }
 	deps.ProcessState = func(string, string) (bool, bool) { return false, false }
 	deps.RunWaitResume = func(_ context.Context, id string, delivery WaitDelivery) (*promptresult.Result, error) {

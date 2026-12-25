@@ -218,7 +218,7 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 			if err == nil || len(out.Conflicts) != 1 {
 				t.Errorf("landed without a choice: status %q, conflicts %+v", out.Status, out.Conflicts)
 			}
-			if task, ok := r.queue.reads.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			if task, ok := r.tasks.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 				t.Errorf("result no longer waits for a choice: %+v", task)
 			}
 			after, err := os.Lstat(r.file)
