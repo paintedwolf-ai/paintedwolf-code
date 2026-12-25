@@ -106,16 +106,50 @@ SOURCES = {
         	_ = cmd.Run()
         }
 
-        func TestSubtestSkipsOnly(t *testing.T) {
-        	t.Run("inner", func(t *testing.T) { t.Skip("inner only") })
-        }
-
         func TestRaw(t *testing.T) {
         	_ = `
         }
         func TestNotATest(t *testing.T) {
         `
         }
+        """,
+    "sub/sub_test.go": """
+        package sub
+
+        import (
+        	"os"
+        	"testing"
+
+        	"example.test/module/gate"
+        )
+
+        func TestSubtestSkipsOnly(t *testing.T) {
+        	t.Run("inner", func(t *testing.T) { t.Skip("inner only") })
+        }
+
+        func TestSubtests(t *testing.T) {
+        	pair := os.Getenv("EXAMPLE_PAIR")
+        	t.Run("always runs", func(t *testing.T) {})
+        	t.Run("needs a pair", func(t *testing.T) {
+        		if pair == "" {
+        			t.Skip("no pair")
+        		}
+        	})
+        	for _, name := range []string{"a", "b"} {
+        		t.Run(name, func(t *testing.T) {
+        			t.Run("deep", func(t *testing.T) { gate.Require(t, name == "a") })
+        			t.Run("deep pair", func(t *testing.T) {
+        				if pair == "" {
+        					t.SkipNow()
+        				}
+        			})
+        		})
+        	}
+        	wait := func(t *testing.T) { t.Skip("not a subtest") }
+        	_ = wait
+        }
+
+        func TestAlwaysSkips(t *testing.T) { t.Skip("never") }
         """,
     "pkg/darwin_only_test.go": """
         //go:build darwin
@@ -154,7 +188,8 @@ class TierReachTests(unittest.TestCase):
     def test_named_digest_selection_is_visible_to_tier_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             catalog = Path(tmp) / "plan.json"
-            selection = {"tests": ["TestFirst", "TestSecond"]}
+            selection = {"packages": ["./internal/portablepython", "./internal/toolhost"],
+                         "tests": ["TestFirst", "TestSecond"]}
             configuration = json.loads(planning.CATALOG.read_text())
             configuration["go"]["test:wiring"]["named_selectors"] = {"pair": selection}
 
@@ -163,21 +198,29 @@ class TierReachTests(unittest.TestCase):
 
             write()
             with patch.object(planning, "CATALOG", catalog):
-                flags = planning.go_selection(["--named-tests", "test:wiring/pair"], "test:digest")["flags"]
-                self.assertEqual(flags, ["-run=^(TestFirst|TestSecond)$"])
-                runs = tier_runs.go_runs(["test:digest"], ["./internal/portablepython", "--named-tests", "test:wiring/pair"],
+                selected = planning.go_selection(["--named-tests", "test:wiring/pair"], "test:digest")
+                self.assertEqual(selected["flags"], ["-run=^(TestFirst|TestSecond)$"])
+                self.assertEqual(selected["packages"], selection["packages"])
+                with self.assertRaises(ValueError):
+                    planning.go_selection(["./internal/pythonhttp", "--named-tests", "test:wiring/pair"], "test:digest")
+                runs = tier_runs.go_runs(["test:digest"], ["--named-tests", "test:wiring/pair"],
                                          "staged", "linux", "amd64", {}, MODULE, {})
                 self.assertEqual(len(runs), 1)
-                self.assertTrue(runs[0].selects_package("internal/portablepython"))
+                for package in ("internal/portablepython", "internal/toolhost"):
+                    self.assertTrue(runs[0].selects_package(package))
                 self.assertTrue(runs[0].selects_name("TestSecond"))
                 self.assertFalse(runs[0].selects_name("TestSecondExtra"))
                 with self.assertRaises(ValueError):
-                    planning.named_test_pattern("test:wiring/unknown")
-                for invalid in (["TestFirst", "TestFirst"], ["Test.*"], [], "TestFirst"):
-                    selection["tests"] = invalid
+                    planning.named_tests("test:wiring/unknown")
+                valid = dict(selection)
+                for field, invalid in (*(("tests", value) for value in
+                                         (["TestFirst", "TestFirst"], ["Test.*"], [], "TestFirst")),
+                                       *(("packages", value) for value in
+                                         (["./a", "./a"], ["./a/..."], ["a"], [], None))):
+                    selection.update(valid, **{field: invalid})
                     write()
-                    with self.assertRaises(ValueError):
-                        planning.named_test_pattern("test:wiring/pair")
+                    with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                        planning.named_tests("test:wiring/pair")
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -191,7 +234,8 @@ class TierReachTests(unittest.TestCase):
 
     def verdicts(self, runs, tags=(), named=()):
         findings = tier_reach.unreached(self.index, runs, set(tags), set(named))
-        return {finding.split(":", 2)[1]: finding.split(":", 2)[2] for finding in findings}
+        return {finding.split(":", 2)[1]: finding.split(":", 2)[2] for finding in findings
+                if finding.startswith("pkg/")}
 
     def test_each_gate_holds_a_test_back_until_some_run_satisfies_it(self):
         short = run("short", short=True)
@@ -205,6 +249,33 @@ class TierReachTests(unittest.TestCase):
                       run("mac", goos="darwin")]
         self.assertEqual(set(self.verdicts(everything)), {"TestWindowsOnly"})
 
+    def test_a_subtest_that_skips_in_every_run_is_found_under_its_name(self):
+        def found(*runs, named=()):
+            findings = tier_reach.unreached(self.index, list(runs), set(), set(named))
+            return {f.split(":", 2)[1] for f in findings if f.startswith("sub/")}
+
+        computed = 1 + next(i for i, line in enumerate(textwrap.dedent(SOURCES["sub/sub_test.go"]).lstrip().splitlines())
+                            if "t.Run(name" in line)
+        never = {"TestAlwaysSkips", "TestSubtestSkipsOnly/inner"}
+        self.assertEqual(found(run("plain")), {*never, "TestSubtests/needs a pair",
+                                               f"TestSubtests/line {computed}/deep pair"})
+        paired = run("paired", environment={"EXAMPLE_PAIR": "x"})
+        self.assertEqual(found(run("plain"), paired), never)
+        self.assertEqual(found(paired, named={f"sub/sub_test.go:{name}" for name in never}), set())
+        self.assertEqual(found(run("other test", name="^TestSubtests$"), named=()),
+                         {"TestAlwaysSkips", "TestSubtestSkipsOnly", *found(run("plain"))} - never,
+                         "a test no run selects is one finding, not one for each subtest")
+
+    def test_a_named_list_declares_exactly_the_packages_of_its_tests(self):
+        def found(packages, tests):
+            selection = {"packages": packages, "tests": tests}
+            return tier_reach.misplaced_names(self.index, {"recipe": {"named_selectors": {"list": selection}}, "other": {}})
+
+        self.assertEqual(found(["./pkg", "./sub"], ["TestPlain", "TestSubtests"]), [])
+        self.assertEqual(found(["./pkg"], ["TestPlain", "TestSubtests"]),
+                         ["recipe/list: no package of the list defines TestSubtests"])
+        self.assertEqual(found(["./pkg", "./sub"], ["TestPlain"]), ["recipe/list: ./sub defines none of its tests"])
+
     def test_platform_switch_and_raced_tags_are_judged_per_run(self):
         self.assertIn("TestLinuxOnlyBySwitch", self.verdicts([run("mac", goos="darwin")]))
         self.assertNotIn("TestLinuxOnlyBySwitch", self.verdicts([run("linux")]))
@@ -216,7 +287,6 @@ class TierReachTests(unittest.TestCase):
         self.assertNotIn("TestRequiredTool", found)
         self.assertIn("-run", found["TestPlain"])
         self.assertNotIn("TestHelperChild", found, "a helper process is reached with the test that starts it")
-        self.assertNotIn("TestSubtestSkipsOnly", self.verdicts([run("plain")]))
 
     def test_declared_exemptions_cover_tags_and_names_and_go_stale(self):
         everything = [run("full", tags=("integration",), environment={"EXAMPLE_GATE": "x", "EXAMPLE_RETURN": "1"}),
@@ -308,7 +378,7 @@ class TierReachTests(unittest.TestCase):
             "verification.yml": {True: {"workflow_call": None},
                                  "jobs": {"verify": {"env": {"PW_X": "${{ inputs.x }}"}, "steps": [
                                      {"name": "prepare", "env": {"PW_OTHER": "1"}},
-                                     {"name": "stage", "id": "stage", "if": "${{ runner.os == 'Linux' && matrix.portable_python }}"},
+                                     {"name": "stage", "id": "stage", "run": 'echo "root=x" >> "$GITHUB_OUTPUT"', "if": "${{ runner.os == 'Linux' && matrix.portable_python }}"},
                                      {"name": "lane", "env": {"LANE": "${{ matrix.lane }}",
                                                               "PW_STAGED": "${{ steps.stage.outputs.root }}"}}]}}},
         }
@@ -322,12 +392,32 @@ class TierReachTests(unittest.TestCase):
         staged = {r.label.split(":")[0] for r in lanes if r.environment["PW_STAGED"] is None}
         self.assertEqual(staged, {"lane behavior"}, "only the lane whose row stages the files may see them")
         self.assertTrue(all(r.environment["PW_STAGED"] in {None, ""} and "PW_OTHER" not in r.environment for r in lanes))
+        self.assert_switched_off(workflows)
         workflows["verification.yml"]["jobs"]["verify"]["steps"].pop()
         with self.assertRaises(ValueError):
             tier_runs.lane_runs(workflows, MODULE, {})
 
+    def assert_switched_off(self, workflows):
+        """A job, step or call whose condition is certainly false runs nothing; one a run decides may run."""
+        lane = ("verification.yml", "verify")
+        for (name, job), read in {lane: tier_runs.lane_runs, ("platform.yml", "mac"): tier_runs.workflow_runs}.items():
+            for place in ("job", "step"):
+                for condition, runs in ((False, False), ("runner.os == 'Windows'", False), ("github.actor == 'x'", True)):
+                    changed = copy.deepcopy(workflows)
+                    target = changed[name]["jobs"][job]
+                    (target if place == "job" else target["steps"][-1])["if"] = condition
+                    with self.subTest(job=job, place=place, condition=condition):
+                        self.assertEqual(bool(read(changed, MODULE, {})), runs)
+        workflows = copy.deepcopy(workflows)
+        workflows["ci.yml"]["jobs"]["p"]["if"] = False
+        self.assertEqual(tier_runs.tier_workflows(workflows), ["ci.yml"])
+
     def test_step_expressions_come_to_a_value_only_when_the_row_decides_them(self):
-        steps = [{"id": "off", "if": "matrix.nix"}, {"id": "on"}, {"id": "maybe", "if": "inputs.other == 'x' && matrix.shell"}]
+        path = 'printf "path=%s\\n" "$x" >> "$GITHUB_OUTPUT"'
+        steps = [{"id": "off", "run": path, "if": "matrix.nix"}, {"id": "on", "run": path},
+                 {"id": "never", "run": path, "if": False}, {"id": "program", "run": 'python3 plan.py >> "$GITHUB_OUTPUT"'},
+                 {"id": "outside", "uses": "owner/action@v1"}, {"id": "unseen", "run": "python3 plan.py"},
+                 {"id": "local", "uses": "./.github/actions/setup-opengrep"}, {"id": "maybe", "run": path, "if": "inputs.other == 'x' && matrix.shell"}]
         values = Values({"lane": "race", "nix": False, "shell": True, "minutes": 5}, {"profile": "fast"}, "Linux", steps)
         for expression, expected in {
             "matrix.nix && 'a' || 'b'": "b", "matrix.shell && 'a' || 'b'": "a", "matrix.absent": "",
@@ -335,13 +425,16 @@ class TierReachTests(unittest.TestCase):
             "inputs.other": None, "inputs.other && matrix.nix": False, "inputs.other || matrix.shell": None,
             "inputs.other == 'x'": None, "format('{0}/x', runner.temp)": None, "matrix.nix && format('it''s') || ''": "",
             "steps.off.outputs.path": "", "steps.on.outputs.path": None, "steps.maybe.outputs.path": None,
-            "steps.on.outcome": None,
+            "steps.on.outcome": None, "steps.never.outputs.path": "", "steps.program.outputs.any": None,
+            "steps.outside.outputs.any": None, "steps.unseen.outputs.any": None, "steps.local.outputs.artifact-directory": None,
         }.items():
             with self.subTest(expression):
                 self.assertEqual(values.evaluate(expression), expected)
         self.assertEqual(values.text("${{ matrix.lane }}-${{ matrix.shell }}"), "race-true")
         self.assertIsNone(values.text("${{ matrix.lane }}-${{ github.sha }}"))
-        for broken in ("matrix.nix &&", "(matrix.nix", "matrix.nix matrix.shell", "matrix['nix']"):
+        self.assertEqual(values.environment({"env": {"ON": True, "OFF": False, "EMPTY": None, "COUNT": 3}}),
+                         {"ON": "true", "OFF": "false", "EMPTY": "", "COUNT": "3"})
+        for broken in ("steps.onn.outputs.path", "steps.on.outputs.paht", "steps.local.outputs.absent", "matrix.nix &&", "(matrix.nix", "matrix.nix matrix.shell", "matrix['nix']"):
             with self.subTest(broken), self.assertRaises(ValueError):
                 values.evaluate(broken)
 
