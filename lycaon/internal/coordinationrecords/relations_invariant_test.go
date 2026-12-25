@@ -41,21 +41,18 @@ func TestOverlapsPerRoot(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("got %d overlay_paths rows, want 4", len(rows))
 	}
-	overlaps := OverlapsByRoot(rows)
-	if len(overlaps) != 1 || overlaps[0].RootID != "root-1" || overlaps[0].Path != "shared.go" {
-		t.Fatalf("got overlaps %+v, want only (root-1, shared.go)", overlaps)
-	}
-
-	// Failing control: keying by path alone falsely collides on main.go across root-1 and root-2.
-	byPathOnly := map[string]map[string]bool{}
+	type place struct{ root, path string }
+	byPlace, byPath := map[place]int{}, map[string]int{}
 	for _, r := range rows {
-		if byPathOnly[r.Path] == nil {
-			byPathOnly[r.Path] = map[string]bool{}
-		}
-		byPathOnly[r.Path][r.OverlayId] = true
+		byPlace[place{r.RootId, r.Path}]++
+		byPath[r.Path]++
 	}
-	if len(byPathOnly["main.go"]) < 2 {
-		t.Fatal("control failed: path-only keying did not collide on main.go across roots")
+	if byPlace[place{"root-1", "shared.go"}] != 2 || byPlace[place{"root-1", "main.go"}] != 1 || byPlace[place{"root-2", "main.go"}] != 1 {
+		t.Fatalf("changes by root and path = %v, want only shared.go changed twice", byPlace)
+	}
+	// Failing control: without the root, main.go of both roots counts as one file.
+	if byPath["main.go"] != 2 {
+		t.Fatalf("changes by path alone = %v, want main.go twice", byPath)
 	}
 }
 
@@ -75,8 +72,7 @@ func (s *stubReviewSource) Subjects(_ context.Context, _ string) ([]ReviewSubjec
 	return s.subjects, nil
 }
 
-// TestJointReviewAuthorityAndStructuredRootProjection satisfies Decision 181
-// and Decision 259 item 1: structured Facts, Candidate, and rendered Subject
+// TestJointReviewAuthorityAndStructuredRootProjection checks that structured Facts, Candidate, and rendered Subject
 // are projected per root before rendering; repeated relative paths under
 // visible and excluded roots preserve the visible entry and opaque text without
 // string replacement; mismatched runs and missing worker identities fail closed.

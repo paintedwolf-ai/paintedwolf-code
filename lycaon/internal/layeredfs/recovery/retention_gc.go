@@ -252,7 +252,7 @@ func (c *Coordinator) EvictCheckpoint(ctx context.Context, checkpointID string) 
 }
 
 func evictCheckpoint(ctx context.Context, c *Coordinator, checkpointID string) error {
-	referenced, _, err := collectReferencedSets(ctx, c)
+	referenced, _, err := collectReferencedSets(ctx, c, "")
 	if err != nil {
 		return err
 	}

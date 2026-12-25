@@ -1342,7 +1342,6 @@ type ProjectPromotions struct {
 	Phase           string `json:"phase"`
 	SourceSha256    string `json:"source_sha256"`
 	ManifestSha256  string `json:"manifest_sha256"`
-	LastError       string `json:"last_error"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 	DraftIdentity   string `json:"draft_identity"`
@@ -1393,8 +1392,6 @@ type Projects struct {
 	TrustEnabled          string         `json:"trust_enabled"`
 	TrustReadBaseline     string         `json:"trust_read_baseline"`
 	StorageTier           string         `json:"storage_tier"`
-	PromotionResidualCode string         `json:"promotion_residual_code"`
-	PromotionResidualPath string         `json:"promotion_residual_path"`
 	SourceHistoryEpoch    string         `json:"source_history_epoch"`
 }
 
@@ -2891,6 +2888,15 @@ type WorkerRounds struct {
 	NextRefused         string         `json:"next_refused"`
 }
 
+type WorkerStops struct {
+	WorkerJobID string `json:"worker_job_id"`
+	ID          string `json:"id"`
+	RequestedBy string `json:"requested_by"`
+	Reason      string `json:"reason"`
+	MessageSeq  int64  `json:"message_seq"`
+	RequestedAt string `json:"requested_at"`
+}
+
 type WorkerTurns struct {
 	TurnID      string `json:"turn_id"`
 	WorkerJobID string `json:"worker_job_id"`
@@ -2907,35 +2913,32 @@ type WorkerWorkspacePreparations struct {
 }
 
 type Workers struct {
-	ID                   string         `json:"id"`
-	ProjectID            string         `json:"project_id"`
-	SessionID            string         `json:"session_id"`
-	Name                 string         `json:"name"`
-	AgentType            string         `json:"agent_type"`
-	ScopeMode            string         `json:"scope_mode"`
-	CharterJson          string         `json:"charter_json"`
-	ChildSessionID       sql.NullString `json:"child_session_id"`
-	DelegationID         sql.NullString `json:"delegation_id"`
-	LegID                sql.NullString `json:"leg_id"`
-	WorkflowRunID        sql.NullString `json:"workflow_run_id"`
-	WorkflowPhase        string         `json:"workflow_phase"`
-	WorkflowWorkID       string         `json:"workflow_work_id"`
-	BlueprintPath        string         `json:"blueprint_path"`
-	BlueprintRevision    string         `json:"blueprint_revision"`
-	BaseSha              string         `json:"base_sha"`
-	FilesJson            string         `json:"files_json"`
-	CriteriaJson         string         `json:"criteria_json"`
-	ClosedAt             sql.NullString `json:"closed_at"`
-	ClosedReason         string         `json:"closed_reason"`
-	NextRoundOrdinal     int64          `json:"next_round_ordinal"`
-	NextMessageSeq       int64          `json:"next_message_seq"`
-	OperationID          string         `json:"operation_id"`
-	CreatedAt            string         `json:"created_at"`
-	UpdatedAt            string         `json:"updated_at"`
-	ResultsAhead         int64          `json:"results_ahead"`
-	StopRequestedAt      sql.NullString `json:"stop_requested_at"`
-	StopRequestedSeq     sql.NullInt64  `json:"stop_requested_seq"`
-	StoppedByCoordinator int64          `json:"stopped_by_coordinator"`
+	ID                string         `json:"id"`
+	ProjectID         string         `json:"project_id"`
+	SessionID         string         `json:"session_id"`
+	Name              string         `json:"name"`
+	AgentType         string         `json:"agent_type"`
+	ScopeMode         string         `json:"scope_mode"`
+	CharterJson       string         `json:"charter_json"`
+	ChildSessionID    sql.NullString `json:"child_session_id"`
+	DelegationID      sql.NullString `json:"delegation_id"`
+	LegID             sql.NullString `json:"leg_id"`
+	WorkflowRunID     sql.NullString `json:"workflow_run_id"`
+	WorkflowPhase     string         `json:"workflow_phase"`
+	WorkflowWorkID    string         `json:"workflow_work_id"`
+	BlueprintPath     string         `json:"blueprint_path"`
+	BlueprintRevision string         `json:"blueprint_revision"`
+	BaseSha           string         `json:"base_sha"`
+	FilesJson         string         `json:"files_json"`
+	CriteriaJson      string         `json:"criteria_json"`
+	ClosedAt          sql.NullString `json:"closed_at"`
+	ClosedReason      string         `json:"closed_reason"`
+	NextRoundOrdinal  int64          `json:"next_round_ordinal"`
+	NextMessageSeq    int64          `json:"next_message_seq"`
+	OperationID       string         `json:"operation_id"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+	ResultsAhead      int64          `json:"results_ahead"`
 }
 
 type WorkflowCommands struct {

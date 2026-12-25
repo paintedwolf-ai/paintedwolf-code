@@ -3,6 +3,7 @@ package progressclosure_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -54,11 +55,25 @@ func TestFourthReview_AcknowledgeResultsAcceptsFailedRound(t *testing.T) {
 	})
 	testutil.FailErr(t, "settle failed round", err)
 
+	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	f.closure.SetStoppedWithWorkLeft(func(context.Context, workerrecords.Actor, string) (string, bool, error) {
+		return "", false, errors.New("database read failed")
+	})
+	if out, err := handler(t.Context(), map[string]any{"acknowledge_results": []any{handle}},
+		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}}); err == nil {
+		t.Fatalf("acknowledged with an unreadable worker: %s", out)
+	}
+	unread, err := f.records.Dispositions(t.Context(), actor, w.WorkerID)
+	testutil.FailErr(t, "read dispositions after the failed read", err)
+	for _, d := range unread {
+		if d.AccountedAt != "" {
+			t.Fatalf("a refused acknowledgement was recorded: %+v", d)
+		}
+	}
+
 	f.closure.SetStoppedWithWorkLeft(func(_ context.Context, _ workerrecords.Actor, resultID string) (string, bool, error) {
 		return "fixer", resultID == handle, nil
 	})
-
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
 	body, err := handler(t.Context(), map[string]any{
 		"acknowledge_results": []any{handle},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})

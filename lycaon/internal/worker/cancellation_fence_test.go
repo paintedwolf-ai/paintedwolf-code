@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,7 +92,8 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 	for _, scope := range []string{"session", "workflow"} {
 		t.Run(scope, func(t *testing.T) {
-			q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
+			q := newTestQueue(t, 2, testdbseed.DefaultProjectID)
+			testdbseed.InsertWorkflowRun(t, q.store.db, "run", "parent", testdbseed.DefaultProjectID)
 			q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 			for range 2 {
 				_, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -186,7 +188,7 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 			if state == "held" {
 				testutil.FailErr(t, "hold worker", q.Hold(t.Context(), id))
 			}
-			_, err := q.RequestCancellation(t.Context(), id)
+			_, err := q.RequestCancellation(t.Context(), id, askedByPerson())
 			testutil.FailErr(t, "persist stop intent", err)
 			if state == "running" {
 				expireCancellationClaim(t, q, id)
@@ -271,10 +273,10 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			}
 		})
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, lifecycle.ErrStopping) {
+	if executionErrorRetryable(lifecycle.ErrStopping) {
 		t.Fatal("session stop is retryable")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
+	if executionErrorRetryable(&failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
 		t.Fatal("exhausted response budget is retryable")
 	}
 }
@@ -338,6 +340,13 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 		t.Fatalf("released runtime recovery=%+v", recovered)
 	}
 
+}
+
+func stopRequested(t *testing.T, queue *SQLQueue, jobID string) bool {
+	t.Helper()
+	state, err := readJobStopState(t.Context(), queue, queue.reads, jobID)
+	testutil.FailErr(t, "read stop state", err)
+	return state.fenced
 }
 
 func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
@@ -431,6 +440,10 @@ func TestCancellationFencesRetainDeadlinesAndSeparateReleaseTimeouts(t *testing.
 	}
 }
 
+func askedByPerson() workerrecords.Stop {
+	return workerrecords.NewStop(workerrecords.StopByPerson, "")
+}
+
 func TestInvestigationAssignmentTransaction(t *testing.T) {
 	ctx := t.Context()
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "manager", "reviewer", "next")
@@ -520,11 +533,18 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	current.Status = api.WorkerStatusComplete
 	var result string
 	if err := q.store.db.QueryRowContext(ctx, "SELECT id FROM worker_results WHERE worker_job_id=?", current.ID).Scan(&result); err != nil {
-		testutil.FailErr(t, "q.db.QueryRowContext failed", err)
+		testutil.FailErr(t, "q.store.db.QueryRowContext failed", err)
 	}
 	require(current, result, true)
 	require(current, "foreign", false)
 	stale = current
 	stale.Attempt++
 	require(stale, result, false)
+	// The worker goes on with the same session. Its finished round keeps its
+	// result, and the assignment that ended cannot be provisioned again.
+	next := enqueue()
+	require(current, result, true)
+	require(current, "", false)
+	require(next, "", true)
+	require(next, result, false)
 }

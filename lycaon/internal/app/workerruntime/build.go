@@ -50,7 +50,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.SetDependencies(deps)
 
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
-	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.Workers.Cancel, deps.Sessions.Manager.Workers.Cancellations)
+	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.WorkerRecords, deps.Sessions.Manager.Workers.Cancellations)
 	r.Executor.Waits = &awaitstore.Store{DB: deps.Storage.Database}
 	r.Queue.SetSessionAdmission(deps.Sessions.Manager.Chats.Gate.WithSessionTreeAdmission)
 	r.Executor.SetPromptInjects(r.InjectRenderer)
@@ -74,7 +74,6 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,
 		Tasks:         r.Tasks,
-		Graceful:      deps.Sessions.Manager.Workers.Cancel,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Events:        deps.Sessions.Manager.Coordinator.Workers,
 		Reject:        deps.Execution.Rejections,

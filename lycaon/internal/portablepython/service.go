@@ -383,11 +383,6 @@ func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpRead
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
 func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
-// PackageHelp renders on-demand package discovery help from the verified manifest.
-func (s *Service) PackageHelp() string {
-	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
-}
-
 // ActivePreviewJobs returns snapshots of all currently active supervised
 // preview listeners owned by this Service.
 func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
@@ -532,11 +527,8 @@ type ToolResponse struct {
 }
 
 func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
-	if len(req.Args) == 0 {
-		return s.PackageHelp(), ctx.Err()
-	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
 	}
 	// A refused or revoked optional frame must not suppress ordinary
@@ -654,7 +646,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Now:            s.clock.Now,
 	})
 
-	execCtx, cancel := context.WithCancel(ctx)
+	execCtx, end := context.WithCancelCause(ctx)
+	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
@@ -687,6 +680,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 			return resp, err
 		}
 	}
+
+	// limitRunTime enforces the time limit, so the runtime gets none.
+	execCtx = limitRunTime(execCtx, limits.Timeout, end)
+	limits.Timeout = 0
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()

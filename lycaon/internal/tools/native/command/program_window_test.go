@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,7 +86,7 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener}
 	// Retire each observed stream to exercise settlement without coverage.
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == f.Dir && event.Source == repochange.SourceWatcher && !fixture.continuousCoverage.Load() {
+		if event.ProjectDir == f.Dir && slices.Contains(event.Sources(), repochange.SourceWatcher) && !fixture.continuousCoverage.Load() {
 			repochange.CloseRoot(f.Dir)
 		}
 	}))
@@ -661,7 +662,7 @@ func TestProgramWindowSpansAPark(t *testing.T) {
 	if len(listed) != 1 || listed[0].Closing {
 		t.Fatalf("open windows while parked = %+v", listed)
 	}
-	final := parked.park.Interrupt(t.Context())
+	final := parked.park.Interrupt(t.Context()).Result
 	testutil.FailErr(t, "settle parked program", testutil.Receive(t, "parked program settles", parked.settled).err)
 	outcome := decodeOutcome(t, final)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != listed[0].ID || !outcome.SourceWindow.Settled {
@@ -692,7 +693,7 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 	}
 	f.forcePass(t, "notes.md", "gen.txt")
 
-	final := parked.park.Interrupt(t.Context())
+	final := parked.park.Interrupt(t.Context()).Result
 	testutil.FailErr(t, "settle parked program", testutil.Receive(t, "parked program settles", parked.settled).err)
 	outcome := decodeOutcome(t, final)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != windowID || !outcome.SourceWindow.Settled {

@@ -64,8 +64,11 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 		t.Fatalf("decision worker status = %q want held", task.Status)
 	}
 	// A branch keeps its base either as a checkpoint or as a captured baseline.
-	attached := workspace.BranchUsesCheckpoints(task.WorkspaceRoot) || task.WorkspaceBaselinePath != ""
-	if task.WorkspaceRoot == "" || !workspace.BranchTreePresent(task.WorkspaceRoot) || !attached {
+	uses, err := workspace.BranchUsesCheckpoints(task.WorkspaceRoot)
+	testutil.FailErr(t, "read the decision branch's record", err)
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	testutil.FailErr(t, "find the decision branch", err)
+	if !present || (!uses && task.WorkspaceBaselinePath == "") {
 		t.Fatalf("decision branch detached: %+v", task)
 	}
 	if task.MergeStatus != "" {

@@ -474,7 +474,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 			}
 			return out, err
 		},
-		Jobs: q.reads,
+		Jobs: svc.Tasks,
 		Notify: func(_ context.Context, _, consumer, _, reason string) {
 			notices = append(notices, consumer+":"+reason)
 		},
@@ -715,13 +715,13 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	}
 
 	// 2. PrerequisitePending
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.Get, api.WorkerTask{AfterWorkers: []string{firstJobID}})
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.ReadTask, api.WorkerTask{AfterWorkers: []string{firstJobID}})
 	testutil.FailErr(t, "PrerequisitePending", err)
 	if pending != !wantReady {
 		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
 	}
 
-	// 3. WorkerPrerequisiteStates via TaskReads.Get (jobstate.Reader.FromRow)
+	// 3. WorkerPrerequisiteStates via Queue.reads.Get (jobstate.Reader.FromRow)
 	depTask, ok := q.reads.Get(depID)
 	if !ok || len(depTask.Dependencies) != 1 {
 		t.Fatalf("dependent task = %+v, ok=%v", depTask, ok)
@@ -952,7 +952,7 @@ func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, record
 	if dep.Dependencies[0].State != wantDepState {
 		t.Fatalf("dep.Dependencies[0].State = %q, want %q", dep.Dependencies[0].State, wantDepState)
 	}
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.Get, *dep)
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.ReadTask, *dep)
 	testutil.FailErr(t, "PrerequisitePending", err)
 	if pending != !wantReady {
 		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)

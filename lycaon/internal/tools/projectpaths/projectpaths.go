@@ -35,9 +35,6 @@ type Resolved struct {
 	Compressed bool
 	// ToolOutput identifies retained observations under the host's spill roots.
 	ToolOutput bool
-	// HistoricalVersion identifies a materialized @output/versions/ file.
-	// It is never credited as the current working file.
-	HistoricalVersion *sourcerelations.VersionMeta
 }
 
 // EffectLocation returns descriptor-relative path authority.
@@ -81,7 +78,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveReview checks staging scope without applying content-write policy or recording file edits.
+// ResolveReview resolves a path inside the attached roots that the caller may
+// both read and write. It records no edit.
 func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
@@ -118,13 +116,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 func ChildResolved(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
 	abs := filepath.Join(parent.Abs, rel)
 	scopeRel := projectroot.ScopeRel(parent.Root, abs)
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: QualifyAbs(tctx, parent.Root, abs),
-		ScopeRel:    scopeRel,
-		Root:        parent.Root,
-		External:    parent.External,
-	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, QualifyAbs(tctx, parent.Root, abs), scopeRel
+	return child
 }
 
 // IsSpecialMutationRel reports whether rel names repository metadata or recovery paths.
@@ -558,14 +552,11 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, false, err
 		}
 	}
-	var histMeta *sourcerelations.VersionMeta
 	if isVersionRead {
-		// Version reads enforce the authoritative SD04 reach, effective approval
-		// rules, and source-root AssertReadScope(root.Path, ref.RelPath) inside
-		// MaterializeVersionFile rather than matching project ReadGlobs against
-		// the synthetic @output/versions/ prefix.
+		// A version is authorized as the source file it holds, not as a file
+		// under @output/versions/, so project read rules apply to its real path.
 		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
-		if _, meta, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
+		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
 				return Resolved{}, true, vnr.ToolReject("read")
 			}
@@ -578,9 +569,6 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 				}
 			}
 			return Resolved{}, true, mErr
-		} else {
-			m := meta
-			histMeta = &m
 		}
 	}
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
@@ -590,7 +578,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		toolOutput = strings.HasPrefix(scopeRel, tooloutput.ToolOutputSpillDir+"/") ||
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
 	}
-	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput, HistoricalVersion: histMeta}, true, nil
+	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
 }
 
 // sessionRel selects the host directory that owns an operand's exact path.

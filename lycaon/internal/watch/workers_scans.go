@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,11 +29,21 @@ type WorkerWatchStateSnapshot struct {
 	CompletedScans           []ScanDoneFact
 }
 
-// OpenWorkerDecisionFact describes an already-open worker decision at registration time.
+// OpenWorkerDecisionFact describes a stored decision that waits for its answer.
 type OpenWorkerDecisionFact struct {
 	WorkerHandle string
 	JobID        string
-	Request      api.WorkerDecisionRequest
+	// AskedAt tells the same question, asked again after its answer, from the first.
+	AskedAt string
+	Request api.WorkerDecisionRequest
+}
+
+func (d OpenWorkerDecisionFact) occurrenceID() string {
+	jobID := strings.TrimSpace(d.JobID)
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		jobID, d.AskedAt, strings.TrimSpace(d.Request.Question), strings.Join(d.Request.Options, "\x1f"),
+	}, "\x00")))
+	return "worker_decision:" + jobID + ":" + hex.EncodeToString(sum[:8])
 }
 
 // SettledWorkerFact describes a terminal worker round for handle reconciliation.
@@ -96,11 +107,6 @@ type CoordinatorStateLookup func(ctx context.Context, sessionID string) (WorkerW
 // AuthorityChecker rechecks whether a watch owner still holds the grants and scope required by reg.
 type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason AuthorityReason, err error)
 
-func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(jobID) + "\x00" + strings.TrimSpace(req.Question) + "\x00" + strings.Join(req.Options, "\x1f")))
-	return "worker_decision:" + strings.TrimSpace(jobID) + ":" + hex.EncodeToString(sum[:8])
-}
-
 // Worker watch decision cursor statuses.
 const (
 	decisionStatusOpen   = "open"
@@ -109,6 +115,11 @@ const (
 
 func decisionStatusCursorKey(workerHandle string) string {
 	return "decision_status:" + strings.TrimSpace(workerHandle)
+}
+
+// settledBeforeCursorKey marks a worker that had ended when the watch began.
+func settledBeforeCursorKey(jobID string) string {
+	return "worker:baseline:" + strings.TrimSpace(jobID)
 }
 
 func levelArmedCursorKey(kind string, altIdx int) string {
@@ -168,24 +179,10 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				if !workerHandleSelected(cond.Handles, dec.WorkerHandle, dec.JobID) {
 					continue
 				}
-				occ := DecisionOccurrenceID(dec.JobID, dec.Request)
-				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
-				cursors[decisionStatusCursorKey(handle)] = decisionStatusOpen
-				out = append(out, MatchInput{
-					SourceKind:        "worker_decision_needed",
-					OccurrenceID:      occ,
-					Outcome:           awaitstore.OutcomeNeedsDecision,
-					ClaimPresentation: true,
-					Evidence: map[string]any{
-						"kind":            "worker_decision_needed",
-						"worker":          handle,
-						"job_id":          dec.JobID,
-						"question":        dec.Request.Question,
-						"options":         dec.Request.Options,
-						"blocker_class":   string(dec.Request.BlockerClass),
-						"decision_status": decisionStatusOpen,
-					},
-				})
+				cursors[decisionStatusCursorKey(nonEmptyHandle(dec.WorkerHandle, dec.JobID))] = decisionStatusOpen
+				match := decisionMatch(cond.Kind, dec)
+				match.ClaimPresentation = true
+				out = append(out, match)
 				if !req.Repeat {
 					return out, cursors
 				}
@@ -193,7 +190,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 		case "worker_failed":
 			for _, w := range snap.SettledWorkers {
 				if len(cond.Handles) == 0 {
-					key := "worker:baseline:" + w.JobID
+					key := settledBeforeCursorKey(w.JobID)
 					if !replay {
 						cursors[key] = "seen"
 						continue
@@ -224,7 +221,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 		case "next_worker_done":
 			for _, w := range snap.SettledWorkers {
 				if len(cond.Handles) == 0 {
-					key := "worker:baseline:" + w.JobID
+					key := settledBeforeCursorKey(w.JobID)
 					if !replay {
 						cursors[key] = "seen"
 						continue
@@ -307,157 +304,84 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 	return out, cursors
 }
 
-// RecordWorkerDecisionOpened delivers an open worker decision to matching coordinator watches
-// without answering or clearing the underlying decision.
-func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID, workerHandle, jobID string, req api.WorkerDecisionRequest) (bool, error) {
-	if !s.Configured() || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
-		return false, nil
-	}
-	regs, err := liveSessionWatches(s, ctx, parentSessionID)
-	if err != nil || len(regs) == 0 {
-		return false, err
-	}
-	handle := nonEmptyHandle(workerHandle, jobID)
-	occ := DecisionOccurrenceID(jobID, req)
-	claimedAny := false
-
-	for _, reg := range regs {
-		for _, cond := range reg.Conditions {
-			if !watchkind.Is(cond.Kind, watchkind.MatchesWorkerDecision) {
-				continue
-			}
-			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
-				continue
-			}
-			_, ok, rErr := recordObservation(ctx, s, reg.WatchID, MatchInput{
-				SourceKind:   cond.Kind,
-				OccurrenceID: occ,
-				Outcome:      awaitstore.OutcomeNeedsDecision,
-				Evidence: map[string]any{
-					"kind":            cond.Kind,
-					"worker":          handle,
-					"job_id":          jobID,
-					"question":        req.Question,
-					"options":         req.Options,
-					"blocker_class":   string(req.BlockerClass),
-					"decision_status": decisionStatusOpen,
-				},
-			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, &PresentationDecision{})
-			if rErr != nil {
-				return claimedAny, rErr
-			}
-			if ok {
-				claimedAny = true
-			}
-			break
-		}
-	}
-	return claimedAny, nil
-}
-
-// RecordWorkerDecisionClosed updates the observed decision status (closed or retried) on matching watches
-// so Inspect and subsequent batch deliveries report the current status.
-func (s *Store) RecordWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) error {
-	return recordWorkerDecisionClosed(ctx, s, parentSessionID, workerHandle, jobID, status)
-}
-
-func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, workerHandle, jobID, status string) error {
-	if !s.Configured() || strings.TrimSpace(parentSessionID) == "" {
-		return nil
-	}
-	if strings.TrimSpace(status) == "" {
-		return fmt.Errorf("watch: worker decision close status required")
-	}
-	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
-}
-
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.
+// It reports whether a watch tells the session of the event, also when it was recorded before.
 func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, ev WorkerWatchEvent) (bool, error) {
 	if !s.Configured() || strings.TrimSpace(parentSessionID) == "" {
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, parentSessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
 		return false, err
 	}
-	handle := nonEmptyHandle(ev.WorkerHandle, ev.JobID)
-	occ := strings.TrimSpace(ev.OccurrenceID)
-	if occ == "" && ev.JobID != "" {
-		occ = fmt.Sprintf("worker_%s:%s", ev.Kind, ev.JobID)
+	if ev.OccurrenceID = strings.TrimSpace(ev.OccurrenceID); ev.OccurrenceID == "" && ev.JobID != "" {
+		ev.OccurrenceID = fmt.Sprintf("worker_%s:%s", ev.Kind, ev.JobID)
 	}
 	claimed := false
-
+	var failed []error
 	for _, reg := range regs {
 		for altIdx, cond := range reg.Conditions {
-			switch cond.Kind {
-			case "next_worker_done":
-				if ev.Kind.SettlesNextWorkerDone() &&
-					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
-					outcome := awaitstore.Outcome(strings.TrimSpace(ev.Outcome))
-					if outcome == "" {
-						return false, fmt.Errorf("watch: worker event outcome required for %s", occ)
-					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
-						SourceKind:   "next_worker_done",
-						OccurrenceID: occ,
-						Outcome:      outcome,
-						Evidence: map[string]any{
-							"kind":    "next_worker_done",
-							"worker":  handle,
-							"job_id":  ev.JobID,
-							"outcome": string(outcome),
-							"status":  ev.Status,
-							"summary": ev.Summary,
-						},
-					}); err != nil {
-						return claimed, err
-					} else if ok {
-						claimed = true
-					}
-				}
-			case "worker_failed":
-				if ev.Kind.ReportsFailure() && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
-					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
-					failOcc := occ
-					if failOcc == "" {
-						failOcc = "worker_failed:" + ev.JobID
-					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
-						SourceKind:   "worker_failed",
-						OccurrenceID: failOcc,
-						Outcome:      awaitstore.OutcomeFailed,
-						Evidence: map[string]any{
-							"kind":    "worker_failed",
-							"worker":  handle,
-							"job_id":  ev.JobID,
-							"summary": ev.Summary,
-						},
-					}); err != nil {
-						return claimed, err
-					} else if ok {
-						claimed = true
-					}
-				}
-			case "all_workers_idle":
-				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
-				if err != nil {
-					return claimed, err
-				}
-				if ok {
-					claimed = true
-				}
-			case "overlay_promote_pending":
-				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
-				if err != nil {
-					return claimed, err
-				}
-				if ok {
-					claimed = true
-				}
-			}
+			ok, err := recordWorkerCondition(s, ctx, reg, altIdx, cond, ev)
+			claimed = claimed || ok
+			failed = append(failed, err)
 		}
 	}
-	return claimed, nil
+	if err := errors.Join(failed...); err != nil || claimed || !ev.Kind.ReportsFailure() {
+		return claimed, err
+	}
+	return watchPresents(ctx, s, SessionOwner(parentSessionID), ev.OccurrenceID)
+}
+
+func recordWorkerCondition(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition, ev WorkerWatchEvent) (bool, error) {
+	handle := nonEmptyHandle(ev.WorkerHandle, ev.JobID)
+	selected := workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID)
+	if len(cond.Handles) == 0 && ev.Kind.ReportsFailure() && reg.Cursors[settledBeforeCursorKey(ev.JobID)] != "" {
+		selected = false
+	}
+	switch cond.Kind {
+	case "next_worker_done":
+		if !ev.Kind.SettlesNextWorkerDone() || !selected {
+			return false, nil
+		}
+		outcome := awaitstore.Outcome(strings.TrimSpace(ev.Outcome))
+		if outcome == "" {
+			return false, fmt.Errorf("watch: worker event outcome required for %s", ev.OccurrenceID)
+		}
+		return claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+			SourceKind:   "next_worker_done",
+			OccurrenceID: ev.OccurrenceID,
+			Outcome:      outcome,
+			Evidence: map[string]any{
+				"kind":    "next_worker_done",
+				"worker":  handle,
+				"job_id":  ev.JobID,
+				"outcome": string(outcome),
+				"status":  ev.Status,
+				"summary": ev.Summary,
+			},
+		})
+	case "worker_failed":
+		isFailure := awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed
+		if !ev.Kind.ReportsFailure() || !isFailure || !selected {
+			return false, nil
+		}
+		return claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+			SourceKind:   "worker_failed",
+			OccurrenceID: ev.OccurrenceID,
+			Outcome:      awaitstore.OutcomeFailed,
+			Evidence: map[string]any{
+				"kind":    "worker_failed",
+				"worker":  handle,
+				"job_id":  ev.JobID,
+				"summary": ev.Summary,
+			},
+		})
+	case "all_workers_idle":
+		return evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
+	case "overlay_promote_pending":
+		return evaluateLevelCondition(s, ctx, reg, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
+	}
+	return false, nil
 }
 
 func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, altIdx int, kind string, satisfied bool) (bool, error) {
@@ -466,7 +390,7 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	armed := reg.Cursors[armedKey] != "false"
 	if !satisfied {
 		if !armed {
-			_ = updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true")
+			return false, updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true")
 		}
 		return false, nil
 	}
@@ -504,6 +428,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 	}
 	occ := "scan_done:" + strings.TrimSpace(scan.ScanID)
 	claimed := false
+	var failed []error
 	for _, reg := range regs {
 		hasScan := false
 		for _, c := range reg.Conditions {
@@ -527,14 +452,10 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 				"findings_count": scan.FindingsCount,
 			},
 		})
-		if rErr != nil {
-			return claimed, rErr
-		}
-		if ok {
-			claimed = true
-		}
+		claimed = claimed || ok
+		failed = append(failed, rErr)
 	}
-	return claimed, nil
+	return claimed, errors.Join(failed...)
 }
 
 // LiveScanWatchSessions lists distinct coordinator sessions with a live scan_done watch.
@@ -562,22 +483,9 @@ func (s *Store) LiveScanWatchSessions(ctx context.Context) ([]string, error) {
 }
 
 func liveSessionWatches(s *Store, ctx context.Context, sessionID string) ([]Registration, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryRegistrations(ctx, s, s.db,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND owner_kind = 'session' AND state = 'live' ORDER BY seq ASC`,
 		strings.TrimSpace(sessionID))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Registration
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			return nil, sErr
-		}
-		out = append(out, reg)
-	}
-	return out, rows.Err()
 }
 
 func workerHandleSelected(wanted []string, workerHandle, jobID string) bool {

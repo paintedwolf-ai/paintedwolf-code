@@ -25,11 +25,10 @@ func (f *Frame) Metadata(ctx context.Context, dir string, entry Entry, budget re
 	if err != nil {
 		return shell.Metadata{}, err
 	}
-	current, err := f.Lookup(entry.Name)
-	if err != nil || entry != current {
-		return shell.Metadata{}, ErrStale
+	if err := f.holds(entry); err != nil {
+		return shell.Metadata{}, err
 	}
-	return shell.Inspect(ctx, shell.Invocation{Args: []string{filepath.Join(dir, current.Name)}, Budget: budget, Broker: broker})
+	return shell.Inspect(ctx, shell.Invocation{Args: []string{filepath.Join(dir, entry.Name)}, Budget: budget, Broker: broker})
 }
 
 // ReviewOperand supplies no source capability. The operand exists solely
@@ -39,8 +38,8 @@ func (f *Frame) ReviewOperand(entry Entry, budget relation.Budget, write bool) (
 	if f == nil || f.area.directory == nil || budget == nil || write && entry.root.ReadOnly {
 		return empty, ErrUnavailable
 	}
-	if current, err := f.Lookup(entry.Name); err != nil || current != entry {
-		return empty, ErrStale
+	if err := f.holds(entry); err != nil {
+		return empty, err
 	}
 	dir := filepath.Join(f.area.directory.dir, f.namespace)
 	b, err := f.StoredBroker(dir, write, func(context.Context, string, string) (relation.Source, io.Closer, error) {

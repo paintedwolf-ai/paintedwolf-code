@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -97,6 +98,8 @@ type ImplementSessionState struct {
 	// WorkersNeedingCoordinatorNames lists the names of workers that currently
 	// need the coordinator (derived from worker records, decision 064).
 	WorkersNeedingCoordinatorNames []string
+	// FinishedWorkerJobs lists the workers that delivered a result and stopped.
+	FinishedWorkerJobs []FinishedWorkerJob
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.
@@ -136,46 +139,25 @@ func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
 }
 
-// settledNonContinuingSummary reports whether msg is a settled worker summary
-// that is not a continuing part (partial with an admitted next_round).
-func settledNonContinuingSummary(msg api.Message) bool {
-	meta := msg.WorkerSummary
-	if meta == nil {
-		return false
-	}
-	switch meta.Status {
-	case api.WorkerSummaryStatusComplete:
-		return true
-	case api.WorkerSummaryStatusPartial:
-		return meta.NextRound <= 0 || meta.NextRefused != ""
-	case api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld,
-		api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision:
-	}
-	return false
+// FinishedWorkerJob is the latest job of a worker that delivered a result and
+// has no round running or queued, as the worker records say.
+type FinishedWorkerJob struct {
+	JobID     string
+	AgentType string
 }
 
-// LatestTerminalWorkerAgentType returns agent_type from the newest settled
-// non-continuing worker summary.
-func LatestTerminalWorkerAgentType(history []api.Message) string {
-	for i := len(history) - 1; i >= 0; i-- {
-		if !settledNonContinuingSummary(history[i]) {
+// finishedWorkerSince returns the newest finished job the transcript reports at
+// or after sinceIdx.
+func finishedWorkerSince(history []api.Message, sinceIdx int, finished []FinishedWorkerJob) (FinishedWorkerJob, bool) {
+	for i := len(history) - 1; i >= max(sinceIdx, 0); i-- {
+		if history[i].WorkerSummary == nil {
 			continue
 		}
-		if agentType := strings.TrimSpace(history[i].WorkerSummary.AgentType); agentType != "" {
-			return agentType
-		}
-		return ""
-	}
-	return ""
-}
-
-// TerminalWorkerCompletionSince finds a settled non-continuing worker summary
-// after sinceIdx.
-func TerminalWorkerCompletionSince(history []api.Message, sinceIdx int) bool {
-	for i := sinceIdx; i < len(history); i++ {
-		if settledNonContinuingSummary(history[i]) {
-			return true
+		jobID := strings.TrimSpace(history[i].WorkerSummary.WorkerID)
+		at := slices.IndexFunc(finished, func(job FinishedWorkerJob) bool { return job.JobID == jobID })
+		if at >= 0 {
+			return finished[at], true
 		}
 	}
-	return false
+	return FinishedWorkerJob{}, false
 }

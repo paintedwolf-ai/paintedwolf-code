@@ -154,7 +154,7 @@ func (d rootDispatcher) ensureCohortAssessment(ctx context.Context, generation d
 			if err != nil {
 				return cohortAssessment{}, err
 			}
-			if _, member := d.c.resolveRootForFrozenPass(ctx, generation.canonical, frozenRoots); member && len(frozenRoots) > 1 {
+			if _, member := scanbase.FrozenRootAt(frozenRoots, generation.canonical); member && len(frozenRoots) > 1 {
 				if err := d.c.fullPasses.BindPassRootSnapshot(ctx, cohort.passID, generation.canonical, generation.snapshot.ID); err != nil {
 					return assessment, err
 				}

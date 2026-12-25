@@ -68,7 +68,7 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 `task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
-Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
+Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
 **Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
@@ -77,6 +77,16 @@ A message is read once a model request that carried its whole body was answered.
 Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
 A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
+
+### What follows a round
+
+The host decides whether a worker goes on in the transaction that settles its round, so no moment exists in which a result is stored and its next round is not:
+
+- **Partial result:** the worker continues in a new round without being asked. The part's result is delivered, and it does not wake the coordinator.
+- **Unread instruction:** one that arrived too late for a round that reported, or after the round was stopped, starts the next round.
+- **Otherwise the worker stops,** and so does every round that failed. A result that is not complete asks for the coordinator.
+
+A next round the host does not start is recorded on the settled round with its reason ([`WorkerRoundNextRefused.yaml`](openapi/vocab/WorkerRoundNextRefused.yaml)), and the worker counts as stopped with work left. One reason is the worker's `results_ahead` bound: a worker may not continue by itself while more of its results than that wait to be landed, rejected, shelved or accounted for. An instruction is the coordinator's own decision and is not held by it.
 
 ### Worker scope coordination
 
@@ -127,6 +137,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 | **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
 
 - **Parked workers stay outstanding:** a worker parked on a watch, process or timer frees its execution slot, but its round remains outstanding. Whole-set waits (`all_workers_idle`) stay armed until every outstanding round and pending delivery settles, while waking immediately with a dedicated reason if a worker asks for a decision or a dependent faces a failed producer.
+- **An unread instruction ends a parked worker's wait:** whether the instruction or the parked state is stored first, the worker resumes and reads it. A parked command stops first, and the worker resumes with the output it had produced.
 - **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
 - **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
 - **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.

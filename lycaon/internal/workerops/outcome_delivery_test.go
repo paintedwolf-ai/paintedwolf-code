@@ -74,7 +74,7 @@ type roundEnding struct {
 func roundEndings() map[string]roundEnding {
 	stop := func(t *testing.T, c *observedChain) {
 		t.Helper()
-		_, err := (&worker.CancelService{Queue: c.queue, Tasks: c.tasks()}).CancelJob(t.Context(), "job-1", "wrong file")
+		_, err := (&worker.CancelService{Queue: c.queue, Tasks: c.tasks}).CancelJob(t.Context(), "job-1", "wrong file")
 		testutil.FailErr(t, "stop the round", err)
 	}
 	return map[string]roundEnding{
@@ -106,8 +106,8 @@ func roundEndings() map[string]roundEnding {
 // start admits job-1 on a new worker and returns the step that ends it.
 func (e roundEnding) start(t *testing.T) (*observedChain, func()) {
 	t.Helper()
-	database, q, records, svc, coord, child, workerID := newOrderedFixture(t)
-	c := &observedChain{queue: q, records: records, svc: svc, coord: coord, child: child, worker: workerID}
+	database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
+	c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 	c.admit(t, "job-1")
 	return c, e.before(t, c, sessiondecisions.NewSQL(database))
 }
@@ -142,7 +142,7 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 			cfg := worker.DefaultWorkersConfig()
 			cfg.Poller.MaintenanceIntervalMs = int(time.Hour / time.Millisecond)
 			log := &deliveryLog{}
-			poller := worker.NewLocalWorkerPoller(c.queue, c.tasks(), log, cfg, log)
+			poller := worker.NewLocalWorkerPoller(services.Queue, services.Tasks, log, cfg, log)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- poller.Run(ctx) }()

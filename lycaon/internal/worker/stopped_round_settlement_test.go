@@ -3,9 +3,13 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -28,16 +32,37 @@ func (f *settlementFixture) instruct(t *testing.T, opID, body string) int64 {
 	return rec.Seq
 }
 
+const stopReason = "no longer needed"
+
+// requestStop records a new stop by the coordinator.
 func (f *settlementFixture) requestStop(t *testing.T) {
 	t.Helper()
-	_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+	_, err := f.records.RequestStop(t.Context(), f.coord, workerrecords.Op{ID: uuid.NewString()}, f.worker.WorkerID, stopReason)
 	testutil.FailErr(t, "request stop", err)
 }
 
+// personStops records a new stop by a person, which fences the job.
+func (f *settlementFixture) personStops(t *testing.T) {
+	t.Helper()
+	_, err := f.q.RequestCancellation(t.Context(), "job-1", workerrecords.NewStop(workerrecords.StopByPerson, stopReason))
+	testutil.FailErr(t, "request cancellation", err)
+}
+
+// hideStops makes every read of a recorded stop fail, or work again.
+func (f *settlementFixture) hideStops(t *testing.T, hidden bool) {
+	t.Helper()
+	statement := `ALTER TABLE hidden_stops RENAME TO worker_stops`
+	if hidden {
+		statement = `ALTER TABLE worker_stops RENAME TO hidden_stops`
+	}
+	_, err := f.db.ExecContext(t.Context(), statement)
+	testutil.FailErr(t, "rename the stops", err)
+}
+
+// fence interrupts the job for the stop it already has.
 func (f *settlementFixture) fence(t *testing.T) {
 	t.Helper()
-	_, err := f.q.RequestCancellation(t.Context(), "job-1")
-	testutil.FailErr(t, "request cancellation", err)
+	testutil.FailErr(t, "stop execution", f.q.StopExecution(t.Context(), "job-1"))
 }
 
 func (f *settlementFixture) settleStopped(t *testing.T) {
@@ -48,14 +73,13 @@ func (f *settlementFixture) settleStopped(t *testing.T) {
 	}))
 }
 
-// assertStopRecordedAt reports whether a stop is in force and which message
-// sequence it was given at.
-func (f *settlementFixture) assertStopRecordedAt(t *testing.T, wantSeq int64) {
+// assertLastStopAt checks the message sequence of the job's latest stop.
+func (f *settlementFixture) assertLastStopAt(t *testing.T, wantSeq int64) {
 	t.Helper()
-	w, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
-	testutil.FailErr(t, "worker", err)
-	if !w.StopRequestedAt.Valid || !w.StopRequestedSeq.Valid || w.StopRequestedSeq.Int64 != wantSeq {
-		t.Fatalf("stop = (at=%v seq=%v), want one recorded at seq %d", w.StopRequestedAt, w.StopRequestedSeq, wantSeq)
+	stop, err := workerrecords.ReadJobStop(t.Context(), db.New(f.db), "job-1")
+	testutil.FailErr(t, "read stop", err)
+	if stop == nil || stop.MessageSeq != wantSeq {
+		t.Fatalf("stop = %+v, want the latest at seq %d", stop, wantSeq)
 	}
 }
 
@@ -75,7 +99,7 @@ func (f *settlementFixture) assertOutstanding(t *testing.T, want ...int64) {
 }
 
 // assertInstructionRound checks that the stopped round was followed by exactly
-// one round, opened by the given instructions, and that the stop is cleared.
+// one round, opened by the given instructions, which nobody stopped.
 func (f *settlementFixture) assertInstructionRound(t *testing.T, wantOpening ...int64) {
 	t.Helper()
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
@@ -85,10 +109,10 @@ func (f *settlementFixture) assertInstructionRound(t *testing.T, wantOpening ...
 		rounds[1].JobID != wantJob || rounds[1].StartedBy != api.WorkerRoundStartedByInstruction {
 		t.Fatalf("rounds = %+v, want round 1 next=2 and round 2 job=%s started_by=instruction", rounds, wantJob)
 	}
-	w, err := db.New(f.db).GetWorker(t.Context(), f.worker.WorkerID)
-	testutil.FailErr(t, "worker", err)
-	if w.StopRequestedAt.Valid || w.StopRequestedSeq.Valid {
-		t.Fatalf("stop not cleared by round 2: at=%v seq=%v", w.StopRequestedAt, w.StopRequestedSeq)
+	stop, err := workerrecords.ReadJobStop(t.Context(), db.New(f.db), wantJob)
+	testutil.FailErr(t, "read stop of round 2", err)
+	if stop != nil {
+		t.Fatalf("round 2 inherited a stop: %+v", stop)
 	}
 	frame, ok, err := f.records.RoundFrame(t.Context(), f.child)
 	testutil.FailErr(t, "round 2 frame", err)
@@ -116,7 +140,7 @@ func (f *settlementFixture) assertNoNextRound(t *testing.T, wantRefused api.Work
 }
 
 // An instruction sent after a stop starts one round when the stopped round
-// settles, on every path that settles a canceled round, and clears the stop.
+// settles, on every path that settles a canceled round.
 func TestInstructionAfterStopStartsOneRound(t *testing.T) {
 	t.Run("running_round", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
@@ -127,7 +151,7 @@ func TestInstructionAfterStopStartsOneRound(t *testing.T) {
 		after := f.instruct(t, "after-stop", "stop that and do this")
 
 		// The stop stays recorded until settlement admits the round.
-		f.assertStopRecordedAt(t, before)
+		f.assertLastStopAt(t, before)
 		f.settleStopped(t)
 		f.assertInstructionRound(t, before, after)
 
@@ -160,7 +184,7 @@ func TestInstructionAfterStopStartsOneRound(t *testing.T) {
 		f.assertInstructionRound(t, after)
 	})
 
-	t.Run("host_fences_the_job_again", func(t *testing.T) {
+	t.Run("host_carries_out_the_same_stop_again", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		f.startReadRound(t)
 		f.requestStop(t)
@@ -168,15 +192,15 @@ func TestInstructionAfterStopStartsOneRound(t *testing.T) {
 		f.fence(t)
 		f.fence(t)
 
-		// Fencing is the host's act, so it does not move the stop past the instruction.
-		f.assertStopRecordedAt(t, 0)
+		// Carrying a stop out is not another stop, so the instruction still follows it.
+		f.assertLastStopAt(t, 0)
 		f.settleStopped(t)
 		f.assertInstructionRound(t, after)
 	})
 }
 
 // Without a showable instruction sent after the latest stop, or with the round
-// refused, the stopped round is followed by nothing and the stop stays.
+// refused, the stopped round is followed by nothing.
 func TestStoppedWorkerStaysStopped(t *testing.T) {
 	t.Run("instruction_was_already_waiting", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
@@ -187,7 +211,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
 
 		f.assertNoNextRound(t, "")
-		f.assertStopRecordedAt(t, before)
+		f.assertLastStopAt(t, before)
 		f.assertOutstanding(t, before)
 	})
 
@@ -202,7 +226,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
 
 		f.assertNoNextRound(t, "")
-		f.assertStopRecordedAt(t, 0)
+		f.assertLastStopAt(t, 0)
 	})
 
 	t.Run("coordinator_stopped_again_after_the_instruction", func(t *testing.T) {
@@ -215,7 +239,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		f.settleStopped(t)
 
 		f.assertNoNextRound(t, "")
-		f.assertStopRecordedAt(t, between)
+		f.assertLastStopAt(t, between)
 		f.assertOutstanding(t, between)
 	})
 
@@ -231,7 +255,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
 
 		f.assertNoNextRound(t, api.WorkerRoundNextRefusedSpendLimit)
-		f.assertStopRecordedAt(t, 0)
+		f.assertLastStopAt(t, 0)
 		f.assertOutstanding(t, after)
 	})
 }
@@ -242,7 +266,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
 	for name, stop := range map[string]func(*settlementFixture) error{
 		"requested": func(f *settlementFixture) error {
-			_, err := f.q.RequestCancellation(t.Context(), "job-1")
+			_, err := f.q.RequestCancellation(t.Context(), "job-1", askedByPerson())
 			return err
 		},
 		"settled": func(f *settlementFixture) error { return f.q.Cancel(t.Context(), "job-1", nil) },
@@ -337,4 +361,211 @@ func TestStopRemovesTheWorkersQuestion(t *testing.T) {
 	if _, err := q.GetWorkerDecisionByJob(t.Context(), "job-1"); !db.IsNoRows(err) {
 		t.Fatalf("question survived the stop: %v", err)
 	}
+}
+
+// stopEvent is one thing that happens while a round runs.
+type stopEvent string
+
+const (
+	instructed      stopEvent = "instruction"
+	coordinatorStop stopEvent = "coordinator stops"
+	personStop      stopEvent = "person stops"
+)
+
+// roundEnding is how the round's turn ends after those events. A restart ends
+// it without a word from the worker. In the last two the events happen while
+// the host already ends the round as failed.
+type roundEnding string
+
+const (
+	endsPartial  roundEnding = "partial result"
+	endsComplete roundEnding = "complete result"
+	endsReported roundEnding = "report of a stopped round"
+	endsFailing  roundEnding = "failing turn"
+	endsWaiting  roundEnding = "waiting for a command"
+	endsAsking   roundEnding = "question"
+	endsRestart  roundEnding = "restart"
+	endsForGood  roundEnding = "failure that is not tried again"
+	endsUnread   roundEnding = "failure while stops cannot be read"
+)
+
+func (e roundEnding) duringFailure() bool { return e == endsForGood || e == endsUnread }
+
+// historyExecutor runs a round's events and ends it.
+type historyExecutor struct {
+	during func()
+	ending roundEnding
+	aborts int
+}
+
+func (e *historyExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
+	if !e.ending.duringFailure() {
+		e.during()
+	}
+	switch e.ending {
+	case endsForGood, endsUnread:
+		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("the round cannot go on")}
+	case endsPartial:
+		return partialDeliveredResult("part 1"), nil
+	case endsComplete:
+		result := partialDeliveredResult("all of it")
+		result.CompletionReport.LegStatus = "complete"
+		return result, nil
+	case endsReported:
+		return api.WorkerResult{Status: string(api.WorkerStatusCanceled), Provenance: api.WorkerResultProvenanceStopped}, nil
+	case endsWaiting:
+		return api.WorkerResult{Status: string(api.WorkerStatusWaiting)}, nil
+	case endsAsking:
+		return api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)}, nil
+	default:
+		return api.WorkerResult{}, errors.New("the closing turn was interrupted")
+	}
+}
+
+func (e *historyExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error {
+	e.aborts++
+	if e.aborts == 1 && e.ending.duringFailure() {
+		e.during()
+	}
+	return nil
+}
+
+// stopHistories lists every order of up to three events.
+func stopHistories() [][]stopEvent {
+	histories := [][]stopEvent{nil}
+	level := histories
+	for range 3 {
+		var next [][]stopEvent
+		for _, h := range level {
+			for _, e := range []stopEvent{instructed, coordinatorStop, personStop} {
+				next = append(next, append(slices.Clone(h), e))
+			}
+		}
+		histories = append(histories, next...)
+		level = next
+	}
+	return histories
+}
+
+// A stop ends the job it was given for, whoever asked, however often, and
+// however that job's turn ends: the job never runs again. Unless its result
+// overtook the stop, it is canceled and says why once. What follows depends only
+// on the last stop: every instruction accepted after it opens a round, and
+// nothing else does.
+func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
+	for _, history := range stopHistories() {
+		for _, ending := range []roundEnding{endsPartial, endsComplete, endsReported, endsFailing, endsWaiting, endsAsking, endsRestart, endsForGood, endsUnread} {
+			stopped, fenced, after := false, false, 0
+			for _, e := range history {
+				switch e {
+				case instructed:
+					after++
+				default:
+					stopped, after = true, 0
+					fenced = fenced || e == personStop
+				}
+			}
+			if !stopped {
+				// Nothing here is about a round that nobody stopped.
+				continue
+			}
+			name := fmt.Sprint(history, " then ", ending)
+			t.Run(name, func(t *testing.T) {
+				f := newSettlementFixture(t, 4)
+				f.startReadRound(t)
+				task, ok := f.q.reads.Get("job-1")
+				if !ok {
+					t.Fatal("round 1 has no job")
+				}
+				var instructions []int64
+				during := func() {
+					for i, e := range history {
+						switch e {
+						case instructed:
+							instructions = append(instructions, f.instruct(t, fmt.Sprint("instruction-", i), fmt.Sprint("instruction ", i)))
+						case coordinatorStop:
+							f.requestStop(t)
+						case personStop:
+							f.personStops(t)
+						}
+					}
+					if ending == endsUnread {
+						f.hideStops(t, true)
+					}
+				}
+				if ending == endsRestart {
+					during()
+				} else {
+					poller := NewLocalWorkerPoller(f.q, f.q.reads, &historyExecutor{during: during, ending: ending}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+					poller.terminalRetryMin = time.Millisecond
+					poller.execute(t.Context(), task)
+				}
+				if ending == endsUnread {
+					if job, ok := f.q.reads.Get("job-1"); !ok || job.Status != api.WorkerStatusRunning {
+						t.Fatalf("the job is %+v, want it left until its stop can be read", job)
+					}
+					f.hideStops(t, false)
+				}
+				// A new host knows only what is recorded.
+				expireCancellationClaim(t, f.q, "job-1")
+				restarted := NewSQLServices(f.db, 4).Queue
+				SetSettlementContinuation(restarted, f.records, nil)
+				_, err := restarted.RecoverExpiredClaims(t.Context())
+				testutil.FailErr(t, "recover after a restart", err)
+
+				want := api.WorkerStatusCanceled
+				if !fenced && (ending == endsPartial || ending == endsComplete) {
+					want = api.WorkerStatusComplete
+				}
+				job, ok := restarted.reads.Get("job-1")
+				if !ok || job.Status != want || job.Result == nil {
+					t.Fatalf("the stopped job is %+v, want it %s with a result", job, want)
+				}
+				// The worker's own report of a stopped round takes the place of the host's.
+				if want == api.WorkerStatusCanceled && ending != endsReported && strings.Count(job.Result.Summary, stopReason) != 1 {
+					t.Fatalf("the canceled job says %q, want its reason once", job.Result.Summary)
+				}
+				if after == 0 {
+					f.assertNoNextRound(t, "")
+					f.assertOutstanding(t, instructions...)
+					return
+				}
+				f.assertInstructionRound(t, instructions...)
+			})
+		}
+	}
+}
+
+// The coordinator's stop of a running worker is there for its closing turn
+// until the round settles. A repeated request is the same stop.
+func TestARequestedStopHoldsUntilItsRoundSettles(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	f.startReadRound(t)
+	requested := func() (string, bool) {
+		t.Helper()
+		reason, ok, err := f.records.RequestedStop(t.Context(), "child")
+		testutil.FailErr(t, "read requested stop", err)
+		return reason, ok
+	}
+	if _, ok := requested(); ok {
+		t.Fatal("a stop is requested before anyone asked")
+	}
+	op := workerrecords.Op{ID: "stop-1"}
+	stop := func() {
+		t.Helper()
+		_, err := f.records.RequestStop(t.Context(), f.coord, op, f.worker.WorkerID, stopReason)
+		testutil.FailErr(t, "request stop", err)
+	}
+	stop()
+	after := f.instruct(t, "after-stop", "do this instead")
+	stop()
+	f.assertLastStopAt(t, after-1)
+	if reason, ok := requested(); !ok || reason != stopReason {
+		t.Fatalf("requested stop = %q %v", reason, ok)
+	}
+	f.settleStopped(t)
+	if _, ok := requested(); ok {
+		t.Fatal("the stop outlived its round")
+	}
+	f.assertInstructionRound(t, after)
 }

@@ -10,6 +10,34 @@ import (
 	"database/sql"
 )
 
+const amendWorkerJobResult = `-- name: AmendWorkerJobResult :exec
+UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled')
+`
+
+type AmendWorkerJobResultParams struct {
+	ResultJson sql.NullString `json:"result_json"`
+	ID         string         `json:"id"`
+}
+
+func (q *Queries) AmendWorkerJobResult(ctx context.Context, arg AmendWorkerJobResultParams) error {
+	_, err := q.db.ExecContext(ctx, amendWorkerJobResult, arg.ResultJson, arg.ID)
+	return err
+}
+
+const amendWorkerResult = `-- name: AmendWorkerResult :exec
+UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?
+`
+
+type AmendWorkerResultParams struct {
+	ResultJson  sql.NullString `json:"result_json"`
+	WorkerJobID string         `json:"worker_job_id"`
+}
+
+func (q *Queries) AmendWorkerResult(ctx context.Context, arg AmendWorkerResultParams) error {
+	_, err := q.db.ExecContext(ctx, amendWorkerResult, arg.ResultJson, arg.WorkerJobID)
+	return err
+}
+
 const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
@@ -292,6 +320,23 @@ func (q *Queries) CountRunningWorkerJobs(ctx context.Context, executionTarget st
 	return count, err
 }
 
+const countWorkerAttemptsAfter = `-- name: CountWorkerAttemptsAfter :one
+SELECT COUNT(*) FROM worker_attempts
+WHERE worker_job_id = ?1 AND status != 'suspended' AND started_at > ?2
+`
+
+type CountWorkerAttemptsAfterParams struct {
+	WorkerJobID string `json:"worker_job_id"`
+	After       string `json:"after"`
+}
+
+func (q *Queries) CountWorkerAttemptsAfter(ctx context.Context, arg CountWorkerAttemptsAfterParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWorkerAttemptsAfter, arg.WorkerJobID, arg.After)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const expireWorkerWaitLeases = `-- name: ExpireWorkerWaitLeases :execrows
 UPDATE wait_leases
 SET status = 'timed_out', winner_json = '{"kind":"timer"}',
@@ -324,6 +369,7 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = ?6 AND status = 'running'
   AND claim_token = ?7 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type FailWorkerJobParams struct {
@@ -337,6 +383,7 @@ type FailWorkerJobParams struct {
 }
 
 // A failed write round with changes keeps them pending on its branch.
+// A stopped round ends as canceled, however its turn ended.
 func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, failWorkerJob,
 		arg.PartialResult,
@@ -347,6 +394,29 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		arg.ID,
 		arg.ClaimToken,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const fenceIdleWorkerJob = `-- name: FenceIdleWorkerJob :execrows
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
+WHERE id = ?2 AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+)
+`
+
+type FenceIdleWorkerJobParams struct {
+	RequestedAt sql.NullString `json:"requested_at"`
+	ID          string         `json:"id"`
+}
+
+// A stopped job that no executor holds has no turn left to close out.
+func (q *Queries) FenceIdleWorkerJob(ctx context.Context, arg FenceIdleWorkerJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, fenceIdleWorkerJob, arg.RequestedAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -464,6 +534,42 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 		&i.MergeLeaseExpiresAt,
 	)
 	return i, err
+}
+
+const getWorkerAttemptResultID = `-- name: GetWorkerAttemptResultID :one
+SELECT worker_results.id
+FROM worker_results
+JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
+  AND worker_attempts.worker_job_id = worker_results.worker_job_id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
+WHERE worker_results.worker_job_id = ?1
+  AND worker_results.status = ?2
+  AND worker_attempts.attempt = ?3
+  AND worker_attempts.status = ?4
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(?5 AS TEXT)
+`
+
+type GetWorkerAttemptResultIDParams struct {
+	WorkerJobID   string `json:"worker_job_id"`
+	ResultStatus  string `json:"result_status"`
+	Attempt       int64  `json:"attempt"`
+	AttemptStatus string `json:"attempt_status"`
+	RejectedState string `json:"rejected_state"`
+}
+
+// The assignment and its attempt own settlement. Round cards are optional
+// projections and may not exist when delivery is lost.
+func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAttemptResultIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerAttemptResultID,
+		arg.WorkerJobID,
+		arg.ResultStatus,
+		arg.Attempt,
+		arg.AttemptStatus,
+		arg.RejectedState,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getWorkerJob = `-- name: GetWorkerJob :one
@@ -881,8 +987,8 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
-const lastFailedWorkerAcceptedReport = `-- name: LastFailedWorkerAcceptedReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
+const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
+SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = ?1 AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
@@ -891,11 +997,16 @@ WHERE w.id = ?1 AND m.role = 'tool'
 ORDER BY m.ord DESC LIMIT 1
 `
 
-func (q *Queries) LastFailedWorkerAcceptedReport(ctx context.Context, jobID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, lastFailedWorkerAcceptedReport, jobID)
-	var acceptance string
-	err := row.Scan(&acceptance)
-	return acceptance, err
+type LatestAcceptedWorkerReportRow struct {
+	Acceptance string `json:"acceptance"`
+	AcceptedAt string `json:"accepted_at"`
+}
+
+func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) (LatestAcceptedWorkerReportRow, error) {
+	row := q.db.QueryRowContext(ctx, latestAcceptedWorkerReport, jobID)
+	var i LatestAcceptedWorkerReportRow
+	err := row.Scan(&i.Acceptance, &i.AcceptedAt)
+	return i, err
 }
 
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
@@ -1112,7 +1223,7 @@ func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string
 
 const listInterruptedWorkerCancellationIDs = `-- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
-WHERE cancel_requested_at IS NOT NULL
+WHERE (cancel_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id))
   AND (status IN (
       -- codegen:WorkerStatus.unleased:start
       'pending', 'waiting', 'held'
@@ -1122,6 +1233,7 @@ WHERE cancel_requested_at IS NOT NULL
 ORDER BY created_at, id LIMIT 256
 `
 
+// Jobs whose stop nobody is carrying out.
 func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expiredBefore sql.NullString) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listInterruptedWorkerCancellationIDs, expiredBefore)
 	if err != nil {
@@ -1243,6 +1355,50 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParkedWorkerWaits = `-- name: ListParkedWorkerWaits :many
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id
+`
+
+type ListParkedWorkerWaitsRow struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"session_id"`
+	WorkerJobID    string `json:"worker_job_id"`
+	ConditionsJson string `json:"conditions_json"`
+}
+
+// The armed waits of jobs that are parked on them. A job still running is not parked yet.
+func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorkerWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listParkedWorkerWaits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListParkedWorkerWaitsRow
+	for rows.Next() {
+		var i ListParkedWorkerWaitsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.WorkerJobID,
+			&i.ConditionsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1505,8 +1661,8 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 	return items, nil
 }
 
-const listReadyWaitingWorkerJobIDs = `-- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+const listReadyWaitingWorkerJobs = `-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -1516,22 +1672,27 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id
+ORDER BY w.id
 `
 
-func (q *Queries) ListReadyWaitingWorkerJobIDs(ctx context.Context) ([]sql.NullString, error) {
-	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobIDs)
+type ListReadyWaitingWorkerJobsRow struct {
+	WorkerJobID string `json:"worker_job_id"`
+	SessionID   string `json:"session_id"`
+}
+
+func (q *Queries) ListReadyWaitingWorkerJobs(ctx context.Context) ([]ListReadyWaitingWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []sql.NullString
+	var items []ListReadyWaitingWorkerJobsRow
 	for rows.Next() {
-		var worker_job_id sql.NullString
-		if err := rows.Scan(&worker_job_id); err != nil {
+		var i ListReadyWaitingWorkerJobsRow
+		if err := rows.Scan(&i.WorkerJobID, &i.SessionID); err != nil {
 			return nil, err
 		}
-		items = append(items, worker_job_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2359,6 +2520,7 @@ UPDATE worker_jobs
 SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
     heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?1 AND status = 'running' AND claim_token = ?2 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type ParkWorkerJobParams struct {
@@ -2367,6 +2529,7 @@ type ParkWorkerJobParams struct {
 }
 
 // ParkWorkerJob releases a worker claim while a durable wait lease owns its wakeup.
+// A stopped job does not wait.
 func (q *Queries) ParkWorkerJob(ctx context.Context, arg ParkWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, parkWorkerJob, arg.ID, arg.ClaimToken)
 	if err != nil {
@@ -2562,6 +2725,7 @@ SET status = 'pending', error = ?1, failure_json = ?2,
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type RetryWorkerJobParams struct {
@@ -2571,7 +2735,7 @@ type RetryWorkerJobParams struct {
 	ClaimToken  sql.NullString `json:"claim_token"`
 }
 
-// Retry preserves the child session and workspace.
+// Retry preserves the child session and workspace. A stopped job is never repeated.
 func (q *Queries) RetryWorkerJob(ctx context.Context, arg RetryWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, retryWorkerJob,
 		arg.Error,
@@ -2756,6 +2920,7 @@ SET status = 'held', result_json = ?1, error = NULL, failure_json = NULL,
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type SuspendWorkerJobForDecisionParams struct {
@@ -2765,7 +2930,7 @@ type SuspendWorkerJobForDecisionParams struct {
 	ClaimToken  sql.NullString `json:"claim_token"`
 }
 
-// Decision requests suspend the worker.
+// Decision requests suspend the worker. A stopped worker is not left asking.
 func (q *Queries) SuspendWorkerJobForDecision(ctx context.Context, arg SuspendWorkerJobForDecisionParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, suspendWorkerJobForDecision,
 		arg.ResultJson,

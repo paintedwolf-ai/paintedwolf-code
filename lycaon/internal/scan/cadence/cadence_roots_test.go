@@ -14,14 +14,13 @@ import (
 )
 
 func TestCadenceRetirementPreservesAttachedOrUnknownRoots(t *testing.T) {
-	lookupErr := errors.New("registry unavailable")
 	for _, tc := range []struct {
 		name     string
 		attached bool
 		err      error
 	}{
 		{name: "concurrent attachment", attached: true},
-		{name: "registry unavailable", err: lookupErr},
+		{name: "registry unavailable", err: errors.New("registry unavailable")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cadence, store := newTestCadence(t, newTestClock())
@@ -33,9 +32,7 @@ func TestCadenceRetirementPreservesAttachedOrUnknownRoots(t *testing.T) {
 			err = cadence.RetireRoot(t.Context(), root, func(context.Context, string) (bool, error) {
 				return tc.attached, tc.err
 			})
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("retirement error = %v, want %v", err, tc.err)
-			}
+			testutil.FailErr(t, "retire", err)
 			rows, err := store.Series.ListSeriesForPath(t.Context(), root)
 			testutil.FailErr(t, "retained series", err)
 			if len(rows) != 3 || ctx.Err() != nil {

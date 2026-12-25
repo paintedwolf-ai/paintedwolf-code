@@ -38,7 +38,6 @@ type ExecutionCancel interface{ Cancel(string) }
 type RuntimeStop interface {
 	StopRuntime(context.Context, store.SessionTreeMember, string) error
 }
-type GracefulFinish interface{ Finish(string) }
 type ParentCards interface {
 	Project(context.Context, string, string, *api.WorkerSummaryMeta) error
 	ProjectOccurrence(context.Context, string, string, string, *api.WorkerSummaryMeta) error
@@ -49,7 +48,6 @@ type Cancellations struct {
 	sessions  Sessions
 	execution ExecutionCancel
 	stops     RuntimeStop
-	graceful  GracefulFinish
 	cards     ParentCards
 	grounding GroundingReset
 	names     workercompletion.WorkerNames
@@ -62,13 +60,12 @@ type CancellationPorts struct {
 	Sessions  Sessions
 	Execution ExecutionCancel
 	Stops     RuntimeStop
-	Graceful  GracefulFinish
 	Cards     ParentCards
 	Grounding GroundingReset
 }
 
 func NewCancellations(ports CancellationPorts) *Cancellations {
-	return &Cancellations{sessions: ports.Sessions, execution: ports.Execution, stops: ports.Stops, graceful: ports.Graceful, cards: ports.Cards, grounding: ports.Grounding}
+	return &Cancellations{sessions: ports.Sessions, execution: ports.Execution, stops: ports.Stops, cards: ports.Cards, grounding: ports.Grounding}
 }
 
 // StopRuntime releases only one worker's resources, including parked processes.
@@ -86,7 +83,6 @@ func (m *Cancellations) StopRuntime(ctx context.Context, childID string) error {
 	if err := m.stops.StopRuntime(ctx, member, ""); err != nil {
 		return err
 	}
-	m.graceful.Finish(child.ID)
 	return m.sessions.SetSessionStatus(ctx, child.ID, api.SessionStatusIdle)
 }
 

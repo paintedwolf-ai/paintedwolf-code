@@ -2,6 +2,7 @@ package recordrelations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,6 +20,18 @@ const (
 func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
+
+// Reasons a read that needs a person's approval was refused.
+const (
+	ApprovalDenied        = "approval_denied"
+	ApprovalUnanswered    = "approval_unanswered"
+	ApprovalRequired      = "approval_required"
+	ApprovalOtherKinds    = "approval_other_kinds"
+	ApprovalInTransaction = "approval_in_transaction"
+)
+
+// ErrAskDenied reports that a person refused the requested records.
+var ErrAskDenied = errors.New("reading these records was denied")
 
 // NotAvailableError reports a relation or scope request outside the actor's reach.
 type NotAvailableError struct {
@@ -59,8 +72,10 @@ type Reach struct {
 	Kinds map[Kind]bool
 	// DeniedKinds lists the kinds a rule withdrew, as distinct from kinds the
 	// profile never granted.
-	DeniedKinds      map[Kind]bool
-	AskKinds         map[Kind]bool
+	DeniedKinds map[Kind]bool
+	AskKinds    map[Kind]bool
+	// AdmitAsk returns nil once a person approves and ErrAskDenied when one
+	// refuses. Any other error means that nobody decided.
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
 	RootRelations    []string
@@ -68,6 +83,7 @@ type Reach struct {
 	LoopbackProbe    bool
 	Topology         Topology
 	askDecided       bool
+	askDenied        bool
 	approvedAsk      map[Kind]bool
 }
 
@@ -101,62 +117,41 @@ func (r Reach) NeedsApproval(k Kind) bool {
 	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])
 }
 
-// CheckAskScope enforces pending ask approval rules for all requested kinds in
-// one call before any reader runs. At most one approval decision is made per
-// invocation: missing or refusing approval fails closed with NotAvailableError,
-// approval never extends beyond the reviewed kinds, and any subsequent unreviewed
-// ask kind after the first decision (including after a caught denial) is refused
-// without re-prompting.
-func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) *NotAvailableError {
-	if r == nil || len(kinds) == 0 {
+// CheckAskScope asks for every requested kind that still needs approval, in one
+// question, before any reader runs. A person decides at most once for an
+// invocation: the decision covers only the kinds they reviewed, and a later
+// kind is refused without a second question. No answer is not a decision, so a
+// later read may ask again. Ask only while no statement time runs and no
+// transaction is open.
+func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) error {
+	if r == nil {
 		return nil
 	}
-	var pending []Kind
-	for _, k := range kinds {
-		if r.NeedsApproval(k) && !slices.Contains(pending, k) {
-			pending = append(pending, k)
-		}
-	}
+	pending := r.pendingApproval(kinds)
 	if len(pending) == 0 {
 		return nil
 	}
-	slices.Sort(pending)
-	var uniqueRels []Name
-	for _, rel := range rels {
-		if rel != "" && !slices.Contains(uniqueRels, rel) {
-			uniqueRels = append(uniqueRels, rel)
-		}
+	rels = slices.DeleteFunc(slices.Clone(rels), func(rel Name) bool { return rel == "" })
+	slices.Sort(rels)
+	rels = slices.Compact(rels)
+	var first Name
+	if len(rels) > 0 {
+		first = rels[0]
 	}
-	slices.Sort(uniqueRels)
-	var firstRel Name
-	if len(uniqueRels) > 0 {
-		firstRel = uniqueRels[0]
+	if r.askDecided || r.AdmitAsk == nil {
+		return r.unapproved(pending[0], first, ApprovalRequired)
 	}
-	if r.askDecided {
-		return &NotAvailableError{
-			Relation: firstRel,
-			Kind:     pending[0],
-			Reader:   r.ReaderRole(),
-			Reason:   "approval_denied",
+	if err := r.AdmitAsk(ctx, pending, rels); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
+		if !errors.Is(err, ErrAskDenied) {
+			return r.unapproved(pending[0], first, ApprovalUnanswered)
+		}
+		r.askDecided, r.askDenied = true, true
+		return r.unapproved(pending[0], first, ApprovalDenied)
 	}
 	r.askDecided = true
-	if r.AdmitAsk == nil {
-		return &NotAvailableError{
-			Relation: firstRel,
-			Kind:     pending[0],
-			Reader:   r.ReaderRole(),
-			Reason:   "approval_required",
-		}
-	}
-	if err := r.AdmitAsk(ctx, pending, uniqueRels); err != nil {
-		return &NotAvailableError{
-			Relation: firstRel,
-			Kind:     pending[0],
-			Reader:   r.ReaderRole(),
-			Reason:   "approval_denied",
-		}
-	}
 	if r.approvedAsk == nil {
 		r.approvedAsk = map[Kind]bool{}
 	}
@@ -166,9 +161,35 @@ func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) *N
 	return nil
 }
 
-// CheckAsk enforces any pending ask approval rule for one kind before reader access.
-func (r *Reach) CheckAsk(ctx context.Context, kind Kind, rel Name) *NotAvailableError {
-	return r.CheckAskScope(ctx, []Kind{kind}, []Name{rel})
+// RequireApproval refuses a read of kind that still needs approval, without
+// asking. absent is the reason to give while nobody has decided.
+func (r *Reach) RequireApproval(kind Kind, rel Name, absent string) error {
+	if r == nil || !r.NeedsApproval(kind) {
+		return nil
+	}
+	return r.unapproved(kind, rel, absent)
+}
+
+func (r *Reach) pendingApproval(kinds []Kind) []Kind {
+	var pending []Kind
+	for _, k := range kinds {
+		if r.NeedsApproval(k) && !slices.Contains(pending, k) {
+			pending = append(pending, k)
+		}
+	}
+	slices.Sort(pending)
+	return pending
+}
+
+func (r *Reach) unapproved(kind Kind, rel Name, absent string) *NotAvailableError {
+	reason := absent
+	switch {
+	case r.askDenied:
+		reason = ApprovalDenied
+	case r.askDecided:
+		reason = ApprovalOtherKinds
+	}
+	return &NotAvailableError{Relation: rel, Kind: kind, Reader: r.ReaderRole(), Reason: reason}
 }
 
 // AllowedRootOwner reports whether owner is expanded by RootRelations.
@@ -202,22 +223,15 @@ func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 	return RecordsCommandForm{}, false
 }
 
-// CanReadObject decides whether the actor may read object name on either a
-// root database (isRootDB=true) or the reserved records database (isRootDB=false).
-// The decision depends only on the catalog and this Reach — never on whether
-// rows exist — so hidden objects leak no existence signal.
+// CanReadObject decides whether the actor may read the relation the catalog
+// declares as name, or a root database's own object of that name when it
+// declares none. isRootDB is false for the records database. The decision
+// depends only on the catalog and this Reach, never on whether rows exist, so
+// hidden objects leak no existence signal.
 func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableError) {
 	rel, isRecord := Lookup(name)
 	if !isRecord {
-		if r.CommandScope == CommandScopeRecords && isRootDB {
-			return false, &NotAvailableError{
-				Relation: Name(name),
-				Kind:     RootKind,
-				Reader:   r.ReaderRole(),
-				Reason:   "command_scope",
-			}
-		}
-		return true, nil
+		return r.CanReadSaved(name, isRootDB)
 	}
 	// An explicit denial holds for every relation of the kind, including one a
 	// profile admits by capability without granting the kind.
@@ -275,6 +289,20 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	return true, nil
 }
 
+// CanReadSaved decides whether the actor may read an object that is no record
+// relation, whatever its name.
+func (r Reach) CanReadSaved(name string, isRootDB bool) (bool, *NotAvailableError) {
+	if r.CommandScope != CommandScopeRecords || !isRootDB {
+		return true, nil
+	}
+	return false, &NotAvailableError{
+		Relation: Name(name),
+		Kind:     RootKind,
+		Reader:   r.ReaderRole(),
+		Reason:   "command_scope",
+	}
+}
+
 // CheckWidening validates a requested hidden scope value on observations.
 // Root sessions may request "project" or "all"; workers are refused.
 func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
@@ -297,18 +325,9 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 	}
 }
 
-// FilterRows enforces the topology rule of rel's record kind before rows reach
-// SQLite. A pushed equality may reduce reader work, never widen permitted rows.
-func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
-	return filterPermitted(r, rel, rows, func(row []any) []any { return row }, scopeVal)
-}
-
-// FilterReadRows is FilterRows for rows that carry their own untrusted flag.
+// FilterReadRows enforces the topology rule of rel's record kind before rows
+// reach SQLite. A pushed equality may reduce reader work, never widen permitted rows.
 func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
-	return filterPermitted(r, rel, rows, func(row ReadRow) []any { return row.Values }, scopeVal)
-}
-
-func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, scopeVal string) []R {
 	if len(rows) == 0 {
 		return rows
 	}
@@ -325,9 +344,9 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
 	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
-	out := make([]R, 0, len(rows))
+	out := make([]ReadRow, 0, len(rows))
 	for _, row := range rows {
-		if r.rowPermitted(meta, values(row), cols, widened) {
+		if r.rowPermitted(meta, row.Values, cols, widened) {
 			out = append(out, row)
 		}
 	}

@@ -73,7 +73,6 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
-	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			if s.records.HasAnyAsk() {
@@ -83,9 +82,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 					err = fail(BudgetExceeded, "script exceeds input limit")
 				}
 				if err == nil {
-					err = preflightAsk(ctx, s, []string{string(buf)})
-				}
-				if err == nil {
+					s.scripts = []string{string(buf)}
 					err = s.script(ctx, bytes.NewReader(buf))
 				}
 			} else {
@@ -93,14 +90,10 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 			}
 		}
 	} else {
-		if s.records.HasAnyAsk() {
-			err = preflightAsk(ctx, s, opts.Statements)
-		}
-		if err == nil {
-			for _, text := range opts.Statements {
-				if err = s.script(ctx, strings.NewReader(text)); err != nil {
-					break
-				}
+		s.scripts = opts.Statements
+		for _, text := range opts.Statements {
+			if err = s.script(ctx, strings.NewReader(text)); err != nil {
+				break
 			}
 		}
 	}
@@ -162,8 +155,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
+	if err := s.askAhead(ctx, text, toks); err != nil {
+		return err
+	}
 	start := len(s.result.Evidence)
-	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 		d, err := s.classifyStatement(toks)
 		if err != nil {
 			return err
@@ -174,8 +170,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.executeAttach(ctx, d.attach)
 		case stmtMetadata:
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+		case stmtEmpty, stmtSQL:
 		}
-		p, err := s.compile(text, toks)
+		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -188,18 +185,6 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
-}
-
-// compile prepares one statement. On first connect SQLite also authorizes
-// primary key reads from the module's trusted schema declaration, so it
-// prepares again once declarations settle, to tell those from the statement's own.
-func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
-	before := s.module.Declarations()
-	p, err := s.store.policy.Compile(s.store.c, text, toks)
-	if err == nil && before != s.module.Declarations() {
-		p, err = s.store.policy.Compile(s.store.c, text, toks)
-	}
-	return p, err
 }
 
 // executePlan runs one compiled statement for the command and the guest reader.
@@ -215,7 +200,8 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
 	defer s.records.End()
-	s.records.SetReadColumns(recordReadColumns(p))
+	s.records.SetReadColumns(recordReadColumns(s.store.policy, p))
+	s.records.SetStated(s.statedText(p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) != 0 {
 		// Any write may add temp pages: its own, or the evidence the
@@ -228,15 +214,18 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 
 // evaluate runs one admitted statement and records what it wrote.
 func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
+	if err := s.requireApproval(p); err != nil {
+		return err
+	}
 	deps, left, err := sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 	if err != nil {
 		return err
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
-	nonPersistable := nonPersistableRelations(p, deps)
+	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
-			return classify(RecordsCopyRefused, copyErr)
+			return s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
@@ -246,65 +235,34 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
-	auto, err := s.beginWrite(ctx, p, deps)
-	if err != nil {
+	if err := s.transact(ctx, func(own bool) error {
+		if err := s.admitWrite(ctx, p, deps, own); err != nil {
+			return err
+		}
+		if p.Intent != "" && deps.incomplete() {
+			return errors.New("incomplete edit selection")
+		}
+		if err := s.executeReporting(ctx, p, deps); err != nil {
+			return err
+		}
+		if p.Persistent() && p.Intent == "" {
+			// The gaps a read reported while it ran belong to the commit too.
+			s.store.tx.mark(deps)
+			if !p.DDL {
+				s.store.tx.affected += s.changes
+			}
+		}
+		if p.Intent != "" {
+			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
+				return err
+			}
+		}
+		if p.Explain == 0 && len(p.Writes) != 0 {
+			return s.store.record(ctx, p, deps)
+		}
+		return nil
+	}); err != nil {
 		return err
-	}
-	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
-	}
-	var ask askDemand
-	ask.add(s.records, p)
-	if err := ask.check(ctx); err != nil {
-		return err
-	}
-	if err := s.execute(ctx, p, deps); err != nil {
-		if s.records.Untrusted() {
-			s.result.Untrusted = true
-			s.copyState.MarkUntrusted()
-		}
-		if cause := s.records.Failure(); cause != nil {
-			return errors.Join(cause, err)
-		}
-		return err
-	}
-	if s.records.Untrusted() {
-		s.result.Untrusted = true
-		s.copyState.MarkUntrusted()
-	}
-	for _, cov := range s.records.StatementCoverage() {
-		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
-		s.result.Coverage = append(s.result.Coverage, cov.Entry)
-	}
-	if len(s.records.StatementCoverageReads()) > 0 {
-		if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
-			return err
-		}
-		if err := s.store.authorize(ctx, deps); err != nil {
-			return err
-		}
-	}
-	if p.Persistent() && p.Intent == "" {
-		// The gaps a read reported while it ran belong to the commit too.
-		s.store.tx.mark(deps)
-		if !p.DDL {
-			s.store.tx.affected += s.changes
-		}
-	}
-	if p.Intent != "" {
-		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-			return err
-		}
-	}
-	if p.Explain == 0 && len(p.Writes) != 0 {
-		if err := s.store.record(ctx, p, deps); err != nil {
-			return err
-		}
-	}
-	if auto {
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return err
-		}
 	}
 	s.store.retainViews()
 	stmt := StatementResult{Index: s.statements}
@@ -323,10 +281,37 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
-func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
+// executeReporting runs p and adds what its record reads reported to deps and
+// to the result.
+func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof) error {
+	err := s.execute(ctx, p, deps)
+	if s.records.Untrusted() {
+		s.result.Untrusted = true
+		s.copyState.MarkUntrusted()
+	}
+	if err != nil {
+		if cause := s.records.Failure(); cause != nil {
+			return errors.Join(cause, err)
+		}
+		return err
+	}
+	for _, cov := range s.records.StatementCoverage() {
+		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
+		s.result.Coverage = append(s.result.Coverage, cov.Entry)
+	}
+	if len(s.records.StatementCoverageReads()) == 0 {
+		return nil
+	}
+	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
+		return err
+	}
+	return s.store.authorize(ctx, deps)
+}
+
+func recordReadColumns(policy admit.Policy, p *admit.Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	for o, cols := range p.Reads {
-		if _, ok := recordrelations.Lookup(o.Name); !ok {
+		if _, ok := policy.Record(o.DB, o.Name); !ok {
 			continue
 		}
 		dst := out[o.Name]
@@ -341,23 +326,22 @@ func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
 	return out
 }
 
-func nonPersistableRelations(p *admit.Plan, deps proof) []string {
+// nonPersistableRelations lists the relations whose text p may not save. A saved
+// or TEMP object holds one when its recorded sources do, whatever its name.
+func nonPersistableRelations(policy admit.Policy, p *admit.Plan, deps proof) []string {
 	seen := map[string]bool{}
 	var out []string
-	add := func(name string) {
-		if seen[name] {
-			return
-		}
-		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
-			seen[name] = true
+	add := func(rel recordrelations.Relation, ok bool) {
+		if ok && !rel.Persistable && !seen[string(rel.Name)] {
+			seen[string(rel.Name)] = true
 			out = append(out, string(rel.Name))
 		}
 	}
 	for o := range p.Reads {
-		add(o.Name)
+		add(policy.Record(o.DB, o.Name))
 	}
 	for _, src := range deps {
-		add(src.Relation)
+		add(recordrelations.Lookup(src.Relation))
 	}
 	slices.Sort(out)
 	return out
@@ -468,26 +452,39 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
-	if len(mappings) > 0 {
-		if err == nil {
-			if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
-				for _, m := range mappings {
-					m.OutputStartByte += chunkBase
-					m.OutputEndByte += chunkBase
-					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
-						_ = recorder.RecordSourceMapping(m)
-					}
-				}
-			}
-		} else if pinRecorder, ok := s.store.in.Stdout.(interface {
-			RecordEmittedPin(toolcontract.SourcePin)
-		}); ok {
-			for _, m := range mappings {
-				pinRecorder.RecordEmittedPin(m.Source)
+	if err != nil {
+		return err
+	}
+	if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
+		for _, m := range mappings {
+			m.OutputStartByte += chunkBase
+			m.OutputEndByte += chunkBase
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+				_ = recorder.RecordSourceMapping(m)
 			}
 		}
 	}
-	return err
+	return nil
+}
+
+// statedText returns the text values the statement contains, as literals or
+// parameters.
+func (s *session) statedText(p *admit.Plan) map[string]bool {
+	out := map[string]bool{}
+	for _, token := range p.Tokens {
+		if len(token) > 1 && token[0] == '\'' {
+			out[strings.ReplaceAll(token[1:len(token)-1], "''", "'")] = true
+		}
+	}
+	for _, value := range s.arguments {
+		if named, ok := value.(sql.NamedArg); ok {
+			value = named.Value
+		}
+		if text, ok := value.(string); ok {
+			out[text] = true
+		}
+	}
+	return out
 }
 
 func (s *session) bind(p *admit.Plan) error {

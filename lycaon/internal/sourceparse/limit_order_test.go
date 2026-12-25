@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -106,12 +106,7 @@ func (s *session) run(limit int64, statements ...string) statement {
 	s.budget = &capped{limit: limit}
 	s.sizes = &sizes{account: s.budget, live: map[int64]int{}, seen: map[int64]int{}}
 	var out, diagnostics bytes.Buffer
-	// Drive the statement deadline from a manual clock so memory-budget
-	// narrowing does not race wall-clock parse speed under -race.
-	manualDeadline := func(time.Duration) (<-chan time.Time, func()) {
-		return make(chan time.Time), func() {}
-	}
-	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: &diagnostics, Broker: s.broker, Budget: s.budget, OperationID: "1", DeadlineAfter: manualDeadline})
+	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: &diagnostics, Broker: s.broker, Budget: s.budget, OperationID: "1"})
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}
@@ -138,6 +133,12 @@ func (s *session) run(limit int64, statements ...string) statement {
 		answer.rows = answer.perStatement[len(answer.perStatement)-1]
 	}
 	return answer
+}
+
+// offClock runs check on a clock that stands still while it works, so only
+// the memory account can stop a statement, never its wall deadline.
+func offClock(check func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) { synctest.Test(t, check) }
 }
 
 func project(lang, path, text string, files, repeat int) workspace {
@@ -278,7 +279,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 	const candidates = "SELECT count(*) FROM call_candidates;"
 	var narrowed, unscoped int
 	for _, s := range grammar.Samples {
-		t.Run(s.Lang, func(t *testing.T) {
+		t.Run(s.Lang, offClock(func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
 			probe := openSession(t, w)
 			full := probe.run(1<<40, tally)
@@ -352,7 +353,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 				last = kept
 				narrowed++
 			}
-		})
+		}))
 	}
 	if narrowed == 0 {
 		t.Error("no grammar narrowed calls to the files that fit")
@@ -370,6 +371,10 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 // file is left out at the resource limit or the statement stops, and the
 // account is never exceeded.
 func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
+	offClock(checkPythonSummaries)(t)
+}
+
+func checkPythonSummaries(t *testing.T) {
 	const files = 33
 	data := strings.Repeat("x", 800<<10)
 	w := workspace{"lib.py": "def f():\n    return 1\n"}

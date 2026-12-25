@@ -9,6 +9,7 @@ components:
         owner: {type: string}
         digest: {type: string}
         worker: {type: string}
+        round: {type: integer, minimum: 1, description: The worker round that holds or receives the table.}
         table: {type: string}
         adopt: {type: boolean}
         source_generation: {type: integer, format: int64}
@@ -25,6 +26,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/InvestigationOffer'}
     InvestigationTransfer:
+      x-export-bounds: true
       type: object
       x-go-generate: true
       additionalProperties: false

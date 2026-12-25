@@ -3,8 +3,10 @@ package session_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -276,6 +279,60 @@ func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
 	}
 }
 
+// Whatever part of the worker's tree or the project cannot be read, comparing
+// them fails. It never answers that nothing changed.
+func TestAComparisonFailsWhenAnyPartOfItCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder without permissions")
+	}
+	for _, rootCount := range []int{1, 2} {
+		for _, projectHasFiles := range []bool{true, false} {
+			for _, unreadable := range []string{"nothing", "worker", "project"} {
+				t.Run(fmt.Sprintf("roots=%d/project files=%v/unreadable %s", rootCount, projectHasFiles, unreadable), func(t *testing.T) {
+					overlay := t.TempDir()
+					var roots []projectroot.RootRef
+					var project, worker string
+					for i := range rootCount {
+						root := projectroot.RootRef{ID: fmt.Sprintf("root-%d", i), Label: fmt.Sprintf("root%d", i), Path: t.TempDir(), IsPrimary: i == 0}
+						roots = append(roots, root)
+						project, worker = root.Path, overlay
+						if rootCount > 1 {
+							dir, err := projectroot.BranchDirForID(root.ID)
+							testutil.FailErr(t, "branch folder", err)
+							worker = filepath.Join(overlay, dir)
+						}
+						testutil.FailErr(t, "make the worker's root", os.MkdirAll(filepath.Join(worker, "kept"), 0o755))
+						testutil.FailErr(t, "make the project's folder", os.MkdirAll(filepath.Join(project, "kept"), 0o755))
+						if projectHasFiles {
+							testutil.FailErr(t, "write the project", os.WriteFile(filepath.Join(project, "kept", "old.txt"), []byte("old"), 0o644))
+						}
+					}
+					testutil.FailErr(t, "write the worker's change", os.WriteFile(filepath.Join(worker, "kept", "new.txt"), []byte("new"), 0o644))
+					if closed, ok := map[string]string{"worker": worker, "project": project}[unreadable]; ok {
+						closed = filepath.Join(closed, "kept")
+						testutil.FailErr(t, "close "+closed, os.Chmod(closed, 0))
+						t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+					}
+					task := &api.WorkerTask{
+						ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: overlay,
+						Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+					}
+					changed, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, roots)
+					if unreadable == "nothing" {
+						if err != nil || !slices.ContainsFunc(changed, func(path string) bool { return strings.HasSuffix(path, "kept/new.txt") }) {
+							t.Fatalf("changes = %v, %v, want the worker's new file", changed, err)
+						}
+						return
+					}
+					if err == nil {
+						t.Fatalf("the comparison gave %v without an error", changed)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestOverlayAwaitingPromoteFalseWithoutDiff(t *testing.T) {
 	primary := t.TempDir()
 	overlay := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")
@@ -302,7 +359,9 @@ func TestOverlayWorkspaceAvailableRejectsSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), branch); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch}) {
+	available, err := session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch})
+	testutil.FailErr(t, "read the root", err)
+	if available {
 		t.Fatal("OverlayWorkspaceAvailable accepted a symlink root")
 	}
 }

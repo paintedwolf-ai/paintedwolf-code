@@ -63,11 +63,6 @@ CREATE TABLE IF NOT EXISTS projects (
         'hot', 'cold'
         -- codegen:StorageTier:end
     )),
-    promotion_residual_code TEXT NOT NULL DEFAULT '' CHECK (promotion_residual_code IN ('',
-        -- values:internal/project.PromotionResidualCode
-        'unowned_draft_content'
-    )),
-    promotion_residual_path TEXT NOT NULL DEFAULT '',
     source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
@@ -133,7 +128,6 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     )),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
-    last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     draft_identity TEXT NOT NULL DEFAULT '',
@@ -5639,10 +5633,6 @@ CREATE TABLE workers (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
-    stop_requested_at TEXT,
-    stop_requested_seq INTEGER CHECK (stop_requested_seq IS NULL OR stop_requested_seq >= 0),
-    -- Whether the coordinator asked for the recorded stop itself.
-    stopped_by_coordinator INTEGER NOT NULL DEFAULT 0 CHECK (stopped_by_coordinator IN (0, 1)),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -5857,6 +5847,25 @@ CREATE TABLE worker_message_blocks (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_worker_message_blocks_reader ON worker_message_blocks(reader_session_id, worker_id, seq);
+
+-- Every stop asked for a job that had not ended. A second stop is another row;
+-- one that repeats keeps its id and its first row.
+CREATE TABLE worker_stops (
+    worker_job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    id TEXT NOT NULL CHECK (id != ''),
+    requested_by TEXT NOT NULL CHECK (requested_by IN (
+        -- values:internal/workerrecords.StopRequester
+        'coordinator', 'person', 'host'
+    )),
+    reason TEXT NOT NULL DEFAULT '',
+    -- The worker's last message when the stop was asked for. What comes after it
+    -- was sent in knowledge of the stop.
+    message_seq INTEGER NOT NULL CHECK (message_seq >= 0),
+    requested_at TEXT NOT NULL CHECK (requested_at != ''),
+    PRIMARY KEY (worker_job_id, id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER worker_stops_immutable BEFORE UPDATE ON worker_stops
+BEGIN SELECT RAISE(ABORT, 'a recorded stop is immutable'); END;
 
 -- How each result was handled. Accounting and the fate of its changes are
 -- separate: accounting lands nothing, and shelved changes may still land or
@@ -6118,16 +6127,19 @@ BEGIN
     WHERE id = NEW.session_id;
 END;
 
-CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator ON workers
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id, results_ahead ON workers
 WHEN OLD.closed_at IS NOT NEW.closed_at
   OR OLD.child_session_id IS NOT NEW.child_session_id
   OR OLD.results_ahead IS NOT NEW.results_ahead
-  OR OLD.stop_requested_at IS NOT NEW.stop_requested_at
-  OR OLD.stop_requested_seq IS NOT NEW.stop_requested_seq
-  OR OLD.stopped_by_coordinator IS NOT NEW.stopped_by_coordinator
 BEGIN
     UPDATE sessions SET worker_generation = worker_generation + 1
     WHERE id = NEW.session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_stops_insert AFTER INSERT ON worker_stops
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
 END;
 
 CREATE TRIGGER worker_parent_gen_rounds_insert AFTER INSERT ON worker_rounds

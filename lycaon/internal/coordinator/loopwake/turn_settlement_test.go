@@ -165,7 +165,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			},
 		},
 		{name: "open required progress", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog", OpenRequiredProgress: true}, reading: workeroutcomes.ParentReading{Known: true}},
-		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressReadUnknown: true}, reading: workeroutcomes.ParentReading{Known: true}},
+		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressUnread: errors.New("progress unavailable")}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "unknown worker read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-worker-err"}, readErr: errors.New("sqlite busy")},
 		{name: "live dependency", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-dep", HasLiveDependency: true}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "explicit ordinary settled false", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-not-settled", OrdinarySettled: &boolFalse}, reading: workeroutcomes.ParentReading{Known: true}},
@@ -174,8 +174,6 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newWholeSetHarness(t, "sess-ineligible")
 			h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
-			h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-			h.loop.Nudges.maxReadRetryAttempts = 2
 			h.setReading(tc.reading, tc.readErr)
 			cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, tc.facts)
 			want := UserTurnContinues
@@ -297,20 +295,23 @@ func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) 
 				})
 			}
 
+			finish := h.loop.Admission.BeginPromptExecution(t.Context(), h.sessionID)
 			cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
 				Origin: TurnOriginHost,
 				TurnID: "turn-race",
 			})
-			if cont != UserTurnContinues {
-				t.Fatalf("continuation = %v, want UserTurnContinues on generation race", cont)
+			finish()
+			if cont != UserTurnSettleOnQuiescence {
+				t.Fatalf("continuation = %v, want settlement after the late wake drains", cont)
 			}
 			if h.loop.Waits.IsSleeping(h.sessionID) {
 				rec, _ := h.loop.Waits.ActiveSleepRecord(h.sessionID)
 				t.Fatalf("obsolete idle projection was not canceled: %+v", rec)
 			}
-			testutil.WaitFor(t, "drained late worker result runs one prompt", func() bool {
-				return h.promptCount.Load() == 1
-			})
+			h.loop.Turns.WaitForAsyncTurns(t.Context())
+			if got := h.promptCount.Load(); got != 1 {
+				t.Fatalf("late worker result ran %d prompts, want one", got)
+			}
 		})
 	}
 }
@@ -542,7 +543,7 @@ func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ParentReading{Known: true}, nil
 		}
-		deps.WorkerName = func(context.Context, string) string { return "auditor" }
+		deps.WorkerName = func(context.Context, string) (string, error) { return "auditor", nil }
 		var deliveredJobs []string
 		var mu sync.Mutex
 		deps.RunPrompt = func(_ context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
@@ -662,8 +663,6 @@ func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 
 		fresh := NewLoopEngine()
 		fresh.Subscriptions.SetWaitStore(h.awaitDB)
-		fresh.Nudges.retryBaseDelay = 5 * time.Millisecond
-		fresh.Nudges.maxReadRetryAttempts = 4
 		var reads atomic.Int32
 		var freshPrompts atomic.Int32
 		deps := loopDepsForTest()
@@ -695,6 +694,9 @@ func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 		fresh.SetDeps(deps)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
+		for range 3 {
+			fresh.Subscriptions.AskAgain(t.Context())
+		}
 		testutil.WaitFor(t, "boot recovery retries transient read failure and wakes once", func() bool {
 			return freshPrompts.Load() == 1
 		})
@@ -752,80 +754,6 @@ func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 				t.Fatalf("mode=%s: fresh recovery reopened stopped/superseded assignment (%d prompts)", mode, freshPrompts.Load())
 			}
 		})
-	}
-}
-
-// Unknown state uses bounded recovery and surfaces host failure on exhaustion.
-func TestUnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
-	h := newWholeSetHarness(t, "sess-unknown-exhaust")
-	var readCalls atomic.Int32
-	var exhaustedCount atomic.Int32
-	var exhaustedErr atomic.Value
-	exhaustedDone := make(chan struct{})
-	var exhaustedOnce sync.Once
-	deps := loopDepsForTest()
-	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-	})
-	deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-	}
-	deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) {
-		readCalls.Add(1)
-		return true, errors.New("worker store temporarily unavailable")
-	})
-	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
-		if err != nil {
-			exhaustedErr.Store(err.Error())
-		}
-		exhaustedCount.Add(1)
-		exhaustedOnce.Do(func() { close(exhaustedDone) })
-	}
-	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-		h.promptCount.Add(1)
-		return &promptresult.Result{}, nil
-	}
-	h.loop.SetDeps(deps)
-	h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-	h.loop.Nudges.maxReadRetryAttempts = 3
-
-	h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), h.sessionID, "job-unknown",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-	)
-	testutil.AwaitClosed(t, "bounded read recovery exhausts and surfaces failure", exhaustedDone)
-	testutil.WaitFor(t, "read retry ownership drains after exhaustion", func() bool {
-		return !h.loop.Nudges.sessionPendingQueue(h.sessionID).retry.hasPending()
-	})
-	if h.loop.Nudges.readRetryArmed(h.sessionID) {
-		t.Fatal("read retry must not remain armed after exhaustion")
-	}
-	q := h.loop.Nudges.sessionPendingQueue(h.sessionID)
-	q.retry.mu.Lock()
-	timerScheduled := q.retry.timer != nil
-	inFlight := q.retry.inFlight
-	pendingLen := len(q.retry.pending)
-	episode := q.retry.episode
-	exhaustedEpisode := q.retry.exhaustedEpisode
-	q.retry.mu.Unlock()
-	if timerScheduled || inFlight != 0 || pendingLen != 0 || episode == 0 || exhaustedEpisode != episode {
-		t.Fatalf("retry state not cleanly drained after exhaustion: timer=%v inFlight=%d pending=%d episode=%d exhausted=%d",
-			timerScheduled, inFlight, pendingLen, episode, exhaustedEpisode)
-	}
-	if got := readCalls.Load(); got != 4 {
-		t.Fatalf("completion reads = %d, want 4 (1 initial + 3 retries)", got)
-	}
-	if exhaustedCount.Load() != 1 {
-		t.Fatalf("exhausted callbacks = %d, want 1 (no blind polling)", exhaustedCount.Load())
-	}
-	if h.promptCount.Load() != 0 {
-		t.Fatalf("prompts = %d during unknown state, want 0 (no model call to diagnose state)", h.promptCount.Load())
-	}
-	if h.loop.Waits.IsSleeping(h.sessionID) {
-		t.Fatal("unknown state must not fabricate idle sleep")
-	}
-	if got, _ := exhaustedErr.Load().(string); got == "" {
-		t.Fatal("expected non-empty error surfaced on exhaustion")
 	}
 }
 
@@ -994,10 +922,9 @@ func TestLivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T)
 	}
 }
 
-// Transient read failure at OnTurnComplete recovers via bounded
-// infrastructure retry and schedules the next turn; persistent read failure
-// exhausts bounded recovery and surfaces a recoverable host failure.
-func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
+// A settlement that could not be read is held and schedules the next turn when
+// the store answers.
+func TestReadFailureLivenessAtSettlement(t *testing.T) {
 	t.Run("transient read failure recovers and schedules next turn", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-transient-read")
 		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
@@ -1020,8 +947,6 @@ func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
 			return &promptresult.Result{}, nil
 		}
 		h.loop.SetDeps(deps)
-		h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-		h.loop.Nudges.maxReadRetryAttempts = 4
 
 		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
 			Origin: TurnOriginHost,
@@ -1034,52 +959,11 @@ func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
 		if h.loop.Waits.IsSleeping(h.sessionID) {
 			t.Fatal("transient read failure must not fabricate idle sleep")
 		}
+		for range 3 {
+			h.loop.Subscriptions.AskAgain(t.Context())
+		}
 		testutil.WaitFor(t, "recovered store schedules next coordinator turn", func() bool {
 			return h.promptCount.Load() == 1
 		})
-	})
-
-	t.Run("persistent read failure exhausts bounded recovery and surfaces host failure", func(t *testing.T) {
-		h := newWholeSetHarness(t, "sess-persistent-read")
-		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
-		var exhausted atomic.Int32
-		deps := loopDepsForTest()
-		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
-			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
-		})
-		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
-			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
-		}
-		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-			return workeroutcomes.ParentReading{}, errors.New("database disk image malformed")
-		}
-		deps.OnReadRecoveryExhausted = func(context.Context, string, error) {
-			exhausted.Add(1)
-		}
-		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
-			h.promptCount.Add(1)
-			return &promptresult.Result{}, nil
-		}
-		h.loop.SetDeps(deps)
-		h.loop.Nudges.retryBaseDelay = 5 * time.Millisecond
-		h.loop.Nudges.maxReadRetryAttempts = 3
-
-		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
-			Origin: TurnOriginHost,
-			TurnID: "turn-persistent",
-			RunID:  "run-1",
-		})
-		if cont != UserTurnSettleOnQuiescence {
-			t.Fatalf("continuation = %v, want UserTurnSettleOnQuiescence", cont)
-		}
-		testutil.WaitFor(t, "persistent read failure exhausts recovery", func() bool {
-			return exhausted.Load() == 1
-		})
-		if h.promptCount.Load() != 0 {
-			t.Fatalf("prompts = %d on persistent read failure, want 0", h.promptCount.Load())
-		}
-		if h.loop.Waits.IsSleeping(h.sessionID) {
-			t.Fatal("persistent read failure must not fabricate idle sleep")
-		}
 	})
 }

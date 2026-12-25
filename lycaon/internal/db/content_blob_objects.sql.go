@@ -194,6 +194,23 @@ func (q *Queries) MarkContentBlobObjectCold(ctx context.Context, arg MarkContent
 	return err
 }
 
+const queueContentBlobReclaim = `-- name: QueueContentBlobReclaim :exec
+INSERT OR IGNORE INTO content_blob_reclaim_queue (project_id, sha256)
+VALUES (?, ?)
+`
+
+type QueueContentBlobReclaimParams struct {
+	ProjectID string `json:"project_id"`
+	Sha256    string `json:"sha256"`
+}
+
+// QueueContentBlobReclaim offers a digest one row stopped referencing; the
+// reclaim pass keeps it while any other row refers to it.
+func (q *Queries) QueueContentBlobReclaim(ctx context.Context, arg QueueContentBlobReclaimParams) error {
+	_, err := q.db.ExecContext(ctx, queueContentBlobReclaim, arg.ProjectID, arg.Sha256)
+	return err
+}
+
 const upsertContentBlobObject = `-- name: UpsertContentBlobObject :exec
 
 INSERT INTO content_blob_objects (project_id, sha256, byte_size, stored_size, created_at)
@@ -210,7 +227,8 @@ type UpsertContentBlobObjectParams struct {
 }
 
 // Project-scoped content-addressed body objects for model_outputs,
-// evidence_records and briefing_manifests, and the reclaim queue their delete triggers populate.
+// evidence_records and briefing_manifests, and the reclaim queue that deletes and
+// replaced references populate.
 func (q *Queries) UpsertContentBlobObject(ctx context.Context, arg UpsertContentBlobObjectParams) error {
 	_, err := q.db.ExecContext(ctx, upsertContentBlobObject,
 		arg.ProjectID,

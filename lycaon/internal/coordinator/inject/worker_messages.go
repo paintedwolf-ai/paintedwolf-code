@@ -45,9 +45,9 @@ type WorkerMessagesBlock struct {
 
 // RenderWorkerMessagesBlock renders a page for the coordinator or for a
 // worker. An undeclared recipient renders nothing.
-func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool) WorkerMessagesBlock {
+func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool) (WorkerMessagesBlock, error) {
 	if renderer == nil || len(lines) == 0 || !recipient.Valid() {
-		return WorkerMessagesBlock{}
+		return WorkerMessagesBlock{}, nil
 	}
 	needsReply := false
 	for _, line := range lines {
@@ -56,10 +56,13 @@ func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRend
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerMessages, anchor.MatchContext{Surface: string(recipient), SessionID: sessionID}, renderer, map[string]any{
 		"recipient": string(recipient), "message_count": len(lines), "has_needs_reply": needsReply, "more": more,
 	})
-	if err != nil || strings.TrimSpace(header) == "" {
-		return WorkerMessagesBlock{}
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker messages: %w", err)
 	}
-	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == RecipientCoordinator)}
+	if strings.TrimSpace(header) == "" {
+		return WorkerMessagesBlock{}, nil
+	}
+	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == RecipientCoordinator)}, nil
 }
 
 func workerMessageData(lines []WorkerMessageLine, named bool) string {

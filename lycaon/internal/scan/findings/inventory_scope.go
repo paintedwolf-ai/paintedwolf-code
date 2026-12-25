@@ -28,12 +28,8 @@ func Open(f api.SecurityFinding) bool {
 	if f.Properties == nil || f.Properties.Lycaon == nil {
 		return true
 	}
-	switch f.Properties.Lycaon.Disposition {
-	case api.FindingDispositionFP, api.FindingDispositionAcceptedRisk:
-		return false
-	default:
-		return true
-	}
+	disposition := f.Properties.Lycaon.Disposition
+	return disposition != api.FindingDispositionFP && disposition != api.FindingDispositionAcceptedRisk
 }
 
 // InventoryScope is what one reader may see of the scans of one root.

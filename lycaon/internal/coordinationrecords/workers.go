@@ -315,27 +315,25 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 				row.ReceiptCount = int64Ptr(int64(ch.ReceiptCount))
 			}
 		}
-		row.RowUntrusted = row.Brief != nil || row.SuggestedNextTask != nil ||
-			row.ObjectivesMet != nil || row.RemainingRisk != nil ||
-			row.Findings != nil || row.CoverageGaps != nil || row.Error != nil
+		row.RowUntrusted = row.ReportEvaluated != 0 || row.Failure != nil || row.Error != nil
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
 	return out, nil
 }
 
-func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, error) {
+func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	readPathsByJob := make(map[string][]string, len(boardWorkers))
 	for _, bw := range boardWorkers {
@@ -347,13 +345,15 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	type key struct{ taskID, rootID, path, kind string }
 	seen := map[key]bool{}
 	var out []recordrelations.WorkerPathsRow
+	hidden := false
 	add := func(taskID, taskRootID, kind string, paths []string) {
 		for _, raw := range paths {
-			rootID, rel := resolveWorkerPathRoot(raw, taskRootID, d.Roots)
+			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
 			if rel == "" {
 				continue
 			}
-			if d.VisibleRoots != nil && (rootID == "" || !d.VisibleRoots[rootID]) {
+			if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw) {
+				hidden = true
 				continue
 			}
 			k := key{taskID, rootID, rel, kind}
@@ -363,7 +363,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			seen[k] = true
 			out = append(out, recordrelations.WorkerPathsRow{
 				TaskId:       taskID,
-				RootId:       rootID,
+				RootId:       strPtr(rootID),
 				Path:         rel,
 				Kind:         kind,
 				RowUntrusted: true,
@@ -388,48 +388,56 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
 		}
 	}
+	rootOf := func(row recordrelations.WorkerPathsRow) string {
+		if row.RootId == nil {
+			return ""
+		}
+		return *row.RootId
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].TaskId != out[j].TaskId {
 			return out[i].TaskId < out[j].TaskId
 		}
-		if out[i].RootId != out[j].RootId {
-			return out[i].RootId < out[j].RootId
+		if rootOf(out[i]) != rootOf(out[j]) {
+			return rootOf(out[i]) < rootOf(out[j])
 		}
 		if out[i].Path != out[j].Path {
 			return out[i].Path < out[j].Path
 		}
 		return out[i].Kind < out[j].Kind
 	})
-	return out, nil
+	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 
-// resolveWorkerPathRoot binds one worker path to its actual containing root
-// rather than stamping a blanket task root across multi-root entries.
-func resolveWorkerPathRoot(raw, taskRootID string, roots []projectroot.RootRef) (rootID, rel string) {
-	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
-	if !bare {
-		return rootID, rel
-	}
-	taskRootID = strings.TrimSpace(taskRootID)
-	if _, ok := projectroot.RootRefByID(roots, taskRootID); len(roots) > 0 && !ok {
-		return "", ""
-	}
-	return taskRootID, rel
-}
-
-func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
+func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, []recordrelations.Incomplete, error) {
 	entries, err := d.Workers.Reservations(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, nil, err
+	}
+	taskRoots := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		taskRoots[task.ID] = task.WorkspaceRootID
+	}
+	hidden := false
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	out := make([]recordrelations.PathReservationsRow, 0, len(entries))
 	for _, e := range entries {
 		if filterTaskID != "" && e.JobID != filterTaskID {
 			continue
 		}
+		folder := taskRoots[e.JobID]
+		if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, e.Path) {
+			hidden = true
+			continue
+		}
+		rootID, _ := projectroot.BindWorkerPath(d.Roots, folder, e.Path)
 		out = append(out, recordrelations.PathReservationsRow{
 			Path:         e.Path,
+			RootId:       strPtr(rootID),
 			TaskId:       e.JobID,
 			LegLabel:     strPtr(e.LegLabel),
 			RowUntrusted: true,
@@ -441,5 +449,13 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 		}
 		return out[i].TaskId < out[j].TaskId
 	})
-	return out, nil
+	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
+}
+
+// gap reports one gap of the chat's coordination records when there is one.
+func (d Deps) gap(reason recordrelations.IncompleteReason, lacking bool) []recordrelations.Incomplete {
+	if !lacking {
+		return nil
+	}
+	return []recordrelations.Incomplete{{Reason: reason, Subject: d.effectiveRootSession(), Count: 1}}
 }

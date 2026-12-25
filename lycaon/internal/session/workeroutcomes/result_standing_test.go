@@ -177,6 +177,9 @@ func TestResultStandingsNeverGuess(t *testing.T) {
 			t.Fatalf("%s: standings %v, err %v", id, got, err)
 		}
 	}
+	if rounds, err := workeroutcomes.QuerySessionWorkerRounds(t.Context(), database, "coord"); !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
+		t.Fatalf("rounds with an unreadable result = %+v, err %v", rounds, err)
+	}
 }
 
 func readStandings(t *testing.T, database *db.Store, ids ...string) (map[string]workeroutcomes.ResultStanding, error) {

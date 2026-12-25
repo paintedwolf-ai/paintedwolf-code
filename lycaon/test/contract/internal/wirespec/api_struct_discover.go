@@ -313,6 +313,7 @@ var StructGoInternal = map[string]string{
 	"WorkerTaskCharter":       "task tool argument member",
 	"WorkerCancelResult":      "cancel tool response; Den renders worker events instead",
 	"OverlayRejectOutcome":    "reject_overlay tool response; Den renders worker events instead",
+	"ResultWorkerState":       "task, promote_overlay and reject_overlay tool response member",
 }
 
 // Union carriers use variant-level checks because their fields span multiple schemas.
@@ -337,15 +338,4 @@ func StructExempt(goName string) bool {
 	}
 	_, ok := StructOneOfCarrier[goName]
 	return ok
-}
-
-func StructExemptions() map[string]string {
-	out := make(map[string]string, len(StructGoInternal)+len(StructOneOfCarrier))
-	for name, reason := range StructGoInternal {
-		out[name] = reason
-	}
-	for name, reason := range StructOneOfCarrier {
-		out[name] = reason
-	}
-	return out
 }

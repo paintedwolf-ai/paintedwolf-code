@@ -6,13 +6,11 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
 )
 
-// RemoveTreeGuarded removes a quarantined entry through held directory descriptors.
 // Remove deletes the entry at loc after proving it is still expected.
 func (r TreeRemoval) Remove(loc Location, expected string) error {
 	parent, err := openParent(loc, false, 0)
@@ -27,21 +25,18 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	if !fspath.SameEntryAcrossRestart(expected, identity) {
 		return ErrPostcondition
 	}
-	if err := r.removeAt(parent.fd, parent.name, filepath.Join(loc.Root, loc.Rel)); err != nil {
+	if err := r.removeAt(parent.fd, parent.name); err != nil {
 		return err
 	}
 	return fsyncFD(parent.fd)
 }
 
-func (r TreeRemoval) removeAt(parent int, name, path string) error {
+func (r TreeRemoval) removeAt(parent int, name string) error {
 	var stat unix.Stat_t
 	if err := unix.Fstatat(parent, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if err := r.beforeEntry(path); err != nil {
-			return err
-		}
 		return unix.Unlinkat(parent, name, 0)
 	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -67,7 +62,7 @@ func (r TreeRemoval) removeAt(parent int, name, path string) error {
 	for {
 		names, err := dir.Readdirnames(256)
 		for _, child := range names {
-			if err := r.keep(&kept, r.removeAt(fd, child, filepath.Join(path, child))); err != nil {
+			if err := r.keep(&kept, r.removeAt(fd, child)); err != nil {
 				return err
 			}
 		}
@@ -82,9 +77,6 @@ func (r TreeRemoval) removeAt(parent int, name, path string) error {
 		return kept
 	}
 	if err := fsyncFD(fd); err != nil {
-		return err
-	}
-	if err := r.beforeEntry(path); err != nil {
 		return err
 	}
 	return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)

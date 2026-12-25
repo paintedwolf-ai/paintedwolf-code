@@ -11,7 +11,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE id = ?;
 
 -- name: ResolveHistoryWorkerID :one
@@ -31,7 +31,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
@@ -39,7 +39,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
@@ -47,7 +47,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
@@ -55,7 +55,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -80,6 +80,11 @@ SELECT COUNT(*) FROM workers WHERE session_id = ? AND agent_type = ?;
 -- name: CloseWorker :execrows
 UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
+WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
 
 -- name: AllocateWorkerRoundOrdinal :one
 UPDATE workers SET next_round_ordinal = next_round_ordinal + 1, updated_at = sqlc.arg(updated_at)
@@ -189,6 +194,23 @@ JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
 ORDER BY m.seq;
 
+-- name: HasUnreadRoundInstruction :one
+-- Whether the round a job runs holds an instruction that came after its prompt and that no request to
+-- its worker has carried.
+SELECT CAST(EXISTS (
+    SELECT 1
+    FROM worker_rounds r
+    JOIN workers w ON w.id = r.worker_id
+    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.recipient_role = 'worker'
+    WHERE r.job_id = sqlc.arg(job_id) AND r.settled_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM worker_round_openings o
+                      WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_reads d
+                      WHERE d.worker_id = r.worker_id AND d.seq = m.seq AND d.reader_session_id = w.child_session_id)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
+                      WHERE b.worker_id = r.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id)
+) AS INTEGER) AS unread;
+
 -- name: UpdateWorkerProfile :execrows
 UPDATE workers SET agent_type = sqlc.arg(agent_type), scope_mode = sqlc.arg(scope_mode), charter_json = sqlc.arg(charter_json),
     updated_at = sqlc.arg(updated_at)
@@ -292,6 +314,12 @@ WHERE worker_id = sqlc.arg(worker_id)
   AND producer_worker_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
 
+-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
+
 -- name: GetWorkerOperation :one
 SELECT operation_id, session_id, kind, request_digest, receipt_json, created_at
 FROM worker_operations WHERE operation_id = ?;
@@ -314,7 +342,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListSessionWriteResults :many
@@ -617,12 +645,6 @@ SET state = 'ended',
 WHERE worker_id = sqlc.arg(worker_id)
   AND state = 'waiting';
 
--- name: ListWorkerReplyRequests :many
-SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
-FROM worker_reply_requests
-WHERE worker_id = sqlc.arg(worker_id)
-ORDER BY seq;
-
 -- name: ListWorkerReplyRequestsRange :many
 SELECT worker_id, seq, state, closed_by, closed_at, answer_seq
 FROM worker_reply_requests
@@ -672,32 +694,43 @@ SET results_ahead = sqlc.arg(results_ahead),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id);
 
--- name: SetWorkerStopRequested :execrows
--- Host fencing records a stop only if none is recorded yet, preserving any
--- earlier stop_requested_seq across fencing retries.
-UPDATE workers
-SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
-    stop_requested_seq = COALESCE(stop_requested_seq, next_message_seq - 1),
-    updated_at = sqlc.arg(requested_at)
-WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+-- name: InsertWorkerStop :execrows
+INSERT INTO worker_stops (worker_job_id, id, requested_by, reason, message_seq, requested_at)
+SELECT j.id, sqlc.arg(id), sqlc.arg(requested_by), sqlc.arg(reason), COALESCE((
+    SELECT w.next_message_seq - 1 FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = j.id
+), 0), sqlc.arg(requested_at)
+FROM worker_jobs j
+WHERE j.id = sqlc.arg(job_id) AND j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+ON CONFLICT (worker_job_id, id) DO NOTHING;
 
--- name: RecordWorkerStopRequested :execrows
--- A coordinator stop always advances stop_requested_seq to the current message
--- sequence so an instruction sent before this stop does not restart the worker.
-UPDATE workers
-SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
-    stop_requested_seq = next_message_seq - 1,
-    stopped_by_coordinator = 1,
-    updated_at = sqlc.arg(requested_at)
-WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+-- name: InsertWorkflowRunStops :exec
+-- Records one stop for every job of a run that its transition fenced.
+INSERT INTO worker_stops (worker_job_id, id, requested_by, reason, message_seq, requested_at)
+SELECT j.id, sqlc.arg(id), 'host', sqlc.arg(reason), COALESCE((
+    SELECT w.next_message_seq - 1 FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = j.id
+), 0), sqlc.arg(requested_at)
+FROM worker_jobs j
+WHERE j.workflow_run_id = sqlc.arg(workflow_run_id) AND j.cancel_requested_at IS NOT NULL AND j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+ON CONFLICT (worker_job_id, id) DO NOTHING;
 
--- name: ClearWorkerStopRequested :execrows
-UPDATE workers
-SET stop_requested_at = NULL,
-    stop_requested_seq = NULL,
-    stopped_by_coordinator = 0,
-    updated_at = sqlc.arg(updated_at)
-WHERE id = sqlc.arg(id) AND stop_requested_at IS NOT NULL;
+-- name: ListWorkerJobStops :many
+SELECT worker_job_id, id, requested_by, reason, message_seq, requested_at
+FROM worker_stops WHERE worker_job_id = ? ORDER BY message_seq, requested_at, id;
+
+-- name: GetRequestedWorkerStop :one
+-- A running round closes out for its coordinator's stop. Any other stop fences it.
+SELECT s.reason FROM worker_stops s
+JOIN worker_jobs j ON j.id = s.worker_job_id
+WHERE j.child_session_id = sqlc.arg(child_session_id) AND j.status = 'running' AND s.requested_by = 'coordinator'
+ORDER BY s.message_seq DESC, s.requested_at DESC, s.id DESC LIMIT 1;
 
 -- name: CountWorkerUnhandledResults :one
 -- Results the worker itself delivered that are neither accounted for nor

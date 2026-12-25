@@ -683,7 +683,7 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		},
 		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
 			deniedCalls = append(deniedCalls, slices.Clone(kinds))
-			return errors.New("denied")
+			return recordrelations.ErrAskDenied
 		},
 	}
 	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
@@ -746,7 +746,7 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		},
 		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
 			seqDenied = append(seqDenied, slices.Clone(kinds))
-			return errors.New("denied")
+			return recordrelations.ErrAskDenied
 		},
 	}
 	_, err = shell.Run(t.Context(), shell.Invocation{
@@ -781,205 +781,123 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 	}
 }
 
-// TestRecordsAskPreflightBoundedToExecutableScript verifies that records ask
-// preflight honors .quit, MaxStatements, and stdin byte budgets so unreachable
-// or over-budget statements never trigger approval prompts or reader access,
-// contrasting reachable statements.
-func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
-	var reviewReads, processReads int
+// recordsAskRun is one records.db script run where review and sandbox rows
+// each need a prompt, with every prompt approved.
+type recordsAskRun struct {
+	prompts                   [][]recordrelations.Kind
+	reviewReads, processReads int
+	status                    int
+	out                       string
+	err                       error
+}
+
+func runRecordsAsk(t *testing.T, script, stdin string, withPeer bool) recordsAskRun {
+	t.Helper()
+	var run recordsAskRun
 	readers := &recordrelations.Readers{
 		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
-			reviewReads++
+			run.reviewReads++
 			return []recordrelations.ReviewRunsRow{{RunId: "r1"}}, nil, nil
 		},
 		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
-			processReads++
+			run.processReads++
 			return []recordrelations.ProcessesRow{{Pid: 42}}, nil, nil
 		},
 	}
-	newAskBroker := func(calls *[][]recordrelations.Kind) *reachBrokerStub {
-		reach := &recordrelations.Reach{
-			Kinds: recordrelations.AllKinds(),
-			AskKinds: map[recordrelations.Kind]bool{
-				recordrelations.ReviewKind:  true,
-				recordrelations.SandboxKind: true,
-			},
-			AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
-				*calls = append(*calls, slices.Clone(kinds))
-				return nil
-			},
-		}
-		return &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, reach)}}
+	reach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			run.prompts = append(run.prompts, slices.Clone(kinds))
+			return nil
+		},
 	}
-
-	// 1. .quit before ask query: zero prompts, zero reader calls.
-	var calls [][]recordrelations.Kind
-	res, err := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db"},
-		Stdin:  strings.NewReader(".quit\nSELECT run_id FROM review_runs;\n"),
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err != nil || res.Status != 0 || len(calls) != 0 || reviewReads != 0 {
-		t.Fatalf("unreachable after .quit: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, reach)}}
+	if withPeer {
+		broker.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
 	}
-
-	// 2. Contrast: reachable query before .quit prompts ONLY for review, never for unreachable sandbox after .quit.
-	calls = nil
 	var out bytes.Buffer
-	res, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db"},
-		Stdin:  strings.NewReader("SELECT run_id FROM review_runs;\n.quit\nSELECT pid FROM processes;\n"),
-		Stdout: &out,
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1" || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 || processReads != 0 {
-		t.Fatalf("reachable before .quit: status=%d err=%v out=%q calls=%v reads=(%d,%d)", res.Status, err, out.String(), calls, reviewReads, processReads)
+	in := shell.Invocation{Args: []string{"records.db"}, Stdout: &out, Broker: broker, Budget: unlimitedBudget{}}
+	if script != "" {
+		in.Args = append(in.Args, script)
 	}
-
-	// 3. Statement 129 (> MaxStatements) ask: BudgetExceeded with ZERO prompts and ZERO reader calls.
-	calls = nil
-	reviewReads = 0
-	overLimit := strings.Repeat("SELECT 1;\n", shell.MaxStatements) + "SELECT run_id FROM review_runs;\n"
-	_, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", overLimit},
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
-		t.Fatalf("statement 129 ask: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
+	if stdin != "" {
+		in.Stdin = strings.NewReader(stdin)
 	}
+	res, err := shell.Run(t.Context(), in)
+	run.status, run.out, run.err = res.Status, strings.TrimSpace(out.String()), err
+	return run
+}
 
-	// 4. Contrast: statement 128 (== MaxStatements) IS reachable and prompts once.
-	calls = nil
-	reviewReads = 0
-	atLimit := strings.Repeat("SELECT 1;\n", shell.MaxStatements-1) + "SELECT run_id FROM review_runs;\n"
-	res, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", atLimit},
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err != nil || res.Status != 0 || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
-		t.Fatalf("statement 128 reachable ask: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
-	}
+func (r recordsAskRun) promptedOnceForReview() bool {
+	return len(r.prompts) == 1 && slices.Equal(r.prompts[0], []recordrelations.Kind{recordrelations.ReviewKind}) && r.reviewReads == 1 && r.processReads == 0
+}
 
-	// 5. Stdin overflow (> MaxSQL*MaxStatements bytes) with ask query in prefix:
-	// BudgetExceeded immediately with ZERO prompts and ZERO executed prefix statements.
-	calls = nil
-	reviewReads = 0
-	overflow := "SELECT run_id FROM review_runs;\n" + strings.Repeat("-- pad\n", (65536*shell.MaxStatements)/7+16)
-	_, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db"},
-		Stdin:  strings.NewReader(overflow),
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
-		t.Fatalf("stdin overflow: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
-	}
-
-	// 6. Invalid dot command (.headers invalid) before ask query: fails at line 1 with ZERO prompts and ZERO reader calls.
-	calls = nil
-	reviewReads = 0
-	_, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db"},
-		Stdin:  strings.NewReader(".headers invalid\nSELECT run_id FROM review_runs;\n"),
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err == nil || len(calls) != 0 || reviewReads != 0 {
-		t.Fatalf("invalid dot command before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
-	}
-
-	// 7. Contrast: valid dot command (.headers on) before ask query prompts once and succeeds.
-	calls = nil
-	reviewReads = 0
-	out.Reset()
-	res, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db"},
-		Stdin:  strings.NewReader(".headers on\nSELECT run_id FROM review_runs;\n"),
-		Stdout: &out,
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err != nil || res.Status != 0 || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
-		t.Fatalf("valid dot command before ask: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
-	}
-
-	// 8. Malformed metadata query before ask query: stops preflight with ZERO prompts and ZERO reader calls.
-	calls = nil
-	reviewReads, processReads = 0, 0
-	_, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "SELECT name FROM sqlite_schema JOIN review_runs; SELECT pid FROM processes;"},
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err == nil || len(calls) != 0 || reviewReads != 0 || processReads != 0 {
-		t.Fatalf("malformed metadata query before ask: err=%v calls=%v reads=(%d,%d)", err, calls, reviewReads, processReads)
-	}
-
-	// 9. Unrelated compile error after CREATE TEMP TABLE: stops preflight with ZERO prompts and ZERO reader calls.
-	calls = nil
-	reviewReads = 0
-	_, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "CREATE TEMP TABLE t(x); SELECT * FROM nonexistent_table; SELECT run_id FROM review_runs;"},
-		Broker: newAskBroker(&calls),
-		Budget: unlimitedBudget{},
-	})
-	if err == nil || len(calls) != 0 || reviewReads != 0 {
-		t.Fatalf("compile error after CREATE TEMP before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
-	}
-
-	// 10. Reserved alias (DETACH main / ATTACH ... AS main) and malformed attachment:
-	// rejected before any prompt, peer open, or reader call.
-	for _, script := range []string{
-		"DETACH main; SELECT run_id FROM review_runs;",
-		"ATTACH 'peer.db' AS main; SELECT run_id FROM review_runs;",
-		"ATTACH 'peer.db'; SELECT run_id FROM review_runs;",
+func TestRecordsAskPromptsOnceForReachableStatements(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, stdin string
+		withPeer            bool
+		wantOut             string
+	}{
+		{name: "before .quit", stdin: "SELECT run_id FROM review_runs;\n.quit\nSELECT pid FROM processes;\n", wantOut: "r1"},
+		{
+			name:    "last statement within the limit",
+			script:  strings.Repeat("SELECT 1;\n", shell.MaxStatements-1) + "SELECT run_id FROM review_runs;\n",
+			wantOut: strings.Repeat("1\n", shell.MaxStatements-1) + "r1",
+		},
+		{name: "after a valid dot command", stdin: ".headers on\nSELECT run_id FROM review_runs;\n", wantOut: "run_id\nr1"},
+		{name: "after a valid ATTACH", script: "ATTACH 'peer.db' AS p; SELECT run_id FROM review_runs;", withPeer: true, wantOut: "r1"},
 	} {
-		calls = nil
-		reviewReads = 0
-		_, err = shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{"records.db", script},
-			Broker: newAskBroker(&calls),
-			Budget: unlimitedBudget{},
+		t.Run(tc.name, func(t *testing.T) {
+			run := runRecordsAsk(t, tc.script, tc.stdin, tc.withPeer)
+			if run.err != nil || run.status != 0 || run.out != tc.wantOut || !run.promptedOnceForReview() {
+				t.Fatalf("run = %+v, want one review prompt and output %q", run, tc.wantOut)
+			}
 		})
-		if err == nil || len(calls) != 0 || reviewReads != 0 {
-			t.Fatalf("rejected attachment prefix %q: err=%v calls=%v reads=%d", script, err, calls, reviewReads)
-		}
 	}
+}
 
-	// 11. Valid ATTACH defers dependent demand to runtime: earlier known demand
-	// groups into one card (review), peer opens only at execution, and a later
-	// unreviewed ask kind (sandbox) fails closed without re-prompting.
-	calls = nil
-	reviewReads, processReads = 0, 0
-	peerBroker := newAskBroker(&calls)
-	peerBroker.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
-	_, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "SELECT run_id FROM review_runs; ATTACH 'peer.db' AS p; SELECT pid FROM processes;"},
-		Broker: peerBroker,
-		Budget: unlimitedBudget{},
-	})
-	if shell.Kind(err) != shell.RecordsNotAvailable || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 || processReads != 0 {
-		t.Fatalf("valid ATTACH defers dependent demand: err=%v (kind %q) calls=%v reads=(%d,%d)", err, shell.Kind(err), calls, reviewReads, processReads)
+func TestRecordsAskNeitherPromptsNorReadsForUnreachableStatements(t *testing.T) {
+	const ask = "SELECT run_id FROM review_runs;"
+	for _, tc := range []struct {
+		name, script, stdin string
+		succeeds            bool
+		// wantKind is empty where any refusal will do.
+		wantKind shell.ErrorKind
+	}{
+		{name: "after .quit", stdin: ".quit\n" + ask + "\n", succeeds: true},
+		{name: "past the statement limit", script: strings.Repeat("SELECT 1;\n", shell.MaxStatements) + ask, wantKind: shell.BudgetExceeded},
+		{name: "input past the byte limit", stdin: ask + "\n" + strings.Repeat("-- pad\n", (65536*shell.MaxStatements)/7+16), wantKind: shell.BudgetExceeded},
+		{name: "after an invalid dot command", stdin: ".headers invalid\n" + ask + "\n"},
+		{name: "in a malformed metadata query", script: "SELECT name FROM sqlite_schema JOIN review_runs; SELECT pid FROM processes;"},
+		{name: "after a compile error", script: "CREATE TEMP TABLE t(x); SELECT * FROM nonexistent_table; " + ask},
+		{name: "after DETACH of a reserved name", script: "DETACH main; " + ask},
+		{name: "after ATTACH as a reserved name", script: "ATTACH 'peer.db' AS main; " + ask},
+		{name: "after ATTACH without a name", script: "ATTACH 'peer.db'; " + ask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runRecordsAsk(t, tc.script, tc.stdin, false)
+			if tc.succeeds != (run.err == nil) || tc.succeeds && run.status != 0 {
+				t.Fatalf("status=%d err=%v, want success %v", run.status, run.err, tc.succeeds)
+			}
+			if tc.wantKind != "" && shell.Kind(run.err) != tc.wantKind {
+				t.Fatalf("err=%v (kind %q), want kind %q", run.err, shell.Kind(run.err), tc.wantKind)
+			}
+			if len(run.prompts) != 0 || run.reviewReads != 0 || run.processReads != 0 {
+				t.Fatalf("prompts=%v reads=(%d,%d), want none", run.prompts, run.reviewReads, run.processReads)
+			}
+		})
 	}
+}
 
-	// 12. Contrast: valid ATTACH before any ask defers to runtime where the
-	// reachable ask prompts once and succeeds.
-	calls = nil
-	reviewReads = 0
-	peerBroker2 := newAskBroker(&calls)
-	peerBroker2.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
-	out.Reset()
-	res, err = shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "ATTACH 'peer.db' AS p; SELECT run_id FROM review_runs;"},
-		Stdout: &out,
-		Broker: peerBroker2,
-		Budget: unlimitedBudget{},
-	})
-	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1" || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
-		t.Fatalf("reachable ask after valid ATTACH: status=%d err=%v out=%q calls=%v reads=%d", res.Status, err, out.String(), calls, reviewReads)
+// Statements after a valid ATTACH are planned only once it has run, so a kind
+// first needed there was never on the card and is refused, not asked for again.
+func TestRecordsAskFirstNeededAfterAttachIsRefused(t *testing.T) {
+	run := runRecordsAsk(t, "SELECT run_id FROM review_runs; ATTACH 'peer.db' AS p; SELECT pid FROM processes;", "", true)
+	if shell.Kind(run.err) != shell.RecordsNotAvailable || !run.promptedOnceForReview() {
+		t.Fatalf("run = %+v (kind %q), want one review prompt then a refusal", run, shell.Kind(run.err))
 	}
 }

@@ -11,9 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
@@ -25,282 +27,305 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestApplicationScanPassMembershipVisibilityAndDatabaseFrame exercises the
-// wired application (Build -> wireScan -> SQLRegistry -> DatabaseFrame ->
-// WorkflowObligation -> Cadence -> SQLite) across:
-//   - overlapping projects sharing a canonical path with explicit project IDs,
-//   - production AdditionalRootPaths via WorkflowObligation.OnPhaseEnter,
-//   - production RootVisible withholding a sibling root from a root-scoped child session,
-//   - independent host completion proofs vs recipient gate proofs,
-//   - real workspace.Frame logical root ID + RootsGeneration (Epoch) validation
-//     where current rows survive and detached/stale roots fail closed.
-func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
+// scanPassApp is a built application with two projects over one shared folder.
+// Coordinator sessA sees both proj1 roots, its child sessB only the shared one,
+// and sessP2 runs in proj2. Every session's workflow run requested a full pass,
+// and only proj1's scans have finished.
+type scanPassApp struct {
+	app          *ServeApp
+	projects     *project.SQLRegistry
+	obligation   *scanbase.WorkflowObligation
+	cadence      *scancadence.Service
+	scans        *scanbase.SQLStore
+	proj1, proj2 *project.Project
+	sessA, sessB *wire.Session
+	// The two proj1 roots.
+	sharedRootID, appRootID string
+	dirShared, dirApp       string
+	pass1                   string
+}
+
+func newScanPassApp(t *testing.T) *scanPassApp {
+	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
-
-	ctx := t.Context()
-	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
-	app, err := Build(ctx, cfg)
+	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
 	testutil.FailErr(t, "build app", err)
 	t.Cleanup(func() { _ = app.Close() })
 
+	f := &scanPassApp{app: app, dirShared: t.TempDir(), dirApp: t.TempDir()}
 	store, ok := app.DB.(*db.Store)
 	if !ok {
 		t.Fatalf("app.DB = %T, want *db.Store", app.DB)
 	}
-
-	// Replace only the external scanner binary registry with an in-process mock
-	// scanner so cadence dispatches without external scanner executables.
-	mockReg := &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{
+	f.scans = scanbase.NewSQLStore(store)
+	if f.projects, ok = app.projects.(*project.SQLRegistry); !ok {
+		t.Fatalf("app.projects = %T, want *project.SQLRegistry", app.projects)
+	}
+	if f.obligation, ok = app.Workflows.Manager.Obligations.Kinds[scanbase.WorkflowObligationKind].(*scanbase.WorkflowObligation); !ok {
+		t.Fatal("the application registered no scan obligation")
+	}
+	if f.cadence, ok = f.obligation.Full.(*scancadence.Service); !ok {
+		t.Fatalf("obligation.Full = %T, want *cadence.Service", f.obligation.Full)
+	}
+	// Only the scanner binaries are replaced.
+	registry := &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{
 		&scantest.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
 	}}
-	app.scanning.Cadence.Registry = mockReg
-	app.scanning.Obligation.Triggers.Registry = mockReg
-	app.scanning.Obligation.Params = func(_ context.Context, _, _, _ string) (map[string]any, error) {
-		return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
+	f.cadence.Registry = registry
+	f.obligation.Triggers.Registry = registry
+	f.obligation.Params = func(context.Context, string, string, string) (map[string]any, error) {
+		return fullPassParams(), nil
 	}
 
-	dirShared := t.TempDir()
-	dirApp := t.TempDir()
-	testutil.FailErr(t, "seed shared", os.WriteFile(filepath.Join(dirShared, "shared.go"), []byte("package shared\n"), 0o644))
-	testutil.FailErr(t, "seed app", os.WriteFile(filepath.Join(dirApp, "app.go"), []byte("package app\n"), 0o644))
+	f.createProjects(t)
+	f.requestPasses(t, store)
+	f.finishProjectOneScans(t)
+	return f
+}
 
-	// Create two overlapping projects in the real SQLRegistry:
-	//   proj1 owns dirShared (primary) + dirApp (secondary).
-	//   proj2 owns dirShared (primary).
-	proj1, err := app.projectRegistry.Create(ctx, project.CreateParams{
-		Name:  "proj-one",
-		Roots: []project.AttachRootParams{{Path: dirShared, Label: "shared"}},
-	})
+func fullPassParams() map[string]any {
+	return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
+}
+
+func (f *scanPassApp) createProjects(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "seed shared", os.WriteFile(filepath.Join(f.dirShared, "shared.go"), []byte("package shared\n"), 0o644))
+	testutil.FailErr(t, "seed app", os.WriteFile(filepath.Join(f.dirApp, "app.go"), []byte("package app\n"), 0o644))
+	sharedRoot := []project.AttachRootParams{{Path: f.dirShared, Label: "shared"}}
+	created, err := f.projects.Create(t.Context(), project.CreateParams{Name: "proj-one", Roots: sharedRoot})
 	testutil.FailErr(t, "create proj1", err)
-	_, err = app.projectRegistry.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: dirApp, Label: "app"})
+	_, err = f.projects.AttachRoot(t.Context(), created.ID, project.AttachRootParams{Path: f.dirApp, Label: "app"})
 	testutil.FailErr(t, "attach dirApp to proj1", err)
-	proj1, err = app.projectRegistry.Get(ctx, proj1.ID)
+	f.proj1, err = f.projects.Get(t.Context(), created.ID)
 	testutil.FailErr(t, "reload proj1", err)
-	if len(proj1.Roots) != 2 {
-		t.Fatalf("proj1 roots = %d, want 2", len(proj1.Roots))
+	if len(f.proj1.Roots) != 2 {
+		t.Fatalf("proj1 roots = %d, want 2", len(f.proj1.Roots))
 	}
-	rootP1Shared := proj1.Roots[0].ID
-	rootP1App := proj1.Roots[1].ID
+	f.sharedRootID, f.appRootID = f.proj1.Roots[0].ID, f.proj1.Roots[1].ID
 
-	proj2, err := app.projectRegistry.Create(ctx, project.CreateParams{
-		Name:  "proj-two",
-		Roots: []project.AttachRootParams{{Path: dirShared, Label: "shared"}},
-	})
+	f.proj2, err = f.projects.Create(t.Context(), project.CreateParams{Name: "proj-two", Roots: sharedRoot})
 	testutil.FailErr(t, "create proj2", err)
-	if len(proj2.Roots) != 1 {
-		t.Fatalf("proj2 roots = %d, want 1", len(proj2.Roots))
+	if len(f.proj2.Roots) != 1 {
+		t.Fatalf("proj2 roots = %d, want 1", len(f.proj2.Roots))
 	}
+}
 
-	// Create three real sessions:
-	//   sessA: coordinator on proj1 (sees both roots).
-	//   sessB: child session on proj1 pinned to rootP1Shared (rootP1App withheld by production RootVisible).
-	//   sessP2: coordinator on proj2.
-	sessRepo := sessionstore.NewSQL(app.DB).Sessions
-	sessA, err := sessRepo.Create(ctx, wire.CreateSessionRequest{ProjectID: proj1.ID, Posture: wire.SessionPostureBuild}, proj1.ID)
+// requestPasses enters a scan phase in a workflow run of each session.
+func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
+	t.Helper()
+	repo := sessionstore.NewSQL(f.app.DB).Sessions
+	var err error
+	f.sessA, err = repo.Create(t.Context(), wire.CreateSessionRequest{ProjectID: f.proj1.ID, Posture: wire.SessionPostureBuild}, f.proj1.ID)
 	testutil.FailErr(t, "create sessA", err)
-	sessB, err := sessRepo.CreateChild(ctx, sessA, wire.SpawnChildRequest{
+	f.sessB, err = repo.CreateChild(t.Context(), f.sessA, wire.SpawnChildRequest{
 		AgentType: "implementer",
 		Prompt:    "scoped to shared root",
 	})
 	testutil.FailErr(t, "create sessB", err)
-	_, err = store.ExecContext(ctx, `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, rootP1Shared, sessB.ID)
+	_, err = store.ExecContext(t.Context(), `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, f.sharedRootID, f.sessB.ID)
 	testutil.FailErr(t, "pin sessB workspace_root_id", err)
-	sessP2, err := sessRepo.Create(ctx, wire.CreateSessionRequest{ProjectID: proj2.ID, Posture: wire.SessionPostureBuild}, proj2.ID)
+	sessP2, err := repo.Create(t.Context(), wire.CreateSessionRequest{ProjectID: f.proj2.ID, Posture: wire.SessionPostureBuild}, f.proj2.ID)
 	testutil.FailErr(t, "create sessP2", err)
 
-	// Seed workflow runs matching each session/project.
-	testdbseed.InsertWorkflowRun(t, store, "wf-app-p1-a", sessA.ID, proj1.ID)
-	testdbseed.InsertWorkflowRun(t, store, "wf-app-p1-b", sessB.ID, proj1.ID)
-	testdbseed.InsertWorkflowRun(t, store, "wf-app-p2", sessP2.ID, proj2.ID)
+	runs := []*wire.WorkflowRun{
+		{ID: "wf-app-p1-a", SessionID: f.sessA.ID, ProjectID: f.proj1.ID},
+		{ID: "wf-app-p1-b", SessionID: f.sessB.ID, ProjectID: f.proj1.ID},
+		{ID: "wf-app-p2", SessionID: sessP2.ID, ProjectID: f.proj2.ID},
+	}
+	for _, run := range runs {
+		testdbseed.InsertWorkflowRun(t, store, run.ID, run.SessionID, run.ProjectID)
+	}
+	for _, run := range runs {
+		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, f.dirShared, fullPassParams()))
+	}
 
-	params := map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
-	testutil.FailErr(t, "OnPhaseEnter wf-p1-a", app.scanning.Obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p1-a", SessionID: sessA.ID, ProjectID: proj1.ID}, dirShared, params))
-	testutil.FailErr(t, "OnPhaseEnter wf-p1-b", app.scanning.Obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p1-b", SessionID: sessB.ID, ProjectID: proj1.ID}, dirShared, params))
-	testutil.FailErr(t, "OnPhaseEnter wf-p2", app.scanning.Obligation.OnPhaseEnter(ctx, &wire.WorkflowRun{ID: "wf-app-p2", SessionID: sessP2.ID, ProjectID: proj2.ID}, dirShared, params))
-
-	p1Passes, err := app.scanning.Store.FullPasses.ListPassesForProject(ctx, proj1.ID)
+	passes1, err := f.scans.FullPasses.ListPassesForProject(t.Context(), f.proj1.ID)
 	testutil.FailErr(t, "ListPassesForProject proj1", err)
-	if len(p1Passes) != 1 || len(p1Passes[0].RequiredRoots) != 2 {
-		t.Fatalf("proj1 passes = %+v, want 1 pass with 2 frozen roots", p1Passes)
+	if len(passes1) != 1 || len(passes1[0].RequiredRoots) != 2 {
+		t.Fatalf("proj1 passes = %+v, want 1 pass with 2 frozen roots", passes1)
 	}
-	p2Passes, err := app.scanning.Store.FullPasses.ListPassesForProject(ctx, proj2.ID)
+	passes2, err := f.scans.FullPasses.ListPassesForProject(t.Context(), f.proj2.ID)
 	testutil.FailErr(t, "ListPassesForProject proj2", err)
-	if len(p2Passes) != 1 || len(p2Passes[0].RequiredRoots) != 1 || p2Passes[0].PassID == p1Passes[0].PassID {
-		t.Fatalf("proj2 passes = %+v, want 1 distinct pass with 1 frozen root", p2Passes)
+	if len(passes2) != 1 || len(passes2[0].RequiredRoots) != 1 || passes2[0].PassID == passes1[0].PassID {
+		t.Fatalf("proj2 passes = %+v, want 1 distinct pass with 1 frozen root", passes2)
 	}
+	f.pass1 = passes1[0].PassID
+}
 
-	makeFindings := func(files ...string) *scanoutput.Result {
-		var findings []wire.SecurityFinding
+// finishProjectOneScans completes the scan of each proj1 root. No profile may
+// read recovery files, so the coordinator cannot see the app root's second finding.
+func (f *scanPassApp) finishProjectOneScans(t *testing.T) {
+	t.Helper()
+	for range 2 {
+		claimed, err := f.scans.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "ClaimNext proj1", err)
+		if claimed.AssessmentID != f.pass1 {
+			t.Fatalf("claimed %q, want proj1 pass %q", claimed.AssessmentID, f.pass1)
+		}
+		files := []string{"file.go"}
+		if claimed.CanonicalPath == scanRootPath(f.dirApp) {
+			files = append(files, settingsoverlay.RecoveryRelPath+"/kept.go")
+		}
+		result := &scanoutput.Result{FindingsCount: len(files)}
 		for _, file := range files {
-			findings = append(findings, findingstest.Finding("sast.app.e2e", wire.FindingLevelHigh, "finding in "+file, file, 1))
+			result.Findings = append(result.Findings, findingstest.Finding("sast.app.e2e", wire.FindingLevelHigh, "finding in "+file, file, 1))
 		}
-		return &scanoutput.Result{FindingsCount: len(findings), Findings: findings}
-	}
-	// No profile may read recovery files, so the app root's second finding is
-	// one the coordinator cannot see.
-	appFiles := []string{"file.go", settingsoverlay.RecoveryRelPath + "/kept.go"}
-
-	// Claim and complete both proj1 scans.
-	for i := 0; i < 2; i++ {
-		claimed, cErr := app.scanning.Store.Runs.ClaimNext(ctx)
-		testutil.FailErr(t, "ClaimNext proj1", cErr)
-		if claimed.AssessmentID != p1Passes[0].PassID {
-			t.Fatalf("claimed %q, want proj1 pass %q", claimed.AssessmentID, p1Passes[0].PassID)
-		}
-		files := appFiles[:1]
-		if claimed.CanonicalPath == scanRootPath(dirApp) {
-			files = appFiles
-		}
-		won, mErr := app.scanning.Store.Runs.MarkComplete(ctx, claimed, makeFindings(files...))
-		testutil.FailErr(t, "MarkComplete proj1", mErr)
+		won, err := f.scans.Runs.MarkComplete(t.Context(), claimed, result)
+		testutil.FailErr(t, "MarkComplete proj1", err)
 		if !won {
 			t.Fatal("MarkComplete proj1 lost")
 		}
-		done, gErr := app.scanning.Store.Reads.Get(ctx, claimed.ID)
-		testutil.FailErr(t, "Get proj1 done", gErr)
-		app.scanning.Cadence.OnTerminal(ctx, *done)
+		done, err := f.scans.Reads.Get(t.Context(), claimed.ID)
+		testutil.FailErr(t, "Get proj1 done", err)
+		f.cadence.OnTerminal(t.Context(), *done)
 	}
+}
 
-	// Production RootVisible + WorkflowObligation:
-	// - sessA (authorized for both roots) completes.
-	// - sessB (pinned to rootP1Shared) fails closed with structured withheld
-	//   proof evidence on rootP1App (never matching prose error text).
-	// - proj2 does not cross-claim proj1's settled scan.
-	statusA, err := app.scanning.Obligation.Status(ctx, "wf-app-p1-a", "verify")
-	testutil.FailErr(t, "Status sessA", err)
-	if statusA.Status != wire.ObligationStatusComplete {
-		t.Fatalf("sessA status = %q (err=%q), want complete", statusA.Status, statusA.Error)
+func (f *scanPassApp) requireStatus(t *testing.T, runID, want string) {
+	t.Helper()
+	got, err := f.obligation.Status(t.Context(), runID, "verify")
+	testutil.FailErr(t, "Status "+runID, err)
+	if got.Status != want {
+		t.Fatalf("%s status = %q (err=%q), want %s", runID, got.Status, got.Error, want)
 	}
-	statusB, err := app.scanning.Obligation.Status(ctx, "wf-app-p1-b", "verify")
-	testutil.FailErr(t, "Status sessB", err)
-	if statusB.Status != wire.ObligationStatusFailed {
-		t.Fatalf("sessB status = %q (err=%q), want failed", statusB.Status, statusB.Error)
-	}
-	storedP1Proofs, err := app.scanning.Store.FullPasses.ListPassRootProofs(ctx, p1Passes[0].PassID)
+}
+
+func (f *scanPassApp) proofs(t *testing.T) []scanbase.PassRootProof {
+	t.Helper()
+	stored, err := f.scans.FullPasses.ListPassRootProofs(t.Context(), f.pass1)
 	testutil.FailErr(t, "ListPassRootProofs proj1", err)
-	sessBAudience := scanbase.SessionProofAudience(sessB.ID)
-	var sessBSharedProof, sessBAppProof *scanbase.PassRootProof
-	for i := range storedP1Proofs {
-		pr := &storedP1Proofs[i]
-		if pr.Audience != sessBAudience {
+	return stored
+}
+
+// coordinatorContext builds sessA's tool context and binds its record readers.
+func (f *scanPassApp) coordinatorContext(t *testing.T) tools.ToolContext {
+	t.Helper()
+	tctx, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sessA, "coordinator", inject.Machine{})
+	testutil.FailErr(t, "ToolContext.Build sessA", err)
+	testutil.FailErr(t, "BindRecords sessA", tctx.Host.BindRecords(t.Context(), &tctx))
+	if tctx.Host.Databases == nil {
+		t.Fatal("expected non-nil workspace.Frame for sessA")
+	}
+	return tctx
+}
+
+// bindsScanPasses reports whether a root and epoch lead to scan pass rows.
+func bindsScanPasses(tctx tools.ToolContext, rootID string, epoch int64) bool {
+	readers := tctx.Host.RootRecordReaders(rootID, strconv.FormatInt(epoch, 10))
+	return readers != nil && readers.ScanPasses != nil
+}
+
+func TestApplicationScanPassAnswersEachSessionByWhatItMaySee(t *testing.T) {
+	f := newScanPassApp(t)
+	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusComplete)
+	f.requireStatus(t, "wf-app-p1-b", wire.ObligationStatusFailed)
+	var shared, app *scanbase.PassRootProof
+	for _, proof := range f.proofs(t) {
+		if proof.Audience != scanbase.SessionProofAudience(f.sessB.ID) {
 			continue
 		}
-		switch pr.RootID {
-		case rootP1Shared:
-			sessBSharedProof = pr
-		case rootP1App:
-			sessBAppProof = pr
+		switch proof.RootID {
+		case f.sharedRootID:
+			shared = &proof
+		case f.appRootID:
+			app = &proof
 		}
 	}
-	if sessBSharedProof == nil || sessBSharedProof.Withheld || !sessBSharedProof.Complete {
-		t.Fatalf("sessB shared proof = %+v, want complete unwithheld", sessBSharedProof)
+	if shared == nil || shared.Withheld || !shared.Complete {
+		t.Fatalf("sessB shared proof = %+v, want complete unwithheld", shared)
 	}
-	if sessBAppProof == nil || !sessBAppProof.Withheld || sessBAppProof.Complete {
-		t.Fatalf("sessB app proof = %+v, want withheld incomplete", sessBAppProof)
+	if app == nil || !app.Withheld || app.Complete {
+		t.Fatalf("sessB app proof = %+v, want withheld incomplete", app)
 	}
-	statusP2Before, err := app.scanning.Obligation.Status(ctx, "wf-app-p2", "verify")
-	testutil.FailErr(t, "Status sessP2 before", err)
-	if statusP2Before.Status == wire.ObligationStatusComplete {
+
+	statusP2, err := f.obligation.Status(t.Context(), "wf-app-p2", "verify")
+	testutil.FailErr(t, "Status sessP2", err)
+	if statusP2.Status == wire.ObligationStatusComplete {
 		t.Fatal("proj2 completed using proj1's scan on shared path")
 	}
 
-	// Host-level completion proof is independent of recipient authority.
-	p1After, err := app.scanning.Store.FullPasses.ListPassesForProject(ctx, proj1.ID)
+	// The host's own completion does not depend on what any session may see.
+	passes, err := f.scans.FullPasses.ListPassesForProject(t.Context(), f.proj1.ID)
 	testutil.FailErr(t, "ListPassesForProject proj1 after", err)
-	if len(p1After) != 1 || p1After[0].State != "settled" || !p1After[0].Complete {
-		t.Fatalf("proj1 host pass state = %+v, want settled complete", p1After)
+	if len(passes) != 1 || passes[0].State != "settled" || !passes[0].Complete {
+		t.Fatalf("proj1 host pass state = %+v, want settled complete", passes)
 	}
+}
 
-	// Exercise real workspace.Frame + logical (projectID, rootID, RootsGeneration) binding:
-	tcA, err := app.Sessions.Manager.ToolContext.Build(ctx, sessA, "coordinator", inject.Machine{})
-	testutil.FailErr(t, "ToolContext.Build sessA", err)
-	testutil.FailErr(t, "BindRecords sessA", tcA.Host.BindRecords(ctx, &tcA))
-	frame := tcA.Host.Databases
-	if frame == nil {
-		t.Fatal("expected non-nil workspace.Frame for sessA")
+func TestApplicationScanReadersFollowTheProjectsRoots(t *testing.T) {
+	f := newScanPassApp(t)
+	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusComplete)
+	stored := f.proofs(t)
+	tctx := f.coordinatorContext(t)
+	frame := tctx.Host.Databases
+	if frame.Epoch() != int64(f.proj1.RootsGeneration) {
+		t.Fatalf("frame.Epoch() = %d, want proj1.RootsGeneration %d", frame.Epoch(), f.proj1.RootsGeneration)
 	}
-	if frame.Epoch() != int64(proj1.RootsGeneration) {
-		t.Fatalf("frame.Epoch() = %d, want proj1.RootsGeneration %d", frame.Epoch(), proj1.RootsGeneration)
+	entries := frame.Entries()
+	i := slices.IndexFunc(entries, func(e workspace.Entry) bool { return e.RootID() == f.appRootID })
+	if i < 0 || entries[i].Key == "" {
+		t.Fatalf("app root %s not found in workspace.Frame entries", f.appRootID)
 	}
-	var appEntryKey string
-	for _, e := range frame.Entries() {
-		if e.RootID() == rootP1App {
-			appEntryKey = e.Key
-			break
-		}
-	}
-	if appEntryKey == "" {
-		t.Fatalf("rootP1App %s not found in real workspace.Frame entries", rootP1App)
-	}
-	// Passing opaque storage key as logical root ID must NOT bind readers.
-	if opaqueReaders := tcA.Host.RootRecordReaders(appEntryKey, strconv.FormatInt(frame.Epoch(), 10)); opaqueReaders != nil && opaqueReaders.ScanPasses != nil {
+	if bindsScanPasses(tctx, entries[i].Key, frame.Epoch()) {
 		t.Fatal("opaque storage key bound ScanPasses reader")
 	}
-	// Passing authenticated logical (rootP1App, frame.Epoch()) binds readers and returns current rows.
-	liveReaders := tcA.Host.RootRecordReaders(rootP1App, strconv.FormatInt(frame.Epoch(), 10))
-	if liveReaders == nil || liveReaders.ScanPasses == nil {
+	if !bindsScanPasses(tctx, f.appRootID, frame.Epoch()) {
 		t.Fatal("authenticated logical root + frame epoch failed to bind ScanPasses")
 	}
-	passRows, _, err := liveReaders.ScanPasses(ctx, recordrelations.Request{})
+	passRows, _, err := tctx.Host.RootRecordReaders(f.appRootID, strconv.FormatInt(frame.Epoch(), 10)).ScanPasses(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "ScanPasses live", err)
-	if len(passRows) != 1 || passRows[0].PassId != p1Passes[0].PassID || passRows[0].Complete != 1 {
+	if len(passRows) != 1 || passRows[0].PassId != f.pass1 || passRows[0].Complete != 1 {
 		t.Fatalf("ScanPasses live = %+v, want 1 complete proj1 pass", passRows)
 	}
-	assertRootScanAnswers(t, app, tcA, frame.Epoch(), rootP1Shared, rootP1App, p1Passes[0].PassID, storedP1Proofs)
+	assertRootScanAnswers(t, tctx, frame.Epoch(), f.sharedRootID, f.appRootID, f.pass1, stored)
 
 	// Attaching another root moves the project to a new root set, but the roots
 	// it already had are still the ones the pass covered.
-	_, err = app.projectRegistry.AttachRoot(ctx, proj1.ID, project.AttachRootParams{Path: t.TempDir(), Label: "later"})
+	_, err = f.projects.AttachRoot(t.Context(), f.proj1.ID, project.AttachRootParams{Path: t.TempDir(), Label: "later"})
 	testutil.FailErr(t, "attach later root", err)
-	tcA, err = app.Sessions.Manager.ToolContext.Build(ctx, sessA, "coordinator", inject.Machine{})
-	testutil.FailErr(t, "ToolContext.Build after attach", err)
-	testutil.FailErr(t, "BindRecords after attach", tcA.Host.BindRecords(ctx, &tcA))
-	earlierEpoch := frame.Epoch()
-	frame = tcA.Host.Databases
-	if frame.Epoch() == earlierEpoch {
+	tctx = f.coordinatorContext(t)
+	epoch := tctx.Host.Databases.Epoch()
+	if epoch == frame.Epoch() {
 		t.Fatal("attaching a root did not move the frame epoch")
 	}
-	assertRootScanAnswers(t, app, tcA, frame.Epoch(), rootP1Shared, rootP1App, p1Passes[0].PassID, storedP1Proofs)
-	statusA, err = app.scanning.Obligation.Status(ctx, "wf-app-p1-a", "verify")
-	testutil.FailErr(t, "Status sessA after attach", err)
-	if statusA.Status != wire.ObligationStatusComplete {
-		t.Fatalf("sessA status after attach = %q (err=%q), want complete", statusA.Status, statusA.Error)
-	}
+	assertRootScanAnswers(t, tctx, epoch, f.sharedRootID, f.appRootID, f.pass1, stored)
+	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusComplete)
 
-	// Session scan_status scopes strictly to proj1 (excludes proj2's pass).
-	if tcA.Host.RecordReaders == nil || tcA.Host.RecordReaders.ScanStatus == nil {
-		t.Fatal("expected session ScanStatus reader on ToolContext")
-	}
-	statusRows, _, err := tcA.Host.RecordReaders.ScanStatus(ctx, recordrelations.Request{})
-	testutil.FailErr(t, "ScanStatus proj1", err)
-	if len(statusRows) == 0 {
-		t.Fatal("expected non-empty ScanStatus rows for proj1")
-	}
-	for _, row := range statusRows {
-		if row.PassId != p1Passes[0].PassID {
-			t.Fatalf("ScanStatus leaked non-proj1 pass %q", row.PassId)
-		}
-	}
-
-	// Detach rootP1App (advancing proj1.RootsGeneration): the old frame's epoch
-	// and detached root must fail closed and return no rows.
-	_, err = app.projectRegistry.DetachRoot(ctx, proj1.ID, rootP1App)
-	testutil.FailErr(t, "DetachRoot rootP1App", err)
-	staleReaders := tcA.Host.RootRecordReaders(rootP1App, strconv.FormatInt(frame.Epoch(), 10))
-	if staleReaders != nil && staleReaders.ScanPasses != nil {
+	// Detaching a root retires every reader bound to the root set it left.
+	_, err = f.projects.DetachRoot(t.Context(), f.proj1.ID, f.appRootID)
+	testutil.FailErr(t, "DetachRoot app root", err)
+	if bindsScanPasses(tctx, f.appRootID, epoch) {
 		t.Fatal("detached/stale root still bound ScanPasses reader")
 	}
-	staleSharedReaders := tcA.Host.RootRecordReaders(rootP1Shared, strconv.FormatInt(frame.Epoch(), 10))
-	if staleSharedReaders != nil && staleSharedReaders.ScanPasses != nil {
+	if bindsScanPasses(tctx, f.sharedRootID, epoch) {
 		t.Fatal("stale frame epoch still bound ScanPasses reader after RootsGeneration advanced")
+	}
+}
+
+func TestApplicationScanStatusListsOnlyItsProjectsPasses(t *testing.T) {
+	f := newScanPassApp(t)
+	readers := f.coordinatorContext(t).Host.RecordReaders
+	// The scan and coordination binders both add to the one set of readers.
+	if readers == nil || readers.ScanStatus == nil || readers.Workers == nil {
+		t.Fatalf("session readers = %+v, want scan status beside workers", readers)
+	}
+	rows, _, err := readers.ScanStatus(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "ScanStatus proj1", err)
+	if len(rows) == 0 {
+		t.Fatal("expected non-empty ScanStatus rows for proj1")
+	}
+	for _, row := range rows {
+		if row.PassId != f.pass1 {
+			t.Fatalf("ScanStatus leaked non-proj1 pass %q", row.PassId)
+		}
 	}
 }
 
 // assertRootScanAnswers reads both roots of a completed pass as the coordinator:
 // the shared root in full, with the proof the pass stored for this session, and
 // the app root without the finding its profile may not read.
-func assertRootScanAnswers(t *testing.T, app *ServeApp, tctx tools.ToolContext, epoch int64, sharedID, appID, passID string, stored []scanbase.PassRootProof) {
+func assertRootScanAnswers(t *testing.T, tctx tools.ToolContext, epoch int64, sharedID, appID, passID string, stored []scanbase.PassRootProof) {
 	t.Helper()
 	pass := recordrelations.Request{Equal: map[string]any{"pass_id": passID}}
 	read := func(tctx tools.ToolContext, rootID string) *recordrelations.Readers {

@@ -42,7 +42,7 @@ func completedProbeStdout(t *testing.T, out *api.ToolResult, tool string) string
 	if tool == "command" {
 		result, ok := probeOutcome(t, out)
 		if !ok || result.State != "completed" || result.Status != 0 || result.Refusal != nil || len(result.NonzeroExecutions) > 0 || result.OmittedNonzeroExecutions != 0 {
-			t.Fatal("expected every command stage to complete successfully")
+			t.Fatalf("expected every command stage to complete successfully, got %+v", result)
 		}
 		return result.Stdout
 	}

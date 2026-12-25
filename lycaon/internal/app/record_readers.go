@@ -170,8 +170,8 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		deps.Findings = r.boards.Findings
 	}
 	if r.security != nil {
-		if service := r.security.Capabilities(); service != nil {
-			deps.Secrets = service
+		if capabilities := r.security.Capabilities(); capabilities != nil {
+			deps.Secrets = capabilities
 		}
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
@@ -185,6 +185,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		deps.WorkflowResolver = &resolver
 		if r.workflows.Drafts != nil {
 			deps.WorkflowDrafts = r.workflows.Drafts
+		}
+		if r.workflows.Composer != nil {
+			deps.WorkflowTemplates = r.workflows.Composer.Templates
 		}
 		if r.workflows.Store != nil && r.workflows.Store.Runs != nil {
 			deps.WorkflowRuns = appWorkflowRunSource{

@@ -72,9 +72,9 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	branch, _, err := mgr.CreateWorkerBranch(t.Context(), roots, rootID, "job-restore-http")
 	testutil.FailErr(t, "create worker branch", err)
 	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(branch.Root, "app.go"), []byte("package worker\n"), 0o600))
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), branch.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), branch.Root)
 	testutil.FailErr(t, "publish checkpoint", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
 	}
 

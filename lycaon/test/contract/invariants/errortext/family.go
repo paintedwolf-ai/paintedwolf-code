@@ -9,7 +9,8 @@ var Family = invariants.Family{
 	Name: "error-text",
 	Invariants: []invariants.Invariant{
 		{
-			Name: "go-error-text-not-discriminator",
+			Name:  "go-error-text-not-discriminator",
+			Claim: "Go code decides on typed errors and codes. The wording of an error never selects a branch.",
 			Anchors: []invariants.Anchor{
 				invariants.Decl("internal/db", "ErrUniqueConflict"),
 			},
@@ -17,7 +18,8 @@ var Family = invariants.Family{
 			Check:  checkGoErrorText,
 		},
 		{
-			Name: "rust-error-text-not-discriminator",
+			Name:  "rust-error-text-not-discriminator",
+			Claim: "Rust code decides on typed errors. The wording of an error never selects a branch.",
 			Anchors: []invariants.Anchor{
 				invariants.File("lycaon/internal/generation/native/src/error.rs"),
 			},

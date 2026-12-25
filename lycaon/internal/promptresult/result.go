@@ -56,25 +56,27 @@ const (
 // report admission through promptloop to turn settlement so settlement receives
 // the exact same decision without reconstructing booleans.
 type EligibilityDisposition struct {
-	TurnTools             []string          `json:"-"`
-	Status                EligibilityStatus `json:"status,omitempty"`
-	BlockReason           string            `json:"block_reason,omitempty"`
-	RemedyCode            string            `json:"remedy_code,omitempty"`
-	WorkerGeneration      int64             `json:"worker_generation,omitempty"`
-	ProgressVersion       int64             `json:"progress_version,omitempty"`
-	RunID                 string            `json:"run_id,omitempty"`
-	IntentID              string            `json:"intent_id,omitempty"`
-	PendingProgressCount  int               `json:"pending_progress_count,omitempty"`
-	PendingRows           []string          `json:"pending_rows,omitempty"`
-	HasActiveWorkers      bool              `json:"has_active_workers,omitempty"`
-	HasPendingDeliveries  bool              `json:"has_pending_deliveries,omitempty"`
-	HasUnaccountedResults bool              `json:"has_unaccounted_results,omitempty"`
-	HasUnresolvedOverlays bool              `json:"has_unresolved_overlays,omitempty"`
-	HasAskingDecisions    bool              `json:"has_asking_decisions,omitempty"`
-	HasActionablePrereqs  bool              `json:"has_actionable_prereqs,omitempty"`
-	HasOpenPartialOutcome bool              `json:"has_open_partial_outcome,omitempty"`
-	PlanTerminalWithNA    bool              `json:"plan_terminal_with_na,omitempty"`
-	SubstantiveKey        string            `json:"substantive_key,omitempty"`
+	TurnTools   []string          `json:"-"`
+	Status      EligibilityStatus `json:"status,omitempty"`
+	BlockReason string            `json:"block_reason,omitempty"`
+	// Unread is what kept an unknown status from being decided.
+	Unread                error    `json:"-"`
+	RemedyCode            string   `json:"remedy_code,omitempty"`
+	WorkerGeneration      int64    `json:"worker_generation,omitempty"`
+	ProgressVersion       int64    `json:"progress_version,omitempty"`
+	RunID                 string   `json:"run_id,omitempty"`
+	IntentID              string   `json:"intent_id,omitempty"`
+	PendingProgressCount  int      `json:"pending_progress_count,omitempty"`
+	PendingRows           []string `json:"pending_rows,omitempty"`
+	HasActiveWorkers      bool     `json:"has_active_workers,omitempty"`
+	HasPendingDeliveries  bool     `json:"has_pending_deliveries,omitempty"`
+	HasUnaccountedResults bool     `json:"has_unaccounted_results,omitempty"`
+	HasUnresolvedOverlays bool     `json:"has_unresolved_overlays,omitempty"`
+	HasAskingDecisions    bool     `json:"has_asking_decisions,omitempty"`
+	HasActionablePrereqs  bool     `json:"has_actionable_prereqs,omitempty"`
+	HasOpenPartialOutcome bool     `json:"has_open_partial_outcome,omitempty"`
+	PlanTerminalWithNA    bool     `json:"plan_terminal_with_na,omitempty"`
+	SubstantiveKey        string   `json:"substantive_key,omitempty"`
 }
 
 // AllowsOrdinaryCompletion reports whether this disposition permits establishing

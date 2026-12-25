@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,30 +18,25 @@ import (
 type replaySession struct {
 	*commandProgramSession
 	config *llm.MockConfig
+	calls  int
 }
 
 // replay starts a session whose model calls whatever tool the test names next.
 func (p *programHost) replay(t *testing.T) *replaySession {
 	t.Helper()
-	return p.replayAt(t, t.TempDir())
-}
-
-// replayAt starts it on an existing project directory.
-func (p *programHost) replayAt(t *testing.T, dir string) *replaySession {
-	t.Helper()
-	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
-	testutil.FailErr(t, "seed sub dir", os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
 	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
-	base := p.withClientAt(t, dir, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	base := p.withClient(t, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
 	base.h.SeedProgress(t, t.Context(), base.session)
 	return &replaySession{commandProgramSession: base, config: config}
 }
 
-// call submits one tool call and returns its delivered result message.
+// call submits one tool call and returns its delivered result message. Nobody
+// is there to answer, so a call that asks for approval fails the test.
 func (s *replaySession) call(t *testing.T, tool string, args map[string]any) *wire.ToolResult {
 	t.Helper()
-	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: t.Name() + tool, Name: tool, Args: args}}
-	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	s.calls++
+	s.config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: fmt.Sprintf("%s%s%d", t.Name(), tool, s.calls), Name: tool, Args: args}}
+	runCommandWithApprovals(t, s.commandProgramSession)
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	for i := len(msgs) - 1; i >= 0; i-- {
