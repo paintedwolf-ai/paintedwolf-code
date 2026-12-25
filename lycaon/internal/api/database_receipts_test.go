@@ -181,3 +181,56 @@ func TestLostDatabaseAccessSettlesNoReceipt(t *testing.T) {
 		}
 	}
 }
+
+// Every open investigation transfer settles through its receipt check, even
+// after the worker's table is dropped or the worker itself is gone.
+func TestInvestigationReceiptCheckSettlesWhenWorkerOrTableIsGone(t *testing.T) {
+	ctx := t.Context()
+	e, root, run, taskID := activeInvestigation(t)
+
+	route := databaseOperations(t)["transferSessionInvestigation"]
+	review := func(adopt bool) wire.InvestigationTransfer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?root_id="+root, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("list investigations: %d %s", w.Code, w.Body.String())
+		}
+		var opts wire.InvestigationOptions
+		testutil.FailErr(t, "decode offers", json.Unmarshal(w.Body.Bytes(), &opts))
+		for _, item := range opts.Offers {
+			if item.Adopt == adopt {
+				return wire.InvestigationTransfer{
+					Action: "check", Owner: item.Owner, RootID: root,
+					OperationID: uuid.NewString(), Digest: item.Digest,
+					Adopt: adopt, Destination: "copied",
+				}
+			}
+		}
+		t.Fatalf("no offer for adopt=%t: %+v", adopt, opts.Offers)
+		return wire.InvestigationTransfer{}
+	}
+
+	forkCheck := review(false)
+	// Dropping the source table before checking a fork settles as unsaved.
+	run(e.sessionID, "DROP TABLE tasks")
+	got := sendDatabaseRequest(t, ctx, e, route, databaseRequest{body: forkCheck})
+	var failure wire.ErrorResponse
+	testutil.FailErr(t, "decode dropped-table check", json.Unmarshal(got.Body.Bytes(), &failure))
+	if got.Code != http.StatusBadRequest || !failure.Code.IsDatabaseReceiptRefusal() {
+		t.Fatalf("dropped-table fork check: %d %s", got.Code, got.Body.String())
+	}
+
+	// Canceling the worker before checking a fork settles instead of leaving
+	// the request unconfirmed forever.
+	testutil.FailErr(t, "cancel worker", e.queue.Cancel(ctx, taskID, nil))
+	got = sendDatabaseRequest(t, ctx, e, route, databaseRequest{body: forkCheck})
+	failure = wire.ErrorResponse{}
+	testutil.FailErr(t, "decode gone-worker check", json.Unmarshal(got.Body.Bytes(), &failure))
+	if got.Code != http.StatusBadRequest || !failure.Code.IsDatabaseReceiptRefusal() {
+		t.Fatalf("gone-worker fork check: %d %s", got.Code, got.Body.String())
+	}
+	if failure.Details["field"] != "owner" {
+		t.Errorf("gone-worker fork check details = %+v, want field=owner", failure.Details)
+	}
+}
