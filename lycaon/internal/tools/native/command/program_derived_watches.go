@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"log/slog"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -34,26 +35,29 @@ func (r *ProgramRuntime) SetDerivedWatches(registrar DerivedWatchRegistrar) {
 	}
 }
 
-func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, outcome *ProgramOutcome) {
-	if e == nil || outcome == nil || supervisor == nil {
-		return
+// handoffBackgroundJobs names the jobs the program left running. With watched
+// set, each has the watch that tells of its end. A job whose watch cannot be
+// registered is still named.
+func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation, watched bool) []ProgramBackgroundJob {
+	if e == nil || supervisor == nil || registrar == nil {
+		return nil
 	}
 	jobs := supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
-	unjoined := jobs.UnjoinedFromCall(e.ctx) //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
-	if len(unjoined) == 0 || registrar == nil {
-		return
-	}
-	handoffs := make([]ProgramBackgroundJob, 0, len(unjoined))
-	for _, handle := range unjoined {
+	var handoffs []ProgramBackgroundJob
+	for _, handle := range jobs.UnjoinedFromCall(e.ctx) { //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
+		if !watched {
+			handoffs = append(handoffs, ProgramBackgroundJob{Handle: handle})
+			continue
+		}
 		h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
 		if err != nil || !ok {
+			slog.WarnContext(ctx, "a background job is named without a watch", "handle", handle, "error", err)
+			handoffs = append(handoffs, ProgramBackgroundJob{Handle: handle})
 			continue
 		}
 		handoffs = append(handoffs, backgroundJob(handle, h))
 	}
-	if len(handoffs) > 0 {
-		outcome.BackgroundJobs = handoffs
-	}
+	return handoffs
 }
 
 // reserveBackgroundJobs is the widest background_jobs handoffBackgroundJobs
