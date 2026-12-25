@@ -241,7 +241,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		declTreeWalks.Add(store.rootID, 1)
 		skipRegularLstat := meta.totalFiles == 0
 		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, err = discoverFilesFromRoot(
-			ctx, osRoot, req.Boundary, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
+			ctx, osRoot, req.Boundary.Path, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
 		)
 		if err != nil {
 			return DeclarationResult{}, err
@@ -254,7 +254,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		boundaryCache := make(map[string]bool)
 		for _, f := range broadFiles {
 			broadSet[f.Path] = struct{}{}
-			if !callerAdmitsFileWithBoundaryCache(f.Path, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, m.pathAllowed, boundaryCache) {
+			if !callerAdmitsFileWithBoundaryCache(f.Path, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, m.pathAllowed, boundaryCache) {
 				continue
 			}
 			admittedSet[f.Path] = struct{}{}
@@ -382,7 +382,7 @@ func (m *Manager) reconcileStore(
 		}
 		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
 			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
-			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
+			req.Boundary.Path, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
 		)
 		filesScanned = scanned
 		if rev > 0 {
@@ -450,7 +450,7 @@ func computeTombstones(
 		if !PathInSubtree(p, subtree) {
 			continue
 		}
-		if restrictedCaller && !callerAdmitsFile(p, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed) {
+		if restrictedCaller && !callerAdmitsFile(p, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, pathAllowed) {
 			continue
 		}
 		if _, ok := broadSet[p]; ok {
@@ -514,7 +514,7 @@ func finalizeResult(
 			if _, shadowed := draftPaths[item.path]; shadowed {
 				continue
 			}
-			if !PathInSubtree(item.path, subtree) || !callerAdmitsFile(item.path, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed) {
+			if !PathInSubtree(item.path, subtree) || !callerAdmitsFile(item.path, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, pathAllowed) {
 				continue
 			}
 			switch item.state {
@@ -633,7 +633,7 @@ func overlayDrafts(
 		if !PathInSubtree(relPath, subtree) {
 			continue
 		}
-		if !callerAdmitsFile(relPath, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed) {
+		if !callerAdmitsFile(relPath, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, pathAllowed) {
 			continue
 		}
 		ext := extractor.ExtractDeclarations(ctx, relPath, drafts[relPath])

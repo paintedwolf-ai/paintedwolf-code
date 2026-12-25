@@ -22,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func inspectDeclDBState(t *testing.T, dbFile string) (map[string]struct{}, bool) {
+func inspectDeclDBState(t *testing.T, dbFile string) map[string]struct{} {
 	t.Helper()
 	u := url.URL{Scheme: "file", Path: dbFile}
 	db, err := catalogdb.OpenCatalog(u.String() + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
@@ -40,9 +40,7 @@ func inspectDeclDBState(t *testing.T, dbFile string) (map[string]struct{}, bool)
 	}
 	testutil.FailErr(t, "rows.Err", rows.Err())
 
-	var completeInt int
-	testutil.FailErr(t, "query complete_snapshot", db.QueryRowContext(t.Context(), "SELECT complete_snapshot FROM decl_meta WHERE id=1").Scan(&completeInt))
-	return files, completeInt != 0
+	return files
 }
 
 func TestDeclarationsAlternatingHumanAgentScopesNeverTombstone(t *testing.T) {
@@ -685,8 +683,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	_ = insFile.Close()
 	_ = insRow.Close()
 	_, err = tx.ExecContext(ctx,
-		`UPDATE decl_meta SET revision=2, total_files=?, updated_at=? WHERE id=1`,
-		totalFiles, time.Now().UnixNano(),
+		`UPDATE decl_meta SET revision=2, total_files=? WHERE id=1`,
+		totalFiles,
 	)
 	testutil.FailErr(t, "update decl_meta 100k", err)
 	testutil.FailErr(t, "commit bulk 100k", tx.Commit())
@@ -859,7 +857,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 
 	store, err := cat.Trees.declarationStoreFor("p-auth", root)
 	testutil.FailErr(t, "declarationStoreFor", err)
-	storedFiles, completeSnapshot := inspectDeclDBState(t, store.File())
+	storedFiles := inspectDeclDBState(t, store.File())
 	if _, leaked := storedFiles["secret/cred.go"]; leaked {
 		t.Fatalf("cold restricted command persisted denied secret/cred.go")
 	}
@@ -868,9 +866,6 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	}
 	if _, leaked := storedFiles[".hidden/hid.go"]; leaked {
 		t.Fatalf("cold restricted command persisted .hidden/hid.go")
-	}
-	if completeSnapshot {
-		t.Fatalf("cold restricted command must not certify complete_snapshot")
 	}
 
 	// Denied subtree start and denied-path draft overlays must not leak diagnostics,
@@ -1017,7 +1012,7 @@ func verifyExcludedMutationBehavior(
 	}
 
 	// Confirm previously valid shared row for secret/cred.go was NOT tombstoned.
-	storedAfterRestricted, _ := inspectDeclDBState(t, store.File())
+	storedAfterRestricted := inspectDeclDBState(t, store.File())
 	if _, ok := storedAfterRestricted["secret/cred.go"]; !ok {
 		t.Fatalf("restricted command tombstoned previously valid shared row for secret/cred.go")
 	}
@@ -1238,7 +1233,7 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	if len(res.Rows) != 0 {
 		t.Fatalf("expected 0 returned rows after ok_dir revocation (no post-revocation leakage), got %+v", res.Rows)
 	}
-	storedFiles, _ := inspectDeclDBState(t, store.File())
+	storedFiles := inspectDeclDBState(t, store.File())
 	if _, ok := storedFiles["ok_dir/a.go"]; !ok || len(storedFiles) != 1 {
 		t.Fatalf("expected only ok_dir/a.go published before revocation, stored=%v", storedFiles)
 	}

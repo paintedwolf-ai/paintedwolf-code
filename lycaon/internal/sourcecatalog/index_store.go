@@ -231,10 +231,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	if dir != createdDir {
 		return nil, storeAdmission{dir: dir}, nil
 	}
-	policyIdentity := root.discoveryIdentity()
-	if policy.scope != nil {
-		policyIdentity += policy.scope.Identity()
-	}
+	policyIdentity := policy.identity(root)
 	sum := sha256.Sum256([]byte(indexSchema + "\x00" + key + "\x00" + policyIdentity))
 	// Projects attached to the same filesystem root share its structural checkpoint.
 	structureSum := sha256.Sum256([]byte(structuralFormat + "\x00" + rangePageFormat + "\x00" + root.Path + "\x00" + policyIdentity))
