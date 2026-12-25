@@ -1,9 +1,10 @@
 scope: app
 title: This installation can't be verified
 message: >-
-  Painted Wolf Code can't verify this installation. Quit, install the current
-  package again, then open it. Your saved credentials are preserved.
-suggested_action: Quit the app from its menu, install the current package again, then open it.
+  Painted Wolf Code can't verify this installation. Quit, finish any package
+  operation, then open it. If this comes back, install the current package
+  again. Your saved credentials are preserved.
+suggested_action: Quit the app from its menu, finish any package operation, then open it.
 start_failure:
   recovery: quit_desktop
   resettable: false

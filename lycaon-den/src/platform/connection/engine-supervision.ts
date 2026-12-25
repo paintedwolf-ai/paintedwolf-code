@@ -12,7 +12,8 @@ export type EngineExit = {
 };
 
 /** Mirrors `InstallationStop` in `src-tauri/src/sidecar/supervisor.rs`. */
-export type InstallationStop = "desktop_restart_required" | "desktop_reinstall_required";
+export const INSTALLATION_STOPS = ["desktop_restart_required", "desktop_reinstall_required"] as const;
+export type InstallationStop = (typeof INSTALLATION_STOPS)[number];
 
 /** Mirrors `EngineState` in `src-tauri/src/sidecar/supervisor.rs`. */
 export type EngineState =
@@ -43,8 +44,8 @@ function validExit(value: unknown): value is EngineExit {
   );
 }
 
-function validInstallationStop(value: unknown): value is InstallationStop {
-  return value === "desktop_restart_required" || value === "desktop_reinstall_required";
+function isInstallationStop(value: unknown): value is InstallationStop {
+  return INSTALLATION_STOPS.some((stop) => stop === value);
 }
 
 export function parseEngineState(value: unknown): EngineState | null {
@@ -64,12 +65,12 @@ export function parseEngineState(value: unknown): EngineState | null {
     case "stopped":
       if (!validExit(candidate.exit)) return null;
       if (candidate.failure !== undefined && typeof candidate.failure !== "string") return null;
-      if (candidate.installation !== undefined && !validInstallationStop(candidate.installation)) return null;
       return {
         state: "stopped",
         exit: candidate.exit,
         ...(candidate.failure === undefined ? {} : { failure: candidate.failure }),
-        ...(candidate.installation === undefined ? {} : { installation: candidate.installation }),
+        // A code this window does not know still leaves a stopped engine to report.
+        ...(isInstallationStop(candidate.installation) ? { installation: candidate.installation } : {}),
       };
     default:
       return null;

@@ -128,8 +128,8 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   },
   desktop_reinstall_required: {
     title: "This installation can't be verified",
-    message: "Painted Wolf Code can't verify this installation. Quit, install the current package again, then open it. Your saved credentials are preserved.",
-    suggestedAction: "Quit the app from its menu, install the current package again, then open it.",
+    message: "Painted Wolf Code can't verify this installation. Quit, finish any package operation, then open it. If this comes back, install the current package again. Your saved credentials are preserved.",
+    suggestedAction: "Quit the app from its menu, finish any package operation, then open it.",
     scope: "app",
   },
   desktop_restart_required: {
@@ -406,8 +406,8 @@ export const START_FAILURES: Readonly<Record<SidecarStartFailure, StartFailureFa
   credential_vault_identity_missing: { recovery: "reconnect", resettable: true, showDiagnostic: false },
   credential_vault_launcher_refused: { recovery: "reconnect", resettable: false, showDiagnostic: false },
   desktop_reinstall_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: false },
-  desktop_restart_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: true },
+  desktop_restart_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: false },
   engine_not_started: { recovery: "reconnect", resettable: false, showDiagnostic: true },
-  installation_unverified: { recovery: "reconnect", resettable: false, showDiagnostic: true },
+  installation_unverified: { recovery: "reconnect", resettable: false, showDiagnostic: false },
   store_locked: { recovery: "reconnect", resettable: false, showDiagnostic: false },
 };

@@ -79,13 +79,13 @@ async fn bounded_child_pipe_handles_direct_policy_failure_and_excess_output() {
         "PW_PROXY_TEST_REPLY",
         String::from_utf8(reply(serde_json::Value::Null)).unwrap(),
     );
-    assert_eq!(exchange(command, TARGET).await.unwrap(), None);
+    assert_eq!(exchange(&mut command, TARGET).await.unwrap(), None);
     assert_eq!(
-        exchange(fixture("cat >/dev/null; exit 2"), TARGET).await,
+        exchange(&mut fixture("cat >/dev/null; exit 2"), TARGET).await,
         Err(ProxyError::HelperUnavailable)
     );
     assert_eq!(
-        exchange(fixture("cat >/dev/null; head -c 70000 /dev/zero"), TARGET).await,
+        exchange(&mut fixture("cat >/dev/null; head -c 70000 /dev/zero"), TARGET).await,
         Err(ProxyError::InvalidReply)
     );
 }
@@ -94,14 +94,14 @@ async fn bounded_child_pipe_handles_direct_policy_failure_and_excess_output() {
 async fn unavailable_or_overdue_child_never_becomes_direct() {
     assert_eq!(
         exchange(
-            tokio::process::Command::new("/nonexistent-paintedwolf-proxy-fixture"),
+            &mut tokio::process::Command::new("/nonexistent-paintedwolf-proxy-fixture"),
             TARGET
         )
         .await,
         Err(ProxyError::HelperUnavailable)
     );
     assert_eq!(
-        exchange(fixture("cat >/dev/null; exec sleep 30"), TARGET).await,
+        exchange(&mut fixture("cat >/dev/null; exec sleep 30"), TARGET).await,
         Err(ProxyError::HelperUnavailable)
     );
 }
@@ -162,8 +162,8 @@ async fn selected_authenticated_proxy_is_used_for_the_effective_target() {
 #[test]
 fn a_refused_installation_is_never_reported_as_a_connection_problem() {
     let codes = [
-        AdmissionError::Package(Refusal::Replaced),
-        AdmissionError::Package(Refusal::Unverifiable),
+        AdmissionError::Package(PackageRefusal::Replaced),
+        AdmissionError::Package(PackageRefusal::Unverifiable),
         AdmissionError::NixGeneration,
         AdmissionError::UnqualifiedInstallation,
     ]
@@ -174,7 +174,7 @@ fn a_refused_installation_is_never_reported_as_a_connection_problem() {
             Failure::DesktopRestartRequired,
             Failure::DesktopReinstallRequired,
             Failure::NixGenerationUnverified,
-            Failure::UnsupportedInstallation,
+            Failure::UnpackagedInstallation,
         ]
     );
     assert_eq!(
