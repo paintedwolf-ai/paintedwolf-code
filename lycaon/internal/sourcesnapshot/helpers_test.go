@@ -10,42 +10,20 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// coverControlledRoots attaches roots to store with a proven ordered stream.
-// On platforms with an ordered watcher barrier (Linux), it uses the real OS
-// watcher. On platforms without an ordered barrier (Darwin), it isolates store
-// from native OS watcher delivery so events arrive strictly from the test's
-// own synchronous notifyChange calls without delayed background FSEvents noise.
-func coverControlledRoots(t *testing.T, store *Store, roots ...string) {
+// coverControlledRoots watches roots whose only events are the test's own
+// notifyChange calls, so a change on disk stays unreported until the test reports it.
+func coverControlledRoots(t *testing.T, roots ...string) {
 	t.Helper()
-	if repochange.PlatformBarrierOrdered {
-		for _, r := range roots {
-			coverRoot(t, r)
-		}
-		return
-	}
-	covered := make(map[string]bool, len(roots))
-	for _, r := range roots {
-		covered[filepath.Clean(r)] = true
-	}
-	prevCoverage := store.watcher.complete
-	store.watcher.ensure = func(context.Context, string) {}
-	store.watcher.complete = func(p string) bool {
-		if covered[filepath.Clean(p)] {
-			return true
-		}
-		return prevCoverage(p)
-	}
-	store.watcher.settle = func(_ context.Context, p string, _ time.Duration) repochange.SettleStatus {
-		if store.watcher.complete(p) {
-			return repochange.SettleQuiet
-		}
-		return repochange.SettleUnwatched
+	for _, root := range roots {
+		repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+		coverRoot(t, root)
 	}
 }
 

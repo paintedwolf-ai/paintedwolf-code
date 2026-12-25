@@ -41,9 +41,11 @@ type Handler struct {
 	SessionStore     requestscope.Sessions
 	SourceLedger     *sourceledger.Store
 	OnDocumentOpened func(context.Context, *project.Project)
-	editorScreens    editorScreenMemo
-	background       *taskgroup.Group
-	responses        *httpio.Responder
+	// OnViewReplaced runs after a window reports what it shows.
+	OnViewReplaced func(context.Context)
+	editorScreens  editorScreenMemo
+	background     *taskgroup.Group
+	responses      *httpio.Responder
 }
 
 func New(responses *httpio.Responder, background *taskgroup.Group, deps Dependencies) *Handler {

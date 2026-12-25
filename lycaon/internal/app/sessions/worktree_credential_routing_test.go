@@ -95,6 +95,8 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		ProjectID: testdbseed.DefaultProjectID,
 		Roots:     []sourceledger.RootSpec{{ID: "r1", Path: primary}},
 	}))
+	// Admission does not wait for the watcher, so the watch may still be opening.
+	repochangetest.Watch(t, primary)
 	wantSettle := repochange.SettleUnproven
 	if repochange.PlatformBarrierOrdered {
 		wantSettle = repochange.SettleQuiet
@@ -207,7 +209,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	assertSiblingOutsideEffectRecording(t, f, outsideRootID, extTarget, undeclaredTarget)
 
-	assertPrimaryCredentialRefresh(t, f, writeTool, files, scanMu, scannedPaths, primary, unrelatedDir)
+	assertPrimaryCredentialRefresh(t, f, writeTool, files)
 }
 
 func startPrimaryCredentialIndex(t *testing.T, f *programtest.Fixture, primary string) (*credentialFiles, *sync.Mutex, *[]string) {
@@ -234,7 +236,6 @@ func startPrimaryCredentialIndex(t *testing.T, f *programtest.Fixture, primary s
 	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != repochange.SettleUnwatched {
 		t.Fatalf("primary watcher active before credential admission: got %v, want %v", got, repochange.SettleUnwatched)
 	}
-	files.startCredentialIndex()
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
 	})
@@ -242,7 +243,7 @@ func startPrimaryCredentialIndex(t *testing.T, f *programtest.Fixture, primary s
 
 	// Escaping paths remain rejected by credential scanning.
 	rootEntry := files.index.roots[testdbseed.DefaultProjectID+"\x00r1"]
-	if err := files.index.scanner().scanWithCache(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}, nil); err == nil || !strings.Contains(err.Error(), "leaves root") {
+	if err := files.index.scanner().reread(t.Context(), rootEntry, []string{"../sibling-wt/.env"}, &credentialStepStats{}); err == nil || !strings.Contains(err.Error(), "leaves root") {
 		t.Fatalf("expected escaping path rejection, got %v", err)
 	}
 	return files, &scanMu, &scannedPaths
@@ -371,28 +372,9 @@ func siblingCredentialWorkspaces(t *testing.T, primary string) (string, string) 
 	return siblingWT, unrelatedDir
 }
 
-func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeTool *native.WriteTool, files *credentialFiles, scanMu *sync.Mutex, scannedPaths *[]string, primary, unrelatedDir string) {
+func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeTool *native.WriteTool, files *credentialFiles) {
 	t.Helper()
-	// Part C: Index-only updates advance root epoch contiguously without scanning, and
-	// a subsequent in-root credential edit refreshes only the changed relative path.
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: primary,
-		Kind:       repochange.IndexChanged,
-		Source:     repochange.SourceMutation,
-	})
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: unrelatedDir,
-		Kind:       repochange.WorktreeChanged,
-		Source:     repochange.SourceMutation,
-		Paths:      []string{".env"},
-	})
-	aliasParent := t.TempDir()
-	primaryAlias := filepath.Join(aliasParent, "primary-alias")
-	testutil.FailErr(t, "symlink primary", os.Symlink(primary, primaryAlias))
-	if !sameCredentialRootDir(primaryAlias, primary) || sameCredentialRootDir(primaryAlias, unrelatedDir) {
-		t.Fatal("sameCredentialRootDir failed to canonicalize symlinked root directory")
-	}
-
+	// Part C: an edit in the root itself reads the changed folder only.
 	_, err := f.Invoke(t, t.Context(), "write", map[string]any{
 		"path":    ".env.local",
 		"content": "LOCAL_SECRET=in-root-credential-8899\n",
@@ -401,12 +383,11 @@ func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeT
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.FailErr(t, "await in-root credential refresh", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
-	scanMu.Lock()
-	gotFinalScans := slices.Clone(*scannedPaths)
-	scanMu.Unlock()
-	wantScan := primary + ":.env.local"
-	if !slices.Contains(gotFinalScans, wantScan) || slices.Contains(gotFinalScans, primary+":.") {
-		t.Fatalf("in-root credential scans = %v, want %s without whole-root walk", gotFinalScans, wantScan)
+	files.index.mu.Lock()
+	passes := files.index.roots[credentialRootKey(testdbseed.DefaultProjectID, "r1")].passes
+	files.index.mu.Unlock()
+	if passes != 1 {
+		t.Fatalf("in-root credential edit read the whole root again: passes=%d", passes)
 	}
 
 	foundSecret := false

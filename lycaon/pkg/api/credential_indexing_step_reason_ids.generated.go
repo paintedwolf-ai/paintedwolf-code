@@ -7,19 +7,15 @@ package api
 type CredentialIndexingStepReason string
 
 const (
-	CredentialIndexingStepReasonColdAdmit       CredentialIndexingStepReason = "cold_admit"
-	CredentialIndexingStepReasonDeltaRefresh    CredentialIndexingStepReason = "delta_refresh"
-	CredentialIndexingStepReasonFullRefresh     CredentialIndexingStepReason = "full_refresh"
-	CredentialIndexingStepReasonCoverageRepair  CredentialIndexingStepReason = "coverage_repair"
-	CredentialIndexingStepReasonPublicationWait CredentialIndexingStepReason = "publication_wait"
+	CredentialIndexingStepReasonColdAdmit    CredentialIndexingStepReason = "cold_admit"
+	CredentialIndexingStepReasonDeltaRefresh CredentialIndexingStepReason = "delta_refresh"
+	CredentialIndexingStepReasonFullRefresh  CredentialIndexingStepReason = "full_refresh"
 )
 
 var allCredentialIndexingStepReasonValues = []CredentialIndexingStepReason{
 	CredentialIndexingStepReasonColdAdmit,
 	CredentialIndexingStepReasonDeltaRefresh,
 	CredentialIndexingStepReasonFullRefresh,
-	CredentialIndexingStepReasonCoverageRepair,
-	CredentialIndexingStepReasonPublicationWait,
 }
 
 // AllCredentialIndexingStepReasonValues returns every CredentialIndexingStepReason in vocab order.

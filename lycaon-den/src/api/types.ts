@@ -12719,7 +12719,7 @@ export interface components {
          * @description Closed reason why the credential indexer is running the current step.
          * @enum {string}
          */
-        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
