@@ -1,6 +1,7 @@
 import { Show, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot } from "../../api/types.ts";
+import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
@@ -55,7 +56,7 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
   const fault = () => props.buffer?.workerFault ?? null;
   const liveFileFact = () => {
     const desc = descriptor();
-    if (fault() || (desc && desc.state !== "ready")) return undefined;
+    if (fault() || (desc && desc.state !== WORKER_WORKSPACE_STATE.READY)) return undefined;
     if (desc?.incarnation && props.buffer?.incarnation && desc.incarnation !== props.buffer.incarnation) {
       return undefined;
     }

@@ -3,6 +3,7 @@ import type { ArtifactEvent } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { invalidateVisualArtifactSrc } from "./visual-artifact-cache.ts";
 import { invalidateFrameArchive } from "./frame-archive-cache.ts";
+import { API_ERROR_CODE, ARTIFACT_CHANGE_OP } from "../../api/vocab.generated.ts";
 
 export type ArtifactChangeDetail =
   | { readonly kind: "event"; readonly event: ArtifactEvent }
@@ -44,7 +45,7 @@ function rememberDeletion(artifactId: string): void {
 /** Tombstone errors from direct fetches update deletion state across views. */
 export function useArtifactDeletion(artifactId: () => string, error: () => unknown): void {
   createEffect(() => [artifactId(), error()] as const, ([id, failure]) => {
-    if (failure instanceof LycaonApiError && failure.code === "artifact_deleted") {
+    if (failure instanceof LycaonApiError && failure.code === API_ERROR_CODE.ARTIFACT_DELETED) {
       rememberDeletion(id);
     }
   });
@@ -54,7 +55,7 @@ export function notifyArtifactChanged(event: ArtifactEvent): void {
   const id = event.project_id.trim();
   if (!id) return;
   const artifactId = event.artifact_id.trim();
-  if (event.op === "deleted") {
+  if (event.op === ARTIFACT_CHANGE_OP.DELETED) {
     rememberDeletion(artifactId);
   } else if (artifactId) {
     const nextHash = event.content_hash?.trim() ?? "";

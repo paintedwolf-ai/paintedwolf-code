@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"time"
 )
@@ -17,6 +18,8 @@ type CancelReceipt struct {
 	Handle            string           `json:"handle"`
 	State             State            `json:"state"`
 	Outcome           TerminalOutcome  `json:"outcome"`
+	OmittedMatches    int              `json:"omitted_matches,omitempty"`
+	OmittedMatchRefs  []string         `json:"omitted_match_refs,omitempty"`
 	UnclaimedMatches  []RecordedMatch  `json:"unclaimed_matches,omitempty"`
 	Overflow          *OverflowSummary `json:"overflow,omitempty"`
 	PriorDeliveryRefs []string         `json:"prior_delivery_refs,omitempty"`
@@ -62,8 +65,13 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 	if err != nil {
 		return CancelReceipt{}, err
 	}
+	if err := filterFinalReceipt(ctx, s, reg, &receipt); err != nil {
+		return CancelReceipt{}, err
+	}
 	if prevFinalID == "" {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+			return CancelReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return CancelReceipt{}, err
@@ -110,12 +118,14 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 	if err != nil {
 		return InspectView{}, err
 	}
-	if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed && latest != nil {
+	if allowed, reason, err := checkWatchAuthority(s, ctx, reg); err != nil {
+		return InspectView{}, err
+	} else if !allowed && latest != nil {
 		redacted := redactRecordedMatch(*latest, reg.WatchID, reason)
 		latest = &redacted
-		if redacted.RetainedRef != "" && !containsHandle(refs, redacted.RetainedRef) {
-			refs = append(refs, redacted.RetainedRef)
-		}
+		refs = []string{redacted.RetainedRef}
+		reg.Cursors = nil
+		reg.Lifecycle.Overflow = nil
 	}
 	return InspectView{
 		WatchID:         reg.WatchID,
@@ -143,10 +153,10 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	owner = owner.Normalized()
 	if mode != DeliveryCollect && mode != DeliveryWake {
-		return "", &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "delivery", Message: "delivery must be collect or wake"}
+		return "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "delivery", Message: "delivery must be collect or wake"}
 	}
 	if owner.Kind == OwnerJob && mode == DeliveryWake {
-		return "", &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "worker watches cannot request ambient wake"}
+		return "", &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "worker watches cannot request ambient wake"}
 	}
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -164,14 +174,19 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	if mode == DeliveryWake {
 		if reg.Cursors[standingDraftCursorKey] != "" {
-			return "", &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "standing watch drafts cannot use ambient wake"}
+			return "", &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "standing watch drafts cannot use ambient wake"}
 		}
 		if reg.Lifecycle.Repeat {
 			for _, cond := range reg.Conditions {
 				if cond.Kind == "timer" {
-					return "", &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "repeating timer watches cannot request ambient wake"}
+					return "", &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "repeating timer watches cannot request ambient wake"}
 				}
 			}
+		}
+	}
+	if reg.Lifecycle.Delivery != mode {
+		if err := releaseWatchReservationsTx(ctx, tx, reg); err != nil {
+			return "", err
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -179,7 +194,9 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 		string(mode), nowStr, reg.WatchID); err != nil {
 		return "", err
 	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return "", err
+	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
@@ -187,7 +204,7 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	if mode == DeliveryCollect {
 		_ = WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID)
 	} else if owner.Kind == OwnerSession && mode == DeliveryWake {
-		_, _ = s.TriggerAmbientWake(ctx, owner.SessionID)
+		s.OfferAmbientWake(owner.SessionID)
 	}
 	return mode, nil
 }
@@ -211,10 +228,15 @@ func (s *Store) MarkSourceLost(ctx context.Context, watchID string) error {
 	if err != nil {
 		return err
 	}
+	if reg.Owner.Kind == OwnerPerson || reg.Lifecycle.State != StateLive {
+		return nil
+	}
 	if err := transitionTerminalTx(ctx, tx, reg, OutcomeSourceLost, now); err != nil {
 		return err
 	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return err
+	}
 	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
@@ -227,49 +249,6 @@ func (s *Store) MarkSourceLost(ctx context.Context, watchID string) error {
 	for _, w := range woke {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		notifyLeaseWake(s, ctx, w.lease, w.winner)
-	}
-	return nil
-}
-
-// AdvanceDue processes overdue watch expiries, timers, sampler probes and wait deadlines in priority order.
-func (s *Store) AdvanceDue(ctx context.Context) error {
-	if !s.Configured() {
-		return nil
-	}
-	now := s.clock.Now()
-	due := s.heap.PopDue(now)
-	var dueProbeGroups []string
-	for _, entry := range due {
-		switch entry.Key.Kind {
-		case KindWatchExpiry:
-			if err := expireWatch(ctx, s, entry.Key.ID, now); err != nil {
-				return err
-			}
-		case KindWaitDeadline:
-			if err := settleDueLease(ctx, s, entry.Key.ID, now); err != nil {
-				return err
-			}
-		case KindTimerTick:
-			if sessionID, ok := strings.CutPrefix(entry.Key.ID, "wake-retry:"); ok && sessionID != "" {
-				_, _ = s.TriggerAmbientWake(ctx, sessionID)
-			} else if watchID, ok := strings.CutPrefix(entry.Key.ID, watchTimerPrefix); ok && watchID != "" {
-				if err := fireWatchTimer(ctx, s, watchID, now); err != nil {
-					return err
-				}
-			}
-		case KindSamplerProbe:
-			dueProbeGroups = append(dueProbeGroups, entry.Key.ID)
-		case KindScheduleRun:
-			if err := handleStandingScheduleEntry(ctx, s.Standing(), entry.Key.ID, now); err != nil {
-				return err
-			}
-		}
-	}
-	if len(dueProbeGroups) > 0 {
-		enqueueDueProbeGroups(s, dueProbeGroups)
-		if err := stepSamplerRoundRobin(s, ctx, now); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -289,6 +268,9 @@ func recoverStore(ctx context.Context, s *Store) error {
 	if err := recoverStoppedSessions(ctx, s); err != nil {
 		return err
 	}
+	if err := recoverRequests(ctx, s); err != nil {
+		return err
+	}
 	if err := recoverLiveWatches(ctx, s); err != nil {
 		return err
 	}
@@ -301,7 +283,12 @@ func recoverStore(ctx context.Context, s *Store) error {
 	if err := recoverStandingWatches(ctx, s.Standing(), s.clock.Now()); err != nil {
 		return err
 	}
-	return s.AdvanceDue(ctx)
+	// Deadline errors are reported and rearmed per key. Recovery of
+	// unrelated waits must continue even when a gate is unavailable.
+	if err := s.AdvanceDue(ctx); err != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 func recoverStoppedSessions(ctx context.Context, s *Store) error {
@@ -333,7 +320,7 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
 	now := s.clock.Now()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state = 'live' ORDER BY seq ASC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
 	if err != nil {
 		return err
 	}
@@ -351,6 +338,10 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 	}
 	_ = rows.Close()
 	for _, reg := range liveRegs {
+		if reg.Lifecycle.State == StateTerminal {
+			replayAfterSubscription(ctx, s, reg)
+			continue
+		}
 		for altIdx, cond := range reg.Conditions {
 			if cond.Kind == "file_change" {
 				if snap, _ := decodePersistedManifest(reg.Cursors[fileManifestCursorKey(altIdx)]); snap != nil {
@@ -361,6 +352,7 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 		s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)
 		scheduleWatchTimer(s, reg)
 		subscribeWatchSampler(s, reg, now)
+		replayAfterSubscription(ctx, s, reg)
 	}
 	return nil
 }
@@ -399,8 +391,7 @@ func recoverArmedLeases(ctx context.Context, s *Store) error {
 }
 
 func recoverWakeRetries(ctx context.Context, s *Store) error {
-	retryRows, err := s.db.QueryContext(ctx,
-		`SELECT session_id, wake_retry_due_at FROM watch_session_state WHERE wake_retry_due_at IS NOT NULL AND wake_retry_due_at != ''`)
+	retryRows, err := s.db.QueryContext(ctx, recoverWakeRetriesSQL)
 	if err != nil {
 		return err
 	}
@@ -411,7 +402,9 @@ func recoverWakeRetries(ctx context.Context, s *Store) error {
 			return err
 		}
 		if retryAt, err := time.Parse(time.RFC3339Nano, retryStr); err == nil {
-			s.heap.Upsert(KindTimerTick, "wake-retry:"+sessionID, retryAt)
+			s.heap.Upsert(KindWakeRetry, sessionID, retryAt)
+		} else {
+			s.OfferAmbientWake(sessionID)
 		}
 	}
 	return retryRows.Err()

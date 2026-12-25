@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -44,7 +45,7 @@ func TestRetryStagingOriginalModelOutput(t *testing.T) {
 			calls := 0
 			output, err := publishModelOutput(context.Background(), input, func(_ context.Context, v ModelOutput) (ModelOutput, error) {
 				calls++
-				if v != input {
+				if !reflect.DeepEqual(v, input) {
 					t.Fatal("response identity changed")
 				}
 				if tc.recover && calls == 3 {
@@ -56,7 +57,7 @@ func TestRetryStagingOriginalModelOutput(t *testing.T) {
 				t.Fatalf("calls = %d", calls)
 			}
 			if tc.recover {
-				if err != nil || output != input {
+				if err != nil || !reflect.DeepEqual(output, input) {
 					t.Fatalf("failed to publish: %v", err)
 				}
 			} else if !errors.Is(err, tc.cause) || strings.Contains(err.Error(), "private/path") {
@@ -84,7 +85,7 @@ func TestModelOutputStagingFailureLeavesTheResponseUnpublished(t *testing.T) {
 	st.SetDataDir(blocked)
 	output, err := st.Turns.SettleModelOutput(ctx, input)
 	var unpublished interface{ UnpublishedModelOutput() bool }
-	if output != (ModelOutput{}) || !errors.As(err, &unpublished) || !unpublished.UnpublishedModelOutput() ||
+	if !reflect.DeepEqual(output, ModelOutput{}) || !errors.As(err, &unpublished) || !unpublished.UnpublishedModelOutput() ||
 		!errors.Is(err, syscall.ENOTDIR) || strings.Contains(err.Error(), blocked) {
 		t.Fatalf("expected a typed, path-free unpublished output failure: output=%+v err=%v", output, err)
 	}

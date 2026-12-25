@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
@@ -29,7 +30,7 @@ func TestQueryElapsedBudgetSurvivesInputBoundariesAndPreservesOutput(t *testing.
 	run.elapsed = time.Duration(maximum)*time.Millisecond - time.Nanosecond
 	more, err := run.evaluate(2, true)
 	reject := toolrejection.AsToolReject(err)
-	if more || reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "query_elapsed_ms" || reject.Data["maximum"] != maximum {
+	if more || reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "query_elapsed_ms" || reject.Data["maximum"] != maximum {
 		t.Fatalf("elapsed refusal %t %v", more, err)
 	}
 	observed := int64((run.elapsed + time.Millisecond - 1) / time.Millisecond)

@@ -7,7 +7,7 @@ import (
 )
 
 func DeclaresCopyFact(name string) bool {
-	_, ok := publishedFacts[name]
+	_, ok := catalogueFacts[name]
 	return ok
 }
 

@@ -37,6 +37,7 @@ type Progress interface {
 }
 type State interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
+	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type Decisions interface {
 	DecisionPending(context.Context, string) bool

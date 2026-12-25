@@ -114,8 +114,16 @@ SELECT (
     SELECT COUNT(*) FROM worker_jobs
     WHERE worker_jobs.project_id = sqlc.arg(project_id)
       AND (
-        status IN ('pending', 'running', 'waiting', 'held')
-        OR (status = 'complete' AND merge_status = 'pending')
+        status NOT IN (
+            -- codegen:WorkerStatus.terminal:start
+            'complete', 'failed', 'canceled'
+            -- codegen:WorkerStatus.terminal:end
+        )
+        OR (status = 'complete' AND merge_status IN (
+            -- codegen:WorkerMergeStatus.in_flight:start
+            'pending', 'applying', 'rebasing'
+            -- codegen:WorkerMergeStatus.in_flight:end
+        ))
       )
 ) AS count;
 
@@ -188,8 +196,16 @@ SELECT (
     WHERE worker_jobs.project_id = sqlc.arg(project_id)
       AND worker_jobs.workspace_root_id = sqlc.arg(root_id)
       AND (
-        status IN ('pending', 'running', 'waiting', 'held')
-        OR (status = 'complete' AND merge_status = 'pending')
+        status NOT IN (
+            -- codegen:WorkerStatus.terminal:start
+            'complete', 'failed', 'canceled'
+            -- codegen:WorkerStatus.terminal:end
+        )
+        OR (status = 'complete' AND merge_status IN (
+            -- codegen:WorkerMergeStatus.in_flight:start
+            'pending', 'applying', 'rebasing'
+            -- codegen:WorkerMergeStatus.in_flight:end
+        ))
       )
 ) AS count;
 
@@ -206,28 +222,38 @@ WHERE id = ? AND project_id = ? AND kind = 'draft';
 -- name: CreateProjectPromotion :exec
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
-    reservation_path, init_git, phase, source_sha256, manifest_sha256, last_error,
-    created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', '', ?, ?);
+    reservation_path, init_git, phase, source_sha256, manifest_sha256,
+    created_at, updated_at, draft_identity, draft_moved, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '');
 
 -- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
-       reservation_path, init_git, phase, source_sha256, manifest_sha256, last_error,
-       created_at, updated_at
+       reservation_path, init_git, phase, source_sha256, manifest_sha256,
+       created_at, updated_at, draft_identity, draft_moved, recovery_code
 FROM project_promotions
 WHERE project_id = ?;
 
 -- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
-       reservation_path, init_git, phase, source_sha256, manifest_sha256, last_error,
-       created_at, updated_at
+       reservation_path, init_git, phase, source_sha256, manifest_sha256,
+       created_at, updated_at, draft_identity, draft_moved, recovery_code
 FROM project_promotions
 ORDER BY created_at;
 
 -- name: AdvanceProjectPromotion :execrows
 UPDATE project_promotions
-SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, last_error = ?, updated_at = ?
+SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
 WHERE project_id = ? AND phase = ?;
+
+-- name: RecordProjectPromotionDraftIdentity :execrows
+UPDATE project_promotions
+SET draft_identity = ?, updated_at = ?
+WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0;
+
+-- name: MarkProjectPromotionDraftMoved :execrows
+UPDATE project_promotions
+SET draft_moved = 1, updated_at = ?
+WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0;
 
 -- name: DeleteProjectPromotion :exec
 DELETE FROM project_promotions

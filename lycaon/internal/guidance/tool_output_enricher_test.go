@@ -6,46 +6,53 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestEnricher_DoesNotRenderSandboxCodes(t *testing.T) {
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"SANDBOX_TRY_WRITE_ROOT": {Message: "reissue with capability_request.write_root"},
-	}}
-	e := NewToolOutputEnricher(hints, nil, nil)
-	out := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "s1",
-		Session:   &api.Session{ID: "s1"},
-		Tool:      "command",
-		Output:    `{"exit_code":1,"network_mode":"proxy_only","boundary_refusal":"subject"}`,
-		Facts:     ToolResultFacts{}.WithCode("SANDBOX_TRY_WRITE_ROOT"),
-	}).Output
-	if strings.Contains(out, "Code: SANDBOX_TRY_WRITE_ROOT") || strings.Contains(out, ">>> Tool feedback") {
-		t.Fatalf("OAR renders SANDBOX banners; enricher must not render them:\n%s", out)
-	}
-}
-
-func TestEnricher_RendersRaisedBannerFacts(t *testing.T) {
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"BANNER_TASK_QUEUED": {
-			Emit: "banner", What: "Worker {{ paintedwolf.job_id }} queued", Fix: "Wait for completion",
-		},
-	}}
-	e := NewToolOutputEnricher(hints, nil, nil)
-	out := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "s1",
-		Session:   &api.Session{ID: "s1"},
-		Tool:      "task",
-		Output:    `{"job_id":"job-1","status":"enqueued"}`,
-		Facts: ToolResultFacts{}.WithFeedback(
-			"BANNER_TASK_QUEUED", map[string]any{"job_id": "job-1"}, nil,
-		),
-	}).Output
-	for _, want := range []string{"Worker job-1 queued", "Code: BANNER_TASK_QUEUED"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("raised banner missing %q:\n%s", want, out)
+func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load stock guidance for guard and banner delivery", err)
+	hints = hints.Clone()
+	banner := policycode.RepoMapEmpty
+	entry := hints.HintCodes[banner.String()]
+	entry.What = "{{ paintedwolf.job_id }}"
+	hints.HintCodes[banner.String()] = entry
+	enricher := NewToolOutputEnricher(hints, nil, nil)
+	const body = `{"exit_code":1,"network_mode":"proxy_only","boundary_refusal":"subject"}`
+	in := EnrichInput{SessionID: "s1", Session: &api.Session{ID: "s1"}, Tool: "command", Output: body}
+	guards := 0
+	for id, entry := range hints.HintCodes {
+		if !strings.HasPrefix(entry.Emit, "guard:") {
+			continue
 		}
+		code, ok := policycode.Resolve(id)
+		if !ok {
+			t.Fatalf("unresolved stock guard %q", id)
+		}
+		guards++
+		in.Facts = ToolResultFacts{}.WithCode(code)
+		out := enricher.Enrich(t.Context(), in)
+		if out.Output != body || !out.Facts.HasCode(code) || out.Facts.RenderedCode(code) || out.ToolSpecificBannerApplied {
+			t.Errorf("guard %q changed output or lost its unrendered status", id)
+		}
+	}
+	if guards == 0 {
+		t.Fatal("no stock guards selected")
+	}
+
+	const jobID = "job-49184"
+	in.Facts = ToolResultFacts{}.WithFeedback(banner, map[string]any{"job_id": jobID}, nil)
+	first := enricher.Enrich(t.Context(), in)
+	if !first.ToolSpecificBannerApplied || !first.Facts.RenderedCode(banner) ||
+		!strings.HasPrefix(first.Output, body) || !strings.Contains(first.Output, jobID) {
+		t.Fatal("raised banner did not extend the original result and mark its fact")
+	}
+	in.Output, in.Facts = first.Output, first.Facts
+	second := enricher.Enrich(t.Context(), in)
+	if second.Output != first.Output || second.ToolSpecificBannerApplied || !second.Facts.RenderedCode(banner) {
+		t.Fatal("re-enrichment duplicated the banner or lost its rendered state")
 	}
 }
 

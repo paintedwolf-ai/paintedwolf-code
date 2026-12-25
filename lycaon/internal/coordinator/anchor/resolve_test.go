@@ -192,7 +192,7 @@ func bindingTier(b *Binding) string {
 	if b == nil {
 		return ""
 	}
-	return b.Tier
+	return string(b.Tier)
 }
 
 func TestResolverReleasePreservesReplacement(t *testing.T) {

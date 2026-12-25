@@ -17,12 +17,13 @@ import time
 import uuid
 
 from verification_advisories import admission_notice
-from verification_lifecycle.cache_lock import stage_cache
+from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
-from artifact_paths import user_cache_base
+from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, blocked_reason, bounded_environment,
-                                    foreground_git_environment, order_of, worker_budget)
+from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
+                                    foreground_git_environment, inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
 if os.name == "nt":
@@ -302,28 +303,68 @@ class Queue:
                     "operations": operations}
 
     def inherited(self):
+        return self.inherited_entry() is not None
+
+    def inherited_entry(self):
         ticket = os.environ.get("PW_TEST_EXECUTION_TICKET", "")
         if not ticket:
-            return False
+            return None
         with self.locked():
             entry = next((entry for entry in self.entries() if entry["ticket"] == ticket), None)
         if not entry or entry["state"] != "running":
-            return False
+            return None
         from verification_batch import inherited_lease
         if inherited_lease(self, entry, lock_file):
-            return True
+            return entry
         parents = process_parents()
-        return any(is_descendant(os.getpid(), pid, parents)
-                   for pid in (entry["pid"], entry.get("child_pid", 0),
-                               *entry.get("operation_pids", {}).values()))
+        if any(is_descendant(os.getpid(), pid, parents)
+               for pid in (entry["pid"], entry.get("child_pid", 0),
+                           *entry.get("operation_pids", {}).values())):
+            return entry
+        return None
+
+    def inherited_admission(self, entry):
+        resource_fd = os.environ.get("PW_TEST_RESOURCE_FD", "")
+        if resource_fd:
+            with self.locked():
+                try:
+                    fd = int(resource_fd)
+                    fd_stat = os.fstat(fd)
+                    raw = os.pread(fd, 1 << 20, 0)
+                    op = json.loads(raw.decode("utf-8").strip())
+                except (OSError, ValueError, json.JSONDecodeError) as error:
+                    raise ValueError(f"cannot read parent resource custody: {error}") from error
+                if (not isinstance(op, dict) or op.get("state") != "running"
+                        or op.get("batch") != entry["ticket"]):
+                    raise ValueError("invalid or mismatched parent resource custody")
+                ticket = op.get("ticket")
+                resource_path = self.root / f"{ticket}.resource" if isinstance(ticket, str) else None
+                try:
+                    live_stat = resource_path.stat() if resource_path is not None else None
+                except OSError:
+                    live_stat = None
+                if live_stat is None or (live_stat.st_dev, live_stat.st_ino) != (fd_stat.st_dev, fd_stat.st_ino):
+                    raise ValueError("parent resource descriptor does not match a live reservation")
+            return inherited_resources(op)
+        from verification_resources import entries as reservations
+        with self.locked():
+            ops = [op for op in reservations(self, lock_file)
+                   if op.get("batch") == entry["ticket"] and op.get("state") == "running"]
+        if len(ops) > 1:
+            raise ValueError("ambiguous parent custody: multiple running reservations without PW_TEST_RESOURCE_FD")
+        return inherited_resources(ops[0] if ops else entry.get("admission"))
 
 
 class Lease:
     def __init__(self, queue, name, workers, metadata=None):
+        from verification_lifecycle.thinmint import scheduler_revision
         self.queue = queue
         self.entry = {"pid": os.getpid(), "owner_identity": owner_identity(os.getpid()),
                       "name": name, "source": os.getcwd(), "workers": workers,
+                      "scheduler_revision": scheduler_revision(),
                       "state": "queued", "queued_at": time.time()}
+        if os.name != "nt":
+            self.entry["run_root"] = str(run_root(os.environ))
         self.entry.update(metadata or {})
         self.path = None
         self.file = None
@@ -416,35 +457,84 @@ def bounded_go_arguments(arguments, environment):
     return env, result
 
 
-def run(queue, name, command, spec=EXCLUSIVE, record=False):
+def _assert_within_parent(name, spec, parent_admission):
+    parent_locks = set(parent_admission.get("locks", ()))
+    if "*" in parent_locks:
+        return
+    parent_shared = set(parent_admission.get("shared_locks", ()))
+    requested_locks = set(spec.get("locks", ()))
+    requested_shared = set(spec.get("shared_locks", ()))
+    if "*" in requested_locks:
+        raise ValueError(
+            f"cannot escalate {name!r} to exclusive host-wide admission under shared parent custody"
+        )
+    missing = sorted(requested_locks - parent_locks)
+    if missing:
+        raise ValueError(
+            f"cannot escalate {name!r} to acquire lock(s) {', '.join(missing)} not held by parent custody"
+        )
+    exclusive_upgrade = sorted((requested_locks - requested_shared) & parent_shared)
+    if exclusive_upgrade:
+        raise ValueError(
+            f"cannot escalate {name!r} to exclusive lock(s) {', '.join(exclusive_upgrade)} held shared by parent custody"
+        )
+
+
+def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None):
     """Run outside a shared batch, holding `spec` for the whole command; nested requests inherit it.
     `record` keeps the duration of a passing run under `name`."""
-    if queue.inherited():
+    from verification_lifecycle.thinmint import admission_ceiling, lock_source, prepare_execution, scheduler_revision
+    parent = queue.inherited_entry()
+    if parent is not None:
+        if thinmint_plan is not None:
+            from verification_resources import demand
+            parent_admission = queue.inherited_admission(parent)
+            _assert_within_parent(name, spec, parent_admission)
+            ceiling = min(int(parent_admission["workers"]), worker_budget(os.environ))
+            grant = demand(spec, admission_ceiling(thinmint_plan, ceiling))
+            child_env, prepared_command = prepare_execution(thinmint_plan, command, os.environ, grant)
+            env = foreground_git_environment(child_env)
+            os.execvpe(prepared_command[0], prepared_command, env)
+        if name.startswith("thinmint-"):
+            parent_admission = queue.inherited_admission(parent)
+            _assert_within_parent(name, spec, parent_admission)
         os.execvpe(command[0], command, os.environ)
     ceiling = worker_budget(os.environ)
-    with Lease(queue, name, ceiling, {"kind": "invocation"}) as lease, \
+    if thinmint_plan is not None:
+        ceiling = admission_ceiling(thinmint_plan, ceiling)
+    metadata = {"kind": "invocation", "scheduler_revision": scheduler_revision()}
+    if label is not None:
+        metadata["label"] = label
+    source = lock_source(name, spec)
+    if source is not None:
+        metadata["lock_source"] = source
+    with Lease(queue, name, ceiling, metadata) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
-                        order_of(lease.entry)) as reservation, \
-            contextlib.ExitStack() as leases, \
+                        order_of(lease.entry), metadata=metadata) as reservation, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
         with queue.locked():
             lease.entry.update(workers=workers, reservation=reservation.entry["ticket"],
-                               admission={key: reservation.entry[key] for key in ("locks", "shared_locks", "workers")})
+                               admission=admission_identity(reservation.entry))
             lease.write()
         print(admission_notice(queue, queue.status(), name, reservation.entry), file=sys.stderr, flush=True)
         lease.acquire(reservation)
-        env = foreground_git_environment(bounded_environment(os.environ, workers))
+        if thinmint_plan is not None:
+            child_env, command = prepare_execution(thinmint_plan, command, os.environ, workers)
+            env = foreground_git_environment(child_env)
+        else:
+            env = foreground_git_environment(bounded_environment(os.environ, workers))
         env.pop("PW_TEST_STAGE_PROGRESS", None)
         progress = lease.path.with_suffix(".progress") if spec.get("progress") else None
         if progress is not None:
             progress.unlink(missing_ok=True)
             env["PW_TEST_STAGE_PROGRESS"] = str(progress)
+        from verification_cache import Maintenance
+        maintenance = Maintenance(queue, env)
+        # Shared batches maintain the cache beside their stages; an exclusive command has no batch to do it.
         if "*" in reservation.entry["locks"]:
-            from verification_cache import Maintenance
-            Maintenance(queue, env).admitted()
+            maintenance.run()
         env.update(PW_TEST_EXECUTION_ROOT=str(queue.root), PW_TEST_EXECUTION_TICKET=lease.entry["ticket"])
-        readers = leases.enter_context(stage_cache(env, name, reservation.entry))
         # The child retains admission and its reservation if its supervisor is interrupted.
         fd = fcntl.fcntl(lease.file.fileno(), fcntl.F_DUPFD, 200) if os.name != "nt" else None
         if fd is not None:
@@ -453,7 +543,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             with queue.locked():
                 lease.entry["lease_fd"] = fd
                 lease.write()
-        process_options = ({"pass_fds": (fd, reservation.file.fileno(), temp_lease, *readers), "start_new_session": True}
+        process_options = ({"pass_fds": (fd, reservation.file.fileno(), temp_lease), "start_new_session": True}
                            if fd is not None else {})
         child = None
         cleanup_blocked = False
@@ -520,14 +610,20 @@ def main():
                                           "go-arguments", "backstop", "plan", "batch-supervise", "batch-execute",
                                           "job-supervise"])
     parser.add_argument("--name", default="verification")
+    parser.add_argument("--label", default=None)
     parser.add_argument("--reason", default="Paused by request")
     arguments = sys.argv[1:]
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     args = parser.parse_args(arguments[:separator])
     command = arguments[separator + 1:]
+    if args.label is not None:
+        if args.action != "run":
+            raise ValueError("--label is only supported for run")
+        from verification_lifecycle.thinmint import validate_label
+        validate_label(args.label)
     if args.action == "go-arguments":
         env, bounded = bounded_go_arguments(command, os.environ)
-        values = [env[name] for name in ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")]
+        values = [*(env[name] for name in GO_CONCURRENCY_ENV_VARS), str(int(go_flags(env, bounded).race))]
         sys.stdout.buffer.write(("\0".join([*values, *bounded]) + "\0").encode())
         return 0
     if args.action == "backstop":
@@ -584,10 +680,9 @@ def main():
         return 0
     if args.action == "status":
         from verification_batch import status_details
-        from verification_cache import SCAN_INTERVAL
-        from verification_lifecycle.cache_lock import cache_advisories
+        from verification_lifecycle.cache_use import cache_advisories
         status = status_details(queue)
-        status["advisories"].extend(cache_advisories(os.environ, SCAN_INTERVAL))
+        status["advisories"].extend(cache_advisories(os.environ))
         print(json.dumps(status, indent=2))
         return 0
     if args.action == "cancel":
@@ -632,7 +727,11 @@ def main():
     if task_request:
         # A selection measures part of a target, so only a whole-target run joins its history.
         return reported_run(queue, args.name, command, spec, record="--" not in task_request[2])
-    return run(queue, args.name, command, spec)
+    thinmint_plan = None
+    if args.action == "run" and args.name == "thinmint":
+        from verification_lifecycle.thinmint import validate_command
+        thinmint_plan = validate_command(command, os.environ, inherited=queue.inherited())
+    return run(queue, args.name, command, spec, label=args.label, thinmint_plan=thinmint_plan)
 
 
 def reported_run(queue, name, command, spec, record):

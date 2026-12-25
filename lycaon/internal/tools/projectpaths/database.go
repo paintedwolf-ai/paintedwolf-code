@@ -1,6 +1,7 @@
 package projectpaths
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
@@ -54,7 +55,7 @@ func DeviceOperand(field commandprogram.Field, write bool) bool {
 
 func RequireDevicePath(paths *ProgramPaths, target commandprogram.PathTarget) error {
 	if target.Unresolved || DatabaseAddress(paths, target.Path) {
-		return invalidOperand(target.Path, "database operand is not a device path")
+		return DatabaseRefusal(paths, target.Path, target.Write)
 	}
 	return nil
 }
@@ -81,25 +82,12 @@ func DatabaseDir(tc tools.ToolContext) string {
 // DatabasePath resolves a virtual operand without following the host filesystem.
 // The bool remains set on malformed managed paths to prevent device fallback.
 func DatabasePath(p *ProgramPaths, value string) (string, bool) {
-	tc := p.ToolContext()
-	dir := DatabaseDir(tc)
-	if dir == "" {
+	raw, ok := databaseRaw(p, value)
+	if !ok {
 		return "", false
 	}
-	raw := filepath.FromSlash(value)
-	label := "@" + tc.Host.Databases.Namespace()
-	if strings.EqualFold(raw, label) || len(raw) > len(label) && raw[len(label)] == filepath.Separator && strings.EqualFold(raw[:len(label)], label) {
-		raw = dir + raw[len(label):]
-	}
-	if p.Cwd().Abs == dir && (raw == "." || raw == "") {
-		raw = dir
-	}
-	if strings.HasSuffix(raw, string(filepath.Separator)) && len(raw) > 1 {
-		raw = strings.TrimSuffix(raw, string(filepath.Separator))
-	}
-	if !filepath.IsAbs(raw) {
-		raw = p.Cwd().Abs + string(filepath.Separator) + raw
-	}
+	tc := p.ToolContext()
+	dir := DatabaseDir(tc)
 	if tc.Host.Databases.Protects(raw) {
 		return "", true
 	}
@@ -116,21 +104,30 @@ func DatabasePath(p *ProgramPaths, value string) (string, bool) {
 }
 
 func DatabaseMention(p *ProgramPaths, argv []string) bool {
+	_, ok := DatabaseMentioned(p, argv)
+	return ok
+}
+
+// DatabaseMentioned returns the first argv value that addresses the namespace.
+func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
 	for _, word := range argv {
 		if _, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(word, "-") && DatabaseAddress(p, value) {
-			return true
+			return value, true
 		}
 		if DatabaseAddress(p, word) {
-			return true
+			return word, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // DatabaseAddress includes SQLite URI aliases solely for classification.
 // Never reinterpret them as a native spelling or pass them to a process.
 func DatabaseAddress(p *ProgramPaths, word string) bool {
 	if _, ok := DatabasePath(p, word); ok {
+		return true
+	}
+	if p.context.Host.DatabaseFault != nil && faultedAddress(word) {
 		return true
 	}
 	decoded, uri := databaseURI(word)
@@ -148,13 +145,25 @@ func DatabaseAddress(p *ProgramPaths, word string) bool {
 	return false
 }
 
+// faultedAddress recognizes a database address without the namespace, which a
+// chat whose databases could not be read does not have.
+func faultedAddress(word string) bool {
+	name, ok := strings.CutPrefix(word, "@")
+	name, _, _ = strings.Cut(filepath.ToSlash(name), "/")
+	return ok && workspace.NamespaceName(name)
+}
+
 func DatabaseOperand(p *ProgramPaths, operand string) (string, workspace.Entry, error) {
 	path, managed := DatabasePath(p, operand)
 	tc := p.ToolContext()
-	if !managed || filepath.Dir(path) != DatabaseDir(tc) {
-		return "", workspace.Entry{}, shell.ErrUnknownName
+	if !managed {
+		return "", workspace.Entry{}, cmp.Or(tc.Host.DatabaseFault, shell.ErrUnmanagedOperand)
 	}
-	e, err := tc.Host.Databases.Lookup(filepath.Base(path))
+	name, err := workspace.ManagedName(tc.Host.Databases.Namespace(), path)
+	if err != nil {
+		return "", workspace.Entry{}, err
+	}
+	e, err := tc.Host.Databases.Lookup(name)
 	if err != nil {
 		return "", workspace.Entry{}, err
 	}

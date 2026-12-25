@@ -19,6 +19,17 @@ pub enum InstallSource {
     PackageOwnershipUnknown,
     Unknown,
 }
+
+impl InstallSource {
+    pub const ALL: [Self; 6] = [
+        Self::HomebrewCask,
+        Self::DirectDownload,
+        Self::SystemPackage,
+        Self::Unpackaged,
+        Self::PackageOwnershipUnknown,
+        Self::Unknown,
+    ];
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateChannel {
@@ -324,14 +335,7 @@ mod availability_tests {
 
     #[test]
     fn packaged_installations_keep_discovery() {
-        for source in [
-            InstallSource::DirectDownload,
-            InstallSource::HomebrewCask,
-            InstallSource::SystemPackage,
-            InstallSource::Unpackaged,
-            InstallSource::PackageOwnershipUnknown,
-            InstallSource::Unknown,
-        ] {
+        for source in InstallSource::ALL {
             let mut state = NativeUpdateState::new("1.0.2".into(), UpdateChannel::Stable, source);
             state.refresh_capabilities(false);
             assert!(state.capabilities.can_check);

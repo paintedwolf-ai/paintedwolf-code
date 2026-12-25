@@ -8,8 +8,10 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 from scripts.release_semver import parse
+
+from . import records
 
 # The headers each cache object phase is published with: content-addressed archives are immutable, and the
 # metadata naming them is never cached.
@@ -47,7 +49,7 @@ def nar_sha256(value):
 
 
 def validate_source_request(request: dict) -> None:
-    fields = {"schema_version", "version", "application_commit", "flake_lock_sha256", "system", "outputs"}
+    fields = records.SourceRequest.__required_keys__
     if (not isinstance(request, dict) or set(request) != fields or type(request["schema_version"]) is not int
             or request["schema_version"] != 1):
         raise ValueError("Nix source request has an unsupported shape")
@@ -55,7 +57,7 @@ def validate_source_request(request: dict) -> None:
     for key, length in [("application_commit", 40), ("flake_lock_sha256", 64)]:
         if not isinstance(request[key], str) or not re.fullmatch(r"[a-f0-9]{" + str(length) + "}", request[key]):
             raise ValueError(f"Nix cache request has an invalid {key}")
-    if request["system"] not in SYSTEMS.values():
+    if request["system"] not in nix_systems().values():
         raise ValueError("Nix cache request has an unsupported system")
     outputs = request["outputs"]
     if not isinstance(outputs, list) or not outputs or len(outputs) > 128 or any(
@@ -65,13 +67,12 @@ def validate_source_request(request: dict) -> None:
 
 
 def validate_request(request: dict, policy: dict) -> None:
-    fields = {"schema_version", "mode", "version", "application_commit", "flake_lock_sha256", "system", "outputs", "cache_prefix"}
+    fields = records.CacheRequest.__required_keys__
     if not isinstance(request, dict) or set(request) != fields or type(request["schema_version"]) is not int or request["schema_version"] != 1:
         raise ValueError("Nix cache request has an unsupported shape")
     if request["mode"] not in {"production", "rehearsal"}:
         raise ValueError("Nix cache mode must be explicit")
-    validate_source_request({key: request[key] for key in
-                             ("schema_version", "version", "application_commit", "flake_lock_sha256", "system", "outputs")})
+    validate_source_request({key: request[key] for key in records.SourceRequest.__required_keys__})
     validate_scope(request["mode"], request["cache_prefix"], policy)
 
 
@@ -83,7 +84,7 @@ def validate_scope(mode, prefix, policy):
             raise ValueError("production Nix cache requires its dedicated prefix")
     elif not isinstance(prefix, str) or not re.fullmatch(r"release-system-tests/[A-Za-z0-9_-]+/nix-cache", prefix):
         raise ValueError("rehearsal Nix cache requires an isolated test prefix")
-    if (not isinstance(policy, dict) or set(policy) != {"schema_version", "mode", "public_keys"}
+    if (not isinstance(policy, dict) or set(policy) != records.CacheTrust.__required_keys__
             or type(policy["schema_version"]) is not int or policy["schema_version"] != 1 or policy["mode"] != mode):
         raise ValueError("Nix cache trust policy differs from the requested mode")
     keys = policy["public_keys"]
@@ -107,8 +108,8 @@ def closure_projection(value: dict, outputs: list[str]) -> dict:
             raise ValueError("Nix closure omits a referenced dependency")
         if not isinstance(row.get("narHash"), str) or not row["narHash"] or type(row.get("narSize")) is not int or row["narSize"] <= 0:
             raise ValueError("Nix closure has an invalid content identity")
-        result[path] = {"nar_hash": row["narHash"], "nar_bytes": row["narSize"],
-                        "references": sorted(references), "derivation": row.get("deriver")}
+        result[path] = records.ClosureEntry(nar_hash=row["narHash"], nar_bytes=row["narSize"],
+                        references=sorted(references), derivation=row.get("deriver"))
     return dict(sorted(result.items()))
 
 
@@ -147,8 +148,8 @@ def object_record(cache: Path, relative: str, phase: str) -> dict:
     with current.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
-    return {"name": relative, "phase": phase, "bytes": current.stat().st_size, "sha256": digest.hexdigest(),
-            **OBJECT_HEADERS[phase]}
+    return records.ObjectRecord(name=relative, phase=phase, bytes=current.stat().st_size,
+                                sha256=digest.hexdigest(), **OBJECT_HEADERS[phase])
 
 
 def inventory(cache: Path, closure: dict, keys: list[str]) -> list[dict]:
@@ -178,10 +179,10 @@ def inventory(cache: Path, closure: dict, keys: list[str]) -> list[dict]:
             raise ValueError("Nix cache compressed object size differs from metadata")
         metadata.append(record)
     info = object_record(cache, "nix-cache-info", "cache-info")
-    records = [content[name] for name in sorted(content)] + sorted(metadata, key=lambda row: row["name"]) + [info]
+    objects = [content[name] for name in sorted(content)] + sorted(metadata, key=lambda row: row["name"]) + [info]
     paths = list(cache.rglob("*"))
     if any(path.is_symlink() for path in paths):
         raise ValueError("Nix cache cannot contain symlinks")
-    if {path.relative_to(cache).as_posix() for path in paths if path.is_file()} != {row["name"] for row in records}:
+    if {path.relative_to(cache).as_posix() for path in paths if path.is_file()} != {row["name"] for row in objects}:
         raise ValueError("Nix cache contains objects outside its admitted closure")
-    return records
+    return objects

@@ -5,6 +5,7 @@ package confine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -591,10 +592,14 @@ func (pc *planCompiler) allowWrite(path string, subtree bool) {
 	switch {
 	case err == nil && !st.IsDir():
 		pc.fs.WriteFiles = append(pc.fs.WriteFiles, path)
-	case err == nil && !subtree:
-		// A literal names the folder entry, as on macOS. Landlock cannot grant
-		// that entry without its contents, so the folder stays as it was.
-		return
+	case !subtree:
+		// A literal grant never grants a subtree root. An existing folder or
+		// unstatable path stays ungranted; an absent literal stays a file grant
+		// so approved literal file creation does not widen to WriteRoots.
+		if err == nil || !errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		pc.fs.WriteFiles = append(pc.fs.WriteFiles, path)
 	default:
 		pc.fs.WriteRoots = append(pc.fs.WriteRoots, path)
 	}

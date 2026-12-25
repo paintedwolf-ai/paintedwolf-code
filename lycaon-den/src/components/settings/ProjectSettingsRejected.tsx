@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import type { ProjectSettingsRejectedRow } from "../../api/types.ts";
 import { PROJECT_SETTINGS_REJECTED_COPY } from "../../settings/project-settings-rejected-copy.ts";
 
-/** A project settings file the host could not read, what applies instead, and why. */
+/** A project settings file the host did not fully apply, what applies instead, and why. */
 export function ProjectSettingsRejected(props: {
   rows: readonly ProjectSettingsRejectedRow[] | undefined;
   consequence: string;

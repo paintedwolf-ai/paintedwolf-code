@@ -1,0 +1,9 @@
+# LandedChangeScope — how much of a project a landed change rescans.
+name: LandedChangeScope
+description: >
+  Landed-change scan width. path_scoped scans the changed paths; full_root
+  scans the project root.
+go_const_prefix: LandedChangeScope
+values:
+  - id: path_scoped
+  - id: full_root

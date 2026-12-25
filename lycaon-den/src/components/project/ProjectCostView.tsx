@@ -55,6 +55,8 @@ import { createResidentActivity } from "../../ui/resident-activity.ts";
 import { ProjectCostCompositionPanel } from "./ProjectCostComposition.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { SettingsGovernedGroup } from "../settings/SettingsGovernedGroup.tsx";
+import { ProjectSettingsRejected } from "../settings/ProjectSettingsRejected.tsx";
+import { limitsRejectedConsequence } from "../../settings/project-settings-rejected-copy.ts";
 import {
   buildProjectCostCSV,
   costUsesUsdBasis,
@@ -62,6 +64,7 @@ import {
   totalTokens,
   type ProjectCostSort,
 } from "./project-cost-model.ts";
+import { COST_ESTIMATE_COVERAGE, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -213,6 +216,7 @@ export function ProjectCostView(props: Props) {
     setSaveState("idle");
     setSaveError(undefined);
   });
+  const rejected = () => data()?.limits.rejected ?? [];
 
   const report = () => data()?.report;
   const summary = () => report()?.summary;
@@ -301,6 +305,8 @@ export function ProjectCostView(props: Props) {
   const guardrailDirty = createMemo(() => {
     const limits = data()?.limits;
     if (!limits) return false;
+    // While the limit is off its fields are locked, and only the switch is saved.
+    if (!enabled()) return limits.spend_ceiling_enabled === true;
     const currentCeilingUsd = limits.session_spend_ceiling_nano_usd != null
       ? limits.session_spend_ceiling_nano_usd / NANO_PER_USD
       : DEFAULT_SPEND_LIMIT_USD;
@@ -327,14 +333,14 @@ export function ProjectCostView(props: Props) {
         ? ceilingNumber()
         : currentCeilingUsd;
       const limits = await c.updateLimitsSettings(
-        changedLimitsFields(current.limits, {
-          spend_ceiling_enabled: enabled(),
+        enabled() ? changedLimitsFields(current.limits, {
+          spend_ceiling_enabled: true,
           session_spend_ceiling_nano_usd: Math.round(targetCeilingUsd * NANO_PER_USD),
           spend_warning_ratio: warnPercentValid()
             ? warningNumber() / 100
             : current.limits.spend_warning_ratio ?? SPEND_CEILING_WARN_RATIO,
           spend_soft_stop: softStop(),
-        }),
+        }) : { spend_ceiling_enabled: false },
         props.projectId,
       );
       target.update((latest) => ({ ...(latest ?? current), limits }));
@@ -446,7 +452,7 @@ export function ProjectCostView(props: Props) {
                         <Show when={!priced(sum())}>
                           <span class="den-status-mark" data-tone="warning">Tokens only · pricing unavailable</span>
                         </Show>
-                        <Show when={estimateView(sum()).coverage === "lower_bound"}>
+                        <Show when={estimateView(sum()).coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
                           <span class="den-status-mark" data-tone="warning" data-testid="project-cost-lower-bound-badge">
                             Lower bound · {estimateView(sum()).reasons.join(" · ")}
                           </span>
@@ -523,6 +529,11 @@ export function ProjectCostView(props: Props) {
                             ? "At the limit, a running session can land its work before pausing."
                             : "At the limit, a running session closes out without another tool round."} This is a per-session limit.</p>
                           <p>Warnings and stops require priced usage. Unpriced usage is never presented as protected.</p>
+                          <ProjectSettingsRejected
+                            rows={rejected()}
+                            consequence={limitsRejectedConsequence(rejected())}
+                            testId="project-cost-rejected"
+                          />
                           <Show when={deviceStop()}>
                             {(amount) => (
                               <p class="project-cost-policy-note">
@@ -600,6 +611,11 @@ export function ProjectCostView(props: Props) {
                             </p>
                           </Show>
                           </SettingsGovernedGroup>
+                          <Show when={!enabled()}>
+                            <p class="project-cost-policy-note" data-testid="project-cost-guardrail-off-note">
+                              Turn on the spend limit to set when this project warns and how it lands.
+                            </p>
+                          </Show>
                           <Show when={enabled() && !guardrailError()}>
                             <div class="project-cost-guardrails__sequence" data-testid="project-cost-guardrail-sequence" aria-label={`Warn at ${formatUSD(ceilingNumber() * warningNumber() / 100)} then ${allowsLanding() ? "land" : "close out"} at ${formatUSD(ceilingNumber())}`}>
                               <span>Start</span>
@@ -622,7 +638,7 @@ export function ProjectCostView(props: Props) {
                               variant="primary"
                               compact
                               data-testid="project-cost-save-guardrails"
-                              disabled={!guardrailDirty() || Boolean(guardrailError()) || saveState() === "saving"}
+                              disabled={!guardrailDirty() || Boolean(guardrailError()) || rejected().length > 0 || saveState() === "saving"}
                               onClick={() => void saveGuardrails()}
                             >
                               Save guardrails
@@ -757,7 +773,7 @@ export function ProjectCostView(props: Props) {
                                         <button type="button" onClick={() => props.onOpenSession(row.session.id)}>
                                           <strong>{row.session.title?.trim() || "Untitled session"}</strong>
                                           <span>
-                                            {row.session.archived_at ? "Archived" : row.session.status === "busy" ? "Running" : row.session.status}
+                                            {row.session.archived_at ? "Archived" : row.session.status === SESSION_STATUS.BUSY ? "Running" : row.session.status}
                                             {row.session.pin_rank != null ? " · Pinned" : ""}
                                           </span>
                                         </button>

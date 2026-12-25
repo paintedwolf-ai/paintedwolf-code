@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -22,6 +23,14 @@ type testHost struct {
 	bytes   int64
 	loads   int
 	facts   map[string][][]any
+	records *recordrelations.Readers
+	step    func() // called at every request the shell makes of its host
+}
+
+func (h *testHost) at() {
+	if h.step != nil {
+		h.step()
+	}
 }
 
 func fixtureHost(t *testing.T) *testHost {
@@ -35,6 +44,7 @@ func fixtureHost(t *testing.T) *testHost {
 	return h
 }
 func (h *testHost) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	h.at()
 	if n < 0 || n+h.bytes > 256<<20 {
 		return nil, errors.New("memory limit")
 	}
@@ -42,16 +52,18 @@ func (h *testHost) Reserve(ctx context.Context, root string, n int64) (func(), e
 	return func() { h.bytes -= n }, nil
 }
 func (h *testHost) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
+	h.at()
 	h.loads++
 	return relation.Snapshot{ID: "pinned", Tables: h.facts}, ctx.Err()
 }
 func (h *testHost) Guard(ctx context.Context, ids []string, publish func() error) error {
+	h.at()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	for _, id := range ids {
 		if h.blocked[id] {
-			return errors.New("root revoked")
+			return fail(UnknownObject, "root revoked")
 		}
 	}
 	return publish()
@@ -59,13 +71,17 @@ func (h *testHost) Guard(ctx context.Context, ids []string, publish func() error
 func (h *testHost) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
 	id := h.roots[op]
 	if id == "" || h.blocked[id] {
-		return nil, errors.New("unknown root")
+		return nil, fail(UnknownObject, "unknown root")
 	}
 	h.holds++
 	valid := func(ctx context.Context, id string) error {
 		return h.Guard(ctx, []string{id}, func() error { return nil })
 	}
-	return &Lease{Acquire: func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() }, Publish: func(ctx context.Context, n int64, commit func() error) error { return commit() }, New: !h.ready[id], Initialized: func(context.Context) error { h.ready[id] = true; return nil }, RootID: id, Path: filepath.Join(h.dir, id+" space.db"), ReadOnly: ro, Source: h, Authorize: valid, Validate: func(ctx context.Context) error { return valid(ctx, id) }, Close: func() error { h.holds--; return nil }}, nil
+	return &Lease{Acquire: func(ctx context.Context) (func(), error) { h.at(); return func() {}, ctx.Err() }, Publish: func(ctx context.Context, n int64, commit func() error) error {
+		h.at()
+		defer h.at()
+		return commit()
+	}, New: !h.ready[id], Initialized: func(context.Context) error { h.ready[id] = true; return nil }, RootID: id, Path: filepath.Join(h.dir, id+" space.db"), ReadOnly: ro, Source: h, RecordReaders: h.records, Authorize: valid, Validate: func(ctx context.Context) error { return valid(ctx, id) }, Close: func() error { h.holds--; return nil }}, nil
 }
 func TestEmptyWorkspace(t *testing.T) {
 	h := fixtureHost(t)

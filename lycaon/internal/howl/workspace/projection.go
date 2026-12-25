@@ -18,6 +18,9 @@ func QuotedOperand(namespace, basename string) string {
 	return "\"" + LiteralOperand(namespace, suffix) + "\""
 }
 
+// QuotedNamespace is the command word for the namespace folder itself.
+func QuotedNamespace(namespace string) string { return "\"$" + namespace + "\"" }
+
 // Operand quotes the variable and the literal filename separately from any
 // presentation markup. Only the registered command variable can expand.
 func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly bool) {
@@ -35,20 +38,24 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 
 func (e Entry) RootID() string { return e.root.ID }
 
-// Visible snapshots only current active identities. Listing never opens the
-// storage broker. Direct stat requires the additional dependency check.
+// Visible snapshots only current active identities and the records entry.
+// Listing never opens the storage broker. Direct stat requires the
+// additional dependency check. A database whose folder is being moved is
+// listed and stays closed.
 func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 	if f == nil {
 		return nil, ErrUnavailable
 	}
-	var keys []string
-	var entries []Entry
+	keys := []string{f.records.Key}
+	entries := []Entry{f.records}
 	for _, entry := range f.entries {
-		if !entry.root.Visible || entry.root.Frozen {
+		if !entry.root.Visible {
 			continue
 		}
 		entries = append(entries, entry)
-		keys = append(keys, entry.Key)
+		if !entry.root.Frozen {
+			keys = append(keys, entry.Key)
+		}
 	}
 	if err := f.Guard(ctx, keys, func() error { return nil }); err != nil {
 		return nil, err

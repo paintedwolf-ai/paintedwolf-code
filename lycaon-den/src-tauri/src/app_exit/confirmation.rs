@@ -59,6 +59,18 @@ pub(super) struct QuitPreferences {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RunningCommandItem {
+    pub command: String,
+    pub ports: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RunningCommandGroup {
+    pub project_header: Option<String>,
+    pub items: Vec<RunningCommandItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ConfirmationPrompt {
     pub title: &'static str,
     pub description: String,
@@ -68,6 +80,7 @@ pub(super) struct ConfirmationPrompt {
     pub allow_dont_ask_again: bool,
     pub open_running_label: Option<&'static str>,
     pub running_project_id: Option<String>,
+    pub running_groups: Vec<RunningCommandGroup>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,26 +132,24 @@ async fn fetch(info: &crate::sidecar::SidecarInfo) -> Result<WorkFacts, ()> {
     decode(&raw)
 }
 
-fn format_command_line(command: &str, ports: &[String]) -> String {
-    let trimmed = command.trim();
-    let label = if trimmed.is_empty() {
-        "Background command"
+fn build_running_item(proc: &BackgroundCommandFact) -> RunningCommandItem {
+    let trimmed = proc.command.trim();
+    let command = if trimmed.is_empty() {
+        "Background command".to_string()
     } else {
-        trimmed
+        trimmed.to_string()
     };
-    let clean_ports: Vec<&str> = ports
+    let ports = proc
+        .ports
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
+        .map(str::to_owned)
         .collect();
-    if clean_ports.is_empty() {
-        format!("• {label}")
-    } else {
-        format!("• {label} ({})", clean_ports.join(", "))
-    }
+    RunningCommandItem { command, ports }
 }
 
-fn format_background_commands(procs: &[BackgroundCommandFact]) -> String {
+fn build_running_groups(procs: &[BackgroundCommandFact]) -> Vec<RunningCommandGroup> {
     let mut project_order: Vec<String> = Vec::new();
     for proc in procs {
         if !project_order.contains(&proc.project_id) {
@@ -146,13 +157,12 @@ fn format_background_commands(procs: &[BackgroundCommandFact]) -> String {
         }
     }
     if project_order.len() <= 1 {
-        return procs
-            .iter()
-            .map(|p| format_command_line(&p.command, &p.ports))
-            .collect::<Vec<_>>()
-            .join("\n");
+        return vec![RunningCommandGroup {
+            project_header: None,
+            items: procs.iter().map(build_running_item).collect(),
+        }];
     }
-    let mut sections = Vec::with_capacity(project_order.len());
+    let mut groups = Vec::with_capacity(project_order.len());
     for project_id in &project_order {
         let group: Vec<&BackgroundCommandFact> = procs
             .iter()
@@ -170,14 +180,39 @@ fn format_background_commands(procs: &[BackgroundCommandFact]) -> String {
                 }
             })
             .unwrap_or("Project");
-        let lines = group
-            .iter()
-            .map(|p| format_command_line(&p.command, &p.ports))
-            .collect::<Vec<_>>()
-            .join("\n");
-        sections.push(format!("{heading}:\n{lines}"));
+        groups.push(RunningCommandGroup {
+            project_header: Some(heading.to_string()),
+            items: group.into_iter().map(build_running_item).collect(),
+        });
     }
-    sections.join("\n\n")
+    groups
+}
+
+fn format_running_item(item: &RunningCommandItem) -> String {
+    if item.ports.is_empty() {
+        format!("• {}", item.command)
+    } else {
+        format!("• {} ({})", item.command, item.ports.join(", "))
+    }
+}
+
+fn format_running_groups(groups: &[RunningCommandGroup]) -> String {
+    groups
+        .iter()
+        .map(|group| {
+            let lines = group
+                .items
+                .iter()
+                .map(format_running_item)
+                .collect::<Vec<_>>()
+                .join("\n");
+            match &group.project_header {
+                Some(heading) => format!("{heading}:\n{lines}"),
+                None => lines,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 pub(super) fn plan_confirmation(
@@ -194,6 +229,7 @@ pub(super) fn plan_confirmation(
             allow_dont_ask_again: false,
             open_running_label: None,
             running_project_id: None,
+            running_groups: Vec::new(),
         });
     };
     let effective_bg = if suppress_background_warning {
@@ -214,6 +250,7 @@ pub(super) fn plan_confirmation(
             allow_dont_ask_again: false,
             open_running_label: None,
             running_project_id: None,
+            running_groups: Vec::new(),
         });
     }
     let count = effective_bg.len();
@@ -229,7 +266,8 @@ pub(super) fn plan_confirmation(
     } else {
         count_phrase
     };
-    let command_list = format_background_commands(effective_bg);
+    let running_groups = build_running_groups(effective_bg);
+    let command_list = format_running_groups(&running_groups);
     let description = format!(
         "{intro}\n\n{command_list}\n\nOpen the Running pane to inspect or stop background commands."
     );
@@ -246,6 +284,7 @@ pub(super) fn plan_confirmation(
         allow_dont_ask_again: true,
         open_running_label: Some(OPEN_RUNNING),
         running_project_id,
+        running_groups,
     })
 }
 
@@ -511,11 +550,22 @@ mod tests {
         assert_eq!(prompt.cancel_label, CANCEL);
         assert_eq!(prompt.open_running_label, Some(OPEN_RUNNING));
         assert_eq!(prompt.running_project_id.as_deref(), Some("proj-alpha"));
-        assert!(prompt
-            .description
-            .contains("• python3 -m http.server 8000 (127.0.0.1:8000)"));
-        assert!(prompt.description.contains("• npm run watch"));
-        assert!(!prompt.description.contains("Alpha:"));
+        assert_eq!(
+            prompt.running_groups,
+            vec![RunningCommandGroup {
+                project_header: None,
+                items: vec![
+                    RunningCommandItem {
+                        command: "python3 -m http.server 8000".into(),
+                        ports: vec!["127.0.0.1:8000".into()],
+                    },
+                    RunningCommandItem {
+                        command: "npm run watch".into(),
+                        ports: Vec::new(),
+                    },
+                ],
+            }]
+        );
 
         let multi_project = WorkFacts {
             active_work_count: 0,
@@ -541,12 +591,25 @@ mod tests {
             ],
         };
         let grouped = plan_confirmation(Ok(&multi_project), false).expect("grouped prompt");
-        assert!(grouped
-            .description
-            .contains("Alpha:\n• python3 -m http.server 8000 (127.0.0.1:8000)"));
-        assert!(grouped
-            .description
-            .contains("Beta:\n• npm run dev (127.0.0.1:5173)"));
+        assert_eq!(
+            grouped.running_groups,
+            vec![
+                RunningCommandGroup {
+                    project_header: Some("Alpha".into()),
+                    items: vec![RunningCommandItem {
+                        command: "python3 -m http.server 8000".into(),
+                        ports: vec!["127.0.0.1:8000".into()],
+                    }],
+                },
+                RunningCommandGroup {
+                    project_header: Some("Beta".into()),
+                    items: vec![RunningCommandItem {
+                        command: "npm run dev".into(),
+                        ports: vec!["127.0.0.1:5173".into()],
+                    }],
+                },
+            ]
+        );
     }
 
     #[test]

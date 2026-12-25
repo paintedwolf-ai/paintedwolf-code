@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
@@ -29,15 +30,14 @@ func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
 		Mode: pythonruntime.ModeCode, Code: code, CallID: "admission", SessionID: "admission", Actor: "implement", View: "workspace",
 		HTTP: pyhttpfixture.Authority(t, server),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-			kind := pythonruntime.DecisionAllow
 			if op.Family == pythonruntime.EffectHTTP {
-				kind = pythonruntime.DecisionStop
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "review reached HTTP"}
 			}
-			return pythonadmission.PolicyDecision{Kind: kind, Reason: "review reached HTTP"}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow, Reason: "review reached HTTP"}
 		},
 	})
 	testutil.FailErr(t, "run guest", err)
-	if hits.Load() != 0 || res.CleanCompletion || res.Stop == nil || res.Stop.Code != pythonruntime.StopEffectNotAllowed || res.Stop.Reason != destination+": review reached HTTP" || strings.Contains(res.Stdout, "caught") || strings.Contains(res.Stdout, "continued") {
+	if hits.Load() != 0 || res.CleanCompletion || res.Stop == nil || res.Stop.Code != policycode.CommandEffectNotAllowed || res.Stop.Reason != destination+": review reached HTTP" || strings.Contains(res.Stdout, "caught") || strings.Contains(res.Stdout, "continued") {
 		t.Fatalf("receiver hits=%d stopped=%v continued=%t", hits.Load(), res.Stop, res.Stdout != "")
 	}
 }
@@ -74,7 +74,7 @@ func TestGuestHTTPBridgeOwnerFailuresStopWithoutPayload(t *testing.T) {
 					t.Fatal("host error returned as guest data")
 				}
 			}
-			if errno != experimentalsys.EACCES || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopEffectNotAllowed || !strings.HasPrefix(latch.Stop().Reason, "HTTP destination unknown: ") {
+			if errno != experimentalsys.EACCES || latch.Stop() == nil || latch.Stop().Code != policycode.CommandEffectNotAllowed || !strings.HasPrefix(latch.Stop().Reason, "HTTP destination unknown: ") {
 				t.Fatal("bridge did not stop on host failure")
 			}
 		})

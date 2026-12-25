@@ -113,7 +113,9 @@ class ReleaseOrderTests(unittest.TestCase):
     def setUp(self):
         self.release = load("release.yml")
         self.jobs = self.release["jobs"]
-        self.probe = {name: job for name, job in load(PROBE)["jobs"].items() if name != "feed-credentials"}
+        all_probe = load(PROBE)["jobs"]
+        self.controller = all_probe["controller"]
+        self.probe = {name: job for name, job in all_probe.items() if name not in {"controller", "feed-credentials"}}
 
     def test_static_metadata_is_checked_before_the_release_is_classified(self):
         steps = self.jobs["classify"]["steps"]
@@ -132,6 +134,8 @@ class ReleaseOrderTests(unittest.TestCase):
         self.assertEqual({name for name in later if "credentials" not in ancestors(self.jobs, name)}, set())
 
     def test_the_probe_enters_every_environment_and_reads_every_credential_of_the_release(self):
+        self.assertNotIn("environment", self.controller)
+        self.assertEqual(secrets({"controller": self.controller}), set())
         delivery = load("release-linux-delivery.yml")["jobs"]
         released = {**self.jobs, **delivery}
         environments = {job["environment"] for job in released.values() if "environment" in job}
@@ -139,11 +143,11 @@ class ReleaseOrderTests(unittest.TestCase):
         self.assertEqual(secrets(released) - secrets(self.probe), set())
 
     def test_the_probe_runs_whenever_no_maintenance_is_chosen(self):
-        self.assertEqual(self.jobs["credentials"].get("with", {}).keys(), {"source_sha"})
+        self.assertEqual(self.jobs["credentials"].get("with", {}).keys(), {"controller_sha", "source_sha"})
         for name, job in self.probe.items():
             with self.subTest(job=name):
-                self.assertEqual(needs(job), ["feed-credentials"])
-                self.assertEqual(job["if"], "${{ !cancelled() && needs.feed-credentials.result == 'skipped' }}")
+                self.assertEqual(needs(job), ["controller", "feed-credentials"])
+                self.assertEqual(job["if"], "${{ !cancelled() && needs.controller.result == 'success' && needs.feed-credentials.result == 'skipped' }}")
 
     def test_a_called_probe_and_the_storage_rehearsal_wait_in_no_shared_group(self):
         self.assertNotIn("concurrency", load(PROBE))

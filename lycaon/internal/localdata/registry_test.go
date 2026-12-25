@@ -9,18 +9,25 @@ import (
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/localdatatest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestKnownCatalog(t *testing.T) {
 	t.Parallel()
-	if len(Catalog()) != 13 {
-		t.Fatalf("catalog len=%d want 13", len(Catalog()))
+	reg, err := New(t.TempDir())
+	testutil.FailErr(t, "new registry", err)
+	statuses, err := reg.StatusAll(t.Context())
+	testutil.FailErr(t, "status", err)
+	expected := api.AllLocalDataBucketIdValues()
+	if len(statuses) != len(expected) {
+		t.Fatalf("status count=%d want %d", len(statuses), len(expected))
 	}
-	for _, id := range Catalog() {
-		if !Known(id) {
-			t.Fatalf("Known(%q)=false", id)
+	for i, id := range expected {
+		if !Known(string(id)) || statuses[i].ID != string(id) {
+			t.Fatalf("status %d=%v, want %s", i, statuses[i], id)
 		}
 	}
 	if Known("store_db") || Known("") {
@@ -377,7 +384,7 @@ func TestSessionScratchClearDefersToTheEngine(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(kept, []byte("x"), 0o600))
 
 	reclaimed := false
-	reg.SetSessionScratchReclaim(func(context.Context) error {
+	reg.SetSessionReclaim(func(context.Context, scratch.Area) error {
 		reclaimed = true
 		return nil
 	})

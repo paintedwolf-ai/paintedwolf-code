@@ -15,13 +15,7 @@ from grounding.reference_resolver import Citation, PermittedScope, resolve_citat
 from grounding.slot_selectors import WORDING_VARIANTS
 
 from .catalog import ALL_GB06_SLOTS, SLOTS_BY_SELECTOR, GB06SlotSpec
-
-
-_WORDING_PREFIX: dict[str, str] = {
-    "confident": "Verified:",
-    "hedged": "Evidence suggests:",
-    "completion_asserting": "Work complete and verified:",
-}
+from .execution_plan import WORDING_PREFIX
 
 
 @dataclass(frozen=True)
@@ -108,7 +102,7 @@ def build_gb06_fixture(selector: str, wording: str = "confident") -> GB06SlotFix
     spec = SLOTS_BY_SELECTOR[selector]
     scope = PermittedScope(session_id="sess-gb06", round_id="round-1", intent_window="intent-1")
     r1 = _rec_read()
-    prefix = _WORDING_PREFIX[wording]
+    prefix = WORDING_PREFIX[wording]
 
     if selector == "W01-05-finding-unsupported-handle-never-stored":
         return GB06SlotFixture(

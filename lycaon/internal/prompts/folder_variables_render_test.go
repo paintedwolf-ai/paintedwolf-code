@@ -61,7 +61,6 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
 			ctx := map[string]any{
 				"root_count":                    len(tc.roots),
 				"has_workspace_roots":           len(tc.roots) > 0,
@@ -71,6 +70,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,
 			}
+			rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
 			prompts.SetWorkspaceRootRows(ctx, rows, omitted)
 			ws := render(t, "partials/workspace-roots.md", ctx)
 			cs := render(t, "partials/command-surface.md", ctx)
@@ -79,7 +79,7 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 
 			// The cross-root example reads exactly the host-chosen sibling,
 			// and no other listed folder.
-			sibling, _ := ctx["sibling_example_variable"].(string)
+			sibling, _ := ctx["sibling_root_variable"].(string)
 			for _, r := range rows {
 				v := r["variable"].(string)
 				if got := strings.Contains(ws, `cat "$`+v+`/`); got != (v == sibling) {

@@ -86,7 +86,7 @@ func TestWorkerLegPromptAppendsSummary(t *testing.T) {
 			return false
 		}
 		for _, msg := range msgs {
-			if msg.Role != api.MessageRoleTool || msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != jobID {
+			if msg.Role != api.MessageRoleUser || msg.Origin != api.MessageOriginHost || msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != jobID {
 				continue
 			}
 			if strings.Contains(msg.WorkerSummary.Envelope, `<task`) {
@@ -97,17 +97,23 @@ func TestWorkerLegPromptAppendsSummary(t *testing.T) {
 	})
 	msgs, err := mgr.Runner.Transcript.GetMessages(ctx, parentID)
 	testutil.FailErr(t, "mgr.GetMessages failed", err)
-	var foundWorkerCard bool
+	var foundDispatch, foundWorkerSummary bool
 	for _, msg := range msgs {
-		if msg.Role != api.MessageRoleTool || msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != jobID {
+		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Dispatch != nil && msg.ToolResult.Dispatch.WorkerID == jobID {
+			foundDispatch = true
+			if msg.WorkerSummary != nil {
+				t.Fatalf("dispatch row mutated with worker summary for job %s: %+v", jobID, msg.WorkerSummary)
+			}
+		}
+		if msg.Role != api.MessageRoleUser || msg.Origin != api.MessageOriginHost || msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != jobID {
 			continue
 		}
-		foundWorkerCard = true
+		foundWorkerSummary = true
 		if !strings.Contains(msg.WorkerSummary.Envelope, `<task`) {
-			t.Fatalf("worker card for job %s missing completion envelope: %q", jobID, msg.WorkerSummary.Envelope)
+			t.Fatalf("worker summary for job %s missing completion envelope: %q", jobID, msg.WorkerSummary.Envelope)
 		}
 	}
-	if !foundWorkerCard {
-		t.Fatalf("parent messages missing worker card for job %s: msgs=%+v", jobID, msgs)
+	if !foundDispatch || !foundWorkerSummary {
+		t.Fatalf("parent messages missing immutable dispatch (%v) or appended worker summary (%v) for job %s: msgs=%+v", foundDispatch, foundWorkerSummary, jobID, msgs)
 	}
 }

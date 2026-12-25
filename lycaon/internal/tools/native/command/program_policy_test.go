@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -30,7 +31,7 @@ func TestProgramPolicyAdmissionPreservesEarlierOutputAndSkipsUntakenEffects(t *t
 				continue
 			}
 			mutationScopes = append(mutationScopes, path)
-			return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED"}
+			return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged}
 		}
 		return nil
 	})
@@ -67,7 +68,7 @@ func TestProgramPolicyChecksReachedTypedOperandsForNativeAndHostedDispatch(t *te
 					path, mutation := endpoint.Path, endpoint.Mutation
 					if mutation && path == target {
 						held = append(held, path)
-						return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED"}
+						return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged}
 					}
 				}
 				return nil
@@ -105,7 +106,7 @@ func TestProgramPolicyRechecksOperandsImmediatelyBeforeDispatch(t *testing.T) {
 					if mutation && path == target {
 						checked++
 						if checked >= limit {
-							return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED"}
+							return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged}
 						}
 					}
 				}
@@ -132,7 +133,7 @@ func TestProgramPolicyUsesTheReachedNativeDirectoryFrame(t *testing.T) {
 					path, mutation := endpoint.Path, endpoint.Mutation
 					if mutation && path == nested {
 						held = append(held, path)
-						return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED"}
+						return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged}
 					}
 				}
 				return nil

@@ -2,6 +2,7 @@ package designkit
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -121,29 +122,29 @@ func IconsReferencedInMarkup(markup string) []string {
 	return out
 }
 
-// ValidateIconRefs rejects unknown #kit-* names with suggestions.
-func ValidateIconRefs(markup string) error {
+// UnknownIconRefs reports unknown #kit-* names with suggestions, or nil.
+func UnknownIconRefs(markup string) *UnknownIcons {
 	var unknown []string
-	suggestions := map[string][]string{}
+	suggestions := []string{}
 	for _, name := range IconsReferencedInMarkup(markup) {
 		if _, ok := iconByName[name]; ok {
 			continue
 		}
 		unknown = append(unknown, name)
-		suggestions[name] = SuggestIcons(name, 5)
+		for _, candidate := range SuggestIcons(name, 5) {
+			if !slices.Contains(suggestions, candidate) {
+				suggestions = append(suggestions, candidate)
+			}
+		}
 	}
 	if len(unknown) == 0 {
 		return nil
 	}
-	return &IconRefError{Unknown: unknown, Suggestions: suggestions}
+	return &UnknownIcons{Unknown: unknown, Suggestions: suggestions}
 }
 
-// IconRefError lists unknown kit icon tokens.
-type IconRefError struct {
+// UnknownIcons lists unknown kit icon tokens and suggested catalog names.
+type UnknownIcons struct {
 	Unknown     []string
-	Suggestions map[string][]string
-}
-
-func (e *IconRefError) Error() string {
-	return fmt.Sprintf("unknown kit icons: %s", strings.Join(e.Unknown, ", "))
+	Suggestions []string
 }

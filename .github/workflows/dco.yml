@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: paintedwolf-ai/dco-checker
-          ref: b093c36537f83b44288684e8689a25d7cbbb0e37
+          ref: e47fb2f1e6bc0b7051d8684fabdd4d83ac55352a
           path: .queue-dco-checker
           persist-credentials: false
       - name: Certify the exact recovered queue group
@@ -84,13 +84,14 @@ jobs:
           PYTHONPATH: scripts
           PULL_REQUEST: ${{ inputs.pull_request }}
           QUEUE_REF: ${{ inputs.queue_ref }}
+          AUTOMATIC_RECOVERY: ${{ github.actor == 'github-actions[bot]' && github.run_attempt == '1' }}
           QUEUE_SHA: ${{ inputs.queue_sha }}
           DCO_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DCO_RUN_ID: ${{ github.run_id }}
           DCO_RUN_ATTEMPT: ${{ github.run_attempt }}
           DCO_CALLER_REVISION: ${{ github.workflow_sha }}
-          DCO_CHECKER_REVISION: b093c36537f83b44288684e8689a25d7cbbb0e37
+          DCO_CHECKER_REVISION: e47fb2f1e6bc0b7051d8684fabdd4d83ac55352a
         run: python3 -m ci_policy.queue_certification .queue-dco-checker/scripts/dco_check.py
       - name: Certify original PR commits
         if: github.event_name != 'workflow_dispatch' || (inputs.queue_ref == '' && inputs.queue_sha == '')
-        uses: paintedwolf-ai/dco-checker@b093c36537f83b44288684e8689a25d7cbbb0e37
+        uses: paintedwolf-ai/dco-checker@e47fb2f1e6bc0b7051d8684fabdd4d83ac55352a

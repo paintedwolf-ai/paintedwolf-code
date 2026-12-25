@@ -1,4 +1,5 @@
 spec_version: "1.0"
 id: WORKFLOW_FEEDBACK_ANSWER_RECEIVED
 kind: hint
+x-paintedwolf-category: expected_behavior
 message: User answered — read the answered question's tool result and continue. Prose is not the answer.

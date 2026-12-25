@@ -55,7 +55,7 @@ func mintMatchReceiptsTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID, p
 		return nil
 	}
 	for i := range matches {
-		if strings.TrimSpace(matches[i].ReceiptHandle) != "" {
+		if matches[i].Restricted || strings.TrimSpace(matches[i].ReceiptHandle) != "" {
 			continue
 		}
 		handle, err := mint(ctx, tx, sessionID, projectID, FormatDeliveredMatch(matches[i]))
@@ -87,7 +87,12 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 	if sessionID == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT delivery_id, payload_json, COALESCE(committed_at, '')
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `SELECT delivery_id, payload_json, COALESCE(worker_job_id,''), COALESCE(committed_at, '')
 		FROM watch_deliveries
 		WHERE session_id = ? AND state = 'committed' AND destination_kind != 'final_receipt'
 		ORDER BY committed_at ASC, delivery_id ASC`, sessionID)
@@ -99,8 +104,8 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 	seen := map[string]struct{}{}
 	var handles []string
 	for rows.Next() {
-		var deliveryID, payloadJSON, committedAt string
-		if err := rows.Scan(&deliveryID, &payloadJSON, &committedAt); err != nil {
+		var deliveryID, payloadJSON, workerJobID, committedAt string
+		if err := rows.Scan(&deliveryID, &payloadJSON, &workerJobID, &committedAt); err != nil {
 			return nil, err
 		}
 		if !since.IsZero() {
@@ -117,6 +122,13 @@ func (s *Store) CommittedWatchMatchHandles(ctx context.Context, sessionID string
 		}
 		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
 			return nil, fmt.Errorf("watch delivery %s payload: %w", deliveryID, err)
+		}
+		owner := SessionOwner(sessionID)
+		if workerJobID != "" {
+			owner = JobOwner(sessionID, workerJobID)
+		}
+		if _, err := filterDeliveryTx(ctx, s, tx, owner, payload.Matches, nil); err != nil {
+			return nil, err
 		}
 		for _, m := range payload.Matches {
 			h := strings.TrimSpace(m.ReceiptHandle)
@@ -144,11 +156,10 @@ func WinnerMatchReceiptHandles(report string) []string {
 	if err := json.Unmarshal([]byte(report), &parsed); err != nil {
 		return nil
 	}
-	return MatchReceiptHandles(parsed.Matches)
+	return matchReceiptHandles(parsed.Matches)
 }
 
-// MatchReceiptHandles returns the deduplicated non-empty receipt handles in match order.
-func MatchReceiptHandles(matches []RecordedMatch) []string {
+func matchReceiptHandles(matches []RecordedMatch) []string {
 	if len(matches) == 0 {
 		return nil
 	}

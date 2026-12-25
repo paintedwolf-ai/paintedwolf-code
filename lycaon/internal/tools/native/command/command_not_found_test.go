@@ -3,7 +3,6 @@ package command
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestRejectCommandNotFoundFromConfineExit(t *testing.T) {
@@ -26,7 +27,7 @@ func TestRejectCommandNotFoundFromConfineExit(t *testing.T) {
 	if tr == nil {
 		t.Fatalf("want ToolReject, got %v", err)
 	}
-	if tr.Code != "COMMAND_NOT_FOUND" {
+	if tr.Code != policycode.CommandNotFound {
 		t.Fatalf("code = %q", tr.Code)
 	}
 	if got, _ := tr.Data["command"].(string); got != "missing-tool" {
@@ -44,7 +45,7 @@ func TestRejectCommandNotFoundIgnoresOtherExit127(t *testing.T) {
 func TestRejectStartCommandNotFoundLookPath(t *testing.T) {
 	err := rejectStartCommandNotFound(&confine.CommandNotFoundError{Name: "nope"})
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_FOUND" {
+	if tr == nil || tr.Code != policycode.CommandNotFound {
 		t.Fatalf("got %v", err)
 	}
 	if got, _ := tr.Data["command"].(string); got != "nope" {
@@ -55,7 +56,7 @@ func TestRejectStartCommandNotFoundLookPath(t *testing.T) {
 func TestRejectStartCommandNotFoundExecErrNotFound(t *testing.T) {
 	err := rejectStartCommandNotFound(exec.ErrNotFound)
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_FOUND" {
+	if tr == nil || tr.Code != policycode.CommandNotFound {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -65,7 +66,7 @@ func TestRejectStartCommandNotFoundPreservesWrappedExecName(t *testing.T) {
 		Name: "missing-command", Err: exec.ErrNotFound,
 	}))
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_FOUND" {
+	if tr == nil || tr.Code != policycode.CommandNotFound {
 		t.Fatalf("got %v", err)
 	}
 	if got, _ := tr.Data["command"].(string); got != "missing-command" {

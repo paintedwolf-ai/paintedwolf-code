@@ -1,13 +1,5 @@
 package api
 
-// CheckpointKind discriminates human checkpoint payloads.
-type CheckpointKind string
-
-const (
-	CheckpointKindToolApproval CheckpointKind = "tool_approval"
-	CheckpointKindContentApply CheckpointKind = "content_apply"
-)
-
 // ContentApplyDecision is the human resolution for content_apply checkpoints.
 type ContentApplyDecision string
 
@@ -48,6 +40,16 @@ const (
 	ApprovalSubjectKindPackageSet      ApprovalSubjectKind = "package_set"
 	ApprovalSubjectKindCredentialStore ApprovalSubjectKind = "credential_store"
 )
+
+// AllApprovalSubjectKinds returns every declared ApprovalSubjectKind.
+func AllApprovalSubjectKinds() []ApprovalSubjectKind {
+	return []ApprovalSubjectKind{
+		ApprovalSubjectKindAction, ApprovalSubjectKindActionSet, ApprovalSubjectKindSocketSet, ApprovalSubjectKindDirectIP,
+		ApprovalSubjectKindProcessControl, ApprovalSubjectKindHostExecution, ApprovalSubjectKindLocalPort,
+		ApprovalSubjectKindDestinationSet, ApprovalSubjectKindPathAccess, ApprovalSubjectKindSecret,
+		ApprovalSubjectKindPackageSet, ApprovalSubjectKindCredentialStore,
+	}
+}
 
 type ApprovalPathAccess string
 

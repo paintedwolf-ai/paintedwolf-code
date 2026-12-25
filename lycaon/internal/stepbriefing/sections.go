@@ -8,10 +8,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/linediff"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,7 +75,7 @@ func phaseScope(s step) string {
 	switch {
 	case s.git != nil:
 		return fmt.Sprintf("git %s: %s → %s", s.git.Kind, firstNonEmpty(s.git.FromRef, s.git.FromCommit), firstNonEmpty(s.git.ToRef, s.git.ToCommit))
-	case s.target.Kind == "effect" && s.effects[0].BatchID != "":
+	case briefing.TargetKind(s.target.Kind) == briefing.TargetEffect && s.effects[0].BatchID != "":
 		return "file: " + s.effects[0].Path
 	default:
 		return ""
@@ -100,9 +100,9 @@ func (p *Profile) changeSection(ctx context.Context, projectID string, s step) (
 	}
 	vars := map[string]any{}
 	var items []briefing.Item
-	add := func(key string, role briefing.Role, kind, ref, text string, truncated bool) {
+	add := func(key string, role briefing.Role, kind, ref, text string, truncated bool, form wire.BriefingTextForm) {
 		text = observability.RedactCaptureText(strings.TrimSpace(text))
-		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: ref, Audience: s.session}
+		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: ref, TextForm: form, Audience: s.session}
 		switch {
 		case text == "":
 			item.Inclusion, item.Reason = briefing.Unavailable, "absent"
@@ -115,13 +115,13 @@ func (p *Profile) changeSection(ctx context.Context, projectID string, s step) (
 		}
 		items = append(items, item)
 	}
-	add("diffs", briefing.RoleObservation, "source_diff", s.target.TargetKey, diffs, cut)
+	add("diffs", briefing.RoleObservation, "source_diff", s.target.TargetKey, diffs, cut, wire.BriefingTextFormDiffs)
 	if s.git != nil {
 		add("movement", briefing.RoleObservation, "git_movement", s.git.ID, fmt.Sprintf("%s from %s to %s\n%s", s.git.Kind,
-			firstNonEmpty(s.git.FromRef, s.git.FromCommit), firstNonEmpty(s.git.ToRef, s.git.ToCommit), s.git.Detail), false)
+			firstNonEmpty(s.git.FromRef, s.git.FromCommit), firstNonEmpty(s.git.ToRef, s.git.ToCommit), s.git.Detail), false, wire.BriefingTextFormLiteral)
 	}
 	if s.window != nil {
-		add("command", briefing.RoleAction, "command_window", s.window.ID, s.window.CommandLine+"\nstate: "+string(s.window.State), false)
+		add("command", briefing.RoleAction, "command_window", s.window.ID, s.window.CommandLine+"\nstate: "+string(s.window.State), false, wire.BriefingTextFormLiteral)
 	}
 	if len(vars) == 0 {
 		return briefing.SectionPlan{}, false, nil
@@ -150,8 +150,8 @@ func (p *Profile) diffs(ctx context.Context, projectID string, effects []sourcel
 			return "", false, err
 		}
 		text := fmt.Sprintf("%s %s: content unavailable\n", effect.Op, effect.Path)
-		if readable(comparison.Before) && readable(comparison.After) {
-			diff, err := sourceview.UnifiedDiffWithin(comparison.Before.Path, comparison.After.Path, comparison.Before.Content, comparison.After.Content, diffContext, diffCells)
+		if comparison.Before.Availability.IsTextComparable() && comparison.After.Availability.IsTextComparable() {
+			diff, err := linediff.UnifiedWithin(comparison.Before.Path, comparison.After.Path, comparison.Before.Content, comparison.After.Content, diffContext, diffCells)
 			if err == nil {
 				text = diff
 			}
@@ -167,13 +167,9 @@ func (p *Profile) diffs(ctx context.Context, projectID string, effects []sourcel
 	return b.String(), cut, nil
 }
 
-func readable(side sourceledger.ComparisonSide) bool {
-	return side.Availability == sourceledger.ContentAvailable || side.Availability == sourceledger.ContentAbsent
-}
-
 func outcomeSection(s step) briefing.SectionPlan {
 	text := outcomeText(s)
-	items := []briefing.Item{{Key: "effects", Role: briefing.RoleObservation, SourceKind: "source_effects", Ref: s.target.TargetKey,
+	items := []briefing.Item{{Key: "effects", Role: briefing.RoleObservation, SourceKind: "source_effects", Ref: s.target.TargetKey, TextForm: wire.BriefingTextFormProse,
 		Inclusion: briefing.IncludedWhole, Text: text, Audience: s.session}}
 	manifest := briefing.Manifest{ProfileID: ProfileID, ProfileVersion: profileVersion, SectionID: "outcome",
 		Template: briefing.Template{ID: "step_outcome", Version: "1"}, Contract: briefing.OneSentence, Items: items}.Sealed()

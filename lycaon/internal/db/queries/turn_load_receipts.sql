@@ -35,6 +35,12 @@ WHERE session_id = sqlc.arg(session_id)
 ORDER BY id DESC
 LIMIT 1;
 
+-- name: SessionHasTurnLoadTrigger :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM turn_load_receipts
+    WHERE session_id = sqlc.arg(session_id) AND trigger = sqlc.arg(trigger)
+) AS INTEGER) AS found;
+
 -- name: ListTurnReceiptContexts :many
 -- Turn receipts with the facts a training row reads beside them: the root
 -- session a worker leg belongs to, the project, the status of the turn the
@@ -68,5 +74,9 @@ LIMIT sqlc.arg(row_limit);
 SELECT id, caller, started_at, prompt_tokens, completion_tokens, cache_read_tokens, usage_source
 FROM llm_calls
 WHERE session_id = sqlc.arg(session_id) AND status = 'reported'
-  AND caller IN ('', 'coordinator', 'worker')
+  AND caller IN ('',
+      -- codegen:LLMCaller.conversation:start
+      'coordinator', 'worker'
+      -- codegen:LLMCaller.conversation:end
+  )
 ORDER BY started_at, id;

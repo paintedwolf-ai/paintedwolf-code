@@ -1,4 +1,5 @@
 import { Show, createMemo, createSignal, type Accessor } from "solid-js";
+import { BRIEFING_ATTEMPT_STATUS } from "../../api/vocab.generated.ts";
 import type { JSX } from "@solidjs/web";
 import { ContextMenu, type ContextMenuAnchor } from "../../components/ContextMenu.tsx";
 import type { SourceStepBriefingTarget } from "../../api/types.ts";
@@ -56,7 +57,7 @@ export function useWalkStepBriefing(
       return target() !== null;
     },
     get failed() {
-      return view().snapshot?.status === "failed";
+      return view().snapshot?.status === BRIEFING_ATTEMPT_STATUS.FAILED;
     },
     retry: () => {
       const id = projectId();

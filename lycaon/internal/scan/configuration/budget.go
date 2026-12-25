@@ -125,7 +125,7 @@ func budgetScore(f api.SecurityFinding, cfg AgentBudgetConfig, touchedPaths []st
 	guidanceSev := scanfindings.LevelToGuidanceSeverity(f.Level)
 	rank := len(cfg.Prioritize) + 1
 	for i, want := range cfg.Prioritize {
-		if strings.EqualFold(want, guidanceSev) {
+		if strings.EqualFold(want, string(guidanceSev)) {
 			rank = i
 			break
 		}

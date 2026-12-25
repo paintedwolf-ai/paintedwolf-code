@@ -31,21 +31,37 @@ const (
 // Held reports whether releasing the value requires presence.
 func (c Custody) Held() bool { return c == CustodyPerson }
 
+// originProperty declares what a capability origin implies.
+type originProperty struct {
+	// custody governs the first value. An undeclared origin is held by a
+	// person, the narrowest release.
+	custody Custody
+	// agentAuthored origins are created without naming a person.
+	agentAuthored bool
+	// hostMaintained values reach services only through the host, which keeps
+	// them from service responses; a person may revoke but not replace them.
+	hostMaintained bool
+}
+
+var originProperties = map[string]originProperty{
+	OriginGenerated:       {custody: CustodyHost, agentAuthored: true},
+	OriginAskUserResponse: {custody: CustodyPerson},
+	OriginDetected:        {custody: CustodyPerson, agentAuthored: true},
+	OriginFileMarked:      {custody: CustodyFile},
+	OriginComposerMarked:  {custody: CustodyPerson},
+	OriginSettingsEntered: {custody: CustodyPerson},
+	OriginCookieJar:       {custody: CustodyHost, agentAuthored: true, hostMaintained: true},
+	OriginTokenJar:        {custody: CustodyHost, agentAuthored: true, hostMaintained: true},
+}
+
 // firstEntry is the vault entry for a capability's first value.
 func firstEntry(req PutRequest) protectedValue {
-	entry := protectedValue{Value: req.Value}
-	switch req.Origin {
-	case OriginAskUserResponse, OriginComposerMarked, OriginSettingsEntered, OriginDetected:
-		entry.Custody = CustodyPerson
-	case OriginFileMarked:
-		entry.Custody = CustodyFile
-	case OriginGenerated:
-		entry.Custody = CustodyHost
-		if req.Scope == ScopeChat {
-			entry.Custody, entry.Chat = CustodyChat, req.ChatSessionID
-		}
-	default:
-		entry.Custody = CustodyHost
+	entry := protectedValue{Value: req.Value, Custody: CustodyPerson}
+	if origin, ok := originProperties[req.Origin]; ok {
+		entry.Custody = origin.custody
+	}
+	if entry.Custody == CustodyHost && req.Origin == OriginGenerated && req.Scope == ScopeChat {
+		entry.Custody, entry.Chat = CustodyChat, req.ChatSessionID
 	}
 	return entry
 }

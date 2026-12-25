@@ -6,6 +6,7 @@ import { MCP_SETTINGS_COPY } from "../../../settings/mcp/mcp-settings-copy.ts";
 
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
+import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
 
 export const projectDeviceManaged = (provider: McpProvider) =>
 (provider.transport === "stdio" ||
@@ -24,7 +25,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     boolean | undefined
   >();
   const projectOverridePersisted = () =>
-    providers().some((s) => s.source === "override");
+    providers().some((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE);
 
   const projectOverrideEnabled = () =>
     projectOverrideDraft() ?? projectOverridePersisted();
@@ -79,7 +80,7 @@ export function createMcpProviderActions({ currentClient, projectId, providers, 
     try {
       const list = providersForScope(catalogProviders(providers()), true);
       if (!enabled) {
-        for (const provider of list.filter((s) => s.source === "override")) {
+        for (const provider of list.filter((s) => s.source === APPROVAL_FIELD_SOURCE.OVERRIDE)) {
           await currentClient().deleteMcpProvider(
             provider.id,
             projectId(),

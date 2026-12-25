@@ -7,6 +7,7 @@ import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
 import { type ConnectionDraft } from "./mcp-connection-draft.ts";
+import { MCP_CREDENTIAL_WIRE } from "../../../api/vocab.generated.ts";
 
 type ConnectionFieldsProps = {
   draft: Accessor<ConnectionDraft>;
@@ -221,7 +222,7 @@ export function McpConnectionFields(props: ConnectionFieldsProps) {
                 }
               />
             </DenField>
-            <Show when={props.draft().credentialWire === "header"}>
+            <Show when={props.draft().credentialWire === MCP_CREDENTIAL_WIRE.HEADER}>
               <DenField label={MCP_SETTINGS_COPY.fieldCredentialHeader}>
                 <DenInput
                   id="mcp-editor-credential-header"
@@ -242,7 +243,7 @@ export function McpConnectionFields(props: ConnectionFieldsProps) {
           <DenField
             label={
               props.tokenLabel ??
-              (props.draft().credentialWire === "bearer"
+              (props.draft().credentialWire === MCP_CREDENTIAL_WIRE.BEARER
                 ? MCP_SETTINGS_COPY.fieldBearer
                 : MCP_SETTINGS_COPY.fieldToken)
             }

@@ -20,8 +20,10 @@ type WorkerLegContext struct {
 	SiblingNotesAfter  int64
 	SiblingNotes       []SiblingNote
 	ReservedPaths      []ReservedPath
-	AgentsMDMessage    api.Message
-	LayoutTopLevel     []string
+	// ReservedPathsUnread says that the siblings' holds could not be read.
+	ReservedPathsUnread bool
+	AgentsMDMessage     api.Message
+	LayoutTopLevel      []string
 	// ReviewHandle names the sealed result a reviewer reads; ReviewWorker
 	// the worker that delivered it.
 	ReviewHandle string
@@ -47,13 +49,9 @@ type ReservedPath struct {
 	LegLabel string
 }
 
-// BuildWorkerPromptContext applies default L3 fields from leg input.
+// BuildWorkerPromptContext returns the worker prompt context from leg input.
 func BuildWorkerPromptContext(leg WorkerLegContext) WorkerLegContext {
-	out := leg
-	if out.TopologyPattern == "" {
-		out.TopologyPattern = "pipeline"
-	}
-	return out
+	return leg
 }
 
 // SiblingNotePage is the bounded peer context prepared for one model request.

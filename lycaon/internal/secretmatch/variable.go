@@ -2,6 +2,8 @@ package secretmatch
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -104,6 +106,14 @@ func IsValidSecretVariableSyntax(name string) bool {
 		}
 	}
 	return true
+}
+
+// ReservedSecretVariableNames lists the fixed shell and environment reservations
+// for variable previews. The launch environment may reserve additional names.
+func ReservedSecretVariableNames() []string {
+	names := maps.Clone(reservedShellVariables)
+	maps.Copy(names, reservedEnvironmentVariables)
+	return slices.Sorted(maps.Keys(names))
 }
 
 // ReservedSecretVariableHolder returns "shell" or "environment" if name is

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	coordinatorsurface "github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -79,7 +79,7 @@ func TestMockLLMInvestigateCoordinatorReceivesEndToEndHostContract(t *testing.T)
 	fix.Mgr.SetCoordinatorTurnFrameSource(stubCoordinatorContext{ctx: api.CoordinatorRunContext{
 		WorkflowID:                   "implement",
 		CurrentPhase:                 "work",
-		WorkflowDefaultExecutionMode: coordinatorsurface.ExecutionModeFamilyInvestigate,
+		WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		WorkflowInvestigateEligible:  &investigateEligible,
 	}})
 	recordRequestedLoad(t, fix.Store, fix.Sess.ID, "command")
@@ -166,14 +166,14 @@ func TestWorkerAndCoordinatorSharePromptLoop(t *testing.T) {
 	if workerSnapshot == coordinatorSnapshot {
 		t.Fatal("prompt turns must receive fresh dependency snapshots")
 	}
-	if got := workerSnapshot.Context.Deps.PromptTurnSurface(fix.Sess.ID); got != "parent-surface" {
+	if got := runtime.PromptTurnSurfaceID(fix.Sess.ID); got != "parent-surface" {
 		t.Fatalf("refreshed worker snapshot lost shared parent state: %q", got)
 	}
 	workerSnapshot.Context.Deps.SetPromptTurnSurface(child.ID, "child-surface")
-	if got := coordinatorSnapshot.Context.Deps.PromptTurnSurface(child.ID); got != "child-surface" {
+	if got := runtime.PromptTurnSurfaceID(child.ID); got != "child-surface" {
 		t.Fatalf("coordinator snapshot cannot read shared child state: %q", got)
 	}
-	if got := coordinatorSnapshot.Context.Deps.PromptTurnSurface(fix.Sess.ID); got != "parent-surface" {
+	if got := runtime.PromptTurnSurfaceID(fix.Sess.ID); got != "parent-surface" {
 		t.Fatalf("child state replaced the parent turn surface: %q", got)
 	}
 }
@@ -226,7 +226,7 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 	fixture.Mgr.SetCoordinatorTurnFrameSource(stubCoordinatorContext{ctx: api.CoordinatorRunContext{
 		WorkflowID:                   "implement",
 		CurrentPhase:                 "work",
-		WorkflowDefaultExecutionMode: coordinatorsurface.ExecutionModeFamilyInvestigate,
+		WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		WorkflowInvestigateEligible:  &eligible,
 	}})
 	fixture.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))

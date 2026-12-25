@@ -263,10 +263,16 @@ describe("source navigation actions", () => {
   it("reports a failed directory lookup without creating a broken buffer", async () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
+    const failure = new Error("Source unavailable");
     const result = await openSourceLocation({ projectId: "p", path: "src", entryKind: "unknown", intent: "permanent" }, {
-      client: { browseProjectSource: vi.fn().mockRejectedValue(new Error("Source unavailable")), getProjectSource: vi.fn() },
+      client: { browseProjectSource: vi.fn().mockRejectedValue(failure), getProjectSource: vi.fn() },
     });
-    expect(result).toEqual({ status: "rejected", reason: "Source unavailable" });
+    expect(result).toEqual({
+      status: "rejected",
+      kind: "lookup_failed",
+      reason: "Source unavailable",
+      error: failure,
+    });
     expect(sink).not.toHaveBeenCalled();
   });
 

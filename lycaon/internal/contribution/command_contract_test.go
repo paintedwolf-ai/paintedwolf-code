@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCommandInputContractCoversClosedTypes(t *testing.T) {
@@ -33,7 +34,7 @@ purpose: Create issues.
 		t.Fatalf("ordered input = %+v", compiled.Input)
 	}
 	resolved, ok := set.ResolveCommand(compiled)
-	if !ok || resolved.Result != ResultOutput || resolved.Icon != "tool" {
+	if !ok || resolved.Result != api.ContributionResultOutput || resolved.Icon != "tool" {
 		t.Fatalf("resolved = %+v ok=%t", resolved, ok)
 	}
 }
@@ -68,25 +69,6 @@ action: {kind: mcp_tool, requirement: "acme/a:r", tool: t}
 				t.Fatalf("faults = %+v", faults)
 			}
 		})
-	}
-}
-
-func TestResultTreatmentMatrix(t *testing.T) {
-	cases := []struct {
-		kind ActionKind
-		good ResultTreatment
-		bad  ResultTreatment
-	}{
-		{ActionMCPTool, ResultDiscard, ResultEffect},
-		{ActionNavigate, ResultEffect, ResultOutput},
-		{ActionWorkflowStart, ResultReceipt, ResultDiscard},
-		{ActionEditorAction, ResultReceipt, ResultOutput},
-	}
-	for _, tc := range cases {
-		testutil.FailErr(t, string(tc.kind)+"/"+string(tc.good), validateResult(tc.kind, tc.good))
-		if err := validateResult(tc.kind, tc.bad); err == nil {
-			t.Errorf("%s/%s accepted", tc.kind, tc.bad)
-		}
 	}
 }
 
@@ -171,7 +153,7 @@ action: {kind: operation, ref: "acme/issues:create"}
 	set := compileWith(t, CompileInput{Units: []Input{requirement, provider, consumer}, PackDependsOn: depends})
 	command, _ := set.Command(ID{Provider: "acme/release", Name: "track"})
 	resolved, ok := set.ResolveCommand(command)
-	if !ok || resolved.Action.Kind != ActionMCPTool || len(resolved.Output) != 1 || len(resolved.Chain) != 1 {
+	if !ok || resolved.Action.Kind != api.ContributionActionMCPTool || len(resolved.Output) != 1 || len(resolved.Chain) != 1 {
 		t.Fatalf("resolved = %+v ok=%t", resolved, ok)
 	}
 

@@ -5,12 +5,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const reviewVerdictMissingCode = "REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT"
 
 const verdictDelayMaxPerPrompt = 2
 
@@ -30,7 +29,7 @@ func (m *Service) MissingVerdict(ctx context.Context, sess *api.Session, workers
 		gc.Workflow.ReviewVerdictGateOpen = verdictPending
 		gc.Workflow.VerdictDelayCount = int64(delayCount)
 		if delayed {
-			gc.PutRejectData(reviewVerdictMissingCode, map[string]any{})
+			gc.PutRejectData(policycode.ReviewVerdictMissingBeforeCloseout.String(), map[string]any{})
 		}
 		return nil
 	})

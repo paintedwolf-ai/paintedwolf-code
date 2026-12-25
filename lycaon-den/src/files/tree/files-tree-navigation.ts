@@ -1,5 +1,6 @@
 import { editorTreeVisibleLevelsPref } from "../../settings/editor/editor-prefs.ts";
 import type { SourceTreeAddress } from "../../api/types.ts";
+import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import type { FilesTreeSession } from "./files-tree-paged-session.ts";
 import type { PagedTreeModel } from "./files-tree-paged-model.ts";
 import { FILES_TREE_ROW_HEIGHT_PX as H } from "./project-files-tree-flat.ts";
@@ -60,7 +61,7 @@ async function retainedNavigation(options: RevealOptions) {
   const index = model.indexOfEntry(address.root_id, address.path, isWorkspaceRoot ? undefined : isDir, address.workspace_key);
   const row = model.rowAt(index);
   if (row?.kind !== "entry") return;
-  if (isDir && (!row.entry.isWorkspace || row.entry.workspaceState === "ready") && !row.entry.expanded) return;
+  if (isDir && (!row.entry.isWorkspace || row.entry.workspaceState === WORKER_WORKSPACE_STATE.READY) && !row.entry.expanded) return;
   const navigation = new FilesTreeNavigation(options);
   try {
     await navigation.prepare(previous.offset, signal);
@@ -128,7 +129,7 @@ export async function prepareFilesTreeNavigation(options: RevealOptions): Promis
     : undefined;
   const isNonReadyWorkspace = existingWorkspaceRow?.kind === "entry" &&
     existingWorkspaceRow.entry.isWorkspace === true &&
-    existingWorkspaceRow.entry.workspaceState !== "ready";
+    existingWorkspaceRow.entry.workspaceState !== WORKER_WORKSPACE_STATE.READY;
   if (isDir && !isNonReadyWorkspace) {
     const parts = address.path === "." ? [] : address.path.split("/");
     const paths = [".", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))];

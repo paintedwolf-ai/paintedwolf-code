@@ -1,3 +1,4 @@
-{% for r in folders %}  • ${{ r.variable }}{% if r.label != r.variable %} — {{ r.label }}{% endif %}{% if r.requires_exact_approval %} (exact item access requires approval){% elif r.is_active %} (session folder){% endif %}{% if r.python_folder %} · Python `os.environ[{{ r.python_folder }}]`{% endif %}{% if r.database %}
-    {% if r.database.Index %}Source index · `sqlite3 {{ r.database.Operand }} '.tables'`{% else %}`{{ r.database.Operand }}`{% endif %}{% if r.database.Writable %} (session saves){% else %} (read only){% endif %}{% endif %}
+{% for r in folders %}  • ${{ r.variable }}{% if r.label != r.variable %} — {{ r.label }}{% endif %}{% if r.is_active %} (session folder){% endif %}{% if r.requires_exact_approval %} (exact item access requires approval){% endif %}{% if r.python_folder %} · Python `os.environ[{{ r.python_folder }}]`{% endif %}{% if r.database %}
+    {% if r.database.Index %}Source index · `sqlite3 {{ r.database.Operand }} '.tables'`{% else %}`{{ r.database.Operand }}`{% endif %}{% if r.database.Writable %} (session saves){% else %} (read only){% endif %}{% elif r.databases_unread %}
+    The folders’ databases could not be opened for this message. Tables saved in them may still exist.{% endif %}
 {% endfor %}

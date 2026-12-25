@@ -6,6 +6,9 @@ from pathlib import Path
 import sys
 import tempfile
 
+# _CS_DARWIN_USER_TEMP_DIR in <unistd.h>.
+DARWIN_USER_TEMP_DIR = 65537
+
 
 def repo_slug(repo_root):
     """Deterministic directory slug for a repository checkout."""
@@ -59,6 +62,20 @@ def compiler_cache_dir(repo_root):
     return artifact_root(repo_root) / "compiler-cache"
 
 
+def host_temp(environment):
+    """The original temp volume survives nested stage and digest isolation."""
+    return Path(environment.get("PW_HOST_TMPDIR") or environment.get("TMPDIR") or tempfile.gettempdir()).resolve()
+
+
+def run_root(environment):
+    # Compact directory name keeps physical AF_UNIX socket paths within platform sun_path limits.
+    temp = host_temp(environment)
+    if sys.platform == "darwin" and temp == Path(os.confstr(DARWIN_USER_TEMP_DIR)).resolve():
+        # The per-user default takes half of that limit and nobody chose it; a configured TMPDIR is kept.
+        temp = Path("/private/tmp")
+    return temp / f"pw-r-{os.getuid()}"
+
+
 def lock_root(repo_root):
     """Ephemeral lock directory in system temp storage."""
     override = os.environ.get("PW_LOCK_ROOT")
@@ -73,7 +90,7 @@ def lock_root(repo_root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: artifact_paths.py {artifacts|bin|build|compiler-cache|locks|cache} [repo_root]", file=sys.stderr)
+        print("usage: artifact_paths.py {artifacts|bin|build|compiler-cache|locks|cache|run-root} [repo_root]", file=sys.stderr)
         return 1
     kind = sys.argv[1]
     repo_root = Path(sys.argv[2] if len(sys.argv) > 2 else ".").resolve()
@@ -86,6 +103,8 @@ def main():
         target = build_dir(repo_root)
     elif kind == "compiler-cache":
         target = compiler_cache_dir(repo_root)
+    elif kind == "run-root":
+        target = run_root(os.environ)
     elif kind == "locks":
         target = lock_root(repo_root)
     elif kind == "cache":

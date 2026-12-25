@@ -514,7 +514,7 @@ func TestPartialRetentionLosesOnlyTheBeforeImage(t *testing.T) {
 	}
 	lost, err := store.Comparisons.CompareEffect(ctx, "p1", effects[unretained].ID)
 	testutil.FailErr(t, "compare unretained file", err)
-	if effects[unretained].CommandWindowID != partial.ID || lost.Before.Availability != ContentNotCaptured || lost.Before.Content != "" {
+	if effects[unretained].CommandWindowID != partial.ID || lost.Before.Availability != api.SourceContentAvailabilityNotCaptured || lost.Before.Content != "" {
 		t.Fatalf("unretained comparison = %+v, effect = %+v", lost, effects[unretained])
 	}
 	if _, err := store.History.ReadRestorableVersion(ctx, "p1", lost.Before.VersionID); !errors.Is(err, ErrVersionUnavailable) {
@@ -558,7 +558,7 @@ func TestFailedWindowRecoveryReportsAndRetriesBeforeAnyWindowOpens(t *testing.T)
 
 	fresh := New(ledger.sqlDB, ledger.contentDir, Timing{})
 	setWindowTimer(fresh.Commands, func() <-chan time.Time { return time.After(0) })
-	fresh.Commands.startUnprovenGrace, fresh.Commands.startQuietWait = 0, 0
+	fresh.Commands.startQuietWait = 0
 	_, err := ledger.sqlDB.ExecContext(ctx, `CREATE TRIGGER refuse_recovery BEFORE UPDATE ON source_command_windows BEGIN SELECT RAISE(ABORT, 'recovery refused'); END`)
 	testutil.FailErr(t, "create trigger", err)
 	if err := fresh.Commands.RecoverInterruptedWindows(ctx); err == nil {

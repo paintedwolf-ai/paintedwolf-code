@@ -62,6 +62,22 @@ class GuestInputTests(unittest.TestCase):
             (root / 'native-input.jsonl').write_bytes(b''.join(rows))
             selected = {'format_version': 1, 'kind': 'qemu-fixed-input', 'lease': '/root/lease', 'vm_id': 'owned'}
             controller.verify_deliveries(root, self.execution, selected)
+            path = leaf / 'execution.json'
+            original = path.read_bytes()
+            for field, key, invalid in (('request', 'ordinal', False), ('delivery', 'format_version', True),
+                                        ('focus_after', 'entry_focused', 1), ('delivery', 'unknown', None),
+                                        ('focus_after', 'frame', None)):
+                with self.subTest(field=field, key=key):
+                    value = json.loads(original)
+                    event = value['observations']['editor_keyboard']['physical_vm_keyboard']['events'][0]
+                    if key == 'frame':
+                        del event[field][key]
+                    else:
+                        event[field][key] = invalid
+                    path.write_text(json.dumps(value))
+                    with self.assertRaises(ValueError):
+                        controller.verify_deliveries(root, self.execution, selected)
+            path.write_bytes(original)
             (root / 'native-input.jsonl').write_bytes(b''.join(rows[:-1]))
             with self.assertRaisesRegex(ValueError, 'counts differ'):
                 controller.verify_deliveries(root, self.execution, selected)

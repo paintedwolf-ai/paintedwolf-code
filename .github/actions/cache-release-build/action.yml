@@ -7,6 +7,9 @@ inputs:
   save:
     description: Publish prepared caches on main; other calls restore without saving
     default: 'false'
+  exact-key:
+    description: Require an exact cache key match with no prefix fallback
+    default: 'false'
 outputs:
   cache-hit:
     description: Whether the exact key for the current toolchains and dependency locks was restored
@@ -32,7 +35,7 @@ runs:
           !lycaon-den/src-tauri/target/*/release/bundle
         key: ${{ steps.paths.outputs.build_key }}${{ hashFiles('rust-toolchain.toml', 'lycaon-den/src-tauri/Cargo.lock', 'lycaon/internal/platformfloor/macos_floor.txt', 'scripts/ci_policy/cache_payload.py', 'scripts/warm-release-build.sh') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
-        restore-keys: ${{ inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.build_key || '' }}
+        restore-keys: ${{ inputs.exact-key != 'true' && inputs.save != 'true' && inputs.lookup-only != 'true' && steps.paths.outputs.build_key || '' }}
     - if: ${{ inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
       id: save
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

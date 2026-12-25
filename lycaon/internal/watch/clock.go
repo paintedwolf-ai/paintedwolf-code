@@ -15,27 +15,46 @@ type RealClock struct{}
 
 func (RealClock) Now() time.Time { return time.Now().UTC() }
 
-// DeadlineKind orders coinciding deadlines: handle expiry settles before timer ticks or wait timeouts.
+// DeadlineKind says what a deadline fires; AdvanceDue dispatches on it alone.
+// Its order settles coinciding deadlines: handle expiry before timers, timers
+// before standing schedule work, and wait timeouts last.
 type DeadlineKind int
 
 const (
 	KindWatchExpiry DeadlineKind = iota + 1
-	KindTimerTick
-	KindScheduleRun
+	// KindWakeRetry retries an ambient wake; its ID is the session.
+	KindWakeRetry
+	// KindWatchTimer fires a watch's timer condition; its ID is the watch.
+	KindWatchTimer
+	// KindStandingTimer fires a standing watch's schedule; its ID is the watch.
+	KindStandingTimer
+	// KindStandingGap flushes a standing watch's held change; its ID is the watch.
+	KindStandingGap
+	// KindStandingRetry redispatches a project's standing runs; its ID is the project.
+	KindStandingRetry
+	// KindStandingSession reconciles a standing session's executions; its ID is the session.
+	KindStandingSession
+	// KindStandingOutcome retries recording a standing dispatch outcome; its ID is status:run_id.
+	KindStandingOutcome
+	// KindStandingRetention prunes completed standing watches; it has no ID.
+	KindStandingRetention
 	KindSamplerProbe
+	KindProducerReplay
 	KindWaitDeadline
 )
 
+// DeadlineKey identifies one deadline: what it fires, and for which subject.
 type DeadlineKey struct {
 	Kind DeadlineKind
 	ID   string
 }
 
 type DeadlineEntry struct {
-	Key   DeadlineKey
-	DueAt time.Time
-	seq   uint64
-	index int
+	Key      DeadlineKey
+	DueAt    time.Time
+	seq      uint64
+	index    int
+	failures uint8
 }
 
 type deadlineSlice []*DeadlineEntry
@@ -87,7 +106,7 @@ func NewDeadlineHeap() *DeadlineHeap {
 }
 
 func (d *DeadlineHeap) Upsert(kind DeadlineKind, id string, dueAt time.Time) {
-	if id == "" || dueAt.IsZero() {
+	if (id == "") != (kind == KindStandingRetention) || dueAt.IsZero() {
 		return
 	}
 	dueAt = dueAt.UTC()
@@ -99,9 +118,34 @@ func (d *DeadlineHeap) Upsert(kind DeadlineKind, id string, dueAt time.Time) {
 		heap.Fix(&d.items, existing.index)
 		return
 	}
+	d.insertLocked(&DeadlineEntry{Key: key, DueAt: dueAt})
+}
+
+// Different targets share one project dispatch deadline. Preserve the earliest retry.
+func (d *DeadlineHeap) scheduleEarlier(entry DeadlineEntry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if current := d.byKey[entry.Key]; current == nil {
+		d.insertLocked(&entry)
+	} else if entry.DueAt.Before(current.DueAt) {
+		current.DueAt = entry.DueAt
+		heap.Fix(&d.items, current.index)
+	}
+}
+
+// A concurrent edit may have installed a replacement while this item was in flight.
+func (d *DeadlineHeap) scheduleIfAbsent(entry DeadlineEntry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.byKey[entry.Key] == nil {
+		d.insertLocked(&entry)
+	}
+}
+
+func (d *DeadlineHeap) insertLocked(entry *DeadlineEntry) {
 	d.nextSeq++
-	entry := &DeadlineEntry{Key: key, DueAt: dueAt, seq: d.nextSeq}
-	d.byKey[key] = entry
+	entry.seq = d.nextSeq
+	d.byKey[entry.Key] = entry
 	heap.Push(&d.items, entry)
 }
 
@@ -140,13 +184,15 @@ func (d *DeadlineHeap) Peek() (DeadlineEntry, bool) {
 	return *d.items[0], true
 }
 
-// PopDue removes and returns all entries with DueAt <= now in priority order.
+const deadlinePassLimit = 64
+
+// PopDue returns the oldest due page in priority order.
 func (d *DeadlineHeap) PopDue(now time.Time) []DeadlineEntry {
 	now = now.UTC()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var due []DeadlineEntry
-	for len(d.items) > 0 && !d.items[0].DueAt.After(now) {
+	for len(due) < deadlinePassLimit && len(d.items) > 0 && !d.items[0].DueAt.After(now) {
 		entry := heap.Pop(&d.items).(*DeadlineEntry)
 		delete(d.byKey, entry.Key)
 		due = append(due, *entry)

@@ -42,7 +42,7 @@ func (l *WaitSubscriptions) AdmitWakeTurn(ctx context.Context, sessionID, turnID
 	if store == nil {
 		return fmt.Errorf("admitted wait preemption lost its store")
 	}
-	won, err := store.SettleLease(ctx, p.leaseID, "interrupted", awaitstore.Condition{Kind: "host_turn", Outcome: "interrupted", Code: string(p.wake), Handle: turnID})
+	won, err := store.SettleLease(ctx, p.leaseID, "interrupted", awaitstore.Condition{Kind: "host_turn", Outcome: awaitstore.OutcomeInterrupted, Code: string(p.wake), Handle: turnID})
 	if won {
 		l.Waits.breakSleep(ctx, sessionID, string(p.wake), true)
 	}

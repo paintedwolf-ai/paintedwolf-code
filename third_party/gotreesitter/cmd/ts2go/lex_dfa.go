@@ -139,7 +139,11 @@ func ExtractLexDFA(source string) (*LexDFA, error) {
 		dfa.KeywordStates = kwStates
 	}
 
-	if sym, ok := extractKeywordCaptureToken(source, enumValues); ok {
+	sym, ok, err := extractKeywordCaptureToken(source, enumValues)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
 		dfa.KeywordCapture = sym
 		dfa.HasKeywordCapture = true
 		if len(dfa.KeywordStates) > 0 {
@@ -154,16 +158,20 @@ func ExtractLexDFA(source string) (*LexDFA, error) {
 	return dfa, nil
 }
 
-func extractKeywordCaptureToken(source string, enums map[string]int) (SymbolID, bool) {
+func extractKeywordCaptureToken(source string, enums map[string]int) (SymbolID, bool, error) {
 	re := regexp.MustCompile(`\.keyword_capture_token\s*=\s*(\w+)`)
 	m := re.FindStringSubmatch(source)
 	if m == nil {
-		return 0, false
+		return 0, false, nil
 	}
 	if v, ok := resolveSymbolLocal(m[1], enums); ok {
-		return SymbolID(v), true
+		id, err := checkedUint16("keyword_capture_token", v)
+		if err != nil {
+			return 0, false, err
+		}
+		return SymbolID(id), true, nil
 	}
-	return 0, false
+	return 0, false, nil
 }
 
 func extractCharacterSets(source string) (map[string][]lexRange, error) {
@@ -746,7 +754,11 @@ func parseLexCaseBlock(block string, enums map[string]int, charSets map[string][
 			if !ok {
 				return st, fmt.Errorf("unknown accept symbol %q", action.arg)
 			}
-			st.Accept = SymbolID(sym)
+			id, err := checkedUint16("lex_state.accept", sym)
+			if err != nil {
+				return st, err
+			}
+			st.Accept = SymbolID(id)
 			st.HasAccept = true
 		case lexActionAdvance:
 			addTransition(&st, conditionResult{nonEOF: universeRanges()}, action.next, false)

@@ -75,3 +75,50 @@ func(ExecutionRevisions)PublishDatabaseChanges(int){}
 		})
 	}
 }
+
+// Each call that changes a connection's transaction or databases beside
+// sqlconn.Change is found, whichever handle and form it uses.
+func TestDatabaseConnectionChangesRunToTheirEnd(t *testing.T) {
+	corpus, err := invariants.Shared()
+	contractcheck.FailErr(t, "invariants.Shared failed", err)
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "database-connection-changes-run-to-their-end")
+	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
+	const door = `package sqlconn
+import ("context"; "database/sql")
+func Change(ctx context.Context, c *sql.Conn, statement string) { c.ExecContext(ctx, "BEGIN") }
+`
+	const clean = `package shell
+import ("context"; "database/sql"; "github.com/lycaon/lycaon/internal/howl/internal/sqlconn")
+const trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b"
+type other struct{}
+func (other) ExecContext(context.Context, string) {}
+func read(ctx context.Context, c *sql.Conn, name, given string) {
+	sqlconn.Change(ctx, c, "ATTACH DATABASE x AS "+name)
+	c.QueryContext(ctx, "SELECT 1 FROM "+name, "BEGINNING")
+	c.ExecContext(ctx, trigger)
+	c.ExecContext(ctx, given)
+	other{}.ExecContext(ctx, "BEGIN")
+}
+`
+	const bypass = `
+const start = "PRAGMA a=1; begin"
+func bypass(ctx context.Context, c *sql.Conn, db *sql.DB, tx *sql.Tx, name string) {
+	c.ExecContext(ctx, "DETACH DATABASE \""+name+"\"")
+	c.QueryContext(ctx, start+" IMMEDIATE")
+	db.Exec("Commit")
+	tx.QueryRow("SAVEPOINT "+name)
+}
+`
+	for _, control := range []struct {
+		door, source string
+		want         invariantstest.Outcome
+		n            int
+	}{
+		{door, clean, invariantstest.Passes, 0},
+		{door, clean + bypass, invariantstest.Violates, 4},
+		{strings.ReplaceAll(door, "Change", "Run"), strings.ReplaceAll(clean, "sqlconn.Change", "sqlconn.Run"), invariantstest.MissesAnchor, 0},
+	} {
+		files := map[string]string{"lycaon/internal/howl/internal/sqlconn/control.go": control.door, "lycaon/internal/howl/shell/run.go": control.source}
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), control.want, control.n)
+	}
+}

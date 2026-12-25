@@ -25,9 +25,12 @@ func ToAPI(p *Project) api.Project {
 			DestinationPath: p.Promotion.DestinationPath,
 			InitGit:         p.Promotion.InitGit,
 			Phase:           string(p.Promotion.Phase),
-			LastError:       p.Promotion.LastError,
+			RecoveryCode:    string(p.Promotion.RecoveryCode),
 			UpdatedAt:       p.Promotion.UpdatedAt,
 		}
+	}
+	if p.LeftoverDraft != "" {
+		out.LeftoverDraftPath = p.LeftoverDraft
 	}
 	if name := strings.TrimSpace(p.Name); name != "" {
 		out.Name = &name

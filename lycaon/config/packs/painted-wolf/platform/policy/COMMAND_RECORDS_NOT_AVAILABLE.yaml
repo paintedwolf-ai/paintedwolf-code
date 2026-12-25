@@ -1,0 +1,165 @@
+spec_version: "1.0"
+id: COMMAND_RECORDS_NOT_AVAILABLE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_relation, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_approval_denied, paintedwolf.records_approval_in_transaction, paintedwolf.records_approval_other_kinds, paintedwolf.records_approval_required, paintedwolf.records_approval_unanswered, paintedwolf.records_kind, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_RECORDS_NOT_AVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Requested host records are not available in this session
+what: >-
+  {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.
+cause: >-
+  {% if paintedwolf.records_approval_denied %}The request to read these records was denied.{% else %}{% if paintedwolf.records_approval_unanswered %}The request to read these records ended without an answer.{% else %}{% if paintedwolf.records_approval_other_kinds %}These records need approval, and the approval given in this call covers other kinds.{% else %}{% if paintedwolf.records_approval_in_transaction %}These records need approval, which cannot be requested while a transaction is open.{% else %}{% if paintedwolf.records_approval_required %}These records need approval, which cannot be requested here.{% else %}This session's profile, approval rules, or topology withhold these host records from this request.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+why: >-
+  This statement did not run.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  {% if paintedwolf.records_approval_denied %}Continue without these records.{% else %}{% if paintedwolf.records_approval_unanswered %}Run the statement again to repeat the request.{% else %}{% if paintedwolf.records_approval_other_kinds %}Read these records in a separate call.{% else %}{% if paintedwolf.records_approval_in_transaction %}Read these records once before the transaction begins. The approval then holds for the rest of the call.{% else %}{% if paintedwolf.database_discovery %}Inspect available relations with .tables on {{ paintedwolf.database_discovery }}.{% else %}Use only the relations available to this session.{% endif %}{% if paintedwolf.records_reader %} Ask the {{ paintedwolf.records_reader }} if these records are needed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume_line %}{% if paintedwolf.database_lost_rows %}{% if paintedwolf.database_commits %}Everything {% if paintedwolf.database_resume_saved %}through{% else %}before{% endif %} {{ paintedwolf.database_resume_text }} on line {{ paintedwolf.database_resume_line }} is saved. The temporary tables are gone with this run, and filling them again would give other rows. Read the saved data before writing what is still missing. {% else %}Nothing was saved. Run the whole script again. {% endif %}{% else %}{% if paintedwolf.database_resume_saved %}Everything through {{ paintedwolf.database_resume_text }} on line {{ paintedwolf.database_resume_line }} is saved. Continue with the statement after it. {% else %}Continue from {{ paintedwolf.database_resume_text }} on line {{ paintedwolf.database_resume_line }}, the first statement whose effect is not saved. {% endif %}{% if paintedwolf.database_resume_repeat %}Skip the {{ paintedwolf.database_resume_repeat }} earlier copies of it on that line. {% endif %}{% if paintedwolf.database_lost_attachments %}Attach its databases again first. {% endif %}{% if paintedwolf.database_lost_temporary %}Create and fill its temporary tables again first. {% endif %}{% if paintedwolf.database_lost_parameters %}Set its parameters again first. {% endif %}{% if paintedwolf.database_lost_functions %}These functions lose their value in a new run. From that statement on, write the value instead of the call until a statement changes it: {{ paintedwolf.database_lost_functions }}. {% endif %}{% endif %}{% endif %}{{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: sandbox-withheld-worker
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT * FROM processes`'
+      database_relation: processes
+      database_discovery: '"$db/records.db"'
+      records_kind: sandbox
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: root-withheld-worker
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT * FROM processes`'
+      database_relation: definitions
+      database_discovery: '"$db/records.db"'
+      records_kind: root
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: session-effectful-source-person
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT * FROM processes`'
+      database_relation: command_results
+      database_discovery: '"$db/records.db"'
+      records_kind: session
+      records_reader: person
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: coordination-withheld-after-commits
+    vars:
+      tool: command
+      database_line: 3
+      database_text: '`SELECT * FROM processes`'
+      database_commits: 2
+      database_relation: workers
+      database_discovery: '"$db/records.db"'
+      records_kind: coordination
+      records_reader: person
+      program_effects_final: true
+      program_completed_effects: 2
+      program_uncertain_effects: 0
+  - id: review-withheld-no-discovery
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT * FROM processes`'
+      database_relation: review_runs
+      records_kind: review
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: worker-scope-widening-refused
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT * FROM processes`'
+      database_relation: observations
+      database_discovery: '"$db/records.db"'
+      records_kind: session
+      records_scope: project
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: approval-denied
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT run_id FROM review_runs`'
+      database_relation: review_runs
+      database_discovery: '"$db/records.db"'
+      records_kind: review
+      records_reader: person
+      records_approval_denied: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: approval-unanswered
+    vars:
+      tool: command
+      database_line: 2
+      database_text: '`SELECT run_id FROM review_runs`'
+      database_relation: review_runs
+      database_discovery: '"$db/records.db"'
+      records_kind: review
+      records_reader: person
+      records_approval_unanswered: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: approval-covers-other-kinds
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT run_id FROM review_runs`'
+      database_relation: review_runs
+      database_discovery: '"$db/records.db"'
+      records_kind: review
+      records_reader: person
+      records_approval_other_kinds: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: approval-inside-transaction
+    vars:
+      tool: command
+      database_line: 2
+      database_text: '`SELECT run_id FROM review_runs`'
+      database_relation: review_runs
+      database_discovery: '"$db/records.db"'
+      records_kind: review
+      records_reader: person
+      records_approval_in_transaction: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: approval-cannot-be-requested
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT run_id FROM review_runs`'
+      database_relation: review_runs
+      database_discovery: '"$db/records.db"'
+      records_kind: review
+      records_reader: person
+      records_approval_required: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: empty-facts-fallback
+    vars:
+      tool: command

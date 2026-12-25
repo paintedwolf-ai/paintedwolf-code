@@ -9,7 +9,6 @@ let
   validName = name: builtins.match "[A-Za-z0-9][A-Za-z0-9._-]{0,127}" name != null
     && name != "manifest.json";
 in
-assert builtins.elem signed.manifest.model [ "gemma4-e4b-paintedwolf" "gemma4-12b-paintedwolf" "gemma4-26b-paintedwolf" ];
 assert lib.assertMsg (names != [ ] && builtins.length names <= 65 && lib.all validName names)
   "Generation seeds require explicit, unique payload filenames";
 assert lib.assertMsg (builtins.stringLength raw <= 1048576
@@ -30,13 +29,13 @@ stdenvNoCC.mkDerivation {
       ''install -m644 ${lib.escapeShellArg (toString file)} "$bundle/"${lib.escapeShellArg name}'') payloads)}
     ${verifier}/bin/model-bundle -bundle "$bundle" \
       -authority "$out/engine-root/generation/release-keys.json" \
-      -model ${lib.escapeShellArg signed.manifest.model} -device vulkan > "$out/verified-manifest.json"
+      -require-known-model -model ${lib.escapeShellArg signed.manifest.model} -device vulkan > "$out/verified-manifest.json"
     echo ${lib.escapeShellArg signed.manifest.model} > "$out/engine-root/generation/offline-model"
     runHook postInstall
   '';
   meta = {
     description = "Authenticated Painted Wolf Code Vulkan model seed";
     inherit license;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
   };
 }

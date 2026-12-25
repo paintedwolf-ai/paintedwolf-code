@@ -69,6 +69,13 @@ type ImplementSessionState struct {
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
 	WorkersInFlight     int
+	WorkersAsking       int
+	// WorkerReadUnknown is true when the parent worker reading failed or
+	// required dependencies were unavailable; consumers must never treat this
+	// as established idle.
+	WorkerReadUnknown bool
+	// WorkerGeneration carries the observed durable monotonic parent generation.
+	WorkerGeneration int64
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
 	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.
@@ -128,8 +135,7 @@ func TerminalWorkerCompletionMessage(msg api.Message) bool {
 	if msg.WorkerSummary == nil {
 		return false
 	}
-	return msg.WorkerSummary.Status == api.WorkerSummaryStatusComplete ||
-		msg.WorkerSummary.Status == api.WorkerSummaryStatusPartial
+	return msg.WorkerSummary.Status.IsFinished()
 }
 
 // LatestTerminalWorkerAgentType returns agent_type from the newest terminal worker envelope.

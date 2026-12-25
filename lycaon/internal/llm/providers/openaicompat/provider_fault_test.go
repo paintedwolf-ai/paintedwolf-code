@@ -63,39 +63,54 @@ func shortHeaderClient() *http.Client {
 	return providerhttp.NewStreamingClient(300 * time.Millisecond)
 }
 
-// A provider that accepts the request and sends no response headers is
-// reissued, and the second attempt is served.
-func TestSilentProviderIsReissuedAndRecovers(t *testing.T) {
+// A written request that receives no response headers has uncertain delivery
+// outcome and terminates automatic replay; a caller may deliberately send again.
+func TestSilentProviderTerminatesAndAllowsDeliberateResend(t *testing.T) {
 	const completion = `{"id":"c","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
 	srv, calls := silentThenServing(t, 1, completion)
 
 	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(1))
 
-	resp, err := p.postChatWithHTTPRetry(context.Background(), "m", []byte(`{}`), shortHeaderClient(), nil)
+	client := shortHeaderClient()
+	defer providerhttp.Retire(client)
+
+	// First call: silent header expiry terminates with uncertain delivery and 1 write.
+	//nolint:bodyclose // No response is returned on this path.
+	_, err := p.postChatWithHTTPRetry(context.Background(), "m", []byte(`{}`), client, nil)
+	silent, ok := failure.AsProviderSilent(err)
+	if !ok || !silent.Uncertain() || silent.Writes != 1 || calls.Load() != 1 {
+		t.Fatalf("err=%v silent=%+v calls=%d; want terminal uncertain silent fault on 1 write", err, silent, calls.Load())
+	}
+
+	// Deliberate second call from the caller succeeds.
+	resp, err := p.postChatWithHTTPRetry(context.Background(), "m", []byte(`{}`), client, nil)
 	if err != nil {
-		testutil.FailErr(t, "post through a provider that went quiet once", err)
+		testutil.FailErr(t, "deliberate resend after silent fault", err)
 	}
 	if closeErr := resp.Body.Close(); closeErr != nil {
 		testutil.FailErr(t, "close recovered response", closeErr)
 	}
 	if got := calls.Load(); got != 2 {
-		t.Fatalf("want 2 attempts (one silent, one served), got %d", got)
+		t.Fatalf("want 2 total attempts (1 silent + 1 deliberate resend), got %d", got)
 	}
 }
 
-// A provider that never answers spends its schedule and reports what happened,
-// including that the request did arrive.
+// A provider that never answers terminates immediately with a typed uncertain
+// fault recording the single write and observed silence.
 func TestSilentProviderExhaustsIntoATypedFault(t *testing.T) {
 	srv, calls := silentThenServing(t, 99, "")
 
 	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
 	p.WithHTTPRetry(transportTestPolicy(1))
 
+	client := shortHeaderClient()
+	defer providerhttp.Retire(client)
+
 	//nolint:bodyclose // No response is returned on this path.
-	_, err := p.postChatWithHTTPRetry(context.Background(), "m", []byte(`{}`), shortHeaderClient(), nil)
+	_, err := p.postChatWithHTTPRetry(context.Background(), "m", []byte(`{}`), client, nil)
 	if err == nil {
-		t.Fatal("want a spent transport budget, got success")
+		t.Fatal("want a terminal silent fault, got success")
 	}
 	silent, ok := failure.AsProviderSilent(err)
 	if !ok {
@@ -107,14 +122,14 @@ func TestSilentProviderExhaustsIntoATypedFault(t *testing.T) {
 	if silent.Model != "m" {
 		t.Fatalf("want the model named, got %q", silent.Model)
 	}
-	if silent.Attempts != 2 {
-		t.Fatalf("want 2 attempts recorded, got %d", silent.Attempts)
+	if silent.Attempts != 1 || silent.Writes != 1 || !silent.Uncertain() {
+		t.Fatalf("want 1 uncertain write recorded, got %+v", silent)
 	}
 	if silent.Silence <= 0 {
 		t.Fatalf("want the dead air recorded, got %v", silent.Silence)
 	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("want 2 attempts, got %d", got)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("want 1 attempt (zero auto-replay), got %d", got)
 	}
 	// A silent provider must never be reported as one that was never reached:
 	// the request landed, and the copy for that case promises nothing was spent.
@@ -174,9 +189,8 @@ func TestCanceledContextIsNotRetried(t *testing.T) {
 	}
 }
 
-// Retries reach the observer with a reason that names the fault and carries the
-// silence, so the composer can say why nothing is happening.
-func TestSilentRetryIsReportedToTheObserver(t *testing.T) {
+// Written-but-unanswered silence terminates without scheduling a retry.
+func TestSilentFaultEmitsNoAutomaticRetryToObserver(t *testing.T) {
 	srv, _ := silentThenServing(t, 99, "")
 
 	p := newFixtureProvider(t, "together-test", srv.URL, "k", nil)
@@ -187,20 +201,16 @@ func TestSilentRetryIsReportedToTheObserver(t *testing.T) {
 		seen = append(seen, a)
 	})
 
-	//nolint:bodyclose // No response is returned on this path.
-	_, _ = p.postChatWithHTTPRetry(ctx, "m", []byte(`{}`), shortHeaderClient(), nil)
+	client := shortHeaderClient()
+	defer providerhttp.Retire(client)
 
-	if len(seen) != 1 {
-		t.Fatalf("want one retry reported, got %d: %+v", len(seen), seen)
+	//nolint:bodyclose // No response is returned on this path.
+	_, err := p.postChatWithHTTPRetry(ctx, "m", []byte(`{}`), client, nil)
+	if _, ok := failure.AsProviderSilent(err); !ok {
+		t.Fatalf("err = %v, want ProviderSilentError", err)
 	}
-	if seen[0].Reason != providerretry.RetryReasonSilent {
-		t.Fatalf("want reason %q, got %q", providerretry.RetryReasonSilent, seen[0].Reason)
-	}
-	if seen[0].Silence <= 0 {
-		t.Fatalf("want the silence carried on the retry, got %v", seen[0].Silence)
-	}
-	if seen[0].Status != 0 {
-		t.Fatalf("a transport fault has no status, got %d", seen[0].Status)
+	if len(seen) != 0 {
+		t.Fatalf("want zero retries scheduled for written silent fault, got %d: %+v", len(seen), seen)
 	}
 }
 

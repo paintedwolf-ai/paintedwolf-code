@@ -51,11 +51,14 @@ def package_workers(workers, packages, durations):
     return min(slots, available), 1, {p: n for p, n in widths.items() if n > 1}
 
 
+GO_CONCURRENCY_ENV_VARS = ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")
+
+
 def allocate(environment, workers, packages, durations, race, flags=()):
     """Leave explicit limits and race-specific package caps in force."""
     env = dict(environment)
     env.pop("PW_TEST_PACKAGE_WORKERS", None)
-    explicit = {"GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL"}.intersection(env)
+    explicit = set(GO_CONCURRENCY_ENV_VARS).intersection(env)
     if not race and not go_flags(env, flags).fixed_width and not explicit:
         slots, width, overrides = package_workers(workers, packages, durations)
         if overrides:
@@ -89,7 +92,6 @@ class PackageTail:
     def __init__(self, packages):
         self.pending = set(packages)
         self.running = {}
-        self.failed = False
 
     def started(self, package, workers):
         # A terminal event can arrive through the Go stream before we read
@@ -100,18 +102,23 @@ class PackageTail:
 
     def observe(self, event):
         # Go's start can precede the binary launch. Only the wrapper has
-        # the final width. Package skips also settle packages without tests.
+        # the final width. Skips and build failures also settle packages without tests.
         if "Test" in event:
             return
-        action, package = event.get("Action"), event.get("Package")
-        if action in ("fail", "build-fail"):
-            self.failed = True
-        elif action in ("pass", "skip") and isinstance(package, str):
+        action = event.get("Action")
+        if action == "build-fail":
+            import_path = event.get("ImportPath")
+            package = import_path.split(" [", 1)[0] if isinstance(import_path, str) else event.get("Package")
+        elif action in ("pass", "skip", "fail"):
+            package = event.get("Package")
+        else:
+            return
+        if isinstance(package, str):
             self.pending.discard(package)
             self.running.pop(package, None)
 
     def bound(self):
         # Leave the final grant in place through evidence publication and cleanup.
-        if self.pending or self.failed or not self.running:
+        if self.pending or not self.running:
             return None
         return sum(self.running.values())

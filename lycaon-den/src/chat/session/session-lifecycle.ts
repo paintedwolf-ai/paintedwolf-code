@@ -34,6 +34,7 @@ import {
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
 import { pendingPromptKind } from "../send/pending-sends.ts";
+import { PROMPT_REFERENCE_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 /** Large snapshots yield a frame before hydration. */
 const LARGE_TRANSCRIPT_CHARS = 96_000;
@@ -195,8 +196,8 @@ export async function waitForSessionPromptable(
   const phase = (): "missing" | "preparing" | "error" | "ready" => {
     const session = appStore.state.currentSession;
     if (!session || session.id.trim() !== sid) return "missing";
-    if (session.status === "preparing") return "preparing";
-    if (session.status === "error") return "error";
+    if (session.status === SESSION_STATUS.PREPARING) return "preparing";
+    if (session.status === SESSION_STATUS.ERROR) return "error";
     return "ready";
   };
 
@@ -298,26 +299,39 @@ export async function resumeChatSession(
 
   if (cached) {
     if (!shouldApply()) return;
-    appStore.actions.restoreSessionChatSnapshot(cached);
-    // Cached data retains the requested session identity.
-    if (appStore.state.currentSession?.id?.trim() === sid) {
-      if (recents) registerRecentTitle(recents, cached.session);
-      const reconciled = await reconcileActiveScope(appStore, client, projects, {
-        resumeVisible: true,
-        fromSessionSwitch: true,
-        shouldApply,
-        signal: opts?.signal,
-      });
-      if (reconciled === undefined || !shouldApply()) return;
-      if (scope) rememberSessionChatFromStore(appStore, scope);
-      return;
+    if (opts?.projectId?.trim() && cached.session.project_id?.trim() !== opts.projectId.trim()) {
+      if (scope) dropSessionChatCache(scope);
+    } else {
+      appStore.actions.restoreSessionChatSnapshot(cached);
+      // Cached data retains the requested session identity.
+      if (appStore.state.currentSession?.id?.trim() === sid) {
+        if (recents) registerRecentTitle(recents, cached.session);
+        const reconciled = await reconcileActiveScope(appStore, client, projects, {
+          resumeVisible: true,
+          fromSessionSwitch: true,
+          shouldApply,
+          signal: opts?.signal,
+        });
+        if (reconciled === undefined || !shouldApply()) return;
+        if (scope) rememberSessionChatFromStore(appStore, scope);
+        return;
+      }
+      if (scope) dropSessionChatCache(scope);
     }
-    if (scope) dropSessionChatCache(scope);
   }
 
   const bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
   const { session, transcript } = bootstrap;
   if (!shouldApply()) return;
+  const actualSessionId = session.id?.trim();
+  if (actualSessionId && actualSessionId !== sid) {
+    throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
+  }
+  const expectedProjectId = opts?.projectId?.trim();
+  const actualProjectId = session.project_id?.trim();
+  if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
+    throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
+  }
   const projectDir = session.workspace_path?.trim() ?? "";
   installSessionBootstrapChrome(appStore, bootstrap);
   resumeProjectEventsAfter(bootstrap.event_cursor);
@@ -370,12 +384,12 @@ export async function sendChatPrompt(
   const referenceParts =
     references?.filter((r) => {
       if (!r.kind || !r.project_id?.trim()) return false;
-      if (r.kind === "path-file" || r.kind === "path-folder") {
+      if (r.kind === PROMPT_REFERENCE_KIND.PATH_FILE || r.kind === PROMPT_REFERENCE_KIND.PATH_FOLDER) {
         return Boolean(r.root_id?.trim() && r.path?.trim());
       }
-      if (r.kind === "external-file" || r.kind === "external-folder") return Boolean(r.path?.trim());
-      if (r.kind === "artifact") return Boolean(r.artifact_id?.trim());
-      if (r.kind === "search-hit") {
+      if (r.kind === PROMPT_REFERENCE_KIND.EXTERNAL_FILE || r.kind === PROMPT_REFERENCE_KIND.EXTERNAL_FOLDER) return Boolean(r.path?.trim());
+      if (r.kind === PROMPT_REFERENCE_KIND.ARTIFACT) return Boolean(r.artifact_id?.trim());
+      if (r.kind === PROMPT_REFERENCE_KIND.SEARCH_HIT) {
         return Boolean(r.session_id?.trim() && r.source_ref?.trim() && r.hit_kind?.trim());
       }
       return false;
@@ -460,18 +474,20 @@ export async function sendChatPrompt(
       return;
     }
     // A replayed terminal submission remains a failure.
-    if (
-      accepted.status === "failed" ||
-      accepted.status === "interrupted" ||
-      accepted.status === "canceled"
-    ) {
-      const retryHint: Record<typeof accepted.status, string> = {
-        failed: "This prompt failed. Review its recorded actions and recovery options in the chat.",
-        interrupted:
-          "This prompt was interrupted. Review its recorded actions before continuing.",
-        canceled: "This prompt was canceled. Send it again to retry.",
-      };
-      throw new Error(retryHint[accepted.status]);
+    const retryHint = {
+      queued: null,
+      running: null,
+      complete: null,
+      failed: "This prompt failed. Review its recorded actions and recovery options in the chat.",
+      interrupted:
+        "This prompt was interrupted. Review its recorded actions before continuing.",
+      canceled: "This prompt was canceled. Send it again to retry.",
+    } as const satisfies Record<typeof accepted.status, string | null>;
+    // A newer host can return an unfamiliar status. Wait for its session
+    // revision instead of inventing a failure or releasing the hold.
+    const failureHint = Object.hasOwn(retryHint, accepted.status) ? retryHint[accepted.status] : null;
+    if (failureHint !== null) {
+      throw new Error(failureHint);
     }
     admission.confirm();
     // Completed receipts require no admission hold.

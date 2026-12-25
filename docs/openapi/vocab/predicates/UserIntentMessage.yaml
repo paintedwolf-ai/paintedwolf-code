@@ -1,0 +1,21 @@
+# UserIntentMessage: a user turn the host answers. It opens a source turn
+# (the messages index and trigger), bounds history, and anchors briefings.
+name: UserIntentMessage
+description: Visible user direction that opens a turn; host continuations, compaction checkpoints and workflow boundaries are not.
+go_type: Message
+all:
+  - column: role
+    field: Role
+    vocabulary: MessageRole
+    in: [user]
+  - column: visibility
+    field: Visibility
+    vocabulary: MessageVisibility
+    not_in: [internal]
+  - column: kind
+    field: Kind
+    vocabulary: MessageKind
+    not_in: [workflow_boundary, user_continuation]
+  - column: compaction_checkpoint
+    field: CompactionCheckpoint
+    unset: true

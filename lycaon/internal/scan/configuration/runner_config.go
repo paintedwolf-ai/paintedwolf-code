@@ -29,17 +29,9 @@ type RunnerConfig struct {
 	} `yaml:"runner"`
 }
 
-// LandedChangeScope selects the scan width for landed changes.
-type LandedChangeScope string
-
-const (
-	LandedChangeScopePathScoped LandedChangeScope = "path_scoped"
-	LandedChangeScopeFullRoot   LandedChangeScope = "full_root"
-)
-
 type LandedChangeConfig struct {
-	Enabled bool              `yaml:"enabled"`
-	Scope   LandedChangeScope `yaml:"scope"`
+	Enabled bool                  `yaml:"enabled"`
+	Scope   api.LandedChangeScope `yaml:"scope"`
 }
 
 const (
@@ -248,32 +240,38 @@ func validateLandedChangeConfig(config *LandedChangeConfig) error {
 	if config == nil {
 		return nil
 	}
-	scope := LandedChangeScope(strings.TrimSpace(string(config.Scope)))
-	if scope == "" {
+	if strings.TrimSpace(string(config.Scope)) == "" {
 		if config.Enabled {
-			return fmt.Errorf("scan gates config: landed_change.scope required (path_scoped or full_root)")
+			return fmt.Errorf("scan gates config: landed_change.scope required (%s)", landedChangeScopeChoices())
 		}
-		config.Scope = LandedChangeScopePathScoped
+		config.Scope = api.LandedChangeScopePathScoped
 		return nil
 	}
-	switch scope {
-	case LandedChangeScopePathScoped, LandedChangeScopeFullRoot:
-		config.Scope = scope
-		return nil
-	default:
-		return fmt.Errorf("scan gates config: landed_change.scope must be path_scoped or full_root")
+	scope, ok := settings.ParseLandedChangeScope(string(config.Scope))
+	if !ok {
+		return fmt.Errorf("scan gates config: landed_change.scope must be %s", landedChangeScopeChoices())
 	}
+	config.Scope = scope
+	return nil
 }
 
-func EffectiveLandedChangeScope(gates GatesConfig, sec *settings.SecurityScannersStore) LandedChangeScope {
+func landedChangeScopeChoices() string {
+	values := make([]string, 0, len(api.AllLandedChangeScopeValues()))
+	for _, value := range api.AllLandedChangeScopeValues() {
+		values = append(values, string(value))
+	}
+	return strings.Join(values, " or ")
+}
+
+func EffectiveLandedChangeScope(gates GatesConfig, sec *settings.SecurityScannersStore) api.LandedChangeScope {
 	if sec != nil {
 		if scope, ok := sec.OverlayLandedChangeScope(); ok {
-			return LandedChangeScope(scope)
+			return scope
 		}
 	}
 	scope := gates.Gates.LandedChange.Scope
 	if scope == "" {
-		return LandedChangeScopePathScoped
+		return api.LandedChangeScopePathScoped
 	}
 	return scope
 }

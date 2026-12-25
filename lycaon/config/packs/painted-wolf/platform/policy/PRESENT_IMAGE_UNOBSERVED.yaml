@@ -10,6 +10,7 @@ when: paintedwolf.reject_observation == "present_image_unobserved"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [presentation]
 message: The answer embedded an image from an unobserved source
 what: The answer embedded {{ paintedwolf.offender_count }} image(s) from a source this chat never observed. The client shows no image for it, so the reply presents a capture that does not exist.
 cause: Captures are presented with an `[artifact:<id>]` directive; an image URL is presentable only when it was fetched in this chat

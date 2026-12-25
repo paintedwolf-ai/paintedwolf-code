@@ -65,7 +65,9 @@ export function ModelsEditor(props: Props) {
     const policy = props.settingsStore.state.modelPolicy;
     return policy ? policyHasModelAssignments(policy) : false;
   };
-  const projectOverrideEnabled = () => hasStoredAssignments();
+  const [editingProject, setEditingProject] = createSignal<string>();
+  const projectOverrideEnabled = () =>
+    hasStoredAssignments() || (editingProject() !== undefined && editingProject() === projectScope().projectId);
   const projectScope = () =>
     resolveProjectSettingsScope(props.projectDir, props.projects.state.projects);
 
@@ -98,7 +100,8 @@ export function ModelsEditor(props: Props) {
       props.settingsStore.actions.setError(undefined);
       try {
         const { projectId } = projectScope();
-        const updated = await props.client.updateModelPolicySettings(assignmentPatch(policy), projectId);
+        const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
+        const updated = await props.client.updateModelPolicySettings(patch, projectId);
         props.settingsStore.actions.setModelPolicy(updated);
       } catch (err) {
         props.settingsStore.actions.setError(
@@ -117,23 +120,23 @@ export function ModelsEditor(props: Props) {
   );
 
   const applyProjectOverride = async (enabled: boolean) => {
-    if (enabled === projectOverrideEnabled()) return;
+    const { projectId } = projectScope();
+    if (enabled) {
+      setEditingProject(projectId);
+      return;
+    }
+    autoSave.cancel();
     setBusyOverride(true);
     props.settingsStore.actions.setError(undefined);
     try {
-      const { projectId } = projectScope();
-      if (!enabled) {
-        const updated = await props.client.updateModelPolicySettings(CLEAR_PROJECT_ASSIGNMENTS, projectId);
+      const updated = hasStoredAssignments()
+        ? await props.client.updateModelPolicySettings(CLEAR_PROJECT_ASSIGNMENTS, projectId)
+        : props.settingsStore.state.modelPolicy;
+      if (updated && projectScope().projectId === projectId) {
+        setEditingProject(undefined);
+        setDraft(cloneModelPolicy(updated));
         props.settingsStore.actions.setModelPolicy(updated);
-        return;
       }
-      const global = await props.client.getModelPolicySettings();
-      const next: ModelPolicyPatch = {
-        ...assignmentPatch(global),
-        thinking_overrides: props.settingsStore.state.modelPolicy?.thinking_overrides ?? [],
-      };
-      const updated = await props.client.updateModelPolicySettings(next, projectId);
-      props.settingsStore.actions.setModelPolicy(updated);
     } catch (err) {
       props.settingsStore.actions.setError(
         err instanceof Error ? err.message : String(err),
@@ -166,7 +169,7 @@ export function ModelsEditor(props: Props) {
       <ProjectSettingsOverrideControl
         settingsPath={PROJECT_SETTINGS_OVERLAY_COPY.settingsPath.providers}
         enabled={projectOverrideEnabled()}
-        disabled={busyOverride()}
+        disabled={busyOverride() || autoSave.saving() || !draft()}
         followingSummary={settingsSummary()}
         onChange={(enabled) => void applyProjectOverride(enabled)}
       />
@@ -205,7 +208,7 @@ export function ModelsEditor(props: Props) {
             const stored = props.settingsStore.state.modelPolicy;
             const changed = assignments && stored && !modelPoliciesEqual({ ...assignments, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
             const updated = await props.client.updateModelPolicySettings({
-              ...(changed ? assignmentPatch(assignments) : {}),
+              ...(changed ? assignmentPatch(assignments, stored) : {}),
               thinking_overrides,
             }, projectId);
             if (projectScope().projectId === projectId) props.settingsStore.actions.setModelPolicy(updated);

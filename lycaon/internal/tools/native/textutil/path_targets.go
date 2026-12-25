@@ -27,7 +27,7 @@ func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) [
 			continue
 		}
 		for _, value := range item.Option.Values {
-			add(value, (argv.Command == "sort" || argv.Command == "iconv") && item.Option.Key == "-o")
+			add(value, o.specs[argv.Command].WritingOption(item.Option.Key))
 		}
 	}
 	operands := argv.Operands()
@@ -44,10 +44,8 @@ func (o *Owners) pathTargets(argv commandprogram.BoundArgv, plan *preparedSed) [
 			add(operands[1], true)
 		}
 	case "awk":
-		if _, ok := argv.Last("-f"); !ok && len(operands) > 0 {
-			operands = operands[1:]
-		}
-		for _, operand := range operands {
+		_, inputs := awkOperands(argv)
+		for _, operand := range inputs {
 			add(operand, false)
 		}
 	case "sed":

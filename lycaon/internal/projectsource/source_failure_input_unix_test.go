@@ -11,13 +11,13 @@ import (
 )
 
 func TestFailedWriteReleasesObservationWithoutRestart(t *testing.T) {
-	service, p, row := pendingObservationWrite(t, sourceMutationPrepared)
+	service, p, row := pendingObservationWrite(t, SourceMutationPrepared)
 	path := filepath.Join(p.Roots[0].Path, "a.txt")
 	testutil.FailErr(t, "restore prepared input", os.WriteFile(path, []byte("before"), 0600))
 	testutil.FailErr(t, "deny parent writes", os.Chmod(p.Roots[0].Path, 0500))
 	_, err := service.resume(t.Context(), row)
 	testutil.FailErr(t, "restore parent mode", os.Chmod(p.Roots[0].Path, 0700))
-	if err == nil || row.Status != sourceMutationFailed {
+	if err == nil || row.Status != SourceMutationFailed {
 		t.Fatalf("failed effect retained observation scope: %s %v", row.Status, err)
 	}
 	testutil.FailErr(t, "external later write", os.WriteFile(path, []byte("outside later"), 0600))

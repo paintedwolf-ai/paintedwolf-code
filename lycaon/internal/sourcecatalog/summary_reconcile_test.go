@@ -132,7 +132,8 @@ func TestTreeStoreRetentionRemovesOnlyUnusedGenerations(t *testing.T) {
 	stale := time.Now().Add(-2 * defaultTreeStorePolicy().retention)
 	testutil.FailErr(t, "age live generation", os.Chtimes(live.file, stale, stale))
 	orphan := filepath.Join(c.Trees.treeDir, "0000deadbeef"+treeFileSuffix)
-	for _, path := range append([]string{orphan}, treeSidecarPaths(orphan)...) {
+	orphanFiles := []string{orphan, orphan + "-wal", orphan + "-shm", orphan + "-journal"}
+	for _, path := range orphanFiles {
 		testutil.FailErr(t, "write orphan generation", os.WriteFile(path, []byte("stale"), 0o600))
 		testutil.FailErr(t, "age orphan generation", os.Chtimes(path, stale, stale))
 	}
@@ -145,7 +146,7 @@ func TestTreeStoreRetentionRemovesOnlyUnusedGenerations(t *testing.T) {
 	if removed != 1 {
 		t.Fatalf("removed %d generations, want the one stale orphan", removed)
 	}
-	for _, path := range append([]string{orphan}, treeSidecarPaths(orphan)...) {
+	for _, path := range orphanFiles {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("stale orphan %s survived: err=%v", path, err)
 		}

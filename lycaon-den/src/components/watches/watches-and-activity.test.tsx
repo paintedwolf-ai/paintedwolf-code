@@ -10,7 +10,6 @@ import type {
   ActionDescriptor,
   AgentWatch,
   StandingWatch,
-  WatchCondition,
   WatchRun,
 } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
@@ -27,8 +26,13 @@ import {
   resetProjectBackgroundForTests,
 } from "../../project/project-background-store.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
+import { createPrimaryRootLookup, PrimaryRootContext } from "../shell/shell-scope.ts";
+import { createProjectsStore } from "../../store/projects-store.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { seedFromExistingStandingWatch, buildEditorSeedFromAgentWatch } from "../../watches/watch-schedule-preview.ts";
+import { draftFromSeed, normalizeDraft } from "../../watches/watch-draft.ts";
+import { viewerTimeZone } from "../../watches/watch-format.ts";
 import { mountStandingWatchNotices } from "../../watches/mount-standing-watch-notices.ts";
 import {
   deleteProjectStandingWatchAction,
@@ -53,7 +57,10 @@ import { ChatTabRail } from "../nav/ChatTabRail.tsx";
 import { ChatTopChromeStack } from "../nav/ChatTopChromeStack.tsx";
 import { ProjectContextZone } from "../nav/ProjectContextZone.tsx";
 import { ProjectRunningView } from "../project/ProjectRunningView.tsx";
+import { createActivityActions } from "./activity-actions.ts";
 import { ActivityLiveSection } from "./ActivityLiveSection.tsx";
+import type { ConditionDraft } from "../../watches/watch-conditions.ts";
+import { StandingWatchEditor } from "./StandingWatchEditor.tsx";
 import { StandingWatchConditionFields } from "./StandingWatchConditionFields.tsx";
 import { createWatchProposalSlot } from "./WatchProposalStack.tsx";
 
@@ -76,7 +83,7 @@ function makeAgentWatch(overrides: Partial<AgentWatch> = {}): AgentWatch {
     keepable: true,
     state: "live",
     revision: 1,
-    expires_at: "2026-05-01T00:00:00Z",
+    expires_at: new Date(Date.now() + 86400000).toISOString(),
     created_at: "2026-04-20T10:00:00Z",
     updated_at: "2026-04-20T10:00:00Z",
     ...overrides,
@@ -118,7 +125,7 @@ describe("standing watch run history", () => {
     const second = makeStandingWatch({ watch_id: "second-watch", name: "Second watch" });
     const [watch, setWatch] = createSignal(first);
     const run = (owner: StandingWatch, id: string, timestamp: string): WatchRun => ({
-      run_id: id, watch_id: owner.watch_id, watch_name: owner.name, project_id: owner.project_id,
+      sequence: 1, watch_state: owner.state, run_id: id, watch_id: owner.watch_id, watch_name: owner.name, project_id: owner.project_id,
       status: "completed", scheduled_at: timestamp, created_at: timestamp, missed_count: 0,
       spend_limit_nano_usd: owner.run_spend_limit_nano_usd, allow_unpriced: false,
     });
@@ -131,6 +138,7 @@ describe("standing watch run history", () => {
       .mockResolvedValueOnce({ runs: [run(first, "first", "2026-11-10T13:00:00Z")], next_cursor: "first-cursor" })
       .mockReturnValueOnce(oldPage)
       .mockResolvedValueOnce({ runs: [run(second, "latest", "2026-11-09T13:00:00Z")], next_cursor: "second-cursor" })
+      .mockRejectedValueOnce(new Error("Page unavailable"))
       .mockReturnValueOnce(finalPage);
     const client = stubClient({ listWatchRuns });
     render(() => <StandingWatchRunHistory projectId={PROJ_ID} watch={watch()} client={() => client} onOpenSession={vi.fn()} />);
@@ -152,8 +160,17 @@ describe("standing watch run history", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Load older runs" }));
     expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
-    resolveFinalPage({ runs: [run(second, "older", "2026-11-07T13:00:00Z")] });
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(listWatchRuns).toHaveBeenCalledTimes(5);
+    expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
+    const older = run(second, "older", "2026-11-07T13:00:00Z");
+    resolveFinalPage({ runs: [
+      { ...older, missed_count: 3, sequence: 4 }, older,
+      run(first, "foreign", "2026-11-06T13:00:00Z"),
+    ] });
     await screen.findByTestId("standing-watch-history-row-older");
+    expect(screen.getByTestId("standing-watch-history-missed-older").textContent).toContain("3");
     const rows = screen.getByTestId("standing-watch-history-list").querySelectorAll("li");
     expect([...rows].map(row => row.dataset.testid)).toEqual([
       "standing-watch-history-row-latest", "standing-watch-history-row-older",
@@ -168,6 +185,239 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     retainProjectWatchesProject(null);
     resetProjectBackgroundForTests();
     resetOpenRunningForTests();
+  });
+
+  function editWatch(existing: StandingWatch, client: LycaonClient) {
+    upsertStandingWatchInStore(existing);
+    const saved = vi.fn();
+    render(() => <StandingWatchEditor projectId={PROJ_ID} seed={seedFromExistingStandingWatch(existing)}
+      existingWatch={existing} client={() => client} canSave onSaved={saved} onCancel={vi.fn()}
+      onDiscard={vi.fn()} onReload={vi.fn()} />);
+    return { form: screen.getByTestId("standing-watch-editor"), saved };
+  }
+
+  it("keeps invalid drafts editable and submits only reviewed changes after a host refusal", async () => {
+    const existing = makeStandingWatch({ revision: 13, model_id: "", conditions: [{ kind: "timer", every_minutes: 60 }] });
+    const updated = { ...existing, daily_run_cap: 3, run_spend_limit_nano_usd: 100_000_000, revision: 14 };
+    const updateStandingWatch = vi.fn().mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce(updated);
+    const { form, saved } = editWatch(existing, stubClient({ updateStandingWatch }));
+    const cents = screen.getByLabelText<HTMLInputElement>("Spend per run (USD)");
+    const cap = screen.getByLabelText<HTMLInputElement>("Daily run cap");
+    const ceiling = screen.getByTestId("standing-watch-ceiling");
+    expect(ceiling.textContent).toContain("$16");
+    fireEvent.input(cents, { target: { value: "" } });
+    flush();
+    expect(ceiling.textContent).toBe("");
+    fireEvent.submit(form);
+    await waitFor(() => expect(document.activeElement).toBe(cents));
+    expect(cents.getAttribute("aria-describedby")).toBe(screen.getByTestId("standing-watch-editor-error").id);
+    expect(updateStandingWatch).not.toHaveBeenCalled();
+    fireEvent.input(cents, { target: { value: "0.10" } });
+    fireEvent.input(cap, { target: { value: "3" } });
+    flush();
+    expect(ceiling.textContent).toContain("$0.3");
+    fireEvent.click(screen.getByTestId("standing-watch-next-runs").querySelector("button")!);
+    flush();
+    const zone = screen.getByTestId<HTMLInputElement>("standing-watch-timezone-input");
+    fireEvent.input(zone, { target: { value: "" } });
+    flush();
+    fireEvent.submit(form);
+    await waitFor(() => expect(document.activeElement).toBe(zone));
+    expect(updateStandingWatch).not.toHaveBeenCalled();
+    fireEvent.input(zone, { target: { value: "UTC" } });
+    flush();
+    fireEvent.submit(form);
+    await waitFor(() => expect(updateStandingWatch).toHaveBeenCalledTimes(1));
+    await screen.findByTestId("standing-watch-editor-error");
+    expect(saved).not.toHaveBeenCalled();
+    expect(Number(cents.value)).toBe(0.1);
+    expect(cap.value).toBe("3");
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(updated));
+    expect(updateStandingWatch).toHaveBeenCalledTimes(2);
+    expect(updateStandingWatch).toHaveBeenLastCalledWith(PROJ_ID, existing.watch_id, {
+      revision: 13, daily_run_cap: 3, run_spend_limit_nano_usd: 100_000_000,
+    });
+  });
+
+  it("uses settled project folders for proposals and lets a timer move to an existing chat without a root", async () => {
+    const watch = makeAgentWatch({ standing_draft: { name: "Review", prompt: "Review changes" } });
+    const existing = makeStandingWatch({ model_id: "" });
+    const updateStandingWatch = vi.fn(async () => ({ ...existing, revision: 2,
+      target: { kind: "existing_chat", session_id: SESS_ID } }));
+    const client = stubClient({
+      listWatches: async () => ({ watches: [watch] }),
+      getProjectWatchSnapshot: async () => ({
+        watches: [{ watch_id: existing.watch_id, owner_kind: "person", project_id: PROJ_ID,
+          revision: existing.revision, standing_watch: existing }],
+        sequence: 1, runs: [], enabled_standing_total: 1,
+        daily_spend_cap_nano_usd: 16_000_000_000, has_unpriced_standing_watch: false,
+      }),
+      listWorkflows: async () => [], updateStandingWatch,
+    });
+    const projects = createProjectsStore(() => client, { onProjectEvent: () => () => undefined });
+    await refreshSessionWatches(client, SESS_ID);
+    await refreshProjectWatches(client, PROJ_ID);
+    const saved = vi.fn();
+    render(() => {
+      const primary = createPrimaryRootLookup(projects);
+      const slot = createWatchProposalSlot({ client: () => client, projectId: () => PROJ_ID,
+        sessionId: () => SESS_ID, announceLive: () => false });
+      return <PrimaryRootContext value={primary}>
+        {slot.children()}
+        <StandingWatchEditor projectId={PROJ_ID} seed={seedFromExistingStandingWatch(existing)}
+          existingWatch={existing} client={() => client} canSave onSaved={saved} onCancel={vi.fn()}
+          onDiscard={vi.fn()} onReload={vi.fn()} />
+      </PrimaryRootContext>;
+    });
+    const project = { id: PROJ_ID, name: "Notes", roots: [], outside_root_id: "", roots_generation: 1,
+      session_count: 1, starred: false, is_draft: false, promotion: null,
+      last_opened_at: watch.created_at, created_at: watch.created_at };
+    await screen.findByTestId("watch-proposal-keep-watch-1");
+    projects.load([project]);
+    await screen.findByTestId("watch-proposal-review-watch-1");
+    const form = screen.getByTestId("standing-watch-editor");
+    fireEvent.submit(form);
+    const target = screen.getByLabelText("Target");
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    expect(updateStandingWatch).not.toHaveBeenCalled();
+    expect(target.getAttribute("aria-describedby")).toBe(screen.getByTestId("standing-watch-editor-error").id);
+    fireEvent.click(target);
+    flush();
+    fireEvent.click(screen.getByRole("option", { name: "Existing chat" }));
+    flush();
+    fireEvent.input(screen.getByLabelText("Session ID"), { target: { value: SESS_ID } });
+    flush();
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, existing.watch_id, {
+      revision: existing.revision, target: { kind: "existing_chat", session_id: SESS_ID },
+    });
+    projects.upsert({ ...project, roots: [{ id: "attached", is_primary: true, path: "/notes", label: "Notes",
+      added_at: watch.created_at, kind: "attached" }] });
+    await screen.findByTestId("watch-proposal-keep-watch-1");
+  });
+
+  it("blocks a detached gate without remapping it, then clears it explicitly", async () => {
+    const gate = { kind: "file_change" as const, root_id: "b", path: "src", glob: "*.ts" };
+    const existing = makeStandingWatch({ gate, allow_unpriced: true, revision: 7 });
+    const a = { id: "a", label: "App", path: "/app" };
+    const b = { id: "b", label: "Lib", path: "/lib" };
+    let roots = [a, b];
+    const getProject = vi.fn(async () => ({ id: PROJ_ID, roots }));
+    const updateStandingWatch = vi.fn(async () => makeStandingWatch({ revision: 8, model_id: "" }));
+    const { form, saved } = editWatch(existing, stubClient({ getProject, updateStandingWatch, listWorkflows: async () => [] }));
+    const folder = screen.getByLabelText("Gate folder");
+    await waitFor(() => expect(folder.textContent).toContain("/lib"));
+    fireEvent.input(screen.getByLabelText("Gate glob"), { target: { value: "**/*.tsx" } });
+    flush();
+    roots = [a];
+    fireEvent.submit(form);
+    await screen.findByTestId("standing-watch-editor-error");
+    expect(updateStandingWatch).not.toHaveBeenCalled();
+    expect(getProject).toHaveBeenCalledTimes(2);
+    expect(folder.textContent).not.toContain("/app");
+    expect(screen.getByLabelText<HTMLInputElement>("Gate glob").value).toBe("**/*.tsx");
+    fireEvent.click(screen.getByLabelText("Gate"));
+    flush();
+    fireEvent.click(screen.getByRole("option", { name: "No gate" }));
+    flush();
+    fireEvent.click(screen.getByLabelText(/Allow unpriced models/));
+    fireEvent.input(screen.getByLabelText("Model (optional)"), { target: { value: "" } });
+    flush();
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, existing.watch_id, {
+      revision: 7, clear_gate: true, allow_unpriced: false, model_id: "",
+    });
+  });
+
+  it("preserves the later fold instant on sibling edits and requires review for mixed zones", async () => {
+    const now = Date.parse("2027-11-07T09:28:35Z");
+    const source = makeAgentWatch({
+      repeat: false, created_at: new Date(now).toISOString(),
+      expires_at: new Date(Date.now() + 86400000).toISOString(),
+      standing_draft: { name: "Review", prompt: "Prepare a report" },
+      conditions: [
+        { kind: "timer", time_zone: "America/Los_Angeles", delay_ms: 60000 },
+        { kind: "timer", time_zone: "Europe/London", every_minutes: 30 },
+      ],
+    });
+    const seed = buildEditorSeedFromAgentWatch(source, undefined, now);
+    expect(seed.timeZone).toBe("");
+    expect(seed.conditions[0]?.at).toBe("2027-11-07T09:30:00Z");
+    const draft = draftFromSeed(seed);
+    draft.timeZone = "America/Los_Angeles";
+    draft.conditions[1]!.every_minutes = "45";
+    expect(normalizeDraft(draft, [], ["default"], true, now)).toMatchObject({
+      conditions: [{ at: "2027-11-07T09:30:00Z" }, { every_minutes: 45 }],
+    });
+    const keepWatch = vi.fn();
+    const client = stubClient({ keepWatch, listWatches: async () => ({ watches: [source] }),
+      getProjectWatchSnapshot: async () => ({ watches: [] }) });
+    await refreshSessionWatches(client, SESS_ID);
+    const opened = vi.fn();
+    const unregister = registerOpenRunningStageSink(opened);
+    render(() => createWatchProposalSlot({ client: () => client, projectId: () => PROJ_ID,
+      sessionId: () => SESS_ID, announceLive: () => false }).children());
+    expect(screen.queryByTestId("watch-proposal-keep-watch-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("watch-proposal-review-watch-1"));
+    expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+      prefillFromWatch: expect.objectContaining({ handle: source.handle, reviewChanges: true }),
+    }));
+    expect(keepWatch).not.toHaveBeenCalled();
+    unregister();
+  });
+
+  it("requires disabled replacement ownership and keeps the reviewed revision and explicit clears", async () => {
+    const existing = makeStandingWatch({
+      state: "disabled", revision: 12, min_gap_minutes: 25, daily_run_cap: 3, allow_unpriced: true,
+      run_spend_limit_nano_usd: 1_230_000_000, target: { kind: "existing_chat", session_id: SESS_ID },
+      gate: { kind: "git_ref", root_id: "app", ref: "refs/heads/main" },
+    });
+    const watch = makeAgentWatch({ standing_draft: {
+      replaces: existing.watch_id, name: "Updated name", prompt: "Watch this",
+    } });
+    const updated = makeStandingWatch({ revision: 13, state: "enabled", gate: undefined });
+    const keepWatch = vi.fn(async () => ({
+      standing_watch: updated,
+      receipt: { handle: watch.handle, state: "terminal" as const, terminal_outcome: "kept" as const },
+    }));
+    const client = stubClient({
+      keepWatch, listWorkflows: async () => [],
+      getProject: async () => ({ id: PROJ_ID, roots: [{ id: "app", label: "App", path: "/app" }] }),
+    });
+    upsertStandingWatchInStore(existing);
+    upsertAgentWatchInStore(watch);
+    const saved = vi.fn();
+    const seed = buildEditorSeedFromAgentWatch(watch, existing, Date.now());
+    render(() => <StandingWatchEditor projectId={PROJ_ID} seed={seed} existingWatch={existing}
+      client={() => client} canSave onSaved={saved} onCancel={vi.fn()} onDiscard={vi.fn()} onReload={vi.fn()} />);
+    const form = screen.getByTestId("standing-watch-editor");
+    await waitFor(() => expect(screen.getByLabelText("Gate folder").textContent).toContain("/app"));
+    fireEvent.click(screen.getByLabelText("Gate"));
+    flush();
+    fireEvent.click(screen.getByRole("option", { name: "No gate" }));
+    fireEvent.input(screen.getByTestId("standing-watch-prompt-input"), { target: { value: "Changed prompt" } });
+    fireEvent.click(screen.getByLabelText(/Allow unpriced models/));
+    flush();
+    fireEvent.submit(form);
+    const takeover = screen.getByTestId("standing-watch-enable-takeover");
+    await waitFor(() => expect(document.activeElement).toBe(takeover));
+    expect(keepWatch).not.toHaveBeenCalled();
+    fireEvent.click(takeover);
+    upsertStandingWatchInStore({ ...existing, revision: 13 });
+    flush();
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(updated));
+    expect(keepWatch).toHaveBeenCalledOnce();
+    expect(keepWatch).toHaveBeenCalledWith(SESS_ID, watch.handle, {
+      revision: 12, enable: true, clear_gate: true, prompt: "Changed prompt", allow_unpriced: false,
+      min_gap_minutes: 25, daily_run_cap: 3, run_spend_limit_nano_usd: 1_230_000_000,
+      target: existing.target, workflow_id: "default", time_zone: "UTC",
+    });
   });
 
   it("stacks 4 proposals (2 oldest + overflow card) alongside an active session slot, supports Hide watermark reset, conflict Review changes, Keep, Edit and keep, and Dismiss", async () => {
@@ -207,7 +457,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const existing = makeStandingWatch({ revision: 2 });
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: vi.fn(async () => ({
+        getProjectWatchSnapshot: vi.fn(async () => ({
           watches: [
             {
               watch_id: existing.watch_id,
@@ -219,7 +469,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           ],
           daily_spend_cap_nano_usd: 16_000_000_000,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 1,
+          sequence: 1, runs: [], enabled_standing_total: 1,
         })),
       }),
       PROJ_ID,
@@ -267,11 +517,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       keepWatch,
       cancelWatch,
       listWatches: vi.fn(async () => ({ watches: [p1, p2, p3, p4] })),
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 0,
+        sequence: 1, runs: [], enabled_standing_total: 0,
       })),
     });
 
@@ -314,10 +564,10 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // Largest-unit wording on cards 1 & 2.
     expect(screen.getByTestId("watch-proposal-when-watch-1").textContent).toContain(
-      "Every 90 minutes · New chat each run · Up to $16 a day",
+      "Every 90 minutes · New chat each run · Estimated limit $16 a day",
     );
     expect(screen.getByTestId("watch-proposal-when-watch-2").textContent).toContain(
-      "Every week · New chat each run · Up to $16 a day",
+      "Every week · New chat each run · Estimated limit $16 a day",
     );
 
     // Hide overflow card -> hides only overflow card, proposals stay in store.
@@ -347,6 +597,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         screen.getByTestId("watch-proposal-conflict-watch-2").textContent,
       ).toBe("This watch changed since the proposal");
     });
+    expect(keepWatch).toHaveBeenCalledWith(SESS_ID, "watch-2", {
+      revision: 2, target: { kind: "new_chat" }, workflow_id: "default", model_id: "mock:fast",
+      min_gap_minutes: 15, run_spend_limit_nano_usd: 2_000_000_000, daily_run_cap: 8,
+      allow_unpriced: false, time_zone: "UTC",
+    });
     const reviewBtn = screen.getByTestId("watch-proposal-review-watch-2");
     expect(reviewBtn.textContent).toBe("Review changes");
     fireEvent.click(reviewBtn);
@@ -359,6 +614,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     fireEvent.click(screen.getByTestId("watch-proposal-keep-watch-1"));
     await waitFor(() => {
       expect(screen.queryByTestId("watch-proposal-card-watch-1")).toBeNull();
+    });
+    expect(keepWatch).toHaveBeenCalledWith(SESS_ID, "watch-1", {
+      target: { kind: "new_chat" }, workflow_id: "default", model_id: "",
+      min_gap_minutes: 15, run_spend_limit_nano_usd: 2_000_000_000, daily_run_cap: 8,
+      allow_unpriced: false, time_zone: viewerTimeZone(),
     });
     const dismissBtn = screen.getByTestId("watch-proposal-dismiss-watch-2");
     expect(dismissBtn.getAttribute("aria-label")).toBe("Dismiss proposal");
@@ -508,11 +768,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     applyProjectBackgroundSnapshot(PROJ_ID, { revision: 1, processes: [] });
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: vi.fn(async () => ({
+        getProjectWatchSnapshot: vi.fn(async () => ({
           watches: [],
           daily_spend_cap_nano_usd: 0,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 0,
+          sequence: 1, runs: [], enabled_standing_total: 0,
         })),
       }),
       PROJ_ID,
@@ -520,6 +780,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     let currentStanding = makeStandingWatch();
     const queuedRun: WatchRun = {
+      sequence: 1, watch_state: currentStanding.state,
       run_id: "00000000-0000-4000-8000-000000000301",
       watch_id: currentStanding.watch_id,
       watch_name: currentStanding.name,
@@ -568,7 +829,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       runStandingWatchNow,
       deleteStandingWatch,
       listWatchRuns,
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [
           {
             watch_id: currentStanding.watch_id,
@@ -580,7 +841,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         ],
         daily_spend_cap_nano_usd: 16_000_000_000,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 1,
+        sequence: 1, runs: [], enabled_standing_total: 1,
       })),
     });
 
@@ -637,7 +898,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     expect(screen.getByTestId("project-running-empty").textContent).toBe(
       "Nothing running or watching",
     );
-    fireEvent.click(screen.getByTestId("activity-empty-new-standing-watch"));
+    fireEvent.click(screen.getByTestId("activity-new-standing-watch"));
     flush();
 
     // Fill editor and verify live 3-run preview in time_zone.
@@ -648,6 +909,8 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     fireEvent.input(screen.getByTestId("standing-watch-prompt-input"), {
       target: { value: "Run full test suite" },
     });
+    flush();
+    fireEvent.click(screen.getByTestId("standing-watch-next-runs").querySelector("button")!);
     flush();
     fireEvent.input(screen.getByTestId("standing-watch-timezone-input"), {
       target: { value: "America/New_York" },
@@ -671,7 +934,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // Header spend line, queued run in Live, and run history with missed count + Open chat.
     expect(screen.getByTestId("activity-daily-spend-line").textContent).toBe(
-      "Up to $16 a day across 1 standing watch",
+      "Estimated limit $16 a day across 1 standing watch",
     );
     expect(
       screen.getByTestId(`activity-queued-run-${queuedRun.run_id}`).textContent,
@@ -713,6 +976,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // SSE delete settles the list, clears notice and dot, and updates the chat header.
     applyWatchUpdatedEvent({
+      sequence: 2,
       action: "deleted",
       watch_id: currentStanding.watch_id,
       owner_kind: "person",
@@ -743,11 +1007,16 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
   });
 
   it("covers condition field editors, disabled notices, watch actions, and live section rows", async () => {
-    const [conds, setConds] = createSignal<WatchCondition[]>([
-      { kind: "timer", every_minutes: 60 },
+    const [conds, setConds] = createSignal<ConditionDraft[]>([
+      { id: 0, kind: "timer", every_minutes: "60" },
     ]);
     render(() => (
       <StandingWatchConditionFields
+        fields={{
+          id: value => value, describedBy: () => undefined, retry: () => undefined,
+          folders: [{ id: "app", label: "App", path: "/app" }, { id: "repo", label: "Repo", path: "/repo" }],
+        }}
+        zone="UTC"
         conditions={conds()}
         highlighted={true}
         onChange={setConds}
@@ -757,6 +1026,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     fireEvent.click(screen.getByTestId("standing-watch-add-condition"));
     flush();
     expect(conds().length).toBe(2);
+    expect(conds()[1]?.every_minutes).toBe("");
 
     // Switch condition 1 timer mode -> calendar -> edit days + times -> at -> edit at -> interval.
     fireEvent.click(screen.getByLabelText("Condition 1 timer mode"));
@@ -773,7 +1043,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     flush();
     expect(conds()[0]?.calendar).toEqual({
       days: ["every_day"],
-      times: ["08:30", "17:30"],
+      times: "08:30, 17:30",
     });
 
     fireEvent.click(screen.getByLabelText("Condition 1 timer mode"));
@@ -791,15 +1061,16 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     flush();
     fireEvent.click(screen.getByRole("option", { name: "Git ref" }));
     flush();
-    fireEvent.input(screen.getByLabelText("Condition 1 git ref"), {
+    fireEvent.input(screen.getByLabelText("Condition 1 Git ref"), {
       target: { value: "refs/heads/release" },
     });
     flush();
-    fireEvent.input(screen.getByLabelText("Condition 1 root"), {
-      target: { value: "repo" },
-    });
+    fireEvent.click(screen.getByLabelText("Condition 1 folder"));
+    flush();
+    fireEvent.click(screen.getByRole("option", { name: /Repo/ }));
     flush();
     expect(conds()[0]).toEqual({
+      id: 0,
       kind: "git_ref",
       ref: "refs/heads/release",
       root_id: "repo",
@@ -818,6 +1089,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
     flush();
     expect(conds()[0]).toEqual({
+      id: 0,
       kind: "file_change",
       path: "packages/ui",
       glob: "**/*.tsx",
@@ -841,7 +1113,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     upsertStandingWatchInStore(disabledSW);
 
     const actionClient = stubClient({
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [
           {
             watch_id: disabledSW.watch_id,
@@ -853,7 +1125,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         ],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
-        enabled_standing_total: 0,
+        sequence: 1, runs: [], enabled_standing_total: 0,
       })),
       updateWatchDelivery: vi.fn(async (_sid, handle, req) =>
         makeAgentWatch({ handle, delivery: req.delivery, revision: 2 }),
@@ -871,7 +1143,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       runStandingWatchNow: vi.fn(async () => ({
         run_id: "00000000-0000-4000-8000-000000000401",
         watch_id: disabledSW.watch_id,
-        watch_name: disabledSW.name,
+        watch_name: disabledSW.name, sequence: 1, watch_state: "enabled" as const,
         project_id: PROJ_ID,
         status: "running" as const,
         scheduled_at: "2026-04-20T12:00:00Z",
@@ -917,11 +1189,13 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
+      disabledSW.revision,
     );
     await deleteProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
+      disabledSW.revision,
     );
 
     stopDisabledNotices();
@@ -930,6 +1204,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     // Exercise ActivityLiveSection directly with background processes, derived watches, active runs, and actions.
     const liveStanding = makeStandingWatch({ name: "Deploy check", revision: 2 });
     const activeRun: WatchRun = {
+      sequence: 1, watch_state: liveStanding.state,
       run_id: "00000000-0000-4000-8000-000000000501",
       watch_id: liveStanding.watch_id,
       watch_name: liveStanding.name,
@@ -942,6 +1217,9 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       allow_unpriced: false,
       created_at: "2026-04-20T12:00:00Z",
     };
+    const [unlinked, setUnlinked] = createSignal<WatchRun>({
+      ...activeRun, run_id: "unlinked", status: "pending", session_id: undefined,
+    });
     const derivedWatch = makeAgentWatch({
       handle: "watch-derived",
       derived: true,
@@ -1003,8 +1281,9 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const onSelectSW = vi.fn();
     const onPrefill = vi.fn();
 
+    const actions = createActivityActions(() => liveClient);
     render(() => (
-      <ActivityLiveSection
+      <ActivityLiveSection actions={actions}
         runningGroups={[
           {
             sessionId: SESS_ID,
@@ -1031,11 +1310,8 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           proposalReplace,
           proposalDismiss,
         ]}
-        activeRunBySession={
-          new Map([["sess-run", { watch: liveStanding, run: activeRun }]])
-        }
+        outstandingRuns={[activeRun, unlinked()]}
         standingById={new Map([[liveStanding.watch_id, liveStanding]])}
-        queuedRuns={[]}
         highlightedSessionId={SESS_ID}
         isDisconnected={false}
         isStopping={() => false}
@@ -1062,6 +1338,20 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     flush();
     expect(onStopProc).toHaveBeenCalledTimes(1);
 
+    const independent = screen.getByTestId("activity-queued-run-unlinked");
+    const open = independent.querySelector("button")!;
+    open.focus();
+    expect(independent.textContent).toContain("Pending");
+    flush(() => setUnlinked(run => ({ ...run, status: "queued", reserved_at: run.created_at })));
+    expect(independent.textContent).toContain("Starting");
+    expect(document.activeElement).toBe(open);
+    flush(() => setUnlinked(run => ({ ...run, status: "running" })));
+    expect(independent.querySelectorAll("button")).toHaveLength(1);
+    expect(independent.textContent).toContain("Running");
+    fireEvent.click(open);
+    expect(onOpenChat).toHaveBeenCalledTimes(1);
+    expect(onSelectSW).toHaveBeenCalledWith(liveStanding.watch_id);
+
     fireEvent.click(screen.getByTestId("activity-live-run-watch-sess-run"));
     flush();
     expect(onSelectSW).toHaveBeenCalledWith(liveStanding.watch_id);
@@ -1072,12 +1362,16 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     fireEvent.click(screen.getByTestId("activity-watch-cancel-watch-keepable"));
     flush();
+    expect(liveCancelWatch).toHaveBeenCalledWith(SESS_ID, plainKeepable.handle);
+    expect(screen.getByTestId<HTMLButtonElement>("activity-watch-cancel-watch-keepable").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("activity-proposal-keep-watch-prop-live").disabled).toBe(false);
     await waitFor(() => {
       expect(
         screen.getByTestId("activity-watch-error-watch-keepable").textContent,
       ).toBe("cancel failed");
     });
 
+    expect(screen.getByTestId<HTMLButtonElement>("activity-watch-cancel-watch-keepable").disabled).toBe(false);
     fireEvent.click(screen.getByTestId("activity-proposal-edit-watch-prop-live"));
     flush();
     expect(onPrefill).toHaveBeenCalledWith(proposalReplace);
@@ -1088,7 +1382,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       expect(liveKeepWatch).toHaveBeenCalledWith(
         SESS_ID,
         "watch-prop-live",
-        { revision: 2 },
+        {
+          revision: 2, target: { kind: "new_chat" }, workflow_id: "default", model_id: "mock:fast",
+          min_gap_minutes: 15, allow_unpriced: false, daily_run_cap: 8,
+          run_spend_limit_nano_usd: 2_000_000_000, time_zone: "UTC",
+        },
       );
     });
 

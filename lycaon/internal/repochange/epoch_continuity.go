@@ -25,10 +25,10 @@ func normalizeDebouncedChanges(projectDir, key string, changes []WorktreeChange,
 		if path == "" {
 			continue
 		}
-		if source == SourceWatcher && path != "." && IsPrivatePath(filepath.Join(projectDir, path)) {
+		if source == SourceWatcher && path != "." && privateWatcherNotice(projectDir, path) {
 			continue
 		}
-		normalized = append(normalized, WorktreeChange{Path: path, Kind: change.Kind})
+		normalized = append(normalized, WorktreeChange{Path: path, Kind: change.Kind, Source: source})
 	}
 	return normalized
 }

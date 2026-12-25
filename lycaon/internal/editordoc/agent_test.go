@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -34,7 +35,7 @@ func newAgentFixture(t *testing.T, files map[string]string) agentFixture {
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	store := NewStore(sqlDB)
 	recorder := &captureRecorder{Store: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})}
-	service := New(store, recorder, recorder.History, fixedRoots{p: p})
+	service := New(store, recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	changes := &[]Change{}
 	service.SetOnChange(func(_ context.Context, c Change) { *changes = append(*changes, c) })
@@ -225,7 +226,7 @@ func newLedgerAgentFixture(t *testing.T, files map[string]string) (agentFixture,
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	store := NewStore(sqlDB)
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(store, ledger, ledger.History, fixedRoots{p: p})
+	service := New(store, ledger, ledger.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	changes := &[]Change{}
 	service.SetOnChange(func(_ context.Context, c Change) { *changes = append(*changes, c) })
@@ -285,8 +286,8 @@ func TestApplyAgentEditOnDivergedDocumentRetainsTheEdit(t *testing.T) {
 	}
 	restorable, err := ledger.History.ReadRestorableVersion(t.Context(), f.project.ID, result.HeldVersionID)
 	testutil.FailErr(t, "read restorable", err)
-	if text, ok := restorable.Text(); !ok || text != "typed agent\n" {
-		t.Fatalf("restorable text = %q ok = %v, want the held edit", text, ok)
+	if text, err := restorable.Text(); err != nil || text != "typed agent\n" {
+		t.Fatalf("restorable text = %q, %v, want the held edit", text, err)
 	}
 	if f.disk(t, "a.txt") != "outside\xff\n" {
 		t.Fatalf("held apply wrote disk: %q", f.disk(t, "a.txt"))
@@ -304,8 +305,8 @@ func TestDiscardLeavesTheHeldEditRestorable(t *testing.T) {
 	}
 	restorable, err := ledger.History.ReadRestorableVersion(t.Context(), f.project.ID, result.HeldVersionID)
 	testutil.FailErr(t, "read restorable", err)
-	if text, ok := restorable.Text(); !ok || text != "typed agent\n" {
-		t.Fatalf("discard destroyed the held edit: text = %q ok = %v", text, ok)
+	if text, err := restorable.Text(); err != nil || text != "typed agent\n" {
+		t.Fatalf("discard destroyed the held edit: text = %q, %v", text, err)
 	}
 }
 

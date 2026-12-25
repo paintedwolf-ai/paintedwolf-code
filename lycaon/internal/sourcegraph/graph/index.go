@@ -7,6 +7,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type document struct {
@@ -42,6 +44,35 @@ type binding struct {
 	doc                   *document
 	index                 int
 	kind, name, qualified string
+	at                    place
+}
+
+// place is where a name is spelled: bytes of one syntax node. The zero place
+// belongs to a name that the source does not spell on its own.
+type place struct{ node, start, end int }
+
+func (u *unit) whole(i int) place {
+	if i <= 0 {
+		return place{}
+	}
+	return place{i, u.nodes[i].Start, u.nodes[i].End}
+}
+
+// spelled finds a name that fills a node, alone, quoted or after a fixed lead.
+func (u *unit) spelled(i int, name, lead string) place {
+	at := u.whole(i)
+	switch raw := u.raw(i); {
+	case at.node == 0 || name == "":
+		return place{}
+	case raw == name:
+	case raw == `"`+name+`"` || raw == "'"+name+"'":
+		at.start, at.end = at.start+1, at.end-1
+	case lead != "" && raw == lead+name:
+		at.start += len(lead)
+	default:
+		return place{}
+	}
+	return at
 }
 
 func (b binding) id() string { return b.doc.ids[b.index] }
@@ -166,13 +197,13 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.names[i] = pointers.pointer(d, i)
 		}
 		if i != 0 && d.unit.file.Lang == "json" && a.request["edges"] && has("object array", d.unit.nodes[v.Parent].Kind) {
-			d.edge(v.Parent, i, "member", "proven")
+			d.edge(v.Parent, i, relation.EdgeMember, "proven")
 		}
 		if a.request["nodes"] {
 			a.emit("nodes", d.ids[i], v.Kind, nullable(d.names[i]), u.file.Path, int64(v.Line), int64(v.Column), int64(v.Start), int64(v.End), d.id(v.Parent), u.file.Lang)
 		}
 		if i != 0 && a.request["edges"] {
-			d.edge(v.Parent, i, "contains", "proven")
+			d.edge(v.Parent, i, relation.EdgeContains, "proven")
 		}
 	}
 	if len(u.text) > 0 && !u.malformed {
@@ -211,7 +242,7 @@ func (d *document) identify(i int, tag Declaration) {
 		if owner == "" {
 			owner = d.unit.file.Path
 		}
-		d.define(0, "module", owner, owner)
+		d.define(0, "module", owner, owner, place{})
 		return
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
@@ -250,13 +281,13 @@ func (d *document) identify(i int, tag Declaration) {
 	case kind == "":
 		return
 	}
+	named := d.unit.declarationName(i)
 	if name == "" {
-		j := d.unit.field(i, "name", "declarator", "operator")
-		if j < 0 {
-			j = d.unit.firstName(i)
-		}
-		if j >= 0 && d.unit.nodes[j].Kind == "function_declarator" {
-			j = d.unit.field(j, "declarator")
+		j := named
+		if d.unit.field(i, "name", "declarator") < 0 {
+			if j = d.unit.field(i, "operator"); j < 0 {
+				j = d.unit.firstName(i)
+			}
 		}
 		name = d.unit.name(j)
 	}
@@ -274,10 +305,16 @@ func (d *document) identify(i int, tag Declaration) {
 	if prefix != "" {
 		prefix += "."
 	}
-	d.define(i, kind, name, prefix+name)
+	var at place
+	if d.provider.scope == structural {
+		at = d.labelPlace(i, name)
+	} else if d.unit.raw(named) == name {
+		at = d.unit.whole(named)
+	}
+	d.define(i, kind, name, prefix+name, at)
 }
-func (d *document) define(i int, kind, name, qualified string) {
-	b := binding{d, i, kind, name, qualified}
+func (d *document) define(i int, kind, name, qualified string, at place) {
+	b := binding{d, i, kind, name, qualified, at}
 	d.definitions[i] = b
 	d.names[i] = name
 	k := symbol{d.owner[i], name}

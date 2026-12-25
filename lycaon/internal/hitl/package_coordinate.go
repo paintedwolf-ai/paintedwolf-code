@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PackageCoordinatePattern formats package execution metadata into a deterministic
@@ -25,7 +26,7 @@ func PackageCoordinatePattern(exec *packageexec.Execution) string {
 		name := strings.TrimSpace(pkg.Name)
 		nonce := strings.TrimSpace(pkg.ResolutionNonce)
 		coord := manager + ":" + op + ":" + system + ":" + name + ":" + version
-		if pkg.Status != packageexec.IdentityResolved && nonce != "" {
+		if pkg.Status != api.PackageIdentityResolved && nonce != "" {
 			coord += ":" + nonce
 		}
 		parts = append(parts, coord)

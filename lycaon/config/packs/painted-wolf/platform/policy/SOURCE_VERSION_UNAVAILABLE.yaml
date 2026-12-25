@@ -3,9 +3,8 @@ id: SOURCE_VERSION_UNAVAILABLE
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - source_history
-    - restore_version
+  x-paintedwolf-tools:
+    - {argument: version_id}
 requires_facts: [paintedwolf.detail, paintedwolf.rejection_code, paintedwolf.side, paintedwolf.state]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_UNAVAILABLE"
 effect: block

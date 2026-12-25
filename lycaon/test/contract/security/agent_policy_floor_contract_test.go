@@ -12,8 +12,9 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -76,8 +77,8 @@ func TestProjectAgentPolicyAsksWhileHostStateDenies(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "Evaluate host sink", err)
-	if res == nil || !res.Denied || res.DenyCode != isolation.CodeControlPlaneDenied {
-		t.Fatalf("host state want %s, got %+v", isolation.CodeControlPlaneDenied, res)
+	if res == nil || !res.Denied || res.DenyCode.String() != policycode.SandboxControlPlaneDenied.String() {
+		t.Fatalf("host state want %s, got %+v", policycode.SandboxControlPlaneDenied, res)
 	}
 
 	for _, free := range []string{
@@ -98,7 +99,7 @@ func TestProjectAgentPolicyAsksWhileHostStateDenies(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "Evaluate "+free, err)
-		if res != nil && res.Denied && res.DenyCode != isolation.CodeControlPlaneDenied {
+		if res != nil && res.Denied && res.DenyCode.String() != policycode.SandboxControlPlaneDenied.String() {
 			t.Errorf("%s denied with %s", free, res.DenyCode)
 		}
 	}

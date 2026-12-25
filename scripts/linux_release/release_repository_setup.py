@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from . import repository_setup, repository_setup_admission
+from .support_matrix import setup_packages
 from .openpgp import selection
 from .release_repositories import ReleaseAuthority, public_linux
 from .release_signing import private_key
@@ -30,7 +31,7 @@ def assemble(generations: Path, artifacts: Path, output: Path, version: str, sou
         prepared = Path(temporary)
         for channel in channels:
             authority = ReleaseAuthority(artifacts, version, source_commit, channel, base_url, None)
-            for family in ("deb", "rpm"):
+            for family in setup_packages():
                 directory = generations / channel / family
                 manifest = json.loads((directory / "generation.json").read_bytes())
                 if manifest.get("family") != family:

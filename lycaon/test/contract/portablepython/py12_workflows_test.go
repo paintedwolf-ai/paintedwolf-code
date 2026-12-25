@@ -49,8 +49,7 @@ func copyPY12Fixture(t *testing.T, wsDir, name string) {
 
 func newPY12Service(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
-	requireStrict := os.Getenv("PW_REQUIRE_PY12") == "1" || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
-	if requireStrict {
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 		if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 			t.Fatalf("%s must be UNSET during PY12 qualification", portablepython.EnvImageDir)
 		}
@@ -71,10 +70,7 @@ func newPY12Service(t *testing.T, receiptDir string) *portablepython.Service {
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if requireStrict {
-			t.Fatalf("failed to initialize PY12 Portable Python service: %v", err)
-		}
-		t.Skipf("no staged Portable Python service available (set LYCAON_ENGINE_ROOT): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 
@@ -106,7 +102,7 @@ func runPY12Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectSubprocess || op.Family == pythonruntime.EffectHTTP {
 				forbiddenOps = append(forbiddenOps, fmt.Sprintf("%s:%s", op.Family, op.Operation))
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py12_offline_parsing_only"}
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py12_offline_parsing_only"}
 			}
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},
@@ -901,7 +897,7 @@ assert m is not None and m["status"] == 504
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 				if op.Target.RelPath == "secret_denied.txt" {
-					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py12_denied_workspace_read"}
+					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py12_denied_workspace_read"}
 				}
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},

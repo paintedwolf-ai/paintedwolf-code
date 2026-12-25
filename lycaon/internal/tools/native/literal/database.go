@@ -42,7 +42,7 @@ func (inv *invocation) databaseFile(e workspace.Entry, metadata bool) (fseffect.
 		tc := inv.paths.ToolContext()
 		info, err := tc.Host.Databases.Metadata(inv.ctx, projectpaths.DatabaseDir(tc), e, projectpaths.DatabaseBudget{Memory: inv.owners.Revisions.Memory})
 		if err != nil {
-			return fseffect.EntryStat{}, workspace.ErrUnavailable
+			return fseffect.EntryStat{}, err
 		}
 		stat.Size = info.Size
 		if !info.UpdatedAt.IsZero() {
@@ -87,7 +87,7 @@ func (inv *invocation) databaseChildren(opts lsOptions, visited *int64, maximum 
 		if err != nil {
 			return nil, false, err
 		}
-		children = append(children, lsEntry{name: e.Name, stat: stat})
+		children = append(children, lsEntry{name: e.Name, stat: stat, database: filepath.Join(projectpaths.DatabaseDir(inv.paths.ToolContext()), e.Name)})
 	}
 	return children, true, nil
 }

@@ -42,14 +42,14 @@ func oarContentSegment(
 		Content:   content,
 		Role:      oarContentRole(role, authority),
 		Origin:    oarContentOrigin(origin),
-		Authority: oarContentAuthority(authority),
-		TrustTier: oarContentTrustTier(trustTier),
+		Authority: authority,
+		TrustTier: trustTier,
 		Source:    source,
 	}
 }
 
 func oarContentRole(role api.MessageRole, authority api.ContentAuthority) string {
-	if authority == api.ContentAuthorityDeveloper {
+	if authority.Effective() == api.ContentAuthorityDeveloper {
 		return "developer"
 	}
 	switch role {
@@ -82,32 +82,8 @@ func oarContentOrigin(origin api.MessageOrigin) string {
 		return "resource"
 	case api.MessageOriginRetrieval:
 		return "retrieval"
-	default:
+	case api.MessageOriginUnknown:
 		return "unknown"
-	}
-}
-
-func oarContentAuthority(authority api.ContentAuthority) string {
-	switch authority {
-	case api.ContentAuthoritySystem:
-		return "system"
-	case api.ContentAuthorityDeveloper:
-		return "developer"
-	case api.ContentAuthorityUser:
-		return "user"
-	case api.ContentAuthorityUnknown, "":
-		return "unknown"
-	default:
-		return "none"
-	}
-}
-
-func oarContentTrustTier(trustTier api.ContentTrustTier) string {
-	switch trustTier {
-	case api.ContentTrustTierTrusted:
-		return "trusted"
-	case api.ContentTrustTierUntrusted:
-		return "untrusted"
 	default:
 		return "unknown"
 	}

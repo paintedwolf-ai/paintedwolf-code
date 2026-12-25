@@ -1,0 +1,19 @@
+# DetectionPackRejectCode — why a project detection-pack overlay row was refused.
+name: DetectionPackRejectCode
+go_const_prefix: DetectionPackReject
+description: >-
+  Why a project detection-pack row was refused. Clients branch on this rather
+  than on detail.
+values:
+  - id: project_unknown_id
+    go: ProjectUnknownID
+    comment: the row named a pack that is not installed.
+  - id: project_fields_forbidden
+    comment: the row set a field other than id.
+  - id: project_unreadable
+    comment: the overlay file could not be read or parsed.
+  - id: duplicate_id
+    go: DuplicateID
+    comment: the id appears more than once.
+  - id: invalid_entry
+    comment: the row is not a valid pack entry.

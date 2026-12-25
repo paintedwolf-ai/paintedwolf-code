@@ -643,3 +643,28 @@ func TestCredentialStoreConnectionModeDoesNotExpandActionConnections(t *testing.
 		t.Fatalf("connections = %+v, want empty ConnectionRequest", resolution.Connections)
 	}
 }
+
+func TestResourceProbePathsRequireBoundCatalogTokens(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	env := discoveryEnvironment{homeDir: filepath.Join(root, "home"), configDir: filepath.Join(root, "config"), runtimeDir: filepath.Join(root, "runtime")}
+	for token, dir := range map[string]string{"home": env.homeDir, "config_dir": env.configDir, "runtime_dir": env.runtimeDir} {
+		template := "{" + token + "}/probe"
+		got, ok := expandPath(template, env)
+		if !validPathTemplate(template) || !ok || got != filepath.Join(dir, "probe") {
+			t.Errorf("template %q expanded to %q, %t", template, got, ok)
+		}
+		if _, ok := expandPath(template, discoveryEnvironment{}); ok {
+			t.Errorf("unbound template %q admitted", template)
+		}
+	}
+	for _, template := range []string{"relative/probe", "{home}/{unknown}", "{home}/unclosed{", "{home}/orphan}"} {
+		if _, ok := expandPath(template, env); ok || validPathTemplate(template) {
+			t.Errorf("malformed template %q admitted", template)
+		}
+	}
+	env.homeDir = "{config_dir}"
+	if _, ok := expandPath("{home}/probe", env); ok {
+		t.Error("environment supplied a second template expansion")
+	}
+}

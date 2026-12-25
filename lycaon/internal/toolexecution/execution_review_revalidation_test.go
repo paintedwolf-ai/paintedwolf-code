@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -148,7 +149,7 @@ func TestExecutionReviewHonorsReviewedReasonAndLaterDeny(t *testing.T) {
 				}
 			} else if scenario.deny {
 				reject := toolrejection.AsToolReject(err)
-				if reject == nil || reject.Code != "APPROVAL_RULE_DENIED" || len(entered) != 0 {
+				if reject == nil || reject.Code != policycode.ApprovalRuleDenied || len(entered) != 0 {
 					t.Fatalf("late deny did not stop handler: err=%v entered=%d", err, len(entered))
 				}
 			} else {

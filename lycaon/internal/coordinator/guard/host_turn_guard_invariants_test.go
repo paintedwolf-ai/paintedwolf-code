@@ -1,9 +1,6 @@
 package guard_test
 
 import (
-	"github.com/lycaon/lycaon/internal/testutil/guardtest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"strings"
 	"testing"
 
@@ -11,6 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil/guardtest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,7 +70,7 @@ func TestHostTurnGuard_fullChainMatrix(t *testing.T) {
 				if block {
 					t.Fatalf("idle report must pass guard on %s, got reject=%q", s.surface, reject)
 				}
-			} else if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+			} else if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 				t.Fatalf("idle prose must require a tool terminal on %s, got reject=%q block=%v", s.surface, reject, block)
 			}
 
@@ -80,7 +80,7 @@ func TestHostTurnGuard_fullChainMatrix(t *testing.T) {
 				t.Fatalf("ungrounded prose must not block on %s (non-closeout prose surface), got reject=%q", s.surface, reject)
 			case s.closeoutJSON && block:
 				t.Fatalf("ungrounded envelope json on %s must pass guard, got reject=%q block=%v", s.surface, reject, block)
-			case !s.finishesProse && (!block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode)):
+			case !s.finishesProse && (!block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String())):
 				t.Fatalf("ungrounded prose must require a tool terminal on %s, got reject=%q block=%v", s.surface, reject, block)
 			}
 
@@ -122,7 +122,7 @@ func TestHostTurnGuard_readScoutSynthesisFinish(t *testing.T) {
 		t.Fatalf("ungrounded read-scout synthesis must pass structural guard, got reject=%q block=%v", reject, block)
 	}
 	writerHistory := groundedLegHistory(orchestration.ProfileImplementer)
-	if reject, block := chain(writerHistory, surface.SurfaceImplementDispatch, grounded); !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if reject, block := chain(writerHistory, surface.SurfaceImplementDispatch, grounded); !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("writer leg on dispatch must require a tool terminal, got reject=%q block=%v", reject, block)
 	}
 }
@@ -140,7 +140,7 @@ func TestHostTurnGuard_hostCycleOpenPlanBlocksProse(t *testing.T) {
 		prose,
 		nil, toolcontract.SurfaceImplementInvestigate, true, state, rejectFmt, guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("host cycle with open plan must block investigate prose, got reject=%q block=%v", reject, block)
 	}
 
@@ -150,7 +150,7 @@ func TestHostTurnGuard_hostCycleOpenPlanBlocksProse(t *testing.T) {
 		prose,
 		nil, "implement_routing", true, state, rejectFmt, guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("host cycle with open plan must block routing prose, got reject=%q block=%v", reject, block)
 	}
 }

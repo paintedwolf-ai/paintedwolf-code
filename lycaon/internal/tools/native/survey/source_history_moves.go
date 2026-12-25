@@ -102,7 +102,7 @@ func movedBase(
 	case baseline.Kind != "" && baseline.HasBefore:
 		compared.Before, compared.HasBefore = baseline.Before, true
 	case predecessor != nil:
-		compared.Before, compared.HasBefore = predecessor.Content, sideReadable(*predecessor)
+		compared.Before, compared.HasBefore = predecessor.Content, predecessor.Availability.IsTextComparable()
 	default:
 		compared.HasBefore = false
 	}

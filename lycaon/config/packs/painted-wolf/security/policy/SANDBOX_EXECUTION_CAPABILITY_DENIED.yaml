@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_EXECUTION_CAPABILITY_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:execution_capability
+x-paintedwolf-families: [isolation]
 message: The person did not approve this execution capability.
 what: The person did not approve this execution capability.
 cause: The requested process control or host execution was denied, canceled, or expired.

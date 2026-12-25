@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/config"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -17,22 +16,13 @@ import (
 // and its invoke rules; the tool surface comes from the workflow manifest or the
 // session's agent.
 type PostureSpec struct {
-	CommandEffects toolcontract.CommandEffects `yaml:"-"`
-	ID             api.SessionPosture          `yaml:"-"`
-	Description    string                      `yaml:"description"`
-	Rules          []string                    `yaml:"rules"`
-	Label          string                      `yaml:"label"`
-}
-
-type posturesFile struct {
-	Postures map[string]postureEntryYAML `yaml:"postures"`
-}
-
-type postureEntryYAML struct {
-	CommandEffects []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	Description    string                            `yaml:"description"`
-	Rules          []string                          `yaml:"rules"`
-	Label          string                            `yaml:"label"`
+	CommandEffects  toolcontract.CommandEffects `yaml:"-"`
+	ID              api.SessionPosture          `yaml:"-"`
+	RequiresAgent   bool                        `yaml:"requires_agent"`
+	SurfaceTemplate string                      `yaml:"surface_template"`
+	Description     string                      `yaml:"description"`
+	Rules           []string                    `yaml:"rules"`
+	Label           string                      `yaml:"label"`
 }
 
 // PostureRegistry resolves posture id → default rules.
@@ -40,44 +30,37 @@ type PostureRegistry struct {
 	entries map[api.SessionPosture]PostureSpec
 }
 
-// LoadPostureRegistry reads the shipped session postures.
+// LoadPostureRegistry reads the shipped session postures via the shared posture decoder.
 func LoadPostureRegistry() (*PostureRegistry, error) {
-	data, err := config.Read(config.SessionPostures)
+	decoded, err := sessionposture.LoadCatalog()
 	if err != nil {
 		return nil, err
 	}
-	var raw posturesFile
-	if err := config.DecodeYAML(data, &raw); err != nil {
-		return nil, err
-	}
-	if len(raw.Postures) == 0 {
-		return nil, fmt.Errorf("session-postures: postures required")
-	}
-	entries := make(map[api.SessionPosture]PostureSpec, len(raw.Postures))
-	for id, entry := range raw.Postures {
-		id = strings.TrimSpace(id)
-		if !sessionposture.ValidSessionPosture(id) {
-			return nil, fmt.Errorf("session-postures: unknown posture %q", id)
-		}
-		posture := api.SessionPosture(id)
-		effects, err := toolcontract.NewCommandEffects(entry.CommandEffects...)
+	entries := make(map[api.SessionPosture]PostureSpec, len(decoded))
+	for posture, entry := range decoded {
+		effects, err := parseCommandEffectClasses(entry.CommandEffects)
 		if err != nil {
-			return nil, fmt.Errorf("posture %q command effects: %w", id, err)
+			return nil, fmt.Errorf("posture %q command effects: %w", posture, err)
 		}
 		entries[posture] = PostureSpec{
-			ID:             posture,
-			CommandEffects: effects,
-			Description:    strings.TrimSpace(entry.Description),
-			Rules:          append([]string(nil), entry.Rules...),
-			Label:          strings.TrimSpace(entry.Label),
-		}
-	}
-	for _, p := range sessionposture.AllSessionPostures() {
-		if _, ok := entries[p]; !ok {
-			return nil, fmt.Errorf("session-postures: missing posture %q", p)
+			ID:              posture,
+			CommandEffects:  effects,
+			RequiresAgent:   entry.RequiresAgent,
+			SurfaceTemplate: entry.SurfaceTemplate,
+			Description:     entry.Description,
+			Rules:           append([]string(nil), entry.Rules...),
+			Label:           entry.Label,
 		}
 	}
 	return &PostureRegistry{entries: entries}, nil
+}
+
+func parseCommandEffectClasses(names []string) (toolcontract.CommandEffects, error) {
+	classes := make([]toolcontract.CommandEffectClass, len(names))
+	for i, name := range names {
+		classes[i] = toolcontract.CommandEffectClass(name)
+	}
+	return toolcontract.NewCommandEffects(classes...)
 }
 
 func mergePostureOverlay(base *PostureRegistry, projectDir string) (*PostureRegistry, error) {
@@ -99,23 +82,18 @@ func mergePostureOverlay(base *PostureRegistry, projectDir string) (*PostureRegi
 	if err != nil {
 		return nil, err
 	}
-	var raw posturesFile
-	if err := config.DecodeYAML(data, &raw); err != nil {
+	decoded, err := sessionposture.DecodeCatalog(data, "project postures")
+	if err != nil {
 		return nil, err
 	}
 	out := &PostureRegistry{entries: map[api.SessionPosture]PostureSpec{}}
 	for k, v := range base.entries {
 		out.entries[k] = v
 	}
-	for id, entry := range raw.Postures {
-		id = strings.TrimSpace(id)
-		if !sessionposture.ValidSessionPosture(id) {
-			return nil, fmt.Errorf("project postures: unknown posture %q", id)
-		}
-		posture := api.SessionPosture(id)
+	for posture, entry := range decoded {
 		cur := out.entries[posture]
-		if entry.CommandEffects != nil {
-			restriction, err := toolcontract.NewCommandEffects(entry.CommandEffects...)
+		if entry.CommandEffectsSet {
+			restriction, err := parseCommandEffectClasses(entry.CommandEffects)
 			if err != nil {
 				return nil, err
 			}
@@ -124,11 +102,11 @@ func mergePostureOverlay(base *PostureRegistry, projectDir string) (*PostureRegi
 		if len(entry.Rules) > 0 {
 			cur.Rules = append([]string(nil), entry.Rules...)
 		}
-		if d := strings.TrimSpace(entry.Description); d != "" {
-			cur.Description = d
+		if entry.Description != "" {
+			cur.Description = entry.Description
 		}
-		if l := strings.TrimSpace(entry.Label); l != "" {
-			cur.Label = l
+		if entry.Label != "" {
+			cur.Label = entry.Label
 		}
 		cur.ID = posture
 		out.entries[posture] = cur
@@ -193,7 +171,3 @@ func (r *PostureRegistry) List() []PostureSpec {
 	}
 	return out
 }
-
-// AllSessionPostures is the closed posture enum.
-
-// ValidSessionPosture reports whether s is a known SessionPosture value.

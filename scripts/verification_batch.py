@@ -14,9 +14,10 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history
 from verification_plan import compatibility, outcome_exit
-from verification_resources import blocked_reason, foreground_git_environment, order_of
+from verification_resources import blocked_reason, explain_block, foreground_git_environment, order_of
+from verification_lifecycle.grants import minimum
 from verification_health import annotate, identity, owner_identity, report
-from artifact_paths import artifact_root
+from artifact_paths import artifact_root, run_root
 from verification_state import read_json, read_optional, write_json
 from verification_lifecycle.terminal import Capability, TerminalSettlement
 from verification_lifecycle.completion import Witness, recovered_outcome, sealed_receipt
@@ -83,10 +84,15 @@ def waiting_admissions(entry):
             for spec in admissions(entry)]
 
 
+def admission_block(entry, records):
+    """A request can make progress once any of its stages could start; the detail explains its first wait."""
+    details = [explain_block({**spec, "ticket": "~"}, records) for spec in waiting_admissions(entry)]
+    return None if None in details else details[0]
+
+
 def admission_blocked(entry, records):
-    """A request can make progress once any of its stages could start; the reason names its first stage's wait."""
-    reasons = [blocked_reason({**spec, "ticket": "~"}, records) for spec in waiting_admissions(entry)]
-    return None if None in reasons else reasons[0]
+    detail = admission_block(entry, records)
+    return detail["reason"] if detail is not None else None
 
 
 def batch_prefix(entries, operations):
@@ -121,9 +127,60 @@ def status_details(queue):
     waiting = [entry for entry in status["runs"] if entry["state"] == "queued" and entry.get("kind") == "request"
                and entry["ticket"] not in members]
     eligible = batch_prefix(status["runs"], status["operations"])
-    reservations = {operation.get("batch"): operation for operation in status["operations"]}
+    reservations_by_batch = {}
+    for operation in status["operations"]:
+        batch_ticket = operation.get("batch")
+        if batch_ticket is not None:
+            reservations_by_batch.setdefault(batch_ticket, []).append(operation)
     label = lambda entry: f"{entry['name']} ({entry['ticket']})"
     for entry in status["runs"]:
+        entry["scheduler_revision"] = entry.get("scheduler_revision") or "unknown"
+        entry_reservations = reservations_by_batch.get(entry["ticket"], [])
+        reservation = entry_reservations[0] if entry_reservations else None
+        if entry_reservations:
+            res_details = []
+            for op in entry_reservations:
+                op_detail = {
+                    "ticket": op["ticket"],
+                    "name": op.get("name"),
+                    "state": op.get("state"),
+                    "locks": op.get("locks", []),
+                    "requested_max": op.get("requested_max", op.get("workers")),
+                    "effective_min": minimum(op),
+                    "current_grant": op.get("workers") if op.get("state") == "running" else None,
+                    "blocked_on": op.get("blocked_on"),
+                    **({"lock_source": op["lock_source"]} if op.get("lock_source") is not None else {}),
+                }
+                if op.get("state") == "queued" and not status["paused"]:
+                    block = explain_block(op, status["operations"])
+                    if block is not None:
+                        op_detail["blocked_on"] = block["reason"]
+                        for key in ("blocking_ticket", "relevant_lock", "lock_source",
+                                    "required_workers", "free_workers", "earlier_operation"):
+                            if block.get(key) is not None:
+                                op_detail[key] = block[key]
+                res_details.append(op_detail)
+            entry["reservations"] = res_details
+            running_ops = [op for op in entry_reservations if op.get("state") == "running"]
+            if entry.get("kind") == "batch":
+                entry["requested_max"] = sum(op.get("requested_max", op.get("workers", 0)) for op in entry_reservations)
+                entry["effective_min"] = sum(minimum(op) for op in entry_reservations)
+                entry["current_grant"] = (sum(op.get("workers", 0) for op in running_ops)
+                                          if running_ops else None)
+        if reservation is not None and entry.get("kind") != "batch":
+            if "label" in reservation and "label" not in entry:
+                entry["label"] = reservation["label"]
+            entry["requested_max"] = reservation.get("requested_max", reservation.get("workers"))
+            entry["effective_min"] = minimum(reservation)
+            entry["current_grant"] = (reservation.get("workers")
+                                      if reservation.get("state") == "running" else None)
+            if reservation.get("lock_source") is not None:
+                entry["lock_source"] = reservation["lock_source"]
+        elif reservation is None and entry.get("admission"):
+            admission = entry["admission"]
+            entry["requested_max"] = admission.get("workers", entry.get("workers"))
+            entry["effective_min"] = minimum(admission)
+            entry["current_grant"] = admission.get("workers") if entry["state"] == "running" else None
         if entry.get("kind") == "batch":
             entry["progress"] = read_optional(Path(entry["directory"]) / "progress.json")
             continue
@@ -132,23 +189,39 @@ def status_details(queue):
             entry.update(state="sharing", batch=assigned)
             continue
         if entry["state"] != "queued":
+            if reservation is not None and reservation.get("locks"):
+                entry.setdefault("relevant_lock", reservation["locks"][0])
             continue
+        detail = None
         if status["paused"]:
             reason = "paused"
         elif entry.get("kind") != "request":
-            reason = (reservations.get(entry["ticket"]) or {}).get("blocked_on")
+            if reservation is not None:
+                detail = explain_block(reservation, status["operations"])
+                reason = detail["reason"] if detail is not None else reservation.get("blocked_on")
+            else:
+                reason = None
         elif len(active) >= MAX_ACTIVE_BATCHES:
             reason = "active batch limit"
         elif entry not in eligible:
             earlier = waiting[:waiting.index(entry)]
             older = [spec for run in earlier for spec in waiting_admissions(run)]
-            reason = admission_blocked(entry, [*older, *status["operations"]])
+            detail = admission_block(entry, [*older, *status["operations"]])
+            reason = detail["reason"] if detail is not None else None
             if reason is None and earlier:
                 reason = "earlier request: " + label(earlier[0])
+                detail = {"reason": reason, "blocking_ticket": earlier[0]["ticket"],
+                          "earlier_operation": {"ticket": earlier[0]["ticket"], "name": earlier[0]["name"]}}
         else:
-            reason = blocked_reason({"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)},
-                                    status["operations"])
+            detail = explain_block({"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)},
+                                   status["operations"])
+            reason = detail["reason"] if detail is not None else None
         entry["blocked_on"] = reason
+        if detail is not None:
+            for key in ("blocking_ticket", "relevant_lock", "lock_source",
+                        "required_workers", "free_workers", "earlier_operation"):
+                if detail.get(key) is not None:
+                    entry[key] = detail[key]
     return advisories.observe(queue, annotate(queue, status))
 
 
@@ -161,7 +234,7 @@ def launch(queue, members, environment, lock_file):
     directory.chmod(0o700)
     ticket = first["ticket"] + "-batch"
     entry = {"kind": "batch", "ticket": ticket, "pid": os.getpid(), "name": "verification batch",
-             "phase": "capture",
+             "phase": "capture", "run_root": str(run_root(environment)),
              "lease_fd": LEASE_FD,
              "source": first["source"], "workers": first["workers"], "state": "running",
              "queued_at": first["queued_at"], "started_at": time.time(), "batch_id": batch_id,
@@ -194,18 +267,18 @@ def launch(queue, members, environment, lock_file):
 def request_admissions(queue, plan, requested, environment=None):
     """One admission per distinct stage declaration, with the shortest estimate among the stages sharing it."""
     from verification_plan import catalog
-    from verification_resources import demand, stage_profile
+    from verification_resources import admission_identity, allocated_resources, demand, stage_profile
     data = catalog()
     history = read_history(queue)
     found = {}
     for stage in plan["stages"]:
         spec = stage_profile(queue, stage, data, requested, environment or {})
         workers = demand(spec, requested)
-        admission = {"locks": spec["locks"], "shared_locks": spec.get("shared_locks", []),
-                     "workers": workers, "estimate": estimate(history, stage["name"])}
+        admission = allocated_resources(spec, workers=workers)
+        admission["estimate"] = estimate(history, stage["name"])
         if "floor" in spec:
             admission["floor"] = spec["floor"]
-        key = json.dumps({k: v for k, v in admission.items() if k != "estimate"}, sort_keys=True)
+        key = json.dumps(admission_identity(admission), sort_keys=True)
         known = found.get(key)
         if known is None or (admission["estimate"] is not None
                              and (known["estimate"] is None or admission["estimate"] < known["estimate"])):

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -42,7 +43,7 @@ type reviewPublication interface {
 // screened result is durable. Transcript replay uses the same response id.
 func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID string, msg api.Message) error {
 	result := msg.ToolResult
-	if result == nil || result.Tool != "submit_verdict" || result.Outcome != api.ToolResultOutcomeRejected {
+	if result == nil || result.Tool != toolcontract.ToolSubmitVerdict || result.Outcome != api.ToolResultOutcomeRejected {
 		return nil
 	}
 	if !runstate.RepairableVerdictCodes(result.Codes) {
@@ -101,13 +102,13 @@ func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID st
 		return fmt.Errorf("review repair requires durable result and response identities")
 	}
 	for _, prior := range rows {
-		if slices.ContainsFunc(prior.Responses, func(r runstate.ReviewRepairResponse) bool { return r.ID == response }) && (prior.Phase != run.CurrentPhase || prior.State != "repairing") {
+		if slices.ContainsFunc(prior.Responses, func(r runstate.ReviewRepairResponse) bool { return r.ID == response }) && (prior.Phase != run.CurrentPhase || prior.State != runstate.ReviewRepairRepairing) {
 			return nil
 		}
 	}
 	now := time.Now().UTC()
-	if len(rows) == 0 || rows[len(rows)-1].Phase != run.CurrentPhase || rows[len(rows)-1].State != "repairing" {
-		rows = append(rows, runstate.ReviewRepair{ID: uuid.NewString(), Phase: run.CurrentPhase, State: "repairing", CreatedAt: now})
+	if len(rows) == 0 || rows[len(rows)-1].Phase != run.CurrentPhase || rows[len(rows)-1].State != runstate.ReviewRepairRepairing {
+		rows = append(rows, runstate.ReviewRepair{ID: uuid.NewString(), Phase: run.CurrentPhase, State: runstate.ReviewRepairRepairing, CreatedAt: now})
 	}
 	episode := &rows[len(rows)-1]
 	if !episode.ObserveResponse(response, msg.ID, runstate.ReviewIssueFingerprint(result.Feedback)) {
@@ -160,7 +161,7 @@ func (m *ReviewRepairs) Recover(ctx context.Context) error {
 		}
 		start := 0
 		for i, msg := range messages {
-			if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == "submit_verdict" && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+			if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
 				start = i + 1
 			}
 		}
@@ -188,7 +189,7 @@ func finalReviewResponseResult(messages []api.Message, candidate api.Message) (b
 		}
 		found = true
 		for _, call := range msg.ToolCalls {
-			if call.Name == "submit_verdict" {
+			if call.Name == toolcontract.ToolSubmitVerdict {
 				expected[call.ID] = true
 			}
 		}
@@ -199,7 +200,7 @@ func finalReviewResponseResult(messages []api.Message, candidate api.Message) (b
 	last := ""
 	for _, msg := range messages {
 		result := msg.ToolResult
-		if result == nil || result.AssistantMessageID != response || result.Tool != "submit_verdict" {
+		if result == nil || result.AssistantMessageID != response || result.Tool != toolcontract.ToolSubmitVerdict {
 			continue
 		}
 		if _, exists := expected[result.ToolCallID]; exists {
@@ -280,7 +281,7 @@ func (m *ReviewRepairs) BlockContract(ctx context.Context, runID string, cause e
 	}
 	snapshot := m.CaptureSnapshot(ctx, run, manifest, vars, nil)
 	now := time.Now().UTC()
-	repair := runstate.ReviewRepair{Snapshot: &snapshot, ID: uuid.NewString(), Phase: run.CurrentPhase, State: "blocked", CreatedAt: now, UpdatedAt: now, Diagnostics: []api.ToolFeedback{{Code: reviewContractInvalidCode, Details: map[string]any{"reason": cause.Error()}}}}
+	repair := runstate.ReviewRepair{Snapshot: &snapshot, ID: uuid.NewString(), Phase: run.CurrentPhase, State: runstate.ReviewRepairBlocked, CreatedAt: now, UpdatedAt: now, Diagnostics: []api.ToolFeedback{{Code: reviewContractInvalidCode, Details: map[string]any{"reason": cause.Error()}}}}
 	if len(snapshot.Unavailable) == 0 {
 		facts := workflowreview.BuildCoverageFacts(manifest, vars, snapshot.Workers, snapshot.Scans)
 		repair.CoverageFacts = &facts

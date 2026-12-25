@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ModelsEditor } from "./ModelsEditor.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { createSettingsStore } from "../../store/settings-store.ts";
-import type { ModelPolicy, ProviderMeta } from "../../api/types.ts";
+import type { ModelPolicy, ModelPolicyPatch, ProviderMeta } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { providerModel } from "../../test/provider-fixtures.ts";
@@ -19,6 +19,7 @@ const catalog: ProviderMeta[] = [
     configured: true,
     ready_to_assign: true,
     credential_present: true,
+    credential_source: "stored",
     requires_api_key: true,
     features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
     models: [providerModel("gpt-4o"), providerModel("gpt-4o-mini")],
@@ -31,6 +32,7 @@ const catalog: ProviderMeta[] = [
     configured: true,
     ready_to_assign: true,
     credential_present: false,
+    credential_source: "none",
     requires_api_key: false,
     features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
     models: [providerModel("llama3.1")],
@@ -43,6 +45,7 @@ const catalog: ProviderMeta[] = [
     configured: false,
     ready_to_assign: false,
     credential_present: false,
+    credential_source: "none",
     requires_api_key: true,
     features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
     models: [providerModel("accounts/fireworks/models/llama-v3p1-70b-instruct")],
@@ -67,6 +70,19 @@ function mockClient(overrides: Partial<LycaonClient> = {}) {
     listProviders: vi.fn(),
     testProvider: vi.fn(),
     ...overrides,
+  });
+}
+
+function saveAssignments(store: ReturnType<typeof createSettingsStore>) {
+  return vi.fn(async (patch: ModelPolicyPatch): Promise<ModelPolicy> => {
+    const current = store.state.modelPolicy;
+    if (!current) throw new Error("Missing project policy");
+    return {
+      ...current,
+      coordinator: patch.coordinator === undefined ? current.coordinator : patch.coordinator ?? undefined,
+      lite: patch.lite === undefined ? current.lite : patch.lite ?? undefined,
+      agent_pool: patch.agent_pool ?? current.agent_pool,
+    };
   });
 }
 
@@ -106,7 +122,7 @@ describe("ModelsEditor", () => {
       modelPolicy: emptyPolicy,
     });
     const client = mockClient({
-      updateModelPolicySettings: vi.fn().mockImplementation(async (next: ModelPolicy) => next),
+      updateModelPolicySettings: saveAssignments(settingsStore),
     });
 
     const { getByTestId, queryByTestId } = renderEditor(settingsStore, client);
@@ -123,6 +139,35 @@ describe("ModelsEditor", () => {
     vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(400);
     expect(client.updateModelPolicySettings).not.toHaveBeenCalled();
+  });
+
+  it("edits only the selected project role even when device roles are unavailable", async () => {
+    const empty: ModelPolicy = { agent_pool: { selection: "round_robin", models: [] } };
+    const stale = { provider_id: "removed", model: "missing" };
+    const settingsStore = createSettingsStore({ providers: catalog, modelPolicy: empty });
+    const save = saveAssignments(settingsStore);
+    const client = mockClient({
+      getModelPolicySettings: vi.fn().mockResolvedValue({
+        coordinator: stale, lite: stale, agent_pool: { selection: "random", models: [stale] },
+      }),
+      updateModelPolicySettings: save,
+    });
+    const { getByTestId, queryByTestId } = renderEditor(settingsStore, client);
+    await waitFor(() => expect(getByTestId("project-override-summary").textContent).toContain("missing"));
+    fireEvent.click(getByTestId("project-override-toggle"));
+    await screen.findByTestId("coordinator-model-picker");
+    fireEvent.click(getByTestId("project-override-toggle"));
+    await waitFor(() => expect(queryByTestId("coordinator-model-picker")).toBeNull());
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(getByTestId("project-override-toggle"));
+    fireEvent.click(await screen.findByTestId("coordinator-model-picker"));
+    fireEvent.click(await screen.findByTestId("coordinator-model-picker-option-ollama-llama3.1"));
+    const coordinator = { provider_id: "ollama", model: "llama3.1" };
+    await waitFor(() => expect(settingsStore.state.modelPolicy?.coordinator).toEqual(coordinator));
+    expect(save.mock.calls.map(([patch]) => patch)).toEqual([{ coordinator }]);
+    fireEvent.click(getByTestId("project-override-toggle"));
+    await waitFor(() => expect(queryByTestId("coordinator-model-picker")).toBeNull());
+    expect(settingsStore.state.modelPolicy?.coordinator).toBeUndefined();
   });
 
   it("shows summarizer model slot when override is on", async () => {
@@ -179,7 +224,7 @@ describe("ModelsEditor", () => {
       modelPolicy: policy,
     });
     const client = mockClient({
-      updateModelPolicySettings: vi.fn().mockImplementation(async (next: ModelPolicy) => next),
+      updateModelPolicySettings: saveAssignments(settingsStore),
     });
 
     const { getByTestId, queryByTestId } = renderEditor(settingsStore, client);
@@ -210,7 +255,7 @@ describe("ModelsEditor", () => {
       modelPolicy: policy,
     });
     const client = mockClient({
-      updateModelPolicySettings: vi.fn().mockImplementation(async (next: ModelPolicy) => next),
+      updateModelPolicySettings: saveAssignments(settingsStore),
     });
 
     const { getByTestId } = renderEditor(settingsStore, client);
@@ -245,7 +290,7 @@ describe("ModelsEditor", () => {
       },
     });
     const client = mockClient({
-      updateModelPolicySettings: vi.fn().mockImplementation(async (next: ModelPolicy) => next),
+      updateModelPolicySettings: saveAssignments(settingsStore),
     });
 
     const { getByTestId } = renderEditor(settingsStore, client);
@@ -282,13 +327,13 @@ describe("ModelsEditor", () => {
       modelPolicy: policy,
     });
     const client = mockClient({
-      updateModelPolicySettings: vi.fn().mockImplementation(async (next: ModelPolicy) => next),
+      updateModelPolicySettings: saveAssignments(settingsStore),
     });
 
     renderEditor(settingsStore, client);
     await waitFor(() => screen.getByTestId("coordinator-model-picker"));
     vi.useFakeTimers();
-    settingsStore.actions.setProviders([]);
+    settingsStore.actions.setProviders({ providers: [] });
     await vi.advanceTimersByTimeAsync(400);
     expect(client.updateModelPolicySettings).not.toHaveBeenCalled();
   });

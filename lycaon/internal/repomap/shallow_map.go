@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bundledhint"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -130,8 +131,8 @@ func shallowImmediateCount(ctx context.Context, abs, parentRel string, opts Opti
 func shallowMapDiagnostics(ctx context.Context, entryCount int) *Diagnostics {
 	if entryCount == 0 {
 		return &Diagnostics{
-			Hint:     bundledhint.Message(ctx, noFilesHintCode, nil),
-			HintCode: noFilesHintCode,
+			Hint:     bundledhint.Message(ctx, policycode.RepoMapNoFiles.String(), nil),
+			HintCode: policycode.RepoMapNoFiles.String(),
 		}
 	}
 	return &Diagnostics{

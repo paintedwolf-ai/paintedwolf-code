@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"maps"
@@ -48,7 +49,9 @@ func (f *Frame) withWrites(ctx context.Context, e Entry, peers map[string]int64,
 	if f == nil || f.area.directory == nil || e.root.ReadOnly {
 		return ErrUnavailable
 	}
-	if current, err := f.Lookup(e.Name); err != nil || current != e {
+	if current, err := f.Lookup(e.Name); err != nil {
+		return err
+	} else if current != e {
 		return ErrStale
 	}
 	keys := append(slices.Sorted(maps.Keys(peers)), e.Key)
@@ -81,12 +84,16 @@ func (f *Frame) peerStamp(peers map[string]int64) string {
 // No SQLite access while holding a queue or registry lock. Reopen peers in
 // read-only mode, revalidate their saved dependencies and compare the exact
 // generations. Historical-only inputs still require current root authority.
-func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) bool {
+// An error means an input could not be read, so the challenge may still hold.
+func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) (bool, error) {
 	if len(c.peers) == 0 {
-		return true
+		return true, nil
 	}
 	if c.peerAuthority == "" || f.peerStamp(c.peers) != c.peerAuthority {
-		return false
+		return false, nil
+	}
+	if err := f.Guard(ctx, slices.Sorted(maps.Keys(c.peers)), func() error { return nil }); err != nil {
+		return false, peerFailure(err)
 	}
 	for _, e := range f.entries {
 		generation, needed := c.peers[e.Key]
@@ -95,21 +102,43 @@ func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relat
 		}
 		in, err := f.ReviewOperand(e, budget, false)
 		if err != nil {
-			return false
+			return false, peerFailure(err)
 		}
 		meta, err := shell.Inspect(ctx, in)
-		if err != nil || generation != meta.Generation {
-			return false
+		if err != nil {
+			return false, peerFailure(err)
+		}
+		if generation != meta.Generation {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
+// peerFailure keeps a failure to read an input apart from an answer that the
+// input is gone, and from the state of the database being written.
+func peerFailure(err error) error {
+	switch shell.Kind(err) {
+	case shell.UnknownObject, shell.UnknownName, shell.Stale:
+		return nil
+	case shell.Interrupted:
+		return err
+	default:
+		return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
+	}
+}
+
+// PendingWrites returns every challenge a person may decide. With an error the
+// returned challenges remain valid, and others could not be checked.
 func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
+	return f.pendingWrites(ctx, e, generation, budget, func(WriteChallenge) bool { return true })
+}
+
+func (f *Frame) pendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget, wanted func(WriteChallenge) bool) ([]WriteChallenge, error) {
 	var items []WriteChallenge
 	err := f.withWrites(ctx, e, nil, func(q *writeQueue) error {
 		for _, c := range q.items {
-			if c.authority == f.writeAuthority(e) && c.Generation == generation && !c.granted {
+			if c.authority == f.writeAuthority(e) && c.Generation == generation && !c.granted && wanted(c) {
 				c.Impacts = slices.Clone(c.Impacts)
 				items = append(items, c)
 			}
@@ -121,38 +150,37 @@ func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, bu
 	}
 	live := items[:0]
 	keys := map[string]int64{}
+	var unread error
 	for _, c := range items {
-		if f.currentPeers(ctx, c, budget) {
+		current, err := f.currentPeers(ctx, c, budget)
+		if shell.Kind(err) == shell.Interrupted {
+			return nil, err
+		}
+		unread = errors.Join(unread, err)
+		if current {
 			live = append(live, c)
 			maps.Copy(keys, c.peers)
 		}
 	}
 	if len(live) == 0 {
-		return nil, nil
+		return nil, unread
 	}
 	if err := f.withWrites(ctx, e, keys, func(*writeQueue) error { return nil }); err != nil {
 		return nil, err
 	}
-	return live, nil
+	return live, unread
 }
 
 func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, digest string, allow bool, budget relation.Budget) (WriteChallenge, error) {
 	var out WriteChallenge
-	live, err := f.PendingWrites(ctx, e, generation, budget)
+	live, err := f.pendingWrites(ctx, e, generation, budget, func(c WriteChallenge) bool { return c.ID == id && c.Digest == digest })
 	if err != nil {
 		return out, err
 	}
-	var selected *WriteChallenge
-	for i, c := range live {
-		if c.ID == id && c.Digest == digest {
-			selected = &live[i]
-			break
-		}
-	}
-	if selected == nil {
+	if len(live) == 0 {
 		return out, ErrUnavailable
 	}
-	err = f.withWrites(ctx, e, selected.peers, func(q *writeQueue) error {
+	err = f.withWrites(ctx, e, live[0].peers, func(q *writeQueue) error {
 		for i, c := range q.items {
 			if c.authority != f.writeAuthority(e) || c.Generation != generation || c.ID != id || c.Digest != digest || c.granted {
 				continue

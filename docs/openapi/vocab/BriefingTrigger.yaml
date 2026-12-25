@@ -1,0 +1,14 @@
+# BriefingTrigger: stored in briefing_targets.attempt_trigger, file_briefings.trigger.
+name: BriefingTrigger
+go_package: lycaon/internal/db
+go_const_prefix: BriefingTrigger
+description: What started a briefing attempt.
+groups:
+  fired: A briefing ran for this reason; an empty trigger means no attempt yet.
+values:
+  - id: ""
+    go: None
+  - id: automatic
+    groups: [fired]
+  - id: manual
+    groups: [fired]

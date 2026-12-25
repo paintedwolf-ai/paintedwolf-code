@@ -19,23 +19,23 @@ type RequestableToolView struct {
 // presentation roles, except that the command role splits by which launchers
 // remain requestable.
 var capabilityLabels = []struct{ id, label string }{
-	{"investigation", "repository investigation"},
-	{"mutation", "file and git changes"},
+	{toolpresentation.RoleInvestigation, "repository investigation"},
+	{toolpresentation.RoleMutation, "file and git changes"},
 	{capabilityCommandAndTerminal, "commands and interactive terminal sessions"},
 	{capabilityCommandOnly, "commands and background output"},
 	{capabilityTerminalOnly, "interactive terminal sessions and screen snapshots"},
-	{"process", "processes"},
-	{"interface_test", "browser pages and screenshots"},
-	{"inspection", "viewing images, video, and rendered views"},
-	{"research", "web research"},
-	{"endpoint", "HTTP requests"},
-	{"security_scan", "security scans"},
-	{"automated_test", "automated verification"},
-	{"coordination", "workers, workflows, budgets, and managed secrets"},
+	{toolpresentation.RoleProcess, "processes"},
+	{toolpresentation.RoleInterfaceTest, "browser pages and screenshots"},
+	{toolpresentation.RoleInspection, "viewing images, video, and rendered views"},
+	{toolpresentation.RoleResearch, "web research"},
+	{toolpresentation.RoleEndpoint, "HTTP requests"},
+	{toolpresentation.RoleSecurityScan, "security scans"},
+	{toolpresentation.RoleAutomatedTest, "automated verification"},
+	{toolpresentation.RoleCoordination, "workers, workflows, budgets, and managed secrets"},
 }
 
 const (
-	capabilityCommandAndTerminal = "command"
+	capabilityCommandAndTerminal = toolpresentation.RoleCommand
 	capabilityCommandOnly        = "command_only"
 	capabilityTerminalOnly       = "terminal_only"
 )
@@ -61,15 +61,15 @@ func requestableCapabilityIDs(rows []RequestableToolView) map[string]bool {
 		if toolcontract.ResourceControl(row.Name) {
 			continue
 		}
-		if row.Role != "command" {
+		if row.Role != toolpresentation.RoleCommand {
 			present[row.Role] = true
 			continue
 		}
 		commandRole = true
 		switch row.Name {
-		case "command":
+		case toolcontract.ToolCommand:
 			command = true
-		case "terminal_open":
+		case toolcontract.ToolTerminalOpen:
 			terminal = true
 		}
 	}

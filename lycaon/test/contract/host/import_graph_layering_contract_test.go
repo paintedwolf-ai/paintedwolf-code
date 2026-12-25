@@ -35,14 +35,14 @@ func layeringRules() []layeringRule {
 			name:         "toolcontract remains pure compiled facts",
 			fromGlob:     modulePath + "/internal/toolcontract",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/nativemanifest"},
+			allowImports: []string{modulePath + "/internal/nativemanifest", modulePath + "/internal/policycode"},
 			why:          "operation facts cannot import parser, executable bindings, live capabilities or domain hubs",
 		},
 		{
 			name:         "commandprogram consumes pure contracts and parsed plans only",
 			fromGlob:     modulePath + "/internal/commandprogram",
 			forbidden:    modulePath + "/internal/",
-			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface"},
+			allowImports: []string{modulePath + "/internal/toolcontract", modulePath + "/internal/commandsurface", modulePath + "/internal/policycode"},
 			why:          "evaluator ports are implemented by adapters; database, native tools, sessions and composition must not enter evaluation",
 		},
 
@@ -140,11 +140,18 @@ func layeringRules() []layeringRule {
 			// Contribution compiles against shared language and theme vocabularies
 			// and the declared platform set, a leaf with no internal imports.
 			allowImports: []string{
+				modulePath + "/internal/contributionkind",
 				modulePath + "/internal/filekind",
 				modulePath + "/internal/hostos",
 				modulePath + "/internal/theme",
 			},
 			why: "contribution provides pure parsing/validation and the immutable compiled set; filesystem, resolver, and wire access live in their respective packages",
+		},
+		{
+			name:      "contributionkind remains a vocabulary leaf",
+			fromGlob:  modulePath + "/internal/contributionkind",
+			forbidden: modulePath + "/internal/",
+			why:       "neutral contribution kind identifiers and inventory root mappings are shared by pack resolution and contribution compilation without pulling semantics below resolution",
 		},
 		{
 			name:      "extpacks must not import extensionstate",

@@ -425,6 +425,35 @@
 .progress-strip__label .markdown-body code {
   font-size: var(--text-den-compact);
 }
+.progress-strip__verification {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--den-radius-sm);
+  font-size: var(--text-den-micro);
+  font-weight: 600;
+  line-height: 1.4;
+  vertical-align: baseline;
+  color: var(--den-text-muted);
+  background: color-mix(in srgb, var(--den-text-muted) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--den-line) 85%, transparent);
+}
+.progress-strip__verification[data-verification-status="verified"] {
+  color: var(--den-status-positive-text);
+  background: color-mix(in srgb, var(--den-status-positive) 12%, transparent);
+  border-color: color-mix(in srgb, var(--den-status-positive) 35%, transparent);
+}
+.progress-strip__verification[data-verification-status="failed"] {
+  color: var(--den-danger-text);
+  background: color-mix(in srgb, var(--den-danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--den-danger) 35%, transparent);
+}
+.progress-strip__verification[data-verification-status="unverified"] {
+  color: var(--den-warning-text);
+  background: color-mix(in srgb, var(--den-warning) 12%, transparent);
+  border-color: color-mix(in srgb, var(--den-warning) 35%, transparent);
+}
 
 
 /* Fixed columns keep arriving values from shifting neighboring chips. */

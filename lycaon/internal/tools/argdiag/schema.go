@@ -2,6 +2,8 @@ package argdiag
 
 import (
 	"sort"
+
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // declaredProperties merges an object schema's properties with those of its
@@ -25,7 +27,7 @@ func declaredProperties(schema map[string]any) map[string]map[string]any {
 	if p, ok := schema["properties"]; ok {
 		addProps(p)
 	}
-	for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, comb := range wireschema.Combinators() {
 		if list, ok := schema[comb].([]any); ok {
 			for _, item := range list {
 				if branch, ok := item.(map[string]any); ok {

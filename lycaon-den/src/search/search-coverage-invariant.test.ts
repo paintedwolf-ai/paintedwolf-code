@@ -12,7 +12,7 @@ const reasons: Record<SearchIssueReason, true> = {
   result_limit: true, executor_error: true, files_skipped: true, time_budget: true,
   catalog_warming: true, catalog_incomplete: true, catalog_bounded: true,
   catalog_failed: true, catalog_refresh_failed: true, catalog_refreshing: true,
-  index_warming: true, symbol_pending: true, symbol_budget: true,
+  index_warming: true, symbol_pending: true, symbol_budget: true, watch_unproven: true,
 };
 
 afterEach(() => vi.useRealTimers());

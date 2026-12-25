@@ -12,10 +12,16 @@ func LogLLMPreparation(providerID, model, sessionID string, messages []api.Messa
 	if log == nil {
 		return
 	}
+	redactedMessages := RedactMessagesForCapture(messages)
 	names, schemas := redactToolCaptures(tools)
-	log.write(llmCaptureEntry{
+	entry := llmCaptureEntry{
 		Time: time.Now().UTC(), ProviderID: providerID, Model: model, Call: "prepare",
 		SessionID: sessionID, DurationMs: elapsed.Milliseconds(), Error: RedactCaptureText(errMsg),
-		Messages: dedupeMessageBodies(RedactMessagesForCapture(messages)), ToolNames: names, Tools: schemas,
+		ToolNames: names, Tools: schemas,
+	}
+	log.writeWithBodyRefs(func(refs *stagedBodyRefs) any {
+		built := entry
+		built.Messages = dedupeMessageBodies(redactedMessages, refs)
+		return built
 	})
 }

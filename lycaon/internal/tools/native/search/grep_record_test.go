@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -84,7 +85,7 @@ func TestGrepTransformedOutputSharesProgramAdmission(t *testing.T) {
 			h.owners.regex.WorkSteps = 1 << 40
 			r := h.exec("", argv...)
 			reject := toolrejection.AsToolReject(r.err)
-			if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) || memory.Peak().Working > 2<<20 {
+			if reject == nil || reject.Code != policycode.CommandLimitExceeded || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) || memory.Peak().Working > 2<<20 {
 				t.Fatalf("transformed output admission: result=%+v err=%v peak=%+v held=%+v", r.result, r.err, memory.Peak(), memory.InUse())
 			}
 		})
@@ -132,7 +133,7 @@ func TestGrepRecordRefusesOutputCapacityBeforeAllocation(t *testing.T) {
 	r := parallelFixture(t, h, t.Context(), &bytes.Buffer{})
 	buffer := &grepRecord{inv: r.inv}
 	err := buffer.text("elevenbytes")
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || cap(buffer.bytes) != 0 || memory.InUse().Working != 0 {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandLimitExceeded || cap(buffer.bytes) != 0 || memory.InUse().Working != 0 {
 		t.Fatalf("record capacity: err=%v capacity=%d held=%+v", err, cap(buffer.bytes), memory.InUse())
 	}
 	buffer.close()

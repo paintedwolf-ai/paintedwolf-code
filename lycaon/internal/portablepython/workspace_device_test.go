@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -66,7 +67,7 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 	t.Helper()
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
-	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }}, pythonruntime.NewStopLatch(nil), p)
+	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal}, pythonruntime.NewStopLatch(nil), p)
 	d := &workspaceDevice{session: s}
 	t.Cleanup(func() {
 		_ = d.close()
@@ -162,7 +163,7 @@ func TestWorkspaceDeviceStop(t *testing.T) {
 	case <-done:
 		t.Fatal("query never entered provider")
 	}
-	s.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopCancelled})
+	s.latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonCancelled})
 	<-done
 	if n, errno := f.Read(make([]byte, 256)); n != 0 || errno == 0 {
 		t.Fatal("published after stop")

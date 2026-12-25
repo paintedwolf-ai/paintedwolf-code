@@ -1,16 +1,16 @@
 package guard
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// CoordinatorOverlayPathReadForbiddenCode rejects coordinator access under worker sandboxes.
-const CoordinatorOverlayPathReadForbiddenCode = "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN"
 
 // ObserveCoordinatorWorkerBranchPath stamps path_is_worker_branch when a
 // coordinator tool names a worker-branch path.
@@ -29,38 +29,42 @@ func ObserveCoordinatorWorkerBranchPath(
 	path := coordinatorWorkerBranchPath(args)
 	gc.Workers.PathIsWorkerBranch = path != ""
 	if gc.Workers.PathIsWorkerBranch {
-		gc.PutRejectData(CoordinatorOverlayPathReadForbiddenCode, map[string]any{
+		gc.PutRejectData(policycode.CoordinatorOverlayPathReadForbidden.String(), map[string]any{
 			"tool": toolName,
 			"path": enginepaths.WorkerBranchDisplayRel(path),
 		})
 	}
 }
 
+// coordinatorWorkerBranchPath returns the first worker-branch path named
+// anywhere in the arguments. Every string value is checked, at any depth and
+// in key order, so a tool cannot reach a worker branch through an argument
+// that is not called path.
 func coordinatorWorkerBranchPath(args map[string]any) string {
-	if args == nil {
-		return ""
-	}
-	for _, key := range []string{"path", "cwd"} {
-		if raw, ok := args[key].(string); ok {
-			if p := normalizeCoordinatorPath(raw); enginepaths.IsWorkerBranchPath(p) {
-				return p
-			}
+	return workerBranchPathIn(args)
+}
+
+func workerBranchPathIn(v any) string {
+	switch val := v.(type) {
+	case string:
+		if p := normalizeCoordinatorPath(val); enginepaths.IsWorkerBranchPath(p) {
+			return p
 		}
-	}
-	switch raw := args["paths"].(type) {
 	case []string:
-		for _, item := range raw {
-			if p := normalizeCoordinatorPath(item); enginepaths.IsWorkerBranchPath(p) {
+		for _, item := range val {
+			if p := workerBranchPathIn(item); p != "" {
 				return p
 			}
 		}
 	case []any:
-		for _, item := range raw {
-			s, ok := item.(string)
-			if !ok {
-				continue
+		for _, item := range val {
+			if p := workerBranchPathIn(item); p != "" {
+				return p
 			}
-			if p := normalizeCoordinatorPath(s); enginepaths.IsWorkerBranchPath(p) {
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(val)) {
+			if p := workerBranchPathIn(val[key]); p != "" {
 				return p
 			}
 		}

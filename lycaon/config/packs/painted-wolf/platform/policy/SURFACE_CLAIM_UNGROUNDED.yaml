@@ -3,7 +3,7 @@ id: SURFACE_CLAIM_UNGROUNDED
 kind: invariant
 on: worker.report_check
 selector: {}
-requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.session_role, paintedwolf.surface_claim_ungrounded, paintedwolf.surface_snapshot_handles]
+requires_facts: [paintedwolf.next_steps, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.session_role, paintedwolf.surface_claim_ungrounded, paintedwolf.surface_snapshot_handles]
 when: paintedwolf.session_role == "worker" && paintedwolf.surface_claim_ungrounded
 effect: block
 x-paintedwolf-category: recoverable

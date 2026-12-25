@@ -1,5 +1,6 @@
 id: layout_overview
 description: "Use when you cannot name any directory yet — root map / file inventory (prefer a bounded ls in command first; not a briefing)"
+digest_extensions: true
 probes:
   - kind: list_dir
     path: "."

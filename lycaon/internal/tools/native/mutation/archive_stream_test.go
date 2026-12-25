@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -25,7 +26,7 @@ func TestDecodedStreamStopsExactlyAtExpansionLimit(t *testing.T) {
 				return
 			}
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["maximum"] != int64(3) || reject.Data["observed"] != int64(4) {
+			if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["maximum"] != int64(3) || reject.Data["observed"] != int64(4) {
 				t.Fatalf("over-limit stream error=%v", err)
 			}
 		})

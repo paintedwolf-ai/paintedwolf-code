@@ -105,6 +105,37 @@ func TestBlankSourceIsNamedRatherThanDropped(t *testing.T) {
 	}
 }
 
+func TestUnwrapExtractsBodyAndRejectsMalformedFrames(t *testing.T) {
+	t.Parallel()
+	withNL := "line1\nline2\n"
+	framed := Frame("fetch_url · example.com", withNL, at)
+	if got, ok := Unwrap(framed); !ok || got != withNL {
+		t.Fatalf("Unwrap(framed with trailing newline) = (%q, %v), want (%q, true)", got, ok, withNL)
+	}
+
+	withoutNL := "plain body"
+	framedNoNL := Frame("fetch_url · example.com", withoutNL, at)
+	if got, ok := Unwrap(framedNoNL); !ok || got != withoutNL+"\n" {
+		t.Fatalf("Unwrap(framed without trailing newline) = (%q, %v), want (%q, true)", got, ok, withoutNL+"\n")
+	}
+
+	unclosed := "⟪external:deadbeef⟫\nsource: fetch_url · retrieved 2026-08-21T12:00:00Z\n" +
+		UntrustedTeaching + "\n\npartial body"
+	if got, ok := Unwrap(unclosed); ok || got != unclosed {
+		t.Fatalf("Unwrap(unclosed) = (%q, %v), want original text and false", got, ok)
+	}
+
+	mismatched := strings.Replace(framed, "⟪/external:"+nonceOf(t, framed)+"⟫", "⟪/external:wrongnonce⟫", 1)
+	if got, ok := Unwrap(mismatched); ok || got != mismatched {
+		t.Fatalf("Unwrap(mismatched nonce) = (%q, %v), want original text and false", got, ok)
+	}
+
+	plain := "ordinary body"
+	if got, ok := Unwrap(plain); ok || got != plain {
+		t.Fatalf("Unwrap(plain) = (%q, %v), want original text and false", got, ok)
+	}
+}
+
 func nonceOf(t *testing.T, framed string) string {
 	t.Helper()
 	open := strings.Index(framed, ":")

@@ -40,13 +40,20 @@ def built_from(build, revision):
     return len(commit) >= 7 and revision.startswith(commit)
 
 
+def tokenize(call, url, content, *, add_special):
+    """Parse template markers, adding a BOS only when requested by the caller."""
+    return call(url, "/tokenize", {
+        "content": content, "add_special": add_special, "parse_special": True,
+    })["tokens"]
+
+
 def check(url, call=call, revision=None):
     template = TEMPLATE.read_text()
     properties = call(url, "/props")
     # The server keeps the template without its final newline.
     if properties.get("chat_template", "").rstrip("\n") != template.rstrip("\n"):
         raise ValueError("server does not serve the training chat template")
-    (bos,) = call(url, "/tokenize", {"content": properties["bos_token"], "add_special": False, "parse_special": True})["tokens"]
+    (bos,) = tokenize(call, url, properties["bos_token"], add_special=False)
     cases = [case for case in json.loads(CASES.read_text()) if case.get("wire")]
     for case in cases:
         body = {"messages": wire(case["messages"]), "add_generation_prompt": True}
@@ -56,7 +63,7 @@ def check(url, call=call, revision=None):
         # The template prints BOS only for a tokenizer that does not add it itself.
         if prompt not in {case["expected"].replace("<bos>", opening, 1) for opening in ("", properties["bos_token"])}:
             raise ValueError("server renders a conversation differently from training: " + case["name"])
-        tokens = call(url, "/tokenize", {"content": prompt, "add_special": True, "parse_special": True})["tokens"]
+        tokens = tokenize(call, url, prompt, add_special=True)
         if tokens[:1] != [bos] or bos in tokens[1:]:
             raise ValueError("server does not open the prompt with exactly one BOS token: " + case["name"])
     if revision is not None and not built_from(properties.get("build_info"), revision):

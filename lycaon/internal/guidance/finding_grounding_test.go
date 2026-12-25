@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 )
@@ -52,7 +53,7 @@ func TestEvaluateFindingSummary_proseCitationIsAdvisory(t *testing.T) {
 
 func TestEvaluateFindingSummary_ungroundedTypedHandle(t *testing.T) {
 	eval := guidance.EvaluateFindingSummary("", "see grep result", "grep#99", evidence.Ledger{})
-	if eval.Grounded || eval.Code != guidance.FindingUngroundedCode {
+	if eval.Grounded || eval.Code.String() != policycode.FindingUngrounded.String() {
 		t.Fatalf("eval = %+v want ungrounded", eval)
 	}
 }
@@ -118,8 +119,8 @@ func TestEvaluateFindingSummary_refShapeFailClosedInvariant(t *testing.T) {
 				t.Fatalf("ref=%q: Grounded=%v (code=%q offenders=%v), want %v",
 					tc.ref, eval.Grounded, eval.Code, eval.Offenders, tc.wantGrounded)
 			}
-			if !tc.wantGrounded && eval.Code != guidance.FindingUngroundedCode {
-				t.Fatalf("ref=%q: Code=%q, want %q", tc.ref, eval.Code, guidance.FindingUngroundedCode)
+			if !tc.wantGrounded && eval.Code.String() != policycode.FindingUngrounded.String() {
+				t.Fatalf("ref=%q: Code=%q, want %q", tc.ref, eval.Code, policycode.FindingUngrounded)
 			}
 		})
 	}

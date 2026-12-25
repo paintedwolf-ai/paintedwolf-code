@@ -23,7 +23,7 @@ func directoryAuthorityOptions(t *testing.T) []hitl.ApprovalOption {
 	t.Helper()
 	target := directoryAuthorityTarget(t)
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath, File: &target}, gate.PostureBalanced)
-	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "list_dir"}, Scope: hitl.ActionScope{SessionID: "session", ProjectID: "project", ProjectDir: t.TempDir()}}
+	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "list_dir", Files: []string{target.Path}}, Scope: hitl.ActionScope{SessionID: "session", ProjectID: "project", ProjectDir: t.TempDir()}}
 	options := []hitl.ApprovalOption{hitl.CurrentActionOption()}
 	for _, offer := range settings.GrantedPathOffers(action, target, decision, nil) {
 		options = append(options, hitl.GrantOption(offer))
@@ -75,9 +75,9 @@ func mintDirectoryApproval(t *testing.T, host nativeAuthorityHost, memory *toolc
 	review := hitl.NewNativeActionReview(ctx, memory, nativeInspectionFixture{})
 	defer review.Close()
 	target := directoryAuthorityTarget(t)
-	args, native, err := review.Freeze(ctx, "list_dir", map[string]any{"path": filepath.Dir(target.Path) + string(filepath.Separator)})
+	args, native, err := review.Freeze(ctx, "list_dir", map[string]any{"path": target.Path})
 	testutil.FailErr(t, "freeze directory request", err)
-	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "list_dir", Args: args, NativeInputs: native, ActionID: "call-directory"}, Scope: hitl.ActionScope{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ProjectDir: t.TempDir()}}
+	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "list_dir", Files: []string{target.Path}, Args: args, NativeInputs: native, ActionID: "call-directory"}, Scope: hitl.ActionScope{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ProjectDir: t.TempDir()}}
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerFilePath, File: &target}, gate.PostureBalanced)
 	response, err := requestExplicitApprovalCheckpoint(t, ctx, host.manager, hitl.CheckpointRequest{SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ToolCallID: "call-directory", ProposedAction: &action, GrantOffers: settings.GrantedPathOffers(action, target, decision, nil)})
 	testutil.FailErr(t, "publish directory approval", err)
@@ -170,7 +170,7 @@ func directoryAuthorityTarget(t *testing.T) gate.FileTarget {
 	// The ladder offers a tree only at folders that exist, so the capacity
 	// fixture creates its folder chain; the deepest realistic read stays
 	// wide enough to exercise the authority ledger.
-	folder := filepath.Join(scratch, "paintedwolf-approval-fixture", "user", "go", "pkg", "mod", "github.com")
+	folder := filepath.Join(scratch, "paintedwolf-approval-fixture", "user", "go", "pkg", "mod", "github.com", "module")
 	testutil.FailErr(t, "create capacity fixture folders", os.MkdirAll(folder, 0o755))
-	return gate.FileTarget{Path: filepath.Join(folder, "module"), Mode: gate.ModeRead, OutsideRoots: true}
+	return gate.FileTarget{Path: folder, Mode: gate.ModeRead, OutsideRoots: true}
 }

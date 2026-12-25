@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -52,7 +53,7 @@ func TestNativeProfilePolicyDoesNotRequireRetiredStructuredAllowlist(t *testing.
 	eval.ToolName = "write"
 	decision, err = policy.Evaluate(t.Context(), eval)
 	testutil.FailErr(t, "evaluate bound write restriction", err)
-	if !decision.Blocked || decision.RejectCode != "COMMAND_EFFECT_NOT_ALLOWED" || decision.RejectData["source_line"] != 2 || decision.RejectData["owner_ref"] != write.Definition().Facts().Contract.Owner {
+	if !decision.Blocked || decision.RejectCode != policycode.CommandEffectNotAllowed || decision.RejectData["source_line"] != 2 || decision.RejectData["owner_ref"] != write.Definition().Facts().Contract.Owner {
 		t.Fatalf("native refusal lost actual owner/source: %+v", decision)
 	}
 	eval.SessionID = "other-session"
@@ -67,7 +68,7 @@ func TestNativeProfilePolicyRetainsExplicitDenies(t *testing.T) {
 	read := boundProfileFixture(t, "read", "cat")
 	decision, err := policy.Evaluate(t.Context(), platform.PolicyContext{ProfileID: "fixture", ToolName: "read", SessionID: "session", ActionID: "child", NativeOperation: &read})
 	testutil.FailErr(t, "evaluate native deny", err)
-	if !decision.Blocked || decision.RejectCode != "COMMAND_OPERATION_NOT_ALLOWED" {
+	if !decision.Blocked || decision.RejectCode != policycode.CommandOperationNotAllowed {
 		t.Fatalf("native exposure bypassed explicit deny: %+v", decision)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -113,7 +114,7 @@ func TestChownIdentityResolvesAgainstAccountFacts(t *testing.T) {
 				}
 			case tc.code != "":
 				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != tc.code {
+				if !errors.As(err, &reject) || reject.Code.String() != tc.code {
 					t.Fatalf("err = %v, want %s", err, tc.code)
 				}
 				if tc.code != "CHOWN_UNSUPPORTED" && (reject.Data["ownership_uid"] != tc.accounts.uid || reject.Data["ownership_gid"] != tc.accounts.gid) {
@@ -136,7 +137,7 @@ func TestChownOwnershipReadsAccountFacts(t *testing.T) {
 		t.Fatal("missing file has an owner")
 	}
 	var reject *toolrejection.ToolReject
-	if _, _, err := ownershipOf(fixtureAccounts{}, "/project/file"); !errors.As(err, &reject) || reject.Code != "CHOWN_UNSUPPORTED" {
+	if _, _, err := ownershipOf(fixtureAccounts{}, "/project/file"); !errors.As(err, &reject) || reject.Code != policycode.ChownUnsupported {
 		t.Fatalf("unsupported ownership: %v", err)
 	}
 }

@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { currentWindow } from "./current-window.ts";
 
@@ -32,7 +33,7 @@ function isFrame(value: unknown): value is WindowFrame {
 
 /** The window's frame from the host; null off Linux or when it cannot answer. */
 export async function readWindowFrame(): Promise<WindowFrame | null> {
-  if (!isTauriRuntime() || tauriPlatform() !== "linux") return null;
+  if (!isTauriRuntime() || tauriPlatform() !== TAURI_PLATFORM.LINUX) return null;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const frame = await invoke<unknown>("linux_window_frame");
@@ -48,7 +49,7 @@ export async function readWindowFrame(): Promise<WindowFrame | null> {
  * until the host says otherwise, since a fitted window has no frame to match.
  */
 export async function trackWindowFrame(): Promise<void> {
-  if (!isTauriRuntime() || tauriPlatform() !== "linux") return;
+  if (!isTauriRuntime() || tauriPlatform() !== TAURI_PLATFORM.LINUX) return;
   publish(false);
   let changed = false;
   try {

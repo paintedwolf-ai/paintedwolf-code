@@ -10,6 +10,7 @@ from sweep import Writer, inspect
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.runner import _open_session, _send_tool_call
 from wea.tb09_sidecar_runner import _send_http_request_with_secret_option, _spawn_sidecar
+from harness_requests import secret_create_request
 
 
 def _health(receivers):
@@ -43,10 +44,11 @@ def run_presence_unavailable(args, scratch, generator, expected):
         stack.callback(app.close, cleanup=False)
         app.ready()
         session, project_id, _ = _open_session(app, project)
-        metadata = _api(app, f"/v1/projects/{project_id}/secrets", (200, 201), {
-            "operation_id": str(uuid4()), "name": "presence fixture", "purpose": "headless policy",
-            "secret_value": value,
-        })
+        metadata = _api(app, f"/v1/projects/{project_id}/secrets", (200, 201), secret_create_request(
+            name="presence fixture",
+            purpose="headless policy",
+            secret_value=value,
+        ))
         reference = metadata.get("reference")
         if not reference:
             raise WitnessUnavailable("settings_reference")

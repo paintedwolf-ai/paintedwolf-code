@@ -3,8 +3,8 @@ id: JQ_DOCUMENT_DEPTH
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.max_depth, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["jq", "jq_edit"] && paintedwolf.rejection_code == "JQ_DOCUMENT_DEPTH"
+requires_facts: [paintedwolf.max_depth, paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "JQ_DOCUMENT_DEPTH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq

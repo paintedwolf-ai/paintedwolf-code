@@ -1,0 +1,5 @@
+# CompletionReportDefectCode — the policy codes of the report_document family.
+name: CompletionReportDefectCode
+description: The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
+go_const_prefix: CompletionReportDefect
+policy_family: report_document

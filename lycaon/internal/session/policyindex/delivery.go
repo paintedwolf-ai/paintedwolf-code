@@ -87,13 +87,13 @@ func manifestForRecords(messages []api.Message, records map[string]deliveredPoli
 
 func policyMessageMatches(message api.Message, record deliveredPolicy) bool {
 	return message.Role == api.MessageRoleSystem && message.Origin == api.MessageOriginProject &&
-		message.Authority == api.ContentAuthorityDeveloper && message.TrustTier == api.ContentTrustTierTrusted &&
+		message.Authority.Effective() == api.ContentAuthorityDeveloper && message.TrustTier.Effective() == api.ContentTrustTierTrusted &&
 		len(message.ContentParts) == 0 && sha256.Sum256([]byte(message.Content)) == record.content
 }
 
 func (m *Service) deliveredMessage(message api.Message) (deliveredPolicy, bool) {
 	if m == nil || message.Role != api.MessageRoleSystem || message.Origin != api.MessageOriginProject ||
-		message.Authority != api.ContentAuthorityDeveloper || message.TrustTier != api.ContentTrustTierTrusted || len(message.ContentParts) != 0 {
+		message.Authority.Effective() != api.ContentAuthorityDeveloper || message.TrustTier.Effective() != api.ContentTrustTierTrusted || len(message.ContentParts) != 0 {
 		return deliveredPolicy{}, false
 	}
 	identity, ok := strings.CutPrefix(message.ID, policyMessagePrefix)

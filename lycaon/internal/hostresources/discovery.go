@@ -261,22 +261,44 @@ func evaluateLoopbackHTTP(ctx context.Context, probe LoopbackHTTPProbe, env disc
 	return verdict{status: StatusUnavailable, reason: "loopback_unreachable"}
 }
 
-func expandPath(template string, env discoveryEnvironment) (string, bool) {
+// bindPath performs a single substitution pass. Environment values cannot
+// supply further template expressions or leave an unresolved binding.
+func (env discoveryEnvironment) bindPath(template string) (string, bool) {
 	path := strings.TrimSpace(template)
-	replacements := map[string]string{
-		"{home}":        env.homeDir,
-		"{config_dir}":  env.configDir,
-		"{runtime_dir}": env.runtimeDir,
-	}
-	for token, value := range replacements {
-		if strings.Contains(path, token) {
-			if value == "" {
-				return "", false
-			}
-			path = strings.ReplaceAll(path, token, value)
+	var out strings.Builder
+	for {
+		before, rest, found := strings.Cut(path, "{")
+		if strings.Contains(before, "}") {
+			return "", false
 		}
+		out.WriteString(before)
+		if !found {
+			return out.String(), true
+		}
+		name, tail, closed := strings.Cut(rest, "}")
+		if !closed {
+			return "", false
+		}
+		var value string
+		switch name {
+		case "home":
+			value = env.homeDir
+		case "config_dir":
+			value = env.configDir
+		case "runtime_dir":
+			value = env.runtimeDir
+		}
+		if value == "" || strings.ContainsAny(value, "{}") {
+			return "", false
+		}
+		out.WriteString(value)
+		path = tail
 	}
-	if strings.Contains(path, "{") || !filepath.IsAbs(path) {
+}
+
+func expandPath(template string, env discoveryEnvironment) (string, bool) {
+	path, ok := env.bindPath(template)
+	if !ok || !filepath.IsAbs(path) {
 		return "", false
 	}
 	return filepath.Clean(path), true

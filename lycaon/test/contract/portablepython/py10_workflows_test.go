@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -44,8 +45,7 @@ func copyPY10Fixture(t *testing.T, wsDir, name string) {
 
 func newPY10Service(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
-	requireStrict := os.Getenv("PW_REQUIRE_PY10") == "1" || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
-	if requireStrict {
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 		if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 			t.Fatalf("%s must be UNSET during PY10 qualification", portablepython.EnvImageDir)
 		}
@@ -66,10 +66,7 @@ func newPY10Service(t *testing.T, receiptDir string) *portablepython.Service {
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if requireStrict {
-			t.Fatalf("failed to initialize PY10 Portable Python service: %v", err)
-		}
-		t.Skipf("no staged Portable Python service available (set LYCAON_ENGINE_ROOT): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 
@@ -914,7 +911,7 @@ wb.save("denied_out.xlsx")
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 				if op.Target.RelPath == "denied_out.xlsx" {
-					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py10_denied_dest"}
+					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py10_denied_dest"}
 				}
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},
@@ -1012,8 +1009,8 @@ raise RuntimeError("py10 boom before settlement")
 			Limits:       pythonruntime.ResourceLimits{MaxGuestWork: 20_000_000},
 		})
 		contractcheck.FailErr(t, "execute fuel limit test", err)
-		if respFuel.CleanCompletion || respFuel.Stop == nil || respFuel.Stop.Code != pythonruntime.StopWorkLimitExceeded {
-			t.Fatalf("expected %s, got clean=%v stop=%+v", pythonruntime.StopWorkLimitExceeded, respFuel.CleanCompletion, respFuel.Stop)
+		if respFuel.CleanCompletion || respFuel.Stop == nil || respFuel.Stop.Code != policycode.PythonWorkLimitExceeded {
+			t.Fatalf("expected %s, got clean=%v stop=%+v", policycode.PythonWorkLimitExceeded, respFuel.CleanCompletion, respFuel.Stop)
 		}
 
 		// 3. Subsequent fresh guest on the SAME Service succeeds cleanly

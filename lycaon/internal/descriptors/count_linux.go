@@ -1,5 +1,9 @@
 package descriptors
 
+// ClassifiedDescriptorCapture reports whether PerformanceSnapshot captures
+// classified process descriptors and a separate admission sample.
+const ClassifiedDescriptorCapture = true
+
 func countNativeFDs() (map[uintptr]struct{}, bool) { return countDirectory("/proc/self/fd", nil) }
 
 // PerformanceSnapshot takes a fresh classified census for an enabled capture.

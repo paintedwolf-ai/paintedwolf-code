@@ -8,16 +8,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
 
 const (
-	MaxSQL            = 64 << 10
-	MaxValue          = 16 << 20
-	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
-	StorageDeadline   = 5 * time.Second
-	StatementDeadline = 15 * time.Second
+	MaxSQL            = hardening.MaxSQL
+	MaxValue          = hardening.MaxValue
+	MaxTicks          = hardening.MaxTicks // One tick per 1,000 VM instructions.
+	MaxAttached       = hardening.MaxAttached
+	StorageDeadline   = hardening.StorageDeadline
+	StatementDeadline = hardening.StatementDeadline
 )
 
 var ErrBudget = errors.New("SQLite instruction budget exhausted")
@@ -25,6 +27,7 @@ var ErrBudget = errors.New("SQLite instruction budget exhausted")
 // Control is used only while inside Conn.Raw. It requires the staged driver.
 type Control interface {
 	SetStatementProgress(func() bool)
+	SetStatementColumns(func([]sqlite.ColumnInfo))
 	SetRawRowLimit(int)
 	Autocommit() bool
 	StatementEffects() (int64, int64)
@@ -45,20 +48,15 @@ func Access(c *sql.Conn, fn func(Control) error) error {
 }
 
 func Limits(c *sql.Conn) error {
-	for _, v := range [][2]int{
-		{lib.SQLITE_LIMIT_SQL_LENGTH, MaxSQL},
-
-		{lib.SQLITE_LIMIT_COLUMN, 512},
-		{lib.SQLITE_LIMIT_EXPR_DEPTH, 100},
-		{lib.SQLITE_LIMIT_COMPOUND_SELECT, 64},
-		{lib.SQLITE_LIMIT_VARIABLE_NUMBER, 999},
-		{lib.SQLITE_LIMIT_ATTACHED, 5},
-	} {
-		if _, err := sqlite.Limit(c, v[0], v[1]); err != nil {
+	for _, row := range hardening.Limits() {
+		if row.ID == lib.SQLITE_LIMIT_LENGTH {
+			continue
+		}
+		if _, err := sqlite.Limit(c, row.ID, row.Value); err != nil {
 			return err
 		}
-		if got, err := sqlite.Limit(c, v[0], -1); err != nil || got < 0 || got > v[1] {
-			return fmt.Errorf("SQLite limit %d unavailable", v[0])
+		if got, err := sqlite.Limit(c, row.ID, -1); err != nil || got < 0 || got > row.Value {
+			return fmt.Errorf("SQLite limit %s (%d) unavailable", row.Name, row.ID)
 		}
 	}
 	return LimitRows(c, MaxValue)
@@ -75,54 +73,18 @@ func LimitRows(c *sql.Conn, limit int) error {
 	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
 }
 
-// After schedules a one-shot statement deadline, returning a channel that
-// fires when limit elapses and a stop function that releases the timer.
-type After func(limit time.Duration) (<-chan time.Time, func())
-
 // Meter covers preparation, reprepare, every fetch and finalization. The
 // callback must close every result set before returning the connection.
 func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, nil, fn)
+	return meter(ctx, c, MaxTicks, limit, fn)
 }
 
-// MeterWithClock is Meter driven by after when non-nil, or the wall clock when nil.
-func MeterWithClock(ctx context.Context, c *sql.Conn, limit time.Duration, after After, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, after, fn)
-}
-
-func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, after After, fn func(context.Context) error) (err error) {
+func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var limited context.Context
-	if after == nil {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
-	} else {
-		var cancelCause context.CancelCauseFunc
-		limited, cancelCause = context.WithCancelCause(ctx)
-		ch, stop := after(limit)
-		done := make(chan struct{})
-		exited := make(chan struct{})
-		go func() {
-			defer close(exited)
-			select {
-			case <-ch:
-				cancelCause(context.DeadlineExceeded)
-			case <-done:
-			case <-limited.Done():
-			}
-		}()
-		defer func() {
-			close(done)
-			if stop != nil {
-				stop()
-			}
-			<-exited
-			cancelCause(nil)
-		}()
-	}
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	var spent atomic.Int32
 	spent.Store(1)
 	if err := Access(c, func(raw Control) error {
@@ -133,10 +95,14 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, a
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		if spent.Load() >= ticks {
-			err = ErrBudget
-		} else if e := context.Cause(limited); e != nil {
-			err = e
+		if interrupted(err) {
+			// The statement was stopped from outside. Say what stopped it. A
+			// finished statement and one that failed by itself keep their result.
+			if spent.Load() >= ticks {
+				err = ErrBudget
+			} else if e := limited.Err(); e != nil {
+				err = e
+			}
 		}
 		if clearErr != nil {
 			err = errors.Join(err, clearErr)
@@ -145,6 +111,43 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, a
 	return fn(limited)
 }
 
+// interrupted reports the error of a statement that did not end by itself.
+func interrupted(err error) bool {
+	var code *sqlite.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &code) && code.Code()&0xff == lib.SQLITE_INTERRUPT
+}
+// Change runs a statement that changes the connection itself: its transaction,
+// its attached databases or the schema of a new file. Once it has begun it runs
+// to its end: the driver answers that the context ended even if the statement
+// took effect, and the host must know which.
+func Change(ctx context.Context, c interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, statement string, args ...any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(context.WithoutCancel(ctx), statement, args...)
+	return err
+}
+
+// Serialize returns the main database of db as the bytes of its file.
+func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+	err = c.Raw(func(raw any) (err error) {
+		s, ok := raw.(interface{ Serialize() ([]byte, error) })
+		if !ok {
+			return errors.New("managed SQLite driver unavailable")
+		}
+		content, err = s.Serialize()
+		return err
+	})
+	return content, err
+}
 func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {
 	err = Access(c, func(raw Control) error {
 		var e error

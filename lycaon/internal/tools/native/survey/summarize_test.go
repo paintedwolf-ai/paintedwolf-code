@@ -44,7 +44,7 @@ func decodeSummarizeResponse(t *testing.T, raw string) SummarizeResponse {
 func assertSummarizeReject(t *testing.T, err error, wantCode string) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != wantCode {
+	if err == nil || !errors.As(err, &reject) || reject.Code.String() != wantCode {
 		t.Fatalf("err = %v, want reject code %q", err, wantCode)
 	}
 }
@@ -165,23 +165,29 @@ func TestSummarizeModeResolution(t *testing.T) {
 	}
 }
 
-func TestSummarizeCommaSeparatedPathPromoted(t *testing.T) {
+func TestSummarizeKeepsLiteralPathsDistinctFromTargetLists(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "pkg/a.go", "package pkg\nfunc A() {}\n")
-	writeFile(t, dir, "pkg/b.go", "package pkg\nfunc B() {}\n")
-	tool := testSummarizeTool(t, dir)
-
-	raw, err := tool.Run(context.Background(), map[string]any{
-		"task": "compare",
-		"path": "pkg/a.go,pkg/b.go",
-	}, nativefixture.Context(dir))
-	testutil.FailErr(t, "comma path run", err)
-	resp := decodeSummarizeResponse(t, raw)
-	if resp.Gather.Path != "" {
-		t.Fatalf("path should be cleared after promotion, got %q", resp.Gather.Path)
+	literal := "pkg/a.go,pkg/b.go"
+	for _, path := range []string{literal, "pkg/a.go", "pkg/b.go"} {
+		writeFile(t, dir, path, "package pkg\nfunc A() {}\n")
 	}
-	if len(resp.Gather.Paths) != 2 {
-		t.Fatalf("paths = %v, want 2 promoted entries", resp.Gather.Paths)
+	tool := testSummarizeTool(t, dir)
+	for _, tc := range []struct {
+		args  map[string]any
+		total int
+	}{
+		{map[string]any{"task": "compare", "path": literal}, 1},
+		{map[string]any{"task": "compare", "paths": []string{"pkg/a.go", "pkg/b.go"}}, 2},
+	} {
+		raw, err := tool.Run(t.Context(), tc.args, nativefixture.Context(dir))
+		testutil.FailErr(t, "summarize targets", err)
+		resp := decodeSummarizeResponse(t, raw)
+		if resp.Coverage.FilesTotal != tc.total {
+			t.Fatalf("coverage for %v = %+v", tc.args, resp.Coverage)
+		}
+		if tc.total == 1 && (resp.Gather.Path != literal || len(resp.Gather.Paths) != 0) {
+			t.Fatalf("literal target was reinterpreted: %+v", resp.Gather)
+		}
 	}
 }
 
@@ -226,19 +232,6 @@ func TestSummarizeMultiPathCursorKeepsEveryTarget(t *testing.T) {
 	continued := decodeSummarizeResponse(t, raw)
 	if continued.Coverage.Cursor != continuation.Cursor || continued.Coverage.FilesTotal != len(paths) {
 		t.Fatalf("continued coverage = %+v", continued.Coverage)
-	}
-}
-
-func TestSplitCommaSeparatedPaths(t *testing.T) {
-	got := splitCommaSeparatedPaths("pkg/a.go, pkg/b.go")
-	if len(got) != 2 || got[0] != "pkg/a.go" || got[1] != "pkg/b.go" {
-		t.Fatalf("got %v", got)
-	}
-	if splitCommaSeparatedPaths("pkg/a.go") != nil {
-		t.Fatal("single path must not split")
-	}
-	if splitCommaSeparatedPaths("hello, world") != nil {
-		t.Fatal("prose must not split")
 	}
 }
 

@@ -27,7 +27,7 @@ func TestReplaceLineRange(t *testing.T) {
 			got, err := ReplaceLineRange("a.txt", tc.source, tc.start, tc.end, tc.replacement)
 			if tc.code != "" {
 				reject := toolrejection.AsToolReject(err)
-				if reject == nil || reject.Code != tc.code {
+				if reject == nil || reject.Code.String() != tc.code {
 					t.Fatalf("error=%v want=%s", err, tc.code)
 				}
 				return

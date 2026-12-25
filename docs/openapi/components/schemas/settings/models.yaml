@@ -59,8 +59,7 @@ components:
           type: string
           minLength: 1
         mode:
-          type: string
-          enum: [application, fixed]
+          $ref: ../thinking-mode.generated.yaml#/components/schemas/ThinkingMode
         effort:
           type: string
           pattern: '^[a-z0-9_-]{1,32}$'
@@ -79,8 +78,7 @@ components:
       additionalProperties: false
       properties:
         state:
-          type: string
-          enum: [unknown, unsupported, supported]
+          $ref: ../thinking-capability-state.generated.yaml#/components/schemas/ThinkingCapabilityState
         efforts:
           type: array
           items:

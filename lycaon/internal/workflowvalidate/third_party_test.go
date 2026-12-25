@@ -208,7 +208,7 @@ func TestProjectModeJudgesOnlyOverlayManifests(t *testing.T) {
 	})
 	testutil.FailErr(t, "ValidateCatalog bad overlay", err)
 	for _, d := range diags {
-		if !strings.Contains(d.Field, "custom-bad") {
+		if !strings.Contains(d.Path, "custom-bad") {
 			t.Fatalf("overlay rules reached a non-overlay manifest: %s [%s]", d.Field, d.Code)
 		}
 	}

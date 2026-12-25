@@ -15,10 +15,10 @@ func TestGLMFlashUsesExplicitEffortForAgentTurns(t *testing.T) {
 		model   string
 		profile providerprofile.Profile
 	}{
-		{"zai-org/GLM-5.3-Flash", providerprofile.Together()},
-		{"@cf/zai-org/glm-5.3-flash", providerprofile.CloudflareWorkersAI()},
-		{"accounts/fireworks/models/glm-5p3-flash", providerprofile.Fireworks()},
-		{"zai-org/GLM-5.3-Flash", providerprofile.OpenAI()},
+		{"zai-org/GLM-5.3-Flash", profileForKind(t, "together", providerprofile.Together())},
+		{"@cf/zai-org/glm-5.3-flash", profileForKind(t, "cloudflare-workers-ai", providerprofile.CloudflareWorkersAI())},
+		{"accounts/fireworks/models/glm-5p3-flash", profileForKind(t, "fireworks", providerprofile.Fireworks())},
+		{"zai-org/GLM-5.3-Flash", profileForKind(t, "openai-compatible", providerprofile.OpenAI())},
 	} {
 		provider := New("fixture", "https://example.invalid/v1", "fixture", nil).WithProfile(host.profile)
 		req := modelcall.CompletionRequest{Model: host.model, Tools: []tools.ToolMeta{{Name: "read"}}}
@@ -47,7 +47,7 @@ func TestExplicitOutputCapSurvivesOmittedReasoning(t *testing.T) {
 func TestGLMFlashUtilityAndRecoveryKeepMinimumReasoning(t *testing.T) {
 	withThinkingRules(t, bundledThinkingRules(t))
 	model := "@cf/zai-org/glm-5.3-flash"
-	provider := New("cloudflare", "https://example.invalid/v1", "fixture", nil).WithProfile(providerprofile.CloudflareWorkersAI())
+	provider := New("cloudflare", "https://example.invalid/v1", "fixture", nil).WithProfile(profileForKind(t, "cloudflare-workers-ai", providerprofile.CloudflareWorkersAI()))
 	req := modelcall.CompletionRequest{Model: model, Think: modelcall.ThinkOff, ResponseFormat: &modelcall.ResponseFormat{Type: modelcall.ResponseFormatJSONObject}}
 	if got := provider.resolveRequestControls(req, model, controlOpts{}).ReasoningEffort; got != "low" {
 		t.Fatalf("always-on utility effort = %q, want explicit low", got)

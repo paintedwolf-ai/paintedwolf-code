@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from snapshot import ROOT
 from application_environment import isolated_command
-from capture_storage import RETAINED_CONFIG_PATHS
+from capture_storage import RETAINED_CONFIG_PATHS, config_directory, ledger_path
 
 REQUIRED = [path for path, needed in RETAINED_CONFIG_PATHS.items() if needed]
 
@@ -98,7 +98,7 @@ class LauncherTests(unittest.TestCase):
                     failure = json.loads((capture / 'setup-failure.json').read_text())
                     self.assertEqual(failure['failure'], {'kind': 'harness', 'code': 'configuration_mismatch', 'retryable': False})
                     self.assertIn('catalog_sha256', failure['diagnostic'])
-                    self.assertEqual({entry.name for entry in (capture / 'config').iterdir()},
+                    self.assertEqual({entry.name for entry in config_directory(capture).iterdir()},
                                      {pathlib.PurePath(path).parts[0] for path in REQUIRED})
                     return
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -111,6 +111,8 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(calls[0]['args'][:2], ['eval', 'tool-usage'])
                 self.assertEqual(pathlib.Path(calls[0]['cwd']).resolve(), (root / 'lycaon').resolve())
                 self.assertIn('--refresh', calls[1]['args'])
+                arguments = calls[0]['args']
+                self.assertEqual(arguments[arguments.index('--state-db') + 1], str(ledger_path(capture)))
                 self.assertTrue((capture / 'configuration.json').exists())
                 self.assertEqual((capture / 'engine-rate-state.txt').read_text(), str(root / 'provider-rate-state'))
                 controls = json.loads((capture / 'engine-controls.json').read_text())
@@ -120,7 +122,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(controls['LYCAON_ENGINE_ROOT'], str(root.resolve() / 'lycaon-den/src-tauri/engine-root'))
                 for name in ('LYCAON_OPENGREP_CANDIDATE', 'LYCAON_BYPASS_APPROVALS', 'LYCAON_CONFIG_STAGED'):
                     self.assertNotIn(name, controls)
-                self.assertEqual({entry.name for entry in (capture / 'config').iterdir()},
+                self.assertEqual({entry.name for entry in config_directory(capture).iterdir()},
                                  {pathlib.PurePath(path).parts[0] for path in REQUIRED})
                 self.assertFalse((capture / 'engine').samefile(root / 'engine'))
                 return calls[0]['address']

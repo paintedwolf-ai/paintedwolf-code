@@ -9,6 +9,8 @@ type DraftStatus string
 const (
 	DraftStatusLive      DraftStatus = "live"
 	DraftStatusCommitted DraftStatus = "committed"
+	// DraftStatusStep A committed assistant tool step awaiting its tool results.
+	DraftStatusStep      DraftStatus = "step"
 	DraftStatusWithdrawn DraftStatus = "withdrawn"
 	// DraftStatusRejected retains rejected coordinator attempts with internal
 	// visibility.
@@ -18,6 +20,7 @@ const (
 var allDraftStatusValues = []DraftStatus{
 	DraftStatusLive,
 	DraftStatusCommitted,
+	DraftStatusStep,
 	DraftStatusWithdrawn,
 	DraftStatusRejected,
 }
@@ -25,4 +28,50 @@ var allDraftStatusValues = []DraftStatus{
 // AllDraftStatusValues returns every DraftStatus in vocab order.
 func AllDraftStatusValues() []DraftStatus {
 	return append([]DraftStatus(nil), allDraftStatusValues...)
+}
+
+// IsDiscarded reports whether the value is in the discarded group: The draft
+// did not become the reply, so its tool calls settle without a result and it
+// stays only as version history.
+func (v DraftStatus) IsDiscarded() bool {
+	switch v {
+	case DraftStatusWithdrawn, DraftStatusRejected:
+		return true
+	}
+	return false
+}
+
+// DraftStatusDiscardedValues returns the discarded group in vocab order.
+func DraftStatusDiscardedValues() []DraftStatus {
+	return []DraftStatus{DraftStatusWithdrawn, DraftStatusRejected}
+}
+
+// IsOpen reports whether the value is in the open group: The draft is still
+// streaming and has not settled.
+func (v DraftStatus) IsOpen() bool {
+	switch v {
+	case DraftStatusLive:
+		return true
+	}
+	return false
+}
+
+// DraftStatusOpenValues returns the open group in vocab order.
+func DraftStatusOpenValues() []DraftStatus {
+	return []DraftStatus{DraftStatusLive}
+}
+
+// IsSettled reports whether the value is in the settled group: The draft
+// settled into the transcript, so search indexes it like any other message.
+func (v DraftStatus) IsSettled() bool {
+	switch v {
+	case DraftStatusCommitted, DraftStatusStep:
+		return true
+	}
+	return false
+}
+
+// DraftStatusSettledValues returns the settled group in vocab order.
+func DraftStatusSettledValues() []DraftStatus {
+	return []DraftStatus{DraftStatusCommitted, DraftStatusStep}
 }

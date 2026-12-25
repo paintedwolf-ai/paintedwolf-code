@@ -150,7 +150,7 @@ type indexCandidate struct {
 	Title  string
 	URL    string
 	Notes  string
-	Source string
+	Source candidateSource
 	// ChannelID attributes the first seed channel that contributed this URL.
 	ChannelID string
 	// APISnippet retains provider search metadata for robots-blocked fallback.
@@ -180,7 +180,7 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 
 	type probeResult struct {
 		links  []siteIndexLink
-		source string
+		source candidateSource
 	}
 
 	var (
@@ -189,7 +189,7 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 		results    []probeResult
 		robotsBody string
 	)
-	collect := func(links []siteIndexLink, source string) {
+	collect := func(links []siteIndexLink, source candidateSource) {
 		if len(links) == 0 {
 			return
 		}
@@ -224,18 +224,18 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 			inner.Add(1)
 			go func(sm string) {
 				defer inner.Done()
-				collect(crawler.fetchSitemapLinks(ctx, sm, maxSitemapIndexDepth, rankPhrases), "sitemap")
+				collect(crawler.fetchSitemapLinks(ctx, sm, maxSitemapIndexDepth, rankPhrases), sourceSitemap)
 			}(sm)
 		}
 		inner.Wait()
 	}()
 	go func() {
 		defer wg.Done()
-		collect(crawler.fetchLLMsTxtLinks(ctx, siteBase+"/llms.txt"), "llms.txt")
+		collect(crawler.fetchLLMsTxtLinks(ctx, siteBase+"/llms.txt"), sourceLLMsTxt)
 	}()
 	go func() {
 		defer wg.Done()
-		collect(crawler.fetchSitemapLinks(ctx, siteBase+"/sitemap.xml", maxSitemapIndexDepth, rankPhrases), "sitemap")
+		collect(crawler.fetchSitemapLinks(ctx, siteBase+"/sitemap.xml", maxSitemapIndexDepth, rankPhrases), sourceSitemap)
 	}()
 	go func() {
 		defer wg.Done()
@@ -251,7 +251,7 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 			inner.Add(1)
 			go func(feedURL string) {
 				defer inner.Done()
-				collect(crawler.fetchFeedLinks(ctx, feedURL, maxRSSItems), "rss")
+				collect(crawler.fetchFeedLinks(ctx, feedURL, maxRSSItems), sourceFeed)
 			}(feedURL)
 		}
 		inner.Wait()
@@ -259,7 +259,7 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 	wg.Wait()
 
 	var out []indexCandidate
-	appendLinks := func(links []siteIndexLink, source string) {
+	appendLinks := func(links []siteIndexLink, source candidateSource) {
 		for _, link := range links {
 			if !urlAllowedByRobots(robotsBody, link.URL) {
 				continue
@@ -277,7 +277,7 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 		appendLinks(r.links, r.source)
 	}
 	if len(out) == 0 {
-		appendLinks(parseHubLinks(homepageBody, siteBase), "hub")
+		appendLinks(parseHubLinks(homepageBody, siteBase), sourceHub)
 	}
 	return out
 }

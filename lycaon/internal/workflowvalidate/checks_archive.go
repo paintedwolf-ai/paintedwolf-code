@@ -15,8 +15,8 @@ import (
 func checkArchivedGuidance(path string, m workflowdef.Manifest) []api.ComposeValidationError {
 	catalog, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), path,
-			map[string]any{"detail": err.Error()})}
+		return []api.ComposeValidationError{workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "",
+			map[string]any{"detail": err.Error()}))}
 	}
 	key := extpacks.ArchiveKey(m.ID, m.Version)
 	var out []api.ComposeValidationError
@@ -26,8 +26,8 @@ func checkArchivedGuidance(path string, m workflowdef.Manifest) []api.ComposeVal
 			continue
 		}
 		if _, _, ok := catalog.UnitContent(extpacks.ArchiveGuidanceUnitID(key, render)); !ok {
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), path,
-				map[string]any{"detail": fmt.Sprintf("%s: sealed workflow %s does not seal guidance %q", path, key, render)}))
+			out = append(out, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "",
+				map[string]any{"detail": fmt.Sprintf("%s: sealed workflow %s does not seal guidance %q", path, key, render)})))
 		}
 	}
 	return out

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
@@ -121,9 +122,87 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 		MCPState:              hoststate.MCPNone,
 		TurnProfile:           surface.TurnProfile{SurfaceID: req.Debug.Surface},
 		RunContext:            api.CoordinatorRunContext{AllowedAgents: obs.AllowedAgents},
-		Loaded:                h.Sessions.Manager.Coordinator.Loading.LoadedTools(sess.ID),
+		Loaded:                loadedToolSet(req.Debug.LoadedTools),
 	}
 	auth, err := hoststate.FreezeTurnAuthority(ctx, state)
+	contractcheck.FailErr(t, "freeze oracle turn", err)
+	if got := visionFree(auth.Reader.Fingerprint()); got != req.Debug.ReaderFingerprint {
+		t.Fatalf("oracle Reader %s != request Reader %s\n%s", got, req.Debug.ReaderFingerprint, readerDiff(t, host, auth, req))
+	}
+}
+
+// An unknown production model with an absent decision engine exercises the
+// 32,768-token fallback (24,576-token live budget), trims fallback preloaded
+// tools back to the floor surface (retaining request_tools), and matches the
+// hoststate oracle's Reader.
+func TestUnknownWindowAbsentDeciderFitsFloorAndMatchesOracle(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	mock := &requests{}
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock), wiring.WithDecider(decide.Absent{}))
+	h.Start(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	contractcheck.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o600))
+	gittest.InitCommit(t, dir, "fixture")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{ProviderID: "openai-compatible", Model: "unknown-deployment-model"}, dir)
+	contractcheck.FailErr(t, "create session", err)
+	if got := h.Sessions.Manager.Limits.Compaction(ctx, sess).ModelContextWindow; got != 24576 {
+		t.Fatalf("unknown model live budget = %d, want 24576 (75%% of 32768 fallback)", got)
+	}
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect current state")
+	contractcheck.FailErr(t, "prompt", err)
+	reloaded, err := h.Store.Sessions.Get(h.OwnerCtx(t, ctx), sess.ID)
+	contractcheck.FailErr(t, "reload session", err)
+
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	if len(mock.coordinator) == 0 {
+		t.Fatal("the coordinator sent no request")
+	}
+	req := mock.coordinator[0]
+	names := toolNames(req.Tools)
+	hasRequestTools := false
+	for _, name := range names {
+		if name == "request_tools" {
+			hasRequestTools = true
+			break
+		}
+	}
+	if !hasRequestTools {
+		t.Fatalf("fitted floor surface missing request_tools: %v", names)
+	}
+	if len(req.Debug.LoadedTools) != 0 {
+		t.Fatalf("request-local bounded projection kept optional fallback tools: %v", req.Debug.LoadedTools)
+	}
+	if durable := h.Sessions.Manager.Coordinator.Loading.LoadedTools(sess.ID); len(durable) == 0 || !h.Sessions.Manager.Coordinator.Loading.FullCatalog(sess.ID) {
+		t.Fatalf("request-local bounded projection mutated durable standing: full=%v loaded=%d",
+			h.Sessions.Manager.Coordinator.Loading.FullCatalog(sess.ID), len(durable))
+	}
+	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloaded)
+	contractcheck.FailErr(t, "observe host facts", err)
+	host, err := readerfacts.Derive(obs)
+	contractcheck.FailErr(t, "derive host facts", err)
+	roster := inject.ResolveAgentRoster(req.Debug.Surface, host.SpawnAllowlist, 1, false, obs.WebSearch)
+	auth, err := hoststate.FreezeTurnAuthority(ctx, hoststate.CoordinatorState{
+		ID:                    "seam/coordinator-unknown-window",
+		PythonHost:            hoststate.PythonHost{ProjectID: reloaded.ProjectID, Services: obs.PythonServices},
+		SessionMode:           reloaded.Mode,
+		Posture:               reloaded.Posture,
+		RootCount:             1,
+		ProjectChat:           true,
+		Roots:                 []hoststate.RootSpec{{Ref: obs.Roots[0], HasGit: true}},
+		HasGit:                true,
+		HasAnyGitRoot:         true,
+		WebSearch:             obs.WebSearch,
+		CommandExternalHidden: obs.CommandExternalHidden,
+		ApprovalPosture:       obs.ApprovalPosture,
+		SessionScratchDir:     obs.SessionScratchDir,
+		SpawnAllowlist:        roster.Effective,
+		MCPState:              hoststate.MCPNone,
+		TurnProfile:           surface.TurnProfile{SurfaceID: req.Debug.Surface},
+		RunContext:            api.CoordinatorRunContext{AllowedAgents: obs.AllowedAgents},
+		Loaded:                loadedToolSet(req.Debug.LoadedTools),
+	})
 	contractcheck.FailErr(t, "freeze oracle turn", err)
 	if got := visionFree(auth.Reader.Fingerprint()); got != req.Debug.ReaderFingerprint {
 		t.Fatalf("oracle Reader %s != request Reader %s\n%s", got, req.Debug.ReaderFingerprint, readerDiff(t, host, auth, req))
@@ -243,6 +322,17 @@ func toolNames(metas []tools.ToolMeta) []string {
 	out := make([]string, 0, len(metas))
 	for _, meta := range metas {
 		out = append(out, meta.Name)
+	}
+	return out
+}
+
+func loadedToolSet(names []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[name] = true
 	}
 	return out
 }

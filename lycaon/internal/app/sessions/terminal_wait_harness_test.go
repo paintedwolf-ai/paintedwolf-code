@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -155,7 +156,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	h.bg = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 		Complete: func(_ context.Context, c bgprocess.Completion) { completions <- c },
 	})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	h.bg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
 	t.Cleanup(func() { _ = h.bg.Lifecycle.Close(context.Background()) })
@@ -186,7 +187,11 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 	loop := loopwake.NewLoopEngine()
 	loop.SetDeps(loopwake.LoopDeps{
 		GetSession: h.storage.Sessions.Get,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+		},
+		Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		PublishWaitLease: func(context.Context, string, loopwake.WaitLease) {
 			h.parkCalls.Add(1)
 		},
@@ -208,7 +213,7 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, LeaseID: delivery.LeaseID,
 				Handle: firstHandle(delivery.Condition.Handles), Tool: "wait",
-				Phase: "transcript_result_commit", Outcome: delivery.Condition.Outcome,
+				Phase: "transcript_result_commit", Outcome: string(delivery.Condition.Outcome),
 			})
 			h.resumeDone <- delivery.Condition
 			return &promptresult.Result{}, nil
@@ -306,3 +311,5 @@ func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrTex
 		ExitObservation:   obs,
 	}
 }
+
+func (*gatedCredentialFiles) RetryCoverage(string) {}

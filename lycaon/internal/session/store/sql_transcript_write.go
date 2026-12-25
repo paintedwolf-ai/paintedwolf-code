@@ -21,28 +21,35 @@ import (
 
 // AppendMessages appends messages to a session.
 func (s *sqlTranscript) AppendMessages(ctx context.Context, id string, msgs ...api.Message) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	core := s.core
-	unlock := core.lockMutation(id)
-	defer unlock()
-	if _, err := getSessionSQL(ctx, core, id); err != nil {
-		return err
-	}
-	tx, err := core.db.BeginTx(ctx, nil)
+	_, err := s.commitAppend(ctx, id, func(*sql.Tx) ([]api.Message, error) { return msgs, nil }, nil)
+	return err
+}
+
+// AppendWorkerNotice appends one staged worker notice and binds it to notice
+// in the same transaction, rolling back with ErrWorkerNoticeObsolete if the
+// result is no longer pending.
+func (s *sqlTranscript) AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
+	rows, err := s.commitAppend(
+		ctx,
+		id,
+		func(*sql.Tx) ([]api.Message, error) { return []api.Message{msg}, nil },
+		func(tx *sql.Tx, appended []api.Message) error {
+			affected, err := s.core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
+				MessageID: appended[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
+			})
+			if err != nil {
+				return err
+			}
+			if affected == 0 {
+				return ErrWorkerNoticeObsolete
+			}
+			return nil
+		},
+	)
 	if err != nil {
-		return err
+		return api.Message{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if err := appendMessagesTx(ctx, core, tx, id, msgs...); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	core.outbox.Notify()
-	return nil
+	return rows[0], nil
 }
 
 // AppendMessagesWith commits related state with the transcript rows.
@@ -53,31 +60,49 @@ func (s *sqlTranscript) AppendMessagesWith(ctx context.Context, id string, mutat
 	if mutate == nil {
 		return fmt.Errorf("message transaction mutation required")
 	}
+	_, err := s.commitAppend(ctx, id, mutate, nil)
+	return err
+}
+
+func (s *sqlTranscript) commitAppend(
+	ctx context.Context,
+	id string,
+	prepare func(*sql.Tx) ([]api.Message, error),
+	after func(*sql.Tx, []api.Message) error,
+) ([]api.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	core := s.core
 	unlock := core.lockMutation(id)
 	defer unlock()
 	if _, err := getSessionSQL(ctx, core, id); err != nil {
-		return err
+		return nil, err
 	}
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	msgs, err := mutate(tx)
+	msgs, err := prepare(tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := appendMessagesTx(ctx, core, tx, id, msgs...); err != nil {
-		return err
+		return nil, err
+	}
+	if after != nil {
+		if err := after(tx, msgs); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	if core.outbox != nil {
 		core.outbox.Notify()
 	}
-	return nil
+	return msgs, nil
 }
 
 // AppendMessagesTx appends transcript rows in the caller's transaction.
@@ -197,21 +222,28 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 
 // UpdateMessage replaces one message.
 func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, nil)
+}
+
+// PromoteMessageIfCurrent promotes a message inside the immediate SQLite writer
+// transaction only if sessions.worker_generation and session_progress still
+// match guard; otherwise it rolls back and returns ErrStalePromotionVersion.
+func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error) {
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, &guard)
 }
 
 // ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
 func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil, nil)
 }
 
 // ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
 // A zero message means a newer mutation won.
 func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq, nil)
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64) (api.Message, error) {
+func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64, promoGuard *PromotionVersionGuard) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
 	}
@@ -224,6 +256,11 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
+	if promoGuard != nil {
+		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *promoGuard); err != nil {
+			return api.Message{}, err
+		}
+	}
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
 		return api.Message{}, err
@@ -260,40 +297,30 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	msg.Seq = seq
 	n, err := qtx.UpdateMessage(ctx, db.UpdateMessageParams{
-		Role:                    string(msg.Role),
-		Content:                 msg.Content,
-		Origin:                  string(msg.Origin),
-		Authority:               string(msg.Authority),
-		TrustTier:               string(msg.TrustTier),
-		ContentPartsJson:        encoded.contentParts,
-		HostSecretRedactionJson: encoded.hostSecretRedaction,
-		Kind:                    string(msg.Kind),
-		HostSignalID:            msg.HostSignalID,
-		ToolCallsJson:           encoded.toolCalls,
-		ToolResultJson:          encoded.toolResult,
-		WorkerSummaryJson:       encoded.workerSummary,
-		GroundingJson:           encoded.grounding,
-		NavigationRefsJson:      encoded.navigationRefs,
-		CompactedChunkJson:      encoded.compactedChunk,
-		WorkflowFeedbackJson:    encoded.workflowFeedback,
-		BlueprintJson:           encoded.blueprint,
-		CompletionReportJson:    encoded.completionReport,
-		ArtifactIdsJson:         encoded.artifactIDs,
-		EvidenceHandlesJson:     encoded.evidenceHandles,
-		CompactionCheckpoint:    int64(boolToInt(msg.CompactionCheckpoint)),
-		Visibility:              messageVisibilityColumn(msg.Visibility),
-		DraftVersionCount:       int64(msg.DraftVersionCount),
-		DraftStatus:             string(msg.DraftStatus),
-		Seq:                     seq,
-		ReasoningJson:           encoded.reasoning,
-		SessionID:               sessionID,
-		ID:                      messageID,
+		Role:                 string(msg.Role),
+		Content:              msg.Content,
+		Origin:               string(msg.Origin),
+		Authority:            string(msg.Authority),
+		TrustTier:            string(msg.TrustTier),
+		Kind:                 string(msg.Kind),
+		HostSignalID:         msg.HostSignalID,
+		NavigationRefsJson:   encoded.NavigationRefsJson,
+		CompactionCheckpoint: int64(boolToInt(msg.CompactionCheckpoint)),
+		Visibility:           messageVisibilityColumn(msg.Visibility),
+		DraftVersionCount:    int64(msg.DraftVersionCount),
+		DraftStatus:          string(msg.DraftStatus),
+		Seq:                  seq,
+		SessionID:            sessionID,
+		ID:                   messageID,
 	})
 	if err != nil {
 		return api.Message{}, err
 	}
 	if n == 0 {
 		return api.Message{}, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
+	}
+	if err := updateMessageJSONColumns(ctx, tx, sessionID, messageID, encoded); err != nil {
+		return api.Message{}, err
 	}
 	msg.ID = messageID
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)
@@ -371,4 +398,37 @@ func observedRowWithOrigin(ctx context.Context, qtx *db.Queries, sessionID strin
 		}
 	}
 	return messageview.TranscriptMessageWithCallOrigin(msg, callOrigin), nil
+}
+
+// verifyPromotionVersionsTx checks the durable worker parent generation and
+// progress document version inside the same immediate SQLite write transaction
+// that promotes the message to the transcript.
+func verifyPromotionVersionsTx(ctx context.Context, qtx *db.Queries, sessionID string, guard PromotionVersionGuard) error {
+	if guard.WorkerGeneration < 0 || guard.ProgressVersion < 0 {
+		return fmt.Errorf("%w: invalid negative guard version (%d, %d)",
+			ErrStalePromotionVersion, guard.WorkerGeneration, guard.ProgressVersion)
+	}
+	gen, err := qtx.GetWorkerParentGeneration(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if gen != guard.WorkerGeneration {
+		return fmt.Errorf("%w: worker generation %d != expected %d", ErrStalePromotionVersion, gen, guard.WorkerGeneration)
+	}
+	progressRoot := strings.TrimSpace(guard.ProgressRootID)
+	if progressRoot == "" {
+		progressRoot = sessionID
+	}
+	var currentProgressVersion int64
+	header, err := qtx.GetSessionProgressHeader(ctx, progressRoot)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		currentProgressVersion = header.DocumentVersion
+	}
+	if currentProgressVersion != guard.ProgressVersion {
+		return fmt.Errorf("%w: progress version %d != expected %d", ErrStalePromotionVersion, currentProgressVersion, guard.ProgressVersion)
+	}
+	return nil
 }

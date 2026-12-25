@@ -485,6 +485,23 @@ func (q *Queries) InsertSourceSnapshotBoundary(ctx context.Context, arg InsertSo
 	return err
 }
 
+const insertSourceSnapshotHead = `-- name: InsertSourceSnapshotHead :exec
+INSERT INTO source_snapshot_heads (roots_key, snapshot_id, published_ts)
+VALUES (?, ?, ?)
+ON CONFLICT(roots_key) DO NOTHING
+`
+
+type InsertSourceSnapshotHeadParams struct {
+	RootsKey    string `json:"roots_key"`
+	SnapshotID  string `json:"snapshot_id"`
+	PublishedTs string `json:"published_ts"`
+}
+
+func (q *Queries) InsertSourceSnapshotHead(ctx context.Context, arg InsertSourceSnapshotHeadParams) error {
+	_, err := q.db.ExecContext(ctx, insertSourceSnapshotHead, arg.RootsKey, arg.SnapshotID, arg.PublishedTs)
+	return err
+}
+
 const insertSourceSnapshotRoot = `-- name: InsertSourceSnapshotRoot :exec
 INSERT INTO source_snapshot_roots (snapshot_id, root_path, ordinal, manifest_id)
 VALUES (?, ?, ?, ?)
@@ -1171,6 +1188,32 @@ func (q *Queries) ListSourceStagingSweepCandidates(ctx context.Context, arg List
 	return items, nil
 }
 
+const refreshSourceSnapshotHead = `-- name: RefreshSourceSnapshotHead :exec
+UPDATE source_snapshot_heads
+SET snapshot_id = ?1,
+    published_ts = ?2
+WHERE roots_key = ?3
+  AND (snapshot_id != ?1
+       OR published_ts < ?4)
+`
+
+type RefreshSourceSnapshotHeadParams struct {
+	SnapshotID    string `json:"snapshot_id"`
+	PublishedTs   string `json:"published_ts"`
+	RootsKey      string `json:"roots_key"`
+	RefreshBefore string `json:"refresh_before"`
+}
+
+func (q *Queries) RefreshSourceSnapshotHead(ctx context.Context, arg RefreshSourceSnapshotHeadParams) error {
+	_, err := q.db.ExecContext(ctx, refreshSourceSnapshotHead,
+		arg.SnapshotID,
+		arg.PublishedTs,
+		arg.RootsKey,
+		arg.RefreshBefore,
+	)
+	return err
+}
+
 const sourceManifestHoldsBetween = `-- name: SourceManifestHoldsBetween :one
 SELECT EXISTS(
     SELECT 1 FROM source_manifest_layout l
@@ -1243,24 +1286,5 @@ func (q *Queries) UpsertSourceSnapshot(ctx context.Context, arg UpsertSourceSnap
 		arg.CaptureQuality,
 		arg.CreatedTs,
 	)
-	return err
-}
-
-const upsertSourceSnapshotHead = `-- name: UpsertSourceSnapshotHead :exec
-INSERT INTO source_snapshot_heads (roots_key, snapshot_id, published_ts)
-VALUES (?, ?, ?)
-ON CONFLICT(roots_key) DO UPDATE SET
-    snapshot_id = excluded.snapshot_id,
-    published_ts = excluded.published_ts
-`
-
-type UpsertSourceSnapshotHeadParams struct {
-	RootsKey    string `json:"roots_key"`
-	SnapshotID  string `json:"snapshot_id"`
-	PublishedTs string `json:"published_ts"`
-}
-
-func (q *Queries) UpsertSourceSnapshotHead(ctx context.Context, arg UpsertSourceSnapshotHeadParams) error {
-	_, err := q.db.ExecContext(ctx, upsertSourceSnapshotHead, arg.RootsKey, arg.SnapshotID, arg.PublishedTs)
 	return err
 }

@@ -1,4 +1,5 @@
 scope: app
+connectivity: true
 title: Cannot connect
 message: >-
   The app cannot reach its local engine. Try again to reconnect.

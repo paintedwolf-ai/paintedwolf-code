@@ -19,8 +19,10 @@ func TestSourceIndexCoverageBecomesOneProjectEvent(t *testing.T) {
 	defer unsubscribe()
 
 	observe := sourceIndexCoverageObserver(t.Context(), hub)
-	// A catalog keyed by a folder rather than a project has no subscriber to tell.
+	// A catalog keyed by a folder or surrogate root has no wire subscriber to tell.
 	observe(sourcecatalog.CoverageChange{ProjectID: "/work/folder", RootID: root,
+		Status: sourcecatalog.TreeStatus{State: sourcecatalog.StateWarming, Refreshing: true}})
+	observe(sourcecatalog.CoverageChange{ProjectID: project, RootID: "/private/tmp/config/drafts/" + project,
 		Status: sourcecatalog.TreeStatus{State: sourcecatalog.StateWarming, Refreshing: true}})
 	observe(sourcecatalog.CoverageChange{ProjectID: project, RootID: root,
 		Status: sourcecatalog.TreeStatus{State: sourcecatalog.StateReady, Revision: 7, Complete: true}})

@@ -56,16 +56,24 @@ class Client:
         return response["result"]
 
 
+def greedy_request(request_id, prompt, new_tokens, *, allowed_tools, checkpoint):
+    """Native begin request shared by device qualification and timed trials."""
+    return {
+        "request_id": request_id, "prompt_tokens": prompt,
+        "output_contract": {"allowed_tools": allowed_tools},
+        "max_new_tokens": new_tokens,
+        "temperature": 0, "top_p": 1, "top_k": 0, "seed": 0,
+        "checkpoint_tokens": checkpoint,
+    }
+
+
 def trial(client, specification, request_id, checkpoint):
     prompt = specification["prompt_tokens"]
     started = time.perf_counter()
-    begun = client.call("begin", request={
-        "request_id": request_id, "prompt_tokens": prompt,
-        "output_contract": {"allowed_tools": specification.get("allowed_tools", [])},
-        "max_new_tokens": specification["generation_tokens"],
-        "temperature": 0, "top_p": 1, "top_k": 0, "seed": 0,
-        "checkpoint_tokens": checkpoint,
-    })
+    begun = client.call("begin", request=greedy_request(
+        request_id, prompt, specification["generation_tokens"],
+        allowed_tools=specification.get("allowed_tools", []), checkpoint=checkpoint,
+    ))
     first_token = None
     tokens, steps = [], []
     while True:

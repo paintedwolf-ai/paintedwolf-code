@@ -2,6 +2,8 @@ package toolexecution
 
 import (
 	"context"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -55,13 +57,7 @@ func fileSecretPath(args map[string]any) string {
 	if path, ok := args["path"].(string); ok {
 		return path
 	}
-	targets, _ := args["path_targets"].(map[string]any)
-	writes, _ := targets["write"].([]any)
-	if len(writes) != 1 {
-		return ""
-	}
-	path, _ := writes[0].(string)
-	return path
+	return toolcontract.SingleCommandWrite(args)
 }
 
 // fileSecretDestination is the recipient identity and label for a file write.

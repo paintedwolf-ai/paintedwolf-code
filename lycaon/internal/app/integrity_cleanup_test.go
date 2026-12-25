@@ -10,16 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestIntegrityCleanupGatePreservesForegroundAndResourceRunners(t *testing.T) {
-	for _, name := range []string{"store-coupled-reconcile", "source-blob-gc", "content-blob-gc", "history-retention", "prompt-attachment-maintenance", "content-density", "worker-branch-retention"} {
-		if !cleanupRequiresIntegrity(name) {
-			t.Fatalf("irreversible runner %s bypasses pending audit", name)
+func TestIntegrityCleanupGateIsTheRunnerDeclaration(t *testing.T) {
+	for _, runner := range serveRunners {
+		if got := cleanupRequiresIntegrity(runner.name); got != runner.afterIntegrity {
+			t.Fatalf("runner %s waits on the audit = %v, declared %v", runner.name, got, runner.afterIntegrity)
 		}
 	}
-	for _, name := range []string{"wal-checkpointer", "store-maintenance", "boot-recovery", "vault-unlock-sweep", "worker-poller", "scan-runner", "debug-retention"} {
-		if cleanupRequiresIntegrity(name) {
-			t.Fatalf("resource or ordinary runner %s waits on exhaustive verification", name)
-		}
+	if cleanupRequiresIntegrity("not-a-runner") {
+		t.Fatal("an undeclared runner waits on the audit")
 	}
 }
 

@@ -18,10 +18,7 @@ type WorkspaceBinder interface {
 // without a WorkspaceBinder, before any batch is written.
 var ErrIsolationUnavailable = errors.New("workspace_mode isolated requires a workspace binder")
 
-func (o *OrchestratorImpl) ensureWorkspaceManager(mode WorkspaceMode) error {
-	if effectiveWorkspaceMode(mode) != WorkspaceIsolated {
-		return nil
-	}
+func (o *OrchestratorImpl) ensureWorkspaceManager() error {
 	if o == nil || o.workspaces == nil {
 		return ErrIsolationUnavailable
 	}
@@ -37,7 +34,7 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 	if !TopologyRequiresIsolation(spec) {
 		return nil, nil
 	}
-	if err := o.ensureWorkspaceManager(spec.WorkspaceMode); err != nil {
+	if err := o.ensureWorkspaceManager(); err != nil {
 		return nil, err
 	}
 	bindings := make([]*workspace.Binding, 0, len(unitIDs))

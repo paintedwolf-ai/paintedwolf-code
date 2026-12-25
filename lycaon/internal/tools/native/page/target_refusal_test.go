@@ -57,7 +57,7 @@ func TestCaptureMeasurementAndVisualTargetsRefuseInvalidCoordinates(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := tc.handler(t.Context(), tc.args, tools.ToolContext{})
 			var reject *toolrejection.ToolReject
-			if out != "" || !errors.As(err, &reject) || reject.Code != tc.code {
+			if out != "" || !errors.As(err, &reject) || reject.Code.String() != tc.code {
 				t.Fatalf("out=%q err=%v want=%s", out, err, tc.code)
 			}
 		})

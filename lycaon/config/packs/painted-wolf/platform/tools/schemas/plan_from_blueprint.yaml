@@ -1,4 +1,5 @@
 description: "Seed or reconcile planned workers in this session from an approved Blueprint's lycaon:tasks block."
+path_arguments: []
 schema:
   type: object
   required: [blueprint_path]

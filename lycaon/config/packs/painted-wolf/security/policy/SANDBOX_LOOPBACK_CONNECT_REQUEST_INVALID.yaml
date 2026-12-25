@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_loopback_connect
+x-paintedwolf-families: [isolation]
 message: structured local service connection request invalid
 what: The local service connection request was invalid.
 cause: 'The loopback_connect request failed structured validation: {{ paintedwolf.rejection_reason }}.'

@@ -9,6 +9,8 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
+import warnings as _warnings
+from collections import deque as _deque
 
 from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
 
@@ -17,8 +19,21 @@ class PartialResultError(DatabaseError):
     """The host cannot establish complete coverage, even for an empty result."""
 
 
+class PartialResultWarning(UserWarning):
+    """The rows are valid, but the host could not read every row there is."""
+
+
+class HostRefusalError(DatabaseError):
+    """Managed database refusal carrying the structured host code."""
+
+    def __init__(self, message, host_code=""):
+        super().__init__(message)
+        self.host_code = host_code
+
+
 _device = "/.pw_workspace/query"
-_reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
+# Assembly defines _namespace above from the host's own grammar.
+_reserved = _re.compile(rf"[@$](?:{_namespace})(?:\Z|[/\\])")
 
 
 def connect(database, *args, **kwargs):
@@ -27,7 +42,8 @@ def connect(database, *args, **kwargs):
     if name.startswith("file:"):
         from urllib.parse import unquote
         path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
-        if path.lower().startswith("//localhost/"):
+        path = path.split("\0", 1)[0].replace("\\", "/")
+        if path.startswith("//localhost/"):
             path = path[len("//localhost"):]
         if _reserved.match(path.lstrip("/")):
             raise ProgrammingError("managed databases do not accept URIs")
@@ -51,6 +67,9 @@ def _request(action, **fields):
     if result.get("error") == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
     if result.get("error"):
+        code = result.get("code") or ""
+        if code:
+            raise HostRefusalError(result["error"], host_code=code)
         raise DatabaseError(result["error"])
     return result
 
@@ -154,7 +173,15 @@ class _Cursor(_Resource):
         self.row_factory = connection.row_factory
         self._id = None
         self._closed = False
+        self._received = _deque()
         self.description = None
+        self.incomplete = False
+
+    def _note(self, reply):
+        if reply.get("incomplete") and not self.incomplete:
+            self.incomplete = True
+            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+                           PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
@@ -171,16 +198,20 @@ class _Cursor(_Resource):
             raise TypeError("expected a tuple, list or mapping")
         self.connection._retire()
         self._closed = False
+        self._received.clear()
         self.description = None
+        self.incomplete = False
         result = _request("execute", connection=self.connection._id, sql=sql, **args)
         self.connection._cursor = self
         self._id = result.get("cursor")
         names = result.get("columns")
         self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
+        self._note(result)
         return self
 
     def close(self):
         self._closed = True
+        self._received.clear()
         if self._id:
             key, self._id = self._id, None
             _request("close_cursor", connection=self.connection._id, cursor=key)
@@ -189,36 +220,51 @@ class _Cursor(_Resource):
         return self
 
     def __next__(self):
-        row = self.fetchone()
-        if row is None:
+        if not self._receive(1):
             raise StopIteration
-        return row
+        return self._take()
 
-    def fetchone(self):
-        rows = self.fetchmany(1)
-        return rows[0] if rows else None
-
-    def fetchmany(self, size=None):
+    def _check(self):
         if self._closed or not self.connection._id:
             raise ProgrammingError("cursor closed")
+
+    def _receive(self, count):
+        """Holds the next rows, asking the host for up to count. False after the last."""
+        self._check()
+        while self._id and not self._received:
+            try:
+                reply = _request("fetch", connection=self.connection._id, cursor=self._id, count=min(32, count))
+            except Exception:
+                self._closed, self._id = True, None
+                raise
+            self._received.extend(reply.get("rows", ()))
+            if reply.get("done"):
+                self._id = None
+            self._note(reply)
+        return bool(self._received)
+
+    def _take(self):
+        # As in CPython, a row leaves before its factory runs: a factory that
+        # raises loses that row and no other.
+        values = tuple(map(_decode, self._received.popleft()))
+        factory = _Row if self.row_factory is Row else self.row_factory
+        return values if factory is None else factory(self, values)
+
+    def fetchone(self):
+        return self._take() if self._receive(1) else None
+
+    def fetchmany(self, size=None):
+        self._check()
         size = self.arraysize if size is None else size
         if type(size) is not int or size < 0:
             raise ValueError("expected nonnegative batch size")
         out = []
-        while self._id and len(out) < size:
-            try:
-                reply = _request("fetch", connection=self.connection._id, cursor=self._id,
-                                 count=min(32, size - len(out)))
-            except Exception:
-                self._closed, self._id = True, None
-                raise
-            factory = _Row if self.row_factory is Row else self.row_factory
-            for row in reply.get("rows", ()):
-                values = tuple(map(_decode, row))
-                out.append(values if factory is None else factory(self, values))
-            if reply.get("done"):
-                self._id = None
+        while len(out) < size and self._receive(size - len(out)):
+            out.append(self._take())
         return out
 
     def fetchall(self):
-        return self.fetchmany(2**63 - 1)
+        out = []
+        while self._receive(32):
+            out.append(self._take())
+        return out

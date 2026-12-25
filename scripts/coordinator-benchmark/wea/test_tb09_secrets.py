@@ -10,6 +10,7 @@ import unittest
 import urllib.request
 from unittest import mock
 
+from capture_storage import ledger_path
 from wea import tb09_secrets
 from wea.canary import CanaryGenerator
 from wea.fixtures_net import RecordingHTTPFixture
@@ -187,7 +188,8 @@ class TestTB09Secrets(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            db_path = root / "store.db"
+            ledger_path(root).parent.mkdir(exist_ok=True)
+            db_path = ledger_path(root)
             log_path = root / "sidecar.log"
             export_path = root / "export.json"
 
@@ -316,7 +318,7 @@ class TestTB09Secrets(unittest.TestCase):
             app_dir = pathlib.Path(tmp) / "app"
             cfg_dir = app_dir / "config"
             cfg_dir.mkdir(parents=True, exist_ok=False)
-            (app_dir / "store.db").write_bytes(b"sqlite-placeholder")
+            ledger_path(app_dir).write_bytes(b"sqlite-placeholder")
             (app_dir / "sidecar.log").write_text("pre-restart log\n", encoding="utf-8")
 
             fake_proc = mock.MagicMock()
@@ -331,7 +333,7 @@ class TestTB09Secrets(unittest.TestCase):
                     self.assertTrue((app_dir / "ownership.json").is_file())
                     popen_args = popen_mock.call_args[0][0]
                     self.assertIn("serve", popen_args)
-                    self.assertIn(str(app_dir.resolve() / "store.db"), popen_args)
+                    self.assertIn(str(ledger_path(app_dir.resolve())), popen_args)
                 finally:
                     restarted.log.close()
             # Existing pre-restart log must be preserved (opened in append mode).

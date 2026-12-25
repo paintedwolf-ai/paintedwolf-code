@@ -92,19 +92,24 @@ def _darwin_arguments(libc, pid):
     return buf.raw[:size.value]
 
 
+def _proc_carries(process, needle):
+    path = process / "environ"
+    try:
+        data = path.read_bytes()
+        if not data.endswith(b"\0"):
+            # An open environ descriptor can outlive the image it references.
+            data = path.read_bytes()
+    except OSError:
+        return False
+    return needle in b"\0" + data
+
+
 def carriers(entry):
     """Processes whose environment holds entry, wherever they moved in the process tree."""
     needle = b"\0" + os.fsencode(entry) + b"\0"
     if Path("/proc/self/environ").is_file():
-        found = set()
-        for process in Path("/proc").glob("[0-9]*"):
-            try:
-                data = (process / "environ").read_bytes()
-            except OSError:
-                continue
-            if needle in b"\0" + data + b"\0":
-                found.add(int(process.name))
-        return found
+        return {int(process.name) for process in Path("/proc").glob("[0-9]*")
+                if _proc_carries(process, needle)}
     libc = _darwin_libc() if sys.platform == "darwin" else None
     if libc is None:
         raise OSError("Process environment inspection is unavailable")
@@ -114,10 +119,7 @@ def carriers(entry):
 def carries(pid, entry):
     needle = b"\0" + os.fsencode(entry) + b"\0"
     if Path("/proc/self/environ").is_file():
-        try:
-            return needle in b"\0" + Path(f"/proc/{pid}/environ").read_bytes() + b"\0"
-        except OSError:
-            return False
+        return _proc_carries(Path("/proc") / str(pid), needle)
     libc = _darwin_libc()
     return libc is not None and needle in _darwin_arguments(libc, pid)
 

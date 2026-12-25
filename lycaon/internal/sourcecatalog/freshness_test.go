@@ -65,7 +65,7 @@ func TestClassifiedEpochAdvanceKeepsGenerationWithoutWalk(t *testing.T) {
 	first, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	catalog.observeEpoch(root.Path)
 	current, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root})
 	if !settled || current.Revision != first.Revision {
@@ -83,7 +83,7 @@ func TestUnclassifiedEpochAdvanceRepinsWithoutWalk(t *testing.T) {
 	_, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); settled {
 		t.Fatal("generation reported settled across an unclassified advance")
 	}
@@ -100,7 +100,7 @@ func TestUnclassifiedEpochAdvanceRepinsWithoutWalk(t *testing.T) {
 func TestWalkOvertakenByClassifiedAdvanceIsPinned(t *testing.T) {
 	var catalog *Catalog
 	catalog, root, walks := countedCatalog(t, func(_ int32, root Root) {
-		repochange.Advance(root.Path)
+		repochangetest.Touch(t, root.Path)
 		catalog.observeEpoch(root.Path)
 	})
 	snapshot, err := catalog.Snapshot(t.Context(), "p", []Root{root})
@@ -122,7 +122,7 @@ func TestWalkOvertakenByTrackedWriteReconcilesIncrementally(t *testing.T) {
 			return
 		}
 		writeCatalogFile(t, root.Path, "late.txt")
-		repochange.Advance(root.Path)
+		repochangetest.Touch(t, root.Path)
 		catalog.InvalidateRootChange(root.Path, []string{"late.txt"}, repochange.StructuralPathSet{Paths: []string{"late.txt"}})
 	})
 	moving, err := catalog.Snapshot(t.Context(), "p", []Root{root})
@@ -148,7 +148,7 @@ func TestWriteDuringRewalkKeepsPathsBelowPreviousBoundaries(t *testing.T) {
 			return
 		}
 		writeCatalogFile(t, root.Path, "big/new.txt")
-		repochange.Advance(root.Path)
+		repochangetest.Touch(t, root.Path)
 		catalog.InvalidateRootChange(root.Path, []string{"big/new.txt"}, repochange.StructuralPathSet{Paths: []string{"big/new.txt"}})
 	})
 	writeCatalogFile(t, root.Path, "big/old.txt")
@@ -189,14 +189,14 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 
 	now = now.Add(incompleteCoverageTTL + time.Second)
 	writeCatalogFile(t, root.Path, "other/b.txt")
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	catalog.InvalidateRootChange(root.Path, []string{"other/b.txt"}, repochange.StructuralPathSet{Paths: []string{"other/b.txt"}})
 	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{scoped}); !settled {
 		t.Fatal("subtree generation unsettled by time or by a change outside it")
 	}
 
 	writeCatalogFile(t, root.Path, "src/c.txt")
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	catalog.InvalidateRootChange(root.Path, []string{"src/c.txt"}, repochange.StructuralPathSet{Paths: []string{"src/c.txt"}})
 	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{scoped}); settled {
 		t.Fatal("subtree generation stayed settled across a change below it")

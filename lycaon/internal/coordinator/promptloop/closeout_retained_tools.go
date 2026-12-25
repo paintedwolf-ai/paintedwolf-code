@@ -22,7 +22,7 @@ func (l *turnCloseout) keepRetainedForObservers(ctx context.Context, sessionID s
 	for _, call := range calls {
 		// Admission rejects this unoffered call on a citation-only request.
 		// A refused user interaction cannot consume the pinned answer.
-		if st != nil && st.citationRepair && call.Name == "ask_user" {
+		if st != nil && st.citationRepair && call.Name == toolcontract.ToolAskUser {
 			continue
 		}
 

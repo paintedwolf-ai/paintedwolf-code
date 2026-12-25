@@ -52,14 +52,17 @@ jobs:
         run: echo "SELECTION=$RUNNER_TEMP/installed-selection.json" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           path: controller
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.source_commit }}
-          path: application-source
-          persist-credentials: false
+      - name: Verify and materialize the bound application source
+        working-directory: controller
+        env:
+          SOURCE_SHA: ${{ inputs.source_commit }}
+          SOURCE_TREE: ${{ inputs.source_tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source --allow-tooling-drift --target "$GITHUB_WORKSPACE/application-source"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: controller/lycaon/go.mod

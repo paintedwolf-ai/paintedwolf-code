@@ -75,6 +75,7 @@ var sourceRecipes = map[string]successRecipe{
 	"redoProjectSourceHistory":  {prepare: sourceRedoInputs},
 	"retrySourceOperation":      {prepare: sourceRetryInputs},
 	"getProjectSourceRaw":       {prepare: sourceRawImageInputs},
+	"listProjectSourceSymbols":  {prepare: sourceSymbolsInputs},
 	"applySearchReplacement":    {prepare: sourceApplyReplacementInputs},
 	"searchProjectSource":       {seed: sourceSeedSearchFiles},
 
@@ -848,6 +849,19 @@ func sourceRawImageInputs(_ context.Context, s *conformanceSweep, _ *conformance
 	}
 	const name = "conformance-image.png"
 	if err := sourceWriteNew(s, name, encoded.Bytes()); err != nil {
+		return successInputs{}, err
+	}
+	return successInputs{query: map[string]string{"path": name, "root_id": root}}, nil
+}
+
+// sourceSymbolsInputs lists symbols in a seeded Go source file.
+func sourceSymbolsInputs(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	root, err := sourceRootID(s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	const name = "conformance-symbols.go"
+	if err := sourceWriteNew(s, name, []byte("package conformance\n\nfunc ConformanceSymbol() {}\n")); err != nil {
 		return successInputs{}, err
 	}
 	return successInputs{query: map[string]string{"path": name, "root_id": root}}, nil

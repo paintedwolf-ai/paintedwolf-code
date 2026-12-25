@@ -5,14 +5,6 @@ import {
   workerTranscriptMarkdownSource,
 } from "./markdown-output.ts";
 
-const sampleWorkerEnvelope = `<task job_id="job-1" child_session_id="child-1" state="complete">
-  <summary>Short</summary>
-  <task_result>## Done
-
-- item one
-- item two</task_result>
-</task>`;
-
 describe("normalizeMarkdownFences", () => {
   it("inserts newline before inline fence", () => {
     const raw = "File: game.py ```python\nprint(1)\n```";
@@ -38,15 +30,6 @@ describe("prepareMarkdownSource", () => {
 });
 
 describe("workerTranscriptMarkdownSource", () => {
-  it("returns task_result markdown from completion XML", () => {
-    expect(workerTranscriptMarkdownSource(sampleWorkerEnvelope)).toContain(
-      "## Done",
-    );
-    expect(workerTranscriptMarkdownSource(sampleWorkerEnvelope)).toContain(
-      "item one",
-    );
-  });
-
   it("passes through plain markdown when not XML", () => {
     const md = "# Title\n\nParagraph.";
     expect(workerTranscriptMarkdownSource(md)).toBe(md);
@@ -98,5 +81,13 @@ describe("workerTranscriptMarkdownSource", () => {
     const out = workerTranscriptMarkdownSource(raw);
     expect(out).toBe(raw);
     expect(out).not.toContain("## Complete");
+  });
+
+  it("passes XML-like text through verbatim without decoding entities", () => {
+    const singleEncoded = `<task job_id="job-2"><task_result>&lt;b&gt;&quot;hi&quot; &amp; &#39;ok&#39;&lt;/b&gt;</task_result></task>`;
+    expect(workerTranscriptMarkdownSource(singleEncoded)).toBe(singleEncoded);
+
+    const doubleEncoded = `<task job_id="job-3"><task_result>&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt; &amp;quot;q&amp;quot; &amp;#39;s&amp;#39; &amp;amp;</task_result></task>`;
+    expect(workerTranscriptMarkdownSource(doubleEncoded)).toBe(doubleEncoded);
   });
 });

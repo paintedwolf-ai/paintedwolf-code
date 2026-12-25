@@ -28,8 +28,10 @@ func hostExecutionLabel(target api.ExecutionTarget) string {
 	switch target {
 	case api.ExecutionTargetRunner:
 		return "remote runner"
-	default:
+	case api.ExecutionTargetLocal:
 		return "local sidecar"
+	default:
+		return "unknown execution target"
 	}
 }
 

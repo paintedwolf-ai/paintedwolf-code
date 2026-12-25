@@ -56,8 +56,15 @@ const Duplicate = Configured
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 0)
 	for _, want := range []string{`missing future`, `duplicates Configured with value "configured"`, `unexpected none`} {
-		if !strings.Contains(result.String(), want) {
-			t.Errorf("missing evidence for %q in %s", want, result)
+		found := false
+		for _, v := range result.Violations {
+			if strings.Contains(v.Message, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing violation matching %q in %+v", want, result.Violations)
 		}
 	}
 }

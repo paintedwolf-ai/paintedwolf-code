@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // revisionDomain separates authoring state from compiled catalog revisions.
@@ -77,9 +78,9 @@ func takeStateSnapshot(ctx context.Context, projectDir string) (stateSnapshot, e
 	return readStateSnapshot(projectDir)
 }
 
-func snapshotAfterCommit(snap stateSnapshot, scope, desiredPath, lockPath string, desired, lock []byte) stateSnapshot {
+func snapshotAfterCommit(snap stateSnapshot, scope api.ExtensionsDesiredScope, desiredPath, lockPath string, desired, lock []byte) stateSnapshot {
 	committedDesired := stateFile{Path: desiredPath, Bytes: desired}
-	if scope == "project" {
+	if scope == api.ExtensionsScopeProject {
 		snap.ProjectDesired = committedDesired
 	} else {
 		snap.DeviceDesired = committedDesired

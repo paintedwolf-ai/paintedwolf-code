@@ -74,7 +74,7 @@ func TestTunnelAskLeasesTheSiteBoundToItsPort(t *testing.T) {
 func TestTunnelFamilyLeaseCoversSiblingsOnThePortOnly(t *testing.T) {
 	grant := hitl.ApprovalGrant{
 		Scope:     hitl.ApprovalGrantScopeProject,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryHost), Pattern: "*.example.com:443"},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "*.example.com:443"},
 		ProjectID: "proj-tunnel",
 	}
 	for _, covered := range []hitl.ProposedAction{
@@ -104,7 +104,7 @@ func TestTunnelReuseCarriesPortAndTransport(t *testing.T) {
 		Predicate:      hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryActionSet},
 		ProjectID:      approved.Scope.ProjectID,
 		ChatSessionID:  approved.Scope.ChatSession(),
-		ExactActionSet: []string{hitl.GrantKey(approved)},
+		ExactActionSet: []string{hitl.GrantKey(approved).String()},
 	}
 	if !grantMatchesAction(grant, approved) {
 		t.Fatal("the approved tunnel was not covered by its own lease")
@@ -124,7 +124,7 @@ func TestTunnelReuseCarriesPortAndTransport(t *testing.T) {
 func TestHostLeaseDoesNotCoverAnOpaqueTunnel(t *testing.T) {
 	grant := hitl.ApprovalGrant{
 		Scope:     hitl.ApprovalGrantScopeProject,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryHost), Pattern: "*.example.com"},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "*.example.com"},
 		ProjectID: "proj-tunnel",
 	}
 	if !grantMatchesAction(grant, requestEgressAction("docs.example.com")) {
@@ -154,7 +154,7 @@ func TestTunnelCardLaddersExactThenFamily(t *testing.T) {
 		if offer.Subject != gate.ReuseExactAction {
 			t.Fatalf("tunnel offer %q has subject %q, want exact-action authority", offer.ID, offer.Subject)
 		}
-		if len(offer.Grant.ExactActionSet) != 1 || offer.Grant.ExactActionSet[0] != hitl.GrantKey(action) {
+		if len(offer.Grant.ExactActionSet) != 1 || offer.Grant.ExactActionSet[0] != hitl.GrantKey(action).String() {
 			t.Fatalf("tunnel offer %q does not enumerate the reviewed call", offer.ID)
 		}
 	}
@@ -186,7 +186,7 @@ func TestHostIPv6LeasePreservesAddressAndPort(t *testing.T) {
 		grant := hitl.ApprovalGrant{
 			Scope:     hitl.ApprovalGrantScopeProject,
 			ProjectID: tc.action.Scope.ProjectID,
-			Predicate: hitl.ApprovalGrantPredicate{Category: string(predicate.Category), Pattern: predicate.Pattern},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(predicate.Category), Pattern: predicate.Pattern},
 		}
 		if !grantMatchesAction(grant, tc.action) {
 			t.Fatalf("IPv6 grant did not cover its source action: %v", tc.action.Invocation.Args)

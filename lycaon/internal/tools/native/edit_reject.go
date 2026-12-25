@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -14,7 +15,7 @@ import (
 // EditArgsConflict refuses edit arguments that cannot name one replacement.
 func EditArgsConflict(detail string) error {
 	return &toolrejection.ToolReject{
-		Code: "EDIT_ARGS_CONFLICT",
+		Code: policycode.EditArgsConflict,
 		Data: map[string]any{"detail": detail, "conflict": true},
 	}
 }
@@ -36,7 +37,7 @@ func EditMiss(ctx context.Context, tc tools.ToolContext, path, abs, content, old
 	}
 	changes, total, ok := sourceview.ForeignChanges(ctx, tc, abs)
 	if !ok {
-		return &toolrejection.ToolReject{Code: "EDIT_OLD_STRING_NOT_FOUND", Data: data}
+		return &toolrejection.ToolReject{Code: policycode.EditOldStringNotFound, Data: data}
 	}
 	rows := make([]map[string]any, 0, len(changes))
 	for _, change := range changes {
@@ -48,5 +49,5 @@ func EditMiss(ctx context.Context, tc tools.ToolContext, path, abs, content, old
 	}
 	data["changed_by"] = rows
 	data["change_count"] = total
-	return &toolrejection.ToolReject{Code: "EDIT_TARGET_CHANGED_BY_OTHERS", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.EditTargetChangedByOthers, Data: data}
 }

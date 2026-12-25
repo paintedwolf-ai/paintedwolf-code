@@ -8,6 +8,7 @@ when: paintedwolf.code_reject_responses >= 3
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:doom_loop
+x-paintedwolf-families: [repeated_call]
 message: 'At least {{ paintedwolf.count }} model responses called {{ tool }} and were rejected with Code: {{ paintedwolf.code }} this session — inspect the original diagnostic before retrying'
 what: 'At least {{ paintedwolf.count }} model responses called {{ tool }} and were rejected with Code: {{ paintedwolf.code }} this session — inspect the original diagnostic before retrying'
 cause: One tool has been rejected with the same structured Code in multiple model responses, across different arguments

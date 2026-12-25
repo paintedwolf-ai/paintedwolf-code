@@ -23,10 +23,9 @@ type SQLRegistry struct {
 	queries              *db.Queries
 	outbox               projectEventOutbox
 	rootsChangedObserver RootsChangedObserver
-	rootVarMu            sync.Mutex
-	databaseHistory      map[string]databaseHistory
-	databaseNamespaces   map[string]map[string]string
-	databaseEpochs       map[string]uint64
+	folders              folderLocks
+	databases            databaseNames
+	retiredMu            sync.Mutex // guards rootHistory and retiredVars
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
 }
@@ -37,18 +36,19 @@ func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
 	if r == nil {
 		return
 	}
-	r.rootVarMu.Lock()
+	r.retiredMu.Lock()
 	r.rootHistory = history
-	r.rootVarMu.Unlock()
+	r.retiredMu.Unlock()
 }
 
-// retiredVariablesLocked returns the union of variables retired by committed
+// retiredVariables returns the union of variables retired by committed
 // registry mutations and any recorded in rootHistory for projectID.
-// Caller must hold r.rootVarMu.
-func (r *SQLRegistry) retiredVariablesLocked(projectID string) map[string]struct{} {
+func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
 	if r == nil {
 		return nil
 	}
+	r.retiredMu.Lock()
+	defer r.retiredMu.Unlock()
 	var out map[string]struct{}
 	if r.rootHistory != nil {
 		out = r.rootHistory.RetiredVariables(projectID)
@@ -64,13 +64,15 @@ func (r *SQLRegistry) retiredVariablesLocked(projectID string) map[string]struct
 	return out
 }
 
-// recordRetiredVariableLocked records name as retired for projectID after a
+// recordRetiredVariable records name as retired for projectID after a
 // root detach, rename, or promotion transaction has committed.
-// Caller must hold r.rootVarMu.
-func (r *SQLRegistry) recordRetiredVariableLocked(projectID, name string) {
+// Caller must hold the project's folder lock.
+func (r *SQLRegistry) recordRetiredVariable(projectID, name string) {
 	if r == nil || projectID == "" || name == "" {
 		return
 	}
+	r.retiredMu.Lock()
+	defer r.retiredMu.Unlock()
 	if r.retiredVars == nil {
 		r.retiredVars = map[string]map[string]struct{}{}
 	}
@@ -301,6 +303,9 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.Promotion = promotions[p.ID]
+		if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+			return nil, err
+		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
 		if err := ValidateLifecycle(p); err != nil {
 			return nil, err

@@ -44,6 +44,7 @@ from grounding.sidecar_driver import (
 )
 
 from .catalog import (
+    family_counts,
     GENERATED_BY_FAMILY,
     R01_SLOTS,
     R05_SLOTS,
@@ -534,7 +535,7 @@ def run_gb04_sidecar(
     slots_report: list[dict[str, Any]] = []
     divergences: list[dict[str, Any]] = []
     family_stats: dict[str, dict[str, int]] = {
-        fam: {"total": 0, "passed": 0, "diverged": 0} for fam in families
+        fam: family_counts() for fam in families
     }
 
     with sidecar as client:
@@ -543,7 +544,7 @@ def run_gb04_sidecar(
         pid = project["id"]
 
         for slot in shard_plan:
-            family_stats.setdefault(slot.family_id, {"total": 0, "passed": 0, "diverged": 0})
+            family_stats.setdefault(slot.family_id, family_counts())
             family_stats[slot.family_id]["total"] += 1
 
             for rel_path, content in slot.files:

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,7 +43,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 		}
 		gc := oar.NewGuardContext()
 		ObserveWaitVisibility(sess, projected, "wait", true, gc)
-		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, WaitHiddenTextCode) {
+		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			t.Fatal("wait at row 35 must not be refused after published note")
 		}
 	})
@@ -62,7 +63,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 		}
 		gc := oar.NewGuardContext()
 		ObserveWaitVisibility(sess, projected, "wait", true, gc)
-		if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, WaitHiddenTextCode) {
+		if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			t.Fatal("wait at row 35 must still be refused when update was withheld")
 		}
 	})
@@ -128,7 +129,7 @@ func generateVisibilityIntentWindow(rng *rand.Rand, trial int) []api.Message {
 		// A wait can only be refused for visibility when no note was just published.
 		if isWait && !published && DeriveWaitVisibility(msgs).Pending() {
 			tr.Outcome = api.ToolResultOutcomeRejected
-			tr.Codes = []string{WaitHiddenTextCode}
+			tr.Codes = []string{policycode.WaitHiddenText.String()}
 		}
 		msgs = append(msgs, api.Message{
 			ID:         fmt.Sprintf("tr-%d-%d", trial, step),

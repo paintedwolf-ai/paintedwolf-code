@@ -14,9 +14,12 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -32,8 +35,8 @@ func openWW04ManualStore(t *testing.T, start time.Time) (*Store, *ww02ManualCloc
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
-	store := NewStore(database, clk)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	store := NewStore(database, clk, ProjectRootAuthority(database))
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, owner
 }
 
@@ -45,6 +48,7 @@ func newWW04ToolRegistry(t *testing.T, store *Store) (*tools.DefaultRegistry, st
 	testutil.FailErr(t, "NewCatalogRegistry", err)
 
 	rootDir := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "repo", rootDir)
 	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(rootDir, ".git", "refs", "heads"), 0o755))
 	testutil.FailErr(t, "write .git/HEAD", os.WriteFile(filepath.Join(rootDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 
@@ -201,7 +205,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-201"}}},
 		"delivery":   "wake",
 	}, workerCtx)
-	if rej == nil || rej.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if rej == nil || rej.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("worker wake registration got %+v, want WATCH_WAKE_NOT_ALLOWED", rej)
 	}
 
@@ -209,7 +213,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 	_, rej = callWW04Tool(t, reg, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "next_worker_done"}},
 	}, workerCtx)
-	if rej == nil || rej.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+	if rej == nil || rej.Code != policycode.WaitConditionNotAllowed {
 		t.Fatalf("worker coordinator condition got %+v, want WAIT_CONDITION_NOT_ALLOWED", rej)
 	}
 
@@ -231,7 +235,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		"operation": "set_delivery",
 		"delivery":  "wake",
 	}, workerCtx)
-	if rej == nil || rej.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if rej == nil || rej.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("worker set_delivery=wake got %+v, want WATCH_WAKE_NOT_ALLOWED", rej)
 	}
 
@@ -245,7 +249,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"},
 	} {
 		_, rej = callWW04Tool(t, reg, "watch", map[string]any{"conditions": []any{disallowed}}, webCtx)
-		if rej == nil || rej.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+		if rej == nil || rej.Code != policycode.WaitConditionNotAllowed {
 			t.Fatalf("web_research condition %+v got %+v, want WAIT_CONDITION_NOT_ALLOWED", disallowed, rej)
 		}
 	}
@@ -269,7 +273,7 @@ func checkWW04ExplicitWatchCapacity(t *testing.T, reg *tools.DefaultRegistry, co
 	_, rej := callWW04Tool(t, reg, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
 	}, coordCtx("c07-cap-overflow"))
-	if rej == nil || rej.Code != "WATCH_CAPACITY_REACHED" {
+	if rej == nil || rej.Code != policycode.WatchCapacityReached {
 		t.Fatalf("9th live explicit watch got %+v, want WATCH_CAPACITY_REACHED", rej)
 	}
 	reclaimable, _ := rej.Data["watch_reclaimable_handles"].([]string)
@@ -341,7 +345,7 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 	if inspBefore.PendingMatches != 1 {
 		t.Fatalf("inspect consumed immediate match: %+v", inspBefore)
 	}
-	batchImm, okImm, err := ReserveCollectBatch(t.Context(), store, owner, "req:imm:1")
+	batchImm, okImm, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:imm:1"})
 	testutil.FailErr(t, "reserve immediate batch", err)
 	if !okImm || len(batchImm.Matches) != 1 || batchImm.Matches[0].OccurrenceID != "occ-immediate-1" {
 		t.Fatalf("expected immediate match in collect batch, got ok=%v batch=%+v", okImm, batchImm)
@@ -361,8 +365,8 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		trialStore.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(_ context.Context, _ string) (bool, bool) { return true, false },
 			WorkflowAdmit:   func(_ context.Context, _ string) (bool, bool) { return true, false },
-			DispatchTurn: func(_ context.Context, _, submissionID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, submissionID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, trialStore, admission); err != nil {
 					return err
 				}
 				wakeDeliveryID.Store(submissionID)
@@ -377,8 +381,8 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		trialStore.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(_ context.Context, _ string) (bool, bool) { return allowWake.Load(), true },
 			WorkflowAdmit:   func(_ context.Context, _ string) (bool, bool) { return true, false },
-			DispatchTurn: func(_ context.Context, _, submissionID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, submissionID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, trialStore, admission); err != nil {
 					return err
 				}
 				wakeDeliveryID.Store(submissionID)
@@ -425,7 +429,7 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			startGate.WaitReleased(2 * time.Second)
-			batch, ok, rErr := ReserveCollectBatch(t.Context(), trialStore, trialOwner, fmt.Sprintf("req:race:%d", trial))
+			batch, ok, rErr := ReserveCollectBatch(t.Context(), trialStore, trialOwner, inject.WatchDestination{Key: fmt.Sprintf("req:race:%d", trial)})
 			if rErr == nil && ok && len(batch.Matches) > 0 {
 				if cErr := CommitCollectBatch(t.Context(), trialStore, trialOwner.SessionID, batch.DeliveryID); cErr == nil {
 					collectCount.Add(1)
@@ -541,7 +545,7 @@ func TestWW04_C09_RepeatAndAlternatives(t *testing.T) {
 	}
 
 	// Coalescing: all 3 pending matches coalesce into one collected batch.
-	batchState, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req:c09:state")
+	batchState, ok, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c09:state"})
 	testutil.FailErr(t, "reserve coalesced state batch", err)
 	if !ok || len(batchState.Matches) != 3 {
 		t.Fatalf("expected 3 coalesced matches (ep1, ep2, overlay), got ok=%v len=%d", ok, len(batchState.Matches))
@@ -575,7 +579,7 @@ func TestWW04_C09_RepeatAndAlternatives(t *testing.T) {
 	if !ins1 || insDup || !ins2 {
 		t.Fatalf("discrete dedup failed: ins1=%v insDup=%v ins2=%v", ins1, insDup, ins2)
 	}
-	batchDisc, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req:c09:disc")
+	batchDisc, ok, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c09:disc"})
 	testutil.FailErr(t, "reserve discrete batch", err)
 	if !ok || len(batchDisc.Matches) != 2 {
 		t.Fatalf("expected 2 distinct coalesced discrete matches, got ok=%v len=%d", ok, len(batchDisc.Matches))
@@ -598,7 +602,7 @@ func TestWW04_C09_RepeatAndAlternatives(t *testing.T) {
 			Conditions: []awaitstore.Condition{tc.cond},
 		})
 		var valErr *ValidationError
-		if !errors.As(rErr, &valErr) || valErr.Code != "WATCH_REPEAT_UNSUPPORTED" {
+		if !errors.As(rErr, &valErr) || valErr.Code != policycode.WatchRepeatUnsupported {
 			t.Fatalf("terminal repeat case %s got %v, want WATCH_REPEAT_UNSUPPORTED", tc.name, rErr)
 		}
 	}
@@ -609,7 +613,7 @@ func TestWW04_C09_RepeatAndAlternatives(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: ConditionWatchMatch, Handles: []string{stateRec.Handle}}},
 	})
 	var valErr *ValidationError
-	if !errors.As(rErr, &valErr) || valErr.Code != "WATCH_CONDITION_INVALID" {
+	if !errors.As(rErr, &valErr) || valErr.Code != policycode.WatchConditionInvalid {
 		t.Fatalf("recursive watch_match got %v, want WATCH_CONDITION_INVALID", rErr)
 	}
 }
@@ -702,7 +706,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	clk.Advance(1 * time.Minute) // now = +2m (exact wShort expiry)
 	testutil.FailErr(t, "advance to short watch expiry", store.AdvanceDue(t.Context()))
 	wokeMu.Lock()
-	if len(wokeEvents) != 2 || wokeEvents[1].winner.Outcome != string(OutcomeExpired) {
+	if len(wokeEvents) != 2 || wokeEvents[1].winner.Outcome != awaitstore.OutcomeExpired {
 		t.Fatalf("expected expired wake at +2m, got %+v", wokeEvents)
 	}
 	var report struct {
@@ -913,8 +917,8 @@ func checkWW04WatchRolesAndHolds(t *testing.T, base time.Time) {
 		WorkflowAdmit: func(_ context.Context, _ string) (bool, bool) {
 			return !approvalHold, true
 		},
-		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, _, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedCount++
@@ -983,6 +987,14 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
 		t.Fatalf("unexpected derived handoff: %+v", derived)
 	}
+	bound := DerivedCommandHandoffBound("cmd-bg-1", 42)
+	boundJSON, err := json.Marshal(bound)
+	testutil.FailErr(t, "marshal handoff bound", err)
+	derivedJSON, err := json.Marshal(derived)
+	testutil.FailErr(t, "marshal derived handoff", err)
+	if len(boundJSON) < len(derivedJSON) || bound.WaitCondition.Kind != derived.WaitCondition.Kind || bound.Handle != derived.Handle {
+		t.Fatalf("handoff bound %s does not cover registered handoff %s", boundJSON, derivedJSON)
+	}
 	explicit, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
 		Delivery:   DeliveryCollect,
@@ -1009,7 +1021,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if !outcome.Claimed || len(outcome.Matches) != 0 {
 		t.Fatalf("expected already-admitted reconciliation with 0 new pending matches, got %+v", outcome)
 	}
-	if _, hasDup, err := ReserveCollectBatch(t.Context(), store, owner, "req:c12:nodup"); err != nil || hasDup {
+	if _, hasDup, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c12:nodup"}); err != nil || hasDup {
 		t.Fatalf("duplicate model delivery after direct wait admit: hasDup=%v err=%v", hasDup, err)
 	}
 	_ = explicit
@@ -1074,7 +1086,7 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 		OccurrenceID: "h3:exit:0", Handle: "cmd-h3", Outcome: "satisfied", Report: "exit_code=0",
 	})
 	testutil.FailErr(t, "complete h3", err)
-	bH3, okH3, err := ReserveCollectBatch(t.Context(), store, owner, "req:h3")
+	bH3, okH3, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:h3"})
 	testutil.FailErr(t, "collect h3", err)
 	if !okH3 || len(bH3.Matches) != 1 || bH3.Matches[0].OccurrenceID != "h3:exit:0" {
 		t.Fatalf("H3 expected quiet collected match, got ok=%v batch=%+v", okH3, bH3)
@@ -1158,7 +1170,7 @@ func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
 		t.Fatal("expected distinct worker_failed match for retry job-c13-2")
 	}
 
-	batch, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req:c13:all")
+	batch, ok, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c13:all"})
 	testutil.FailErr(t, "collect c13 batch", err)
 	if !ok || len(batch.Matches) != 3 {
 		t.Fatalf("expected 3 matches (decision + job-1 fail + job-2 fail), got ok=%v len=%d", ok, len(batch.Matches))

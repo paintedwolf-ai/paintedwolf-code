@@ -157,6 +157,14 @@ export async function reconcileActiveScope(
     const bootstrap = await client.getSessionBootstrap(sessionId, { signal: opts?.signal });
     const { transcript } = bootstrap;
     if (!shouldApply()) return;
+    const actualSessionId = bootstrap.session.id?.trim();
+    if (actualSessionId && actualSessionId !== sessionId) {
+      throw new Error(`reconcile returned session ${actualSessionId}, expected ${sessionId}`);
+    }
+    const actualProjectId = bootstrap.session.project_id?.trim();
+    if (projectId && actualProjectId && actualProjectId !== projectId) {
+      throw new Error(`reconcile session ${sessionId} belongs to project ${actualProjectId}, expected ${projectId}`);
+    }
     epoch = installSessionBootstrapChrome(appStore, bootstrap);
     if (opts?.resumeEvents !== false) {
       resumeProjectEventsAfter(bootstrap.event_cursor);

@@ -1,0 +1,11 @@
+name: TerminalObserveMode
+go_package: lycaon/internal/tools/native/terminal
+go_const_prefix: terminalObserve
+description: Output returned after opening or sending to a terminal.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/terminal_open.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/terminal_send.yaml
+values:
+  - id: ack
+  - id: delta
+  - id: screen

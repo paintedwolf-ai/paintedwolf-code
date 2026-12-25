@@ -1,9 +1,11 @@
-import type { components, SourceCommandWindow } from "../../api/types.ts";
+import type {
+  SourceCommandWindow,
+  SourceWindowBoundaryReason,
+  SourceWindowFolderCoverage,
+  SourceWindowGapReason,
+} from "../../api/types.ts";
+import { SOURCE_COMMAND_WINDOW_STATE, SOURCE_WINDOW_COVERAGE } from "../../api/vocab.generated.ts";
 import { isKnownOutsideRoot, outsideHostPath } from "./outside-namespace.ts";
-
-type FolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
-type GapReason = components["schemas"]["SourceWindowGapReason"];
-type BoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
 
 const COMMAND_LINE_LIMIT = 96;
 
@@ -27,11 +29,11 @@ export function commandWindowObservation(): string {
 /** Where the window stands, when that changes what the reader can expect. */
 export function commandWindowStateNote(window: SourceCommandWindow): string | null {
   switch (window.state) {
-    case "running":
+    case SOURCE_COMMAND_WINDOW_STATE.RUNNING:
       return "Still running; more files may land in this step.";
-    case "interrupted":
+    case SOURCE_COMMAND_WINDOW_STATE.INTERRUPTED:
       return "The app stopped before this command finished. Later changes are not in this step.";
-    case "ended":
+    case SOURCE_COMMAND_WINDOW_STATE.ENDED:
       return null;
   }
 }
@@ -56,7 +58,7 @@ export function effectObservedInCommand(effect: { cause: string }): boolean {
   return effect.cause === "command_window";
 }
 
-export const GAP_REASONS: Record<GapReason, string> = {
+export const GAP_REASONS: Record<SourceWindowGapReason, string> = {
   unconfined: "the command ran without confinement, so it could have changed files anywhere",
   baseline_incomplete: "its starting state was not recorded before the command started",
   canceled: "the observation was canceled",
@@ -66,7 +68,7 @@ export const GAP_REASONS: Record<GapReason, string> = {
   shared_temp: "it is shared temporary storage other programs also write, so it was not compared",
 };
 
-export const BOUNDARY_REASONS: Record<BoundaryReason, string> = {
+export const BOUNDARY_REASONS: Record<SourceWindowBoundaryReason, string> = {
   scope: "outside the source scope",
   directory_cap: "too many entries in one folder",
   subtree_cap: "too many entries below it",
@@ -86,7 +88,7 @@ export type CommandCoverageNotice = {
   more: number;
 };
 
-function coverageFolder(entry: FolderCoverage, rootLabel?: (rootId: string) => string | undefined): string {
+function coverageFolder(entry: SourceWindowFolderCoverage, rootLabel?: (rootId: string) => string | undefined): string {
   if (isKnownOutsideRoot(entry.root_id)) {
     return entry.path ? outsideHostPath(entry.path) : "Everything outside the project";
   }
@@ -101,10 +103,10 @@ export function commandWindowCoverageNotices(
 ): CommandCoverageNotice[] {
   const notices: CommandCoverageNotice[] = [];
   for (const entry of window.coverage ?? []) {
-    if (entry.coverage === "complete") continue;
+    if (entry.coverage === SOURCE_WINDOW_COVERAGE.COMPLETE) continue;
     const folder = coverageFolder(entry, rootLabel);
     const key = `${entry.root_id}:${entry.path}`;
-    if (entry.coverage === "not_observed") {
+    if (entry.coverage === SOURCE_WINDOW_COVERAGE.NOT_OBSERVED) {
       const reason = entry.reason ? GAP_REASONS[entry.reason] : "no reason was recorded";
       notices.push({ key, folder, text: `${folder} was not observed: ${reason}.`, skipped: [], more: 0 });
       continue;
@@ -125,5 +127,5 @@ export function commandWindowCoverageNotices(
 
 /** Whether a window left some folder uncompared. */
 export function commandWindowHasGaps(window: SourceCommandWindow): boolean {
-  return (window.coverage ?? []).some((entry) => entry.coverage !== "complete");
+  return (window.coverage ?? []).some((entry) => entry.coverage !== SOURCE_WINDOW_COVERAGE.COMPLETE);
 }

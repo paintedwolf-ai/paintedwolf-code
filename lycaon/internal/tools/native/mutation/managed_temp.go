@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -180,7 +181,7 @@ func (o *Owners) DeclareLaunchInputs(ctx context.Context, tc tools.ToolContext, 
 func verifyManagedTempEntry(entry managedTempEntry) error {
 	conflict := func(reason string) error {
 		return &toolrejection.ToolReject{
-			Code: "COMMAND_REVISION_CONFLICT",
+			Code: policycode.CommandRevisionConflict,
 			Data: map[string]any{
 				"path":              entry.abs,
 				"expected_revision": entry.pin.Identity(),

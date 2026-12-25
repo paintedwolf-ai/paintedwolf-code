@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/outsideaccess"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -174,14 +175,26 @@ func (s *Analysis) HandleListProjectSourceSymbols(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	pathQuery := strings.TrimSpace(r.URL.Query().Get("path"))
-	if pathQuery == "" {
+	query := r.URL.Query()
+	fileID := strings.TrimSpace(query.Get("file_id"))
+	pathQuery := strings.TrimSpace(query.Get("path"))
+	rootID := strings.TrimSpace(query.Get("root_id"))
+	if fileID == "" && pathQuery == "" {
 		s.responses.InvalidQueryParam(w, "path", "is required")
 		return
 	}
-	result, err := projectsource.ListProjectSourceSymbols(r.Context(), p, projectsource.SourceSymbolsRequest{
+	p, target, err := outsideaccess.Resolve(r.Context(), s.Workspace.SourceLedger, p, outsideaccess.Address{
+		RootID: rootID,
 		Path:   pathQuery,
-		RootID: strings.TrimSpace(r.URL.Query().Get("root_id")),
+		FileID: fileID,
+	})
+	if err != nil {
+		s.writeSourceAnalysisError(w, r, err)
+		return
+	}
+	result, err := projectsource.ListProjectSourceSymbols(r.Context(), p, projectsource.SourceSymbolsRequest{
+		Path:   target.Path,
+		RootID: target.RootID,
 	})
 	if err != nil {
 		s.writeSourceAnalysisError(w, r, err)

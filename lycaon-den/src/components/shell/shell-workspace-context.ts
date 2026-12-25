@@ -1,7 +1,6 @@
 import { createEffect } from "solid-js";
 import { chatTabRailSessionId } from "../../chat/composer/chat-tab-rail-bindings.ts";
 import { setCurrentWorkspaceContexts, workspaceContextEqual, workspaceContextIsOpen, type WorkspaceContext } from "../../platform/windows/workspace-view-registry.ts";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { clearSourceReturn, returnToSource, sourceReturn } from "../../files/source/source-return.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
 import { hiddenSplitPanePref } from "../../shell/workspace-layout.ts";
@@ -17,6 +16,7 @@ import { type Nav, type ShellNav, type ShellNavigation } from "./shell-navigatio
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { type ShellSessionDrawer } from "./shell-session-drawer.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** Full-stage panels outside the stage registry, as workspace contexts. */
 const SHELL_PANEL_CONTEXTS: Record<

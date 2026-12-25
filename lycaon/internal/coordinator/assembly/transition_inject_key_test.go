@@ -5,10 +5,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 )
 
 func TestTransitionInjectKeyStableAcrossRetries(t *testing.T) {
-	transition := surface.TransitionVars{ExecutionModeEntered: surface.ExecutionModeFamilyOrchestrate}
+	transition := surface.TransitionVars{ExecutionModeEntered: surfacecatalog.ExecutionModeOrchestrate}
 	k1 := inject.TransitionInjectKey("sess-1", 3, transition)
 	k2 := inject.TransitionInjectKey("sess-1", 3, transition)
 	if k1 != k2 || k1 == "" {
@@ -17,7 +18,7 @@ func TestTransitionInjectKeyStableAcrossRetries(t *testing.T) {
 	for _, changed := range []string{
 		inject.TransitionInjectKey("sess-2", 3, transition),
 		inject.TransitionInjectKey("sess-1", 4, transition),
-		inject.TransitionInjectKey("sess-1", 3, surface.TransitionVars{ExecutionModeLeft: surface.ExecutionModeFamilyOrchestrate}),
+		inject.TransitionInjectKey("sess-1", 3, surface.TransitionVars{ExecutionModeLeft: surfacecatalog.ExecutionModeOrchestrate}),
 	} {
 		if changed == k1 {
 			t.Fatalf("changed transition reused dedup key %q", k1)
@@ -29,7 +30,7 @@ func TestTransitionInjectDedupScratch(t *testing.T) {
 	cache := &SessionPromptCache{}
 	cache.BeginTurn("sess-1", "")
 	turn := cache.LoadTurn("sess-1")
-	transition := surface.TransitionVars{ExecutionModeLeft: surface.ExecutionModeFamilyInvestigate}
+	transition := surface.TransitionVars{ExecutionModeLeft: surfacecatalog.ExecutionModeInvestigate}
 	key := inject.TransitionInjectKey("sess-1", turn.PromptTurnSeq, transition)
 	turn.TransitionInjectKey = key
 	turn.TransitionInjectBlock = "once"

@@ -75,11 +75,14 @@ fn an_unused_grant_is_removed_by_its_document_id() {
 fn refusal_and_silence_are_errors_not_the_original_path() {
     let refused = Flatpak::new("refuse", b"");
     let error = export(&refused.program(), Path::new("/outside/a.txt"), APP).err().unwrap();
-    assert!(error.contains("app id is not allowed"), "{error}");
+    assert!(
+        matches!(error, DocumentExportError::Refused { ref stderr } if !stderr.is_empty()),
+        "{error}"
+    );
 
     let silent = Flatpak::new("hang", b"");
     let error = export_within(&silent.program(), Path::new("/outside/a.txt"), APP, Duration::from_millis(300)).err().unwrap();
-    assert!(error.contains("did not answer"), "{error}");
+    assert_eq!(error, DocumentExportError::TimedOut);
 
     let missing = Path::new("/nonexistent/paintedwolf/flatpak");
     assert!(export(missing, Path::new("/outside/a.txt"), APP).is_err());

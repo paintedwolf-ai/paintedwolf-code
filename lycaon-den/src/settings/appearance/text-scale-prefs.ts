@@ -1,4 +1,5 @@
 /** Device-level product type scale, composed with macOS accessibility size. */
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import {
   PRODUCT_TEXT_SCALES,
@@ -20,10 +21,10 @@ export function textSizeHint(
   platform: TauriPlatform | null,
   hostCategory: string,
 ): string {
-  if (platform === "macos") {
+  if (platform === TAURI_PLATFORM.MACOS) {
     return "Adjusts the app's reading size in addition to your Mac's accessibility text size.";
   }
-  if (platform === "linux") {
+  if (platform === TAURI_PLATFORM.LINUX) {
     return hostCategory === LINUX_TEXT_SCALING_CATEGORY
       ? "Adjusts the app's reading size in addition to your desktop's text scaling, which the window already applies."
       : "Adjusts the app's reading size. This desktop reports no text scaling preference, so this is the only text size control.";

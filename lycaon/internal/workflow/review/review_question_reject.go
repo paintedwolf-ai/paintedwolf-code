@@ -2,22 +2,21 @@ package review
 
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const submitVerdictQuestionInvalidCode = "SUBMIT_VERDICT_QUESTION_INVALID"
-
 func rejectReviewQuestion(reason, id string) error {
 	switch reason {
 	case "current_review_required":
-		return &toolrejection.ToolReject{Code: ReviewRequiredCode, Data: map[string]any{"action": "dispatch_work", "work_ids": []string{questionReviewWorkID(id)}, "question_id": id}}
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": "dispatch_work", "work_ids": []string{questionReviewWorkID(id)}, "question_id": id}}
 	case "investigation_required":
-		return &toolrejection.ToolReject{Code: ReviewRequiredCode, Data: map[string]any{"action": "dispatch_work", "work_ids": []string{id}, "question_id": id}}
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": "dispatch_work", "work_ids": []string{id}, "question_id": id}}
 	case "work_active":
-		return &toolrejection.ToolReject{Code: ReviewRequiredCode, Data: map[string]any{"action": "wait_for_work", "work_ids": []string{id, questionReviewWorkID(id)}, "question_id": id}}
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": "wait_for_work", "work_ids": []string{id, questionReviewWorkID(id)}, "question_id": id}}
 	}
 	var subjects []string
 	if id != "" {
@@ -26,7 +25,7 @@ func rejectReviewQuestion(reason, id string) error {
 	data := guidance.OffenderHintData(subjects)
 	data["reason"] = reason
 	data["question_id"] = id
-	return &toolrejection.ToolReject{Code: submitVerdictQuestionInvalidCode, Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SubmitVerdictQuestionInvalid, Data: data}
 }
 
 // Follow-up requires an available investigation or review.

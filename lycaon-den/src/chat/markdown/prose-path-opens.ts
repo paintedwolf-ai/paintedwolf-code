@@ -7,6 +7,7 @@ import {
 } from "./prose-path-parse.ts";
 
 import { navigationOccurrence, type ProseNavigationIndex } from "./prose-navigation-index.ts";
+import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 export { buildProseNavigationIndex, navigationOccurrence, type ProseNavigationIndex } from "./prose-navigation-index.ts";
 
@@ -83,11 +84,11 @@ export function renderNavigationRequest(
   navigation?: ProseNavigationIndex,
 ): string | undefined {
   const ref = navigation?.mentions.get(candidate);
-  if (!ref || ref.status === "resolved") return undefined;
-  if (ref.status !== "ambiguous" && !ref.explicit) return undefined;
-  const tip = ref.status === "ambiguous" ? "Choose a referenced file" : "Open file — check availability";
-  const choice = ref.status === "ambiguous" ? " den-source-path-choice" : "";
-  return `<button type="button" class="den-source-path-link${choice}"${ref.status === "ambiguous" ? ' aria-haspopup="dialog"' : ""} data-den-navigation-reference="${escapeHtml(ref.id)}" data-tip="${escapeHtml(tip)}">${labelHtml}</button>`;
+  if (!ref || ref.status === NAVIGATION_STATUS.RESOLVED) return undefined;
+  if (ref.status !== NAVIGATION_STATUS.AMBIGUOUS && !ref.explicit) return undefined;
+  const tip = ref.status === NAVIGATION_STATUS.AMBIGUOUS ? "Choose a referenced file" : "Open file — check availability";
+  const choice = ref.status === NAVIGATION_STATUS.AMBIGUOUS ? " den-source-path-choice" : "";
+  return `<button type="button" class="den-source-path-link${choice}"${ref.status === NAVIGATION_STATUS.AMBIGUOUS ? ' aria-haspopup="dialog"' : ""} data-den-navigation-reference="${escapeHtml(ref.id)}" data-tip="${escapeHtml(tip)}">${labelHtml}</button>`;
 }
 
 /** Citation matching requires the complete path. */
@@ -113,7 +114,7 @@ export function matchProseNavigation(
 ): ProsePathTarget | undefined {
   const parsed = parseProsePathCandidate(candidate);
   const ref = index.mentions.get(candidate);
-  if (!ref || ref.status !== "resolved") return undefined;
+  if (!ref || ref.status !== NAVIGATION_STATUS.RESOLVED) return undefined;
   return {
     reference: ref.id,
     jobId: ref.worker_id,
@@ -217,7 +218,7 @@ export function renderProsePathBlock(
 }
 
 // Maximal runs of path characters with an optional :line(-range) or #Lline tail.
-const TEXT_TOKEN_RE = /[-\p{L}\p{N}_@./\\]+(?::\d+(?:-\d+)?)?(?:#L?\d+(?:-L?\d+)?)?/gu;
+const TEXT_TOKEN_RE = /[-\p{L}\p{N}_@./\\${}]+(?::\d+(?:-\d+)?)?(?:#L?\d+(?:-L?\d+)?)?/gu;
 
 export function linkifyProsePathsInText(
   text: string,
@@ -230,8 +231,15 @@ export function linkifyProsePathsInText(
   let matched = false;
   for (let m = TEXT_TOKEN_RE.exec(text); m; m = TEXT_TOKEN_RE.exec(text)) {
     const token = m[0];
-    if (!token.includes(".") && !token.includes("/")) continue;
     const trimmed = token.replace(/\.+$/, "");
+    if (
+      !token.includes(".") &&
+      !token.includes("/") &&
+      !(
+        (trimmed.startsWith("@") || trimmed.startsWith("$")) &&
+        opts?.navigation?.mentions.has(trimmed)
+      )
+    ) continue;
     const occurrence = { ...opts, navigation: navigationOccurrence(trimmed, "text", opts?.navigation) };
     const ref = occurrence.navigation?.mentions.get(trimmed);
     const request = ref && (ref.explicit || (ref.candidates?.length ?? 0) > 0)

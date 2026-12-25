@@ -95,7 +95,7 @@ func AdmissionDenial(w rejectinventory.Witness) bool {
 	if w.FailureClass != api.FailureClassPolicyRejection && w.FailureClass != api.FailureClassIsolationRejection {
 		return false
 	}
-	if slices.Contains([]string{approvaloutcome.CodeApprovalDenied, approvaloutcome.CodeApprovalExpired, approvaloutcome.CodeApprovalCanceled}, w.Code) {
+	if slices.Contains(approvaloutcome.RequiredCodes(), w.Code) {
 		return false
 	}
 	switch isolation.Disposition(w.Disposition) {

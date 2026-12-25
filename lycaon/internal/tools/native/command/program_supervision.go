@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -168,13 +169,13 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 	program.sessionJobs = s.sessions[root.SessionID]
 	if admitted, ok := ctx.Value(sessionJobsKey{}).(programJobsBinding); ok && admitted.owner != program.sessionJobs {
 		s.mu.Unlock()
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectUnknown}, ErrProgramStopped
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, ErrProgramStopped
 	}
 	if program.sessionJobs != nil {
 		closed := program.sessionJobs.closed.Load()
 		if closed {
 			s.mu.Unlock()
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectUnknown}, ErrProgramStopped
+			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, ErrProgramStopped
 		}
 	}
 	s.programs[root.Identity.ProgramID] = program
@@ -185,10 +186,7 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 	result, err := run(hitl.WithStopContext(ctx, ctx))
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, ErrProgramStopped), errors.Is(cause, errSupervisorLost), errors.Is(cause, ErrProgramInterrupted):
-		stopped := toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: result.EffectCertainty}
-		if stopped.EffectCertainty == "" {
-			stopped.EffectCertainty = toolcontract.EffectUnknown
-		}
+		stopped := toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: reportedEffectCertainty(result.EffectCertainty)}
 		if errors.Is(cause, ErrProgramInterrupted) {
 			// An interrupted wait is the program's typed stop; its result still reaches the turn.
 			data := map[string]any{"program_id": root.Identity.ProgramID}
@@ -197,7 +195,7 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 				data["jobs_stopped"] = program.jobsStopped
 			}
 			s.mu.Unlock()
-			return stopped, errors.Join(err, cause, toolrejection.RejectInvalidArguments(toolrejection.ToolOwnerInterruptedCode, data))
+			return stopped, errors.Join(err, cause, toolrejection.RejectInvalidArguments(policycode.ToolOwnerInterrupted, data))
 		}
 		return stopped, errors.Join(err, cause)
 	}
@@ -218,7 +216,7 @@ func (s *ProgramSupervisor) AdmitChild(ctx context.Context) error {
 	defer s.mu.Unlock()
 	program, ok := s.programs[id]
 	if !ok || program.closed {
-		return toolrejection.RejectInvalidArguments(toolrejection.ToolOwnerInterruptedCode, map[string]any{"program_id": id, "reason": "program admission closed"})
+		return toolrejection.RejectInvalidArguments(policycode.ToolOwnerInterrupted, map[string]any{"program_id": id, "reason": "program admission closed"})
 	}
 	return nil
 }
@@ -385,7 +383,7 @@ func (s *ProgramSupervisor) Hold(ctx context.Context) (jobCtx context.Context, s
 	if !ok || program.closed {
 		s.mu.Unlock()
 		cancel(ErrProgramStopped)
-		return nil, nil, nil, toolrejection.RejectInvalidArguments(toolrejection.ToolOwnerInterruptedCode, map[string]any{"program_id": id, "reason": "program admission closed"})
+		return nil, nil, nil, toolrejection.RejectInvalidArguments(policycode.ToolOwnerInterrupted, map[string]any{"program_id": id, "reason": "program admission closed"})
 	}
 	if program.jobs == nil {
 		program.jobs = map[int]*supervisedJob{}
@@ -491,4 +489,13 @@ func (s *ProgramSupervisor) DisposeSession(ctx context.Context, sessionID string
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+// Missing or malformed effect reports cannot prove whether an effect happened.
+func reportedEffectCertainty(observed toolcontract.EffectCertainty) toolcontract.EffectCertainty {
+	switch observed {
+	case toolcontract.EffectNone, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.EffectUnknown:
+		return observed
+	}
+	return toolcontract.EffectUnknown
 }

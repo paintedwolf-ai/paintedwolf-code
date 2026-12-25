@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -72,7 +73,7 @@ func classify(err error) *curlFailure {
 	timeout := errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, os.ErrDeadlineExceeded) || isTimeout(cause)
 	// After the first byte of a hop may have left, the outcome is unknown until
 	// that hop's response arrives; completed earlier redirect hops remain completed.
-	unsent := toolcontract.NoEffect
+	unsent := toolcontract.EffectNone
 	if received {
 		unsent = toolcontract.EffectCompleted
 	}
@@ -141,21 +142,21 @@ func preWireFailure(err error) bool {
 func exchangeCertainty(err error) toolcontract.EffectCertainty {
 	var exchange *outboundhttp.ExchangeError
 	if !errors.As(err, &exchange) || exchange.RequestsStarted <= 0 {
-		return toolcontract.NoEffect
+		return toolcontract.EffectNone
 	}
 	if exchange.RequestsStarted > exchange.ResponsesReceived {
 		if preWireFailure(err) {
 			if exchange.ResponsesReceived > 0 {
 				return toolcontract.EffectCompleted
 			}
-			return toolcontract.NoEffect
+			return toolcontract.EffectNone
 		}
 		return toolcontract.EffectUnknown
 	}
 	if exchange.ResponsesReceived > 0 {
 		return toolcontract.EffectCompleted
 	}
-	return toolcontract.NoEffect
+	return toolcontract.EffectNone
 }
 
 // failure settles an unsuccessful run as a host refusal or curl's exit.
@@ -186,7 +187,7 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 }
 
 func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult, error) {
-	stop := "COMMAND_OPERAND_INVALID"
+	stop := policycode.CommandOperandInvalid
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		stop = reject.Code
 	}
@@ -205,11 +206,11 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 		}
 	}
 	certainty := exchangeCertainty(err)
-	if certainty == toolcontract.NoEffect && inv.exchange != nil {
+	if certainty == toolcontract.EffectNone && inv.exchange != nil {
 		certainty = toolcontract.EffectCompleted
 	}
 	var ev toolcontract.OperationEvidence
-	if certainty != toolcontract.NoEffect {
+	if certainty != toolcontract.EffectNone {
 		ev = inv.evidence()
 	}
 	if errors.Is(err, context.Canceled) {

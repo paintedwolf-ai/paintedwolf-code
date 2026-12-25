@@ -1,5 +1,6 @@
 tags: [filesystem]
 description: "Create directories within write scope."
+path_arguments: [paths]
 schema:
   type: object
   properties:

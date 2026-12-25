@@ -47,7 +47,7 @@ func toWireSearchResponse(result *search.Result) wire.SearchResponse {
 		}
 		out.Hits = append(out.Hits, wire.SearchHit{
 			HitID:           hit.ID,
-			HitKind:         hit.HitKind,
+			HitKind:         wire.SearchHitKind(hit.HitKind),
 			Source:          hit.Source,
 			Score:           hit.Score,
 			SessionID:       hit.SessionID,

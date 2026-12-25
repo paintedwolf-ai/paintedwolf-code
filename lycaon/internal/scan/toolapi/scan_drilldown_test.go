@@ -3,18 +3,21 @@ package toolapi_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/scan/scantest"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -146,8 +149,8 @@ func TestNativeScanSummaryAndErrors(t *testing.T) {
 	if body == "" || strings.Contains(body, "sql:") {
 		t.Fatalf("missing scan error = %q want structured reject without sql leak", body)
 	}
-	if !strings.Contains(body, scanbase.DrilldownRejectNotFound) {
-		t.Fatalf("missing scan error = %q want %s", body, scanbase.DrilldownRejectNotFound)
+	if !strings.Contains(body, policycode.ScanNotFound.String()) {
+		t.Fatalf("missing scan error = %q want %s", body, policycode.ScanNotFound)
 	}
 
 	_, err = reg.Run(context.Background(), "scan_query", map[string]any{"scan_ids": []any{"missing-scan"}}, tctx)
@@ -157,8 +160,8 @@ func TestNativeScanSummaryAndErrors(t *testing.T) {
 	if body := err.Error(); strings.Contains(body, "sql:") {
 		t.Fatalf("missing scan query error leaked sql: %q", body)
 	}
-	if !strings.Contains(err.Error(), scanbase.DrilldownRejectNotFound) {
-		t.Fatalf("missing scan query error = %q want %s", err.Error(), scanbase.DrilldownRejectNotFound)
+	if !strings.Contains(err.Error(), policycode.ScanNotFound.String()) {
+		t.Fatalf("missing scan query error = %q want %s", err.Error(), policycode.ScanNotFound)
 	}
 
 	_, err = reg.Run(context.Background(), "scan_summary", map[string]any{
@@ -269,11 +272,48 @@ func TestNativeScanSummaryPackAndPassID(t *testing.T) {
 	_, err = reg.Run(t.Context(), "scan_summary", map[string]any{
 		"pass_id": "missing-pass",
 	}, tctx)
-	if err == nil || !strings.Contains(err.Error(), scanbase.DrilldownRejectPassNotFound) {
-		t.Fatalf("missing pass_id = %v, want %s", err, scanbase.DrilldownRejectPassNotFound)
+	if err == nil || !strings.Contains(err.Error(), policycode.ScanPassNotFound.String()) {
+		t.Fatalf("missing pass_id = %v, want %s", err, policycode.ScanPassNotFound)
 	}
 
 	if _, err := (scantoolapi.ResultViews{}).SummarizeFullPass(t.Context(), "p1", "", nil); err == nil {
 		t.Fatal("expected unconfigured error from empty ResultViews")
+	}
+}
+
+// TestScanToolsRefuseMissingOrIncompleteScansWithTypedCodes runs scan_query,
+// scan_compare and scan_pack against one complete and one pending scan and
+// checks the code each refusal carries.
+func TestScanToolsRefuseMissingOrIncompleteScansWithTypedCodes(t *testing.T) {
+	reg, _, store, projectDir := registerNativeScanTools(t)
+	const complete, pending = "11111111-aaaa-4aaa-8aaa-000000000001", "22222222-bbbb-4bbb-8bbb-000000000002"
+	canonical, err := scanbase.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical project path", err)
+	for id, status := range map[string]wire.CodeScanStatus{complete: wire.CodeScanStatusComplete, pending: wire.CodeScanStatusPending} {
+		testutil.FailErr(t, "insert scan", store.Runs.Insert(context.Background(), wire.CodeScan{
+			ID: id, CanonicalPath: canonical, ScannerID: "lycaon-sca",
+			Categories: []wire.ScanCategory{wire.ScanCategorySCA}, Status: status, CreatedAt: time.Now().UTC(),
+		}, nil, ""))
+	}
+	const missing = "33333333-cccc-4ccc-8ccc-000000000003"
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want policycode.Code
+	}{
+		{"scan_query", map[string]any{"scan_ids": []any{missing}, "view": "coverage"}, policycode.ScanNotFound},
+		{"scan_query", map[string]any{"scan_ids": []any{pending}, "view": "coverage"}, policycode.ScanNotComplete},
+		{"scan_query", map[string]any{"scan_ids": []any{missing}, "view": "groups"}, policycode.ScanNotFound},
+		{"scan_query", map[string]any{"scan_ids": []any{complete, missing}}, policycode.ScanNotFound},
+		{"scan_query", map[string]any{"scan_ids": []any{complete, pending}}, policycode.ScanNotComplete},
+		{"scan_compare", map[string]any{"new_scan_id": missing}, policycode.ScanCompareNewNotFound},
+		{"scan_compare", map[string]any{"new_scan_id": complete, "old_scan_id": missing}, policycode.ScanCompareOldNotFound},
+		{"scan_pack", map[string]any{"categories": []any{"not-a-category"}}, policycode.ScanPackCategoryInvalid},
+	} {
+		_, err := reg.Run(context.Background(), tc.tool, tc.args, scanToolContext("sess-1", projectDir))
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != tc.want {
+			t.Fatalf("%s %v: err = %v want %s", tc.tool, tc.args, err, tc.want)
+		}
 	}
 }

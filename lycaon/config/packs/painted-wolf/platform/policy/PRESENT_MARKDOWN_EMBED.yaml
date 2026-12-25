@@ -10,6 +10,7 @@ when: paintedwolf.reject_observation == "present_markdown_embed"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [presentation]
 message: Synthesis embedded visual artifact id(s) as markdown images
 what: The answer used markdown image syntax with {{ paintedwolf.offender_count }} visual artifact id(s) as the URL. Bare UUIDs in markdown are not resolved — that renders as a broken image.
 cause: Images are presented with an `[artifact:<id>]` directive, not ![…](uuid) inside prose

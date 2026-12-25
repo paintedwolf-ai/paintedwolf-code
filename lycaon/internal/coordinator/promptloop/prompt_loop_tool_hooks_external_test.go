@@ -147,8 +147,8 @@ func TestLoopBeforeToolRunRejectDoesNotInvokeTool(t *testing.T) {
 	if settledAssistant == nil {
 		t.Fatal("expected settled mid-run assistant with tool_calls (155 presence SSOT)")
 	}
-	if settledAssistant.DraftStatus != api.DraftStatusCommitted {
-		t.Fatalf("draft_status = %q want committed", settledAssistant.DraftStatus)
+	if settledAssistant.DraftStatus != api.DraftStatusStep {
+		t.Fatalf("draft_status = %q want step", settledAssistant.DraftStatus)
 	}
 	if rejectResults < 1 {
 		t.Fatal("expected durable reject tool result for the blocked call")

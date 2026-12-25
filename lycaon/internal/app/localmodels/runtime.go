@@ -132,7 +132,7 @@ func requestedDevice(value, backend string) (*inference.PhysicalDevice, error) {
 		}
 	default:
 		if address, ok := strings.CutPrefix(value, "vulkan-pci:"); ok && backend == "vulkan" {
-			return &inference.PhysicalDevice{Kind: "pci", Address: address}, nil
+			return &inference.PhysicalDevice{Kind: inference.DeviceKindPCI, Address: address}, nil
 		}
 	}
 	return nil, errors.New("local models: selected decision device cannot share this generation adapter")

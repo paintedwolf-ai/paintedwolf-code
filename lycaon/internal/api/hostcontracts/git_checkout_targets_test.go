@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -97,7 +98,7 @@ func TestGitWorktreeTargetsStatusDiffCommitDiscardCursorAndRemoval(t *testing.T)
 		ActorSessionID: sess.ID,
 		WorkerID:       "worker-a",
 		ActivityID:     "act-create-a",
-		Relation:       worktrees.UsageRelationCreated,
+		Relation:       tools.CheckoutUsageCreated,
 	})
 	testutil.FailErr(t, "record usage A", err)
 

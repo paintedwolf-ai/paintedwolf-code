@@ -11,9 +11,9 @@ import (
 )
 
 // renderedGoChatItems reads the chatItems map from the generated Go.
-func renderedGoChatItems(t *testing.T, cfg Config) map[string]ChatItem {
+func renderedGoChatItems(t *testing.T, cfg Config, retirements map[string]toolRetirement) map[string]ChatItem {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "visibility.generated.go", renderGo(cfg), 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "visibility.generated.go", renderGo(cfg, retirements), 0)
 	if err != nil {
 		t.Fatalf("rendered Go does not parse: %v", err)
 	}
@@ -36,7 +36,7 @@ func renderedGoChatItems(t *testing.T, cfg Config) map[string]ChatItem {
 
 // A catalog entry alone puts a coordination tool's chat item in both outputs.
 func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
-	bundled, _ := loadBundled(t)
+	bundled, _, retirements := loadBundled(t)
 	withAdded := bundled
 	withAdded.Tools = maps.Clone(bundled.Tools)
 	withAdded.Tools["added_check_in"] = Entry{
@@ -54,10 +54,10 @@ func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
 				t.Fatalf("catalog reaches chat items %v; %q must be declared by some tool", reached, item)
 			}
 		}
-		if got := renderedGoChatItems(t, cfg); !maps.Equal(got, want) {
+		if got := renderedGoChatItems(t, cfg, retirements); !maps.Equal(got, want) {
 			t.Fatalf("rendered Go chat items %v, catalog %v", got, want)
 		}
-		ts := string(renderTS(cfg))
+		ts := string(renderTS(cfg, retirements))
 		for name, item := range want {
 			if entry := tsKey(name) + ": " + strconv.Quote(string(item)) + ","; !strings.Contains(ts, entry) {
 				t.Fatalf("rendered TS missing chat item entry %q", entry)
@@ -67,21 +67,21 @@ func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
 }
 
 func TestValidateRejectsUnknownChatItem(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["message_coordinator"]
 	entry.ChatItem = "aside"
 	cfg.Tools["message_coordinator"] = entry
-	if err := cfg.Validate(schemas); err == nil || !strings.Contains(err.Error(), "aside") {
+	if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), "aside") {
 		t.Fatalf("expected an unknown chat_item to fail validation naming it, got: %v", err)
 	}
 }
 
 func TestValidateRejectsChatItemOutsideCoordination(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	entry := cfg.Tools["read"]
 	entry.ChatItem = ChatItemNote
 	cfg.Tools["read"] = entry
-	if err := cfg.Validate(schemas); err == nil || !strings.Contains(err.Error(), `tool "read": chat_item`) {
+	if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), `tool "read": chat_item`) {
 		t.Fatalf("expected chat_item on a non-coordination tool to fail validation, got: %v", err)
 	}
 }

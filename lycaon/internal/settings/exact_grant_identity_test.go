@@ -23,7 +23,7 @@ func TestExactPathGrantCoversAllDeclaredTargets(t *testing.T) {
 			}
 			predicate := GrantPredicateForAction(action)
 			grant := hitl.ApprovalGrant{ProjectID: action.Scope.ProjectID,
-				Predicate: hitl.ApprovalGrantPredicate{Category: string(predicate.Category), Pattern: predicate.Pattern}}
+				Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(predicate.Category), Pattern: predicate.Pattern}}
 			for _, tc := range []struct {
 				name    string
 				files   []string
@@ -58,7 +58,7 @@ func TestToolGrantsDoNotInterpretPatternSyntax(t *testing.T) {
 	}
 	for _, pattern := range []string{"*", "r*", "r?ad", "r[ea]ad", ""} {
 		grant := hitl.ApprovalGrant{ProjectID: action.Scope.ProjectID,
-			Predicate: hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryTool), Pattern: pattern}}
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTool, Pattern: pattern}}
 		if grantMatchesAction(grant, action) {
 			t.Fatalf("literal tool grant %q covered read", pattern)
 		}
@@ -67,7 +67,7 @@ func TestToolGrantsDoNotInterpretPatternSyntax(t *testing.T) {
 
 func TestRelativePathGrantRetainsItsOriginatingRoot(t *testing.T) {
 	grant := hitl.ApprovalGrant{ProjectID: "project", ProjectDir: "/project/primary",
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: "file.txt"}}
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: "file.txt"}}
 	for _, tc := range []struct {
 		name    string
 		root    string
@@ -101,7 +101,7 @@ func TestRelativePathGrantRetainsItsOriginatingRoot(t *testing.T) {
 func TestPathGrantsUsePhysicalInvocationTargets(t *testing.T) {
 	const target = "/branches/job/root-a/file[ab].txt"
 	grant := hitl.ApprovalGrant{ProjectID: "project", ProjectDir: "/project/a",
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: target}}
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: target}}
 	for _, tc := range []struct {
 		name               string
 		declared, resolved []string
@@ -182,7 +182,7 @@ func TestWorkerWriteGrantCoversReadAtTheSamePhysicalTarget(t *testing.T) {
 	}
 	var installed bool
 	for _, offer := range approvals.GrantOffers(action, first) {
-		if offer.Scope == hitl.ApprovalGrantScopeChat && offer.Grant.Predicate.Category == string(ApprovalCategoryPath) {
+		if offer.Scope == hitl.ApprovalGrantScopeChat && offer.Grant.Predicate.Category == hitl.ApprovalGrantCategoryPath {
 			installed, err = approvals.ApplyGrant(offer.Grant)
 			testutil.FailErr(t, "install path grant", err)
 			break

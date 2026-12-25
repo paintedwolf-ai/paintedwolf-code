@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
@@ -199,24 +199,7 @@ def _shrink_query(
         q = instance.query_spec
         if q is None or not getattr(q, attr):
             continue
-        updated = {
-            "form": q.form,
-            "pattern": q.pattern,
-            "case_sensitive": q.case_sensitive,
-            "whole_word": q.whole_word,
-            "regex": q.regex,
-            "include_globs": q.include_globs,
-            "exclude_globs": q.exclude_globs,
-            "path_filters": q.path_filters,
-        }
-        updated[attr] = ()
-        trial = FailingInstance(
-            selector=instance.selector,
-            tree_spec=instance.tree_spec,
-            change_script=instance.change_script,
-            query_spec=CodeQuerySpec(**updated),  # type: ignore[arg-type]
-            failure_summary=instance.failure_summary,
-        )
+        trial = replace(instance, query_spec=replace(q, **{attr: ()}))
         evals += 1
         if predicate(trial):
             instance = trial

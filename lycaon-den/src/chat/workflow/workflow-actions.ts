@@ -12,22 +12,16 @@ import type {
   WorkflowSummary,
   BlueprintSummary,
 } from "../../api/types.ts";
-import { isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import {
+  isApiErrorCodeWorkflowChanged,
+  isApiErrorCodeWorkflowExitStale,
+  isWorkflowRunStatusActive,
+} from "../../api/vocab-groups.generated.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { projectIdForPath } from "../../store/app-state.ts";
 import type { Project } from "../../api/types.ts";
 import { catalogWorkflowRun, isAmbientRootRun } from "../../workflow/workflow-run-stack.ts";
-
-/** Refusals that mean the run moved under the caller's view of it. */
-const WORKFLOW_CHANGED_CODES = [
-  "workflow_revision_conflict",
-  "workflow_active",
-  "workflow_replacement_target_required",
-  "workflow_run_not_active",
-] as const;
-
-const EXIT_STALE_CODES = ["workflow_revision_conflict", "workflow_run_not_active"] as const;
-const EXITABLE_STATUSES = new Set<WorkflowRun["status"]>(["running", "paused", "paused_on_child"]);
 
 function workflowRunIdsFromMessages(messages: readonly Message[]): string[] {
   const ids = new Set<string>();
@@ -327,7 +321,7 @@ export async function startWorkflowForSession(
     }
     return run;
   } catch (err) {
-    if (isApiErrorCode(err, WORKFLOW_CHANGED_CODES)) {
+    if (err instanceof LycaonApiError && isApiErrorCodeWorkflowChanged(err.code)) {
       if (backendRead.isSameBackend()) await refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(() => undefined);
       throw new Error("The workflow changed. Review it and try again.");
     }
@@ -362,10 +356,10 @@ export async function exitActiveWorkflow(
   try {
     return await exit(active);
   } catch (err) {
-    if (!isApiErrorCode(err, EXIT_STALE_CODES)) throw err;
+    if (!(err instanceof LycaonApiError && isApiErrorCodeWorkflowExitStale(err.code))) throw err;
     // The view was stale: a named run is reread; a typed /exit means the host's current catalog run.
     const current = target ? await client.getWorkflowRun(target.id) : await hostCatalogRun(client, sessionId);
-    return current && EXITABLE_STATUSES.has(current.status) ? exit(current) : current ?? null;
+    return current && isWorkflowRunStatusActive(current.status) ? exit(current) : current ?? null;
   }
 }
 

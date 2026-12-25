@@ -75,7 +75,7 @@ func TestBuildPostureDisallowedAgentAfterImplementPhase(t *testing.T) {
 	testutil.WaitFor(t, "the posture prompt settles", func() bool {
 		submission, err := store.Submissions.GetPromptSubmission(ctx, accepted.OperationID)
 		testutil.FailErr(t, "read posture prompt receipt", err)
-		if !submission.Status.Terminal() {
+		if !submission.Status.IsTerminal() {
 			return false
 		}
 		if submission.Status != sessionstore.PromptSubmissionComplete {

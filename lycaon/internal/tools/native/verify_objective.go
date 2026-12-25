@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"io"
 	"strconv"
@@ -18,29 +19,11 @@ import (
 )
 
 func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[string]any, tc tools.ToolContext) (string, error) {
-	if t.Progress == nil || t.RootSession == nil || tc.Identity.SessionID == "" || tc.Identity.ToolCallID == "" {
-		return "", fmt.Errorf("verification requires a scoped tool invocation")
-	}
-	session := t.RootSession(ctx, tc.Identity.SessionID)
-	if session != tc.Identity.SessionID {
-		return "", fmt.Errorf("verification objective belongs to another session")
-	}
-	snap, err := t.Progress.Snapshot(ctx, session)
+	resolved, err := objective.Resolve(ctx, t.Progress, t.RootSession, tc, "verify", id)
 	if err != nil {
 		return "", err
 	}
-	var objective progress.VerificationObjective
-	var declared time.Time
-	for _, r := range snap.Rows {
-		if r.ID == id && r.Verification != nil {
-			objective = r.Verification.Objective
-			declared = r.Verification.DeclaredAt
-			break
-		}
-	}
-	if objective.ItemID == "" || objective.TurnID != tc.Turn.UserIntentID {
-		return "", fmt.Errorf("verification objective is unavailable in this turn")
-	}
+	objective, declared := resolved.Objective, resolved.DeclaredAt
 	if ref, ok := args["execution_id"].(string); ok && ref != "" {
 		if _, ok := args["command"]; ok {
 			return "", fmt.Errorf("an existing execution cannot start another command")
@@ -57,14 +40,14 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 			if child.StartedAt.Before(declared) {
 				return "", fmt.Errorf("receipt predates objective")
 			}
-			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{Objective: objective, ReceiptID: ref, Method: "manual_inspection", InspectionNote: note})
+			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{Objective: objective, ReceiptID: ref, Method: progress.VerificationMethodManualInspection, InspectionNote: note})
 		}
 		return t.verifyChild(ctx, tc, objective, declared, ref)
 	}
 	if source, ok := args["command"].(string); ok && source != "" && objective.Predicate.Checker != "" {
-		return t.runObjectiveChecker(ctx, tc, objective, declared, args, source)
+		return t.runObjectiveChecker(ctx, tc, objective, args, source)
 	}
-	if objective.Predicate.Kind != "page_count" {
+	if objective.Predicate.Kind != progress.VerificationPredicatePageCount {
 		return "", fmt.Errorf("objective requires a scoped %s observation", objective.Predicate.Kind)
 	}
 	if _, exists := args["command"]; exists {
@@ -88,7 +71,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 	}
 	actual := objective.Artifact
 	actual.Version = stream.Revision.ContentSHA256
-	check := progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: "structural_pdf"}
+	check := progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: progress.VerificationMethodStructuralPDF}
 	if actual == objective.Artifact {
 		result, err := docext.New(bounds).Extract(ctx, docext.Request{Filename: objective.Artifact.Identity, MIME: "application/pdf", Bytes: data})
 		if err != nil {
@@ -118,7 +101,7 @@ func (t *VerifyTool) publishVerification(ctx context.Context, actual progress.Ve
 }
 
 func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, id string) (string, error) {
-	if t.ChildReceipt == nil || o.Predicate.Kind != "exit_status" || o.Artifact.Kind != "file" {
+	if t.ChildReceipt == nil || o.Predicate.Kind != progress.VerificationPredicateExitStatus || o.Artifact.Kind != progress.VerificationArtifactFile {
 		return "", fmt.Errorf("child exit verification requires a versioned input file and an exit-status predicate")
 	}
 	receipt, err := t.ChildReceipt(ctx, o.SessionID, o.TurnID, id)
@@ -136,7 +119,7 @@ func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o pr
 	current := stream.Revision
 	actual := o.Artifact
 	actual.Version = current.ContentSHA256
-	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: "child_exit", Selector: receipt.Selector}
+	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: progress.VerificationMethodChildExit, Selector: receipt.Selector}
 	for _, input := range receipt.Inputs {
 		if input.Role == toolcontract.SourceRevision && input.Path == current.Path && input.RootID == current.RootID && input.ContentSHA256 != "" && input.ContentSHA256 == o.Artifact.Version && input.Representation == current.Representation {
 			check.Executed = true

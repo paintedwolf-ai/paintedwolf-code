@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { DRAFT_STATUS } from "../src/api/vocab.generated.ts";
 import {
   apiSeedSessionTranscript,
   bootstrapChatSession,
@@ -127,7 +128,7 @@ webE2e("deterministic chat items", async ({ page, request }) => {
         kind: "draft",
         content: "Coordinator draft after reject",
         draft_version_count: 2,
-        draft_status: "committed",
+        draft_status: DRAFT_STATUS.STEP,
         tool_calls: [{ id: "tc-read", name: "read", args: { path: "." } }],
         created_at: "2026-07-16T12:06:00Z",
         seq: 7,

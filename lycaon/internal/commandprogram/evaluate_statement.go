@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -149,7 +150,7 @@ func (f *frame) command(ctx context.Context, s commandsurface.Statement) (signal
 	case nil:
 		return signal{}, nil
 	default:
-		return signal{}, f.refuse(s.SyntaxLocation, "COMMAND_SYNTAX_UNSUPPORTED", "a supported version 1 command", fmt.Errorf("%T", c))
+		return signal{}, f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "a supported version 1 command", fmt.Errorf("%T", c))
 	}
 }
 
@@ -162,7 +163,7 @@ func (f *frame) binary(ctx context.Context, s commandsurface.Statement, c comman
 	case "||":
 		connector = StatusOr
 	default:
-		return signal{}, f.refuse(c.SyntaxLocation, "COMMAND_SYNTAX_UNSUPPORTED", "|, && or ||", nil)
+		return signal{}, f.refuse(c.SyntaxLocation, policycode.CommandSyntaxUnsupported, "|, && or ||", nil)
 	}
 	left := *f
 	left.errexitIgnored = true
@@ -389,7 +390,7 @@ func (f *frame) stateRefusal(loc commandsurface.SyntaxLocation, err error) error
 	}
 	var memory *toolcontract.ProgramMemoryLimitError
 	if errors.As(err, &memory) {
-		return f.refuse(loc, limitExceeded, "bounded program memory", err)
+		return f.refuse(loc, policycode.CommandLimitExceeded, "bounded program memory", err)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return f.interrupt(err)
@@ -409,13 +410,10 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 	if prevented || err != nil {
 		return signal{}, err
 	}
-	if containsSecretReferenceToken(subject) {
+	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
 		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
-	if patterns == nil {
-		return signal{}, f.refuse(s.SyntaxLocation, "COMMAND_SYNTAX_UNSUPPORTED", "a predicate pattern owner for case", nil)
-	}
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue

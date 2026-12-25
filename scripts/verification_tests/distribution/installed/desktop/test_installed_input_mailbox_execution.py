@@ -47,6 +47,16 @@ class NativeInputMailboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             selected = self.selected(directory)
             selected.attach()
+            binding = selected.read('binding.json')
+            path = selected.path / 'binding.json'
+            for invalid in (True, 1.0):
+                for record in (dict(binding, format_version=invalid),
+                               dict(binding, binding=dict(self.execution, format_version=invalid))):
+                    path.write_bytes(protocol.canonical(record))
+                    with self.subTest(record=record), self.assertRaises(ValueError):
+                        selected.attach()
+            path.write_bytes(protocol.canonical(binding))
+            selected.attach()
             self.assertIsNone(selected.read('request.json'))
             selected.write('request.json', {'value': 1})
             self.assertEqual(selected.read('request.json'), {'value': 1})

@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -81,7 +83,7 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 					}
 					return
 				}
-				if attempt != nil || reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" ||
+				if attempt != nil || reject == nil || reject.Code != policycode.CommandFailureLoop ||
 					reject.Data["failure_source_unchanged"] != comparable || reject.Data["count"] != 3 {
 					t.Fatalf("unexpected failure decision: attempt=%+v rejection=%#v", attempt, reject)
 				}
@@ -230,7 +232,7 @@ func TestCommandSourceReadersRespectExecutionAndReceiptRoots(t *testing.T) {
 			receiptRoot := tools.HostWriteRoot(local)
 			// Changing content between consumers proves same-scope receipt reuses the captured bytes.
 			testutil.FailErr(t, "change receipt source", os.WriteFile(filepath.Join(receiptRoot, "changed.txt"), []byte(tc.name), 0600))
-			repochange.Advance(receiptRoot)
+			repochangetest.Publish(t, repochange.Event{ProjectDir: receiptRoot, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "changed.txt", Kind: repochange.WorktreeChangeContent}}})
 			receipt := verification()
 			if !receipt.known() {
 				t.Fatal("receipt scope unknown")
@@ -254,7 +256,7 @@ func TestCommandSourceReadersRespectExecutionAndReceiptRoots(t *testing.T) {
 		tracker.record(a, false)
 	}
 	testutil.FailErr(t, "change unrelated root", os.WriteFile(filepath.Join(primary, "unrelated.txt"), []byte("changed"), 0600))
-	repochange.Advance(primary)
+	repochangetest.Publish(t, repochange.Event{ProjectDir: primary, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "unrelated.txt", Kind: repochange.WorktreeChangeContent}}})
 	if _, r := tracker.begin("s", "same", "same", observe); r == nil {
 		t.Fatal("unrelated active-root mutation cleared attached-root streak")
 	}

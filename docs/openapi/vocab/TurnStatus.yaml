@@ -1,0 +1,22 @@
+# TurnStatus: a turn's durable execution state, independent of session chrome.
+# Stored in turns.status and, for attempts, turn_attempts.status.
+name: TurnStatus
+go_package: lycaon/internal/session/store
+go_const_prefix: TurnStatus
+description: The durable execution state of a turn, independent of session chrome.
+groups:
+  resumable: The turn stopped without an answer, so a new attempt may resume it.
+  unpublished: The turn is still working toward an answer, so a stop interrupts it.
+  attempt: An attempt can hold the state; recovering belongs to the turn alone.
+  stoppable_attempt: The attempt has published nothing, so a stop interrupts it, again if it already was.
+values:
+  - id: running
+    groups: [unpublished, attempt, stoppable_attempt]
+  - id: recovering
+    groups: [resumable, unpublished]
+  - id: complete
+    groups: [attempt]
+  - id: failed
+    groups: [resumable, attempt]
+  - id: interrupted
+    groups: [resumable, attempt, stoppable_attempt]

@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -20,11 +22,13 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
@@ -46,7 +50,7 @@ func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
 		{"missing", "", false},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			stop := pythonruntime.TerminalStop{OperationID: tc.id, Code: pythonruntime.StopEffectNotAllowed}
+			stop := pythonruntime.TerminalStop{OperationID: tc.id, Code: policycode.CommandEffectNotAllowed}
 			facts := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &stop, AdmissionEvidence: evidence}, tools.ToolContext{}).Data
 			operation, hasOperation := facts["stopped_operation"]
 			http, hasHTTP := facts["python_http_request"]
@@ -63,13 +67,21 @@ func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
 	}
 }
 
-func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
-	if os.Getenv(portablepython.EnvImageDir) == "" && os.Getenv(pythonruntime.EnvEngineDir) == "" && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" {
-		t.Skip("native Python qualification requires the staged image and engine")
-	}
+// bundledPythonService opens the bundled Python for a test that cannot run
+// without it.
+func bundledPythonService(t *testing.T) *portablepython.Service {
+	t.Helper()
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "open portable Python", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(t.Context())) })
+	if err != nil {
+		_, lookup := portablepython.DiscoverImageDir()
+		bundledpython.Missing(t, lookup == nil, err)
+	}
+	t.Cleanup(func() { testutil.FailErr(t, "close bundled Python", svc.Close(context.WithoutCancel(t.Context()))) })
+	return svc
+}
+
+func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
+	svc := bundledPythonService(t)
 	for _, probe := range []struct {
 		name, statement, operation string
 		http                       bool
@@ -89,7 +101,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
 			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
 			testutil.FailErr(t, "invoke direct Python", err)
-			if direct == nil || direct.Code != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
+			if direct == nil || direct.Code.String() != policycode.CommandEffectNotAllowed.String() || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
 				t.Fatalf("direct Python misclassified %s stop: %v", probe.name, direct)
 			}
 			test := "def test_operation():\n    " + read + "\n    " + probe.statement + "\n"
@@ -98,7 +110,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode managed pytest outcome", json.Unmarshal([]byte(raw), &out))
-			if out.Refusal == nil || out.Refusal.Code != string(pythonruntime.StopEffectNotAllowed) || out.Refusal.Details["python_http_request"] != probe.http {
+			if out.Refusal == nil || out.Refusal.Code != policycode.CommandEffectNotAllowed.String() || out.Refusal.Details["python_http_request"] != probe.http {
 				t.Fatalf("managed pytest misclassified %s stop: %v", probe.name, out.Refusal)
 			}
 		})
@@ -124,11 +136,10 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 			cfg.Backend = pythonruntime.BackendWazeroCompiler
 		}
 		svc, err = portablepython.NewService(ctx, cfg)
-		if err == nil {
-			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
-		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			testutil.FailErr(t, "open portable Python service", err)
-		}
+		testutil.FailErr(t, "open portable Python service", err)
+		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(ctx))) })
+	} else if bundledpython.Required() {
+		bundledpython.Missing(t, false, err)
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{
@@ -215,11 +226,10 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			ToolCallID: "call-br09-py-" + sc.id,
 		},
 		Turn: tools.InvocationTurn{
-			TurnSurfaceID:        sc.id,
-			TurnOfferedToolNames: append([]string(nil), floor...),
-			WorkersInFlight:      sc.workersInFlight,
-			ResultsPending:       sc.resultsPending,
-			DirectWorkReturns:    sc.directReturns,
+			TurnSurfaceID:     sc.id,
+			WorkersInFlight:   sc.workersInFlight,
+			ResultsPending:    sc.resultsPending,
+			DirectWorkReturns: sc.directReturns,
 		},
 		Source: tools.InvocationSource{
 			ActiveRootID: "root-main",
@@ -228,13 +238,14 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 				Label: "main",
 				Path:  wsDir,
 			}},
-			// Deliberately false so enforcement MUST come from surface command_effects!
+			// Only the surface limits effects here.
 			ReadOnly: false,
 			AskMode:  false,
 		},
 	}
 
-	req := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
+	toolstest.OfferNative(t, &baseTC.Turn, floor...)
+	req, _ := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
 	if !req.ReadOnly {
 		t.Fatalf("%s buildPortablePythonRequest ReadOnly = false, want true", sc.id)
 	}
@@ -276,11 +287,11 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	} {
 		dec, err := newObs().Admit(ctx, op)
 		testutil.FailErr(t, sc.id+" "+string(op.Family)+" admit", err)
-		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("%s %s admission = %+v, want StopEffectNotAllowed", sc.id, op.Family, dec)
 		}
 		mapped := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: dec.Stop}, baseTC)
-		if mapped.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+		if mapped.Code != policycode.CoordinatorOrchestrateWriteDenied {
 			t.Fatalf("%s %s mapped code = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", sc.id, op.Family, mapped.Code)
 		}
 		if mapped.Data["workers_in_flight"] != sc.workersInFlight ||

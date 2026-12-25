@@ -90,14 +90,14 @@ func (s *Handler) resolveVersionBriefing(ctx context.Context, p *project.Project
 	if version.RootID != req.RootID || version.Path != req.Path {
 		return resolvedFileBriefing{}, invalidFileBriefingRequest("version does not match root_id and path")
 	}
-	if version.State != "content" || version.SHA256 == "" {
+	if version.State != wire.SourceVersionStateContent || version.SHA256 == "" {
 		return resolvedFileBriefing{}, sourceledger.ErrVersionUnavailable
 	}
 	if len(version.Content) > projectsource.SourceReadMaxBytes {
 		return resolvedFileBriefing{}, projectsource.ErrSourceBinary
 	}
-	text, ok := version.Text()
-	if !ok {
+	text, err := version.Text()
+	if err != nil {
 		return resolvedFileBriefing{}, projectsource.ErrSourceBinary
 	}
 	return resolvedFileBriefing{rootID: version.RootID, path: version.Path, input: filebriefing.Input{

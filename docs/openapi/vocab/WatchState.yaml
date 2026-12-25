@@ -1,0 +1,22 @@
+# WatchState: the state of a watch. Stored in watch_registrations.state.
+name: WatchState
+go_package: lycaon/internal/watch
+go_type: State
+go_const_prefix: State
+description: The state of a watch registration.
+groups:
+  open: A person's standing watch may still run.
+  watching: The watch samples its conditions.
+  person_owned: A person's standing watch holds the state; a chat watch is live or terminal.
+values:
+  - id: live
+    groups: [watching]
+  - id: terminal
+  - id: enabled
+    groups: [person_owned, watching, open]
+  - id: paused
+    groups: [person_owned, open]
+  - id: disabled
+    groups: [person_owned]
+  - id: completed
+    groups: [person_owned]

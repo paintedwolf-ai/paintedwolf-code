@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 import analyze
+from capture_storage import config_directory, ledger_path
 from analyze import preflight_spending as spending
 import preparation
 
@@ -91,16 +92,16 @@ class ExplorationTests(unittest.TestCase):
 
     def test_closed_capture_cost_uses_checkpointed_ledger_without_recreating_wal(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root=pathlib.Path(temporary); capture=root/'capture'; capture.mkdir()
+            root=pathlib.Path(temporary); capture=root/'capture'; config_directory(capture).mkdir(parents=True)
             (root/'exit.json').write_text('{"kind":"exited","returncode":0}')
-            db=sqlite3.connect(capture/'store.db')
+            db=sqlite3.connect(ledger_path(capture))
             db.execute('PRAGMA journal_mode=WAL')
             db.execute('CREATE TABLE llm_calls (provider_id TEXT,caller TEXT,started_at TEXT,no_charge INTEGER,estimated_nano_usd INTEGER,prompt_tokens INTEGER,completion_tokens INTEGER,unpriced_tokens INTEGER)')
             db.execute("INSERT INTO llm_calls VALUES ('p','coordinator','2026-09-07T12:00:00Z',0,1000000000,10,5,0)")
             db.commit(); db.close()
-            before={p.name:p.read_bytes() for p in capture.iterdir()}
+            before={p.name:p.read_bytes() for p in config_directory(capture).iterdir()}
             self.assertEqual(analyze.cost_observation(capture)['priced_usd'],1)
-            self.assertEqual({p.name:p.read_bytes() for p in capture.iterdir()},before)
+            self.assertEqual({p.name:p.read_bytes() for p in config_directory(capture).iterdir()},before)
 
     def test_modes_select_repetitions_before_spend_and_resume_freezes_inputs(self):
         for mode,count in [('exploration',2),('release',5),('calibration',2)]:
@@ -118,7 +119,8 @@ class ExplorationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=pathlib.Path(temporary)
             (root/'report.json').write_text(json.dumps({'cases':[{'preparation':{'entry_at':'2026-09-07T12:00:00Z'}}]}))
-            db=sqlite3.connect(root/'store.db')
+            config_directory(root).mkdir()
+            db=sqlite3.connect(ledger_path(root))
             try:
                 db.execute('CREATE TABLE llm_calls (provider_id TEXT,caller TEXT,started_at TEXT,no_charge INTEGER,estimated_nano_usd INTEGER,prompt_tokens INTEGER,completion_tokens INTEGER,unpriced_tokens INTEGER)')
                 db.executemany('INSERT INTO llm_calls VALUES (?,?,?,?,?,?,?,?)',[

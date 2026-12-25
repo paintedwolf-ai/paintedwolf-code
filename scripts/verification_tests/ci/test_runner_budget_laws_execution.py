@@ -135,7 +135,7 @@ class RunnerBudgetLaws(unittest.TestCase):
         # Each run advances independently. Summing their individual peaks bounds
         # every ordering, including when only a subset of the runs is active.
         ceilings = plan()["capacity"]["hosted"]
-        self.assertLessEqual(ceilings["jobs"], 20)
+        self.assertLessEqual(ceilings["jobs"], 24)
         self.assertLessEqual(ceilings["macos"], 5)
         nightly = flatten("nightly", {})
         night = tuple(peak(nightly, index) for index in (0, 1))

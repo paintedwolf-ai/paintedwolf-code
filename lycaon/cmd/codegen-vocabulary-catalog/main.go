@@ -1,5 +1,6 @@
 // Command codegen-vocabulary-catalog regenerates the committed workflow
-// vocabulary catalog snapshot at schemas/workflow_vocabulary.json.
+// vocabulary catalog snapshot at schemas/workflow_vocabulary.json and the
+// denied workflow term table of internal/vocabulary.
 package main
 
 import (
@@ -22,24 +23,41 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("codegen-vocabulary-catalog", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	out := flags.String("out", "", "output path for schemas/workflow_vocabulary.json")
-	check := flags.Bool("check", false, "exit 1 if the output is stale")
+	denialsPath := flags.String("denials", "", "path to internal/vocabulary/denied_terms.yaml")
+	retirementsPath := flags.String("retirements", "", "path to schemas/agent-public-retirements.json")
+	outDenials := flags.String("out-denials-go", "", "output path for denied_terms.generated.go")
+	check := flags.Bool("check", false, "exit 1 if any output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *out == "" {
-		return fmt.Errorf("--out is required")
+	if *out == "" || *denialsPath == "" || *retirementsPath == "" || *outDenials == "" {
+		return fmt.Errorf("--out, --denials, --retirements and --out-denials-go are required")
 	}
-	body := render()
-	if *check {
-		// #nosec G304 -- output paths are explicit command inputs.
-		current, err := os.ReadFile(*out)
-		if err != nil || string(current) != body {
-			return fmt.Errorf("%s is stale — run ./task codegen:vocabulary-catalog", *out)
-		}
-		return nil
-	}
-	if err := os.WriteFile(*out, []byte(body), 0o600); err != nil {
+	catalog, err := loadDenials(*denialsPath)
+	if err != nil {
 		return err
+	}
+	retired, err := loadRetiredWorkflowTerms(*retirementsPath)
+	if err != nil {
+		return err
+	}
+	denials, err := renderDenials(catalog, retired)
+	if err != nil {
+		return err
+	}
+	outputs := []struct{ path, body string }{{*out, render()}, {*outDenials, denials}}
+	for _, output := range outputs {
+		if *check {
+			// #nosec G304 -- output paths are explicit command inputs.
+			current, err := os.ReadFile(output.path)
+			if err != nil || string(current) != output.body {
+				return fmt.Errorf("%s is stale — run ./task codegen:vocabulary-catalog", output.path)
+			}
+			continue
+		}
+		if err := os.WriteFile(output.path, []byte(output.body), 0o600); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -17,7 +17,7 @@ import (
 )
 
 func TestCompatibleTransportPreservesReasoningChannels(t *testing.T) {
-	withThinkingRules(t, []modelinfo.ThinkingRule{{Match: []string{"fixture"}, Style: "none", ReasoningMarkers: &thinkMarkers}})
+	withThinkingRules(t, []modelinfo.ThinkingRule{{Prefixes: []string{"fixture"}, Style: "none", ReasoningMarkers: &thinkMarkers}})
 	for _, tc := range []struct {
 		name, content, fields, visible, reasoning string
 	}{

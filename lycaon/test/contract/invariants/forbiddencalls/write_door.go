@@ -16,35 +16,51 @@ var writeDoor = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Exempt:  doorExemptions,
 	Check: func(r *invariants.Run) {
+		writeTargets := []invariants.Identity{
+			{Pkg: "os", Name: "Rename"},
+			{Pkg: "os", Name: "WriteFile"},
+			{Pkg: "os", Name: "Create"},
+			{Pkg: "os", Name: "OpenFile"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			if isDoorTestSupport(f) || invariants.Under(f, "internal/fseffect") {
 				continue
 			}
-			var found []*ast.CallExpr
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == "os" && (name == "Rename" || name == "WriteFile" || name == "Create" || name == "OpenFile" && openFileWrites(f, call)) {
-					found = append(found, call)
+			var found []token.Pos
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Object.Name == "OpenFile" {
+					if ref.Use == invariants.RefCall && !openFileWrites(r, f, ref.Node.(*ast.CallExpr)) {
+						return
+					}
 				}
-			})
+				found = append(found, ref.Pos)
+			}, writeTargets...)
 			if len(found) == 0 || r.Exempt(f.Rel) {
 				continue
 			}
-			for _, call := range found {
-				r.ReportAt(call.Pos(), "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+			for _, pos := range found {
+				r.ReportAt(pos, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
 }}
 
 // openFileWrites reports OpenFile flags that permit a write.
-func openFileWrites(f *invariants.GoFile, call *ast.CallExpr) bool {
+func openFileWrites(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
 	if len(call.Args) < 2 {
 		return false
 	}
+	writeFlags := []invariants.Identity{
+		{Pkg: "os", Name: "O_WRONLY"},
+		{Pkg: "os", Name: "O_RDWR"},
+		{Pkg: "os", Name: "O_CREATE"},
+		{Pkg: "os", Name: "O_TRUNC"},
+		{Pkg: "os", Name: "O_APPEND"},
+	}
 	writes := false
-	f.Selectors(call.Args[1], func(_ *ast.SelectorExpr, pkg, name string) {
-		writes = writes || pkg == "os" && contains([]string{"O_WRONLY", "O_RDWR", "O_CREATE", "O_TRUNC", "O_APPEND"}, name)
-	})
+	r.RefsTo(f, call.Args[1], func(invariants.Reference) {
+		writes = true
+	}, writeFlags...)
 	return writes
 }
 
@@ -110,7 +126,6 @@ var doorExemptions = []invariants.Exemption{
 	// A worker's private repository is its own: nothing reads it as durable state until initialization
 	// reports it ready, and a retained object's destination is its digest.
 	{Key: "internal/layeredfs/privategit/executor_sync.go", Reason: "restores a file into the view's private worktree stage, which Core holds authoritatively"},
-	{Key: "internal/layeredfs/privategit/init_capture.go", Reason: "fills a private Git staging directory its caller promotes whole"},
 	{Key: "internal/layeredfs/privategit/init_repo.go", Reason: "promotes a fully captured private Git staging directory whole"},
 	{Key: "internal/layeredfs/privategit/materialized_seed.go", Reason: "installs a seed's fully built private Git directory whole, before the view is published"},
 	{Key: "internal/layeredfs/privategit/lower_provider.go", Reason: "opens a private Git metadata file for the view's own serving handle"},
@@ -139,6 +154,7 @@ var doorExemptions = []invariants.Exemption{
 
 	// Copies into a staging tree the caller promotes or discards whole.
 	{Key: "internal/backup/stage.go", Reason: "streams into an exclusive staging tree the caller promotes"},
+	{Key: "internal/howl/workspace/saved_copy.go", Reason: "copies damaged chat databases into the staging tree the caller promotes"},
 	{Key: "internal/extpacks/install.go", Reason: "copies a source tree into staging before package_transaction promotes it"},
 	{Key: "internal/workspacebaseline/materialize.go", Reason: "rebuilds an unpublished branch under its provision lock; SnapshotComplete publishes the assembled tree"},
 

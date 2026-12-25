@@ -28,6 +28,34 @@ func (s stubWorkflowScanLedger) FullPassesForWorkflowRun(context.Context, string
 	return append([]FullPass(nil), s.passes...), s.err
 }
 
+func (s stubWorkflowScanLedger) ListAllPasses(context.Context) ([]PassRecord, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	out := make([]PassRecord, 0, len(s.passes))
+	for _, p := range s.passes {
+		out = append(out, PassRecord{PassID: p.ID, HasFrozenRoots: false})
+	}
+	return out, nil
+}
+
+func (s stubWorkflowScanLedger) ListPassRootProofs(context.Context, string) ([]PassRootProof, error) {
+	return nil, s.err
+}
+
+func (s stubWorkflowScanLedger) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []api.CodeScan
+	for _, sc := range s.scans {
+		if sc.AssessmentID == passID {
+			out = append(out, sc)
+		}
+	}
+	return out, nil
+}
+
 func TestWorkflowObligationValidateParams(t *testing.T) {
 	obligation := NewWorkflowObligationSpec()
 	for _, tc := range []struct {
@@ -111,6 +139,22 @@ func TestWorkflowObligationStatus(t *testing.T) {
 			wantStatus: api.ObligationStatusPending,
 			findings:   3,
 			terminal:   1,
+		},
+		{
+			name: "unrecognized status counts as terminal while peers run",
+			scans: []api.CodeScan{
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+				{ID: "active", Status: api.CodeScanStatusRunning, FindingsCount: 1},
+			},
+			wantStatus: api.ObligationStatusPending, findings: 4, terminal: 1,
+		},
+		{
+			name: "successful peers cannot authorize unrecognized status",
+			scans: []api.CodeScan{
+				{ID: "done", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 1},
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+			},
+			wantStatus: api.ObligationStatusFailed, wantError: `unknown code scan status "future" for new`, findings: 4, terminal: 2,
 		},
 		{
 			name: "failed",
@@ -235,6 +279,67 @@ func TestWorkflowObligationReportsLookupErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+type frozenPassLedger struct {
+	stubWorkflowScanLedger
+}
+
+func (l frozenPassLedger) ListAllPasses(context.Context) ([]PassRecord, error) {
+	return []PassRecord{{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}}}, nil
+}
+
+// The gate decides from what it read. An unread run or proof is neither a
+// failed scan nor a completed one.
+func TestWorkflowGateReportsWhatItCouldNotRead(t *testing.T) {
+	scan := api.CodeScan{
+		ID: "scan-1", ScannerID: "lycaon-sast", AssessmentID: "pass-1",
+		Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete,
+	}
+	ledger := frozenPassLedger{stubWorkflowScanLedger{scans: []api.CodeScan{scan}, passes: []FullPass{{ID: "pass-1"}}}}
+	unread := errors.New("unread")
+	for _, step := range []string{"run", "proofs"} {
+		t.Run(step, func(t *testing.T) {
+			obligation := &WorkflowObligation{
+				Reads: ledger, Passes: ledger,
+				Params: func(context.Context, string, string, string) (map[string]any, error) {
+					return map[string]any{"categories": []any{"security"}, "full": true}, nil
+				},
+				Runs: func(context.Context, string) (*api.WorkflowRun, error) {
+					if step == "run" {
+						return nil, unread
+					}
+					return &api.WorkflowRun{SessionID: "sess-a"}, nil
+				},
+				ReconcileProofs: func(context.Context, string) error { return unread },
+			}
+			if got, err := obligation.Status(t.Context(), "run-1", "ingest"); !errors.Is(err, unread) {
+				t.Fatalf("status = %+v, err = %v, want the failed read", got, err)
+			}
+		})
+	}
+}
+
+// A phase scans every folder of its project, or says why it could not.
+func TestPhaseEntryDoesNotScanPartOfAnUnreadProject(t *testing.T) {
+	unread := errors.New("projects unread")
+	full := &recordedFullScan{}
+	obligation := &WorkflowObligation{
+		Full:         full,
+		ProjectRoots: func(context.Context, string) ([]string, error) { return nil, unread },
+	}
+	err := obligation.OnPhaseEnter(t.Context(), &api.WorkflowRun{ID: "run-1", ProjectID: "project-1"}, t.TempDir(),
+		map[string]any{"categories": []any{"security"}, "full": true})
+	if !errors.Is(err, unread) || full.calls != 0 {
+		t.Fatalf("err = %v after %d requests, want the failed read and none", err, full.calls)
+	}
+}
+
+type recordedFullScan struct{ calls int }
+
+func (r *recordedFullScan) RequestFull(context.Context, string, []string, api.ScanTrigger, FullScanContext) (FullPass, error) {
+	r.calls++
+	return FullPass{}, nil
 }
 
 // The phase note follows the newest pass the run is bound to: the one its

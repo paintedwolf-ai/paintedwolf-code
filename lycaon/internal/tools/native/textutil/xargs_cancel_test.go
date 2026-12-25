@@ -44,7 +44,7 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 		close(r.secondStarted)
 		<-ctx.Done()
 		close(r.secondStopped)
-		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 	}
 	<-r.input.blocked
 	if r.parallel > 1 {
@@ -52,9 +52,9 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 	}
 	_, err := io.WriteString(streams.Output, "first\n")
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 	}
-	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {

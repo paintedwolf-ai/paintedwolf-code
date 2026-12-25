@@ -31,7 +31,7 @@ type extensionEmitter struct{ s *Mutations }
 
 func (e extensionEmitter) ExtensionsChanged(ctx context.Context, scope extensionstate.Scope) {
 	settingsScope := string(wire.SettingsScopeGlobal)
-	if scope.Kind == "project" {
+	if scope.Kind == wire.ExtensionsScopeProject {
 		settingsScope = string(wire.SettingsScopeProject)
 	}
 	projectview.PublishSettings(e.s.Events, e.s.Projects, ctx, wire.SettingsAreaExtensions, settingsScope, scope.ProjectDir, "updated")
@@ -41,7 +41,7 @@ func (e extensionEmitter) ExtensionsChanged(ctx context.Context, scope extension
 func (s *Mutations) submitExtensionIntent(r *http.Request, scope wire.ExtensionsDesiredScope, projectDir, expectedRevision string, op extensionstate.Op) (extensionstate.Result, error) {
 	return s.Owner.Apply(r.Context(), extensionstate.Intent{
 		Scope: extensionstate.Scope{
-			Kind:       string(scope),
+			Kind:       scope,
 			ProjectID:  strings.TrimSpace(r.URL.Query().Get("project_id")),
 			ProjectDir: projectDir,
 		},

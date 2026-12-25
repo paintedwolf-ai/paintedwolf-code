@@ -43,7 +43,7 @@ func (g *RuleApprovalGate) secretFingerprintsCoveredBy(
 	if category == ApprovalCategorySecret && g.grants != nil {
 		now := time.Now()
 		for _, grant := range g.grants.live(strings.TrimSpace(chatSessionID)) {
-			if grant.Predicate.Category != string(category) || strings.TrimSpace(grant.ProjectID) != projectID ||
+			if grant.Predicate.Category != hitl.ApprovalGrantCategory(category) || strings.TrimSpace(grant.ProjectID) != projectID ||
 				!secretmatch.RecipientCovered(grant.SecretRecipients, destinationID, surface) ||
 				(category == ApprovalCategorySecret && !hitl.WitnessEqual(grant.Witness, hitl.SecretReleaseWitness(grant.SecretRecipients))) ||
 				(grant.ExpiresAt != nil && !grant.ExpiresAt.After(now)) {

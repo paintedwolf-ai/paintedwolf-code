@@ -3,11 +3,11 @@ package guidance
 import (
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,16 +23,19 @@ type ToolResultFacts struct {
 	// The zero outcome resolves as completed.
 	Outcome api.ToolResultOutcome
 	// Codes retain feedback order, with a settled refusal first for card selection.
-	Codes []string
+	Codes []policycode.Code
 	// Feedback retains distinct observations; Codes is its unique code projection.
 	Feedback []api.ToolFeedback
 	// Rendered lists raised codes whose copy the output already carries.
-	Rendered []string
+	Rendered []policycode.Code
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
 	// PythonUnresolvedPlaces records the finished run’s output and published paths for post-invoke guidance.
 	PythonUnresolvedPlaces []PythonReferencePlaces
+	// PythonOutsidePaths records post-activation outside-path denials observed
+	// across one or more Portable Python executions within this tool call.
+	PythonOutsidePaths *PythonOutsidePaths
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
@@ -57,6 +60,44 @@ func (f ToolResultFacts) WithPythonReferencePlaces(observations ...PythonReferen
 	return f
 }
 
+// PythonOutsidePaths carries aggregated post-activation outside-path denials
+// for a single tool invocation along with the invocation's usable folder
+// variables (active folder first).
+type PythonOutsidePaths struct {
+	Summary    *pythonruntime.OutsidePathSummary
+	FolderVars []string
+}
+
+// Empty reports whether no outside-path denials were recorded.
+func (p *PythonOutsidePaths) Empty() bool {
+	return p == nil || p.Summary.Empty()
+}
+
+// WithPythonOutsidePaths merges post-activation outside-path denials in
+// execution order, preserving the saturating counter, first-seen sample cap,
+// and usable folder variable list.
+func (f ToolResultFacts) WithPythonOutsidePaths(obs *PythonOutsidePaths) ToolResultFacts {
+	if obs.Empty() {
+		return f
+	}
+	var mergedSummary *pythonruntime.OutsidePathSummary
+	var folderVars []string
+	if f.PythonOutsidePaths != nil {
+		mergedSummary = pythonruntime.MergeOutsidePathSummaries(f.PythonOutsidePaths.Summary, obs.Summary)
+		folderVars = slices.Clone(f.PythonOutsidePaths.FolderVars)
+	} else {
+		mergedSummary = obs.Summary.Clone()
+	}
+	if len(folderVars) == 0 && len(obs.FolderVars) > 0 {
+		folderVars = slices.Clone(obs.FolderVars)
+	}
+	f.PythonOutsidePaths = &PythonOutsidePaths{
+		Summary:    mergedSummary,
+		FolderVars: folderVars,
+	}
+	return f
+}
+
 // Resolution returns completed for an unstated outcome.
 func (f ToolResultFacts) Resolution() api.ToolResultOutcome {
 	if f.Outcome == "" {
@@ -72,26 +113,21 @@ func (f ToolResultFacts) Succeeded() bool {
 
 // UnstatedNonSuccess reports a non-success outcome with no stated Code.
 func (f ToolResultFacts) UnstatedNonSuccess() bool {
-	switch f.Resolution() {
-	case api.ToolResultOutcomeError, api.ToolResultOutcomeRejected:
-		return f.PrimaryCode() == ""
-	default:
-		return false
-	}
+	return f.Resolution().IsUnsuccessful() && f.PrimaryCode().IsZero()
 }
 
 // PrimaryCode drives card selection.
-func (f ToolResultFacts) PrimaryCode() string {
+func (f ToolResultFacts) PrimaryCode() policycode.Code {
 	if len(f.Codes) == 0 {
-		return ""
+		return policycode.Code{}
 	}
 	return f.Codes[0]
 }
 
 // HasCode reports whether code was already raised against this result.
-func (f ToolResultFacts) HasCode(code string) bool {
-	code = strings.TrimSpace(code)
-	if code == "" {
+func (f ToolResultFacts) HasCode(code policycode.Code) bool {
+
+	if code.IsZero() {
 		return false
 	}
 	for _, existing := range f.Codes {
@@ -102,8 +138,19 @@ func (f ToolResultFacts) HasCode(code string) bool {
 	return false
 }
 
+// CodeOf returns the raised code whose identifier is id; feedback carries the
+// identifier, Codes the declared value.
+func (f ToolResultFacts) CodeOf(id string) (policycode.Code, bool) {
+	for _, code := range f.Codes {
+		if code.String() == id {
+			return code, true
+		}
+	}
+	return policycode.Code{}, false
+}
+
 // WithCode adds a code once.
-func (f ToolResultFacts) WithCode(code string) ToolResultFacts {
+func (f ToolResultFacts) WithCode(code policycode.Code) ToolResultFacts {
 	if f.HasCode(code) {
 		return f
 	}
@@ -111,15 +158,14 @@ func (f ToolResultFacts) WithCode(code string) ToolResultFacts {
 }
 
 // RenderedCode reports whether the output already carries code's copy.
-func (f ToolResultFacts) RenderedCode(code string) bool {
-	return slices.Contains(f.Rendered, strings.TrimSpace(code))
+func (f ToolResultFacts) RenderedCode(code policycode.Code) bool {
+	return !code.IsZero() && slices.Contains(f.Rendered, code)
 }
 
 // WithRendered raises code and records that its copy is in the output.
-func (f ToolResultFacts) WithRendered(code string) ToolResultFacts {
-	code = strings.TrimSpace(code)
+func (f ToolResultFacts) WithRendered(code policycode.Code) ToolResultFacts {
 	next := f.WithCode(code)
-	if code == "" || next.RenderedCode(code) {
+	if code.IsZero() || next.RenderedCode(code) {
 		return next
 	}
 	next.Rendered = append(slices.Clone(next.Rendered), code)
@@ -127,25 +173,25 @@ func (f ToolResultFacts) WithRendered(code string) ToolResultFacts {
 }
 
 // WithFeedback raises one code with its details and subject.
-func (f ToolResultFacts) WithFeedback(code string, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
-	code = strings.TrimSpace(code)
-	if code == "" {
+func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
+
+	if code.IsZero() {
 		return f
 	}
 	if len(details) == 0 {
 		details = nil
 	}
 	for _, item := range f.Feedback {
-		if item.Code == code && reflect.DeepEqual(item.Subject, subject) && reflect.DeepEqual(item.Details, details) {
+		if item.Code == code.String() && reflect.DeepEqual(item.Subject, subject) && reflect.DeepEqual(item.Details, details) {
 			return f
 		}
 	}
 	next := f
 	if !f.HasCode(code) {
-		next.Codes = append(append(make([]string, 0, len(f.Codes)+1), f.Codes...), code)
+		next.Codes = append(append(make([]policycode.Code, 0, len(f.Codes)+1), f.Codes...), code)
 	}
 	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), api.ToolFeedback{
-		Code: code, Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
+		Code: code.String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
 	})
 	return next
 }
@@ -172,12 +218,15 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next.ProviderErrorCode = other.ProviderErrorCode
 	}
 	for _, feedback := range feedbackForFacts(other) {
-		next = next.WithFeedback(feedback.Code, feedback.Details, feedback.Subject)
+		if code, ok := other.CodeOf(feedback.Code); ok {
+			next = next.WithFeedback(code, feedback.Details, feedback.Subject)
+		}
 	}
 	for _, code := range other.Rendered {
 		next = next.WithRendered(code)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
+	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {
@@ -186,14 +235,24 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	return next
 }
 
+// Then returns the facts after a later stage that may replace the content.
+// A replacing stage supersedes every fact stated about the replaced body, so
+// only its own facts survive; otherwise the stages merge.
+func (f ToolResultFacts) Then(next ToolResultFacts) ToolResultFacts {
+	if next.ContentReplaced {
+		return next
+	}
+	return f.Merge(next)
+}
+
 // FeedbackFor returns the observation for code.
-func (f ToolResultFacts) FeedbackFor(code string) api.ToolFeedback {
+func (f ToolResultFacts) FeedbackFor(code policycode.Code) api.ToolFeedback {
 	for _, item := range f.Feedback {
-		if item.Code == code {
+		if item.Code == code.String() {
 			return item
 		}
 	}
-	return api.ToolFeedback{Code: code}
+	return api.ToolFeedback{Code: code.String()}
 }
 
 func cloneDetails(in map[string]any) map[string]any {

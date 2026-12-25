@@ -15,10 +15,12 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
@@ -37,7 +39,7 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	testutil.FailErr(t, "create live session", err)
 	liveSessionID := live.ID
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Checkpoints)
 	_, err = store.Open(t.Context(), liveSessionID, "anchor-live")
 	testutil.FailErr(t, "open live anchor", err)
 	dead, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -52,19 +54,19 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	if _, err := store.Load(t.Context(), liveSessionID, "anchor-live"); err != nil {
 		t.Fatalf("removed a checkpoint whose session is still live: %v", err)
 	}
-	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatal("orphan checkpoint survived cleanup")
 	}
 }
 
 func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
-	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	_, err := checkpoint.Open(t.Context(), sessionID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 
 	testutil.FailErr(t, "delete session", mgr.Chats.Delete(t.Context(), sessionID))
-	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("checkpoint survived session deletion: %v", err)
 	}
 }
@@ -72,9 +74,8 @@ func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 func TestCompactionUsesObservedTokenOverhead(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 100000
 	cfg.BudgetTriggerPct = 70
-	cfg.HardCeilingTokens = 85000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 100000, HardCeilingPct: 85})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -117,14 +118,17 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 	if got <= transcript {
 		t.Fatalf("cold-start budget = %d, want above the transcript estimate %d", got, transcript)
 	}
-	want := transcript + compaction.ResolveColdStartOverhead("")
+	receiver := *sess
+	receiver.ProviderID, receiver.Model = mgr.Runner.History.Model(ctx, sess)
+	cfg := mgr.Runner.History.Limits.Compaction(ctx, &receiver)
+	want := transcript + cfg.ColdStartOverhead(compaction.ResolveColdStartOverhead(""))
 	if got != want {
 		t.Fatalf("cold-start budget = %d want %d", got, want)
 	}
 
 	// Once an observation exists the ratio supersedes the flat reserve, and it
 	// tracks growth instead of staying constant.
-	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, transcript*2, transcript)
+	mgr.Runner.History.ObserveTokens(sess.ID, receiver.ProviderID, receiver.Model, transcript*2, transcript)
 	if scaled := mgr.Runner.History.BudgetTokens(ctx, sess, transcript); scaled != transcript*2 {
 		t.Fatalf("calibrated budget = %d want %d", scaled, transcript*2)
 	}
@@ -136,7 +140,7 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 func TestSessionContextUsesCorrectedEstimate(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 100000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 100000})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -167,8 +171,7 @@ func TestSessionContextUsesCorrectedEstimate(t *testing.T) {
 func TestCompactionFitThenReplace(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 50000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 38, HardCeilingPct: 38, TargetPct: 6})
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
 	mgr, store := newCompactionManager(t, cfg)
@@ -235,8 +238,8 @@ func TestCoordinatorBatchPhaseToolGuard_packBoardInSynthesize(t *testing.T) {
 		guard.BatchTurnGuard{},
 		gc,
 	)
-	if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.CoordinatorBatchWrongPhaseCode) {
-		t.Fatalf("want %s Decision for pack_board in synthesize", guard.CoordinatorBatchWrongPhaseCode)
+	if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.CoordinatorBatchWrongPhase.String()) {
+		t.Fatalf("want %s Decision for pack_board in synthesize", policycode.CoordinatorBatchWrongPhase)
 	}
 }
 
@@ -274,13 +277,15 @@ func TestStripHostBlocks(t *testing.T) {
 func TestCredentialAdvisoriesDistinguishWeakAndOtherLiterals(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	cases := []struct {
-		name, tool, code string
-		args             map[string]any
+		name string
+		tool string
+		code policycode.Code
+		args map[string]any
 	}{
-		{"nested account command", "command", "WEAK_CREDENTIAL_LITERAL", map[string]any{"command": "docker exec service gitea admin user create --password password"}},
-		{"other credential literal", "command", "CREDENTIAL_LITERAL", map[string]any{"command": "example --client-secret=A123456789012345"}},
-		{"structured tool credential", "external_tool", "WEAK_CREDENTIAL_LITERAL", map[string]any{"settings": map[string]any{"password": "password"}}},
-		{"managed reference", "command", "", map[string]any{"command": "example --password={{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}"}},
+		{"nested account command", "command", policycode.WeakCredentialLiteral, map[string]any{"command": "docker exec service gitea admin user create --password password"}},
+		{"other credential literal", "command", policycode.CredentialLiteral, map[string]any{"command": "example --client-secret=A123456789012345"}},
+		{"structured tool credential", "external_tool", policycode.WeakCredentialLiteral, map[string]any{"settings": map[string]any{"password": "password"}}},
+		{"managed reference", "command", policycode.Code{}, map[string]any{"command": "example --password={{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -288,10 +293,10 @@ func TestCredentialAdvisoriesDistinguishWeakAndOtherLiterals(t *testing.T) {
 			if !facts.Succeeded() {
 				t.Fatalf("advisory changed outcome: %#v", facts)
 			}
-			if tc.code != "" && !facts.HasCode(tc.code) {
+			if !tc.code.IsZero() && !facts.HasCode(tc.code) {
 				t.Fatalf("missing %s: %s", tc.code, output)
 			}
-			if tc.code == "" && len(facts.Codes) > 0 {
+			if tc.code.IsZero() && len(facts.Codes) > 0 {
 				t.Fatalf("reference caused feedback: %#v", facts)
 			}
 		})
@@ -309,7 +314,7 @@ func TestCredentialRemediesUseOfferedToolSnapshot(t *testing.T) {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithSchemas(askSchemas))
 		output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "remedies"}, "command",
 			map[string]any{"command": "example --password=password"}, "completed", 1, guidance.ToolResultFacts{})
-		if !facts.HasCode("WEAK_CREDENTIAL_LITERAL") {
+		if !facts.HasCode(policycode.WeakCredentialLiteral) {
 			t.Fatalf("credential advisory missing: %s", output)
 		}
 		for _, tool := range []string{"secret_generate", "ask_user"} {
@@ -323,7 +328,7 @@ func TestCredentialRemediesUseOfferedToolSnapshot(t *testing.T) {
 func TestCredentialAdvisoriesKeepDistinctValueSubjects(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	_, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "distinct-values"}, "write", map[string]any{"content": "MYSQL_PASSWORD=password\nPOSTGRES_PASSWORD=password1\n"}, "written", 1, guidance.ToolResultFacts{})
-	result := guidance.ComposeToolResult("written", facts, nil)
+	result := guidance.ComposeToolResult("written", facts)
 	if len(result.Feedback) != 2 || result.Feedback[0].Subject == nil || result.Feedback[1].Subject == nil || result.Feedback[0].Subject.ID == result.Feedback[1].Subject.ID {
 		t.Fatalf("credential subjects lost: %#v", result.Feedback)
 	}
@@ -341,7 +346,7 @@ func TestCredentialRemediesDiscoverDeferredTools(t *testing.T) {
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(names, toolsurface.Compile(names, []string{"secret_generate", "ask_user"})).WithSchemas(askSchemas))
 			output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "deferred-remedies"}, "write",
 				map[string]any{"content": "password=" + value}, "written", 1, guidance.ToolResultFacts{})
-			if !facts.HasCode("WEAK_CREDENTIAL_LITERAL") && !facts.HasCode("CREDENTIAL_LITERAL") {
+			if !facts.HasCode(policycode.WeakCredentialLiteral) && !facts.HasCode(policycode.CredentialLiteral) {
 				t.Fatalf("credential observation lost: %s", output)
 			}
 			for _, tool := range []string{"secret_generate", "ask_user"} {
@@ -381,7 +386,7 @@ func TestCredentialRecognitionReloadFeedsOAR(t *testing.T) {
 	} {
 		active = step.ins
 		output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: step.name}, "external_tool", map[string]any{"ACCESS_VALUE": "password"}, "completed", 0, guidance.ToolResultFacts{}.WithOutcome(api.ToolResultOutcomeCompleted))
-		if facts.HasCode("WEAK_CREDENTIAL_LITERAL") != step.want || !facts.Succeeded() {
+		if facts.HasCode(policycode.WeakCredentialLiteral) != step.want || !facts.Succeeded() {
 			t.Fatalf("%s: unexpected OAR feedback: %#v", step.name, facts)
 		}
 		if strings.Contains(output, "ACCESS_VALUE=password") {

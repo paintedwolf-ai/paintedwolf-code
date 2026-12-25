@@ -1,0 +1,11 @@
+# TaskScopeMode: whether a worker reads or writes through an overlay. On the
+# wire in TaskScope.mode and stored in worker_jobs.scope_mode.
+name: TaskScopeMode
+go_const_prefix: TaskScopeMode
+description: Selects read-only or write-overlay worker behavior.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/task.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/fanout_plan.yaml
+values:
+  - id: read
+  - id: write

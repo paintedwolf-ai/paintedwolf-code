@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -59,7 +60,7 @@ func TestQuestionReviewRejectsResumeBeforeAddingPrerequisites(t *testing.T) {
 	task := &api.WorkerTask{WorkflowWorkID: questionReviewWorkID("question/c6"), AgentType: "skeptic", ChildSessionID: "existing-child"}
 	err := mgr.AssertTask(t.Context(), &api.WorkflowRun{ID: "run", CurrentPhase: "challenge"}, workflowdef.ReviewLoopDef{RequiredAgents: []string{"skeptic"}}, vars, task)
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || rejected.Code != "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED" || len(task.AfterWorkers) != 0 {
+	if rejected == nil || rejected.Code != policycode.TaskReviewFreshWorkspaceRequired || len(task.AfterWorkers) != 0 {
 		t.Fatalf("resume failed on an injected prerequisite: %v", err)
 	}
 }

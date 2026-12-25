@@ -42,7 +42,6 @@ type OrchestratorImpl struct {
 
 type runState struct {
 	runID           string
-	batchID         string
 	workflowRunID   string
 	workflowID      string
 	workflowVersion string
@@ -54,8 +53,6 @@ type runState struct {
 	phase           string
 	active          bool
 	completedAt     time.Time
-	cancelReason    TerminationReason
-	cancelRequested bool
 }
 
 const runRetentionWindow = 10 * time.Minute
@@ -164,7 +161,7 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 		return nil, o.settleRunFailure(ctx, workflowContextFromInput(req), "", err)
 	}
 	if TopologyRequiresIsolation(resolved.Topology) {
-		if err := o.ensureWorkspaceManager(resolved.Topology.WorkspaceMode); err != nil {
+		if err := o.ensureWorkspaceManager(); err != nil {
 			return nil, o.settleRunFailure(ctx, wfRun, "", err)
 		}
 	}
@@ -328,7 +325,10 @@ func (o *OrchestratorImpl) Status(ctx context.Context, runID string) (*RunStatus
 	}
 	if o.workflows != nil && workflowRunID != "" {
 		if run, err := o.workflows.Runs.Get(ctx, workflowRunID); err == nil && run != nil {
-			workflowPhase, terminal := workflowStatusPhase(run)
+			workflowPhase, terminal, err := workflowStatusPhase(run)
+			if err != nil {
+				return nil, err
+			}
 			if workflowPhase != "" {
 				phase = workflowPhase
 			}
@@ -385,9 +385,6 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 
 	batchID, err := o.setupPipelineBatch(ctx, req, sessionID, projectDir, stages, state)
 	if err != nil {
-		return nil, err
-	}
-	if err := o.bindRunBatch(ctx, state, batchID); err != nil {
 		return nil, err
 	}
 	if err := o.markCompletedPipelineStages(ctx, stages, state); err != nil {
@@ -724,9 +721,7 @@ func (o *OrchestratorImpl) refreshRunPhase(ctx context.Context, state *runState)
 		return
 	}
 	o.mu.Lock()
-	if !state.cancelRequested {
-		state.phase = run.CurrentPhase
-	}
+	state.phase = run.CurrentPhase
 	o.mu.Unlock()
 }
 
@@ -752,9 +747,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 		}
 		phase := strings.TrimSpace(run.CurrentPhase)
 		o.mu.Lock()
-		if !state.cancelRequested {
-			state.phase = phase
-		}
+		state.phase = phase
 		o.mu.Unlock()
 		if allowed[phase] {
 			return nil

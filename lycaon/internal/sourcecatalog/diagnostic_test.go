@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -444,7 +445,7 @@ func TestDiagnosticSkipsComparisonWhenLiveChangeOccursDuringSample(t *testing.T)
 		DiagnosticConfig{Enabled: true, Subtree: "src"},
 		NewDiagnosticSampler(),
 		func() {
-			repochange.Advance(root.Path)
+			repochangetest.Touch(t, root.Path)
 		},
 	)
 	testutil.FailErr(t, "sample with concurrent live change", err)

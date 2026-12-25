@@ -17,13 +17,14 @@ type EvidenceRepository interface {
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
 	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error)
-	ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error)
+	ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error)
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
 	MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error
 	MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, sessionID, projectID, delivered string) (string, error)
 	RecordContact(ctx context.Context, sessionID, host string, contact evidence.Contact) error
+	RescreenEvidence(ctx context.Context, sessionID string) (int, error)
 	SeedSecretExposure(ctx context.Context, sessionID string) error
 	SeedUntrustedContent(ctx context.Context, sessionID string) error
 	SessionContacts(sessionID string) map[string]evidence.Contact

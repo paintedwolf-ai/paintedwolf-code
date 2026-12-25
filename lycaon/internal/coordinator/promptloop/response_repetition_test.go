@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -36,7 +37,7 @@ func TestBatchRejectionsEscalateOnlyAcrossResponses(t *testing.T) {
 			deps := promptloop.StoreDeps(messages)
 			deps.Model.LLM, deps.Context.Tools, deps.Context.Policy, deps.Nudges.DoomLoop = client, toolstest.NewRegistry(), &recordingToolPolicy{}, guard
 			refusal := func() error {
-				return guidance.NewRefusal("TOOL_NOT_OFFERED", "schema not loaded").WithCause(&toolrejection.ToolReject{Code: "TOOL_NOT_OFFERED", FailureClass: api.FailureClassPolicyRejection})
+				return guidance.NewRefusal(policycode.ToolNotOffered, "schema not loaded").WithCause(&toolrejection.ToolReject{Code: policycode.ToolNotOffered, FailureClass: api.FailureClassPolicyRejection})
 			}
 			if beforeInvoke {
 				deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
@@ -48,7 +49,7 @@ func TestBatchRejectionsEscalateOnlyAcrossResponses(t *testing.T) {
 			var mu sync.Mutex
 			var counts []int
 			deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
-				count := guard.CodeRejectResponses(sessionID, tool, original.Code())
+				count := guard.CodeRejectResponses(sessionID, tool, original.Code().String())
 				mu.Lock()
 				counts = append(counts, count)
 				mu.Unlock()

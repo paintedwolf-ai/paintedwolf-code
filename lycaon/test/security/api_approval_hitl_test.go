@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -94,7 +95,7 @@ func deniedCopy(t *testing.T) string {
 	t.Helper()
 	cfg, err := approvaloutcome.Load()
 	testutil.FailErr(t, "load approval-outcome catalog", err)
-	return approvaloutcome.NewCatalog(cfg).Message(approvaloutcome.CodeApprovalDenied, nil)
+	return approvaloutcome.NewCatalog(cfg).Message(policycode.ApprovalDenied.String(), nil)
 }
 
 func (h *approvalHITLHarness) waitPending(t *testing.T, done <-chan error) string {
@@ -269,8 +270,8 @@ func (h *approvalHITLHarness) assertDeniedCommand(t *testing.T, messages []wire.
 		}
 		// The card is raised before the program starts, so a decline refuses
 		// the whole command.
-		if !slices.Contains(message.ToolResult.Codes, approvaloutcome.CodeApprovalDenied) {
-			t.Fatalf("denied command codes = %v, want %s: %q", message.ToolResult.Codes, approvaloutcome.CodeApprovalDenied, message.Content)
+		if !slices.Contains(message.ToolResult.Codes, policycode.ApprovalDenied.String()) {
+			t.Fatalf("denied command codes = %v, want %s: %q", message.ToolResult.Codes, policycode.ApprovalDenied.String(), message.Content)
 		}
 		if _, err := os.Stat(filepath.Join(h.projectDir, "a.txt")); !os.IsNotExist(err) {
 			t.Fatalf("denied command changed file: %v", err)

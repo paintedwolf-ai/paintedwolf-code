@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -79,7 +80,7 @@ func (t *FindTool) runFindRoot(
 	info, err := os.Stat(fullRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return safecmd.Reject("FIND_PATH_NOT_FOUND", map[string]any{"path": displayRoot})
+			return safecmd.Reject(policycode.FindPathNotFound, map[string]any{"path": displayRoot})
 		}
 		return fmt.Errorf("find failed: %w", err)
 	}

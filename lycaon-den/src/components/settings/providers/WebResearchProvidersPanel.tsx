@@ -39,6 +39,7 @@ import {
   type WebResearchCredentialDraft,
   WebResearchCredentialField,
 } from "./WebResearchCredentialField.tsx";
+import { WEB_RESEARCH_PROVIDER_KIND } from "../../../api/vocab.generated.ts";
 
 export type ProviderCardDraft = WebResearchCredentialDraft & {
   endpoint: string;
@@ -264,7 +265,7 @@ export function WebResearchProvidersPanel(props: Props) {
     for (const field of extraFields(meta)) {
       config[field.name] = draft.extra[field.name]?.trim() ?? "";
     }
-    if (meta.kind === "keyless_endpoint") {
+    if (meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYLESS_ENDPOINT) {
       config.endpoint = draft.endpoint.trim();
     }
     patchCard(meta.id, { savingConfig: true, error: undefined });

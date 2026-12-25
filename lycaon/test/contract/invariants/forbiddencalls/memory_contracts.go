@@ -130,7 +130,7 @@ type pkgMemoIndex struct {
 }
 
 func checkOnceMemoOwnership(r *invariants.Run, files []*invariants.GoFile) {
-	idx := indexPkgStructs(files)
+	idx := indexPkgStructs(r, files)
 	if len(idx.structs) == 0 {
 		return
 	}
@@ -143,7 +143,7 @@ func checkOnceMemoOwnership(r *invariants.Run, files []*invariants.GoFile) {
 	}
 }
 
-func indexPkgStructs(files []*invariants.GoFile) *pkgMemoIndex {
+func indexPkgStructs(r *invariants.Run, files []*invariants.GoFile) *pkgMemoIndex {
 	idx := &pkgMemoIndex{
 		structs: map[string]*onceMemoStruct{},
 		pkgVars: map[string]string{},
@@ -158,13 +158,13 @@ func indexPkgStructs(files []*invariants.GoFile) *pkgMemoIndex {
 				switch s := spec.(type) {
 				case *ast.TypeSpec:
 					if st, ok := s.Type.(*ast.StructType); ok {
-						idx.structs[s.Name.Name] = parseOnceMemoStruct(f, st)
+						idx.structs[s.Name.Name] = parseOnceMemoStruct(r, f, st)
 					}
 				case *ast.ValueSpec:
 					if st, ok := s.Type.(*ast.StructType); ok {
 						for _, name := range s.Names {
 							anon := "<var:" + name.Name + ">"
-							idx.structs[anon] = parseOnceMemoStruct(f, st)
+							idx.structs[anon] = parseOnceMemoStruct(r, f, st)
 							idx.pkgVars[name.Name] = anon
 						}
 					} else if s.Type != nil {
@@ -181,7 +181,7 @@ func indexPkgStructs(files []*invariants.GoFile) *pkgMemoIndex {
 	return idx
 }
 
-func parseOnceMemoStruct(f *invariants.GoFile, st *ast.StructType) *onceMemoStruct {
+func parseOnceMemoStruct(r *invariants.Run, f *invariants.GoFile, st *ast.StructType) *onceMemoStruct {
 	sm := &onceMemoStruct{
 		onceFields: map[string]bool{},
 		fieldTypes: map[string]string{},
@@ -191,10 +191,10 @@ func parseOnceMemoStruct(f *invariants.GoFile, st *ast.StructType) *onceMemoStru
 		return sm
 	}
 	for _, field := range st.Fields.List {
-		if isSyncType(f, field.Type, "Mutex") || isSyncType(f, field.Type, "RWMutex") {
+		if isSyncType(r, f, field.Type, "Mutex") || isSyncType(r, f, field.Type, "RWMutex") {
 			sm.hasMutex = true
 		}
-		isOnce := isSyncType(f, field.Type, "Once")
+		isOnce := isSyncType(r, f, field.Type, "Once")
 		tname := invariants.TypeName(field.Type)
 		if len(field.Names) == 0 {
 			if tname != "" {
@@ -217,12 +217,16 @@ func parseOnceMemoStruct(f *invariants.GoFile, st *ast.StructType) *onceMemoStru
 	return sm
 }
 
-func isSyncType(f *invariants.GoFile, expr ast.Expr, want string) bool {
+func isSyncType(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, want string) bool {
 	if star, ok := expr.(*ast.StarExpr); ok {
 		expr = star.X
 	}
-	pkg, name, ok := f.Qualified(expr)
-	return ok && pkg == "sync" && name == want
+	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != want {
+		return false
+	}
+	id, ok := r.Qualified(f, sel)
+	return ok && id.Is("sync", want)
 }
 
 func (idx *pkgMemoIndex) funcTypes(fn *ast.FuncDecl) map[string]string {

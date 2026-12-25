@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,9 +25,21 @@ import (
 )
 
 func TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce(t *testing.T) {
-	for _, capability := range []string{"process_control", "credential_store", "host_execution"} {
-		t.Run(capability, func(t *testing.T) {
-			if capability == "process_control" || capability == "credential_store" {
+	for _, requested := range [][]string{
+		{"process_control"}, {"credential_store"}, {"host_execution"},
+		{"process_control", "credential_store"},
+		{"credential_store", "host_execution", "process_control"},
+	} {
+		t.Run(strings.Join(requested, "+"), func(t *testing.T) {
+			axes := requested
+			request := map[string]any{}
+			for _, key := range requested {
+				request[key] = true
+			}
+			host := slices.Contains(requested, "host_execution")
+			if host {
+				axes = []string{"host_execution"}
+			} else {
 				testutil.RequireConfinement(t, confine.Available())
 			}
 			admissiontest.Enable(t)
@@ -45,7 +58,7 @@ func TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce(t *testing.T) {
 				if reject != nil {
 					return "", reject
 				}
-				if req.HostExecution != (capability == "host_execution") || req.ProcessControl != (capability == "process_control") || req.CredentialStore != (capability == "credential_store") {
+				if req.HostExecution != host || req.ProcessControl != slices.Contains(axes, "process_control") || req.CredentialStore != slices.Contains(axes, "credential_store") {
 					t.Errorf("incorrect launch request: %+v", req)
 				}
 				if len(req.Roots) != 1 || req.Roots[0] != branch {
@@ -64,7 +77,7 @@ func TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce(t *testing.T) {
 			done := make(chan error, 1)
 			tc := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "worker", SessionID: "task", ToolCallID: "call", Agent: "implement"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root", WorkerCoord: executionWorkerBranch{root: branch}}}
 			go func() {
-				_, err := executor.Invoke(ctx, "command", map[string]any{"command": "sudo -n /usr/bin/id", "capability_request": map[string]any{capability: true}}, tc)
+				_, err := executor.Invoke(ctx, "command", map[string]any{"command": "sudo -n /usr/bin/id", "capability_request": request}, tc)
 				done <- err
 			}()
 
@@ -82,15 +95,24 @@ func TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce(t *testing.T) {
 			}
 			plan, err := hitl.CompileCheckpointApprovalPlan(manager.request)
 			testutil.FailErr(t, "compile standard approval", err)
-			if string(plan.Subject.Kind) != capability {
-				t.Fatalf("subject: %s", plan.Subject.Kind)
+			want := hitl.ApprovalSubjectKind(axes[0])
+			if len(axes) > 1 {
+				want = hitl.ApprovalSubjectActionSet
+			}
+			if plan.Subject.Kind != want || len(plan.Subject.Targets) != len(axes) {
+				t.Fatalf("subject: %+v, want %s with %v", plan.Subject, want, axes)
+			}
+			for i, axis := range axes {
+				if string(plan.Subject.Targets[i].Kind) != axis {
+					t.Fatalf("target %d: %+v, want %s", i, plan.Subject.Targets[i], axis)
+				}
 			}
 			manager.approve()
 			testutil.FailErr(t, "run approved invocation", <-done)
 			if len(manager.requested) != 0 {
 				t.Fatal("duplicate approval")
 			}
-			installed := false
+			installed := 0
 			for _, option := range plan.Options {
 				if option.ID != plan.RecommendedOptionID {
 					continue
@@ -99,16 +121,16 @@ func TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce(t *testing.T) {
 					if delta.Grant != nil && delta.Grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability {
 						_, err := gate.ApplyGrant(*delta.Grant)
 						testutil.FailErr(t, "install approved task permission", err)
-						installed = true
+						installed++
 					}
 				}
 			}
-			if !installed {
-				t.Fatal("primary option did not offer task capability")
+			if installed != len(axes) {
+				t.Fatalf("primary option offered %d task permissions, want %d", installed, len(axes))
 			}
 			for i := range 15 {
 				tc.Identity.ToolCallID = fmt.Sprintf("next-%d", i)
-				_, err := executor.Invoke(ctx, "command", map[string]any{"command": fmt.Sprintf("sudo -n /usr/bin/printf %d", i), "capability_request": map[string]any{capability: true}}, tc)
+				_, err := executor.Invoke(ctx, "command", map[string]any{"command": fmt.Sprintf("sudo -n /usr/bin/printf %d", i), "capability_request": request}, tc)
 				testutil.FailErr(t, "run different command under task permission", err)
 			}
 			if len(manager.requested) != 0 {

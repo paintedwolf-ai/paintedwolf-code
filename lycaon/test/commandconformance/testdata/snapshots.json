@@ -971,7 +971,7 @@
     },
     "process-jobs-wait-kill-ps-lsof": {
       "gnu": {
-        "input": "sha256:431a1506d165eca9eafec99e1be5efc813c5308ec6635f5fef66c72cb0407a07",
+        "input": "sha256:c61c1d8b97c0e5b217ae403d217c7962329b562fda14023d255eec7c3d69cb45",
         "status": 0,
         "stdout": "w1=0\nw2=1\nlsof=1\n",
         "stderr": ""

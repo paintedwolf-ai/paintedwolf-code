@@ -7,10 +7,12 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,8 +59,8 @@ func (l *turnCloseout) applyAssembledFinalTurn(
 		return l.endWithClosing(ctx, sess, sessionID, surfaceID, st)
 	}
 	forcedBy := st.closeoutRetry.codes
-	if code := refusal.Code(); code != "" {
-		forcedBy = append(append([]string(nil), forcedBy...), code)
+	if code := refusal.Code(); !code.IsZero() {
+		forcedBy = append(append([]string(nil), forcedBy...), code.String())
 	}
 	emitted, err := l.emitAssembledCloseout(ctx, sess, sessionID, surfaceID, draft, forcedBy, st, st.history)
 	if err != nil {
@@ -82,7 +84,7 @@ func (l *turnCloseout) endWithClosing(
 	st *promptLoopTurnState,
 ) (promptLoopAssistantTurnResult, error) {
 	out := promptLoopAssistantTurnResult{breakLoop: true, exit: loopExitCompleted}
-	forcedBy := append(append([]string(nil), st.closeoutRetry.codes...), guard.CoordinatorCloseoutNoAnswerCode)
+	forcedBy := append(append([]string(nil), st.closeoutRetry.codes...), policycode.CoordinatorCloseoutNoAnswer.String())
 	var drafts []guidance.CloseoutDraft
 	if l.Deps.CloseoutStallState != nil {
 		if retained := l.Deps.CloseoutStallState(ctx, sessionID); retained.Active && retained.Draft.HasAnswer() {
@@ -120,7 +122,7 @@ func latestProgress(history []api.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
 		for j := len(history[i].ToolCalls) - 1; j >= 0; j-- {
 			call := history[i].ToolCalls[j]
-			if call.Name != "update_progress" {
+			if call.Name != toolcontract.ToolUpdateProgress {
 				continue
 			}
 			if content, ok := call.Args["content"].(string); ok && strings.TrimSpace(content) != "" {

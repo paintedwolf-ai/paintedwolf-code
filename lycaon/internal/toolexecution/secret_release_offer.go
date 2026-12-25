@@ -75,7 +75,7 @@ func newSecretReleaseOffer(projectID, projectDir string, recipients []secretmatc
 		ReaskWhen:          "a different secret, destination, surface, or project is involved",
 		SecretFingerprints: set.values,
 	}
-	grant.ID = secretGrantID(string(grant.Scope), grant.Predicate.Category, set.pattern, projectID, secretmatch.RecipientDigest(canonical))
+	grant.ID = secretGrantID(string(grant.Scope), string(grant.Predicate.Category), set.pattern, projectID, secretmatch.RecipientDigest(canonical))
 	base := hitl.ApprovalGrantOffer{
 		ID: grant.ID, Scope: grant.Scope, Coverage: coverage,
 		ReaskWhen: grant.ReaskWhen, Subject: gate.ReusePredicate, Grant: grant,
@@ -170,7 +170,7 @@ func trustProviderOffer(providerID, destinationID, label string) hitl.ApprovalGr
 		SecretDestinationID: strings.TrimSpace(destinationID),
 		Source:              "checkpoint",
 	}
-	grant.ID = secretGrantID(hitl.ApprovalGrantCategoryTrustDestination, strings.TrimSpace(providerID), strings.TrimSpace(destinationID))
+	grant.ID = secretGrantID(string(hitl.ApprovalGrantCategoryTrustDestination), strings.TrimSpace(providerID), strings.TrimSpace(destinationID))
 	trust := &hitl.TrustDestinationDelta{ProviderID: strings.TrimSpace(providerID), DestinationID: strings.TrimSpace(destinationID), Label: label}
 	return hitl.ApprovalGrantOffer{
 		ID: grant.ID, Rung: hitl.ApprovalRungDevice, Scope: hitl.ApprovalGrantScopeDevice, Group: hitl.GroupTrust,
@@ -201,7 +201,7 @@ func secretRedactLadder(projectID, projectDir string, fingerprints []secretmatch
 		Coverage: "this credential, stripped from every send on this device", ExpiresWhen: hitl.ExpiresIn30DaysOrRevoked,
 		ReaskWhen: "a different secret is involved", Subject: gate.ReusePredicate,
 	}
-	offer.ID = secretGrantID(hitl.ApprovalGrantCategorySecretRedact, set.pattern) + "-redact-device"
+	offer.ID = secretGrantID(string(hitl.ApprovalGrantCategorySecretRedact), set.pattern) + "-redact-device"
 	expires := time.Now().UTC().Add(lifetime)
 	offer.Grant = hitl.ApprovalGrant{
 		ID: offer.ID, Scope: hitl.ApprovalGrantScopeDevice,

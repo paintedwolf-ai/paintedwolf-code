@@ -81,7 +81,7 @@ func (s *session) approve(ctx context.Context, w Write) error {
 	for id, generation := range w.Peers {
 		if generation < 0 {
 			if err := s.store.leases["main"].Authorize(ctx, id); err != nil {
-				return classify(UnknownObject, err)
+				return err
 			}
 		}
 	}
@@ -102,7 +102,14 @@ func (s *session) approve(ctx context.Context, w Write) error {
 		return err
 	}
 	w.Digest = fmt.Sprintf("%x", sha256.Sum256(b))
-	return classify(ReviewDenied, s.store.in.AdmitWrite(ctx, w))
+	err = s.store.in.AdmitWrite(ctx, w)
+	switch Kind(err) {
+	case Stale, Busy, Unreadable, BudgetExceeded:
+		// The authority itself was not confirmed. No one denied this write.
+		return err
+	default:
+		return classify(ReviewDenied, err)
+	}
 }
 
 // Hash raw bytes rather than JSON strings for statement text. Even invalid

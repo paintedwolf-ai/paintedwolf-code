@@ -52,10 +52,12 @@ it("keeps transport errors distinct from a missing attachment or fingerprint", a
   await outbox.putBlob("copy", new Blob([copy]));
   expect(host.invoke).toHaveBeenLastCalledWith("put_home_outbox_blob", copy, { headers: { "x-home-item": "copy" } });
 
-  host.invoke.mockRejectedValueOnce("missing");
+  host.invoke.mockRejectedValueOnce({ code: "missing" });
   await expect(outbox.readBlob("gone")).resolves.toBeUndefined();
-  host.invoke.mockRejectedValueOnce(new Error("Cannot reach storage"));
+  host.invoke.mockRejectedValueOnce({ code: "storage", message: "Cannot reach storage" });
   await expect(outbox.readBlob("copy")).rejects.toThrow("Cannot reach storage");
+  host.invoke.mockRejectedValueOnce("missing");
+  await expect(outbox.readBlob("copy")).rejects.toBe("missing");
   host.invoke.mockResolvedValueOnce(copy.buffer);
   expect((await outbox.readBlob("copy"))?.size).toBe(3);
 

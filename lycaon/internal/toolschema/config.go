@@ -21,8 +21,10 @@ import (
 // toolNameStem validates tool names used as schema filenames.
 var toolNameStem = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
+const PythonSecretClause = "python_resolves_secrets"
+
 var validDescriptionEffectKeys = []string{
-	"mutation", "external_exec", "external_exec_read", "external_exec_selector", "network_egress", "python_resolves_secrets",
+	"mutation", "external_exec", "external_exec_read", "external_exec_selector", "network_egress", PythonSecretClause,
 }
 
 // Config is the merged in-memory tool schema catalog (name → Entry).
@@ -37,8 +39,13 @@ type Entry struct {
 	DescriptionEffects map[string]string `yaml:"description_effects,omitempty"`
 	Tags               []string          `yaml:"tags,omitempty"`
 	Schema             map[string]any    `yaml:"schema"`
+	// ConditionKinds declares host properties of the condition kinds a wait
+	// or watch schema enumerates.
+	ConditionKinds map[string]ConditionKind `yaml:"x-paintedwolf-condition-kinds,omitempty"`
 	// Egress holds the schema's argument egress declarations, removed from Schema.
 	Egress map[string]ArgumentEgress `yaml:"-"`
+	// PathArguments declares the only schema arguments reviewed as files.
+	PathArguments []string `yaml:"path_arguments,omitempty"`
 }
 
 // Meta is registry-facing tool metadata derived from config.
@@ -69,6 +76,9 @@ func ParseEntry(name string, data []byte) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	if err := entry.checkPathArguments(); err != nil {
+		return Entry{}, err
+	}
 	return entry.withCapabilityRequest(name)
 }
 
@@ -86,6 +96,9 @@ func parseEntry(data []byte) (Entry, error) {
 		if !slices.Contains(validDescriptionEffectKeys, k) {
 			return Entry{}, fmt.Errorf("unknown description_effects key %q", k)
 		}
+	}
+	if err := validateConditionKinds(entry); err != nil {
+		return Entry{}, err
 	}
 	return entry, nil
 }

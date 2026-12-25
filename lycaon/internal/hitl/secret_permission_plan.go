@@ -90,7 +90,7 @@ func ComposeSecretPermission(plan *ApprovalPlan, action ProposedAction, permissi
 	subject := plan.Subject
 	subject.Kind = ApprovalSubjectActionSet
 	subject.Targets = append(append([]ApprovalTarget(nil), subject.Targets...), ApprovalTarget{
-		Kind: "secret", Label: strings.Join(permission.Screen.SecretNames, ", "),
+		Kind: api.ApprovalTargetKindSecret, Label: strings.Join(permission.Screen.SecretNames, ", "),
 		Details: map[string]any{secretGenericShapeDetail: "Protected values"},
 	})
 	if subject.Targets[len(subject.Targets)-1].Label == "" {

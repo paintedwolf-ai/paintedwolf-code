@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,8 +19,10 @@ type WaitsDeps struct {
 type Waits struct {
 	depsMu        sync.RWMutex
 	deps          WaitsDeps
+	cacheRefresh  *cacherefresh.Manager
 	sleep         sessionSleeps
 	timerWork     workscope.Group
+	idleArmHook   func(phase string)
 	Policy        *HostWakePolicy
 	Nudges        *Nudges
 	Facts         *SessionFacts
@@ -29,6 +32,22 @@ type Waits struct {
 }
 
 func (l *Waits) setDeps(deps WaitsDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
+func (l *Waits) SetCacheRefresh(mgr *cacherefresh.Manager) {
+	if l == nil {
+		return
+	}
+	l.depsMu.Lock()
+	l.cacheRefresh = mgr
+	l.depsMu.Unlock()
+}
+func (l *Waits) cacheRefreshManager() *cacherefresh.Manager {
+	if l == nil {
+		return nil
+	}
+	l.depsMu.RLock()
+	defer l.depsMu.RUnlock()
+	return l.cacheRefresh
+}
 func (l *Waits) loopDeps() WaitsDeps {
 	if l == nil {
 		return WaitsDeps{}
@@ -42,23 +61,38 @@ func (l *Waits) loopDeps() WaitsDeps {
 // parked program stops at its waiting statement, and the turn receives its
 // result.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
-	l.interruptSleep(ctx, sessionID, "user prompt")
+	l.setExplicitlyStopped(sessionID, false)
+	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted)
 }
 func (l *Waits) StopSleep(ctx context.Context, sessionID string) {
-	l.interruptSleep(ctx, sessionID, "session stop")
+	l.setExplicitlyStopped(sessionID, true)
+	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped)
 }
 func (l *Waits) RewindSleep(ctx context.Context, sessionID string) {
-	l.interruptSleep(ctx, sessionID, "session rewind")
+	l.setExplicitlyStopped(sessionID, false)
+	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound)
 }
-func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string) {
+func (l *Waits) setExplicitlyStopped(sessionID string, stopped bool) {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	st.explicitlyStopped = stopped
+	st.mu.Unlock()
+}
+func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason) {
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
+	}
 	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
 	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
-	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), api.WakeReasonPromptInterrupted)
+	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
 	l.breakSleep(ctx, sessionID, cause, false)
-	l.Nudges.ClearPending(sessionID, api.WakeReasonPromptInterrupted)
+	l.Nudges.ClearPending(sessionID, wakeReason)
 }
-func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover) {
-	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover})
+func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover, kind SleepHoldKind) {
+	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover, holdKind: kind})
 }
 func (l *Waits) MarkWaitCalled(sessionID string) {
 	st := l.sleep.state(sessionID)
@@ -67,97 +101,53 @@ func (l *Waits) MarkWaitCalled(sessionID string) {
 	st.mu.Unlock()
 }
 func (l *Waits) parkForActiveHold(ctx context.Context, sessionID string) bool {
+	return l.parkForActiveHoldWithMeta(ctx, sessionID, "", "")
+}
+func (l *Waits) parkForActiveHoldWithMeta(ctx context.Context, sessionID string, origin TurnOrigin, turnID string) bool {
 	if l == nil {
 		return false
 	}
 	if l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
-		l.ParkForPendingUserInput(ctx, sessionID, "pending user ask")
+		l.parkForPendingUserInputWithMeta(ctx, sessionID, "pending user ask", origin, turnID)
 		return true
 	}
-	maxSleep := time.Now().UTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
+	maxSleep := l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
 	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
 	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
-		l.EnterSleep(
-			ctx,
-			sessionID,
-			maxSleep,
-			"awaiting human approval",
-			AwaitUserWaitTriggers(overlayPromoteDue),
-			nil,
-			SleepMoverUser,
-		)
+		l.enterSleep(ctx, sessionID, sleepArm{
+			until:    maxSleep,
+			reason:   "awaiting human approval",
+			triggers: AwaitUserWaitTriggers(overlayPromoteDue),
+			mover:    SleepMoverUser,
+			holdKind: SleepHoldHumanApproval,
+			origin:   origin,
+			trigger:  "human_approval",
+			turnID:   turnID,
+		})
 		return true
 	}
 	// The host observer owns this phase's wake.
 	if l.Facts.sessionHostObligationHeld(ctx, sessionID) {
-		l.EnterSleep(
-			ctx,
-			sessionID,
-			maxSleep,
-			l.Facts.hostObligationParkReason(ctx, sessionID),
-			HostObligationWaitTriggers(overlayPromoteDue),
-			nil,
-			SleepMoverHost,
-		)
+		l.enterSleep(ctx, sessionID, sleepArm{
+			until:    maxSleep,
+			reason:   l.Facts.hostObligationParkReason(ctx, sessionID),
+			triggers: HostObligationWaitTriggers(overlayPromoteDue),
+			mover:    SleepMoverHost,
+			holdKind: SleepHoldHostObligation,
+			origin:   origin,
+			trigger:  "host_obligation",
+			turnID:   turnID,
+		})
 		return true
 	}
 	return false
 }
-func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, hostTurn bool) UserTurnContinuation {
-	if l == nil {
-		return UserTurnSettled
-	}
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	waited := st.waitThisTurn
-	st.waitThisTurn = false
-	st.mu.Unlock()
-	if waited {
-		loopLogSleep(sessionID, "turn_complete_wait", "wait() called", time.Time{})
-		return UserTurnContinues
-	}
-	if l.parkForActiveHold(ctx, sessionID) {
-		return UserTurnContinues
-	}
-	cycleIdle := l.Cycles.WorkerCycleIsIdle(ctx, sessionID)
-	// Unmet phase obligations re-arm a workflow wake instead of the awaiting-user park.
-	if cycleIdle && l.Facts.workflowObligationsOpen(ctx, sessionID) {
-		overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
-		l.EnterSleep(
-			ctx,
-			sessionID,
-			time.Now().UTC().Add(defaultWorkflowObligationInterval),
-			"workflow obligations open",
-			WorkflowObligationWaitTriggers(overlayPromoteDue),
-			nil,
-			SleepMoverHost,
-		)
-		return UserTurnContinues
-	}
-	if hostTurn && cycleIdle {
-		overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
-		l.EnterSleep(
-			ctx,
-			sessionID,
-			time.Now().UTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
-			"awaiting user after idle host turn",
-			AwaitUserWaitTriggers(overlayPromoteDue),
-			nil,
-			SleepMoverUser,
-		)
-		return UserTurnSettled
-	}
-	if hostTurn {
-		loopLogSleep(sessionID, "turn_complete_no_park", "host turn without wait()", time.Time{})
-	}
-	if !cycleIdle {
-		return UserTurnContinues
-	}
-	return UserTurnSettled
-}
 func (l *Waits) breakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
 	if l == nil {
 		return
+	}
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()
@@ -170,9 +160,19 @@ func (l *Waits) breakSleep(ctx context.Context, sessionID, reason string, preser
 	} else if !st.until.IsZero() && st.until.After(time.Now().UTC()) {
 		st.interruptedUntil = st.until.UTC()
 	}
+	if st.armed {
+		st.brokenArm = st.armLocked()
+	}
 	st.armed = false
 	st.until = time.Time{}
 	st.reason = ""
+	st.holdKind = SleepHoldNone
+	st.origin = ""
+	st.trigger = ""
+	st.leaseID = ""
+	st.turnID = ""
+	st.observedGen = 0
+	st.hasObservedGen = false
 	closed, hadLease := closeWaitLeaseLocked(st, sessionID)
 	st.mu.Unlock()
 	if hadLease {
@@ -213,7 +213,19 @@ func (l *Waits) IsSleeping(sessionID string) bool {
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return sleepArmedLocked(st, time.Now())
+	return sleepArmedLocked(st, l.nowUTC())
+}
+
+// HasInterruptedWait reports whether sessionID has an unconsumed interrupted
+// wait deadline that wait(resume=true) can legitimately resume.
+func (l *Waits) HasInterruptedWait(sessionID string) bool {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return !st.interruptedUntil.IsZero() && st.interruptedUntil.After(time.Now().UTC())
 }
 func (l *Waits) clearCompletedWorkflowWait(ctx context.Context, sessionID string) {
 	l.breakSleep(ctx, sessionID, "workflow_complete", false)
@@ -357,21 +369,6 @@ func (l *Waits) Triggers(sessionID string) []WaitTrigger {
 	defer st.mu.Unlock()
 	return append([]WaitTrigger(nil), st.waitTriggers...)
 }
-func (l *Waits) activeSleepMover(sessionID string) SleepMover {
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.mover == SleepMoverUser {
-		return SleepMoverUser
-	}
-	return SleepMoverHost
-}
-func (l *Waits) activeCaller(sessionID string) waitCaller {
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.caller
-}
 func (l *Waits) activeUntilComplete(sessionID string) bool {
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()
@@ -403,13 +400,38 @@ func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	if l == nil {
 		return
 	}
-	until, _ := l.ResolveWaitUntil(ctx, sessionID, true, 0)
-	// A re-arm continues the same wait, so it inherits who ends it and whether completion alone ends it.
-	l.enterSleep(ctx, sessionID, sleepArm{
-		until: until, untilComplete: l.activeUntilComplete(sessionID), reason: "skip:re-arm",
-		triggers: l.Triggers(sessionID), processHandles: l.ActiveProcessHandles(sessionID),
-		mover: l.activeSleepMover(sessionID), caller: l.activeCaller(sessionID),
-	})
+	arm, ok := l.continuedSleepArm(sessionID)
+	if !ok {
+		return
+	}
+	arm.until, _ = l.ResolveWaitUntil(ctx, sessionID, true, 0)
+	arm.reason = "skip:re-arm"
+	l.enterSleep(ctx, sessionID, arm)
+}
+
+// dropBrokenArm forgets the hold a wake broke once a turn starts.
+func (s *sessionSleeps) dropBrokenArm(sessionID string) {
+	value, ok := s.Load(sessionID)
+	if !ok {
+		return
+	}
+	st := value.(*sessionSleep)
+	st.mu.Lock()
+	st.brokenArm = sleepArm{}
+	st.mu.Unlock()
+}
+
+// continuedSleepArm returns the hold a re-arm continues: the armed sleep, or
+// the one a wake just broke. A re-arm keeps every typed hold field.
+func (l *Waits) continuedSleepArm(sessionID string) (sleepArm, bool) {
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	arm := st.brokenArm
+	if st.armed {
+		arm = st.armLocked()
+	}
+	return arm, arm.holdKind != SleepHoldNone
 }
 func (l *Waits) publishWaitLease(ctx context.Context, lease WaitLease) {
 	if l == nil || strings.TrimSpace(lease.ActivityID) == "" {
@@ -422,6 +444,9 @@ func (l *Waits) publishWaitLease(ctx context.Context, lease WaitLease) {
 	publish(ctx, lease.SessionID, lease)
 }
 func (l *Waits) ParkForPendingUserInput(ctx context.Context, sessionID, reason string) {
+	l.parkForPendingUserInputWithMeta(ctx, sessionID, reason, "", "")
+}
+func (l *Waits) parkForPendingUserInputWithMeta(ctx context.Context, sessionID, reason string, origin TurnOrigin, turnID string) {
 	if l == nil {
 		return
 	}
@@ -433,10 +458,18 @@ func (l *Waits) ParkForPendingUserInput(ctx context.Context, sessionID, reason s
 	if reason == "" {
 		reason = "waiting for user ask"
 	}
-	until := l.Facts.pendingUserInputWaitDeadline(ctx, sessionID)
+	until := l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
 	// The timer bounds the park; user input ends it.
-	l.EnterSleep(ctx, sessionID, until, reason, []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverUser)
-	l.MarkWaitCalled(sessionID)
+	l.enterSleep(ctx, sessionID, sleepArm{
+		until:    until,
+		reason:   reason,
+		triggers: []WaitTrigger{WaitTriggerTimer},
+		mover:    SleepMoverUser,
+		holdKind: SleepHoldPendingAsk,
+		origin:   origin,
+		trigger:  "pending_ask",
+		turnID:   turnID,
+	})
 }
 func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 	if l == nil {
@@ -447,14 +480,12 @@ func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 		return
 	}
 	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
-	l.EnterSleep(
-		ctx,
-		sessionID,
-		time.Now().UTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
-		l.Facts.hostObligationParkReason(ctx, sessionID),
-		HostObligationWaitTriggers(overlayPromoteDue),
-		nil,
-		SleepMoverHost,
-	)
-	l.MarkWaitCalled(sessionID)
+	l.enterSleep(ctx, sessionID, sleepArm{
+		until:    l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
+		reason:   l.Facts.hostObligationParkReason(ctx, sessionID),
+		triggers: HostObligationWaitTriggers(overlayPromoteDue),
+		mover:    SleepMoverHost,
+		holdKind: SleepHoldHostObligation,
+		trigger:  "host_obligation",
+	})
 }

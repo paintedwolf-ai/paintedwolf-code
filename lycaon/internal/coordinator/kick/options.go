@@ -29,6 +29,32 @@ type kickRenderTarget struct {
 	kind        renderTargetKind
 	hintCode    string
 	resolveHint HintResolverFunc
+	parts       PartLayout
+}
+
+// PartLayout is how a rendered kick divides into typed message parts. The
+// guidance catalog entry declares it.
+type PartLayout uint8
+
+const (
+	// PartsInstruction delivers the whole kick as a host instruction.
+	PartsInstruction PartLayout = iota
+	// PartsInstructionThenWorkerData renders a host instruction, the part
+	// boundary, then attributed worker result data.
+	PartsInstructionThenWorkerData
+)
+
+// ParsePartLayout reads a catalog entry's declared layout; empty is
+// PartsInstruction.
+func ParsePartLayout(name string) (PartLayout, error) {
+	switch strings.TrimSpace(name) {
+	case "":
+		return PartsInstruction, nil
+	case "instruction_then_worker_data":
+		return PartsInstructionThenWorkerData, nil
+	default:
+		return PartsInstruction, fmt.Errorf("unknown kick part layout %q", name)
+	}
 }
 
 // DeliveryObservation is shared by guidance and other deliveries of the same fact.
@@ -43,6 +69,7 @@ type kickMeta struct {
 	subject               string
 	completedAt           *time.Time
 	workerDigest          string
+	workerAttempt         int
 	evidenceDigest        string
 	commandCompletion     string
 	commandRefusal        string
@@ -62,6 +89,7 @@ type kickMeta struct {
 	maxFanoutLegs         int
 	workerDecisionRequest map[string]any
 	renderTarget          kickRenderTarget
+	currentRoots          bool
 }
 
 // WithHintTarget binds a queued kick to its selected OAR hint code and lookup.
@@ -81,10 +109,17 @@ func WithHintTarget(code string, resolve HintResolverFunc) KickOption {
 
 // WithTemplateTarget binds a queued kick explicitly to template rendering so a
 // later stem lookup cannot substitute a different pack or workflow version.
-func WithTemplateTarget() KickOption {
+// parts is the catalog entry's declared layout.
+func WithTemplateTarget(parts PartLayout) KickOption {
 	return func(m *kickMeta) {
-		m.renderTarget = kickRenderTarget{kind: renderTargetTemplate}
+		m.renderTarget = kickRenderTarget{kind: renderTargetTemplate, parts: parts}
 	}
+}
+
+// WithCurrentRoots renders the kick with the folder rows current at delivery
+// instead of those queued with it.
+func WithCurrentRoots() KickOption {
+	return func(m *kickMeta) { m.currentRoots = true }
 }
 
 // WithSubject names the job, leg, scan, or process a kick reports, so kicks
@@ -159,6 +194,11 @@ func WithMaxFanoutLegs(n int) KickOption {
 	}
 }
 
+// WithWorkerAttempt identifies the job claim that produced this result.
+func WithWorkerAttempt(attempt int) KickOption {
+	return func(m *kickMeta) { m.workerAttempt = attempt }
+}
+
 // WithWorkerDigest passes host-compiled worker proof into coordinator kicks.
 func WithWorkerDigest(digest string) KickOption {
 	return func(m *kickMeta) {
@@ -166,45 +206,48 @@ func WithWorkerDigest(digest string) KickOption {
 	}
 }
 
+// WorkerDecisionFacts projects a worker decision request once for every
+// consumer: choices and artifact IDs are trimmed and a blank blocker class
+// reads as a decision.
+func WorkerDecisionFacts(req api.WorkerDecisionRequest, worker string) map[string]any {
+	class := req.BlockerClass
+	if strings.TrimSpace(string(class)) == "" {
+		class = api.WorkerBlockerDecision
+	}
+	facts := map[string]any{
+		"worker":           strings.TrimSpace(worker),
+		"job_id":           strings.TrimSpace(req.WorkerID),
+		"child_session_id": strings.TrimSpace(req.ChildSessionID),
+		"question":         strings.TrimSpace(req.Question),
+		"options":          trimmedNonBlank(req.Options),
+		"blocker_class":    string(class),
+	}
+	if id := strings.TrimSpace(req.ArtifactID); id != "" {
+		facts["artifact_id"] = id
+	}
+	if ids := trimmedNonBlank(req.ArtifactIDs); len(ids) > 0 {
+		facts["artifact_ids"] = ids
+	}
+	return facts
+}
+
+func trimmedNonBlank(items []string) []string {
+	var out []string
+	for _, item := range items {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // WithWorkerDecisionRequest passes a structured worker request_decision into coordinator kicks.
 func WithWorkerDecisionRequest(req api.WorkerDecisionRequest, worker string) KickOption {
 	return func(m *kickMeta) {
-		question := strings.TrimSpace(req.Question)
-		if question == "" {
+		if strings.TrimSpace(req.Question) == "" {
 			return
 		}
-		opts := make([]string, 0, len(req.Options))
-		for _, o := range req.Options {
-			if o = strings.TrimSpace(o); o != "" {
-				opts = append(opts, o)
-			}
-		}
-		class := string(req.BlockerClass)
-		if strings.TrimSpace(class) == "" {
-			class = string(api.WorkerBlockerDecision)
-		}
-		m.workerDecisionRequest = map[string]any{
-			"worker":           strings.TrimSpace(worker),
-			"job_id":           strings.TrimSpace(req.WorkerID),
-			"child_session_id": strings.TrimSpace(req.ChildSessionID),
-			"question":         question,
-			"options":          opts,
-			"blocker_class":    class,
-		}
-		if id := strings.TrimSpace(req.ArtifactID); id != "" {
-			m.workerDecisionRequest["artifact_id"] = id
-		}
-		if ids := req.ArtifactIDs; len(ids) > 0 {
-			clean := make([]string, 0, len(ids))
-			for _, id := range ids {
-				if id = strings.TrimSpace(id); id != "" {
-					clean = append(clean, id)
-				}
-			}
-			if len(clean) > 0 {
-				m.workerDecisionRequest["artifact_ids"] = clean
-			}
-		}
+		m.workerDecisionRequest = WorkerDecisionFacts(req, worker)
 	}
 }
 
@@ -344,6 +387,7 @@ func cloneKickMeta(m kickMeta) kickMeta {
 	out := kickMeta{
 		subject:           m.subject,
 		workerDigest:      m.workerDigest,
+		workerAttempt:     m.workerAttempt,
 		evidenceDigest:    m.evidenceDigest,
 		commandCompletion: m.commandCompletion,
 		commandRefusal:    m.commandRefusal,
@@ -358,6 +402,7 @@ func cloneKickMeta(m kickMeta) kickMeta {
 		fanoutPlanText:    m.fanoutPlanText,
 		maxFanoutLegs:     m.maxFanoutLegs,
 		renderTarget:      m.renderTarget,
+		currentRoots:      m.currentRoots,
 	}
 	if m.completedAt != nil {
 		t := m.completedAt.UTC()

@@ -9,8 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -37,6 +39,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -161,7 +164,7 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 	t.Helper()
 	registryStockCLI(t, f)
 	for _, probe := range []struct{ script, want string }{
-		{`ls @db`, "peer.db\nroot.db\n"},
+		{`ls @db`, "peer.db\nrecords.db\nroot.db\n"},
 		{`stat -c '%s' @db/peer.db "$db/root.db"`, "0\n0\n"},
 		{`cd @db && stat -c '%s' root.db peer.db`, "0\n0\n"},
 		{`cd @db && sqlite3 root.db 'select 6*7'`, "42\n"},
@@ -182,7 +185,10 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 			t.Fatalf("%s: %+v", probe.script, outcome)
 		}
 	}
-	exerciseDatabaseRecovery(t, ctx, f)
+	// Recovery follows the shipped text through the active catalog and
+	// through one named by the caller.
+	t.Run("recovery/active", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, nil) })
+	t.Run("recovery/named", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, extpackstest.StockCatalog(t)) })
 	// Scope identity separates saved investigations. Confirm token binding
 	// in this empty view before staging the independent write journey.
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}}
@@ -269,7 +275,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		return nil, prompts.DatabaseClaim{}, ""
 	}
 	if route == "ask" {
-		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, reader, claim.Operand) })
+		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, engine, claim.Operand) })
 	}
 	var example string
 	for i, segment := range strings.Split(rendered, "`") {
@@ -291,7 +297,8 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
 	retained := databaseCacheBudget(t)
-	frame := service.DatabaseFrame(ctx, sess, "fixture")
+	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
 	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
 		t.Fatal("cue does not identify current root", candidate)
@@ -302,14 +309,14 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	testutil.FailErr(t, "primary identity", err)
 	other, err := frame.Lookup("peer.db")
 	testutil.FailErr(t, "peer identity", err)
-	if len(listed) != 2 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
+	if len(listed) != 3 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
 		t.Fatal("listing drift", listed)
 	}
 	rawList, err := f.Call(t, ctx, `ls "$db"`)
 	testutil.FailErr(t, "list root entries", err)
 	var names command.ProgramOutcome
 	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, primary.Name}) {
+	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, workspace.RecordsName, primary.Name}) {
 		t.Fatalf("listing %s", rawList)
 	}
 	checkIdentity := func() {
@@ -371,7 +378,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		testutil.FailErr(t, "typed refusal", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != "COMMAND_DATABASE_STOPPED" || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
 			t.Fatalf("read-only %s: %s", route, raw)
 		}
 	}
@@ -380,6 +387,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	if route == "readonly" {
 		testutil.FailErr(t, "nested cwd", os.Mkdir(filepath.Join(f.Dir, "nested"), 0700))
 		testutil.FailErr(t, "peer fact", os.WriteFile(filepath.Join(peer, "source.go"), []byte("package peer\nfunc Other() {}\n"), 0600))
+		testutil.FailErr(t, "peer namesake", os.WriteFile(filepath.Join(peer, "namesake.go"), []byte("package peer\nfunc Callee() {}\n"), 0600))
 		raw, err = f.Call(t, ctx, `cd nested && sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT a.path,a.name,b.name FROM main.definitions a JOIN peer.definitions b USING(path) WHERE a.kind='function' AND b.kind='function' ORDER BY a.name"`)
 		testutil.FailErr(t, "join in nested cwd", err)
 		var joined command.ProgramOutcome
@@ -388,6 +396,12 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 			t.Fatalf("cross-root facts: %+v", joined)
 		}
 		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", primary.RootID(), other.RootID(), joined.Stdout)
+		// The peer's other file spells a definition like the callee. The call still
+		// leads only to the definition it resolved to.
+		leads := callComposedProgram(t, f, `sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.name=c.callee), (SELECT count(*) FROM calls c JOIN main.definitions d ON d.id=c.callee_id), (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.id=c.callee_id)"`)
+		if leads.Status != 0 || leads.Stdout != "1|1|0\n" {
+			t.Fatalf("calls across equal spellings: %+v", leads)
+		}
 		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
 		testutil.FailErr(t, "query saved data", err)
 		var read command.ProgramOutcome
@@ -425,13 +439,15 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 
 	// A disappearing peer must fail closed for that reader only. Recreating
 	// a directory with the same path cannot revive an outstanding lease.
-	beforeMove := service.DatabaseFrame(ctx, sess, "fixture")
+	beforeMove, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	peerEntry, err := beforeMove.Lookup("peer.db")
 	testutil.FailErr(t, "peer binding", err)
 	rootEntry, err := beforeMove.Lookup("root.db")
 	testutil.FailErr(t, "main binding", err)
 	testutil.FailErr(t, "move peer", os.Rename(peer, peer+".away"))
-	during := service.DatabaseFrame(ctx, sess, "fixture")
+	during, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	if _, err := during.Lookup("peer.db"); err == nil {
 		t.Fatal("missing directory still offered")
 	}
@@ -513,6 +529,7 @@ func (j *databaseJourney) publication(t *testing.T, ctx context.Context, sess *a
 	review := databaseReviewJourney{j, sess, tc, entry, revisions, ledger, mutations, run, verify, source}
 	in := review.stdinConsent(t, ctx)
 	review.applyAndUndo(t, ctx, in)
+	checkSourceAnswers(t, review.tc, revisions, entry, f.Dir)
 	exerciseDatabaseJournal(t, review.tc, revisions, entry, f.Dir, func(revoke bool) {
 		mode := api.SessionModeAgent
 		if revoke {
@@ -607,7 +624,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 	}
 	var journalID string
 	for range 2 {
-		applied, err := owner.Decide(ctx, item.Intent.PlanID, item.Digest, true, revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), bool) { return func() {}, true }))
+		applied, err := owner.Decide(ctx, item.Intent.PlanID, item.Digest, true, revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), error) { return func() {}, nil }))
 		if err != nil || applied.State != "applied" || len(applied.JournalIDs) != 1 {
 			t.Fatalf("bad disposition %+v: %v", applied, err)
 		}
@@ -662,7 +679,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 		testutil.FailErr(t, "dispatch unapproved change", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode graph refusal", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != "COMMAND_DATABASE_STOPPED" {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != policycode.CommandDatabaseStopped.String() {
 			t.Fatal("unexpected graph disposition", denied)
 		}
 		if got := run("SELECT value FROM names").Stdout; got != before {
@@ -684,6 +701,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 	blocked(change, "original\n")
 	authorize()
 	testutil.FailErr(t, "replace source", os.WriteFile(source, []byte("package src\nfunc Caller(){ Updated() }\nfunc Updated(){}\n"), 0600))
+	repochangetest.Touch(t, filepath.Dir(source))
 	if _, err := mutations.Versions.Restore(ctx, uuid.NewString(), current, request); err == nil {
 		t.Fatal("stale inverse overwrote an intervening edit")
 	}
@@ -745,7 +763,8 @@ func (j *databaseReviewJourney) rename(t *testing.T, ctx context.Context) {
 	if err := frame.Guard(ctx, []string{entry.Key}, func() error { t.Fatal("revoked publication"); return nil }); err == nil {
 		t.Fatal("stale publication allowed")
 	}
-	renewed := service.DatabaseFrame(ctx, sess, "fixture")
+	renewed, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
 	if renewed == nil || renewed.Epoch() <= frame.Epoch() {
 		t.Fatal("missing new epoch")
 	}

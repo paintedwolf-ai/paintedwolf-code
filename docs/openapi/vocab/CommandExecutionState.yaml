@@ -1,0 +1,19 @@
+name: CommandExecutionState
+go_const_prefix: CommandExecutionState
+description: Lifecycle state of one host execution inside a command program.
+groups:
+  terminal: The execution has ended; its owner will not run or report it again.
+  unadmitted: The execution record holds only preparation or a refusal before its owner ran.
+values:
+  - id: prepared
+    groups: [unadmitted]
+  - id: waiting
+  - id: running
+  - id: completed
+    groups: [terminal]
+  - id: refused
+    groups: [terminal, unadmitted]
+  - id: failed
+    groups: [terminal]
+  - id: interrupted
+    groups: [terminal]

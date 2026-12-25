@@ -5,6 +5,7 @@ description: >-
   and a pass_id reads a full pass, including scanners that have not started yet.
   This is the first call after a scan completes — start here rather than grepping
   the repo for findings. Use scan_query for paginated findings.
+path_arguments: []
 schema:
   type: object
   properties:

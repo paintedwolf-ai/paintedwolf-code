@@ -6,8 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 )
 
-const CoordinatorHostTurnRequiresWaitCode = "COORDINATOR_HOST_TURN_REQUIRES_WAIT"
-
 // SurfaceFinishesWithUserProse reports a surface the catalog lets close with grounded prose.
 func SurfaceFinishesWithUserProse(surfaceID string) bool {
 	catalog, err := surfacecatalog.Load()

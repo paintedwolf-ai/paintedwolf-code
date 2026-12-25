@@ -38,7 +38,7 @@ func TestWatcherErrorInvalidatesRootAndCoverage(t *testing.T) {
 	})
 	defer unbind()
 	finished := make(chan struct{})
-	go func() { w.loop(t.Context()); close(finished) }()
+	go func() { w.loop(t.Context(), nil); close(finished) }()
 	defer func() { close(w.done); <-finished }()
 	platform.errors <- errors.New("watch stream failed")
 	testutil.WaitFor(t, "the watcher error is observed", func() bool {

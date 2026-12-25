@@ -6,30 +6,35 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
 func (c *RoutingClient) openWithCapacity(ctx context.Context, sel *ModelSelection, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *ModelSelection, error) {
+	ctx = providerhttp.WithResponseHeaderTimeout(ctx, providerhttp.InteractiveResponseHeaderTimeout)
+	var budgetOpts []providerretry.DeliveryBudgetOption
+	if c.capacity != nil {
+		if c.capacity.now != nil {
+			budgetOpts = append(budgetOpts, providerretry.WithBudgetClock(c.capacity.now))
+		}
+		if window := c.capacity.RetrySchedule().Window(); window > 0 {
+			budgetOpts = append(budgetOpts, providerretry.WithCapacityWindow(window))
+		}
+	}
+	if cb := callBudgetFrom(ctx); cb != nil && cb.limit > 0 {
+		budgetOpts = append(budgetOpts, providerretry.WithCallerLimit(cb.limit))
+	}
+	ctx = providerretry.WithDeliveryBudget(ctx, budgetOpts...)
 	if sel != nil {
 		// Standing refusals avoid repeated calls.
 		if refused := c.refusals.Err(sel.ProviderID, sel.Model); refused != nil {
 			return nil, sel, refused
 		}
 		if err := c.capacity.Await(ctx, sel.ProviderID, sel.Model); err != nil {
-			return nil, sel, err
+			return nil, sel, stampSelection(err, sel)
 		}
 	}
-	ctx = providerretry.WithDeliveryBudget(ctx)
 	ch, adm, err := c.openOnce(ctx, sel, req)
-	for hold := 0; adm.Dispatched() && c.capacity.ShouldHold(err, hold); hold++ {
-		if holdErr := c.capacity.Hold(ctx, hold); holdErr != nil {
-			if sel != nil {
-				c.capacity.NoteFailure(sel.ProviderID, sel.Model, err)
-			}
-			return nil, sel, holdErr
-		}
-		ch, adm, err = c.openOnce(ctx, sel, req)
-	}
 	if err != nil {
 		if sel != nil && adm.Dispatched() {
 			c.capacity.NoteFailure(sel.ProviderID, sel.Model, err)

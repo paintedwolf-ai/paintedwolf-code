@@ -19,7 +19,7 @@ func (s *ComparisonViews) newComparisonView(scope pagedview.Scope, p *project.Pr
 		worktreeIDs = []string{request.Source.Current.WorktreeID}
 	}
 	view := &sourceView{scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: worktreeIDs, workspaceID: p.WorkspaceID(),
-		ctx: ctx, cancel: cancel, state: "preparing", commands: pagedview.NewCommands[string](&s.sourceViews.receipts), projectionRevision: uuid.NewString(), expires: time.Now().Add(sourceViewLifetime), comparisonData: sourceViewComparisonData{
+		ctx: ctx, cancel: cancel, state: wire.SourceViewStatePreparing, commands: pagedview.NewCommands[string](&s.sourceViews.receipts), projectionRevision: uuid.NewString(), expires: time.Now().Add(sourceViewLifetime), comparisonData: sourceViewComparisonData{
 			comparisonBudget: s.sourceReaders.Budget(), comparisonIntent: request.Intent, comparisonSource: request.Source}}
 	view.notifier = pagedview.NewNotifier(250*time.Millisecond, func() { s.Views.publishSourceView(view) })
 	return view
@@ -59,24 +59,24 @@ func (s *ComparisonViews) prepareComparisonContent(ctx context.Context, view *so
 		}
 		held.mu.Lock()
 		current := held.comparisonData.current
-		if current != nil && source.Comparison == "before" {
+		if current != nil && source.Comparison == wire.SourceRetainedComparisonBefore {
 			current.retain()
 		}
 		held.mu.Unlock()
 		if current != nil {
 			if err := validateSourceTreeAddress(scoped, wire.SourceTreeAddress{RootID: current.stream.RootID, Path: current.stream.Path}); err != nil {
-				if source.Comparison == "before" {
+				if source.Comparison == wire.SourceRetainedComparisonBefore {
 					current.close()
 				}
 				return err
 			}
 			if !current.stream.Current() {
-				if source.Comparison == "before" {
+				if source.Comparison == wire.SourceRetainedComparisonBefore {
 					current.close()
 				}
 				return currentSourceChanged()
 			}
-			if source.Comparison != "before" {
+			if source.Comparison != wire.SourceRetainedComparisonBefore {
 				return rejectedSourceIntent("A current file snapshot has no historical comparison.")
 			}
 			s.installCurrentSource(view, current)
@@ -115,7 +115,7 @@ func (view *sourceView) fail(err error) {
 }
 
 func (view *sourceView) failLocked(err error) {
-	view.state = "failed"
+	view.state = wire.SourceViewStateFailed
 	view.failure = sourcePreparationFailure(err, "The source presentation could not be prepared.")
 }
 
@@ -162,7 +162,7 @@ func (s *ComparisonViews) installComparison(view *sourceView, comparison wire.So
 		reference.Before, reference.After = nil, nil
 		view.comparisonData.comparisonSource.Text = &reference
 	}
-	view.state, view.projectionRevision = "ready", uuid.NewString()
+	view.state, view.projectionRevision = wire.SourceViewStateReady, uuid.NewString()
 	view.mu.Unlock()
 	return nil
 }
@@ -179,7 +179,7 @@ func (s *ComparisonViews) loadRetainedViewComparison(ctx context.Context, p *pro
 	}
 	held.mu.Lock()
 	document := held.comparisonData.comparison
-	if held.state != "ready" || document == nil {
+	if held.state != wire.SourceViewStateReady || document == nil {
 		held.mu.Unlock()
 		return wire.SourceComparison{}, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
 	}
@@ -190,13 +190,13 @@ func (s *ComparisonViews) loadRetainedViewComparison(ctx context.Context, p *pro
 		chat = held.comparisonData.comparisonSource.Chat
 	}
 	held.mu.Unlock()
-	if source.Comparison == "current" {
+	if source.Comparison == wire.SourceRetainedComparisonCurrent {
 		before, err = s.Comparisons.readerCurrentSide(ctx, p, outsideaccess.Address{RootID: source.RootID, Path: source.Path, FileID: source.FileID})
 		if err != nil {
 			return wire.SourceComparison{}, err
 		}
 		attribution = nil
-	} else if source.Comparison != "before" {
+	} else if source.Comparison != wire.SourceRetainedComparisonBefore {
 		return wire.SourceComparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "Unknown comparison mode."}
 	}
 	view.mu.Lock()

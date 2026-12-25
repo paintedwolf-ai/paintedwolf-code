@@ -2,6 +2,7 @@ package workerlane
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -11,7 +12,7 @@ import (
 
 // JobLookup reads a job's promotion state.
 type JobLookup interface {
-	Get(jobID string) (*api.WorkerTask, bool)
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 // M14State reads lane readiness from branch claim state and landing state from
@@ -31,16 +32,19 @@ func NewM14State(jobs JobLookup) M14State {
 }
 
 // PromotionUnsettled reports a landing still applying or rebasing.
-func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, error) {
-	task, ok := s.Jobs.Get(strings.TrimSpace(jobID))
-	if !ok || task == nil {
-		return false, nil
+func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
+	task, ok, err := s.Jobs.ReadTask(ctx, strings.TrimSpace(jobID))
+	if err != nil || !ok {
+		return false, err
 	}
 	switch task.MergeStatus {
 	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		return true, nil
-	default:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
+		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, "":
 		return false, nil
+	default:
+		return true, fmt.Errorf("unknown worker merge status %q", task.MergeStatus)
 	}
 }
 

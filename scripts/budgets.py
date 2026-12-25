@@ -35,6 +35,14 @@ def change_set(scope, inspect):
             "added": added, "removed": removed, "inspect": inspect}
 
 
+def suite_packages():
+    result = subprocess.run(["go", "list", "-tags=budgets", "--", *(package for package, _ in SUITES.values())],
+                            cwd=ROOT / "lycaon", capture_output=True, text=True)
+    if result.returncode != 0:
+        return []
+    return sorted({line.strip() for line in result.stdout.splitlines() if line.strip()})
+
+
 def run_suites(work, change):
     if work.exists():
         shutil.rmtree(work)
@@ -42,6 +50,11 @@ def run_suites(work, change):
     reports.mkdir(parents=True)
     (work / "change.json").write_text(json.dumps(change))
     env = {**os.environ, "PW_BUDGET_REPORT_DIR": str(reports), "PW_CHANGE_SET": str(work / "change.json")}
+    packages = suite_packages()
+    if packages:
+        env["PW_TEST_NESTED_PACKAGES"] = json.dumps(packages)
+    else:
+        env.pop("PW_TEST_NESTED_PACKAGES", None)
     tests = "|".join(test for _, test in SUITES.values())
     # Fresh runs: the suites read git state that the test cache does not key on.
     command = ["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--tags", "budgets", "--name", "budgets", "--",

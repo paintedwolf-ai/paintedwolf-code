@@ -2,7 +2,6 @@ package promptloop
 
 import (
 	"context"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,7 +30,6 @@ var retiredCloseoutWords = []string{"citations fence", "cited_evidence", "cited_
 type closeoutContract struct {
 	loop     *PromptLoop
 	selected *oar.Decision
-	rules    *oar.RuleSet
 	fired    []string
 	friction int
 	accepted int
@@ -64,7 +63,7 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 			LineRanges: []evidence.LineRange{{Start: 1, End: 5}}},
 		{Handle: "web#1", Kind: "web", Shape: evidence.ShapeURL, SourceTool: "fetch_url", URL: "https://example.test/seen"},
 	})
-	c := &closeoutContract{rules: rules}
+	c := &closeoutContract{}
 	c.loop = NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			HintConfig:     hints,
@@ -76,7 +75,7 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 				if err != nil || result.Decision == nil {
 					return nil, err
 				}
-				c.fired = append(c.fired, result.Decision.Code)
+				c.fired = append(c.fired, result.Decision.Code.String())
 				if result.Decision.Effect != oarcore.EffectBlock {
 					return nil, nil
 				}
@@ -98,8 +97,8 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 					c.noted = append(c.noted, code)
 					return 1, ""
 				},
-				RenderHostKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
-					return engine.RenderKick(ctx, reader, id, data)
+				RenderRepairKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+					return engine.RenderRepairKick(ctx, reader, id, data)
 				}},
 		},
 		Projection: ProjectionDeps{
@@ -160,38 +159,38 @@ func TestMarkdownCloseoutRulesFireOnTheirTriggers(t *testing.T) {
 	for _, tc := range []struct {
 		name, code, surface, content string
 		reportPhase, document        bool
-		issue                        string
+		issue                        policycode.Code
 	}{
-		{name: "unobserved handle", code: guidance.SynthHandleNotInLegsCode, surface: "implement_synthesis", content: "Done [read#9:1]."},
-		{name: "unobserved handle", code: guidance.InvestHandleNotObservedCode, surface: "implement_investigate", content: "Done [read#9:1]."},
-		{name: "unobserved path", code: guidance.SynthHandleNotInLegsCode, surface: "implement_synthesis", content: "Done [phantom.go:1]."},
-		{name: "unobserved artifact", code: guidance.SynthHandleNotInLegsCode, surface: "implement_synthesis", content: "Done [read#1:2].\n[artifact:" + contractArtifact + "]"},
-		{name: "unobserved link", code: guidance.SynthURLNotObservedCode, surface: "implement_synthesis", content: "Per [a page](https://example.test/unseen) [read#1:2]."},
-		{name: "unobserved link", code: guidance.InvestURLNotObservedCode, surface: "implement_investigate", content: "Per <https://example.test/unseen> [read#1:2]."},
-		{name: "range past the observation", code: guidance.SynthCitationUnverifiableCode, surface: "implement_synthesis", content: "Done [read#1:4-9]."},
-		{name: "line past the observation", code: guidance.InvestCitationUnverifiableCode, surface: "implement_investigate", content: "Done [read#1:99]."},
-		{name: "image embed", code: guidance.PresentMarkdownEmbedCode, surface: "implement_synthesis", content: "Done [read#1:2].\n\n![image](" + contractArtifact + ")"},
-		{name: "HTML image embed", code: guidance.PresentMarkdownEmbedCode, surface: "implement_investigate", content: `Done [read#1:2]. <img src="` + contractArtifact + `">`},
-		{name: "unobserved image", code: guidance.PresentImageUnobservedCode, surface: "implement_synthesis", content: "Done [read#1:2].\n\n![capture](https://placeholder.example/648x440?text=Capture)"},
-		{name: "unobserved HTML image", code: guidance.PresentImageUnobservedCode, surface: "implement_investigate", content: `Done [read#1:2]. <img src="data:image/png;base64,AAAA">`},
-		{name: "repair with nothing to repair", code: guidance.CitationRepairInvalidCode, surface: "implement_synthesis", content: "Done [read#1:2].\n[cite: c1 => read#1:3]"},
-		{name: "malformed node", code: guidance.CitationSyntaxInvalidCode, surface: "implement_investigate", content: "Done [read#1:2\nmore [read#1:3]."},
-		{name: "invalid verification", code: guidance.CitationSyntaxInvalidCode, surface: "implement_synthesis", content: "Done [read#1:2].\n[verify: thoroughly - Looked]"},
-		{name: "unobserved where entry", code: guidance.SynthHandleNotInLegsCode, surface: "implement_synthesis", reportPhase: true,
+		{name: "unobserved handle", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", content: "Done [read#9:1]."},
+		{name: "unobserved handle", code: policycode.InvestHandleNotObserved.String(), surface: "implement_investigate", content: "Done [read#9:1]."},
+		{name: "unobserved path", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", content: "Done [phantom.go:1]."},
+		{name: "unobserved artifact", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n[artifact:" + contractArtifact + "]"},
+		{name: "unobserved link", code: policycode.SynthUrlNotObserved.String(), surface: "implement_synthesis", content: "Per [a page](https://example.test/unseen) [read#1:2]."},
+		{name: "unobserved link", code: policycode.InvestUrlNotObserved.String(), surface: "implement_investigate", content: "Per <https://example.test/unseen> [read#1:2]."},
+		{name: "range past the observation", code: policycode.SynthCitationUnverifiable.String(), surface: "implement_synthesis", content: "Done [read#1:4-9]."},
+		{name: "line past the observation", code: policycode.InvestCitationUnverifiable.String(), surface: "implement_investigate", content: "Done [read#1:99]."},
+		{name: "image embed", code: policycode.PresentMarkdownEmbed.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n\n![image](" + contractArtifact + ")"},
+		{name: "HTML image embed", code: policycode.PresentMarkdownEmbed.String(), surface: "implement_investigate", content: `Done [read#1:2]. <img src="` + contractArtifact + `">`},
+		{name: "unobserved image", code: policycode.PresentImageUnobserved.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n\n![capture](https://placeholder.example/648x440?text=Capture)"},
+		{name: "unobserved HTML image", code: policycode.PresentImageUnobserved.String(), surface: "implement_investigate", content: `Done [read#1:2]. <img src="data:image/png;base64,AAAA">`},
+		{name: "repair with nothing to repair", code: policycode.CitationRepairInvalid.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n[cite: c1 => read#1:3]"},
+		{name: "malformed node", code: policycode.CitationSyntaxInvalid.String(), surface: "implement_investigate", content: "Done [read#1:2\nmore [read#1:3]."},
+		{name: "invalid verification", code: policycode.CitationSyntaxInvalid.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n[verify: thoroughly - Looked]"},
+		{name: "unobserved where entry", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", reportPhase: true,
 			content: "Done [read#1:2].\n\n```json\n{\"findings\":[{\"id\":\"f\",\"title\":\"T\",\"where\":[{\"path\":\"phantom.go\",\"line\":1}]}]}\n```"},
-		{name: "misplaced fence member", code: guidance.ReportFenceUnreadableCode, surface: "implement_synthesis", reportPhase: true, document: true,
+		{name: "misplaced fence member", code: policycode.ReportFenceUnreadable.String(), surface: "implement_synthesis", reportPhase: true, document: true,
 			content: "Done [read#1:2].\n\n```json\n{\"findings\":[{\"id\":\"f\",\"title\":\"T\",\"ask\":{\"do\":\"x\"}}]}\n```"},
-		{name: "document invalid", code: guidance.ReportDocumentInvalidCode, surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: guidance.ReportDocumentInvalidCode},
-		{name: "claim unreported", code: guidance.ReportClaimUnreportedCode, surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: guidance.ReportClaimUnreportedCode},
-		{name: "inventory unaccounted", code: guidance.ReportInventoryUnaccountedCode, surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: guidance.ReportInventoryUnaccountedCode},
+		{name: "document invalid", code: policycode.ReportDocumentInvalid.String(), surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: policycode.ReportDocumentInvalid},
+		{name: "claim unreported", code: policycode.ReportClaimUnreported.String(), surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: policycode.ReportClaimUnreported},
+		{name: "inventory unaccounted", code: policycode.ReportInventoryUnaccounted.String(), surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: policycode.ReportInventoryUnaccounted},
 	} {
 		t.Run(tc.code+"/"+tc.name, func(t *testing.T) {
 			c := newCloseoutContract(t)
-			if tc.issue != "" {
+			if !tc.issue.IsZero() {
 				c.issues = []guidance.ReportDocumentIssue{{Code: tc.issue, Reason: "a named requirement", Offenders: []string{"f1"}, Count: 1}}
 			}
 			out, st := c.drive(t, tc.surface, tc.content, tc.reportPhase, contractHistory(tc.content))
-			if c.selected == nil || c.selected.Code != tc.code {
+			if c.selected == nil || c.selected.Code.String() != tc.code {
 				t.Fatalf("selected = %+v, want %s", c.selected, tc.code)
 			}
 			if !out.retry || out.committed || out.exhausted {
@@ -257,34 +256,30 @@ func kickVariables(t *testing.T, ref string) map[string]bool {
 	return out
 }
 
-// AC-COMPAT-08: a repair kick reads exactly what the real path sends it. A name the
-// builder never sends renders as a silent fallback, which is how a retired form or an
-// empty document reaches the model. A key the kick does not read must belong to the
-// facts the closeout refusals' policy declares or reads, or to the builder both kicks share.
+// AC-COMPAT-08: compare the independently read stock references with the
+// projected execution inputs of each real repair.
 func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 	const documentContent = "Done [read#1:2].\n\n```json\n{\"headline\":\"H\",\"cited_evidence\":[{\"evidence\":\"read#1\"}]}\n```"
 	for _, tc := range []struct {
 		kick, content string
 		reportPhase   bool
-		// sharedOnly are sent to both repair kicks by one builder.
-		sharedOnly []string
 	}{
-		{kick: "coordinator-citation-grounding", content: "Done [read#9:1].", sharedOnly: []string{"pinned_body_chars", "worker_leg"}},
-		{kick: "coordinator-report-document", content: documentContent, reportPhase: true, sharedOnly: []string{"drafted_synthesis", "can_recall", "mints", "worker_leg"}},
+		{kick: "coordinator-citation-grounding", content: "Done [read#9:1]."},
+		{kick: "coordinator-report-document", content: documentContent, reportPhase: true},
 	} {
 		t.Run(tc.kick, func(t *testing.T) {
 			c := newCloseoutContract(t)
-			var sent map[string]any
+			var sent []string
 			engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-			c.loop.Closeout.Deps.RenderHostKick = func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
-				if id == tc.kick {
-					if merged, err := prompts.Vars(reader, data); err == nil {
-						sent = merged
-					} else {
-						sent = data
-					}
+			c.loop.Closeout.Deps.RenderRepairKick = func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+				kick, err := engine.PrepareRepairKick(ctx, reader, id, data)
+				if err != nil {
+					return "", err
 				}
-				return engine.RenderKick(ctx, reader, id, data)
+				if id == tc.kick {
+					sent = kick.InputNames()
+				}
+				return kick.Render(ctx)
 			}
 			c.drive(t, "implement_synthesis", tc.content, tc.reportPhase, contractHistory(tc.content))
 			if sent == nil {
@@ -292,48 +287,20 @@ func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 			}
 			reads := kickVariables(t, "guidance/"+tc.kick+".md")
 			for name := range reads {
-				if _, ok := sent[name]; !ok {
-					t.Errorf("%s reads %q, which the real path does not send (sent %v)", tc.kick, name, slices.Sorted(maps.Keys(sent)))
+				if !slices.Contains(sent, name) {
+					t.Errorf("%s reads %q, which the real path does not send (sent %v)", tc.kick, name, sent)
 				}
 			}
 			if c.selected == nil {
 				t.Fatalf("%s rendered without a selected refusal", tc.kick)
 			}
-			policyFacts := refusalCopyFacts(t, c.rules, c.selected.Rule)
-			for name := range sent {
-				if _, isPolicyFact := policyFacts[name]; !reads[name] && !isPolicyFact && !slices.Contains(tc.sharedOnly, name) && !prompts.IsDeclaredOrReservedReaderFact(name) {
+			for _, name := range sent {
+				if !reads[name] {
 					t.Errorf("%s is sent %q and does not read it", tc.kick, name)
 				}
 			}
 		})
 	}
-}
-
-// refusalCopyFacts are the occurrence facts the rules on the selected
-// refusal's anchor declare in requires_facts or bind in their copy, by kick data
-// name. One builder feeds that anchor, and the observation picks which rule fires.
-func refusalCopyFacts(t *testing.T, rules *oar.RuleSet, ruleID string) map[string]bool {
-	t.Helper()
-	selected, ok := rules.Get(ruleID)
-	if !ok {
-		t.Fatalf("refusal rule %q is not loaded", ruleID)
-	}
-	out := map[string]bool{}
-	add := func(name string) { out[strings.TrimPrefix(name, "paintedwolf.")] = true }
-	for _, rule := range rules.OnAnchor(selected.Anchor) {
-		for _, name := range rule.RequiresFacts {
-			add(name)
-		}
-		c := rule.Copy
-		for _, member := range []string{c.Title, c.What, c.Cause, c.Why, c.Fix, c.Instead, c.Message} {
-			bindings, err := oarcore.ParseCopy(member)
-			testutil.FailErr(t, "parse "+rule.ID+" copy", err)
-			for _, b := range bindings {
-				add(b.Name)
-			}
-		}
-	}
-	return out
 }
 
 // AC-CLO-13: a retired fence member is refused by name on the document budget, and
@@ -342,7 +309,7 @@ func TestRetiredFenceMembersSpendOnlyTheDocumentBudget(t *testing.T) {
 	c := newCloseoutContract(t)
 	content := "Done [read#1:2].\n\n```json\n{\"headline\":\"H\",\"cited_evidence\":[{\"evidence\":\"read#1\"}],\"verification\":{\"method\":\"targeted\",\"reason\":\"r\"}}\n```"
 	out, st := c.drive(t, "implement_synthesis", content, true, contractHistory(content))
-	if c.selected == nil || c.selected.Code != guidance.ReportFenceUnreadableCode || !out.retry {
+	if c.selected == nil || c.selected.Code != policycode.ReportFenceUnreadable || !out.retry {
 		t.Fatalf("selected = %+v outcome = %+v", c.selected, out)
 	}
 	if st.closeoutRetry.documentAttempt != 1 || st.closeoutRetry.attempt != 0 || c.friction != 0 {
@@ -368,8 +335,8 @@ func TestRetiredFenceMembersSpendOnlyTheDocumentBudget(t *testing.T) {
 // no model bounce, and says so.
 func TestUncitedAnswerWithCurrentEvidenceHostAssembles(t *testing.T) {
 	for _, tc := range []struct{ surface, code string }{
-		{"implement_synthesis", guidance.SynthCitationsRequiredCode},
-		{"implement_investigate", guidance.InvestCitationsRequiredCode},
+		{"implement_synthesis", policycode.SynthCitationsRequired.String()},
+		{"implement_investigate", policycode.InvestCitationsRequired.String()},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			c := newCloseoutContract(t)
@@ -412,8 +379,8 @@ func TestRepeatedCloseoutEndsWithoutAssembly(t *testing.T) {
 		row                 api.Message
 		repeated            bool
 	}{
-		{"synthesis", guidance.SynthNoNewEvidenceCode, "implement_synthesis", prior, true},
-		{"investigate", guidance.InvestNoNewEvidenceCode, "implement_investigate", prior, true},
+		{"synthesis", policycode.SynthNoNewEvidence.String(), "implement_synthesis", prior, true},
+		{"investigate", policycode.InvestNoNewEvidence.String(), "implement_investigate", prior, true},
 		{"a note is no closeout", "", "implement_synthesis", note, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,7 +390,7 @@ func TestRepeatedCloseoutEndsWithoutAssembly(t *testing.T) {
 			history = append(history[:3:3], tc.row, history[3])
 			out, _ := c.drive(t, tc.surface, content, false, history)
 			if tc.repeated {
-				if c.selected == nil || c.selected.Code != tc.code || !out.endWithoutAssemble || out.committed || out.retry {
+				if c.selected == nil || c.selected.Code.String() != tc.code || !out.endWithoutAssemble || out.committed || out.retry {
 					t.Fatalf("selected = %+v outcome = %+v", c.selected, out)
 				}
 				return
@@ -560,17 +527,17 @@ func TestCloseoutDocumentDefectRefusedBeforeCitations(t *testing.T) {
 			EvidenceLedger: closeoutLedgerReader{ledger: ledger},
 			CheckRunReportDocument: func(_ context.Context, _ string, _ guidance.CoordinatorCompletionReport) ([]guidance.ReportDocumentIssue, error) {
 				return []guidance.ReportDocumentIssue{{
-					Code:   guidance.ReportClaimUnreportedCode,
+					Code:   policycode.ReportClaimUnreported,
 					Reason: `finding "c9" has no answers`,
 					Count:  1,
 				}}, nil
 			},
 			EvaluateCloseoutBlock: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-				code := guidance.ReportClaimUnreportedCode
-				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code) {
+				code := policycode.ReportClaimUnreported
+				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code.String()) {
 					t.Fatalf("observation = %q, want the document defect refused before the citation check", gc.Rejection.RejectObservation)
 				}
-				return &oar.Decision{Code: code, Data: gc.RejectData[code]}, nil
+				return &oar.Decision{Code: code, Data: gc.RejectData[code.String()]}, nil
 			},
 			AssembleLedgerCloseout: func(_ context.Context, _, _ string, _ []string, _ guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 				assembled = true
@@ -603,7 +570,7 @@ func TestCloseoutDocumentDefectRefusedBeforeCitations(t *testing.T) {
 		t.Fatalf("outcome = %+v, want a document refusal with a repair retry", out)
 	}
 	codes := st.closeoutRetry.codes
-	if len(codes) != 1 || codes[0] != guidance.ReportClaimUnreportedCode {
+	if len(codes) != 1 || codes[0] != policycode.ReportClaimUnreported.String() {
 		t.Fatalf("refusal codes = %v, want the document defect refused first", codes)
 	}
 }
@@ -619,7 +586,7 @@ func TestCloseoutReportUsesOnePolicyOccurrence(t *testing.T) {
 	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorCoordinatorCloseoutCheck)
 	cfg := loadCoordinatorTestHintConfig(t)
-	for _, code := range []string{guidance.PresentMarkdownEmbedCode, guidance.PresentImageUnobservedCode, guidance.InvestNoNewEvidenceCode, guidance.SynthNoNewEvidenceCode} {
+	for _, code := range []string{policycode.PresentMarkdownEmbed.String(), policycode.PresentImageUnobserved.String(), policycode.InvestNoNewEvidence.String(), policycode.SynthNoNewEvidence.String()} {
 		rule, _ := rules.Get(code)
 		rule.OnFire = []oar.OnFireAction{oar.OnFireIncrementCounter}
 	}
@@ -627,10 +594,10 @@ func TestCloseoutReportUsesOnePolicyOccurrence(t *testing.T) {
 		name, surface, evidence, body, code string
 		duplicate                           bool
 	}{
-		{"format precedes citation repair", "implement_investigate", "missing#1", "![image](90dcba36-946a-46c6-933d-e94207b897ab)", guidance.PresentMarkdownEmbedCode, false},
-		{"unobserved image precedes citation repair", "implement_investigate", "missing#1", "![capture](https://placeholder.example/648x440?text=Capture)", guidance.PresentImageUnobservedCode, false},
-		{"investigate duplicate", "implement_investigate", "command#1", "Earlier result.", guidance.InvestNoNewEvidenceCode, true},
-		{"synthesis duplicate", "implement_synthesis", "command#1", "Earlier result.", guidance.SynthNoNewEvidenceCode, true},
+		{"format precedes citation repair", "implement_investigate", "missing#1", "![image](90dcba36-946a-46c6-933d-e94207b897ab)", policycode.PresentMarkdownEmbed.String(), false},
+		{"unobserved image precedes citation repair", "implement_investigate", "missing#1", "![capture](https://placeholder.example/648x440?text=Capture)", policycode.PresentImageUnobserved.String(), false},
+		{"investigate duplicate", "implement_investigate", "command#1", "Earlier result.", policycode.InvestNoNewEvidence.String(), true},
+		{"synthesis duplicate", "implement_synthesis", "command#1", "Earlier result.", policycode.SynthNoNewEvidence.String(), true},
 		{"new observation", "implement_investigate", "command#2", "New result.", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -676,7 +643,7 @@ func TestCloseoutReportUsesOnePolicyOccurrence(t *testing.T) {
 				}
 				return
 			}
-			if selected == nil || selected.Code != tc.code || !carriesRuleCopy(selected.Copy) {
+			if selected == nil || selected.Code.String() != tc.code || !carriesRuleCopy(selected.Copy) {
 				t.Fatalf("closeout did not retain evaluated decision: %+v", selected)
 			}
 			if out.committed || out.endWithoutAssemble != tc.duplicate || out.retry == tc.duplicate {

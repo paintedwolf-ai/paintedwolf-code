@@ -25,11 +25,7 @@ func sourceObservationsPath(base string) string {
 }
 
 func sourceObservationPaths(base string) []string {
-	path := sourceObservationsPath(base)
-	out := []string{path}
-	for _, suffix := range sqliteJournalSuffixes {
-		out = append(out, path+suffix)
-	}
+	out := enginepaths.SQLiteFiles(sourceObservationsPath(base))
 	return append(out, enginepaths.RepoOrientationRootUnder(base))
 }
 

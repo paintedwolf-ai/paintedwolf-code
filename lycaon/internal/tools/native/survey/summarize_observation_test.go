@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"io"
@@ -19,7 +20,7 @@ func TestSummarizeNoMaterialRetainsScopeAndOmissions(t *testing.T) {
 	g := testSummarizeGatherer(t, dir, summarize.DefaultCaps())
 	_, err := g.Gather(t.Context(), summarize.Request{Paths: roots, Pattern: "matching"})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SUMMARIZE_NO_MATERIAL" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SummarizeNoMaterial {
 		t.Fatalf("gather: %v", err)
 	}
 	if !reflect.DeepEqual(reject.Data["paths"], roots) || reject.Data["path"] != "" {

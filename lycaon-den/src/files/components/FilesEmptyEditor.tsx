@@ -1,3 +1,4 @@
+import { rootOpenScope } from "../source/files-checkout-scope.ts";
 import { Show } from "solid-js";
 import { tipWithShortcut } from "../../shortcuts/display-binding-for.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -101,7 +102,7 @@ export function FilesEmptyEditor(props: {
                   root={folder.root}
                   path={folder.path}
                   childCount={props.childCount(folder.root.id, folder.path)}
-                  openIn={{ absolutePath: absolutePathForBuffer(folder.root.path, folder.path), projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }}
+                  openIn={{ absolutePath: absolutePathForBuffer(folder.root.path, folder.path), ...rootOpenScope(props.projectId, props.roots, folder.root), entryKind: "folder" }}
                   onCopyPath={() => props.onCopyPath(folder.root.id, folder.path)}
                   onCopyRelativePath={() => props.onCopyRelativePath(folder.root.id, folder.path)}
                 />

@@ -205,7 +205,7 @@ func waitSources() []waitSource {
 			name: "workflow obligation sleep", mover: SleepMoverHost,
 			arm: func(t *testing.T, s *clockedSession) {
 				s.loop.Waits.EnterSleep(t.Context(), s.id, time.Now().UTC().Add(time.Hour), "workflow obligations open",
-					WorkflowObligationWaitTriggers(false), nil, SleepMoverHost)
+					WorkflowObligationWaitTriggers(false), nil, SleepMoverHost, SleepHoldWorkflowObligation)
 				s.loop.Waits.MarkWaitCalled(s.id)
 			},
 		},
@@ -213,7 +213,7 @@ func waitSources() []waitSource {
 			name: "awaiting user", mover: SleepMoverUser,
 			arm: func(t *testing.T, s *clockedSession) {
 				s.loop.Waits.EnterSleep(t.Context(), s.id, time.Now().UTC().Add(time.Hour), "awaiting user",
-					AwaitUserWaitTriggers(false), nil, SleepMoverUser)
+					AwaitUserWaitTriggers(false), nil, SleepMoverUser, SleepHoldIdleAfterHost)
 			},
 		},
 	}
@@ -320,7 +320,7 @@ func checkHostOwedWait(t *testing.T, source waitSource, ending waitEnding) {
 	finish := s.clocks.Begin(t.Context(), s.id, true)
 	source.arm(t, s)
 	finish()
-	if continuation := s.loop.Waits.OnTurnComplete(t.Context(), s.id, false); continuation != UserTurnContinues {
+	if continuation := s.loop.Waits.OnTurnComplete(t.Context(), s.id, UserTurnFacts()); continuation != UserTurnContinues {
 		t.Fatalf("parked turn continuation %v", continuation)
 	}
 	assertParkedClock(t, "run returned", s, []bool{true})
@@ -344,7 +344,7 @@ func checkPersonWait(t *testing.T, source waitSource) {
 	if progress.Clock(s.id).Running() {
 		t.Fatal("a person's wait kept the clock running")
 	}
-	s.loop.Waits.OnTurnComplete(t.Context(), s.id, false)
+	s.loop.Waits.OnTurnComplete(t.Context(), s.id, UserTurnFacts())
 	s.clocks.SessionIdle(t.Context(), s.id)
 	if got := s.edges.snapshot(); !slices.Equal(got, []bool{true, false}) {
 		t.Fatalf("running edges %v, want the stop when the run returned", got)

@@ -1,4 +1,4 @@
-use super::{digest, field, format, record_kind, record_name, Header};
+use super::{digest, field, format, record_kind, record_name, Header, RecordKind};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
@@ -104,7 +104,7 @@ pub(super) fn valid_retention(header: &Header) -> bool {
             && client.len() <= 256
             && clients.insert(client)
             && header.frames.iter().any(|frame| {
-                frame.kind == "checkpoint"
+                frame.kind == RecordKind::Checkpoint
                     && frame.name == digest(format!("{client}\0checkpoint\0checkpoint").as_bytes())
             })
     })
@@ -141,10 +141,6 @@ pub(super) fn header_at(directory: &Path) -> Result<Option<Header>, String> {
                     .offset
                     .checked_add(frame.length)
                     .is_some_and(|end| end <= header.log_bytes)
-                && matches!(
-                    frame.kind.as_str(),
-                    "checkpoint" | "update" | "command" | "format"
-                )
         })
         && valid_retention(&header)
         && header.synchronized == Header::synchronized_by_frames(&header.frames);
@@ -187,7 +183,7 @@ pub(super) fn frames_at(
         {
             return Err("Preserved editor record identity does not match its location.".into());
         }
-        if frame.kind == "checkpoint" {
+        if frame.kind == RecordKind::Checkpoint {
             if let Some(pending) = &frame.pending {
                 record["pendingOperations"] =
                     Value::Array(pending.iter().cloned().map(Value::String).collect());

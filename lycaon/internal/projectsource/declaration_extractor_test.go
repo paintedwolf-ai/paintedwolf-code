@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func writeDeclFixture(t *testing.T, root, rel, content string) {
@@ -21,13 +22,13 @@ func writeDeclFixture(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write "+rel, os.WriteFile(abs, []byte(content), 0o644))
 }
 
-// TestA07MultiLanguageCompleteDeclarationInventory exercises A07 end to end:
+// TestMultiLanguageCompleteDeclarationInventory reads every language end to end:
 // Go, TypeScript, Python, Rust, C declarations; >250 matches across >60 files
 // (exceeding OutlineFileCap=48, MaxLimit=200, and DefinitionSearchHitCap=200);
 // duplicate names, 1-letter names, synthetic headings excluded, atomic edit/rename/delete,
-// session-scoped draft overlays, partial parse errors, parser-version upgrade,
+// session-scoped draft overlays, partial parse errors, a changed grammar,
 // and warm exact/prefix lookup opening zero unchanged files.
-func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
+func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	cat := sourcecatalog.New()
 	// Use a temporary directory via OpenIndex/WarmDeclarations? No, TreeStores
 	// uses configdir unless we set HOME / XDG_CONFIG_HOME to t.TempDir()!
@@ -163,17 +164,22 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		}
 	}
 
-	// Clean up broken file and verify parser-version upgrade discards stale rows cleanly.
+	// Stored rows follow the grammars that produced them.
 	testutil.FailErr(t, "remove broken.go", os.Remove(filepath.Join(rootDir, "lang/broken.go")))
+	grammar := *grammars.DetectLanguageByName("go")
+	changed := grammar
+	changed.TagsQuery += "\n; changed\n"
+	grammars.Register(changed)
+	t.Cleanup(func() { grammars.Register(grammar) })
 	upgraded, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
 		ProjectID: "proj-a07",
 		Root:      root,
 		Name:      "SharedDecl",
-		Extractor: NewDeclarationExtractor("fileoutline-v2"),
+		Extractor: ext,
 	})
-	testutil.FailErr(t, "parser version upgrade", err)
-	if upgraded.Incomplete || upgraded.ParserVersion != "fileoutline-v2" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
-		t.Fatalf("upgrade stats = %+v, want full rebuild on parser-version change", upgraded)
+	testutil.FailErr(t, "changed grammar", err)
+	if upgraded.Incomplete || upgraded.ParserVersion == brokenRes.ParserVersion || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
+		t.Fatalf("upgrade stats = %+v, want full rebuild on a changed grammar", upgraded)
 	}
 	if len(upgraded.Rows) != 5 {
 		t.Fatalf("upgraded SharedDecl rows = %d, want 5", len(upgraded.Rows))

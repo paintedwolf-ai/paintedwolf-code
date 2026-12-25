@@ -28,3 +28,9 @@ func TestChildDescriptorLimitReportsAFailedMeasurement(t *testing.T) {
 		t.Fatalf("a canceled measurement reported %+v", limit)
 	}
 }
+
+func TestApplyProcessAttributesRefusesAnUnknownResource(t *testing.T) {
+	if err := applyProcessAttributes(ProcessAttributes{Limits: []ResourceLimit{{Resource: "unknown"}}}); err == nil {
+		t.Fatal("an unknown resource was applied")
+	}
+}

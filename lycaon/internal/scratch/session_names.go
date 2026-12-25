@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -20,7 +21,24 @@ var ErrMigrationPending = errors.New("session work area migration is pending")
 // ErrNameUnavailable marks a session without a usable durable work-area name.
 var ErrNameUnavailable = errors.New("session work area name is unavailable")
 
-var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName, enginepaths.SessionDatabaseDirName}
+// Area is a kind of session storage that is measured and cleared as one group.
+type Area int
+
+const (
+	// WorkFiles holds scratch files and command output copies.
+	WorkFiles Area = iota
+	// Investigations holds the databases a chat saved.
+	Investigations
+)
+
+func (a Area) parents() []string {
+	if a == Investigations {
+		return []string{enginepaths.SessionDatabaseDirName}
+	}
+	return []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName}
+}
+
+var workAreaParents = append(WorkFiles.parents(), Investigations.parents()...)
 
 // SessionName returns the current work-area name if both legacy paths have moved.
 func (f *Folders) SessionName(ctx context.Context, id string) (string, error) {
@@ -66,6 +84,24 @@ func (f *Folders) OwnerForPath(ctx context.Context, path string) (string, string
 	}
 	owner, found, err := f.SessionFor(ctx, name)
 	return folder, owner, err == nil && found
+}
+
+// OutputOwnerForPath resolves a usable session-output area for Files.
+func (f *Folders) OutputOwnerForPath(ctx context.Context, path string) (string, string, bool) {
+	if f == nil {
+		return "", "", false
+	}
+	stateRoot := fspath.CanonicalPath(f.stateRoot)
+	rel, err := filepath.Rel(enginepaths.SessionOutputRootUnder(stateRoot), fspath.CanonicalPath(path))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", false
+	}
+	name, _, _ := strings.Cut(rel, string(filepath.Separator))
+	owner, found, err := f.SessionFor(ctx, name)
+	if err != nil || !found {
+		return "", "", false
+	}
+	return enginepaths.SessionOutputUnder(stateRoot, name), owner, true
 }
 
 // IsLegacySessionName keeps legacy folders until the session is migrated.

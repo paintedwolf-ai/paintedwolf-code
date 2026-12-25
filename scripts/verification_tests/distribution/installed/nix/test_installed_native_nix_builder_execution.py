@@ -3,6 +3,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 import shlex
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -62,12 +63,23 @@ class NativeBuilderTests(unittest.TestCase):
             turn.open_project.return_value = turn
         def manager(*_):
             return turns.pop(0)
-        with patch.object(native,'native_binding'), patch.object(native,'select',return_value=(FIXTURE,REMOTE)), \
+        if sys.platform == 'darwin':
+            real_path = native.Path
+            class NamespacePath:
+                def stat(self):
+                    return SimpleNamespace(st_ino=11)
+            namespace_patch = patch.object(
+                native, 'Path',
+                side_effect=lambda value='.': NamespacePath() if value == '/proc/self/ns/pid' else real_path(value),
+            )
+        else:
+            namespace_patch = nullcontext()
+        with namespace_patch, patch.object(native,'native_binding'), patch.object(native,'select',return_value=(FIXTURE,REMOTE)), \
                 patch.object(native,'InstalledApp',return_value=nullcontext(app)), \
                 patch.object(native, 'PlannedCommandFixture',return_value=nullcontext(provider)), \
                 patch.object(native,'GuiToolTurn',side_effect=manager), patch.object(native,'approve_remote_once') as approve, \
                 patch.object(native,'command_receipt',return_value={'invoked':True}) as receipt, \
-                patch.object(native,'_wait_session_idle',return_value=(True,{})), \
+                patch.object(native,'wait_session_idle',return_value=(True,{})), \
                 patch.object(native,'witness',side_effect=[{'phase':'ordinary'},{'phase':'approved'}]), \
                 patch.object(nix_fixture,'load',return_value=FIXTURE), patch.object(native,'successful',return_value=True):
             status, facts, streams = native.scenario({})

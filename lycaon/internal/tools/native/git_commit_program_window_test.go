@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -30,7 +31,7 @@ func retireObservedStreams(t *testing.T, dir string) {
 	t.Helper()
 	repochangetest.Acquire(t)
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == dir && event.Source == repochange.SourceWatcher {
+		if event.ProjectDir == dir && slices.Contains(event.Sources(), repochange.SourceWatcher) {
 			repochange.CloseRoot(dir)
 		}
 	}))
@@ -154,7 +155,7 @@ func TestBulkCommitLeavesDriftObservedWhileTwoSessionsWereActive(t *testing.T) {
 		t.Fatalf("committed paths = %v, want gen.txt without Cargo.lock", committed)
 	}
 	_, _, err = commitSession(t, manager, commitContext(f, ledger, "peer-session"), GitCommitRequest{Message: "Peer"})
-	if rejection := toolrejection.AsToolReject(err); rejection == nil || rejection.Code != "GIT_COMMIT_NO_SESSION_AUTHORSHIP" {
+	if rejection := toolrejection.AsToolReject(err); rejection == nil || rejection.Code != policycode.GitCommitNoSessionAuthorship {
 		t.Fatalf("peer bulk commit = %v, want no authorship", err)
 	}
 	_, _, err = commitSession(t, manager, commitContext(f, ledger, f.Session), GitCommitRequest{Message: "Lockfile", Paths: []string{"Cargo.lock"}})

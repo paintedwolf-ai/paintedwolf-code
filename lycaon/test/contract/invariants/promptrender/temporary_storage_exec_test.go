@@ -38,9 +38,9 @@ var privateTemporaryProbes = map[string]struct {
 }
 
 // Every distinct temporary-folder claim in the host-state matrix holds when
-// executed: external programs see the session program temporary folder, and
-// each program the cell lists, and the python tool, see the guest's private
-// folder instead.
+// executed: external programs and a writable python run see the session program
+// temporary folder. Each program the cell lists, and a read-only python run,
+// see a private folder instead.
 func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
@@ -61,6 +61,7 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	requireEmptyProgramListOmitted(t, stock)
 	f := programtest.New(t, programtest.Options{})
 	sessionTemp := fspath.CanonicalPath(enginepaths.ProgramTempUnder(fspath.CanonicalPath(f.ScratchDir)))
+	contractcheck.FailErr(t, "create session temporary folder", os.MkdirAll(sessionTemp, 0o700))
 	svc := databaseGuest(t)
 	ran := map[string]bool{}
 	for _, c := range claims {
@@ -80,8 +81,14 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 		}
 		if c.PythonTool && !ran["python"] {
 			ran["python"] = true
-			resp := runGuest(t, svc, portablepython.ToolRequest{RawArgs: map[string]any{"code": printTemporary}}, nil)
-			requirePrivate(t, "python tool", resp, sessionTemp)
+			code := map[string]any{"code": printTemporary}
+			resp := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: code}, nil)
+			requireTemporary(t, "read-only python tool", resp, sessionTemp, false)
+			resp = runGuest(t, svc, portablepython.ToolRequest{
+				RawArgs:    code,
+				TempLayout: portablepython.TempLayoutConfig{AllowSharedTemp: true, SharedTempDir: filepath.ToSlash(sessionTemp)},
+			}, nil)
+			requireTemporary(t, "writable python tool", resp, sessionTemp, true)
 		}
 		for _, program := range c.ProgramList() {
 			if ran[program] {
@@ -92,7 +99,7 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 			if !ok {
 				t.Fatalf("no guest execution probe for Portable Python program %s", program)
 			}
-			resp := runGuest(t, svc, portablepython.ToolRequest{Mode: pythonruntime.ModeCLI, CLI: program, Args: probe.args}, map[string]string{probe.file: probe.body})
+			resp := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, Mode: pythonruntime.ModeCLI, CLI: program, Args: probe.args}, map[string]string{probe.file: probe.body})
 			if !probe.observes {
 				if !resp.CleanCompletion || resp.ExitCode != 0 {
 					t.Fatalf("%s did not run in the guest: exit=%d stderr=%q", program, resp.ExitCode, resp.Stderr)
@@ -100,7 +107,7 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 				t.Logf("%s runs no caller code; executed in the guest bootstrap that sets the private folder", program)
 				continue
 			}
-			requirePrivate(t, program, resp, sessionTemp)
+			requireTemporary(t, program, resp, sessionTemp, false)
 		}
 	}
 }
@@ -154,23 +161,24 @@ func runGuest(t *testing.T, svc *portablepython.Service, req portablepython.Tool
 	for name, body := range files {
 		contractcheck.FailErr(t, "write guest file", os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
 	}
-	req.ReadOnly, req.CallID, req.Actor, req.View, req.Surface = true, "temporary-storage", "coordinator", "primary", "agent"
+	req.CallID, req.Actor, req.View, req.Surface = "temporary-storage", "coordinator", "primary", "agent"
 	req.Roots = []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}}
 	resp, err := svc.ExecuteTool(t.Context(), req)
 	contractcheck.FailErr(t, "execute guest", err)
 	return resp
 }
 
-// The private folder is the runtime's declared guest scratch mount, never the
-// session program temporary folder.
-func requirePrivate(t *testing.T, label string, resp *portablepython.ToolResponse, sessionTemp string) {
+// requireTemporary checks that a guest run used the session program temporary
+// folder when shared, and one folder of its own otherwise.
+func requireTemporary(t *testing.T, label string, resp *portablepython.ToolResponse, sessionTemp string, shared bool) {
 	t.Helper()
 	if !resp.CleanCompletion || resp.ExitCode != 0 {
 		t.Fatalf("%s: exit=%d clean=%t stdout=%q stderr=%q", label, resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr)
 	}
-	for i, got := range temporaryValues(resp.Stdout) {
-		if got != pythonruntime.DefaultGuestScratchMount || got == sessionTemp {
-			t.Fatalf("%s: %s=%q, want the private %q (stdout %q)", label, temporaryNames[i], got, pythonruntime.DefaultGuestScratchMount, resp.Stdout)
+	values := temporaryValues(resp.Stdout)
+	for i, got := range values {
+		if got == "" || got != values[0] || (got == sessionTemp) != shared {
+			t.Fatalf("%s: %s=%q with session folder %q, want shared = %t (stdout %q)", label, temporaryNames[i], got, sessionTemp, shared, resp.Stdout)
 		}
 	}
 }

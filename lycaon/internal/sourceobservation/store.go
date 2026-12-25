@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	_ "modernc.org/sqlite"
@@ -158,7 +159,7 @@ func freshObservationFile(path string) (bool, error) {
 }
 
 func removeFiles(path string) error {
-	for _, candidate := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
+	for _, candidate := range enginepaths.SQLiteFiles(path) {
 		if err := os.Remove(candidate); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

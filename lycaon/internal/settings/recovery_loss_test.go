@@ -34,14 +34,14 @@ func TestRecoveryLossRequiresExactApprovalAtEveryPosture(t *testing.T) {
 			if settings.ClassifyTier(action) != settings.TierIrreversible {
 				t.Fatal("permanent removal classified recoverable")
 			}
-			before := hitl.GrantKey(action)
+			before := hitl.GrantKey(action).String()
 			action.Invocation.ActionID = "second-removal"
-			if before == "" || before == hitl.GrantKey(action) {
+			if before == "" || before == hitl.GrantKey(action).String() {
 				t.Fatal("permanent removal reused another operation's identity")
 			}
 			action.Mutations.RecoveryLoss = false
 			action.Invocation.ActionID = "first-removal"
-			if before == hitl.GrantKey(action) {
+			if before == hitl.GrantKey(action).String() {
 				t.Fatal("recoverable authority covers permanent removal")
 			}
 		})

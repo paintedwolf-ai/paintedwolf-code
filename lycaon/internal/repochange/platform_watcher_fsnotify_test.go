@@ -210,9 +210,9 @@ func TestLaggingRootOverflowsWithoutBlockingOthers(t *testing.T) {
 	m.routes["/drain"] = map[*fsnotifyPlatformWatcher]string{draining: "/drain"}
 	m.mu.Unlock()
 	for range rootEventBuffer + 1 {
-		m.route(fsnotify.Event{Name: "/lag/f", Op: fsnotify.Write})
+		m.route(m.fw, backendEvent{event: fsnotify.Event{Name: "/lag/f", Op: fsnotify.Write}})
 	}
-	m.route(fsnotify.Event{Name: "/drain/f", Op: fsnotify.Write})
+	m.route(m.fw, backendEvent{event: fsnotify.Event{Name: "/drain/f", Op: fsnotify.Write}})
 	if ev := <-draining.events; ev.Name != "/drain/f" {
 		t.Fatalf("draining root received %+v", ev)
 	}
@@ -229,7 +229,7 @@ func TestStreamErrorsReachEveryRoot(t *testing.T) {
 	roots := []*fsnotifyPlatformWatcher{subscribeForTest(t, m), subscribeForTest(t, m)}
 	failure := errors.New("stream failed")
 	for range rootErrorBuffer + 1 {
-		m.broadcast(failure)
+		m.broadcast(m.fw, failure)
 	}
 	for _, w := range roots {
 		if len(w.errors) != rootErrorBuffer || !errors.Is(<-w.errors, failure) {
@@ -321,7 +321,7 @@ func TestDelayedWatchLossDoesNotHarmFreshRebind(t *testing.T) {
 	}
 
 	// Delayed loss for oldReg must be ignored and leave the fresh rebind live.
-	m.handleLost(watchLoss{path: stream, regID: oldReg})
+	m.handleLost(m.fw, watchLoss{path: stream, regID: oldReg})
 	if !w.HasWatch(dir) {
 		t.Fatal("delayed old watchLoss tore down fresh rebind")
 	}
@@ -332,7 +332,7 @@ func TestDelayedWatchLossDoesNotHarmFreshRebind(t *testing.T) {
 func TestStreamFailureDoesNotAcknowledgeAPendingSentinel(t *testing.T) {
 	pending := make(chan SettleStatus, 1)
 	mux := &fsnotifyMux{sentinels: map[string]chan SettleStatus{"pending": pending}}
-	mux.broadcast(fsnotify.ErrEventOverflow)
+	mux.broadcast(nil, fsnotify.ErrEventOverflow)
 	select {
 	case status := <-pending:
 		if status != SettleUnproven {
@@ -341,4 +341,109 @@ func TestStreamFailureDoesNotAcknowledgeAPendingSentinel(t *testing.T) {
 	default:
 		t.Fatal("stream failure did not cancel pending sentinel")
 	}
+}
+
+func TestStaleBackendEventDoesNotReachFreshRebindOrSupersededStream(t *testing.T) {
+	t.Run("same_stream_changed_registration", func(t *testing.T) {
+		m := &fsnotifyMux{}
+		w1 := subscribeForTest(t, m)
+		w2 := subscribeForTest(t, m)
+		dir := t.TempDir()
+		testutil.FailErr(t, "w1 add", w1.Add(dir))
+		stream := streamPath(dir)
+
+		m.mu.Lock()
+		oldReg := m.routeReg[stream]
+		activeFW := m.fw
+		m.mu.Unlock()
+		if oldReg == 0 {
+			t.Fatal("initial registration ID was 0")
+		}
+
+		// Drop old backend watch and rebind under a new registration ID while a
+		// second subscriber shares the same mux stream.
+		testutil.FailErr(t, "drop backend watch", activeFW.Remove(stream))
+		testutil.FailErr(t, "w1 close", w1.Close())
+		testutil.FailErr(t, "w2 add", w2.Add(dir))
+
+		m.mu.Lock()
+		newReg := m.routeReg[stream]
+		m.mu.Unlock()
+		if newReg == oldReg {
+			t.Fatalf("rebind reused old registration ID %d", oldReg)
+		}
+
+		// A delayed Rename(dir) from oldReg must be ignored, while a matching
+		// child write from newReg reaches w2.
+		m.route(activeFW, backendEvent{
+			event: fsnotify.Event{Name: stream, Op: fsnotify.Rename},
+			regID: oldReg,
+		})
+		m.route(activeFW, backendEvent{
+			event: fsnotify.Event{Name: filepath.Join(stream, "fresh.txt"), Op: fsnotify.Write},
+			regID: newReg,
+		})
+		select {
+		case ev := <-w2.events:
+			want := filepath.Join(dir, "fresh.txt")
+			if ev.Name != want || ev.Op != fsnotify.Write {
+				t.Fatalf("w2 received %+v, want Write %q (stale Rename leaked?)", ev, want)
+			}
+		default:
+			t.Fatal("w2 did not receive event for active registration")
+		}
+	})
+
+	t.Run("retired_backend_stream", func(t *testing.T) {
+		m := &fsnotifyMux{}
+		w1 := subscribeForTest(t, m)
+		dir := t.TempDir()
+		testutil.FailErr(t, "w1 add", w1.Add(dir))
+		stream := streamPath(dir)
+
+		m.mu.Lock()
+		retiredFW := m.fw
+		retiredReg := m.routeReg[stream]
+		m.mu.Unlock()
+
+		// Closing the last subscriber retires retiredFW; subscribing w2 opens a new backendStream.
+		testutil.FailErr(t, "w1 close", w1.Close())
+		w2 := subscribeForTest(t, m)
+		testutil.FailErr(t, "w2 add", w2.Add(dir))
+
+		m.mu.Lock()
+		currentFW := m.fw
+		currentReg := m.routeReg[stream]
+		m.mu.Unlock()
+		if currentFW == retiredFW {
+			t.Fatal("expected a fresh backendStream after closing last subscriber")
+		}
+
+		// Even if the retired stream reused the same registration ID (1), events
+		// and errors from retiredFW must be ignored.
+		m.route(retiredFW, backendEvent{
+			event: fsnotify.Event{Name: stream, Op: fsnotify.Rename},
+			regID: retiredReg,
+		})
+		m.broadcast(retiredFW, fsnotify.ErrEventOverflow)
+		m.handleLost(retiredFW, watchLoss{path: stream, regID: retiredReg})
+		if len(w2.errors) != 0 {
+			t.Fatalf("retired stream delivered errors to fresh subscriber: %d", len(w2.errors))
+		}
+
+		// Matching event on currentFW still reaches w2.
+		m.route(currentFW, backendEvent{
+			event: fsnotify.Event{Name: filepath.Join(stream, "live.txt"), Op: fsnotify.Write},
+			regID: currentReg,
+		})
+		select {
+		case ev := <-w2.events:
+			want := filepath.Join(dir, "live.txt")
+			if ev.Name != want || ev.Op != fsnotify.Write {
+				t.Fatalf("w2 received %+v, want Write %q", ev, want)
+			}
+		default:
+			t.Fatal("w2 did not receive event from active backendStream")
+		}
+	})
 }

@@ -1,6 +1,7 @@
 package secretmatch
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -21,10 +22,11 @@ const (
 // without children carries its declaration for its whole subtree; an array
 // node takes one element index before its children.
 type httpArgumentNode struct {
-	part     httpArgumentPart
-	when     *httpArgumentCondition
-	items    bool
-	children map[string]httpArgumentNode
+	part       httpArgumentPart
+	when       *httpArgumentCondition
+	secretSlot bool
+	items      bool
+	children   map[string]httpArgumentNode
 }
 
 // httpArgumentCondition limits egress by a sibling property: by default the
@@ -110,4 +112,25 @@ func HTTPBodyArgumentConsumed(args map[string]any, path string) bool {
 func HTTPHeaderArgumentConsumed(args map[string]any, path string) bool {
 	part := httpArgumentPartAt(args, path)
 	return part == httpArgumentHead || part == httpArgumentUndeclared
+}
+
+// HTTPSecretSlots returns the argument paths the schema declares as secret
+// reference slots, in secret-reference slot syntax ("headers.[].value").
+func HTTPSecretSlots() []string {
+	var out []string
+	var walk func(node httpArgumentNode, path []string)
+	walk = func(node httpArgumentNode, path []string) {
+		if node.secretSlot {
+			out = append(out, strings.Join(path, "."))
+		}
+		if node.items {
+			path = append(path, "[]")
+		}
+		for name, child := range node.children {
+			walk(child, append(slices.Clone(path), name))
+		}
+	}
+	walk(httpArguments, nil)
+	slices.Sort(out)
+	return out
 }

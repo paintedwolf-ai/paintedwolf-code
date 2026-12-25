@@ -115,6 +115,9 @@ func renderHTTPArgument(b *bytes.Buffer, node *httpArgument) {
 	if node.decl != nil {
 		b.WriteString("part: ")
 		b.WriteString(httpArgumentPartConstant(*node.decl))
+		if node.decl.SecretSlot {
+			b.WriteString(", secretSlot: true")
+		}
 		if when := node.decl.When; when != nil {
 			fmt.Fprintf(b, ", when: &httpArgumentCondition{sibling: %s", strconv.Quote(when.Sibling))
 			if when.Equals != "" {

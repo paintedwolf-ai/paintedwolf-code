@@ -25,7 +25,7 @@ type tomlEdit struct {
 	arrayTables map[string]bool
 }
 
-func parseTOMLEdit(text string) (*tomlEdit, error) {
+func parseTOMLEdit(text string) (editDocument, error) {
 	edit := &tomlEdit{order: newKeyOrder(), inline: map[string]bool{}, arrayTables: map[string]bool{}}
 	if err := edit.readSyntax(text); err != nil {
 		return nil, err

@@ -107,11 +107,14 @@ func NewProvider(catalog repositoryIndex, resolve CatalogRootResolver, cacheDir 
 }
 
 type fileProvider struct {
-	mu       sync.RWMutex
-	cache    map[string]*Brief
-	warming  map[string]struct{}
-	epoch    uint64
-	closed   bool
+	mu      sync.RWMutex
+	cache   map[string]*Brief
+	warming map[string]struct{}
+	epoch   uint64
+	closed  bool
+	// failed holds, for a root whose last analysis failed, the index state it
+	// was started on. Only another state or a change starts the next one.
+	failed   map[string]indexGeneration
 	cacheDir string
 
 	// analyzeFn supplies analysis in tests.
@@ -141,10 +144,7 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 			p.store(key, cached)
 		}
 	}
-	files, coverageErr := p.indexGeneration(ctx, key)
-	if cached == nil || !cached.Materialized || coverageErr == nil && briefStale(cached, files, time.Now()) {
-		p.ensureAnalyze(key)
-	}
+	files, coverageErr := p.remeasure(ctx, key, cached)
 	if cached == nil {
 		// Unmeasured summaries omit counts.
 		return emptyBrief(), nil
@@ -165,16 +165,24 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 	return shown, nil
 }
 
-// stale applies measurement pacing to the current index.
-func (p *fileProvider) stale(ctx context.Context, projectDir string, brief *Brief) bool {
-	if brief == nil || !brief.Materialized {
-		return true
-	}
+// remeasure starts an analysis when the index moved past brief, and returns the
+// index state it read. An unread index may have moved, so it is measured too.
+func (p *fileProvider) remeasure(ctx context.Context, projectDir string, brief *Brief) (indexGeneration, error) {
 	files, err := p.indexGeneration(ctx, projectDir)
-	if err != nil {
-		return false
+	if ctx.Err() != nil {
+		// A canceled caller learned nothing about the index.
+		return files, ctx.Err()
 	}
-	return briefStale(brief, files, time.Now())
+	p.mu.RLock()
+	failed, tried := p.failed[projectDir]
+	p.mu.RUnlock()
+	if tried && failed == files {
+		return files, err
+	}
+	if err != nil || briefStale(brief, files, time.Now()) {
+		p.ensureAnalyze(projectDir, files)
+	}
+	return files, err
 }
 
 // briefStale schedules settled generations and completed refreshes.
@@ -204,9 +212,12 @@ func (p *fileProvider) Changed(ctx context.Context, projectDir string) {
 	if err != nil {
 		return
 	}
+	p.mu.Lock()
+	delete(p.failed, key)
+	p.mu.Unlock()
 	// Settled measurements remain available during reanalysis.
-	if p.stale(ctx, key, p.load(key)) {
-		p.ensureAnalyze(key)
+	if _, err := p.remeasure(ctx, key, p.load(key)); err != nil && ctx.Err() == nil {
+		briefLog.Warn("repo index unread after a change", "project_dir", key, "err", err)
 	}
 }
 
@@ -228,11 +239,11 @@ func (p *fileProvider) Warm(projectDir string) {
 			p.store(key, persisted)
 		}
 	}
-	p.ensureAnalyze(key)
+	p.ensureAnalyze(key, indexGeneration{})
 }
 
-// ensureAnalyze starts one background analysis per root.
-func (p *fileProvider) ensureAnalyze(projectDir string) {
+// ensureAnalyze starts one background analysis per root, for the index state its caller read.
+func (p *fileProvider) ensureAnalyze(projectDir string, files indexGeneration) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -272,6 +283,7 @@ func (p *fileProvider) ensureAnalyze(projectDir string) {
 		for {
 			start := time.Now()
 			brief, err := p.analyze(p.ctx, projectDir)
+			p.recordAttempt(projectDir, files, err)
 			if err != nil {
 				observability.LogLatency("repoinfo", "repo brief analyze failed", start,
 					"project_dir", projectDir, "err", err)
@@ -308,6 +320,19 @@ func (p *fileProvider) ensureAnalyze(projectDir string) {
 			delay = next
 		}
 	}()
+}
+
+func (p *fileProvider) recordAttempt(projectDir string, files indexGeneration, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == nil {
+		delete(p.failed, projectDir)
+		return
+	}
+	if p.failed == nil {
+		p.failed = make(map[string]indexGeneration)
+	}
+	p.failed[projectDir] = files
 }
 
 // awaitRefinement observes settlement without bypassing measurement pacing.
@@ -367,22 +392,19 @@ func (p *fileProvider) notifySettled(projectDir string) {
 	}
 }
 
-// catalogRoot resolves a path to the identity its file index is keyed by.
-func (p *fileProvider) catalogRoot(ctx context.Context, projectDir string) sourcecatalog.Root {
+// catalogIdentity resolves a path to the project and root identity its file
+// index is keyed by in a single lookup, so project and root never tear across
+// concurrent promotion or removal.
+func (p *fileProvider) catalogIdentity(ctx context.Context, projectDir string) (string, sourcecatalog.Root, error) {
 	identity, ok, err := p.resolveCatalogRoot(ctx, projectDir)
-	if err != nil || !ok {
+	if err != nil {
+		return "", sourcecatalog.Root{}, fmt.Errorf("resolve catalog root: %w", err)
+	}
+	if !ok {
 		// Unregistered workspaces use their absolute path as identity.
-		identity = CatalogRoot{ProjectID: projectDir, RootID: projectDir}
+		return projectDir, sourcecatalog.Root{ID: projectDir, Path: projectDir}, nil
 	}
-	return sourcecatalog.Root{ID: identity.RootID, Path: projectDir}
-}
-
-func (p *fileProvider) catalogProject(ctx context.Context, projectDir string) string {
-	identity, ok, err := p.resolveCatalogRoot(ctx, projectDir)
-	if err != nil || !ok {
-		return projectDir
-	}
-	return identity.ProjectID
+	return identity.ProjectID, sourcecatalog.Root{ID: identity.RootID, Path: projectDir}, nil
 }
 
 // A nil brief without an error means discovery has not published a generation.
@@ -390,8 +412,11 @@ func (p *fileProvider) analyze(ctx context.Context, projectDir string) (*Brief, 
 	if p.analyzeFn != nil {
 		return p.analyzeFn(ctx, projectDir)
 	}
-	reader, status, err := p.catalog.OpenIndex(ctx, p.catalogProject(ctx, projectDir),
-		p.catalogRoot(ctx, projectDir), briefIndexJoin)
+	projectID, root, err := p.catalogIdentity(ctx, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	reader, status, err := p.catalog.OpenIndex(ctx, projectID, root, briefIndexJoin)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +454,11 @@ func (p *fileProvider) indexGeneration(ctx context.Context, projectDir string) (
 	if p.catalog == nil {
 		return indexGeneration{}, nil
 	}
-	status, err := p.catalog.IndexStatus(ctx, p.catalogProject(ctx, projectDir), p.catalogRoot(ctx, projectDir))
+	projectID, root, err := p.catalogIdentity(ctx, projectDir)
+	if err != nil {
+		return indexGeneration{}, err
+	}
+	status, err := p.catalog.IndexStatus(ctx, projectID, root)
 	if err != nil {
 		return indexGeneration{}, err
 	}
@@ -448,7 +477,11 @@ func (p *fileProvider) KnownEmpty(ctx context.Context, projectDir string) (bool,
 	if p.catalog == nil {
 		return false, nil
 	}
-	files, err := p.catalog.RootFileCount(ctx, p.catalogProject(ctx, key), p.catalogRoot(ctx, key), sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
+	projectID, root, err := p.catalogIdentity(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	files, err := p.catalog.RootFileCount(ctx, projectID, root, sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
 	if err != nil {
 		return false, err
 	}

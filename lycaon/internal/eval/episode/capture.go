@@ -6,17 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-func openCapture(ctx context.Context, capture string) (*sql.DB, error) {
-	path := filepath.Join(capture, "store.db")
-	if info, err := os.Stat(path + "-wal"); err == nil && info.Size() != 0 {
+// openLedger opens a closed application ledger read-only. Its caller names the
+// ledger; the engine keeps its other durable data in the ledger's directory.
+func openLedger(ctx context.Context, ledger string) (*sql.DB, error) {
+	if info, err := os.Stat(ledger + "-wal"); err == nil && info.Size() != 0 {
 		return nil, fmt.Errorf("application evidence has uncheckpointed writes")
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	return db.OpenReadOnly(ctx, path)
+	return db.OpenReadOnly(ctx, ledger)
 }

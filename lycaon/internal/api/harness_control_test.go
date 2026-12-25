@@ -102,20 +102,37 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 	cases := []struct {
 		surface   string
 		managed   bool
+		wantErr   bool
 		wantKind  secretmatch.DestinationKind
 		wantRedac bool
 		wantBreak bool
 	}{
-		{"model_request", false, secretmatch.DestinationModelProvider, true, false},
-		{"http_request", true, secretmatch.DestinationService, true, true},
-		{"command", true, secretmatch.DestinationProcess, false, false},
+		{"", false, false, secretmatch.DestinationModelProvider, true, false},
+		{"unknown", false, true, "", false, false},
+		{"model", false, true, "", false, false},
+		{"web_search", false, false, secretmatch.DestinationService, true, true},
+		{"fetch_url", true, false, secretmatch.DestinationService, true, true},
+		{"mcp", false, false, secretmatch.DestinationService, true, true},
+		{"model_request", false, false, secretmatch.DestinationModelProvider, true, false},
+		{"visual_perception", true, false, secretmatch.DestinationModelProvider, true, false},
+		{"terminal", false, false, secretmatch.DestinationProcess, false, false},
+		{"file", true, false, secretmatch.DestinationFile, false, true},
+		{"http_request", true, false, secretmatch.DestinationService, true, true},
+		{"command", true, false, secretmatch.DestinationProcess, false, false},
 	}
 	for _, tc := range cases {
 		cpReq := hitl.CheckpointRequest{ToolCallID: "call_1"}
-		applyHarnessSecretScreen(&cpReq, harnessToolApprovalReq{
+		err := applyHarnessSecretScreen(&cpReq, harnessToolApprovalReq{
 			Secret: &harnessSecretReq{Surface: tc.surface, Managed: tc.managed},
 		}, "", "")
-		screen := cpReq.SecretScreen
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%s: expected error for undeclared surface, got nil", tc.surface)
+			}
+			continue
+		}
+		testutil.FailErr(t, "applyHarnessSecretScreen "+tc.surface, err)
+		screen := hitl.PayloadAs[*hitl.SecretScreen](cpReq.Payload)
 		if screen == nil {
 			t.Fatalf("%s: no secret payload", tc.surface)
 		}
@@ -131,6 +148,73 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 		}
 		if cpReq.Explanation == nil || cpReq.Explanation.What == "" {
 			t.Errorf("%s: seeded card has no impact sentence", tc.surface)
+		}
+	}
+}
+
+func TestHarnessToolApprovalValidatesSecretSurfaceBoundary(t *testing.T) {
+	sessionFixture := storetest.New(t)
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvHarness, "1")
+	projects := project.NewSQLRegistry(sessionFixture.DB())
+	p, err := projects.Create(t.Context(), project.CreateParams{Draft: true, Name: "Secret surface boundary"})
+	testutil.FailErr(t, "create project", err)
+	sess, err := sessionFixture.Sessions.Create(t.Context(), wire.CreateSessionRequest{}, p.ID)
+	testutil.FailErr(t, "create session", err)
+	srv := NewServer(requiredTestDeps(t, Dependencies{Core: CoreDependencies{Projects: projects, Store: sessionFixture}}), nil, "harness-test-token")
+
+	post := func(secret map[string]any) *httptest.ResponseRecorder {
+		body, err := json.Marshal(map[string]any{
+			"session_id": sess.ID,
+			"command":    "printf fixture",
+			"secret":     secret,
+		})
+		testutil.FailErr(t, "encode tool approval request", err)
+		req := httptest.NewRequest(http.MethodPost, "/harness/checkpoints/tool_approval", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer harness-test-token")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Undeclared surface is rejected at the HTTP boundary without mutating the transcript.
+	rejected := post(map[string]any{"surface": "model", "destination": "fixture-model"})
+	if rejected.Code != http.StatusBadRequest {
+		t.Fatalf("undeclared surface status = %d body = %s, want 400", rejected.Code, rejected.Body.String())
+	}
+	var errResp wire.ErrorResponse
+	testutil.FailErr(t, "decode error response", json.Unmarshal(rejected.Body.Bytes(), &errResp))
+	if errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("undeclared surface code = %q, want %q", errResp.Code, wire.ApiErrorCodeInvalidRequest)
+	}
+	msgs, err := sessionFixture.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read transcript after rejected request", err)
+	if len(msgs) != 0 {
+		t.Fatalf("rejected request appended %d transcript messages, want 0", len(msgs))
+	}
+
+	// Recipient with an undeclared surface or mismatched kind is also rejected with 400.
+	badRecipient := post(map[string]any{
+		"surface": string(secretmatch.SurfaceCommand),
+		"recipients": []map[string]any{
+			{"id": "bad", "label": "bad", "surface": "model", "kind": "model_provider"},
+		},
+	})
+	if badRecipient.Code != http.StatusBadRequest {
+		t.Fatalf("undeclared recipient surface status = %d body = %s, want 400", badRecipient.Code, badRecipient.Body.String())
+	}
+
+	// Declared surface and omitted surface (defaulting to model_request) both succeed.
+	for _, surface := range []string{string(secretmatch.SurfaceModel), ""} {
+		ok := post(map[string]any{
+			"surface":     surface,
+			"destination": "fixture-model",
+			"rule_title":  "Fixture credential",
+			"shape":       "fixture",
+		})
+		if ok.Code != http.StatusOK {
+			t.Fatalf("surface %q status = %d body = %s, want 200", surface, ok.Code, ok.Body.String())
 		}
 	}
 }
@@ -328,5 +412,86 @@ func TestHarnessAutoControlSettlesWaitingTurnAndCanReturnToManual(t *testing.T) 
 	}
 	if _, open := <-manual; open {
 		t.Fatal("restored manual stream remained open")
+	}
+}
+
+func TestHarnessManualPendingCarriesAndOmitsCloseoutObservations(t *testing.T) {
+	server, provider := manualHarnessServer(t)
+
+	// 1. Absent observations: closeout_observations key must be omitted.
+	streamNil, err := provider.Stream(t.Context(), modelcall.CompletionRequest{
+		Model:    "fixture-model",
+		Debug:    modelcall.RequestDebug{SessionID: "sess-absent"},
+		Messages: []wire.Message{{Role: wire.MessageRoleUser, Content: "check"}},
+	})
+	testutil.FailErr(t, "start absent-observations request", err)
+	respNil := manualHarnessRequest(server, http.MethodGet, "/harness/llm/pending?session_id=sess-absent", "", true)
+	if respNil.Code != http.StatusOK {
+		t.Fatalf("absent pending status = %d body = %s", respNil.Code, respNil.Body.String())
+	}
+	var rawNil map[string]any
+	testutil.FailErr(t, "decode raw absent pending", json.Unmarshal(respNil.Body.Bytes(), &rawNil))
+	if _, present := rawNil["closeout_observations"]; present {
+		t.Fatalf("absent closeout_observations must be omitted, got %s", respNil.Body.String())
+	}
+	pendNil, ok := provider.Pending(t.Context(), "sess-absent", 0)
+	if !ok {
+		t.Fatal("absent-observations request was not pending")
+	}
+	testutil.FailErr(t, "settle absent request", provider.RespondWithChunks(pendNil.ID, "done", nil, nil))
+	for range streamNil {
+	}
+
+	// 2. Populated observations: round-trips checklist and verification_summary identically.
+	obs := &modelcall.CloseoutObservations{
+		ModelChecklist: "- [x] Run verification",
+		VerificationSummary: &wire.CompletionReportVerificationSummary{
+			Attempts: []wire.CompletionReportVerificationAttempt{{
+				CheckRef:        "call-verify-1",
+				ToolCallID:      "call-verify-1",
+				DisplayName:     "echo VERIFY_OK gate.go",
+				RunDisposition:  wire.VerificationRunDispositionObservation,
+				ExecutionState:  wire.VerificationExecutionStateExecuted,
+				ObservedVerdict: wire.VerificationObservedVerdictPassed,
+				SourceMatch:     "unknown",
+				Coverage:        wire.VerificationCoverageUndeclared,
+			}},
+		},
+	}
+	reqWithObs := modelcall.CompletionRequest{
+		Model: "fixture-model",
+		Debug: modelcall.RequestDebug{
+			SessionID:            "sess-present",
+			CloseoutObservations: obs,
+		},
+		Messages: []wire.Message{{Role: wire.MessageRoleUser, Content: "check"}},
+	}
+	// RequestDebug.CloseoutObservations is tagged json:"-" so it never leaks onto wire JSON.
+	rawDebug, err := json.Marshal(reqWithObs.Debug)
+	testutil.FailErr(t, "marshal RequestDebug", err)
+	if strings.Contains(string(rawDebug), "call-verify-1") || strings.Contains(string(rawDebug), "closeout_observations") {
+		t.Fatalf("RequestDebug serialized CloseoutObservations: %s", string(rawDebug))
+	}
+
+	streamObs, err := provider.Stream(t.Context(), reqWithObs)
+	testutil.FailErr(t, "start populated-observations request", err)
+	respObs := manualHarnessRequest(server, http.MethodGet, "/harness/llm/pending?session_id=sess-present", "", true)
+	if respObs.Code != http.StatusOK {
+		t.Fatalf("populated pending status = %d body = %s", respObs.Code, respObs.Body.String())
+	}
+	var dto harnessPendingDTO
+	testutil.FailErr(t, "decode populated pending", json.Unmarshal(respObs.Body.Bytes(), &dto))
+	if dto.CloseoutObservations == nil {
+		t.Fatalf("expected typed closeout_observations, got nil: %s", respObs.Body.String())
+	}
+	if !encodesAlike(t, dto.CloseoutObservations, obs) {
+		t.Fatalf("closeout_observations mismatch: got=%+v want=%+v", dto.CloseoutObservations, obs)
+	}
+	pendObs, ok := provider.Pending(t.Context(), "sess-present", 0)
+	if !ok {
+		t.Fatal("populated-observations request was not pending")
+	}
+	testutil.FailErr(t, "settle populated request", provider.RespondWithChunks(pendObs.ID, "done", nil, nil))
+	for range streamObs {
 	}
 }

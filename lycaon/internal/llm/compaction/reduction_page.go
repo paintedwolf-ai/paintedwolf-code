@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type reductionPage struct {
@@ -24,15 +25,19 @@ func (c *SimpleCompactor) reductionPage(ctx context.Context, info SessionInfo, a
 	var page reductionPage
 	for len(bounded) > 0 {
 		prefix := oldestCompactionPrefix(bounded, min(limit, len(bounded)))
-		sources, _, _ := continuationSegments(prefix, c.cfg.SummaryMessageTokens)
-		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, ErrNoLiteProvider)
+		sources, _, _ := prepareContinuationSources(prefix)
+		var priorGap prefixGapState
+		if info.PriorContinuation != nil {
+			priorGap.unreadGapOrd = info.PriorContinuation.UnsummarizedGapOrd
+		}
+		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, ErrNoLiteProvider, priorGap, c.cfg.MaxContinuationSources)
 		record.Window = c.cfg.ModelContextWindow
 		text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
 		if err != nil {
 			return reductionPage{}, err
 		}
 		page = reductionPage{source: prefix, retained: remainingCompactionRows(all, retainedMessageIDs(prefix))}
-		page.replacement = compactionReplacement(prefix, nil, priorSummary(info.PriorContinuation), text)
+		page.replacement = compactionReplacement(prefix, nil, priorSummary(info.PriorContinuation), text, info.SessionAreas)
 		useful, err := c.usefulCompaction(info, prefix, page.replacement, c.cfg.SessionMinSavingsTokens)
 		if err != nil || useful || len(prefix) == len(bounded) {
 			return page, err
@@ -54,7 +59,7 @@ func boundedReductionPrefix(rows []ContextMessage, maxRows, maxTokens, maxBytes 
 				next++
 			}
 		}
-		for next < len(rows) && rows[next].Role == "tool" {
+		for next < len(rows) && rows[next].Role == string(api.MessageRoleTool) {
 			next++
 		}
 		batch := rows[end:next]

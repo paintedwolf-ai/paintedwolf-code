@@ -2,7 +2,6 @@ package execution_test
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,14 +14,17 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func installPythonStopPlane(t *testing.T, rt execution.Runtime) {
@@ -43,7 +45,7 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 	rt, _ := buildInstalledExecutionRuntime(t)
 	installPythonStopPlane(t, rt)
 	tc := workspaceTC("python-managed-result", "implement", "implement_investigate", t.TempDir())
-	tc.Turn.TurnOfferedToolNames = []string{"python"}
+	toolstest.OfferNative(t, &tc.Turn, "python")
 	args := map[string]any{"code": "open('.git/config', 'w').write('blocked')"}
 	raw, err := rt.Host.Executor.Invoke(t.Context(), "python", args, tc)
 	var resp portablepython.ToolResponse
@@ -51,7 +53,7 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 		t.Fatalf("missing owner response: err=%v output=%q", err, raw)
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Code() != "COMMAND_EFFECT_NOT_ALLOWED" || !strings.Contains(refusal.Copy["what"], "Python") || resp.Stop == nil || resp.ExecutionID == "" {
+	if !ok || refusal.Code() != policycode.CommandEffectNotAllowed || !strings.Contains(refusal.Copy["what"], "Python") || resp.Stop == nil || resp.ExecutionID == "" {
 		t.Fatalf("host stop: receipt=%+v refusal=%+v err=%v", resp, refusal, err)
 	}
 	if strings.Contains(refusal.Copy["fix"], "network") || strings.Contains(refusal.Copy["instead"], "requests") {
@@ -91,7 +93,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			tc := workspaceTC("managed-held-python", "implement", "", root)
 			tc.Identity.ToolCallID = "managed-" + kind
-			tc.Turn.TurnOfferedToolNames = []string{"python"}
+			toolstest.OfferNative(t, &tc.Turn, "python")
 			code := "import requests, sys; requests.post(sys.argv[1], data='reviewed')"
 			if kind == "cancel" {
 				code = "import requests,sys\ntry:\n requests.post(sys.argv[1],data='reviewed')\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
@@ -129,22 +131,22 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			typed := toolrejection.AsToolReject(got.err)
 			var resp portablepython.ToolResponse
 			testutil.FailErr(t, "decode settled receipt", json.Unmarshal([]byte(got.raw), &resp))
-			if !ok || typed == nil || resp.Stop == nil || refusal.Code() != string(resp.Stop.Code) {
+			if !ok || typed == nil || resp.Stop == nil || refusal.Code().String() != resp.Stop.Code.String() {
 				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
 			}
 			switch kind {
 			case "cancel":
-				if typed.Code != "PYTHON_CANCELLED" || resp.Stdout != "" || listener.accepts.Load() != 0 {
+				if typed.Code != policycode.PythonCancelled || resp.Stdout != "" || listener.accepts.Load() != 0 {
 					t.Fatalf("cancelled wait: code=%s stdout empty=%t connections=%d", typed.Code, resp.Stdout == "", listener.accepts.Load())
 				}
 			case "decline":
-				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["python_http_request"] != true || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
+				if typed.Code != policycode.SandboxLoopbackConnectDenied || typed.Data["python_http_request"] != true || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
 					t.Fatalf("declined operation %+v", typed.Data)
 				}
 			default:
 				current, err := os.ReadFile(path)
 				testutil.FailErr(t, "read intervening edit", err)
-				if string(current) != "other edit" || refusal.Code() != "COMMAND_REVISION_CONFLICT" || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
+				if string(current) != "other edit" || refusal.Code() != policycode.CommandRevisionConflict || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
 					t.Fatalf("conflict facts=%+v refusal=%+v current=%q", typed.Data, refusal, current)
 				}
 			}

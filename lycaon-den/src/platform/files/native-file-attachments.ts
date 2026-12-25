@@ -1,5 +1,6 @@
 /** Pick Linux desktop attachments through the portal to avoid WebKitGTK's in-process chooser. */
 
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { nativePathDialog, type NativePick } from "./native-path-dialog.ts";
 
@@ -47,7 +48,7 @@ function inferMimeFromFilename(name: string): string {
  * brokered `org.freedesktop.portal.FileChooser` (`pick_paths`/`pick_path`) instead.
  */
 export function shouldUseNativeFileAttachmentPicker(): boolean {
-  return isTauriRuntime() && tauriPlatform() === "linux";
+  return isTauriRuntime() && tauriPlatform() === TAURI_PLATFORM.LINUX;
 }
 
 let multiPickInFlight = false;

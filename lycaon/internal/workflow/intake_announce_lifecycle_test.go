@@ -22,7 +22,7 @@ func TestDeclaredIntakeStartAnnouncesChoiceCard(t *testing.T) {
 				Intake:             []string{"change_size"},
 				CompleteWhen:       "gates_satisfied",
 				Gates:              []string{"user_decision_received:change_size"},
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 				Next:               "done",
 			},
 			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
@@ -43,7 +43,7 @@ func TestDeclaredIntakeStartAnnouncesChoiceCard(t *testing.T) {
 	if meta == nil || meta.PhaseID != "change_size" {
 		t.Fatalf("card phase_id = %#v want change_size", meta)
 	}
-	if meta.ResponseType != api.FeedbackResponseType(workflowdef.FeedbackResponseSingleChoice) {
+	if meta.ResponseType != api.FeedbackResponseSingleChoice {
 		t.Fatalf("response_type = %q want single_choice", meta.ResponseType)
 	}
 	if len(meta.Options) < 2 {
@@ -81,7 +81,7 @@ func TestDeclaredMultiKeyIntakeSequentialCards(t *testing.T) {
 					"user_decision_received:change_size",
 					"user_decision_received:breaking_change",
 				},
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 				Next:               "done",
 			},
 			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},

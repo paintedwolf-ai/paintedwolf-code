@@ -17,7 +17,7 @@ func assignActivityFallbacks(groups []activityGroup, byKey map[activityKey]int, 
 		if c.failed+c.refused+c.interrupted+c.waiting+c.closed+c.recovered == 0 {
 			continue
 		}
-		if activityPresentation(g.input).role == "container" && hasAssignedDescendant[g.key] {
+		if g.rule.role == "container" && hasAssignedDescendant[g.key] {
 			continue
 		}
 		primary[i] = true

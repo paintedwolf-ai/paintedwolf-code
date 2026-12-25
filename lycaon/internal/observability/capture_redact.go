@@ -1,6 +1,10 @@
 package observability
 
 import (
+	"encoding/json"
+	"regexp"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,10 +34,24 @@ func redactCaptureText(s string, catalogRedactor CaptureRedactor) string {
 	return s
 }
 
-// redactCaptureFloor covers named fields before catalog screening.
+// Embedded JSON fragments can appear inside plain diagnostic text.
+var jsonMemberRE = regexp.MustCompile(`("(?:\\.|[^"\\])*")\s*:\s*"(?:\\.|[^"\\])*"`)
+
 func redactCaptureFloor(s string) string {
-	s = RedactString(s)
-	return jsonSecretFieldRE.ReplaceAllString(s, `"$1":"`+redacted+`"`)
+	if trimmed := strings.TrimSpace(s); strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		if json.Valid([]byte(s)) {
+			return redactJSONSpans(s)
+		}
+	}
+	s = jsonMemberRE.ReplaceAllStringFunc(s, func(member string) string {
+		key := jsonMemberRE.FindStringSubmatch(member)[1]
+		var name string
+		if json.Unmarshal([]byte(key), &name) != nil || captureCredential(name) {
+			return key + `:"` + redacted + `"`
+		}
+		return member
+	})
+	return RedactString(s)
 }
 
 // RedactCaptureJSON structurally scrubs a complete body before catalog screening.
@@ -41,7 +59,7 @@ func RedactCaptureJSON(raw []byte) string {
 	if len(raw) == 0 {
 		return ""
 	}
-	return RedactCaptureText(string(ScrubJSON(raw)))
+	return RedactCaptureText(string(raw))
 }
 
 // RedactCaptureValue scrubs a structured capture value.

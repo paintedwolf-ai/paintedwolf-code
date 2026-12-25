@@ -25,14 +25,14 @@ func TestGrantKeyVariesWithSocketAndDirectBoundary(t *testing.T) {
 			},
 		},
 	}
-	k0 := hitl.GrantKey(base)
+	k0 := hitl.GrantKey(base).String()
 
 	withSockets := base
 	withSockets.Sockets.SocketGrants = []confine.SocketGrant{{
 		ApprovedPath: "/run/a.sock", ResolvedPath: "/run/a.sock",
 		Binding: socketref.Binding{Enforcement: socketref.RetainedObject, ID: "service-a"},
 	}}
-	if hitl.GrantKey(withSockets) == k0 {
+	if hitl.GrantKey(withSockets).String() == k0 {
 		t.Fatal("socket boundary must change GrantKey")
 	}
 
@@ -41,21 +41,21 @@ func TestGrantKeyVariesWithSocketAndDirectBoundary(t *testing.T) {
 		ApprovedPath: "/run/b.sock", ResolvedPath: "/run/b.sock",
 		Binding: socketref.Binding{Enforcement: socketref.RetainedObject, ID: "service-b"},
 	}}
-	if hitl.GrantKey(otherSocket) == hitl.GrantKey(withSockets) {
+	if hitl.GrantKey(otherSocket).String() == hitl.GrantKey(withSockets).String() {
 		t.Fatal("a different socket boundary must change GrantKey")
 	}
 
 	displayOnly := base
 	displayOnly.Execution.Contained.SocketPathsDigest = "display-digest"
 	displayOnly.Execution.Contained.SocketCount = 1
-	if hitl.GrantKey(displayOnly) != k0 {
+	if hitl.GrantKey(displayOnly).String() != k0 {
 		t.Fatal("socket display projection must not create grant authority")
 	}
 
 	direct := base
 	direct.Execution.Contained.Egress = hitl.ContainedEgressDirectIP
 	direct.Execution.Contained.DirectIP = true
-	if hitl.GrantKey(direct) == k0 {
+	if hitl.GrantKey(direct).String() == k0 {
 		t.Fatal("direct IP must change GrantKey")
 	}
 
@@ -64,26 +64,26 @@ func TestGrantKeyVariesWithSocketAndDirectBoundary(t *testing.T) {
 	reordered.Execution.Contained.Roots = []string{"/b", "/a"}
 	same := base
 	same.Execution.Contained.Roots = []string{"/a", "/b"}
-	if hitl.GrantKey(reordered) != hitl.GrantKey(same) {
+	if hitl.GrantKey(reordered).String() != hitl.GrantKey(same).String() {
 		t.Fatal("root order must not change GrantKey")
 	}
 
 	withCapability := base
 	withCapability.Resources.HostResources = []string{"local-db"}
-	if hitl.GrantKey(withCapability) == k0 {
+	if hitl.GrantKey(withCapability).String() == k0 {
 		t.Fatal("resolved host-resource ids must change GrantKey")
 	}
 	reorderedHostResources := base
 	reorderedHostResources.Resources.HostResources = []string{"docker", "local-db", "docker"}
 	sameHostResources := base
 	sameHostResources.Resources.HostResources = []string{"local-db", "docker"}
-	if hitl.GrantKey(reorderedHostResources) != hitl.GrantKey(sameHostResources) {
+	if hitl.GrantKey(reorderedHostResources).String() != hitl.GrantKey(sameHostResources).String() {
 		t.Fatal("host-resource identity must be set-stable")
 	}
 
 	withFamily := withCapability
 	withFamily.Resources.HostResourceFamilies = []string{"data-tools"}
-	if hitl.GrantKey(withFamily) == hitl.GrantKey(withCapability) {
+	if hitl.GrantKey(withFamily).String() == hitl.GrantKey(withCapability).String() {
 		t.Fatal("host-resource family must change policy-relevant action identity")
 	}
 
@@ -95,7 +95,7 @@ func TestGrantKeyVariesWithSocketAndDirectBoundary(t *testing.T) {
 	otherTypedPermit.Execution.Contained.BoundaryPermits = []hitl.BoundaryPermit{{
 		Kind: "local_service.unix_socket", Digest: "pipe-a", Count: 1,
 	}}
-	if hitl.GrantKey(withTypedPermit) != hitl.GrantKey(otherTypedPermit) {
+	if hitl.GrantKey(withTypedPermit).String() != hitl.GrantKey(otherTypedPermit).String() {
 		t.Fatal("typed permits changed GrantKey")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -129,7 +130,7 @@ func TestEvaluateBlockToolArgsInvalidCopyBranches(t *testing.T) {
 			if gc.Invocation.Tool == "" {
 				gc.Invocation.Tool = "command"
 			}
-			gc.ObservedRejectCode = "TOOL_ARGS_INVALID"
+			gc.ObservedRejectCode = policycode.ToolArgsInvalid
 			gc.Invocation.ArgValidationErrors = []string{"TOOL_ARGS_INVALID"}
 			tc.data["argument_schema_tool"] = gc.Invocation.Tool
 			gc.PutRejectData("TOOL_ARGS_INVALID", tc.data)
@@ -139,7 +140,7 @@ func TestEvaluateBlockToolArgsInvalidCopyBranches(t *testing.T) {
 			if !res.Enforced || res.Decision == nil {
 				t.Fatalf("want 1 enforced decision, got %#v", res)
 			}
-			if res.Decision.Code != "TOOL_ARGS_INVALID" {
+			if res.Decision.Code != policycode.ToolArgsInvalid {
 				t.Fatalf("code = %q, want TOOL_ARGS_INVALID", res.Decision.Code)
 			}
 			copyObj := res.Decision.Copy

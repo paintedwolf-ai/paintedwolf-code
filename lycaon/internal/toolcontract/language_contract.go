@@ -23,4 +23,9 @@ type ResourceLimit struct {
 	BoundaryModel    string   `json:"boundary_model"`
 	Overflow         string   `json:"overflow"`
 	BoundaryFixtures []string `json:"boundary_fixtures"`
+	// MemoryAccount names the program memory account this limit bounds.
+	MemoryAccount string `json:"memory_account,omitempty"`
+	// RecordScoped marks a budget one search record spends, so a stop on it
+	// ends that record's input rather than the whole search.
+	RecordScoped bool `json:"record_scoped,omitempty"`
 }

@@ -45,7 +45,7 @@ func ParseOpengrepJSON(r io.Reader) (*Result, error) {
 		return nil, fmt.Errorf("opengrep_json: top-level value must be an object")
 	}
 	result := &Result{
-		Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
+		Categories: SecurityCategories(api.ScanCategorySAST),
 		Findings:   []api.SecurityFinding{},
 	}
 	var warnings []api.ScanWarning

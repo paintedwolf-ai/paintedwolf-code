@@ -5,8 +5,19 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
+
+func profileForKind(t *testing.T, kind string, base providerprofile.Profile) providerprofile.Profile {
+	t.Helper()
+	spec, ok := providerkind.Lookup(kind)
+	if !ok {
+		t.Fatalf("unknown provider kind %q", kind)
+	}
+	base.ModelIDNamespace = spec.ModelIDNamespace
+	return base
+}
 
 func TestGLMFlashAliasWireEfforts(t *testing.T) {
 	withThinkingRules(t, bundledThinkingRules(t))
@@ -15,8 +26,8 @@ func TestGLMFlashAliasWireEfforts(t *testing.T) {
 		model   string
 		profile providerprofile.Profile
 	}{
-		{"fireworks", "accounts/fireworks/routers/glm-flash-latest", providerprofile.Fireworks()},
-		{"litellm", "glm-flash-latest", providerprofile.Litellm()},
+		{"fireworks", "accounts/fireworks/routers/glm-flash-latest", profileForKind(t, "fireworks", providerprofile.Fireworks())},
+		{"litellm", "glm-flash-latest", profileForKind(t, "litellm-proxy", providerprofile.Litellm())},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			p := New("fixture", "https://example.invalid/v1", "fixture", nil).WithProfile(route.profile)

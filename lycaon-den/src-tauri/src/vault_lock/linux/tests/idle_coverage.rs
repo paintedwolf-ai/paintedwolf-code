@@ -80,9 +80,10 @@ fn neither_lock_observation_nor_an_idle_observer_leaves_presence_unavailable() {
         );
         assert_eq!(status.mode, StepAwayMode::Unavailable);
         assert!(!h.allowed());
-        assert!(status
-            .confirmation_refusal()
-            .is_some_and(|reason| reason.contains("neither")));
+        assert_eq!(
+            status.confirmation_refusal_kind(),
+            Some(super::super::state::ConfirmationRefusal::AwaySourcesUnavailable)
+        );
     });
 }
 

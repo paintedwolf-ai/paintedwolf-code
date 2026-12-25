@@ -1,9 +1,16 @@
 package briefing
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // SourceReasoning is the source kind of the model's own reasoning excerpt.
 const SourceReasoning = "reasoning"
+
+// WorkerResultQuestion is the template id of the worker round summary.
+const WorkerResultQuestion = "worker_result"
 
 // Evidence quality values a reasoning item implies, as the wire declares them.
 const (
@@ -14,16 +21,6 @@ const (
 )
 
 const reasoningItemKey = "assistant_reasoning"
-
-// WorkerResultQuestion is the template id of the worker round summary.
-const WorkerResultQuestion = "worker_result"
-
-// reasoningQuestions are the templates whose question is about intent. Only
-// they may carry a reasoning item; Canonical refuses it anywhere else.
-var reasoningQuestions = map[string]bool{
-	purposeTemplate.ID:   true,
-	WorkerResultQuestion: true,
-}
 
 // ReasoningEvidence is a section's reasoning item, the text its prompt
 // receives, and the quality flags the input implies.
@@ -41,6 +38,7 @@ func ReasoningItem(in ReasoningInput, audience string) ReasoningEvidence {
 		text, ref = in.Excerpt.Text, in.Excerpt.Ref
 	}
 	item, clamped := boundedItem(reasoningItemKey, RoleContext, SourceReasoning, ref, text, sectionRunes, in.Gap, audience)
+	item.TextForm = api.BriefingTextFormProse
 	var quality []string
 	sent := item.Inclusion == IncludedWhole || item.Inclusion == IncludedTruncated
 	if excerpt := in.Excerpt; excerpt != nil && sent {

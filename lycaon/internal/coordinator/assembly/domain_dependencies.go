@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/heldcall"
@@ -21,6 +20,7 @@ type promptSurfaceDeps struct {
 	EffectivePromptSurface  func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
 	ImplementSessionState   func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	ModelVision             func(context.Context, *api.Session) bool
 	ExecutionModes          *surface.ExecutionModeStateStore
 	Selection               SelectionSource
@@ -48,8 +48,7 @@ type turnContextDeps struct {
 	PeerReservations  PeerReservationSource
 	ReadMessageWindow inject.MessageWindowReader
 	Deliveries        Deliveries
-	SkillPointer      func(sessionID string) *turnload.SkillRank
-	SkillPreload      func(sessionID string) *turnload.SkillPreload
+	Skills            SkillSource
 	SynthesisEvidence SynthesisEvidenceSource
 	TurnSourceBriefs  func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	Workers           Workers
@@ -72,6 +71,7 @@ type promptProjection interface {
 	toolAddressable(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch, string) bool
 	turnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, []api.Message, *TurnAssemblyScratch) (prompts.Reader, error)
 	workerTurnReader(context.Context, *api.Session, inject.CoordinatorTurnFrame, *TurnAssemblyScratch) (prompts.Reader, error)
+	withWorkspaceRoots(context.Context, *api.Session, prompts.Reader, *TurnAssemblyScratch) prompts.Reader
 	workspaceRootsForTurn(context.Context, *api.Session, *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool)
 }
 
@@ -81,6 +81,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		EffectivePromptSurface:  snapshot.EffectivePromptSurface,
 		ImplementSessionState:   snapshot.ImplementSessionState,
 		Limits:                  snapshot.Limits,
+		WorkerSummaryMaxChars:   snapshot.WorkerSummaryMaxChars,
 		ModelVision:             snapshot.ModelVision,
 		ExecutionModes:          snapshot.ExecutionModes,
 		Selection:               snapshot.Selection,
@@ -123,8 +124,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		PeerReservations:  snapshot.PeerReservations,
 		ReadMessageWindow: snapshot.ReadMessageWindow,
 		Deliveries:        snapshot.Deliveries,
-		SkillPointer:      snapshot.SkillPointer,
-		SkillPreload:      snapshot.SkillPreload,
+		Skills:            snapshot.Skills,
 		SynthesisEvidence: snapshot.SynthesisEvidence,
 		TurnSourceBriefs:  snapshot.TurnSourceBriefs,
 		Workers:           snapshot.Workers,

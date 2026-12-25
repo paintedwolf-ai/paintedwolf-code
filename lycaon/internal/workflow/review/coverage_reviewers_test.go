@@ -2,6 +2,7 @@ package review_test
 
 import (
 	context "context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
 	toolrejection "github.com/lycaon/lycaon/internal/toolrejection"
 	api "github.com/lycaon/lycaon/pkg/api"
@@ -17,7 +18,7 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 	assignment := binding.Subject
 	err = mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, nil)
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || rejected.Code != "COMPLETE_LEG_COVERAGE_INVALID" || rejected.Data["assignment"] == nil {
+	if rejected == nil || rejected.Code != policycode.CompleteLegCoverageInvalid || rejected.Data["assignment"] == nil {
 		t.Fatalf("missing structured repair: %v", err)
 	}
 	review := &api.CoverageReview{Revision: assignment.Facts.Revision, Assessments: []api.CoverageAssessment{}}

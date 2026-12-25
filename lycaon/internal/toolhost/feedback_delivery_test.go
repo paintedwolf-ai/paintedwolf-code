@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -68,7 +69,7 @@ func TestCommandFeedbackDeliveryFailurePreservesActualPartialResult(t *testing.T
 				env.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 					result, err := evaluate(ctx, plan, ports)
 					original = toolrejection.AsToolReject(err)
-					if original == nil || original.Code != "COMMAND_LIMIT_EXCEEDED" {
+					if original == nil || original.Code != policycode.CommandLimitExceeded {
 						t.Fatalf("real owner did not stop at limit: %+v %v", result, err)
 					}
 					if mode == "capacity" {
@@ -91,8 +92,8 @@ func TestCommandFeedbackDeliveryFailurePreservesActualPartialResult(t *testing.T
 				if native {
 					statement, subject = "cut", "request"
 				}
-				assertCommandRefusalDiagnostic(t, result.Stderr, statement, subject, original.Code)
-				if result.Refusal == nil || result.Refusal.Code != original.Code || result.Refusal.Feedback != "" || result.Refusal.Details != nil || result.Refusal.DeliveryFailure == nil || result.Refusal.DeliveryFailure.Kind != mode || result.CompletedEffects != 1 || result.UncertainEffects != 0 || result.Status == 0 || result.State == "completed" || result.Stdout != "" {
+				assertCommandRefusalDiagnostic(t, result.Stderr, statement, subject, original.Code.String())
+				if result.Refusal == nil || result.Refusal.Code != original.Code.String() || result.Refusal.Feedback != "" || result.Refusal.Details != nil || result.Refusal.DeliveryFailure == nil || result.Refusal.DeliveryFailure.Kind != mode || result.CompletedEffects != 1 || result.UncertainEffects != 0 || result.Status == 0 || result.State == "completed" || result.Stdout != "" {
 					t.Fatalf("partial result changed: %+v", result)
 				}
 				failure := result.Refusal.DeliveryFailure

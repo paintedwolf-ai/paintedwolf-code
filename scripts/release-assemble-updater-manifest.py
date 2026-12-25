@@ -11,7 +11,7 @@ import sys
 
 from release_semver import parse
 from release_distribution_contract.platforms import load_platforms, public_updaters
-from update_keys import load_registry, release_binding
+from update_keys import UpdaterFragment, load_registry, release_binding
 from updater_signature import require_version
 
 
@@ -45,7 +45,7 @@ def main() -> int:
             if path.is_symlink():
                 fail(f"{path.name} must not be a symlink")
             fragment = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(fragment, dict) or set(fragment) != {"platform", "signature", "updater_artifact", "update_keys"}:
+            if not isinstance(fragment, dict) or set(fragment) != UpdaterFragment.__required_keys__:
                 fail(f"{path.name} has an unsupported fragment shape")
             if fragment["update_keys"] != binding:
                 fail(f"{path.name} signing and embedded key generations disagree")

@@ -49,8 +49,14 @@ var approvals = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		const gate = "github.com/lycaon/lycaon/internal/gate"
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == gate && name == "Posture" && len(call.Args) == 1 {
+			if !f.Imports(gate) {
+				continue
+			}
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				if len(call.Args) != 1 || invariants.CalleeName(call) != "Posture" {
+					return
+				}
+				if id, ok := r.Qualified(f, call.Fun); ok && id.Is(gate, "Posture") {
 					r.ReportAt(call.Pos(), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
 				}
 			})
@@ -89,12 +95,13 @@ var concurrency = []invariants.Invariant{{
 }}
 
 var isolation = []invariants.Invariant{{
-	// Isolation codes come from the outcome registry's constants.
+	// Isolation codes come from the outcome registry, whose policy code
+	// values are generated from the catalog.
 	Name:    "isolation-codes-have-one-registry",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if f.Rel == "internal/isolation/outcomes.go" {
+			if f.Rel == "internal/isolation/outcomes.go" || f.Rel == "internal/policycode/codes.generated.go" || f.Rel == "internal/policycode/stock.generated.go" {
 				continue
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
@@ -178,7 +185,7 @@ var bootRecovery = []invariants.Invariant{{
 				if call, ok := n.(*ast.CallExpr); ok {
 					name := invariants.CalleeName(call)
 					if (strings.HasPrefix(name, "Recover") || strings.HasPrefix(name, "runRecover")) &&
-						!insideEntry(f, stack) {
+						!insideEntry(r, f, stack) {
 						r.ReportAt(call.Pos(), "calls %s inline; register a bootrecovery.Entry", name)
 					}
 				}
@@ -189,14 +196,17 @@ var bootRecovery = []invariants.Invariant{{
 	},
 }}
 
-func isRecoveryEntry(f *invariants.GoFile, lit *ast.CompositeLit) bool {
-	pkg, name, ok := f.Qualified(lit.Type)
-	return ok && pkg == bootRecoveryPkg && name == "Entry"
+func isRecoveryEntry(r *invariants.Run, f *invariants.GoFile, lit *ast.CompositeLit) bool {
+	if invariants.TypeName(lit.Type) != "Entry" {
+		return false
+	}
+	id, ok := r.Qualified(f, lit.Type)
+	return ok && id.Is(bootRecoveryPkg, "Entry")
 }
 
-func insideEntry(f *invariants.GoFile, stack []ast.Node) bool {
+func insideEntry(r *invariants.Run, f *invariants.GoFile, stack []ast.Node) bool {
 	for _, n := range stack {
-		if lit, ok := n.(*ast.CompositeLit); ok && isRecoveryEntry(f, lit) {
+		if lit, ok := n.(*ast.CompositeLit); ok && isRecoveryEntry(r, f, lit) {
 			return true
 		}
 	}
@@ -218,15 +228,16 @@ var person = []invariants.Invariant{{
 		{Key: "internal/projectsource:SourceMutationJournal.insertWith", Reason: "user file mutations journal their person"},
 	},
 	Check: func(r *invariants.Run) {
+		acting := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/people", Name: "Acting"}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			if invariants.Under(f, "internal/people") {
 				continue
 			}
 			f.Funcs(func(fn *ast.FuncDecl) {
 				calls := false
-				f.Calls(fn.Body, func(_ *ast.CallExpr, pkg, name string) {
-					calls = calls || pkg == "github.com/lycaon/lycaon/internal/people" && name == "Acting"
-				})
+				r.RefsTo(f, fn.Body, func(invariants.Reference) {
+					calls = true
+				}, acting)
 				if key := f.Dir + ":" + invariants.FuncName(fn); calls && !r.Exempt(key) {
 					r.Report("%s: people.Acting credits the host's person outside admitted authorship", key)
 				}
@@ -290,9 +301,15 @@ var person = []invariants.Invariant{{
 			})
 		}
 		r.Expect(len(methods), "generated operations")
+		registerRoot := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/api", Name: "registerRootOperation"}
 		for _, f := range files {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if invariants.CalleeName(call) != "registerRootOperation" || len(call.Args) < 2 {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "registerRootOperation used as a value; its arguments cannot be checked")
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) < 2 {
 					return
 				}
 				op, ok := call.Args[1].(*ast.Ident)
@@ -301,7 +318,7 @@ var person = []invariants.Invariant{{
 				} else if methods[op.Name] != "GET" {
 					r.ReportAt(call.Pos(), "%s is %q; root operations must be reads", op.Name, methods[op.Name])
 				}
-			})
+			}, registerRoot)
 		}
 	},
 }}

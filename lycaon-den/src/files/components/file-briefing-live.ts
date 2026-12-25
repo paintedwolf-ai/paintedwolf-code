@@ -3,6 +3,7 @@ import type {
   FileBriefingResponse,
   SourceChange,
 } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 
 export type LiveFileBriefing = FileBriefingResponse & {
   stale: boolean;
@@ -189,7 +190,7 @@ export function markFileBriefingSourceChanged(
   const id = projectId.trim();
   if (!id || !event.root_id) return;
   markBriefingPathChanged(id, event.root_id, event.path, event.after_sha256);
-  if (event.from_path && event.op === "rename") {
+  if (event.from_path && event.op === SOURCE_CHANGE_OP.RENAME) {
     markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path);
   }
 }

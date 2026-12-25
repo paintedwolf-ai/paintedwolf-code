@@ -12,6 +12,9 @@ from native_bench import Client
 from tokenizers import Tokenizer
 
 
+MASKING_MODES = {"on": (True,), "off": (False,), "both": (True, False)}
+
+
 def periodic_tail(tokens):
     for window, start, end in ((64, 1, 16), (512, 17, 128)):
         if len(tokens) < window or len(tokens) % 32:
@@ -59,7 +62,7 @@ def main():
     parser.add_argument("--artifact-id", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--masking", choices=("on", "off", "both"), default="both")
+    parser.add_argument("--masking", choices=tuple(MASKING_MODES), default="both")
     args = parser.parse_args()
     settings = json.loads((args.model / "generation_config.json").read_text())
     tokenizer = Tokenizer.from_file(str(args.model / "tokenizer.json"))
@@ -79,7 +82,7 @@ def main():
         with args.output.open("x") as output:
             for seed in args.seeds:
                 for name, fixture in fixtures:
-                    for masked in {"on": (True,), "off": (False,), "both": (True, False)}[args.masking]:
+                    for masked in MASKING_MODES[args.masking]:
                         client.call("clear_prefix")
                         for mode in ("cold", "cached"):
                             request_id += 1

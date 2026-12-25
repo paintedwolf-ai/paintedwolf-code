@@ -4,8 +4,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/grounding"
-	"github.com/lycaon/lycaon/internal/guidance"
+
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func applyCircuitBreaker(state *grounding.UngroundedCounter, verdict grounding.GroundingVerdict, cfg grounding.GroundingConfig) {
@@ -26,7 +27,7 @@ func TestCircuitBreakerEscalatesInBlockMode(t *testing.T) {
 	cfg.CircuitBreaker.MaxConsecutiveUngrounded = 2
 	cfg.CircuitBreaker.EscalateMode = "block"
 	state := grounding.UngroundedCounter{}
-	verdict := grounding.GroundingVerdict{OK: false, Code: grounding.CoordinatorUngroundedClaimCode}
+	verdict := grounding.GroundingVerdict{OK: false, Code: policycode.CoordinatorUngroundedClaim.String()}
 	applyCircuitBreaker(&state, verdict, cfg)
 	applyCircuitBreaker(&state, verdict, cfg)
 	if !state.Escalated {
@@ -61,13 +62,13 @@ func TestObservedVerdictSetsTheFactsItsRuleReads(t *testing.T) {
 		code string
 		want facts
 	}{
-		{grounding.CoordinatorEscalatedCode, facts{escalated: true, claims: true, ledgerJob: true}},
-		{grounding.AmbientGroundingEscalatedCode, facts{escalated: true, ledgerJob: true}},
-		{grounding.CoordinatorUngroundedClaimCode, facts{claims: true}},
-		{grounding.CoordinatorCriteriaUnmetCode, facts{claims: true, ledgerJob: true}},
-		{grounding.AmbientUngroundedCompletionCode, facts{auditUngrounded: true}},
-		{guidance.InvestHandleNotObservedCode, facts{auditUngrounded: true, ledgerJob: true, surface: "implement_investigate"}},
-		{guidance.SynthHandleNotInLegsCode, facts{auditUngrounded: true, ledgerJob: true, surface: "implement_dispatch"}},
+		{policycode.CoordinatorGroundingEscalated.String(), facts{escalated: true, claims: true, ledgerJob: true}},
+		{policycode.AmbientGroundingEscalated.String(), facts{escalated: true, ledgerJob: true}},
+		{policycode.CoordinatorUngroundedClaim.String(), facts{claims: true}},
+		{policycode.CoordinatorCriteriaUnmet.String(), facts{claims: true, ledgerJob: true}},
+		{policycode.AmbientUngroundedCompletion.String(), facts{auditUngrounded: true}},
+		{policycode.InvestHandleNotObserved.String(), facts{auditUngrounded: true, ledgerJob: true, surface: "implement_investigate"}},
+		{policycode.SynthHandleNotInLegs.String(), facts{auditUngrounded: true, ledgerJob: true, surface: "implement_dispatch"}},
 	} {
 		gc := &oar.GuardContext{}
 		// The ledger fact starts set so a verdict that clears it is seen.
@@ -87,7 +88,7 @@ func TestObservedVerdictSetsTheFactsItsRuleReads(t *testing.T) {
 	}
 
 	settled := &oar.GuardContext{}
-	grounding.ObserveVerdict(settled, grounding.GroundingVerdict{OK: true, Code: grounding.CoordinatorEscalatedCode})
+	grounding.ObserveVerdict(settled, grounding.GroundingVerdict{OK: true, Code: policycode.CoordinatorGroundingEscalated.String()})
 	if settled.Grounding.GroundingEscalated || len(settled.RejectData) != 0 {
 		t.Fatalf("a passing verdict set facts: %+v", settled.Grounding)
 	}
@@ -96,7 +97,7 @@ func TestObservedVerdictSetsTheFactsItsRuleReads(t *testing.T) {
 func TestDefaultConfigFlagsWithoutHardBlock(t *testing.T) {
 	cfg := grounding.DefaultGroundingConfig()
 	state := grounding.UngroundedCounter{}
-	verdict := grounding.GroundingVerdict{OK: false, Code: grounding.AmbientUngroundedCompletionCode}
+	verdict := grounding.GroundingVerdict{OK: false, Code: policycode.AmbientUngroundedCompletion.String()}
 	for range 10 {
 		applyCircuitBreaker(&state, verdict, cfg)
 	}

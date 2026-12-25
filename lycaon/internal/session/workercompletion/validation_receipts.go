@@ -2,7 +2,9 @@ package workercompletion
 
 import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/verification"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // currentValidationReceipts selects the last settled result of each current check.
@@ -14,7 +16,7 @@ func currentValidationReceipts(proof WorkerCompletionProof) []WorkerInvocationRe
 			continue
 		}
 		if proof.Verification.Valid() && proof.Verification.Method == verification.Inspection {
-			if receipt.Tool == "complete_leg" {
+			if receipt.Tool == toolcontract.ToolCompleteLeg {
 				out = append(out, receipt)
 			}
 			continue
@@ -31,4 +33,20 @@ func currentValidationReceipts(proof WorkerCompletionProof) []WorkerInvocationRe
 		}
 	}
 	return out
+}
+
+// WithObservationFreshness verifies the current result of each selected check.
+// A stale result still supersedes prior attempts. Keep all retained receipts intact.
+func (proof WorkerCompletionProof) WithObservationFreshness(fresh func(string) bool) WorkerCompletionProof {
+	for _, receipt := range currentValidationReceipts(proof) {
+		if receipt.Verdict == api.SourceVerdictPassed && validationReceipt(receipt, proof) &&
+			(receipt.CheckID == "" || !fresh(receipt.CheckID)) {
+			proof.Verification = &verification.Assessment{
+				Method: verification.Blocked,
+				Reason: "The check's workspace observations are stale or unavailable.",
+			}
+			break
+		}
+	}
+	return proof
 }

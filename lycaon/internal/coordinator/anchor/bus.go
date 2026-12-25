@@ -106,7 +106,7 @@ func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial En
 	if !reg.WhenMatches(binding, gc) {
 		return
 	}
-	opts := append(partial.KickOptions(), targetKickOption(binding, reg))
+	opts := append(partial.KickOptions(), bindingKickOptions(binding, reg)...)
 	if id == PhaseEntered || id == ProjectRootsChanged || id == ProjectPostureChanged {
 		b.kicks.QueueDeferredLatest(sessionID, id.String(), binding.Render, opts...)
 		return
@@ -114,11 +114,15 @@ func (b *Bus) EmitMatch(ctx context.Context, sessionID string, id ID, partial En
 	b.kicks.QueueDeferred(sessionID, binding.Render, opts...)
 }
 
-func targetKickOption(binding *Binding, reg *Registry) kick.KickOption {
-	if binding != nil && strings.TrimSpace(binding.HintCode) != "" {
-		return kick.WithHintTarget(binding.HintCode, reg.RenderHint)
+func bindingKickOptions(binding *Binding, reg *Registry) []kick.KickOption {
+	if strings.TrimSpace(binding.HintCode) != "" {
+		return []kick.KickOption{kick.WithHintTarget(binding.HintCode, reg.RenderHint)}
 	}
-	return kick.WithTemplateTarget()
+	opts := []kick.KickOption{kick.WithTemplateTarget(binding.Parts)}
+	if binding.CurrentRoots {
+		opts = append(opts, kick.WithCurrentRoots())
+	}
+	return opts
 }
 
 // HasLatest reports whether a latest-lifecycle inform is still queued or staged for sessionID.
@@ -154,7 +158,7 @@ func (b *Bus) EmitEager(ctx context.Context, sessionID string, id ID, data map[s
 	if err != nil || binding == nil || strings.TrimSpace(binding.Render) == "" {
 		return
 	}
-	b.kicks.QueueEager(sessionID, binding.Render, data, targetKickOption(binding, reg))
+	b.kicks.QueueEager(sessionID, binding.Render, data, bindingKickOptions(binding, reg)...)
 }
 
 // Drop removes a queued or staged inform.

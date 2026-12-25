@@ -89,7 +89,9 @@ func NewMCPProviderWithDistro(t *testing.T, distroBody string, projectMCP bool, 
 	for _, opt := range opts {
 		opt(&deps)
 	}
-	return hostapi.NewServer(RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken), reg
+	srv := hostapi.NewServer(RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
+	return srv, reg
 }
 
 // A project overlay may not switch on a local subprocess. Enabling a stdio server is

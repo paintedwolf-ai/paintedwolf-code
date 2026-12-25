@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testsetup/dns"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -412,7 +413,7 @@ func (f *redirectRouteFixture) denyHop1AfterCancellation(t *testing.T, tc *tools
 	tc.Identity.ToolCallID = "hop1-denied"
 	_, err := Perform(t.Context(), Deps{Boundary: testBoundary()}, args, *tc, opts)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if reject == nil || reject.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("denied redirect hop error = %v (reject=%+v), want HTTP_REQUEST_HOST_DENIED", err, reject)
 	}
 	if f.originRequests.Load() != 2 || f.originBytes.Load() != int32(2*len("hop0-body")) {
@@ -496,7 +497,7 @@ func (f *redirectRouteFixture) hostHeaderAcrossRedirects(t *testing.T, tc *tools
 	beforeTargetReqs := f.targetRequests.Load()
 	tc.Identity.ToolCallID = "vhost-cross-origin-denied"
 	_, err := Perform(t.Context(), Deps{Boundary: testBoundary()}, vhostArgs, *tc, opts)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "HTTP_REQUEST_HOST_DENIED" || reject.Data["host"] != "redirected.example.com" || f.targetRequests.Load() != beforeTargetReqs {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.HttpRequestHostDenied || reject.Data["host"] != "redirected.example.com" || f.targetRequests.Load() != beforeTargetReqs {
 		t.Fatalf("denied cross-origin redirect with host_header: err=%v reject=%+v targetReqsDelta=%d", err, reject, f.targetRequests.Load()-beforeTargetReqs)
 	}
 	allowRedirected = true

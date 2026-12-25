@@ -1,3 +1,4 @@
+import { CONTRIBUTION_RESULT_TREATMENT } from "../../api/vocab.generated.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type {
@@ -341,7 +342,7 @@ export function Crossbar(props: CrossbarProps) {
   const runAction = (command: ContributionCommand) => {
     if (!contributionCommandEnabled(command)) return;
     recordRecentAction(command.id);
-    if (!(command.input?.length || command.interaction || command.result_treatment === "output")) {
+    if (!(command.input?.length || command.interaction || command.result_treatment === CONTRIBUTION_RESULT_TREATMENT.OUTPUT)) {
       props.onClose();
       // Report failures after the panel closes.
       const pid = projectId() || null;

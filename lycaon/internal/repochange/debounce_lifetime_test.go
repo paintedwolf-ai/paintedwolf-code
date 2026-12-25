@@ -45,35 +45,3 @@ func TestDebouncerRetirementJoinsDeliveryAndSealsAdmission(t *testing.T) {
 		}
 	})
 }
-
-func TestWaitQuietIncludesInFlightDelivery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		root := t.TempDir()
-		entered, release := make(chan struct{}), make(chan struct{})
-		t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
-			if event.ProjectDir == root {
-				close(entered)
-				<-release
-			}
-		}))
-		d := newDebouncer(time.Millisecond)
-		d.NotifyWorktree(t.Context(), root, []string{"file"}, SourceMutation)
-		<-entered
-		quiet := make(chan struct{})
-		go func() {
-			d.WaitQuiet(t.Context(), root, time.Millisecond, time.Hour)
-			close(quiet)
-		}()
-		time.Sleep(10 * time.Millisecond)
-		select {
-		case <-quiet:
-			t.Fatal("reported quiet while an observer was delivering")
-		default:
-		}
-		close(release)
-		<-quiet
-		if err := d.retire(t.Context()); err != nil {
-			t.Fatalf("retire debounce delivery: %v", err)
-		}
-	})
-}

@@ -12,6 +12,13 @@ const MaxInventoryBytes = 64 << 10
 
 var ErrInventory = errors.New("inference: invalid device inventory")
 
+// inventoryBackends declares, for each runtime backend the platform adapter
+// may report, the one device kind it drives.
+var inventoryBackends = map[string]DeviceKind{
+	"mlx":    DeviceKindAppleSilicon,
+	"vulkan": DeviceKindPCI,
+}
+
 type Inventory struct {
 	Protocol int           `json:"protocol"`
 	Backend  string        `json:"backend"`
@@ -41,7 +48,8 @@ func DecodeInventory(raw []byte) (Inventory, error) {
 	if decoder.Decode(new(any)) != io.EOF || inventory.Protocol != 1 || inventory.Devices == nil || len(inventory.Devices) > 32 {
 		return Inventory{}, ErrInventory
 	}
-	if inventory.Backend != "mlx" && inventory.Backend != "vulkan" {
+	backendKind, ok := inventoryBackends[inventory.Backend]
+	if !ok {
 		return Inventory{}, ErrInventory
 	}
 	seen := make(map[string]bool)
@@ -53,7 +61,7 @@ func DecodeInventory(raw []byte) (Inventory, error) {
 		if device.AvailableBytes != nil && *device.AvailableBytes > device.TotalBytes {
 			return Inventory{}, ErrInventory
 		}
-		if inventory.Backend == "mlx" && (device.PhysicalDevice.Kind != "apple_silicon" || !device.UnifiedMemory) || inventory.Backend == "vulkan" && device.PhysicalDevice.Kind != "pci" {
+		if device.PhysicalDevice.Kind != backendKind || device.PhysicalDevice.Kind.HostMemory() && !device.UnifiedMemory {
 			return Inventory{}, ErrInventory
 		}
 		seen[key] = true

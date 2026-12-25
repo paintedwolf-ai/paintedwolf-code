@@ -3,7 +3,6 @@ package worker_test
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -37,7 +36,7 @@ func TestApplyEnqueueDefaultsWriteRequiresRoots(t *testing.T) {
 	}
 }
 
-func TestApplyEnqueueDefaultsDefaultsAgentType(t *testing.T) {
+func TestApplyEnqueueDefaultsRequiresAgentType(t *testing.T) {
 	task := api.WorkerTask{
 		Prompt:    "Inspect the project",
 		Brief:     "Inspect the project",
@@ -45,10 +44,8 @@ func TestApplyEnqueueDefaultsDefaultsAgentType(t *testing.T) {
 		ProjectID: "proj-1",
 	}
 	scope := project.ProjectScope{ProjectID: "proj-1", HasRoots: false}
-	err := worker.ApplyEnqueueDefaults(&task, scope, worker.DefaultWorkersConfig())
-	testutil.FailErr(t, "ApplyEnqueueDefaults", err)
-	if task.AgentType != orchestration.ProfileImplementer {
-		t.Fatalf("AgentType = %q, want %q", task.AgentType, orchestration.ProfileImplementer)
+	if err := worker.ApplyEnqueueDefaults(&task, scope, worker.DefaultWorkersConfig()); err == nil {
+		t.Fatal("expected missing agent_type to fail")
 	}
 }
 

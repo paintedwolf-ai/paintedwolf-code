@@ -3,6 +3,7 @@ package browser
 import (
 	"bytes"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"image"
 	"image/png"
@@ -48,7 +49,7 @@ func wantAssetReject(t *testing.T, rej *browserengine.RejectError, code string) 
 	if rej == nil {
 		t.Fatalf("expected %s, got success", code)
 	}
-	if rej.Code != code {
+	if rej.Code.String() != code {
 		t.Fatalf("code: got %q (%v) want %q", rej.Code, rej.Data, code)
 	}
 }
@@ -171,9 +172,9 @@ func TestAssetCSSServedAndSanitized(t *testing.T) {
 
 func TestAssetFirstErrorRecordedOnce(t *testing.T) {
 	m := newTestAssetMount(t, t.TempDir(), testRenderBudgets(t))
-	m.recordError(&browserengine.RejectError{Code: "RENDER_ASSET_NOT_FOUND", Data: map[string]any{"path": "a.png"}})
-	m.recordError(&browserengine.RejectError{Code: "RENDER_ASSET_DENIED", Data: map[string]any{"path": "b.png"}})
-	if got := m.FirstError(); got == nil || got.Code != "RENDER_ASSET_NOT_FOUND" {
+	m.recordError(&browserengine.RejectError{Code: policycode.RenderAssetNotFound, Data: map[string]any{"path": "a.png"}})
+	m.recordError(&browserengine.RejectError{Code: policycode.RenderAssetDenied, Data: map[string]any{"path": "b.png"}})
+	if got := m.FirstError(); got == nil || got.Code != policycode.RenderAssetNotFound {
 		t.Fatalf("first error: %+v", got)
 	}
 }

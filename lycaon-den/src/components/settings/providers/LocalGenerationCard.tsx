@@ -8,6 +8,7 @@ import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 
 import { LocalModelSelector } from "./LocalModelSelector.tsx";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
+import { LOCAL_RUNTIME_STATE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: SettingsClient;
@@ -23,7 +24,7 @@ type Props = {
 export function LocalGenerationCard(props: Props) {
   const view = () => localGenerationView(props.provider());
   const status = () => props.provider().local_runtime;
-  const memoryBlocked = () => status()?.state === "insufficient_memory";
+  const memoryBlocked = () => status()?.state === LOCAL_RUNTIME_STATE.INSUFFICIENT_MEMORY;
   const [canceling, setCanceling] = createSignal(false);
   const [cancelError, setCancelError] = createSignal("");
   const failure = () => cancelError() || (memoryBlocked() ? undefined : props.failure());

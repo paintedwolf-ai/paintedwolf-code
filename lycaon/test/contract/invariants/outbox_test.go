@@ -188,7 +188,7 @@ func TestOutboxScanResolvesCallsByType(t *testing.T) {
 		"internal/store/store.go:RenameWidget",
 		"internal/store/store.go:auditWidget",
 	} {
-		if !strings.HasPrefix(res.Violations[i], key+" writes widgets ") {
+		if !strings.HasPrefix(res.Violations[i].Message, key+" writes widgets ") {
 			t.Errorf("violation %d = %q, want %s writing widgets", i, res.Violations[i], key)
 		}
 	}

@@ -67,7 +67,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 			minDenVersion:      strings.TrimSpace(deps.Storage.MinDenVersion),
 		},
 	}
-	s.Admin.SessionView = sessionview.New(sessionview.Projector{Workflows: deps.Workflow.Workflows, Evidence: deps.Core.Store.Evidence, Sessions: deps.Core.Sessions, Projects: deps.Core.Projects, Watches: deps.Core.Watches})
+	s.Admin.SessionView = sessionview.New(sessionview.Projector{Workflows: deps.Workflow.Workflows, Sessions: deps.Core.Sessions, Watches: deps.Core.Watches})
 	s.Admin.Git = gitadmin.New(&s.responses, gitadmin.Deps{
 		Board: deps.Workflow.Board, CommitDrafter: deps.Providers.CommitDrafter, Database: deps.Core.Database, LLMService: deps.Providers.LLM, MutationGate: deps.Core.MutationGate, ProjectRegistry: deps.Core.Projects,
 		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, Worktrees: deps.Source.Worktrees, DataDir: s.dataDir,
@@ -156,7 +156,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	attachmentStore = s.Admin.Prompt.Attachments.AttachmentStore
 	tryRunPromotion = s.Admin.Project.Promotion.TryRunPromotion
 	s.Admin.Project.Removal.InitProjectRemoval()
-	s.releaseCatalogAttachments = registerCatalogAttachments(deps.Core.Projects)
+	s.releaseWatchAttachments = registerWatchAttachments(deps.Core.Projects)
 	s.Admin.Capabilities = capabilityadmin.New(&s.responses, capabilityadmin.Deps{
 		HostResources: deps.Host.HostResources,
 		Authority:     deps.Approvals.Authority, Gate: deps.Approvals.ApprovalGate, Checkpoints: deps.Approvals.Checkpoints, Events: deps.Host.Events,

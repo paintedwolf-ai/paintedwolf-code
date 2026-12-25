@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -34,7 +35,7 @@ func installedPythonOnlyProfile(t *testing.T) (execution.Runtime, tools.ToolCont
 	t.Helper()
 	rt, _ := buildInstalledExecutionRuntime(t)
 	tc := workspaceTC("python-only-profile", "implement", "", t.TempDir())
-	tc.Turn.TurnOfferedToolNames = []string{"python"}
+	toolstest.OfferNative(t, &tc.Turn, "python")
 	ctx := sandbox.WithSessionID(t.Context(), tc.Identity.SessionID)
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load installed profiles", err)

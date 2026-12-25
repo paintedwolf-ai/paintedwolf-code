@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -96,7 +97,7 @@ func TestProgressClosureRejectWhenArmedAndNothingClosed(t *testing.T) {
 	if !ok {
 		t.Fatalf("err = %T want a refusal", err)
 	}
-	if refusal.Code() != "PROGRESS_RECONCILIATION_REQUIRED" {
+	if refusal.Code() != policycode.ProgressReconciliationRequired {
 		t.Fatalf("refusal code = %q", refusal.Code())
 	}
 	if !strings.Contains(refusal.Body, "PROGRESS_RECONCILIATION_REQUIRED") {

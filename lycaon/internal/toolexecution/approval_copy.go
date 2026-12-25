@@ -1,11 +1,10 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolapproval"
-
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,10 +26,10 @@ type ApprovalOutcomeRenderer interface {
 	ApprovalOutcome(code string, ctx map[string]any) string
 }
 
-func (e *Approvals) approvalRefusal(code string) error {
+func (e *Approvals) approvalRefusal(code policycode.Code) error {
 	class := api.FailureClassHostRejection
-	if code == approvaloutcome.CodeApprovalDenied {
+	if code == policycode.ApprovalDenied {
 		class = api.FailureClassPolicyRejection
 	}
-	return guidance.NewRefusal(code, e.outcomeMessage(code, nil)).WithCause(&toolrejection.ToolReject{Code: code, FailureClass: class, OwnerRef: "approval"})
+	return guidance.NewRefusal(code, e.outcomeMessage(code.String(), nil)).WithCause(&toolrejection.ToolReject{Code: code, FailureClass: class, OwnerRef: "approval"})
 }

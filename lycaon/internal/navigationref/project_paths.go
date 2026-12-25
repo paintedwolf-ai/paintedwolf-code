@@ -19,14 +19,78 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-var pathTokenRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\]+(?::[0-9]+(?:-[0-9]+)?)?(?:#L?[0-9]+(?:-L?[0-9]+)?)?`)
+var pathTokenRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\${}]+(?::[0-9]+(?:-[0-9]+)?)?(?:#L?[0-9]+(?:-L?[0-9]+)?)?`)
+
+// BuildOptions configures host-supplied context for navigation reference
+// parsing without performing filesystem work.
+type BuildOptions struct {
+	SessionAreas            projectroot.SessionAreas
+	VisibleLocations        []VisibleLocation
+	EnforceVisibleLocations bool
+}
+
+// VisibleLocation describes a chat's visible outside anchor as pure path data.
+type VisibleLocation struct {
+	LocationID string
+	Anchor     string
+	ExactFile  bool
+	HideDirs   []string
+}
+
+// Covers reports whether the outside-namespace path rel lies at or under l
+// and is not excluded by l.HideDirs.
+func (l VisibleLocation) Covers(rel string) bool {
+	if l.Anchor == "" || rel == "" {
+		return false
+	}
+	if l.ExactFile {
+		return rel == l.Anchor
+	}
+	if rel == l.Anchor {
+		return true
+	}
+	if !strings.HasPrefix(rel, l.Anchor+"/") {
+		return false
+	}
+	if len(l.HideDirs) > 0 {
+		inside := strings.TrimPrefix(rel, l.Anchor+"/")
+		first, _, _ := strings.Cut(inside, "/")
+		for _, hidden := range l.HideDirs {
+			if hidden != "" && first == hidden {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// coveringVisibleLocation picks the most specific covering location:
+// exact-file beats folder, and among folders the longest anchor wins.
+func coveringVisibleLocation(locations []VisibleLocation, rel string) (VisibleLocation, bool) {
+	var best VisibleLocation
+	found := false
+	for _, loc := range locations {
+		if !loc.Covers(rel) {
+			continue
+		}
+		if !found || (loc.ExactFile && !best.ExactFile) || (loc.ExactFile == best.ExactFile && len(loc.Anchor) > len(best.Anchor)) {
+			best = loc
+			found = true
+		}
+	}
+	return best, found
+}
 
 // BuildProjectPathReferences binds mentions to supplied context without checking availability.
 // Bare anchored paths bind to the session folder: the root identified by activeRootID when
 // known, otherwise the primary root.
-func BuildProjectPathReferences(p *project.Project, prose string, context *api.SourceContext, activeRootID string) []api.NavigationReference {
+func BuildProjectPathReferences(p *project.Project, prose string, context *api.SourceContext, activeRootID string, opts ...BuildOptions) []api.NavigationReference {
 	if p == nil || p.ID == "" {
 		return []api.NavigationReference{}
+	}
+	var options BuildOptions
+	if len(opts) > 0 {
+		options = opts[0]
 	}
 	source := []byte(prose)
 	doc := goldmark.New(goldmark.WithExtensions(extension.Table)).Parser().Parse(text.NewReader(source))
@@ -36,10 +100,10 @@ func BuildProjectPathReferences(p *project.Project, prose string, context *api.S
 		if len(found) >= api.MaxMessageNavigationRefs {
 			return
 		}
-		if !explicit && !strings.ContainsAny(raw, "./\\:@") && (syntax == "text" || len(index[raw]) == 0) {
+		if !explicit && !strings.ContainsAny(raw, "./\\:@$") && (syntax == "text" || len(index[raw]) == 0) {
 			return
 		}
-		ref, ok := parseReference(p, raw, explicit, standalone, activeRootID)
+		ref, ok := parseReference(p, raw, explicit, standalone, activeRootID, options.SessionAreas)
 		if !ok {
 			return
 		}
@@ -47,7 +111,56 @@ func BuildProjectPathReferences(p *project.Project, prose string, context *api.S
 		if !explicit || outside {
 			if bound, ok := index.bind(ref); ok {
 				ref = bound
-			} else if ref.RootID == "" || outside {
+				boundOutside := p.Outside.ID != "" && ref.RootID == p.Outside.ID
+				if boundOutside && ref.LocationID == "" {
+					if loc, covered := coveringVisibleLocation(options.VisibleLocations, ref.Path); covered {
+						ref.LocationID = loc.LocationID
+					}
+				}
+				for i := range ref.Candidates {
+					cand := &ref.Candidates[i]
+					if p.Outside.ID != "" && cand.RootID == p.Outside.ID && cand.LocationID == "" {
+						if loc, covered := coveringVisibleLocation(options.VisibleLocations, cand.Path); covered {
+							cand.LocationID = loc.LocationID
+						}
+					}
+				}
+				if options.EnforceVisibleLocations {
+					if ref.Status == api.NavigationAmbiguous && len(ref.Candidates) > 1 {
+						admitted := make([]api.NavigationTarget, 0, len(ref.Candidates))
+						for _, cand := range ref.Candidates {
+							if p.Outside.ID != "" && cand.RootID == p.Outside.ID && cand.LocationID == "" {
+								continue
+							}
+							admitted = append(admitted, cand)
+						}
+						if len(admitted) == 0 {
+							if !ref.Explicit {
+								return
+							}
+							ref.Status, ref.Candidates, ref.FileID = api.NavigationUnavailable, nil, ""
+						} else {
+							// Keep ambiguous even if one candidate remains so an
+							// originally ambiguous basename never silently opens the wrong file.
+							ref.Status, ref.Candidates = api.NavigationAmbiguous, admitted
+						}
+					} else if boundOutside && ref.LocationID == "" {
+						if !ref.Explicit {
+							return
+						}
+						ref.Status, ref.FileID = api.NavigationUnavailable, ""
+					}
+				}
+			} else if outside {
+				if loc, covered := coveringVisibleLocation(options.VisibleLocations, ref.Path); covered {
+					ref.Status = api.NavigationPending
+					ref.LocationID = loc.LocationID
+				} else if explicit {
+					ref.Status = api.NavigationUnavailable
+				} else {
+					return
+				}
+			} else if ref.RootID == "" {
 				return
 			}
 		}
@@ -99,7 +212,7 @@ func codeSpanText(node *ast.CodeSpan, source []byte) string {
 	return value.String()
 }
 
-func parseReference(p *project.Project, raw string, explicit, standalone bool, activeRootID string) (api.NavigationReference, bool) {
+func parseReference(p *project.Project, raw string, explicit, standalone bool, activeRootID string, areas projectroot.SessionAreas) (api.NavigationReference, bool) {
 	ref := api.NavigationReference{Mention: raw, ProjectID: p.ID, Status: api.NavigationPending, Explicit: explicit}
 	// A qualified form binds to the primary root when nothing names one.
 	anchored := explicit
@@ -173,8 +286,22 @@ func parseReference(p *project.Project, raw string, explicit, standalone bool, a
 		}
 		value = ref.Path
 	}
-	if !explicit && !standalone && !strings.ContainsAny(value, "./") {
+	_, _, isSessionAddr := projectroot.SessionAddress(value)
+	if !explicit && !standalone && !isSessionAddr && !strings.ContainsAny(value, "./") {
 		return ref, false
+	}
+	if isSessionAddr && ref.RootID == "" {
+		outsideRel, ok := areas.ToOutsideRel(value)
+		if !ok || p.Outside.ID == "" {
+			return ref, false
+		}
+		ref.RootID = p.Outside.ID
+		value = outsideRel
+		anchored = true
+	} else if !isSessionAddr && ref.RootID == "" {
+		if _, _, isVar := projectroot.ParseVariablePrefix(value); isVar {
+			return ref, false
+		}
 	}
 	if strings.HasPrefix(value, "@") && ref.RootID == "" {
 		label, rel, ok := strings.Cut(value[1:], "/")

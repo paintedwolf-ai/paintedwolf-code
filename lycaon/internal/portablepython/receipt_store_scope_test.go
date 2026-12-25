@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -255,7 +256,7 @@ func TestFileReceiptStoreReopensHistoricalApprovalLease(t *testing.T) {
 	admissions, err := store.LoadAdmissions("historical")
 	testutil.FailErr(t, "read historical admission", err)
 	if len(admissions) != 1 || admissions[0].Record.HistoricalApprovalLeaseID != "old-review" ||
-		admissions[0].Record.Decision != pythonruntime.DecisionStop || admissions[0].Record.StopCode != pythonruntime.StopCancelled {
+		admissions[0].Record.Decision != pythonruntime.DecisionStop || admissions[0].Record.StopCode != policycode.PythonCancelled {
 		t.Fatal("historical admission lost its approval identifier or recorded stop")
 	}
 }

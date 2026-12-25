@@ -2,9 +2,9 @@ package assembly
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -13,7 +13,7 @@ import (
 // computes resource presence, commits them after a successful response, and
 // releases them if rendering or turn execution aborts before commit.
 type WatchDeliveryRecorder interface {
-	PrepareWatches(ctx context.Context, sess *api.Session, requestKey string) (inject.WatchDelivery, error)
+	PrepareWatches(ctx context.Context, sess *api.Session, destination inject.WatchDestination) (inject.WatchDelivery, error)
 	CommitWatches(ctx context.Context, sessionID string, delivery inject.WatchDelivery) error
 	ReleaseWatches(ctx context.Context, sessionID string, delivery inject.WatchDelivery) error
 	HasActionableWatches(ctx context.Context, sess *api.Session) (bool, error)
@@ -24,13 +24,17 @@ func (e *turnContextAssembler) prepareWatchDelivery(ctx context.Context, sess *a
 	if recorder == nil || sess == nil || turn == nil || turn.PromptTurnSeq <= 0 {
 		return nil
 	}
-	if turn.PendingWatches.DeliveryID != "" {
-		return nil
+	destination, err := inject.WatchDestinationFor(ctx)
+	if err != nil {
+		return err
 	}
-	seq := turn.PromptTurnSeq
-	reqSeq := turn.WatchRequestSeq
-	requestKey := fmt.Sprintf("req:%s:%d:%d", strings.TrimSpace(sess.ID), seq, reqSeq)
-	delivery, err := recorder.PrepareWatches(ctx, sess, requestKey)
+	if destination.Key == "" {
+		destination = turn.PendingWatches.Destination
+	}
+	if destination.Key == "" {
+		destination.Key = "render:" + uuid.NewString()
+	}
+	delivery, err := recorder.PrepareWatches(ctx, sess, destination)
 	if err != nil {
 		return err
 	}

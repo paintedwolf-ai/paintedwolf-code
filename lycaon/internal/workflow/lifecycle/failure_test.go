@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,8 +22,8 @@ func TestFailCommitsStructuredTerminalState(t *testing.T) {
 	}
 	failed, err := mgr.Controls.Fail(t.Context(), run.ID, failure)
 	testutil.FailErr(t, "fail run", err)
-	if failed.Status != api.WorkflowRunStatusFailed || !runstate.IsTerminal(failed.Status) {
-		t.Fatalf("status = %q terminal = %v", failed.Status, runstate.IsTerminal(failed.Status))
+	if failed.Status != api.WorkflowRunStatusFailed || !failed.Status.IsTerminal() {
+		t.Fatalf("status = %q terminal = %v", failed.Status, failed.Status.IsTerminal())
 	}
 	if failed.Failure == nil || *failed.Failure != failure {
 		t.Fatalf("failure = %+v want %+v", failed.Failure, failure)

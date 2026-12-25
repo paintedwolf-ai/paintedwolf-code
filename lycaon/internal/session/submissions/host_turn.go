@@ -11,13 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromptHostTurn runs a host-initiated turn behind a durable receipt.
 func (m *Service) PromptHostTurn(ctx context.Context, sessionID string, origin store.PromptSubmissionOrigin, text string) (*promptresult.Result, error) {
-	in := promptinput.Input{Text: text, HostSignal: hostSignalForOrigin(origin), WorkerJobID: workercontext.Job(ctx)}
+	in := promptinput.Input{TurnKind: turnkind.HostSignal, Text: text, HostSignal: hostSignalForOrigin(origin), WorkerJobID: workercontext.Job(ctx)}
 	if origin == store.PromptSubmissionOriginWorkerCloseout {
 		in.ProseFinish = true
 	}
@@ -35,19 +36,28 @@ func hostSignalForOrigin(origin store.PromptSubmissionOrigin) *promptinput.HostS
 	}
 }
 
-// HostTurnWithAdmission admits and executes one host receipt; onAdmitted, when set, runs once it is admitted.
+// The validated payload determines the kind. Shadow it only in receipt bytes.
+type hostReceipt struct {
+	promptinput.Input
+	TurnKind *turnkind.Kind `json:"turn_kind,omitempty"`
+}
+
+// HostTurnWithAdmission admits and executes one host receipt.
 func (m *Service) HostTurnWithAdmission(
 	ctx context.Context,
 	sessionID string,
 	origin store.PromptSubmissionOrigin,
 	in promptinput.Input,
-	onAdmitted func() error,
+	admission *store.SubmissionAdmission,
 ) (*promptresult.Result, error) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, fmt.Errorf("prompt manager unavailable")
 	}
 	if !origin.HostInitiated() {
 		return nil, fmt.Errorf("host turn requires a host origin, got %q", origin)
+	}
+	if !in.IsHostTurn() {
+		return nil, fmt.Errorf("host turn requires a host turn kind, got %q", in.TurnKind)
 	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, sessionID)
 	defer unlockDispatch()
@@ -58,12 +68,18 @@ func (m *Service) HostTurnWithAdmission(
 	if operationID == "" {
 		operationID = uuid.NewString()
 	}
-	row, _, err := m.admitPrompt(ctx, sessionID, operationID, origin, in, in)
+	if admission != nil && admission.Eligible != nil && !admission.Eligible(ctx) {
+		return nil, nil
+	}
+	row, created, err := m.admitPrompt(ctx, sessionID, operationID, origin, hostReceipt{Input: in}, in, admission)
 	if err != nil {
 		return nil, err
 	}
-	if onAdmitted != nil {
-		if err := onAdmitted(); err != nil {
+	if admission != nil && admission.BeforeCommit != nil && !created {
+		return nil, nil
+	}
+	if admission != nil && admission.AfterCommit != nil {
+		if err := admission.AfterCommit(); err != nil {
 			return nil, err
 		}
 	}

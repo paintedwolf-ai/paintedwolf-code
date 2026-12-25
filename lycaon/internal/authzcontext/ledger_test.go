@@ -4,18 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 func TestLedger_appendGateFailClosed(t *testing.T) {
@@ -91,7 +91,7 @@ func TestLedger_chainAndRedaction(t *testing.T) {
 		Tool:       action.tool,
 		Args:       action.args,
 		ProjectDir: t.TempDir(),
-		RejectCode: approvaloutcome.CodeApprovalDenied,
+		RejectCode: policycode.ApprovalDenied.String(),
 	}
 	ledger.AppendRecord(context.Background(), authzcontext.RecordInput{
 		SessionID:  "sess-chain",
@@ -99,7 +99,7 @@ func TestLedger_chainAndRedaction(t *testing.T) {
 		Outcome:    authzcontext.EventOutcomeDenied,
 		ResolvedBy: authzcontext.ResolvedBySystemDeny,
 		ToolName:   "command",
-		RejectCode: approvaloutcome.CodeApprovalDenied,
+		RejectCode: policycode.ApprovalDenied.String(),
 		Detail:     detailIn,
 	})
 	rows, err := ledgerStore.ListEvents(context.Background(), "sess-chain")

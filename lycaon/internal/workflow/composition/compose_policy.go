@@ -178,7 +178,7 @@ func validatePostureRequiredGates(posture api.SessionPosture, required []string,
 					Message: fmt.Sprintf("posture %q requires gate %q on terminal phase", posture, gate),
 				})
 			}
-		default:
+		case api.SessionPostureSpec, api.SessionPostureVet:
 			if _, ok := allPreds[gate]; !ok {
 				out = append(out, api.ComposeValidationError{
 					Field:   "manifest",
@@ -186,6 +186,8 @@ func validatePostureRequiredGates(posture api.SessionPosture, required []string,
 					Message: fmt.Sprintf("posture %q requires gate %q in closeout path", posture, gate),
 				})
 			}
+		default:
+			return append(out, api.ComposeValidationError{Field: "manifest", Code: "required_gate_missing", Message: fmt.Sprintf("cannot check required gates for unknown posture %q", posture)})
 		}
 	}
 	return out

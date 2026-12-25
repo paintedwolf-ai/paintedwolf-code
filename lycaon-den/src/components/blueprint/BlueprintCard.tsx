@@ -16,6 +16,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { MarkdownBody } from "../transcript/MarkdownBody.tsx";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
+import { BLUEPRINT_CARD_PHASE } from "../../api/vocab.generated.ts";
 
 type Props = {
   anchorId: string;
@@ -74,8 +75,8 @@ export function BlueprintCard(props: Props) {
       ref={bindTranscriptEntry}
       class={["den-blueprint-inline-card", {
         "den-blueprint-inline-card--collapsed": props.view.collapsed,
-        "den-blueprint-inline-card--ready": props.view.phase === "ready",
-        "den-blueprint-inline-card--changed": props.view.phase === "changed",
+        "den-blueprint-inline-card--ready": props.view.phase === BLUEPRINT_CARD_PHASE.READY,
+        "den-blueprint-inline-card--changed": props.view.phase === BLUEPRINT_CARD_PHASE.CHANGED,
         "den-blueprint-inline-card--decided": decision() != null,
       }]}
       id={props.anchorId}

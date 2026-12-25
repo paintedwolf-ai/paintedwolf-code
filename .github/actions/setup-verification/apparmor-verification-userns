@@ -3,11 +3,11 @@ abi <abi/4.0>,
 
 include <tunables/global>
 
-profile paintedwolf-go-test /tmp/paintedwolf-test-runs-*/**/*.test flags=(unconfined) {
+profile paintedwolf-go-test "@RUN_ROOT@/**/*.test" flags=(unconfined) {
   userns,
 }
 
-profile paintedwolf-smoke /tmp/paintedwolf-test-runs-*/**/lycaon-smoke-bin-*/lycaon flags=(unconfined) {
+profile paintedwolf-smoke "@RUN_ROOT@/**/lycaon-smoke-bin-*/lycaon" flags=(unconfined) {
   userns,
 }
 

@@ -3,7 +3,6 @@ package webresearch
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 
@@ -11,12 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -63,13 +64,10 @@ type ToolDeps struct {
 }
 
 const (
-	webSearchDisabledCode               = "WEB_SEARCH_DISABLED"
-	webSearchDuplicateQueryCode         = "WEB_SEARCH_DUPLICATE_QUERY"
 	webSearchDisabledObservation        = "search_disabled"
-	webSearchProvidersFailedCode        = "WEB_SEARCH_PROVIDERS_FAILED"
 	webSearchProvidersFailedObservation = "web_search_providers_failed"
-	webSearchPeriodInvalidCode          = "WEB_SEARCH_PERIOD_INVALID"
-	webSearchPeriodInvalidObservation   = "period_invalid"
+
+	webSearchPeriodInvalidObservation = "period_invalid"
 )
 
 // RegisterToolsWithFactory registers web_search and fetch_url with an
@@ -97,7 +95,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		period, err := ParsePeriod(rawPeriod)
 		if err != nil {
 			return "", &toolrejection.ToolReject{
-				Code:        webSearchPeriodInvalidCode,
+				Code:        policycode.WebSearchPeriodInvalid,
 				Observation: webSearchPeriodInvalidObservation,
 				Data:        map[string]any{"period": strings.TrimSpace(rawPeriod), "detail": err.Error(), "period_min_year": periodFloorYear, "period_max_year": periodCeilingYear},
 			}
@@ -105,7 +103,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		settings := settingsFn()
 		if !settings.SearchEnabled {
 			return "", &toolrejection.ToolReject{
-				Code:        webSearchDisabledCode,
+				Code:        policycode.WebSearchDisabled,
 				Observation: webSearchDisabledObservation,
 			}
 		}
@@ -150,10 +148,10 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		if !result.OK && len(result.ProvidersSkipped) > 0 {
 			statuses := make([]string, 0, len(result.ProvidersSkipped))
 			for _, skipped := range result.ProvidersSkipped {
-				statuses = append(statuses, skipped.Provider+": "+skipped.Reason)
+				statuses = append(statuses, skipped.Provider+": "+string(skipped.Reason))
 			}
 			return "", &toolrejection.ToolReject{
-				Code:        webSearchProvidersFailedCode,
+				Code:        policycode.WebSearchProvidersFailed,
 				Observation: webSearchProvidersFailedObservation,
 				Data: map[string]any{"detail": result.Error, "search_provider_statuses": statuses, "web_fallback_empty_count": result.FallbackEmptyCount,
 					"web_credential_rejected_providers": deps.Registry.providerLabels(result.credentialRejected),
@@ -163,7 +161,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		}
 		if !result.OK {
 			return "", &toolrejection.ToolReject{
-				Code: "TOOL_ARGS_INVALID",
+				Code: policycode.ToolArgsInvalid,
 				Data: map[string]any{"reason": result.Error},
 			}
 		}
@@ -190,7 +188,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			// The query identifies a search result spanning multiple hosts.
 			tctx.Effects.Out.RetrievedFrom = strings.Join(strings.Fields(query), " ")
 			if result.RepeatSearch {
-				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(webSearchDuplicateQueryCode, map[string]any{"tool": SearchToolName}, nil)
+				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil

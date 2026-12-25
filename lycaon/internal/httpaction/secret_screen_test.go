@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -24,7 +25,7 @@ const braveRuleID = "brave-search-api-key"
 
 func testSecretMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher secret-patterns", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)
@@ -119,8 +120,8 @@ func TestWithholdBlocksTheSend(t *testing.T) {
 		},
 	}, server.URL)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode {
-		t.Fatalf("err = %v, want %s", err, toolrejection.OutboundSecretDeniedCode)
+	if reject == nil || reject.Code != policycode.OutboundSecretDenied {
+		t.Fatalf("err = %v, want %s", err, policycode.OutboundSecretDenied)
 	}
 	if seen != "" {
 		t.Fatalf("withheld request still dialed with %q", seen)

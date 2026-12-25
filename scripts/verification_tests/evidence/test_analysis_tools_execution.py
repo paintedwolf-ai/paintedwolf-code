@@ -1,7 +1,9 @@
 from contextlib import redirect_stdout
 import io
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -121,3 +123,84 @@ class AnalysisToolsTests(unittest.TestCase):
         with patch.object(tools, "matches", return_value=True), patch.object(tools.subprocess, "run") as install:
             tools.ensure("govulncheck")
             install.assert_not_called()
+
+    def test_toolchain_env_resolves_nested_go_under_mismatched_ambient_compiler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            (root / "lycaon").mkdir(parents=True)
+            (root / "lycaon" / "go.mod").write_text("module example.com/fixture\n\ngo 1.99.1\n")
+
+            ambient_bin = Path(directory) / "ambient-bin"
+            target_goroot = Path(directory) / "target-goroot"
+            target_bin = target_goroot / "bin"
+            ambient_bin.mkdir()
+            target_bin.mkdir(parents=True)
+
+            # Ambient go simulates an older compiler that honors GOTOOLCHAIN for `go env GOROOT`
+            # but identifies itself as the mismatched compiler if invoked directly later.
+            ambient_go = ambient_bin / "go"
+            ambient_go.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "if sys.argv[1:] == ['env', 'GOROOT']:\n"
+                "    if os.environ.get('GOTOOLCHAIN') != 'go1.99.1':\n"
+                "        sys.exit(2)\n"
+                f"    print({str(target_goroot)!r})\n"
+                "    sys.exit(0)\n"
+                "print('ambient-mismatch')\n"
+            )
+            ambient_go.chmod(0o755)
+
+            target_go = target_bin / "go"
+            target_go.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                "if sys.argv[1:] == ['env', 'GOROOT']:\n"
+                f"    print({str(target_goroot)!r})\n"
+                "else:\n"
+                "    print('intended-toolchain')\n"
+            )
+            target_go.chmod(0o755)
+
+            base_path = os.pathsep.join([str(ambient_bin), "/usr/bin", "/bin"])
+            env = tools.toolchain_env(root, base_env={"PATH": base_path})
+            self.assertEqual(env["GOTOOLCHAIN"], "go1.99.1")
+            self.assertEqual(env["PATH"].split(os.pathsep)[:2], [str(target_bin), str(ambient_bin)])
+            self.assertIn("/usr/bin", env["PATH"].split(os.pathsep))
+
+            # Calling toolchain_env again with the already-pinned env does not duplicate GOROOT/bin.
+            again = tools.toolchain_env(root, base_env=env)
+            self.assertEqual(again["PATH"], env["PATH"])
+
+            # A nested subprocess resolving `go` via PATH gets the intended toolchain binary.
+            nested = subprocess.run(
+                [sys.executable, "-c",
+                 "import shutil, subprocess; "
+                 "p = shutil.which('go'); "
+                 "out = subprocess.check_output([p, 'version'], text=True).strip(); "
+                 "print(p + '|' + out)"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            resolved_path, resolved_label = nested.stdout.strip().split("|", 1)
+            self.assertEqual(Path(resolved_path).resolve(), target_go.resolve())
+            self.assertEqual(resolved_label, "intended-toolchain")
+
+            with patch.object(tools.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="\n")):
+                with self.assertRaises(ValueError):
+                    tools.toolchain_env(root, base_env={"PATH": base_path})
+
+    def test_cli_toolchain_and_goroot_bin_commands(self):
+        out = io.StringIO()
+        with patch("sys.argv", ["analysis_tools.py", "toolchain"]), redirect_stdout(out):
+            tools.main()
+        self.assertEqual(out.getvalue().strip(), tools.toolchain())
+
+        out = io.StringIO()
+        with patch("sys.argv", ["analysis_tools.py", "goroot-bin"]), \
+                patch.object(tools, "toolchain_env", return_value={"PATH": "/pinned/go/bin:/usr/bin"}), \
+                redirect_stdout(out):
+            tools.main()
+        self.assertEqual(out.getvalue().strip(), "/pinned/go/bin")

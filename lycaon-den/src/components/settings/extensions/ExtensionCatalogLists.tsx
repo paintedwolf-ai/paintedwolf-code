@@ -41,6 +41,7 @@ import {
   packSourceLabel,
   unitKindLabel,
 } from "./ExtensionDetailCards.tsx";
+import { EXTENSION_PACK_KIND, EXTENSION_UNIT_STATUS } from "../../../api/vocab.generated.ts";
 
 export type ExtensionPacksSectionProps = {
   idPrefix: string;
@@ -104,7 +105,7 @@ export function ExtensionPacksSection(props: ExtensionPacksSectionProps) {
                   chip={chip}
                   onOpenScanners={props.onOpenScanners}
                   onReloadFromDisk={
-                    pack.kind === "path" && pack.needs_reload
+                    pack.kind === EXTENSION_PACK_KIND.PATH && pack.needs_reload
                       ? () => props.onReloadPack(pack)
                       : undefined
                   }
@@ -366,7 +367,7 @@ export function ExtensionUnitsSection(props: ExtensionUnitsSectionProps) {
     return (
       <SettingsListRow
         testId={extTestId("extensions-unit-row", unit.id)}
-        variant={unit.status === "conflict" ? "warning" : "default"}
+        variant={unit.status === EXTENSION_UNIT_STATUS.CONFLICT ? "warning" : "default"}
         primary={unit.title || unit.id}
         secondary={
           unit.title

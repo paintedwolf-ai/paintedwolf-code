@@ -3,8 +3,10 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolchain"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -41,7 +43,7 @@ var authorities = []invariants.Invariant{{
 			"github.com/lycaon/lycaon/internal/settingsoverlay",
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/fspath") || !callsFilepath(f, f.Syntax(), "EvalSymlinks") || r.Exempt(f.Rel) {
+			if invariants.Under(f, "internal/fspath") || !callsFilepath(r, f, f.Syntax(), "EvalSymlinks") || r.Exempt(f.Rel) {
 				continue
 			}
 			for _, p := range classifiers {
@@ -50,25 +52,25 @@ var authorities = []invariants.Invariant{{
 					break
 				}
 			}
-			if resolvesByClimbing(f) {
+			if resolvesByClimbing(r, f) {
 				r.Report("%s resolves a missing path tail by climbing parents; use fspath.CanonicalPath", f.Rel)
 			}
 		}
 	},
 }}
 
-// callsFilepath reports a path/filepath.name call below node.
-func callsFilepath(f *invariants.GoFile, node ast.Node, name string) bool {
+// callsFilepath reports a path/filepath.name reference below node.
+func callsFilepath(r *invariants.Run, f *invariants.GoFile, node ast.Node, name string) bool {
 	found := false
-	f.Calls(node, func(_ *ast.CallExpr, pkg, fn string) {
-		found = found || pkg == "path/filepath" && fn == name
-	})
+	r.RefsTo(f, node, func(invariants.Reference) {
+		found = true
+	}, invariants.Identity{Pkg: "path/filepath", Name: name})
 	return found
 }
 
 // resolvesByClimbing finds a loop that both resolves symlinks and takes
 // filepath.Dir.
-func resolvesByClimbing(f *invariants.GoFile) bool {
+func resolvesByClimbing(r *invariants.Run, f *invariants.GoFile) bool {
 	found := false
 	ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 		var body ast.Node
@@ -80,7 +82,7 @@ func resolvesByClimbing(f *invariants.GoFile) bool {
 		default:
 			return !found
 		}
-		found = found || callsFilepath(f, body, "EvalSymlinks") && callsFilepath(f, body, "Dir")
+		found = found || callsFilepath(r, f, body, "EvalSymlinks") && callsFilepath(r, f, body, "Dir")
 		return !found
 	})
 	return found
@@ -232,36 +234,43 @@ var confinement = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "DefaultConfinement"), invariants.Func("internal/tools", "ConfineRootsForAction")},
 	Exempt:  confinementProducers,
 	Check: func(r *invariants.Run) {
+		confinementTargets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
+			{Pkg: "github.com/lycaon/lycaon/internal/mcp", Name: "stdioConfinement"},
+			{Pkg: "github.com/lycaon/lycaon/internal/tools/safecmd", Name: "Confine"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			produces := false
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.CallExpr:
-					switch invariants.CalleeName(node) {
-					case "DefaultConfinement", "stdioConfinement", "Confine":
+			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
+				produces = true
+			}, confinementTargets...)
+			if !produces {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					if lit, ok := n.(*ast.CompositeLit); ok && invariants.TypeName(lit.Type) == "Confinement" {
 						produces = true
 					}
-				case *ast.CompositeLit:
-					produces = produces || invariants.TypeName(node.Type) == "Confinement"
-				}
-				return !produces
-			})
+					return !produces
+				})
+			}
 			if produces && !r.Exempt(f.Rel) {
 				r.Report("%s builds a confinement outside the reviewed producers", f.Rel)
 			}
 		}
 	},
 }, {
-	// Confinement roots come from path facts, not ecosystem cache layouts.
-	Name:    "confine-names-no-ecosystem-caches",
-	Anchors: []invariants.Anchor{invariants.Package("internal/confine")},
-	Exempt:  []invariants.Exemption{{Key: "internal/confine/package_cache_roots.go", Reason: "the bounded package-store exception, held clear of executable install directories by the security contract"}},
+	// The toolchain catalog is the one definition of toolchain cache, opt-out
+	// and home variables and of residual state paths; code reads them from it.
+	Name:    "toolchain-facts-come-from-the-catalog",
+	Anchors: []invariants.Anchor{invariants.Func("internal/toolchain", "All")},
+	Exempt:  []invariants.Exemption{{Key: "internal/toolchain/catalog.generated.go", Reason: "the table generated from the catalog is its compiled form"}},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, "internal/confine") {
+		needles := toolchainFacts()
+		r.Expect(len(needles), "toolchain facts")
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				for _, needle := range []string{"/pkg/mod/", ".npm", ".cargo", "GOPATH", "GOCACHE"} {
-					if strings.Contains(value, needle) && !r.Exempt(f.Rel) {
-						r.ReportAt(lit.Pos(), "names the ecosystem cache %s", needle)
+				for _, needle := range needles {
+					if containsToken(value, needle) && !r.Exempt(f.Rel) {
+						r.ReportAt(lit.Pos(), "names the toolchain fact %s: read it from internal/toolchain", needle)
 					}
 				}
 			})
@@ -287,4 +296,39 @@ func literalRoots(lit *ast.CompositeLit) bool {
 		}
 	}
 	return false
+}
+
+func toolchainFacts() []string {
+	var facts []string
+	for _, tc := range toolchain.All() {
+		for _, v := range slices.Concat(tc.CacheEnvironment, tc.OptOutEnvironment) {
+			facts = append(facts, v.Name)
+		}
+		if tc.HomeEnvironment != "" {
+			facts = append(facts, tc.HomeEnvironment)
+		}
+		for _, residual := range tc.Residual {
+			facts = append(facts, residual.Path)
+		}
+	}
+	return facts
+}
+
+// containsToken reports needle in value with no identifier character on
+// either side.
+func containsToken(value, needle string) bool {
+	identifier := func(b byte) bool {
+		return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	}
+	for offset := 0; ; {
+		i := strings.Index(value[offset:], needle)
+		if i < 0 {
+			return false
+		}
+		start, end := offset+i, offset+i+len(needle)
+		if (start == 0 || !identifier(value[start-1])) && (end == len(value) || !identifier(value[end])) {
+			return true
+		}
+		offset = start + 1
+	}
 }

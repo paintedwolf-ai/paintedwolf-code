@@ -10,6 +10,7 @@ import {
   residentPageOrds,
   type TranscriptWindow,
 } from "./transcript-window.ts";
+import { MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 export const SWEEP_FIT_SESSION_LENGTH = 305;
 export const SWEEP_EVICT_SESSION_LENGTH = 1_200;
@@ -167,12 +168,12 @@ export function createByteBoundedTranscriptSession(
     let i = 0;
     while (i < rows.length) {
       const current = rows[i]!;
-      if (current.role !== "tool") {
+      if (current.role !== MESSAGE_ROLE.TOOL) {
         const ord = current.ord ?? i + 1;
         const proseHeight = 80 + ((ord * 37) % 121);
         heightsByKey.set(current.id, proseHeight);
         items.push({
-          kind: current.role === "user" ? "user" : "assistant",
+          kind: current.role === MESSAGE_ROLE.USER ? "user" : "assistant",
           key: current.id,
           text: current.content,
         });
@@ -185,7 +186,7 @@ export function createByteBoundedTranscriptSession(
       while (
         run < 3 &&
         i + run < rows.length &&
-        rows[i + run]?.role === "tool" &&
+        rows[i + run]?.role === MESSAGE_ROLE.TOOL &&
         Math.floor((rows[i + run]?.ord ?? 0) / 3) === baseGroup &&
         (rows[i + run]?.ord ?? 0) === (rows[i + run - 1]?.ord ?? 0) + 1
       ) {
@@ -205,7 +206,7 @@ export function createByteBoundedTranscriptSession(
         entries: spanRows.map((row) => ({
           kind: "index_warming" as const,
           key: row.id,
-          meta: { trigger: "turn" },
+          meta: { trigger: "search" },
         })),
         anchorMessageId: spanRows[0]!.id,
       });

@@ -1,0 +1,9 @@
+# BriefingMethod: stored in briefing_records.method.
+name: BriefingMethod
+go_package: lycaon/internal/db
+go_const_prefix: BriefingMethod
+description: How a briefing's text was produced.
+values:
+  - id: model
+  - id: deterministic
+  - id: mixed

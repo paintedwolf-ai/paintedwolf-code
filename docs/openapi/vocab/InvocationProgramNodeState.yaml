@@ -1,0 +1,9 @@
+# InvocationProgramNodeState: stored in invocation_program_nodes.state.
+name: InvocationProgramNodeState
+go_package: lycaon/internal/db
+go_const_prefix: InvocationProgramNodeState
+description: Whether a command program reached a statement.
+values:
+  - id: not_started
+  - id: reached
+  - id: untaken

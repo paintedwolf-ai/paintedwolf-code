@@ -43,32 +43,29 @@ struct pw_unix_socket_path {
     char path[sizeof(((struct sockaddr_un *)0)->sun_path) + 1];
 };
 
-static int pw_unix_listening_sockets(int pid, struct pw_unix_socket_path **out_paths, int *out_count) {
-    *out_paths = NULL;
+static struct pw_unix_socket_path *pw_unix_listening_sockets(int pid, int *out_count) {
     *out_count = 0;
     errno = 0;
     int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
-    if (size < 0) return errno ? errno : ESRCH;
-    if (size == 0) return 0;
-    if (size > INT_MAX - 64 * (int)sizeof(struct proc_fdinfo)) return EOVERFLOW;
+    if (size <= 0) return NULL;
+    if (size > INT_MAX - 64 * (int)sizeof(struct proc_fdinfo)) return NULL;
     size += 64 * (int)sizeof(struct proc_fdinfo);
     struct proc_fdinfo *fds = malloc((size_t)size);
-    if (fds == NULL) return ENOMEM;
+    if (fds == NULL) return NULL;
     int n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, size);
     if (n < 0 || n >= size) {
-        int err = errno ? errno : EAGAIN;
         free(fds);
-        return err;
+        return NULL;
     }
     int fdcount = n / (int)sizeof(struct proc_fdinfo);
     if (fdcount == 0) {
         free(fds);
-        return 0;
+        return NULL;
     }
     struct pw_unix_socket_path *out = calloc((size_t)fdcount, sizeof(struct pw_unix_socket_path));
     if (out == NULL) {
         free(fds);
-        return ENOMEM;
+        return NULL;
     }
     for (int i = 0; i < fdcount; i++) {
         if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
@@ -103,10 +100,9 @@ static int pw_unix_listening_sockets(int pid, struct pw_unix_socket_path **out_p
     free(fds);
     if (*out_count == 0) {
         free(out);
-        return 0;
+        return NULL;
     }
-    *out_paths = out;
-    return 0;
+    return out;
 }
 */
 import "C"
@@ -252,7 +248,7 @@ func (m Launch) Settle() (int, error) {
 	seen := make(map[osprocess.Incarnation]struct{})
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		procs, err := markedProcesses(m.dir)
+		procs, err := Processes(m.dir)
 		if err != nil || len(procs) == 0 {
 			return len(seen), err
 		}
@@ -317,12 +313,7 @@ func create() (string, error) {
 // Processes lists the live processes running under a profile that holds the
 // markers in dir. Each incarnation is taken before its check, so a pid reused
 // after the check never matches it.
-func Processes(dir string) []osprocess.Incarnation {
-	procs, _ := markedProcesses(dir)
-	return procs
-}
-
-func markedProcesses(dir string) ([]osprocess.Incarnation, error) {
+func Processes(dir string) ([]osprocess.Incarnation, error) {
 	own := C.CString(filepath.Join(dir, ownName))
 	defer C.free(unsafe.Pointer(own))
 	foreign := C.CString(filepath.Join(dir, foreignName))
@@ -456,13 +447,13 @@ func processesUnderMarks(dirs []string) ([]osprocess.Incarnation, error) {
 }
 
 func listeningUnixSocketsOfPID(inc osprocess.Incarnation) []string {
-	var raw *C.struct_pw_unix_socket_path
 	var count C.int
-	if C.pw_unix_listening_sockets(C.int(inc.PID), &raw, &count) != 0 || raw == nil || count <= 0 {
+	raw := C.pw_unix_listening_sockets(C.int(inc.PID), &count)
+	if raw == nil {
 		return nil
 	}
 	defer C.free(unsafe.Pointer(raw))
-	if !inc.Alive() {
+	if count <= 0 || !inc.Alive() {
 		return nil
 	}
 	entries := unsafe.Slice(raw, int(count))

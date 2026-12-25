@@ -95,4 +95,32 @@ describe("reference navigation", () => {
     expect(actions.displayedChooser()?.reference?.status).toBe("missing");
     expect(sink).not.toHaveBeenCalled();
   });
+
+  it("shows unavailable notice when a previously resolved outside link is hidden", async () => {
+    registerOpenSourceProjectLookup(() => ({ roots: [], outsideRootId: "outside" }));
+    const outsideResolved: NavigationReference = {
+      id: "ref", syntax: "code", mention: "/tmp/scratch/a.yml", explicit: false,
+      status: "resolved", project_id: "p", root_id: "outside", path: "tmp/scratch/a.yml", entry_kind: "file",
+    };
+    const actions = controller(
+      async () => ({ ...outsideResolved, status: "unavailable" }),
+      outsideResolved,
+    );
+    await actions.activate(anchor, "ref", "open");
+    expect(actions.displayedChooser()?.reference?.status).toBe("unavailable");
+    expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("reveals an outside folder reference in the tree rather than opening it in the editor", async () => {
+    registerOpenSourceProjectLookup(() => ({ roots: [], outsideRootId: "outside" }));
+    const folderRef: NavigationReference = {
+      id: "ref", syntax: "code", mention: "/tmp/scratch/prometheus", explicit: false,
+      status: "resolved", project_id: "p", root_id: "outside", path: "tmp/scratch/prometheus", entry_kind: "folder",
+    };
+    const actions = controller(async () => folderRef, folderRef);
+    await actions.activate(anchor, "ref", "open");
+    expect(sink).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "p", rootId: "outside", path: "tmp/scratch/prometheus", entryKind: "folder", action: "reveal",
+    }));
+  });
 });

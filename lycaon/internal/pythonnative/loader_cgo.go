@@ -165,7 +165,8 @@ type callbackState struct {
 
 //export pwNativeGoWasiCallback
 func pwNativeGoWasiCallback(handleVal C.uintptr_t, opID C.uint32_t, argsPtr *C.uint64_t, argc C.uint32_t, outRet *C.uint32_t) C.uint32_t {
-	h := cgo.Handle(handleVal)
+	// Explicit type so contract type-checking resolves calls on h under FakeImportC.
+	var h cgo.Handle = cgo.Handle(handleVal)
 	st, ok := h.Value().(*callbackState)
 	if !ok || st == nil || st.dispatch == nil {
 		if outRet != nil {

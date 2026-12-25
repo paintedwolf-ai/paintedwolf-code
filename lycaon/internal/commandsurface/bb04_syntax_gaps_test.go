@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // TestBB04ExcludedSyntaxGapRefusalWitnesses closes the three excluded-form
@@ -120,7 +121,7 @@ func TestBB04ExcludedSyntaxGapRefusalWitnesses(t *testing.T) {
 			if !errors.As(err, &diag) {
 				t.Fatalf("expected *SyntaxDiagnostic for %q, got %T (%v)", tc.source, err, err)
 			}
-			if diag.Code != "COMMAND_SYNTAX_UNSUPPORTED" {
+			if diag.Code != policycode.CommandSyntaxUnsupported {
 				t.Fatalf("diagnostic code = %q, want COMMAND_SYNTAX_UNSUPPORTED (diag=%+v)", diag.Code, diag)
 			}
 			if diag.Span.Line < 1 || diag.Span.Column < 1 || diag.Expected == "" {

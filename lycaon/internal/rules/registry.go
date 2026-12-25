@@ -3,6 +3,7 @@ package rules
 import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // RegisterRuleConditions registers rule-engine condition primitives.
@@ -22,10 +23,10 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 			return !stub.Valid(), nil
 		}},
 		{"tool_is_workflow_advance", func(e EvalContext, _ StubValidator) (bool, error) {
-			return e.ToolName == "workflow_advance", nil
+			return e.ToolName == toolcontract.ToolWorkflowAdvance, nil
 		}},
 		{"tool_is_workflow_transition", func(e EvalContext, _ StubValidator) (bool, error) {
-			return e.ToolName == "workflow_transition", nil
+			return e.ToolName == toolcontract.ToolWorkflowTransition, nil
 		}},
 		{"research_task", func(e EvalContext, _ StubValidator) (bool, error) {
 			return isResearchAgentTask(e.ToolArgs), nil
@@ -34,7 +35,7 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 			return isCriticAgentTask(e.ToolArgs), nil
 		}},
 		{"pack_runner_task", func(e EvalContext, _ StubValidator) (bool, error) {
-			return isImplementerTask(e.ToolArgs), nil
+			return fileChangingWorkerTask(e.ToolName, e.ToolArgs), nil
 		}},
 	}
 	for _, ent := range entries {

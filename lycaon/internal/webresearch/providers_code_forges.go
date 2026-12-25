@@ -22,7 +22,7 @@ func githubRESTSpec() RESTSpec {
 		BuildURL: func(s Settings, query string, max int) (string, error) {
 			base := keylessEndpoint(s, "github")
 			if base == "" {
-				base = "https://api.github.com"
+				return "", fmt.Errorf("webresearch: missing catalog endpoint for github")
 			}
 			path := githubIssuesSearchPath
 			if strings.TrimSpace(s.Keys["github"]) != "" {

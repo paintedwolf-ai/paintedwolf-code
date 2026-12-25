@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -268,7 +269,7 @@ func assertLimit(t *testing.T, err error, limit string, maximum, observed int64)
 	case errors.As(err, &expansion):
 		got = [3]any{expansion.Limit, expansion.Maximum, expansion.Observed}
 	}
-	if !errors.As(err, &refusal) || refusal.Code != limitExceeded || got != [3]any{limit, maximum, observed} {
+	if !errors.As(err, &refusal) || refusal.Code.String() != policycode.CommandLimitExceeded.String() || got != [3]any{limit, maximum, observed} {
 		t.Fatalf("want %s %d>%d refusal, got %v", limit, observed, maximum, err)
 	}
 }
@@ -304,7 +305,7 @@ func TestSourceSyntaxRefusalKeepsEarlierParentEffects(t *testing.T) {
 			f.sources.files["./bad.sh"] = script
 			out, err := f.run(t, t.Context(), "echo parent; source -- ./bad.sh; echo after")
 			var refusal *EvaluationRefusal
-			if !errors.As(err, &refusal) || !strings.HasPrefix(refusal.Code, "COMMAND_") || out.Stop == nil {
+			if !errors.As(err, &refusal) || !strings.HasPrefix(refusal.Code.String(), "COMMAND_") || out.Stop == nil {
 				t.Fatalf("refusal %v", err)
 			}
 			if got := f.log.argv(); !slices.Equal(got, []string{"echo parent"}) {
@@ -419,7 +420,7 @@ func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequ
 	if err == nil {
 		_, err = io.WriteString(streams.Output, "two\n")
 	}
-	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	if errors.Is(err, ErrConsumerClosed) {
 		if d.joined {
 			err = errors.Join(err, d.failure)

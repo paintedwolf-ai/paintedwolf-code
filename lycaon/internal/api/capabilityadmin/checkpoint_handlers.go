@@ -25,10 +25,13 @@ func (s *CheckpointActions) HandleListCheckpoints(w http.ResponseWriter, r *http
 	if !requestscope.SessionExists(s.SessionStore, s.responses, w, r, sessionID) {
 		return
 	}
-	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	if status == "" {
-		status = string(wire.CheckpointStatusPending)
-	} else if status != string(wire.CheckpointStatusPending) {
+	// Only pending checkpoints are listed; an absent filter means pending.
+	switch wire.CheckpointStatus(strings.TrimSpace(r.URL.Query().Get("status"))) {
+	case "", wire.CheckpointStatusPending:
+	case wire.CheckpointStatusApproved, wire.CheckpointStatusRejected, wire.CheckpointStatusExpired, wire.CheckpointStatusCanceled:
+		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
+		return
+	default:
 		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
 		return
 	}
@@ -49,23 +52,18 @@ func (s *CheckpointActions) HandleListCheckpoints(w http.ResponseWriter, r *http
 			return
 		}
 	}
-	switch wire.CheckpointStatus(status) {
-	case wire.CheckpointStatusPending:
-		read := s.Checkpoints.ListPending
-		if includeChildren == "true" {
-			read = s.Checkpoints.ListPendingForParent
-		}
-		pending, err := read(r.Context(), sessionID, kindPtr)
-		if err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
-		out := make([]wire.CheckpointEvent, 0, len(pending))
-		out = append(out, pending...)
-		httpio.WriteJSON(w, http.StatusOK, wire.CheckpointListResponse{Checkpoints: out})
-	default:
-		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
+	read := s.Checkpoints.ListPending
+	if includeChildren == "true" {
+		read = s.Checkpoints.ListPendingForParent
 	}
+	pending, err := read(r.Context(), sessionID, kindPtr)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	out := make([]wire.CheckpointEvent, 0, len(pending))
+	out = append(out, pending...)
+	httpio.WriteJSON(w, http.StatusOK, wire.CheckpointListResponse{Checkpoints: out})
 }
 
 func (s *CheckpointActions) HandleResolveCheckpoint(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +160,7 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 	var capacity *toolcontract.ProgramMemoryLimitError
 	switch {
 	case errors.As(err, &capacity):
-		s.responses.FailDetails(w, wire.ApiErrorCodeApprovalCapacityExceeded, map[string]any{"account": capacity.Account, "maximum": capacity.Maximum, "observed": capacity.Observed}, "Approval authority exceeds the decision capacity.")
+		s.responses.FailDetails(w, wire.ApiErrorCodeApprovalCapacityExceeded, map[string]any{"limit_id": capacity.LimitID, "maximum": capacity.Maximum, "observed": capacity.Observed}, "Approval authority exceeds the decision capacity.")
 	case errors.Is(err, socketref.ErrUnbound) || errors.As(err, &socketError):
 		s.responses.FailDetails(w, confine.SocketResolveChanged, map[string]any{"field": "option_id", "recovery": "request_fresh_approval"}, "The local service needs a fresh approval after the service or engine restarts.")
 	case errors.Is(err, hitl.ErrPresenceRequired):

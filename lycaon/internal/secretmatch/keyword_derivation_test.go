@@ -131,7 +131,7 @@ func TestDerivedKingfisherKeywordsAreSound(t *testing.T) {
 // and the dispatcher's visit and keyword probes. An open gate needs further
 // work to evaluate the rule.
 func TestKingfisherKeywordGatesOpenOnlyOnTheirKeywords(t *testing.T) {
-	profile, err := BuildScannerProfile(Bundled())
+	profile, err := BuildScannerProfile()
 	testutil.FailErr(t, "BuildScannerProfile", err)
 	corpus := catalogScreeningCorpus(t)
 	folded := make([]string, len(corpus))
@@ -189,7 +189,7 @@ func isKingfisherRule(rule gconfig.Rule) bool {
 func TestKingfisherKeywordsPreserveFindings(t *testing.T) {
 	t.Parallel()
 
-	tpl, cfg, confusions, err := buildMatcherTemplate(Bundled())
+	tpl, cfg, confusions, err := buildMatcherTemplate(bundledUnits(t))
 	testutil.FailErr(t, "build bundled matcher", err)
 	gated := cloneMatcherTemplate(tpl, cfg, confusions)
 	ungatedCfg := ungatedConfig(cfg, isKingfisherRule)
@@ -197,7 +197,7 @@ func TestKingfisherKeywordsPreserveFindings(t *testing.T) {
 	ungated.detector = detect.NewDetector(ungatedCfg)
 	ungated.detector.MaxDecodeDepth = tpl.detector.MaxDecodeDepth
 
-	profile, err := BuildScannerProfile(Bundled())
+	profile, err := BuildScannerProfile()
 	testutil.FailErr(t, "BuildScannerProfile", err)
 	scanner := detect.NewDetector(profile.Config())
 	ungatedScanner := detect.NewDetector(ungatedConfig(profile.Config(), isKingfisherRule))

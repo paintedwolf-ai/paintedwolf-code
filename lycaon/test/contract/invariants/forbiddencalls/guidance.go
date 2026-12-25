@@ -21,7 +21,7 @@ var guidanceEmission = []invariants.Invariant{{
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
 	},
 	Check: func(r *invariants.Run) {
-		scan := invariants.GuidanceEmissionOf(r.Corpus)
+		scan := invariants.GuidanceEmissionOf(r)
 		for _, site := range scan.QueuePendingTextSites {
 			r.Report("%s: QueuePendingText; queue a registered hint through the coordinator nudge", site)
 		}
@@ -154,11 +154,13 @@ var prose = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/mcp/call_envelope.go")},
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
-		f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-			if pkg == "strings" && (name == "Contains" || name == "ContainsAny" || name == "EqualFold") {
-				r.ReportAt(call.Pos(), "strings.%s classifies error prose", name)
-			}
-		})
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			r.ReportAt(ref.Pos, "strings.%s classifies error prose", ref.Object.Name)
+		},
+			invariants.Identity{Pkg: "strings", Name: "Contains"},
+			invariants.Identity{Pkg: "strings", Name: "ContainsAny"},
+			invariants.Identity{Pkg: "strings", Name: "EqualFold"},
+		)
 	},
 }}
 
@@ -175,14 +177,24 @@ var userText = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/coordinator/loopwake"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
 		errType := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+		probeTargets := []invariants.Identity{
+			{Pkg: "strings", Name: "Contains"},
+			{Pkg: "strings", Name: "HasPrefix"},
+			{Pkg: "strings", Name: "HasSuffix"},
+			{Pkg: "bytes", Name: "Contains"},
+			{Pkg: "bytes", Name: "HasPrefix"},
+			{Pkg: "bytes", Name: "HasSuffix"},
+			{Pkg: "regexp", Name: "MatchString"},
+			{Pkg: "regexp", Recv: "Regexp", Name: "MatchString"},
+		}
 		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				f.Calls(syntax[i], func(call *ast.CallExpr, _, _ string) {
-					name := invariants.CalleeName(call)
-					if !slices.Contains([]string{"Contains", "HasPrefix", "HasSuffix", "MatchString"}, name) {
+				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
 						return
 					}
+					call := ref.Node.(*ast.CallExpr)
 					for _, arg := range call.Args {
 						inner, ok := ast.Unparen(arg).(*ast.CallExpr)
 						if !ok || invariants.CalleeName(inner) != "Error" || len(inner.Args) != 0 {
@@ -193,10 +205,10 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", name)
+							r.ReportAt(call.Pos(), "%s over an error's text; use typed sentinels and errors.Is", ref.Object.Name)
 						}
 					}
-				})
+				}, probeTargets...)
 			}
 		}
 	},
@@ -216,10 +228,10 @@ var userText = []invariants.Invariant{{
 					}
 				}
 				probes, sinks := false, false
-				f.Calls(fn.Body, func(call *ast.CallExpr, _, _ string) {
+				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
 					name := invariants.CalleeName(call)
 					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
-						isUserText(call.Args[0], params) && !probesNewline(name, call)
+						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
 					sinks = sinks || name == "Emit"
 				})
 				if probes && sinks {
@@ -238,14 +250,16 @@ func probesNewline(name string, call *ast.CallExpr) bool {
 	return value == "\n"
 }
 
-func isUserText(expr ast.Expr, params map[string]bool) bool {
+func isUserText(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, params map[string]bool) bool {
 	switch e := expr.(type) {
 	case *ast.Ident:
 		return params[e.Name] || slices.Contains(userTextParams, e.Name)
 	case *ast.CallExpr:
-		switch invariants.CalleeName(e) {
-		case "TrimSpace", "ToLower", "ToUpper":
-			return len(e.Args) > 0 && isUserText(e.Args[0], params)
+		if res := r.ResolveCall(f, e); res.IsResolved() && res.Object.Recv == "" && res.Object.Pkg == "strings" {
+			switch res.Object.Name {
+			case "TrimSpace", "ToLower", "ToUpper":
+				return len(e.Args) > 0 && isUserText(r, f, e.Args[0], params)
+			}
 		}
 	case *ast.SelectorExpr:
 		if id, ok := e.X.(*ast.Ident); ok {

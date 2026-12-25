@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 type pathIdentityPolicy struct{ files []string }
@@ -97,8 +98,18 @@ func assertApprovalPathIdentity(t *testing.T, tc tools.ToolContext, path, target
 			return "ok", nil
 		},
 	}))
+	entry, err := toolschema.ParseEntry(tool, []byte(`description: Inspect path
+path_arguments: [path]
+schema:
+  type: object
+  properties:
+    path: {type: string}
+  required: [path]
+`))
+	testutil.FailErr(t, "declare path operand", err)
 	executor := toolexecution.NewExecutor(policy, registry, "implement")
-	_, err := executor.Invoke(t.Context(), tool, map[string]any{"path": path}, tc)
+	executor.Metadata.SetToolSchemas(toolschema.ConfigFromEntries(map[string]toolschema.Entry{tool: entry}))
+	_, err = executor.Invoke(t.Context(), tool, map[string]any{"path": path}, tc)
 	testutil.FailErr(t, "invoke path probe", err)
 }
 

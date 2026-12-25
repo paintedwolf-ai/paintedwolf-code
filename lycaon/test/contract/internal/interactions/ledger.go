@@ -121,7 +121,7 @@ func recipientsForSite(site InstructionSite) []string {
 		return []string{"worker"}
 	case strings.HasPrefix(site.DeliverySite, "oar:worker."):
 		return []string{"worker"}
-	case strings.HasPrefix(site.DeliverySite, "oar:credential.assignment:"):
+	case strings.HasPrefix(site.DeliverySite, "oar:credential."):
 		return []string{"coordinator", "worker"}
 	case site.ContributionID == "guidance/command-jobs":
 		return []string{"coordinator", "worker"}

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,32 +21,21 @@ const (
 	warmTopicTokens = 24
 	warmTopicLen    = 80
 
-	warmSkipBusy        = "discovery busy"
-	warmSkipHourCap     = "hourly seed cap"
-	warmSkipNoModel     = "summarizer unavailable"
-	warmSkipInteractive = "interactive search active"
-	warmSkipNotLive     = "no live session"
-
 	warmMaxPageURLs = 12
 )
 
-// Warm activity vocabulary shared with persisted activity rows.
-const (
-	warmTriggerDeclaredURL = "declared_url"
-	warmTriggerSearch      = "search"
-	warmTriggerSearchSeed  = "search_seed"
-	warmTriggerFetch       = "fetch"
-	warmTriggerStack       = "stack_warm"
-	warmTriggerRewarm      = "history_rewarm"
-	warmTriggerStarved     = "starved_rewarm"
-	warmTriggerBootstrap   = "bootstrap"
+// warmSkip carries the decision separately from its display text.
+type warmSkip struct {
+	kind   api.IndexWarmingSkipKind
+	detail string
+}
 
-	warmTierCrawl     = "crawl"
-	warmTierSeed      = "seed"
-	warmTierCrawlSeed = "crawl+seed"
+var (
+	warmSkipBusy        = warmSkip{api.IndexWarmingSkipKindBusy, "discovery busy"}
+	warmSkipHourCap     = warmSkip{api.IndexWarmingSkipKindHourCap, "hourly seed cap"}
+	warmSkipNoModel     = warmSkip{api.IndexWarmingSkipKindNoModel, "summarizer unavailable"}
+	warmSkipInteractive = warmSkip{api.IndexWarmingSkipKindInteractive, "interactive search active"}
 )
-
-const sourceDeclaredPage = "declared_page"
 
 // Warmer builds and records the web index off the search path.
 type Warmer struct {
@@ -56,7 +46,9 @@ type Warmer struct {
 	cfg       *ConfigStore
 	// Plane limits utility-model concurrency.
 	Plane *llm.UtilityPlane
-	Cost  cost.CostTracker
+	// UtilityCallsEnabled checks the host-scoped utility-call policy when set.
+	UtilityCallsEnabled func() bool
+	Cost                cost.CostTracker
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -106,7 +98,11 @@ func (w *Warmer) caps() WarmCaps {
 }
 
 func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer {
-	if w.registry == nil || w.policy == nil || !llm.ProviderUtilityCallsEnabled() {
+	utilityEnabled := llm.UtilityCallsDefault.Enabled
+	if w.UtilityCallsEnabled != nil {
+		utilityEnabled = w.UtilityCallsEnabled
+	}
+	if w.registry == nil || w.policy == nil || !utilityEnabled() {
 		return nil
 	}
 	scope := llm.SettingsScopeGlobal
@@ -125,15 +121,16 @@ func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer 
 		return nil
 	}
 	return &llm.RegistrySummarizer{
-		Registry:   w.registry,
-		Policy:     w.policy,
-		Scope:      scope,
-		ProjectID:  projectID,
-		ProjectDir: projectDir,
-		Cost:       w.Cost,
-		Purpose:    "warm_seed",
-		Class:      llm.UtilityClassOverlay,
-		Plane:      w.Plane,
+		Registry:     w.registry,
+		Policy:       w.policy,
+		Scope:        scope,
+		ProjectID:    projectID,
+		ProjectDir:   projectDir,
+		Cost:         w.Cost,
+		Purpose:      "warm_seed",
+		ProducerKind: modelcall.ProducerWarmSeed,
+		Class:        llm.UtilityClassOverlay,
+		Plane:        w.Plane,
 	}
 }
 
@@ -175,7 +172,7 @@ func (w *Warmer) wireDiscovererSeed(d *directDiscoverer, projectID, projectDir s
 }
 
 type warmRequest struct {
-	trigger    string
+	trigger    api.IndexWarmingTrigger
 	query      string // Bounded FTS and seed query.
 	taskHint   string // Full seed context.
 	projectDir string
@@ -209,7 +206,7 @@ func (w *Warmer) WarmDeclaredURLsAsync(urlSource, projectID, projectDir, session
 	query := declaredURLTopic(pages)
 	w.warmAsync(sessionID, onDone, func(ctx context.Context) api.IndexWarmingMeta {
 		return w.warmQuery(ctx, warmRequest{
-			trigger:    warmTriggerDeclaredURL,
+			trigger:    api.IndexWarmingTriggerDeclaredURL,
 			query:      query,
 			taskHint:   query,
 			projectDir: projectDir,
@@ -251,7 +248,7 @@ func (w *Warmer) WarmSearchAsync(searchQuery, projectID, projectDir, sessionID, 
 	}
 	w.warmAsync(sessionID, onDone, func(ctx context.Context) api.IndexWarmingMeta {
 		return w.warmQuery(ctx, warmRequest{
-			trigger:            warmTriggerSearch,
+			trigger:            api.IndexWarmingTriggerSearch,
 			query:              capTokens(searchQuery, warmTopicTokens),
 			taskHint:           searchQuery,
 			outcomeQuery:       searchQuery,
@@ -286,7 +283,7 @@ func (w *Warmer) WarmFetchAsync(pageURL, title, projectID, projectDir, sessionID
 	}
 	w.warmAsync(sessionID, onDone, func(ctx context.Context) api.IndexWarmingMeta {
 		return w.warmQuery(ctx, warmRequest{
-			trigger:    warmTriggerFetch,
+			trigger:    api.IndexWarmingTriggerFetch,
 			query:      capTokens(topic, warmTopicTokens),
 			taskHint:   topic,
 			projectDir: projectDir,
@@ -334,7 +331,7 @@ func (w *Warmer) warmAsync(sessionID string, onDone func(api.IndexWarmingMeta), 
 		defer w.wg.Done()
 		defer w.finishWarm(sessionID, work)
 		meta := run(ctx)
-		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || strings.Contains(meta.Tier, "seed")) {
+		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || meta.Tier.IsSeeded()) {
 			onDone(meta)
 		}
 	}()
@@ -381,8 +378,8 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 
 	release, acquired := w.discovery.tryAcquire()
 	if !acquired {
-		w.index.QueueActivity(ctx, webindex.WarmActivity{Trigger: req.trigger, Topic: topic, SkipReason: warmSkipBusy, SessionID: req.sessionID, ToolCallID: req.toolCallID})
-		meta.SkipReason = warmSkipBusy
+		w.index.QueueActivity(ctx, webindex.WarmActivity{Trigger: req.trigger, Topic: topic, SkipReason: warmSkipBusy.detail, SessionID: req.sessionID, ToolCallID: req.toolCallID})
+		meta.SkipKind, meta.SkipReason = warmSkipBusy.kind, warmSkipBusy.detail
 		return meta
 	}
 	defer release()
@@ -395,58 +392,48 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 	// Preserve useful activity when a crawl is empty.
 	if len(crawlHosts) > 0 || crawlPages > 0 {
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: req.trigger, Tier: warmTierCrawl, Topic: topic,
+			Trigger: req.trigger, Tier: api.IndexWarmingTierCrawl, Topic: topic,
 			Hosts: crawlHosts, Pages: crawlPages,
 			DurationMs: time.Since(start).Milliseconds(), SessionID: req.sessionID, ToolCallID: req.toolCallID,
 		})
 	}
-	meta.Tier = warmTierCrawl
+	meta.Tier = api.IndexWarmingTierCrawl
 	meta.Hosts = crawlHosts
 	meta.Pages = crawlPages
 
 	// Underfilled direct searches may seed. Declared URLs stay on the named hosts.
 	underfilled := req.directParticipated && req.maxResults > 0 && req.strongHits*2 < req.maxResults
 	seedEligible := w.mode() == WarmingFull &&
-		req.trigger == warmTriggerSearch && underfilled
+		req.trigger == api.IndexWarmingTriggerSearch && underfilled
 	if seedEligible && w.discovery.interactiveSearchActive() && w.summarizerSharesCoordinator(req.projectDir) {
-		seedTrigger := req.trigger
-		if req.trigger == warmTriggerSearch {
-			seedTrigger = warmTriggerSearchSeed
-		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: seedTrigger, Tier: warmTierSeed, Topic: topic,
-			SkipReason: warmSkipInteractive, SessionID: req.sessionID,
+			Trigger: api.IndexWarmingTriggerSearchSeed, Tier: api.IndexWarmingTierSeed, Topic: topic,
+			SkipReason: warmSkipInteractive.detail, SessionID: req.sessionID,
 		})
-		if meta.Pages == 0 && meta.SkipReason == "" {
-			meta.SkipReason = warmSkipInteractive
+		if meta.Pages == 0 {
+			meta.SkipKind, meta.SkipReason = warmSkipInteractive.kind, warmSkipInteractive.detail
 		}
 	} else if seedEligible {
 		seedStart := time.Now()
 		seedHosts, seedResult, skip := w.warmSeed(ctx, d, req.query, req.projectID, req.projectDir, caps, caps.SeedProbes)
 		seedPages := seedResult.pages
-		seedTrigger := req.trigger
-		if req.trigger == warmTriggerSearch {
-			seedTrigger = warmTriggerSearchSeed
-		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: seedTrigger, Tier: warmTierSeed, Topic: topic,
+			Trigger: api.IndexWarmingTriggerSearchSeed, Tier: api.IndexWarmingTierSeed, Topic: topic,
 			Hosts: seedHosts, Pages: seedPages,
-			DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip,
+			DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			SessionID: req.sessionID,
 		})
-		if skip == "" {
-			meta.Tier = warmTierCrawlSeed
+		if skip.kind == "" {
+			meta.Tier = api.IndexWarmingTierCrawlSeed
 			meta.Hosts = unionHosts(meta.Hosts, seedHosts)
 			meta.Pages += seedPages
-			if req.trigger == warmTriggerSearch {
-				markQuery := req.outcomeQuery
-				if markQuery == "" {
-					markQuery = req.taskHint
-				}
-				w.index.MarkQueryRewarmed(ctx, markQuery, req.projectID)
+			markQuery := req.outcomeQuery
+			if markQuery == "" {
+				markQuery = req.taskHint
 			}
-		} else if meta.Pages == 0 && meta.SkipReason == "" {
-			meta.SkipReason = skip
+			w.index.MarkQueryRewarmed(ctx, markQuery, req.projectID)
+		} else if meta.Pages == 0 {
+			meta.SkipKind, meta.SkipReason = skip.kind, skip.detail
 		}
 	}
 
@@ -547,13 +534,13 @@ func (w *Warmer) warmDocHosts(ctx context.Context, d *directDiscoverer, urls []s
 }
 
 // warmSeed crawls and ingests a model-generated seed plan.
-func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, projectID, projectDir string, caps WarmCaps, probeBudget int) (hosts []string, result warmProbeResult, skip string) {
+func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, projectID, projectDir string, caps WarmCaps, probeBudget int) (hosts []string, result warmProbeResult, skip warmSkip) {
 	w.wireDiscovererSeed(d, projectID, projectDir)
 	if d.summarizer == nil {
 		return nil, warmProbeResult{}, warmSkipNoModel
 	}
 	if probeBudget <= 0 {
-		return nil, warmProbeResult{}, ""
+		return nil, warmProbeResult{}, warmSkip{}
 	}
 	crawler := newHostCrawlerPreSlotted(ctx, w.discovery)
 	defer crawler.wait()
@@ -564,7 +551,7 @@ func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, proje
 		if errors.Is(err, errSeedWarmCap) {
 			return nil, warmProbeResult{}, warmSkipHourCap
 		}
-		return nil, warmProbeResult{}, clipTopic(err.Error())
+		return nil, warmProbeResult{}, warmSkip{api.IndexWarmingSkipKindFailure, clipTopic(err.Error())}
 	}
 	crawlPhrases := plan.crawlPhrases(query)
 	for _, base := range plan.hostBases() {
@@ -580,7 +567,7 @@ func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, proje
 			hosts = append(hosts, strings.ToLower(h))
 		}
 	}
-	return hosts, warmProbeResult{pages: len(fr.hits), probes: fr.spent}, ""
+	return hosts, warmProbeResult{pages: len(fr.hits), probes: fr.spent}, warmSkip{}
 }
 
 // runWarmFrontier probes until work, budget, or time is exhausted.

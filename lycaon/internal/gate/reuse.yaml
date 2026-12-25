@@ -1,0 +1,46 @@
+# Reusable authority each approval gate may offer, and how cited facts narrow it.
+#
+# gates: every ApprovalGate value, keyed by its wire id.
+#   shape: none | exact_action | predicate — the subject a reusable answer leases.
+#   scope: chat | project | device — the widest standing scope (omitted for none).
+#   quiet: reason | exact_action | none — what a quiet answer keys on:
+#     the reason class, the byte-identical action, or nothing (not quietable).
+# facts: cited fact keys that narrow every decision citing them.
+#   shape/scope as above; quiet: none withholds quiet.
+gates:
+  secret_outbound:
+    # Fingerprints provide stable subjects without retaining values.
+    {shape: predicate, scope: project, quiet: reason}
+  consent_drift: {shape: exact_action, scope: project, quiet: exact_action}
+  remote_package_execution: {shape: predicate, scope: project, quiet: reason}
+  remote_package_execution_known: {shape: predicate, scope: project, quiet: reason}
+  authority_misuse: {shape: exact_action, scope: project, quiet: reason}
+  unobserved_channel:
+    # Reuse stays bound to the exact unobserved channel.
+    {shape: predicate, scope: project, quiet: reason}
+  agent_chosen_outbound: {shape: predicate, scope: project, quiet: reason}
+  first_host: {shape: predicate, scope: project, quiet: reason}
+  mcp_unleased: {shape: predicate, scope: project, quiet: reason}
+  secret_exposed_outbound:
+    # Exposure reuse is keyed to the destination host.
+    {shape: predicate, scope: project, quiet: reason}
+  sensitive_location:
+    # Sensitive locations are machine-level subjects.
+    {shape: predicate, scope: device, quiet: reason}
+  outside_roots_write: {shape: predicate, scope: device, quiet: reason}
+  outside_roots_read: {shape: predicate, scope: device, quiet: reason}
+  user_rule: {shape: predicate, scope: device, quiet: reason}
+  explicit_approval_request:
+    # Explicit requests reuse only the enumerated action set.
+    {shape: exact_action, scope: project, quiet: exact_action}
+  capability_widening:
+    # Axis subject; day rides the chat because the runtime is chat-scoped.
+    {shape: predicate, scope: chat, quiet: reason}
+  agent_policy_change:
+    # Trust-surface or exact-file subject; standing authority lasts only for
+    # the chat, and only a lease naming the subject covers it.
+    {shape: predicate, scope: chat, quiet: none}
+  incomplete_facts: {shape: exact_action, scope: project, quiet: exact_action}
+facts:
+  secret.issuer_unverified: {shape: none, quiet: none}
+  boundary.execution: {shape: predicate, scope: chat, quiet: reason}

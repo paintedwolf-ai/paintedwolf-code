@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -232,7 +233,7 @@ func (e *rowExporter) export(ctx context.Context, r db.ListTurnReceiptContextsRo
 	row := decideRow{
 		Schema: rowSchema, Receipt: r.ID, Session: r.SessionID, RootSession: root, OpeningMessageID: r.OpeningMessageID.String,
 		Host: state.Host, Surface: r.SurfaceID, CatalogRevision: r.CatalogRevision, Project: r.ProjectName, Model: r.Model,
-		Partial: r.TurnStatus != "complete", Lang: guessLang(state.User),
+		Partial: store.TurnStatus(r.TurnStatus) != store.TurnStatusComplete, Lang: guessLang(state.User),
 		Engine: receiptEngine(r, decisions.Turn), Offered: offered, State: json.RawMessage(r.StateJson),
 	}
 	// Only loadable tools are decisions; floor tools are always offered.

@@ -74,7 +74,11 @@ func (r *registryRouting) PromptCachePolicy(providerID, model string) (providerp
 	if !ok {
 		return providerprofile.PromptCachePolicy{}, false
 	}
-	return entry.PromptCache.ForModel(model), true
+	rules := snapshot.rules
+	if rules == nil {
+		rules = providerprofile.ActiveCatalogRules()
+	}
+	return rules.PromptCacheForModel(entry.PromptCache, model), true
 }
 
 // ModelResident asks a route's local runner whether it still holds the

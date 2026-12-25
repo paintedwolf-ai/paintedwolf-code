@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -207,7 +208,7 @@ func askRejectedSinceAgentEnabled(history []api.Message) bool {
 		if msg.HostSignalID == enabled {
 			return false
 		}
-		if msg.ToolResult != nil && slices.Contains(msg.ToolResult.Codes, tools.AskModeActiveCode) {
+		if msg.ToolResult != nil && slices.Contains(msg.ToolResult.Codes, policycode.SessionAskModeActive.String()) {
 			return true
 		}
 	}

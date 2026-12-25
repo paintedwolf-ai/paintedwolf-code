@@ -72,6 +72,26 @@ func writeCompactionSpillRefs(ctx context.Context, q *db.Queries, sessionID, pro
 	return nil
 }
 
+func writePendingCompactionSpillRefs(ctx context.Context, q *db.Queries, sessionID, projectID string, messages []api.Message) error {
+	seen := make(map[string]struct{})
+	for _, msg := range messages {
+		for _, relPath := range spillPathsForMessage(msg) {
+			if _, ok := seen[relPath]; ok {
+				continue
+			}
+			seen[relPath] = struct{}{}
+			if err := q.InsertPendingCompactionSpillRef(ctx, db.InsertPendingCompactionSpillRefParams{
+				SessionID: sessionID,
+				ProjectID: projectID,
+				RelPath:   relPath,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func spillPathsForMessage(msg api.Message) []string {
 	if msg.Role != api.MessageRoleTool {
 		return nil
@@ -151,6 +171,14 @@ func spillRefsFromOrdRows(rows []db.ListSessionSpillRefsFromOrdRow) []messageSpi
 }
 
 func spillRefsFromCompactionRows(rows []db.ListSessionCompactionSpillRefsRow) []messageSpillRef {
+	out := make([]messageSpillRef, 0, len(rows))
+	for _, row := range rows {
+		out = appendSpillRef(out, row.ProjectID, row.RelPath)
+	}
+	return out
+}
+
+func spillRefsFromPendingCompactionRows(rows []db.ListSessionPendingCompactionSpillRefsRow) []messageSpillRef {
 	out := make([]messageSpillRef, 0, len(rows))
 	for _, row := range rows {
 		out = appendSpillRef(out, row.ProjectID, row.RelPath)

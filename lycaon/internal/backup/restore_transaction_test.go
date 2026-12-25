@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -42,7 +43,7 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
 	})
 	testutil.FailErr(t, "stage recovery snapshot", err)
 
-	for _, suffix := range db.StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		live := dbPath + suffix
 		if _, statErr := os.Stat(live); statErr != nil {
 			continue

@@ -210,3 +210,20 @@ func TestLargeDiscreteTierIncludesDecisionReservation(t *testing.T) {
 		})
 	}
 }
+
+func TestTierCatalogMatchesDefaultModelAndShortNames(t *testing.T) {
+	if len(tiers) != 3 {
+		t.Fatalf("got %d tiers, want 3", len(tiers))
+	}
+	if tiers[0].id != DefaultModelID {
+		t.Fatalf("first tier id = %q, want DefaultModelID %q", tiers[0].id, DefaultModelID)
+	}
+	for _, entry := range tiers {
+		if entry.shortName == "" || entry.name == "" || entry.description == "" {
+			t.Fatalf("incomplete tier metadata: %+v", entry)
+		}
+		if !KnownModel(entry.id) {
+			t.Fatalf("tier %q not recognized by KnownModel", entry.id)
+		}
+	}
+}

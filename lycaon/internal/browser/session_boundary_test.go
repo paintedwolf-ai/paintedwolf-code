@@ -3,14 +3,15 @@ package browser
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // enforceConfinement puts this test in the posture where the host applies a
@@ -34,7 +35,7 @@ func TestBrowserBoundaryRefusesWhenConfinementCannotBeBuilt(t *testing.T) {
 		t.Fatalf("refusal returned a boundary: conf=%v confined=%v", conf, confined)
 	}
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "BROWSER_UNAVAILABLE" {
+	if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
 		t.Fatalf("err = %T %v, want a BROWSER_UNAVAILABLE reject", err, err)
 	}
 	if reason, _ := rej.Data["reason"].(string); reason != "confinement_unavailable" {
@@ -92,11 +93,11 @@ func protectedBrowserRoots(t *testing.T) []string {
 	keys, credentials := filepath.Join(base, "keys"), filepath.Join(base, "credentials")
 	testutil.FailErr(t, "create key store", os.Mkdir(keys, 0o700))
 	testutil.FailErr(t, "create credential store", os.Mkdir(credentials, 0o700))
-	previousKeys, previousCredentials := confine.KeyMaterialWritePaths(), confine.CredentialStorePaths()
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{keys} })
+	previousCredentials := confine.CredentialStorePaths()
+	previousKeys := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{keys}} })
 	confine.SetCredentialStorePathsSource(func() []string { return []string{credentials} })
 	t.Cleanup(func() {
-		confine.SetKeyMaterialPathsSource(func() []string { return previousKeys })
+		confine.SetKeyMaterialSource(previousKeys)
 		confine.SetCredentialStorePathsSource(func() []string { return previousCredentials })
 	})
 	alias := filepath.Join(t.TempDir(), "credential-alias")

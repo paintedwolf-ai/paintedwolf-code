@@ -5,14 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// liveCodeKinds read the working tree. Serving them here would put two
-// freshness contracts under one result shape with no way to tell them apart.
-var liveCodeKinds = map[string]struct{}{
-	search.HitKindCode: {},
-	search.HitKindFile: {},
-}
 
 // ErrLiveCodeRequested is returned when a query asks for the working tree.
 type ErrLiveCodeRequested struct{ Kind string }
@@ -49,7 +43,7 @@ func walkForLiveCode(n search.Node) error {
 			return nil
 		}
 		kind := strings.ToLower(strings.TrimSpace(v.Value))
-		if _, ok := liveCodeKinds[kind]; ok {
+		if api.SearchHitKind(kind).IsCodeLeg() {
 			return &ErrLiveCodeRequested{Kind: kind}
 		}
 	}

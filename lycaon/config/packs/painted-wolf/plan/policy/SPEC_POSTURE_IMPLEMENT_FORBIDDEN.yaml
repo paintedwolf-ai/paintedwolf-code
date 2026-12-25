@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block, spec_posture]
 message: Implementer worker dispatch forbidden before planning handoff
 what: Implementer worker dispatch forbidden before planning handoff
 cause: Implementer worker dispatch forbidden before planning handoff

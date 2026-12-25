@@ -100,7 +100,7 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 				empty = 0
 				state.result.InputBytes += int64(n)
 				if state.result.InputBytes > bounds.InputBytes {
-					return state.result, &StreamLimitError{"screen_input_bytes", bounds.InputBytes, state.result.InputBytes}
+					return state.result, &StreamLimitError{ScreenInputBytes, bounds.InputBytes, state.result.InputBytes}
 				}
 				if err := state.grow(len(state.buffer) + n); err != nil {
 					return state.result, err

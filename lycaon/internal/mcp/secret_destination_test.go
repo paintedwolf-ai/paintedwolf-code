@@ -31,7 +31,7 @@ func mcpDestinationID(t *testing.T, catalog string) string {
 	testutil.FailErr(t, "NewRuntime", err)
 	reg.Tools.SetToolRegistry(tools.NewDefaultRegistry())
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher patterns", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("d", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)

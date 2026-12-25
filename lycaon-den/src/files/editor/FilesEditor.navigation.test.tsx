@@ -108,6 +108,7 @@ describe("FilesEditor", () => {
     }));
     render(() => (
       <FilesInfoCard
+        projectId={PROJECT}
         buffer={buf}
         roots={resolvedRoots}
         onInnerLayerChange={vi.fn()}
@@ -135,6 +136,7 @@ describe("FilesEditor", () => {
     expect(revealInFileManager).toHaveBeenCalledWith(
       "/checkouts/chat/big.bin",
       ["/checkouts/chat"],
+      { projectId: PROJECT },
     );
     fireEvent.contextMenu(screen.getByTestId("files-info-copy-toolbar"));
     expect(await screen.findByTestId("files-info-copy-relative-path")).toBeTruthy();

@@ -1,0 +1,9 @@
+# ReviewedArgumentsRepresentation: stored in invocation_program_executions.reviewed_arguments_representation.
+name: ReviewedArgumentsRepresentation
+go_package: lycaon/internal/db
+go_const_prefix: ReviewedArgumentsRepresentation
+description: The form of a program execution's reviewed arguments.
+values:
+  - id: ""
+    go: None
+  - id: operation_arguments_v1

@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - measure_page
-requires_facts: [paintedwolf.capture_held_target, paintedwolf.measure_page_id, paintedwolf.measure_selector, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.selector_empty]
+requires_facts: [paintedwolf.capture_held_target, paintedwolf.measure_page_id, paintedwolf.measure_selector, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "MEASURE_SELECTOR_EMPTY"
 effect: block
 x-paintedwolf-category: recoverable

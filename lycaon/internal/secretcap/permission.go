@@ -18,17 +18,21 @@ func (r *Resolution) ApproveRelease(release Release) {
 	if r == nil {
 		return
 	}
+	recipients, err := secretmatch.CanonicalRecipients(release.Recipients)
+	if err != nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.permissions = append(r.permissions, Release{
 		Fingerprints: append([]secretmatch.SecretFingerprint(nil), release.Fingerprints...),
-		Recipients:   append([]secretmatch.Recipient(nil), release.Recipients...),
+		Recipients:   recipients,
 	})
 }
 
 // UseCovered reports whether an approved handoff covers fingerprint for recipient.
 func (r *Resolution) UseCovered(fingerprint secretmatch.SecretFingerprint, recipient secretmatch.Recipient) bool {
-	if r == nil {
+	if r == nil || !recipient.Surface.AcceptsDestination(recipient.Kind) {
 		return false
 	}
 	r.mu.Lock()
@@ -83,7 +87,7 @@ func (r *Resolution) LocalConnectionsCovered(ports []uint16) bool {
 
 // RecipientApproved supplies consent to first-party HTTP requests only.
 func (r *Resolution) RecipientApproved(recipient secretmatch.Recipient) bool {
-	if r == nil {
+	if r == nil || !recipient.Surface.AcceptsDestination(recipient.Kind) {
 		return false
 	}
 	r.mu.Lock()

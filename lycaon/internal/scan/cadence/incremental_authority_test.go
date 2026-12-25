@@ -173,7 +173,9 @@ func TestCadenceBoundedGenerationBasesTheNextDelta(t *testing.T) {
 	cadence, store := newTestCadence(t, clock)
 	root, err := scanbase.CanonicalPath(t.TempDir())
 	testutil.FailErr(t, "canonical root", err)
-	seedSizedProject(t, root, 4)
+	// Seed 2 files in root so root (f00.go, f01.go, bulk/, and later changed.go = 4)
+	// stays within DirectoryEntries=4 while bulk/ (8 files) is bounded.
+	seedSizedProject(t, root, 2)
 	testutil.FailErr(t, "mkdir bulk", os.MkdirAll(filepath.Join(root, "bulk"), 0o755))
 	for i := range 8 {
 		testutil.FailErr(t, "write bulk file", os.WriteFile(filepath.Join(root, "bulk", "f"+strconv.Itoa(i)), []byte("x"), 0o600))
@@ -185,6 +187,11 @@ func TestCadenceBoundedGenerationBasesTheNextDelta(t *testing.T) {
 	testutil.FailErr(t, "read series", err)
 	if series == nil || series.LastCoveredSnapshotID == "" {
 		t.Fatalf("a bounded generation did not establish the scanner's base: %+v", series)
+	}
+	baseSnap, err := coord.SnapshotStore().Get(t.Context(), series.LastCoveredSnapshotID)
+	testutil.FailErr(t, "read base snapshot", err)
+	if baseSnap.FileCount != 2 || len(baseSnap.Boundaries) != 1 || baseSnap.Boundaries[0].Path != "bulk" {
+		t.Fatalf("base snapshot = (files=%d boundaries=%+v), want 2 files and single boundary on bulk", baseSnap.FileCount, baseSnap.Boundaries)
 	}
 	full, err := cadence.RequestFull(t.Context(), root, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{})
 	testutil.FailErr(t, "full pass", err)
@@ -207,8 +214,8 @@ func TestCadenceBoundedGenerationBasesTheNextDelta(t *testing.T) {
 	}
 	active, err := store.Reads.Get(t.Context(), series.ActiveScanID)
 	testutil.FailErr(t, "read dispatched scan", err)
-	if active.TargetKind != api.ScanTargetPaths || len(active.TargetPaths) != 1 {
-		t.Fatalf("bounded repo rescanned %q with %d paths, want the one-file delta", active.TargetKind, len(active.TargetPaths))
+	if active.TargetKind != api.ScanTargetPaths || len(active.TargetPaths) != 1 || active.TargetPaths[0] != "changed.go" {
+		t.Fatalf("bounded repo rescanned %q with %v, want single target changed.go", active.TargetKind, active.TargetPaths)
 	}
 }
 

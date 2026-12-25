@@ -138,6 +138,9 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - project_limits_device_only
+        - project_spend_looser
+        - project_spend_ceiling_required
         - project_approvals_need_repair
         - root_not_found
         - root_busy
@@ -227,6 +230,7 @@ components:
         - model_catalog_refresh_failed
         - mcp_provider_unreachable
         - mcp_sync_failed
+        - mcp_confinement_unavailable
         - mcp_tool_pin_unreadable
         - mcp_id_required
         - mcp_transport_required
@@ -340,6 +344,7 @@ components:
         - sandbox_socket_path_refused
         - sandbox_socket_path_limit
         - sandbox_socket_path_changed
+        - confinement_unavailable
         - ask_user_rejected
         - workflow_validation_failed
         - managed_secret_not_found
@@ -381,6 +386,14 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - database_access_changed
+        - database_busy
+        - database_limit_reached
+        - database_damaged
+        - database_commit_unconfirmed
+        - database_source_refused
+        - database_unreadable
+        - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
         provider_not_found: provider_setup

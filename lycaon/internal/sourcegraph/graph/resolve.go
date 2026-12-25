@@ -4,6 +4,8 @@ import (
 	"context"
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 func (a *analysis) resolve(ctx context.Context) error {
@@ -221,11 +223,10 @@ func (d *document) invoke(i int) {
 		d.component(i, b)
 	}
 	r := d.analysis
-	d.observe(i, b, false)
 	r.emit("calls", owner.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
 	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
-	r.emit("edges", owner.id(), b.id(), "invokes", "proven", d.ids[i])
-	r.emit("edges", d.ids[i], b.id(), "resolves", "proven", d.ids[i])
+	r.emit("edges", owner.id(), b.id(), relation.EdgeInvokes, "proven", d.ids[i])
+	r.emit("edges", d.ids[i], b.id(), relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
 		d.connect(i, b, args)
 	}
@@ -252,7 +253,6 @@ func (d *document) unresolved(i int, name string, options []binding, basis strin
 	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
 	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
 	for _, b := range options[:limit] {
-		d.observe(i, b, true)
 		r.emit("call_candidates", d.ids[i], b.id(), basis)
 	}
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {

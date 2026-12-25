@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -252,7 +253,7 @@ func TestUnknownAndStaleLabelsAtEntry(t *testing.T) {
 	f.history.Record(testdbseed.DefaultProjectID, f.roots, []projectroot.RootRef{f.api})
 	f.roots = []projectroot.RootRef{f.api}
 	for _, source := range []string{"cat " + filepath.Join(f.web.Path, "index.html"), "cd " + f.web.Path} {
-		f.refused(t, source, tools.RootNotAttachedCode)
+		f.refused(t, source, policycode.RootNotAttached.String())
 	}
 	// After FP05, @label operands in command source are plain literal paths, not
 	// expanded to attached or retired roots.
@@ -269,7 +270,7 @@ func TestRootRemovedMidProgramRefusesLaterEffects(t *testing.T) {
 		f.history.Record(testdbseed.DefaultProjectID, []projectroot.RootRef{f.api, f.web}, []projectroot.RootRef{f.api})
 	}
 	// The read before the removal keeps its output beside the refusal.
-	if outcome := f.refused(t, `cat "$web/index.html"; head; cat "$web/src/app.js"`, tools.RootNotAttachedCode); outcome.Stdout != "<p>web</p>\n" {
+	if outcome := f.refused(t, `cat "$web/index.html"; head; cat "$web/src/app.js"`, policycode.RootNotAttached.String()); outcome.Stdout != "<p>web</p>\n" {
 		t.Fatalf("settled output = %q", outcome.Stdout)
 	}
 	// The read before the removal completed; the one after was refused at its owner.
@@ -283,7 +284,7 @@ func TestRootRemovedMidProgramRefusesLaterEffects(t *testing.T) {
 	f.onHead = func() {
 		f.history.Record(testdbseed.DefaultProjectID, []projectroot.RootRef{f.api, f.web}, []projectroot.RootRef{f.api})
 	}
-	f.refused(t, "head; "+f.echo("after"), tools.RootNotAttachedCode)
+	f.refused(t, "head; "+f.echo("after"), policycode.RootNotAttached.String())
 }
 
 func TestPrimaryReplacementMovesWhereProgramsStart(t *testing.T) {
@@ -295,5 +296,5 @@ func TestPrimaryReplacementMovesWhereProgramsStart(t *testing.T) {
 	if got := f.stdout(t, "pwd; cd; pwd"); got != lines(web.Path, web.Path) {
 		t.Fatalf("after primary removal programs start at %q", got)
 	}
-	f.refused(t, "cat "+filepath.Join(f.api.Path, "go.mod"), tools.RootNotAttachedCode)
+	f.refused(t, "cat "+filepath.Join(f.api.Path, "go.mod"), policycode.RootNotAttached.String())
 }

@@ -79,9 +79,10 @@ func aggregateRecentAsks(events []authzcontext.Event, include func(sessionID str
 			continue
 		}
 		detail := decodeEventDetail(ev.DetailJSON)
-		gateID := wire.ApprovalGate(strings.TrimSpace(detail.Gate))
-		if gateID == "" {
-			gateID = wire.GateIncompleteFacts
+		rawGate := strings.TrimSpace(detail.Gate)
+		gateID := wire.GateIncompleteFacts
+		if rawGate != "" {
+			gateID = wire.ApprovalGate(rawGate)
 		}
 		acc := byGate[gateID]
 		if acc == nil {

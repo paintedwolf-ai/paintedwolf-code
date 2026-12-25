@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,7 +13,9 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -36,7 +39,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	if s.Sessions.Runner.Execution.HasRunningProcess(sessionID) {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          "active_work",
+			"blocker":          httpio.BlockerActiveWork,
 			"actor_session_id": sessionID,
 		}, "This chat has a running command or terminal process — stop it first.")
 		return
@@ -93,7 +96,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	if blockedReason != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          "active_work",
+			"blocker":          httpio.BlockerActiveWork,
 			"repo_id":          b.RepoID,
 			"worktree_id":      primaryCheckoutID,
 			"actor_session_id": blockedActor,
@@ -109,7 +112,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 	if otherSessionID != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeSessionNotIdle, map[string]any{
-			"blocker":          "bound_elsewhere",
+			"blocker":          httpio.BlockerBoundElsewhere,
 			"repo_id":          b.RepoID,
 			"worktree_id":      primaryCheckoutID,
 			"actor_session_id": otherSessionID,
@@ -159,8 +162,7 @@ func applyWorktreeDiskRemoval(
 	}
 
 	if pathExists && s.Worktrees != nil && strings.TrimSpace(b.WorktreeID) != "" {
-		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive &&
-			(errCode == wire.ApiErrorCodeWorktreeUnavailable || errCode == wire.ApiErrorCodeWorktreeNotFound) {
+		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive && errCode.IsWorktreeMissing() {
 			s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically.")
 			return false
 		}
@@ -456,17 +458,13 @@ func writeCheckoutEditorBlocker(
 	for _, wid := range checkoutIDs {
 		branchID := "worktree:" + wid
 		var mutDocID, mutRootID, mutPath, mutStatus string
-		err := s.Database.QueryRowContext(ctx, `
-			SELECT document_id, root_id, path, status
-			FROM editor_mutations
-			WHERE project_id = ? AND branch_id = ? AND status IN ('prepared', 'file_applied', 'conflict')
-			ORDER BY created_at ASC LIMIT 1`, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
+		err := s.Database.QueryRowContext(ctx, checkoutEditorBlockerSQL, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
 		if err == nil {
 			msg := "A file save is still finishing in this worktree (" + mutPath + "). Wait for it to finish before returning to the project folder."
-			if mutStatus == "conflict" {
+			if editordoc.MutationStatus(mutStatus) == editordoc.MutationConflict {
 				msg = "A file save in " + mutPath + " has an unresolved conflict. Open the file in Files to resolve it before returning to the project folder."
 			}
 			s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
@@ -503,3 +501,6 @@ func writeCheckoutEditorBlocker(
 	}
 	return false, nil
 }
+
+//go:embed checkout_editor_blocker.sql
+var checkoutEditorBlockerSQL string

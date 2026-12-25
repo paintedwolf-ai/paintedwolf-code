@@ -4,12 +4,18 @@
 import argparse
 import os
 from pathlib import Path
+import sys
 import tempfile
 import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "scripts" / "coordinator-benchmark") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts" / "coordinator-benchmark"))
+import vocab_catalog
 import runtime
 from staging import publish_file, stage_runtime, stage_seed
+
+LOCAL_MODEL_TIERS = vocab_catalog.nativegen_tier_short_names()
 
 
 def stage(output, resources, model=None):
@@ -41,7 +47,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resources", type=Path, required=True)
-    parser.add_argument("--with-local-model", choices=("e4b", "12b", "26b"))
+    parser.add_argument("--with-local-model", choices=LOCAL_MODEL_TIERS)
     args = parser.parse_args()
     stage(args.output, args.resources, args.with_local_model)
 

@@ -1,0 +1,13 @@
+# WorkerAttemptStatus: stored in worker_attempts.status.
+name: WorkerAttemptStatus
+go_package: lycaon/internal/db
+go_const_prefix: WorkerAttemptStatus
+description: How one worker attempt ended.
+values:
+  - id: running
+  - id: succeeded
+  - id: suspended
+  - id: retryable_failed
+  - id: terminal_failed
+  - id: interrupted
+  - id: canceled

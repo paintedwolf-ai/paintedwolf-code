@@ -19,7 +19,7 @@ func (s *FindingStore) FindingsNeedingConfirmation(ctx context.Context, job *api
 	}
 	filter, err := newLedgerFilter(job.CanonicalPath, api.FindingLedgerQueryRequest{
 		ScannerIDs: []string{job.ScannerID},
-		States:     []api.FindingLedgerState{api.FindingLedgerFixed, api.FindingLedgerNotObserved, api.FindingLedgerUnverified},
+		States:     api.FindingLedgerStateAbsentValues(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("filter finding confirmations: %w", err)

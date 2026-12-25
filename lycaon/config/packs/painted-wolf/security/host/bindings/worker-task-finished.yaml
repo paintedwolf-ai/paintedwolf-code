@@ -4,6 +4,7 @@ selector:
   surface: coordinator
 effect: inform
 render: coordinator-worker-task-finished
+parts: instruction_then_worker_data
 tier: builtin
 invariants:
   trigger_class: manifest_on_reenter

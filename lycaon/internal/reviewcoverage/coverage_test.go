@@ -1,7 +1,8 @@
 package reviewcoverage
 
 import (
-	"strings"
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -77,42 +78,96 @@ func TestReviewCannotWaiveUnfinishedEssentialWork(t *testing.T) {
 	}
 }
 
-// A refusal names the fact's class and the dispositions that class accepts, so
-// the next submission does not have to guess.
-func TestValidateRefusalsNameTheAcceptedDispositions(t *testing.T) {
-	facts := Facts{Obligations: []Fact{{ID: "ingest/scans", Kind: "scan_inventory"}}, Gaps: []Fact{{ID: "gap/1", Kind: "partial_parse"}}}
-	facts.Seal()
+// Every available repair must be accepted on resubmission, and blocking
+// facts must never be waived by a normal disposition.
+func TestCoverageDispositionsConserveRepairs(t *testing.T) {
+	t.Parallel()
 	cite := []api.CitationGroundingCitedEvidence{{Handle: "scan#1"}}
-	review := api.CoverageReview{Revision: facts.Revision, Assessments: []api.CoverageAssessment{
-		{ID: "ingest/scans", Disposition: Covered, Reason: "Reviewed", CitedEvidence: cite},
-		{ID: "gap/1", Disposition: Satisfied, Reason: "Reviewed", Obligations: []string{"ingest/scans"}, CitedEvidence: cite},
-	}}
-	err := Validate(facts, review)
-	if err == nil {
-		t.Fatal("gap disposition accepted on an obligation")
-	}
-	for _, want := range []string{`"ingest/scans" is an obligation`, "satisfied, material_open, essential_open", `(got "covered")`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("refusal %q lacks %q", err, want)
+	for _, gap := range []bool{false, true} {
+		for _, blocked := range []bool{false, true} {
+			facts := Facts{Obligations: []Fact{{ID: "area", Blocking: blocked && !gap}}}
+			review := api.CoverageReview{Assessments: []api.CoverageAssessment{{ID: "area", Disposition: Satisfied, Reason: "reviewed", CitedEvidence: cite}}}
+			if gap {
+				facts.Gaps = []Fact{{ID: "unparsed", Kind: "partial_parse", Blocking: blocked}}
+				review.Assessments = append(review.Assessments, api.CoverageAssessment{ID: "unparsed", Obligations: []string{"area"}, Reason: "reviewed", CitedEvidence: cite})
+			}
+			facts.Seal()
+			review.Revision = facts.Revision
+			target := &review.Assessments[len(review.Assessments)-1]
+			var accepted, repairs []string
+			for _, value := range append(api.AllCoverageDispositionValues(), "", "unknown") {
+				target.Disposition = string(value)
+				err := Validate(facts, review)
+				want := value.IsObligation()
+				if gap {
+					want = value.IsGap()
+				}
+				if blocked {
+					want = target.Disposition == EssentialOpen
+				}
+				if (err == nil) != want {
+					t.Fatalf("gap=%t blocking=%t disposition=%q: %v", gap, blocked, value, err)
+				}
+				if err == nil {
+					accepted = append(accepted, target.Disposition)
+					continue
+				}
+				var refusal *ValidationError
+				if !errors.As(err, &refusal) || len(refusal.Issues) != 1 {
+					t.Fatalf("unexpected refusal: %v", err)
+				}
+				issue := refusal.Issues[0]
+				if issue.Kind != "disposition" || !issue.Repairable || issue.FactID != target.ID || issue.Actual != target.Disposition {
+					t.Fatalf("misdirected repair: %+v", issue)
+				}
+				if repairs == nil {
+					repairs = issue.Expected
+				}
+				if !slices.Equal(issue.Expected, repairs) {
+					t.Fatalf("inconsistent repairs: %v / %v", issue.Expected, repairs)
+				}
+			}
+			if len(accepted) == 0 || !slices.Equal(repairs, accepted) {
+				t.Fatalf("gap=%t blocking=%t: suggested %v, accepted %v", gap, blocked, repairs, accepted)
+			}
 		}
 	}
-	review.Assessments[0].Disposition = Satisfied
-	err = Validate(facts, review)
-	if err == nil || !strings.Contains(err.Error(), `"gap/1" is a gap`) || !strings.Contains(err.Error(), "covered, immaterial, material_open, essential_open") {
-		t.Fatalf("gap refusal = %v", err)
+}
+
+func TestAssessmentRepairsKeepEveryIndependentDefect(t *testing.T) {
+	t.Parallel()
+	facts := Facts{Obligations: []Fact{{ID: "area"}}, Gaps: []Fact{{ID: "gap"}}}
+	facts.Seal()
+	review := api.CoverageReview{Revision: facts.Revision, Assessments: []api.CoverageAssessment{
+		{ID: "area", Disposition: Satisfied, Reason: " ", CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "scan#1"}}},
+		{ID: "unknown", Disposition: Covered, Obligations: []string{"area"}, Reason: "reviewed", CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "scan#2"}}},
+	}}
+	err := Validate(facts, review)
+	var refusal *ValidationError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("expected structured repairs, got %v", err)
 	}
-	review.Assessments[1].Disposition = Covered
-	review.Assessments[1].Reason = " "
-	if err = Validate(facts, review); err == nil || !strings.Contains(err.Error(), "needs a reason") {
-		t.Fatalf("missing reason refusal = %v", err)
+	want := map[string]string{"missing_reason": "area", "missing_assessment": "gap", "unknown_fact": "unknown"}
+	for _, issue := range refusal.Issues {
+		if expected, ok := want[issue.Kind]; !ok || issue.FactID != expected || !issue.Repairable {
+			t.Fatalf("unexpected repair: %+v", issue)
+		}
+		switch issue.Kind {
+		case "unknown_fact":
+			if issue.FieldPath != "assessments[1].id" || issue.Actual != "unknown" {
+				t.Fatalf("misdirected replacement: %+v", issue)
+			}
+		case "missing_assessment":
+			review.Assessments[1].ID = issue.FactID
+		case "missing_reason":
+			review.Assessments[0].Reason = "reviewed"
+		}
+		delete(want, issue.Kind)
 	}
-	review.Assessments[1].Reason = "Reviewed"
-	review.Assessments = review.Assessments[:1]
-	if err = Validate(facts, review); err == nil || !strings.Contains(err.Error(), "unassessed: gap/1") {
-		t.Fatalf("missing assessment refusal = %v", err)
+	if len(want) != 0 {
+		t.Fatalf("missing repairs %v", want)
 	}
-	review.Assessments = append(review.Assessments, api.CoverageAssessment{ID: "nope", Disposition: Covered, Reason: "Reviewed", CitedEvidence: cite})
-	if err = Validate(facts, review); err == nil || !strings.Contains(err.Error(), "current ids: ingest/scans, gap/1") {
-		t.Fatalf("unknown fact refusal = %v", err)
+	if err := Validate(facts, review); err != nil {
+		t.Fatalf("repaired review: %v", err)
 	}
 }

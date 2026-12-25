@@ -99,3 +99,5 @@ func TestObserveCredentialDeliveryAddressesTheRootFile(t *testing.T) {
 }
 
 func (*recordedCredentialFiles) ForgetProject(context.Context, string) error { return nil }
+
+func (*recordedCredentialFiles) RetryCoverage(string) {}

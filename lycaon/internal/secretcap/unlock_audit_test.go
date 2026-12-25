@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // An unlock's row records when it ended and why; a row a stopped engine
@@ -17,7 +18,7 @@ func TestUnlockAuditRecordsHowEachUnlockEnded(t *testing.T) {
 	at := time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
 	record := func(id string) presence.Unlock {
 		unlock := presence.NewUnlock("root-1", presence.Verified{
-			ChallengeID: id, PersonID: owner, Authenticator: presence.AuthenticatorMacOS, WindowLabel: "main", VerifiedAt: at,
+			ChallengeID: id, PersonID: owner, Authenticator: string(api.PresenceAuthenticatorMacOS), WindowLabel: "main", VerifiedAt: at,
 		})
 		tx, err := service.repository.handle.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
@@ -58,16 +59,16 @@ func TestUnlockAuditRecordsLinuxAuthenticators(t *testing.T) {
 	at := time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
 	const id = "33333333-3333-4333-8333-333333333333"
 	unlock := presence.NewUnlock("root-1", presence.Verified{
-		ChallengeID: id, PersonID: owner, Authenticator: presence.AuthenticatorLinux, WindowLabel: "main", VerifiedAt: at,
+		ChallengeID: id, PersonID: owner, Authenticator: string(api.PresenceAuthenticatorLinux), WindowLabel: "main", VerifiedAt: at,
 	})
 	tx, err := service.repository.handle.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin", err)
-	testutil.FailErr(t, "record "+presence.AuthenticatorLinux+" unlock", RecordUnlock(t.Context(), tx, testdbseed.DefaultProjectID, unlock))
+	testutil.FailErr(t, "record "+string(api.PresenceAuthenticatorLinux)+" unlock", RecordUnlock(t.Context(), tx, testdbseed.DefaultProjectID, unlock))
 	testutil.FailErr(t, "commit", tx.Commit())
 	var recorded string
 	testutil.FailErr(t, "read unlock audit", service.repository.handle.QueryRowContext(t.Context(),
 		`SELECT authenticator FROM vault_unlocks WHERE id = ?`, id).Scan(&recorded))
-	if recorded != presence.AuthenticatorLinux {
-		t.Fatalf("unlock authenticator = %q, want %q", recorded, presence.AuthenticatorLinux)
+	if recorded != string(api.PresenceAuthenticatorLinux) {
+		t.Fatalf("unlock authenticator = %q, want %q", recorded, string(api.PresenceAuthenticatorLinux))
 	}
 }

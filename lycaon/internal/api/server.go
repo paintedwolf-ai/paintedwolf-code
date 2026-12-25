@@ -106,8 +106,8 @@ type Server struct {
 	}
 	presence *events.Presence
 	harness  harnessServices
-	// releaseCatalogAttachments withdraws this host's registry from the source catalog.
-	releaseCatalogAttachments func()
+	// releaseWatchAttachments withdraws this host's registry from the watch registry.
+	releaseWatchAttachments func()
 	storagePaths
 	health
 }
@@ -169,13 +169,20 @@ func (s *Server) boundedControlRead(r *http.Request) bool {
 		return false
 	}
 	route := s.router.Find(chi.NewRouteContext(), r.Method, r.URL.Path)
-	switch route {
-	case operationGetHost.Path, operationGetApprovalsSettings.Path, operationGetChatVault.Path:
-		return true
-	default:
-		return false
-	}
+	return boundedControlReadPaths[route]
 }
+
+// boundedControlReadPaths are the GET routes declared x-control-read: bounded.
+var boundedControlReadPaths = func() map[string]bool {
+	out := map[string]bool{}
+	for _, operation := range allGeneratedOperations {
+		if operation.BoundedControlRead {
+			out[operation.Path] = true
+		}
+	}
+	return out
+}()
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if descriptors.IsControl(r.Context()) {
 		w.Header().Set("Connection", "close")
@@ -224,7 +231,9 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.Admin.SessionView.HydrateSessionWorkspace(r.Context(), sess)
-	s.Admin.SessionView.EnrichSession(r.Context(), sess)
+	if err := s.Admin.SessionView.EnrichSession(r.Context(), sess); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, sess)
 }

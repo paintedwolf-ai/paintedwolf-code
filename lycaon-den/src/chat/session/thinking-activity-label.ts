@@ -1,5 +1,5 @@
 import { buildToolResultIndex, type ToolResultIndex } from "./thinking-tool-result-index.ts";
-import { isCoordinatorInternalTool } from "../tool/tool-transcript-visibility.ts";
+import { isCoordinatorInternalTool, isFormProgramTool } from "../tool/tool-transcript-visibility.ts";
 import type {
   ActivityEvent,
   CoordinatorBatchPhase,
@@ -13,8 +13,16 @@ import type {
 } from "../../api/types.ts";
 import { providerLabelForId } from "../../settings/providers/models-editor-model.ts";
 import type { LlmTurnActivity } from "../../store/app-state-model.ts";
+import { catalogOwn, presentedToolName } from "../tool/presented-tool-name.ts";
 import { resolveChickletTitle } from "../tool/tool-chicklet-titles.ts";
-import { TOOL_CHICKLET_RUNNING_LABELS } from "../tool/tool-presentation.generated.ts";
+import {
+  TOOL_ACTIVITY_PRESENTATION,
+  TOOL_CHICKLET_RUNNING_LABELS,
+  TOOL_ACTIVITY_ROLE,
+  TOOL_CARD_KIND,
+  WAIT_CONDITION_LABELS,
+  WAIT_CONDITION_PRIORITY,
+} from "../tool/tool-presentation.generated.ts";
 import {
   classifyToolKind,
   isLoopbackTarget,
@@ -28,9 +36,12 @@ import {
 } from "../transcript/projection/message-transcript.ts";
 import { isWorkerTaskActive } from "./session-activity.ts";
 import {
+  filterForegroundCandidateActivities,
   formatDecidingActivity,
   formatIndexingCredentialsActivity,
+  formatPreparingContextActivity,
   isWaitResultSettled,
+  isWaitTool,
   terminalWaitDeliveryLabel,
 } from "./wait-target-activity.ts";
 import {
@@ -43,6 +54,13 @@ import {
 } from "../progress/progress-model.ts";
 import { BATCH_PHASE_LABELS } from "../progress/batch-phase-copy.generated.ts";
 import { workflowObligationSuffix, workflowPhaseLabel, workflowTopologySuffix } from "../../workflow/workflow-phase-labels.ts";
+import {
+  ACTIVITY_KIND,
+  ACTIVITY_STATUS,
+  LLM_CALL_WAIT_PHASE,
+  LLM_RETRY_REASON,
+  MESSAGE_ROLE,
+} from "../../api/vocab.generated.ts";
 
 /** Signal source breaks equal-weight ties. */
 export type ActivityLabelSource =
@@ -62,6 +80,8 @@ export type ActivityLabelCandidate = {
   label: string;
   weight: number;
   source: ActivityLabelSource;
+  /** Preserve exact sentence punctuation without appending trailing ellipsis. */
+  preserveText?: boolean;
 };
 
 /** Relative activity priority. Higher values win. */
@@ -71,6 +91,8 @@ export const ACTIVITY_LABEL_WEIGHTS = {
   deciding: 105,
   boundWait: 102,
   runningTool: 100,
+  indexingCredentials: 94,
+  preparingContextStalled: 92,
   preparingContext: 90,
   startingWorkflow: 90,
   pendingWait: 85,
@@ -94,28 +116,7 @@ export const ACTIVITY_LABEL_WEIGHTS = {
 /** When the runner-up is within this gap, batch phase may prefix the winner. */
 const BATCH_PHASE_COMBINE_GAP = 12;
 
-const WAIT_CONDITION_PRIORITY = [
-  "process_done",
-  "watch_match",
-  "http_ready",
-  "port_ready",
-  "overlay_promote_pending",
-  "scan_done",
-  "all_workers_idle",
-  "next_worker_done",
-] as const;
-
-const WAIT_CONDITION_LABELS: Record<(typeof WAIT_CONDITION_PRIORITY)[number] | "timer", string> = {
-  process_done: "Waiting for a command to finish",
-  watch_match: "Waiting for a watch",
-  http_ready: "Waiting for a service",
-  port_ready: "Waiting for a port",
-  next_worker_done: "Waiting for workers",
-  all_workers_idle: "Waiting for workers",
-  scan_done: "Waiting for search to finish",
-  overlay_promote_pending: "Waiting to combine results",
-  timer: "Waiting",
-};
+const TIMER_LABEL = "Waiting";
 
 const THINKING_FALLBACK_LABEL = "Thinking";
 const THINKING_SENDING_LABEL = "Sending your message";
@@ -140,10 +141,15 @@ const KIND_RUNNING_VERBS: Partial<
 };
 
 /** Report activity only for workflow states that can be running. */
-const ACTIVE_WORKFLOW_RUN_STATUSES = new Set<WorkflowRun["status"]>([
-  "running",
-  "paused_on_child",
-]);
+const WORKFLOW_RUN_SHOWS_ACTIVITY = {
+  running: true,
+  paused: false,
+  paused_on_child: true,
+  complete: false,
+  failed: false,
+  canceled: false,
+  interrupted: false,
+} as const satisfies Record<WorkflowRun["status"], boolean>;
 
 export type ThinkingActivityInput = {
   sessionId?: string;
@@ -162,6 +168,8 @@ export type ThinkingActivityInput = {
   providers?: readonly ProviderMeta[];
   /** Provider kinds — the canonical name behind an instance id. */
   providerKinds?: readonly ProviderKindTemplate[];
+  /** Current clock instant (ms since epoch) for formatting host retry timestamps. */
+  nowMs?: number;
 };
 
 /** Returns the generated label for a batch phase. */
@@ -197,14 +205,14 @@ function waitConditionsLabel(triggers: readonly string[]): string | null {
 }
 
 function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
-  if (part.args?.background === true && part.kind === "command") {
+  if (part.args?.background === true && part.kind === TOOL_CARD_KIND.COMMAND) {
     return THINKING_BACKGROUND_COMMAND_LABEL;
   }
-  const tool = part.tool.toLowerCase();
-  if (tool === "http_request" && isLoopbackTarget(part.args)) {
+  const tool = presentedToolName(part.tool);
+  if (catalogOwn(TOOL_ACTIVITY_PRESENTATION, tool)?.role === TOOL_ACTIVITY_ROLE.ENDPOINT && isLoopbackTarget(part.args)) {
     return "Testing endpoint";
   }
-  const mapped = TOOL_CHICKLET_RUNNING_LABELS[tool];
+  const mapped = catalogOwn(TOOL_CHICKLET_RUNNING_LABELS, tool);
   if (mapped) return packRunningVerb(mapped);
   const verbs = KIND_RUNNING_VERBS[part.kind];
   if (!verbs) return THINKING_GENERIC_TOOL_LABEL;
@@ -212,7 +220,7 @@ function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
 }
 
 function thinkingToolRunningLabel(part: ToolPartView): string {
-  if (part.tool.toLowerCase() === "wait") return WAIT_CONDITION_LABELS.timer;
+  if (isWaitTool(part.tool)) return TIMER_LABEL;
   const object = part.title || resolveChickletTitle(part.tool, part.args);
   const verb = toolRunningVerb(part, !!object);
   if (!object) return verb;
@@ -248,7 +256,7 @@ function compareWorkerRecency(a: WorkerTask, b: WorkerTask): number {
 export function findCurrentUserTurnStart(messages: readonly Message[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg?.role === "user" && !isInternalTranscriptUserMessage(msg)) {
+    if (msg?.role === MESSAGE_ROLE.USER && !isInternalTranscriptUserMessage(msg)) {
       return i;
     }
   }
@@ -282,14 +290,14 @@ export function findLatestRunningToolInTurn(
 
   for (let i = turnStart; i < messages.length; i++) {
     const msg = messages[i];
-    if (msg?.role !== "assistant" || !msg.tool_calls?.length) continue;
+    if (msg?.role !== MESSAGE_ROLE.ASSISTANT || !msg.tool_calls?.length) continue;
 
     for (const [callIndex, call] of msg.tool_calls.entries()) {
       const toolName = call.name?.trim();
       if (!toolName) continue;
       if (isCoordinatorInternalTool(toolName)) continue;
       if (activities.some((activity) =>
-        activity.status === "active" && activity.kind === "awaiting_wake" &&
+        activity.status === ACTIVITY_STATUS.ACTIVE && activity.kind === ACTIVITY_KIND.AWAITING_WAKE &&
         activity.tool_call_id?.trim() === call.id.trim() &&
         activity.tool_name?.trim().toLowerCase() === toolName.toLowerCase()
       )) continue;
@@ -316,7 +324,7 @@ function runningToolCandidate(
 ): ActivityLabelCandidate | undefined {
   const part = findLatestRunningToolInTurn(messages, activities, sharedResults, sessionId);
   if (!part) return undefined;
-  const isWait = part.tool.toLowerCase() === "wait";
+  const isWait = isWaitTool(part.tool);
   return {
     label: thinkingToolRunningLabel(part),
     weight: isWait ? ACTIVITY_LABEL_WEIGHTS.pendingWait : ACTIVITY_LABEL_WEIGHTS.runningTool,
@@ -334,7 +342,7 @@ function toolPartForActivity(
   if (!callID || !toolName || messages.length === 0) return undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg?.role !== "assistant") continue;
+    if (msg?.role !== MESSAGE_ROLE.ASSISTANT) continue;
     const index = msg.tool_calls?.findIndex(
       (candidate) =>
         candidate.id.trim() === callID &&
@@ -352,36 +360,33 @@ function toolPartForActivity(
   return undefined;
 }
 
-function compareActivityRecency(a: ActivityEvent, b: ActivityEvent): number {
-  const aTime = Date.parse(a.started_at);
-  const bTime = Date.parse(b.started_at);
-  const safeA = Number.isNaN(aTime) ? 0 : aTime;
-  const safeB = Number.isNaN(bTime) ? 0 : bTime;
-  if (safeA !== safeB) return safeB - safeA;
-  return a.activity_id.localeCompare(b.activity_id);
-}
-
 function singleHostActivityCandidate(
   activity: ActivityEvent,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
+  extraIndexingRoots: number,
 ): ActivityLabelCandidate | undefined {
-  if (activity.kind === "preparing_context") {
-    return { label: "Preparing context", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+  if (activity.kind === ACTIVITY_KIND.PREPARING_CONTEXT) {
+    return {
+      label: formatPreparingContextActivity(activity),
+      weight: activity.stalled === true ? ACTIVITY_LABEL_WEIGHTS.preparingContextStalled : ACTIVITY_LABEL_WEIGHTS.preparingContext,
+      source: "host_activity",
+    };
   }
-  const indexingLabel = formatIndexingCredentialsActivity(activity);
+  const indexingLabel = formatIndexingCredentialsActivity(activity, extraIndexingRoots);
   if (indexingLabel) {
-    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.indexingCredentials, source: "host_activity" };
   }
-  if (activity.kind === "deciding") {
+  if (activity.kind === ACTIVITY_KIND.DECIDING) {
     return { label: formatDecidingActivity(activity), weight: ACTIVITY_LABEL_WEIGHTS.deciding, source: "host_activity" };
   }
-  if (activity.kind === "starting_workflow") {
+  if (activity.kind === ACTIVITY_KIND.STARTING_WORKFLOW) {
     return { label: "Starting workflow", weight: ACTIVITY_LABEL_WEIGHTS.startingWorkflow, source: "host_activity" };
   }
-  if (activity.kind === "awaiting_wake") {
+  if (activity.kind === ACTIVITY_KIND.AWAITING_WAKE) {
     // Only the host arms program_done; it is not a wait-tool condition.
-    const command = activity.tool_name === "command" && activity.wait_triggers?.includes("program_done");
+    const toolName = activity.tool_name ?? "";
+    const command = isFormProgramTool(toolName) && activity.wait_triggers?.includes("program_done");
     const deliveryLabel = terminalWaitDeliveryLabel(activity);
     if (deliveryLabel) {
       return { label: deliveryLabel, weight: ACTIVITY_LABEL_WEIGHTS.pendingWait, source: "host_activity" };
@@ -390,14 +395,14 @@ function singleHostActivityCandidate(
     const reason = command && part?.completion?.state === "parked" ? part.completion.reason?.trim() : undefined;
     const named = command ? WAIT_CONDITION_LABELS.process_done : waitConditionsLabel(activity.wait_triggers ?? []);
     return {
-      label: reason ? `Waiting · ${reason}` : named ?? WAIT_CONDITION_LABELS.timer,
-      weight: named && activity.tool_name === "wait"
+      label: reason ? `Waiting · ${reason}` : named ?? TIMER_LABEL,
+      weight: named && isWaitTool(toolName)
         ? ACTIVITY_LABEL_WEIGHTS.boundWait
         : named ? ACTIVITY_LABEL_WEIGHTS.awaitingWake : ACTIVITY_LABEL_WEIGHTS.awaitingWakeUnnamed,
       source: "host_activity",
     };
   }
-  if (activity.kind === "running_tool") {
+  if (activity.kind === ACTIVITY_KIND.RUNNING_TOOL) {
     if (activity.progress && activity.progress.phase !== "executing") {
       const p = activity.progress;
       return {
@@ -410,7 +415,7 @@ function singleHostActivityCandidate(
     }
     const part = toolPartForActivity(activity, messages, getResults);
     const fallback = activity.tool_name?.trim();
-    const isWait = (part?.tool ?? fallback ?? "").toLowerCase() === "wait";
+    const isWait = isWaitTool(part?.tool ?? fallback ?? "");
     if (isWait && part && isWaitResultSettled(part)) return undefined;
     return {
       label: part
@@ -425,25 +430,28 @@ function singleHostActivityCandidate(
   return undefined;
 }
 
-/** Collects active host leases in recency order so blocking phases beat pending waits. */
+/** Select the highest-priority current lease per kind for the status label. */
 function hostActivityCandidates(
   activities: readonly ActivityEvent[] | undefined,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
   sessionId?: string,
 ): ActivityLabelCandidate[] {
-  const sid = sessionId?.trim();
-  const active = (activities ?? []).filter(
-    (c) => c.status === "active" && (!sid || !c.session_id?.trim() || c.session_id.trim() === sid),
+  const pool = filterForegroundCandidateActivities(activities, sessionId);
+  if (!pool.length) return [];
+  const indexingRoots = new Set(
+    pool
+      .filter((a) => a.kind === ACTIVITY_KIND.INDEXING_CREDENTIALS && !!a.indexing)
+      .map((a) => a.indexing?.root_id ?? a.activity_id),
   );
-  if (!active.length) return [];
-  active.sort(compareActivityRecency);
+
   const seenKinds = new Set<string>();
   const out: ActivityLabelCandidate[] = [];
-  for (const item of active) {
-    const key = item.kind === "running_tool" && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
+  for (const item of pool) {
+    const key = item.kind === ACTIVITY_KIND.RUNNING_TOOL && isWaitTool(item.tool_name ?? "") ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
-    const candidate = singleHostActivityCandidate(item, messages, getResults);
+    const extraIndexingRoots = item.kind === ACTIVITY_KIND.INDEXING_CREDENTIALS ? Math.max(0, indexingRoots.size - 1) : 0;
+    const candidate = singleHostActivityCandidate(item, messages, getResults, extraIndexingRoots);
     if (candidate) {
       seenKinds.add(key);
       out.push(candidate);
@@ -512,7 +520,7 @@ function workflowPhaseCandidate(
   if (!run) return undefined;
   const sid = sessionId?.trim();
   if (sid && run.session_id !== sid) return undefined;
-  if (!ACTIVE_WORKFLOW_RUN_STATUSES.has(run.status)) return undefined;
+  if (!WORKFLOW_RUN_SHOWS_ACTIVITY[run.status]) return undefined;
   // The run rests on its last phase with status still "running".
   if (run.ui?.phase_terminal) return undefined;
   if (run.ui?.human_approval_awaiting) {
@@ -569,19 +577,52 @@ function workerCandidate(
   };
 }
 
+/** Format a host next_retry_at timestamp into a countdown without asserting a send at zero. */
+function formatCapacityBackoffLabel(
+  nextRetryAt: string | undefined,
+  nowMs: number = Date.now(),
+): string {
+  const parsed = nextRetryAt ? Date.parse(nextRetryAt) : Number.NaN;
+  const remainingSec = Number.isFinite(parsed)
+    ? Math.max(0, Math.ceil((parsed - nowMs) / 1000))
+    : 0;
+  const unit = remainingSec === 1 ? "second" : "seconds";
+  return `Provider temporarily unavailable. Retrying in ${remainingSec} ${unit}.`;
+}
+
 /** Provider waits span the host's active request lease. */
 function providerWaitCandidate(
   llmTurnActivity: LlmTurnActivity | undefined,
   providers: readonly ProviderMeta[] | undefined,
   kinds: readonly ProviderKindTemplate[] | undefined,
+  nowMs?: number,
 ): ActivityLabelCandidate | undefined {
   if (llmTurnActivity?.status !== "active") return undefined;
+  if (llmTurnActivity.waitPhase === LLM_CALL_WAIT_PHASE.CAPACITY_BACKOFF) {
+    return {
+      label: formatCapacityBackoffLabel(llmTurnActivity.nextRetryAt, nowMs),
+      weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
+      source: "provider_wait",
+      preserveText: true,
+    };
+  }
+  if (llmTurnActivity.waitPhase === LLM_CALL_WAIT_PHASE.AWAITING_RESPONSE) {
+    return {
+      label: "Waiting for a response",
+      weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
+      source: "provider_wait",
+      preserveText: true,
+    };
+  }
+  // When waitPhase is absent (e.g. between response headers and first output),
+  // preserve normal activity unless an explicit non-capacity retry is active.
+  const retry = providerRetryNote(llmTurnActivity.retry);
+  if (!retry) return undefined;
   const provider = providerLabelForId(llmTurnActivity.provider, providers, kinds);
   if (!provider) return undefined;
-  const retry = providerRetryNote(llmTurnActivity.retry);
   const label = `${THINKING_PROVIDER_WAIT_VERB} ${provider}`;
   return {
-    label: retry ? `${label} · ${retry}` : label,
+    label: `${label} · ${retry}`,
     weight: ACTIVITY_LABEL_WEIGHTS.providerWait,
     source: "provider_wait",
   };
@@ -592,19 +633,22 @@ function providerRetryNote(
   retry: LlmTurnActivity["retry"],
 ): string | undefined {
   if (!retry?.attempt) return undefined;
-  if (retry.reason === "hold" || retry.reason === "cooldown") {
+  const count = retry.maxAttempts && retry.maxAttempts > 0
+    ? `${retry.attempt}/${retry.maxAttempts}`
+    : `${retry.attempt}`;
+  if (retry.reason === LLM_RETRY_REASON.COOLDOWN) {
     return THINKING_BUSY_VERB;
   }
-  if (retry.reason === "silent") {
+  if (retry.reason === LLM_RETRY_REASON.SILENT) {
     const quiet = formatSilence(retry.silenceMs);
     return quiet
-      ? `${THINKING_WENT_QUIET_VERB} ${quiet}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`
-      : `${THINKING_WENT_QUIET_VERB}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
+      ? `${THINKING_WENT_QUIET_VERB} ${quiet}, ${THINKING_RETRY_VERB} ${count}`
+      : `${THINKING_WENT_QUIET_VERB}, ${THINKING_RETRY_VERB} ${count}`;
   }
-  if (retry.reason === "unreachable") {
-    return `${THINKING_NO_ANSWER_VERB}, ${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
+  if (retry.reason === LLM_RETRY_REASON.UNREACHABLE) {
+    return `${THINKING_NO_ANSWER_VERB}, ${THINKING_RETRY_VERB} ${count}`;
   }
-  return `${THINKING_RETRY_VERB} ${retry.attempt}/${retry.maxAttempts}`;
+  return `${THINKING_RETRY_VERB} ${count}`;
 }
 
 /** Silence durations display in whole seconds. */
@@ -634,6 +678,7 @@ export function collectThinkingActivityCandidates(
     input.llmTurnActivity,
     input.providers,
     input.providerKinds,
+    input.nowMs,
   );
   if (providerWait) candidates.push(providerWait);
 
@@ -744,6 +789,14 @@ export function resolveThinkingActivityLabel(
   input: ThinkingActivityInput,
 ): string {
   const sorted = sortCandidates(collectThinkingActivityCandidates(input));
+  const combined = maybeCombineBatchPhase(sorted[0], sorted[1]);
+  if (sorted[0].preserveText && combined === sorted[0].label) {
+    const chars = Array.from(combined);
+    if (chars.length > THINKING_LABEL_MAX) {
+      return `${chars.slice(0, THINKING_LABEL_MAX - 1).join("").trimEnd()}…`;
+    }
+    return combined;
+  }
   // Labels share one truncation and marker pass.
-  return formatThinkingLabel(maybeCombineBatchPhase(sorted[0], sorted[1]));
+  return formatThinkingLabel(combined);
 }

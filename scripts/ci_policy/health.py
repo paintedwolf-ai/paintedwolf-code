@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import zipfile
 
-from .github import api, pages, repository
+from .github import api, pages, repository, repository_page
 from . import health_metrics
 
 MAX_ARTIFACT_BYTES = 32 * 1024 * 1024
@@ -68,7 +68,7 @@ def recent_merges(since):
           orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo {hasNextPage endCursor}
           nodes {number baseRefName headRefName body author {login} mergedAt updatedAt timelineItems(last:100,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT]) {
           nodes {__typename ... on AddedToMergeQueueEvent {createdAt}}}}}}}'''
-        result = api('graphql', 'POST', {'query': query, 'variables': {'owner': owner, 'name': name, 'cursor': cursor}})
+        result = api('graphql', 'POST', repository_page(query, owner, name, cursor))
         data = result['data']['repository']['pullRequests']
         out += [p for p in data['nodes'] if p['mergedAt'] >= since and p['baseRefName'] == 'main']
         if not data['pageInfo']['hasNextPage'] or any(p['updatedAt'] < since for p in data['nodes']):

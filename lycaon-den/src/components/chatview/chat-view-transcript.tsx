@@ -22,6 +22,7 @@ import type { createChatViewRecovery } from "./chat-view-recovery.ts";
 import type { ComposerSendPayload } from "./Composer.tsx";
 import type { createChatViewTranscript } from "./chat-view-transcript-runtime.ts";
 import type { createTranscriptViewportController } from "../../chat/stream/transcript-viewport.tsx";
+import { APPROVAL_CATEGORY } from "../../api/vocab.generated.ts";
 type Viewport = ReturnType<typeof createTranscriptViewportController>;
 type Activity = ReturnType<typeof createChatViewActivity>;
 
@@ -88,7 +89,7 @@ export function ChatViewTranscript(options: TranscriptOptions) {
         const current = await client.getApprovalsSettings();
         const rules = [
           ...current.rules.filter(
-            (r) => !(r.category === "host" && r.pattern === target),
+            (r) => !(r.category === APPROVAL_CATEGORY.HOST && r.pattern === target),
           ),
           {
             category: "host" as const,

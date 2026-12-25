@@ -78,13 +78,15 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 		}
 	}
 	surfaceID := m.Surface(ctx, sess, profileID, m.History.ApplyView(ctx, sess, history))
-	history, _, err = m.History.Fit(ctx, sess, history, surfaceID)
+	// Fitting may omit the message that owns this turn.
+	source := history
+	history, _, err = m.History.Fit(ctx, sess, source, surfaceID)
 	if err != nil {
 		return zero, err
 	}
 	m.SourceBriefs.Record(ctx, sess, openingMessageID)
 	// Select turn additions before constructing their tool context.
-	decision := m.Loading.Begin(ctx, sess, id, in, history, surfaceID, profileID, openingMessageID)
+	decision := m.Loading.Begin(ctx, sess, in, source, history, surfaceID, profileID, openingMessageID)
 	machine := m.Profiles.CompileMachine(ctx, sess, profileID)
 	tctx, err := m.ToolContext.Build(ctx, sess, profileID, machine)
 	if err != nil {

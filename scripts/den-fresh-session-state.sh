@@ -19,6 +19,7 @@ wipe_session_state() {
   local cleared=0 key encoded
   for key in \
     lastActiveProjectId \
+    lastActiveSessionId \
     lastSessionSnapshot \
     cachedProjects \
     transcriptRowHeights \

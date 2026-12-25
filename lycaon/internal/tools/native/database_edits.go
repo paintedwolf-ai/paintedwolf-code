@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type databaseEdit struct {
@@ -47,7 +49,7 @@ func applyDatabaseHunks(text string, hunks []relation.Hunk) (string, error) {
 	last := 0
 	for _, h := range hunks {
 		if h.Start < last || h.End <= h.Start || h.End > len(text) || text[h.Start:h.End] != h.Original || !utf8.ValidString(h.Original) || !utf8.ValidString(h.Replacement) || h.Digest != hunks[0].Digest || h.Path != hunks[0].Path {
-			return "", workspace.ErrStale
+			return "", workspace.ErrSourceChanged
 		}
 		out.WriteString(text[last:h.Start])
 		out.WriteString(h.Replacement)
@@ -100,15 +102,18 @@ func (e ExecutionRevisions) databaseEdits(ctx context.Context, tc tools.ToolCont
 		items = append(items, d)
 		var err error
 		d.path, d.original, d.pin, err = e.databaseBase(ctx, tc, entry, h[0])
-		if err != nil || databaseRevision(d.pin) != base {
-			return nil, workspace.ErrStale
+		if err != nil {
+			return nil, err
+		}
+		if databaseRevision(d.pin) != base {
+			return nil, workspace.ErrSourceChanged
 		}
 		size := int64(len(d.original.Content))
 		for _, change := range h[:n] {
 			size += int64(len(change.Replacement))
 		}
 		if size > sourceblob.MaxRevisionContentBytes {
-			return nil, workspace.ErrUnavailable
+			return nil, shell.ErrQuota
 		}
 		d.release, err = e.Memory.ReserveProgramState(ctx, 12*size+16384)
 		if err != nil {
@@ -119,7 +124,7 @@ func (e ExecutionRevisions) databaseEdits(ctx context.Context, tc tools.ToolCont
 			return nil, err
 		}
 		if err := guardMutationContent("write", d.path.DisplayPath, d.proposed); err != nil {
-			return nil, err
+			return nil, publicationFailure(err)
 		}
 		if err := d.preview(ctx, tc); err != nil {
 			return nil, err
@@ -145,8 +150,11 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 		d.editor = owner
 		d.edit = tools.EditorDocumentEdit{RetainDraft: doc.Dirty, DocumentID: doc.ID, ExpectedRevision: d.pin.DocumentRevision, ReviewedRevision: d.pin.DocumentRevision, Content: d.proposed, OperationID: uuid.NewString(), SessionID: tc.Identity.SessionID, Turn: tc.Identity.UserTurn, ToolCallID: tc.Identity.ToolCallID, ToolName: "command", Pin: &tools.EditorDocumentPin{Revision: d.pin.DocumentRevision, BaseSHA256: d.pin.DiskSHA256, Absent: doc.Absent}}
 		previews, err := owner.PreviewAgentEdits(ctx, tc.Identity.ProjectID, []tools.EditorDocumentEdit{d.edit})
+		if err != nil && !conflictsWithPin(err) {
+			return workspace.Unreadable(err)
+		}
 		if err != nil || len(previews) != 1 || previews[0].Before.ID != doc.ID || previews[0].Before.Revision != d.pin.DocumentRevision {
-			return workspace.ErrStale
+			return workspace.ErrSourceChanged
 		}
 		d.change = editorFileChange(tc, d.path, previews[0])
 		return nil
@@ -156,10 +164,10 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 	}
 	raw, err := sourceview.EncodeText("write", d.path.DisplayPath, d.original.Disk, d.proposed)
 	if err != nil {
-		return err
+		return publicationFailure(err)
 	}
 	d.disk = raw
-	mutation := agentMutation{AbsPath: d.path.Abs, Op: "write", Before: d.original.Disk.RawBytes(), After: raw, BeforeSHA256: d.pin.DiskSHA256}
+	mutation := agentMutation{AbsPath: d.path.Abs, Op: api.SourceChangeOpWrite, Before: d.original.Disk.RawBytes(), After: raw, BeforeSHA256: d.pin.DiskSHA256}
 	mutation.AfterSHA256 = hashExistingBytes(raw)
 	d.change = tools.FileChange{Preview: agentMutationPreview(tc, mutation, d.path.EffectLocation(), fseffect.Location{}), Path: d.path.Abs}
 	return nil
@@ -168,8 +176,9 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 // PublishDatabaseChanges is the person-only publication callback. Each owner
 // receives its own durable operation identity. Applying an editor edit through
 // a second filesystem journal would bypass the document's accepted version.
-func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry workspace.Entry, enter func(string, []string) (func(), bool)) workspace.Publish {
-	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry workspace.Entry, enter func(string, []string) (func(), error)) workspace.Publish {
+	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (_ int, _ bool, err error) {
+		defer func() { err = publicationFailure(err) }()
 		if tc.Source.SourceMutations == nil || in.RootID != entry.Key || prepared == nil || enter == nil {
 			return 0, false, workspace.ErrUnavailable
 		}
@@ -228,9 +237,9 @@ func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry w
 			}
 			paths[j] = d.pin.Path
 		}
-		unlock, live := enter(dir, paths)
-		if !live {
-			return 0, false, workspace.ErrStale
+		unlock, err := enter(dir, paths)
+		if err != nil {
+			return 0, false, err
 		}
 		defer unlock()
 		journal := tc.Source.SourceMutations
@@ -311,7 +320,7 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 				}
 				break
 			}
-			recordAgentMutationPaths(tc, d.stream.mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, d.stream.mutation)
 		}
 		committed++
 		tc.RecordModelAuthoredCredentials(ctx, d.path.Abs, []byte(d.proposed))

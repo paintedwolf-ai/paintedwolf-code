@@ -1,10 +1,10 @@
 package toolfeedback
 
 import (
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BlockPlane evaluates policy decisions and renders typed rejections without changing their codes.
@@ -33,12 +35,7 @@ func fillOccurrenceIdentity(ctx context.Context, gc *oar.GuardContext) {
 	gc.Session.SessionPosture = sess.Posture
 	gc.Session.SessionMode = sess.Mode
 	gc.Session.Surface = sess.Surface
-	gc.Session.WorkerLeg = strings.TrimSpace(sess.ParentSessionID) != ""
-	if gc.Session.WorkerLeg {
-		gc.Session.Role = "worker"
-	} else if sess.SessionID != "" || sess.Posture != "" || sess.Mode != "" {
-		gc.Session.Role = "coordinator"
-	}
+	gc.ObserveSessionRole(sess.SessionID, sess.ParentSessionID)
 	if caller, ok := people.Caller(ctx); ok {
 		gc.Session.Principal = caller.ID
 		gc.Session.PrincipalRoles = []string{string(caller.Role)}
@@ -58,22 +55,16 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 		return err
 	}
 	if bp.Renderer == nil {
-		if d := strings.TrimSpace(decision.Code); d != "" {
-			return toolrejection.FormatDecisionReject(d, nil, nil)
-		}
-		return nil
+		return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), decision)
 	if rerr != nil {
 		return rerr
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
-		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
+		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
 	}
-	if d := strings.TrimSpace(decision.Code); d != "" {
-		return toolrejection.FormatDecisionReject(d, nil, nil)
-	}
-	return nil
+	return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
 }
 
 // evaluateBlock keeps one occurrence/fact/effect algorithm for both interfaces.
@@ -138,22 +129,10 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 			return err
 		}
 	}
-	// Discovery is a live host projection. Never replay observations from
-	// historical arguments or stored rejection details.
-	delete(gc.ObservationData, "database_discovery")
-	delete(gc.ObservationData, "database_relation")
-	// The live resolver checks the session, profile and root grant. The
-	// next-step evaluator alone checks whether the recipient can invoke the
-	// complete proposed program before emitting any call.
-	if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
-		if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
-			gc.ObservationData["database_discovery"] = operand
-			gc.ObservationData["database_relation"] = relation
-		}
-	}
+	applyDatabaseRecovery(ctx, gc, profile, tr)
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
-		if gc.ObservedRejectCode == "" {
+		if gc.ObservedRejectCode.IsZero() {
 			return err
 		}
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
@@ -161,32 +140,26 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil
 	}
-	if gc.ObservedRejectCode != "" && res.Decision.Code != gc.ObservedRejectCode {
+	if !gc.ObservedRejectCode.IsZero() && res.Decision.Code.String() != gc.ObservedRejectCode.String() {
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
 	}
 	if res.Decision.Effect != oarcore.EffectBlock {
 		return nil
 	}
 	if bp.Renderer == nil {
-		if d := strings.TrimSpace(res.Decision.Code); d != "" {
-			return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
-		}
-		return nil
+		return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), res.Decision)
 	if rerr != nil {
-		if gc.ObservedRejectCode == "" {
+		if gc.ObservedRejectCode.IsZero() {
 			return rerr
 		}
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
-		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
+		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
 	}
-	if d := strings.TrimSpace(res.Decision.Code); d != "" {
-		return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
-	}
-	return nil
+	return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
 }
 
 // ApplyToolRejectObservations publishes ToolReject as GuardContext facts.
@@ -194,26 +167,35 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if gc == nil || tr == nil {
 		return
 	}
-	code := strings.TrimSpace(tr.Code)
+	code := tr.Code
 	gc.ObservedRejectCode = code
+	if denied, _ := tr.Data[commandsurface.RejectModeDenied].(bool); denied {
+		gc.Rejection.ModeDenied = true
+	}
+	if code == policycode.FindingUngrounded && tr.FindingBreakerBlocked {
+		gc.Grounding.GroundingEscalated = true
+	}
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
 		gc.Invocation.CapabilityContract = &snapshot
 	}
-	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
+	if tr.ReviewDetails != nil {
+		gc.ReviewObservation = tr.ReviewDetails
+	}
+	// Only argument validation failures inform the next invocation.
 	if tr.ArgumentValidation {
-		gc.Invocation.ArgValidationErrors = AppendUnique(gc.Invocation.ArgValidationErrors, code)
+		gc.Invocation.ArgValidationErrors = AppendUnique(gc.Invocation.ArgValidationErrors, code.String())
 		gc.Invocation.ArgValidationReason, _ = tr.Data["reason"].(string)
 		gc.Invocation.ArgValidationField, _ = tr.Data["field"].(string)
 	}
-	if code != "" {
-		gc.PutRejectData(code, tr.Data)
+	if !code.IsZero() {
+		gc.PutRejectData(code.String(), tr.Data)
 		if gc.Invocation.Tool == "command" && stringFromMap(gc.ObservationData, "command") == "" {
 			if stage := stringFromMap(tr.Data, "stopped_operation"); stage != "" {
 				gc.ObservationData["command"] = stage
 			}
 		}
-		if code == "TOOL_COMMAND_OPERATION" {
+		if code == policycode.ToolCommandOperation {
 			gc.ObserveCommandOperationReach()
 		}
 	}
@@ -229,11 +211,11 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 			shared["mcp_error_code"] = mc
 			if strings.HasPrefix(mc, "MCP_SERVER_") {
 				// Server codes use the namespace assigned at the MCP boundary.
-				gc.ObservedRejectCode = "MCP_CALL_FAILED"
-				gc.PutRejectData("MCP_CALL_FAILED", shared)
+				gc.ObservedRejectCode = policycode.McpCallFailed
+				gc.PutRejectData(policycode.McpCallFailed.String(), shared)
 			} else {
 				// A host refusal keeps its own decision, details, and recovery.
-				gc.PutRejectData(code, shared)
+				gc.PutRejectData(code.String(), shared)
 			}
 		}
 	}
@@ -243,12 +225,12 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	applyObservationToken(gc, obs)
 	switch code {
-	case "COMMAND_NOT_ARGV":
+	case policycode.CommandNotArgv:
 		gc.Invocation.CommandNotArgv = true
 		gc.Rejection.PolicyDenied = true
-	case "TOOL_PROFILE_DENIED", "COORDINATOR_TOOL_DENIED":
+	case policycode.ToolProfileDenied, policycode.CoordinatorToolDenied:
 		gc.Rejection.PolicyDenied = true
-	case "WRITE_SCOPE_DENIED", "COORDINATOR_READ_OUTSIDE_SCOPE", "COORDINATOR_INVESTIGATE_DENIED_PATH":
+	case policycode.WriteScopeDenied, policycode.CoordinatorReadOutsideScope, policycode.CoordinatorInvestigateDeniedPath:
 		gc.Access.PathOutsideScope = true
 		gc.Rejection.PolicyDenied = true
 	}
@@ -314,4 +296,56 @@ func AppendUnique(list []string, v string) []string {
 // RejectObservation evaluates the intrinsic rejection feedback occurrence.
 func (bp *BlockPlane) RejectObservation(ctx context.Context, tool, profile string, args map[string]any, tr *toolrejection.ToolReject) error {
 	return bp.RejectFromObservation(ctx, oar.AnchorToolRejected, tool, profile, args, tr)
+}
+
+// databaseRecoveryFacts are set only by the live resolver.
+var databaseRecoveryFacts = []string{"database_discovery", "database_relation", "database_namespace", "database_visible", "database_visible_more", "database_roots", "database_roots_more", "database_save", "database_writable", "database_python"}
+
+// applyDatabaseRecovery scrubs stored recovery facts and projects live
+// database recovery narrowed to the recipient's current session, mode,
+// profile, and tool reach.
+func applyDatabaseRecovery(ctx context.Context, gc *oar.GuardContext, profile string, tr *toolrejection.ToolReject) {
+	for _, key := range databaseRecoveryFacts {
+		delete(gc.ObservationData, key)
+	}
+	if tr == nil || tr.DatabaseRecovery == nil || (!gc.Reach.AcceptsField("command", "command") && !gc.Reach.AcceptsField("python", "module")) {
+		return
+	}
+	facts, ok := tr.DatabaseRecovery(ctx, gc.Session.SessionID, profile)
+	if !ok {
+		return
+	}
+	canQuery := gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "query")
+	if canQuery {
+		gc.ObservationData["database_discovery"] = facts.Discovery
+		gc.ObservationData["database_relation"] = facts.Relation
+	} else {
+		gc.ObservationData["database_discovery"] = ""
+		gc.ObservationData["database_relation"] = ""
+	}
+	gc.ObservationData["database_namespace"] = facts.Namespace
+	gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
+	gc.ObservationData["database_visible_more"] = facts.More
+	// Ordinary output save derives from RedirectPublication (write owner),
+	// independent of tee and independent of writable SQL authority (sqlite3 session).
+	notAsk := gc.Session.SessionMode != string(api.SessionModeAsk)
+	canSave := facts.Save && notAsk && canQuery && gc.Reach.RedirectPublication()
+	canWriteSQL := notAsk && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "session")
+	gc.ObservationData["database_save"] = canSave
+	if canWriteSQL {
+		gc.ObservationData["database_roots"] = append([]string{}, facts.Roots...)
+		gc.ObservationData["database_roots_more"] = facts.RootsMore
+		gc.ObservationData["database_writable"] = facts.Writable
+	} else {
+		gc.ObservationData["database_roots"] = []string{}
+		gc.ObservationData["database_roots_more"] = 0
+		gc.ObservationData["database_writable"] = false
+	}
+	// Match toolhost.pythonDatabases live admission: command callable, sqlite3
+	// query mode admitted, python module reachable, and producer workspace
+	// intersection eligible.
+	gc.ObservationData["database_python"] = facts.Python &&
+		canQuery &&
+		gc.Reach.Status("command") == toolreach.Callable &&
+		gc.Reach.AcceptsField("python", "module")
 }

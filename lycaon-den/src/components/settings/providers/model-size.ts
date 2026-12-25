@@ -1,12 +1,8 @@
-const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+import { binarySize } from "../../../format/format-bytes.ts";
+
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
 export function formatModelBytes(bytes: number, rounding: "nearest" | "up" = "nearest"): string {
-  let value = Math.max(0, bytes);
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${number.format(rounding === "up" ? Math.ceil(value) : value)} ${units[unit]}`;
+  const { value, unit } = binarySize(bytes);
+  return `${number.format(rounding === "up" ? Math.ceil(value) : value)} ${unit}`;
 }

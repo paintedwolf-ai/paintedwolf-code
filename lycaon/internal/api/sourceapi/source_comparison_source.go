@@ -70,7 +70,7 @@ func loadTextComparison(source wire.TextComparisonSource) (wire.SourceComparison
 
 func TextComparisonSide(path string, text *string) wire.SourceComparisonSide {
 	if text == nil {
-		return wire.SourceComparisonSide{Path: path, State: "absent", Availability: "absent"}
+		return wire.SourceComparisonSide{Path: path, State: wire.SourceVersionStateAbsent, Availability: wire.SourceContentAvailabilityAbsent}
 	}
 	return readerTextSide(path, *text)
 }
@@ -105,10 +105,10 @@ func (s *Comparisons) loadChatComparison(ctx context.Context, projectID, session
 	before, after := readerTextSide(first.Path, old), readerTextSide(last.Path, last.After)
 	before.RootID, after.RootID = first.RootID, last.RootID
 	if first.Before == nil {
-		before.State, before.Availability = "absent", "absent"
+		before.State, before.Availability = wire.SourceVersionStateAbsent, wire.SourceContentAvailabilityAbsent
 	}
 	if last.Deleted {
-		after.State, after.Availability = "absent", "absent"
+		after.State, after.Availability = wire.SourceVersionStateAbsent, wire.SourceContentAvailabilityAbsent
 	}
 	if (source.ExpectedBeforeSHA256 != "" && source.ExpectedBeforeSHA256 != sourcecomparison.Hash(before.Content)) ||
 		(source.ExpectedAfterSHA256 != "" && source.ExpectedAfterSHA256 != sourcecomparison.Hash(after.Content)) {

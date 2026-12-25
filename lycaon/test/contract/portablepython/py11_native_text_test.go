@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -164,7 +165,7 @@ regex.match(r"^(a|aa)+$", "a" * 60 + "!")
 			},
 		})
 		contractcheck.FailErr(t, "execute fuel-bounded regex", err)
-		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopWorkLimitExceeded {
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonWorkLimitExceeded {
 			t.Fatalf("expected fuel exhaustion stop, got clean=%v exit=%d stop=%+v stderr=%q",
 				resp.CleanCompletion, resp.ExitCode, resp.Stop, resp.Stderr)
 		}

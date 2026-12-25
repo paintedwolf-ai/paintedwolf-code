@@ -27,7 +27,7 @@ func TestPatchProjectRootLabelRename(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	rootID := p.Roots[0].ID
 
-	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessionFixture, Projects: reg}}), nil, hostapi.TestAPIToken)
+	srv := contractfixture.NewServerForTest(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessionFixture, Projects: reg}})
 
 	req := contractfixture.NewAuthedRequest(
 		http.MethodPatch,

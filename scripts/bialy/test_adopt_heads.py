@@ -113,6 +113,55 @@ class Adoption(unittest.TestCase):
             self.assertEqual(adopt_heads.main(argv), 0)
         self.assertEqual(json.loads(out.getvalue())["release"], "campaign-1")
 
+    def test_rank_heads_with_corpus_metadata_do_not_trigger_preload_encoding_checks(self):
+        # Rank heads may carry their own corpus metadata without preload encoding fields.
+        rank_meta = {"corpus": "rank-specific-corpus", "max_len": "512"}
+        policy = dict(
+            self.policy,
+            heads={
+                "unit-rank": {"sha256": head(self.heads / "unit-rank.safetensors", "p0-unit-rank", **rank_meta)},
+                "code-rank": {"sha256": head(self.heads / "code-rank.safetensors", "p0-code-rank", **rank_meta)},
+                "turn-load": {"sha256": head(self.heads / "turn-load.safetensors", "p0-turn-load", **TRAINED)},
+            },
+        )
+        # Reorder keys in decision-release.json so turn-load is not first.
+        release_path = self.host / "decision-release.json"
+        current = json.loads(release_path.read_text())
+        current["heads"] = {
+            "unit-rank": current["heads"]["unit-rank"],
+            "code-rank": current["heads"]["code-rank"],
+            "turn-load": current["heads"]["turn-load"],
+        }
+        release_path.write_text(json.dumps(current, indent=2) + "\n")
+
+        adopt_heads.adopt(policy, self.heads, arguments(), self.host)
+        adopted = json.loads(release_path.read_text())
+        self.assertEqual(adopted["heads"]["unit-rank"]["label"], "p0-unit-rank")
+
+        # Wrong preload encoding on turn-load is still refused even when turn-load is last.
+        bad_turn_load = dict(TRAINED, tool_encoding="joint")
+        bad_policy = dict(
+            policy,
+            heads={
+                **policy["heads"],
+                "turn-load": {"sha256": head(self.heads / "turn-load.safetensors", "p0-turn-load", **bad_turn_load)},
+            },
+        )
+        with self.assertRaisesRegex(adopt_heads.AdoptionError, "turn-load head was trained"):
+            adopt_heads.adopt(bad_policy, self.heads, arguments(), self.host)
+
+    def test_missing_mandatory_head_in_policy_or_release_is_refused(self):
+        partial_policy = dict(self.policy, heads={k: v for k, v in self.policy["heads"].items() if k != "code-rank"})
+        with self.assertRaises(adopt_heads.AdoptionError):
+            adopt_heads.adopt(partial_policy, self.heads, arguments(), self.host)
+
+        release_path = self.host / "decision-release.json"
+        current = json.loads(release_path.read_text())
+        current["heads"].pop("unit-rank")
+        release_path.write_text(json.dumps(current, indent=2) + "\n")
+        with self.assertRaises(adopt_heads.AdoptionError):
+            adopt_heads.adopt(self.policy, self.heads, arguments(), self.host)
+
 
 if __name__ == "__main__":
     unittest.main()

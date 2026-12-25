@@ -5,6 +5,7 @@ import { checkpointRowLabel } from "./checkpoint-row-label.ts";
 import type { ApprovalCardProps } from "./approval-card-types.ts";
 import { ToolApprovalBody } from "./ToolApprovalBody.tsx";
 import { ContentApplyBody } from "./ContentApplyBody.tsx";
+import { UnknownCheckpointBody } from "./UnknownCheckpointBody.tsx";
 
 export function ApprovalCard(props: ApprovalCardProps) {
   const kind = () => props.checkpoint.kind;
@@ -12,7 +13,10 @@ export function ApprovalCard(props: ApprovalCardProps) {
     announce(`${APPROVALS_COPY.card.state.needsApproval}: ${checkpointRowLabel(props.checkpoint)}`);
   }, false));
   return (
-    <Switch fallback={<ToolApprovalBody {...props} />}>
+    <Switch fallback={<UnknownCheckpointBody {...props} />}>
+      <Match when={kind() === "tool_approval"}>
+        <ToolApprovalBody {...props} />
+      </Match>
       <Match when={kind() === "content_apply"}>
         <ContentApplyBody {...props} />
       </Match>

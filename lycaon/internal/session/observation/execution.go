@@ -57,7 +57,7 @@ func (m *Service) Observe(ctx context.Context, sessionID, submissionID string) (
 	result, err = m.Tree(ctx, sessionID)
 	result.SubmissionID = submissionID
 	result.SubmissionStatus = admission.Status
-	result.Settled = result.Settled && admission.Status.Terminal()
+	result.Settled = result.Settled && admission.Status.IsTerminal()
 	return result, err
 }
 
@@ -76,7 +76,7 @@ func (m *Service) Tree(ctx context.Context, sessionID string) (ExecutionObservat
 	}
 	result.Sessions = state.Sessions
 	for _, p := range state.Submissions {
-		if !p.Status.Terminal() {
+		if !p.Status.IsTerminal() {
 			result.Blockers = append(result.Blockers, ExecutionBlocker{SessionID: p.SessionID, Kind: "submission", ID: p.ID})
 		} else {
 			result.Failures = append(result.Failures, p)
@@ -98,18 +98,18 @@ func (m *Service) executionBlockers(ctx context.Context, s store.ExecutionSessio
 	add := func(kind, id string) {
 		blockers = append(blockers, ExecutionBlocker{SessionID: s.ID, Kind: kind, ID: id})
 	}
-	if s.Status == api.SessionStatusBusy || s.Status == api.SessionStatusPreparing {
+	if s.Status.IsWorking() {
 		add("session", s.ID)
 	}
 	admission, nudges := m.admission, m.nudges
 	if admission.PromptExecutionActive(s.ID) || (nudges.HasPendingLoopWakes(s.ID) && !m.turns.HostTurnBlocked(ctx, s.ID)) {
 		add("continuation", s.ID)
 	}
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workers, s.ProjectID, s.ID, "")
+	occupied, err := workeroutcomes.ParentSessionRuntimeOccupied(ctx, m.workers, s.ProjectID, s.ID)
 	if err != nil {
 		return nil, err
 	}
-	if !idle {
+	if occupied {
 		add("worker_cycle", s.ID)
 	}
 	if m.checkpoints != nil {

@@ -1,13 +1,14 @@
 import type { Message } from "../../../api/types.ts";
+import { MESSAGE_ROLE, MESSAGE_VISIBILITY } from "../../../api/vocab.generated.ts";
 
 /** Host row hidden from Den chat (internal kicks, ambient boundaries). */
 export function isInternalTranscriptMessage(msg: Message): boolean {
-  return msg.visibility === "internal";
+  return msg.visibility === MESSAGE_VISIBILITY.INTERNAL;
 }
 
 /** Host synthetic user turns hidden from chat transcript (wire visibility). */
 export function isInternalTranscriptUserMessage(msg: Message): boolean {
-  return msg.role === "user" && msg.visibility === "internal";
+  return msg.role === MESSAGE_ROLE.USER && msg.visibility === MESSAGE_VISIBILITY.INTERNAL;
 }
 
 /** Whether a row belongs in the visible transcript. */

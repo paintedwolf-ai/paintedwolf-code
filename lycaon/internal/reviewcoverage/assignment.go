@@ -25,8 +25,7 @@ func Assign(facts Facts, candidate api.CoverageReview, phase string) Assignment 
 	facts, candidate = copy.Facts, copy.Candidate
 	subject := Facts{Obligations: facts.Obligations}
 	for _, gap := range facts.Gaps {
-		// Question freshness and reviewer completion have their own workflow gates.
-		if gap.Kind != "review_question" && !((gap.Kind == "supporting_work" || gap.Kind == "worker_scope") && gap.Phase == phase) {
+		if !gatedElsewhere(gap, phase) {
 			subject.Gaps = append(subject.Gaps, gap)
 		}
 	}

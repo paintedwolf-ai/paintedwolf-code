@@ -1,24 +1,15 @@
 package guidance
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 )
-
-// planPhaseNames are spec-posture milestone labels (plan gate phases 0–6).
-var planPhaseNames = []string{
-	"Infer",
-	"Research depth (stub plan file)",
-	"Research tasks",
-	"Expand plan",
-	"Review depth",
-	"Critics",
-	"Handoff -> implement",
-}
 
 // PlanProgress is a host-computed snapshot of plan workflow state at tool-eval time.
 type PlanProgress struct {
@@ -41,24 +32,6 @@ type DispatchSnapshot struct {
 	CriticDispatches   int
 }
 
-// PlanEvalFlags captures skip markers from host scaffold vars. Review depth and
-// critics are one skip: the phases share a marker.
-type PlanEvalFlags struct {
-	ResearchSkipped bool
-	ReviewSkipped   bool
-}
-
-// PlanEvalFlagsFromVars reads phase skip flags from workflow host vars.
-func PlanEvalFlagsFromVars(vars map[string]any) PlanEvalFlags {
-	if vars == nil {
-		return PlanEvalFlags{}
-	}
-	return PlanEvalFlags{
-		ResearchSkipped: phaseSkippedVar(vars, "research"),
-		ReviewSkipped:   phaseSkippedVar(vars, "review"),
-	}
-}
-
 // DispatchFromVars extracts research/critic dispatch counts when present in vars.
 func DispatchFromVars(vars map[string]any) DispatchSnapshot {
 	if vars == nil {
@@ -70,92 +43,73 @@ func DispatchFromVars(vars map[string]any) DispatchSnapshot {
 	}
 }
 
-// ComputePlanProgress infers the active phase and checklist from plan markdown.
-func ComputePlanProgress(markdown string, flags PlanEvalFlags, snap DispatchSnapshot) PlanProgress {
+// ComputePlanProgress infers the active milestone and checklist from plan
+// markdown. A workflow that declares no milestones has no plan progress.
+func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdown string, skipped SkippedPhases, snap DispatchSnapshot) (PlanProgress, error) {
+	if len(milestones) == 0 {
+		return PlanProgress{}, nil
+	}
 	text := strings.TrimSpace(markdown)
-	phase, name, items := inferPlanPhase(text, flags, snap)
+	phase, items, err := inferPlanPhase(milestones, text, skipped, snap)
+	if err != nil {
+		return PlanProgress{}, err
+	}
+	next, err := milestones.nextAction(ctx, phase, skipped)
+	if err != nil {
+		return PlanProgress{}, err
+	}
 	checklist := formatChecklist(items)
 	sum := sha256.Sum256([]byte(checklist))
 	return PlanProgress{
 		PhaseInferred:     phase,
-		PhaseInferredName: name,
+		PhaseInferredName: milestones[phase].Label,
 		ProgressChecklist: checklist,
 		ChecklistHash:     hex.EncodeToString(sum[:]),
-		NextAction:        nextActionForPhase(phase, flags),
+		NextAction:        next,
 		ResearchDepth:     declaredResearchDepth(text),
 		ReviewDepth:       reviewDepthSection(text),
 		ScopeDisplay:      sectionSnippet(text, "## Scope", "## Plan implementation scope"),
 		BreakingDisplay:   sectionSnippet(text, "## Breaking changes", "## Breaking", "## Plan breaking changes"),
-		SkippedPhases:     skippedPhaseIDs(flags),
-	}
-}
-
-func inferPlanPhase(text string, flags PlanEvalFlags, snap DispatchSnapshot) (int, string, []checkItem) {
-	items := defaultChecklist(flags)
-	if text == "" {
-		return 1, planPhaseNames[1], items
-	}
-	if scopeOrBreakingMissing(text) {
-		return 0, planPhaseNames[0], markDone(items, 0)
-	}
-	markDone(items, 0)
-	if !conditions.PlanStubValidText(text) {
-		return 1, planPhaseNames[1], items
-	}
-	markDone(items, 1)
-	if researchGateOpen(text, flags, snap) {
-		return 2, planPhaseNames[2], items
-	}
-	markDone(items, 2)
-	// "Expand plan" is done with the stub: plan_stub_valid requires ## Approach.
-	markDone(items, 3)
-	if conditions.PlanSectionMissing(text, "## Plan review depth") {
-		return 4, planPhaseNames[4], items
-	}
-	markDone(items, 4)
-	if criticsGateOpen(flags, snap) {
-		return 5, planPhaseNames[5], items
-	}
-	markDone(items, 5)
-	return 6, planPhaseNames[6], markDone(items, 6)
+		SkippedPhases:     milestones.skippedIDs(skipped),
+	}, nil
 }
 
 type checkItem struct {
-	phase int
 	label string
 	done  bool
 }
 
-func defaultChecklist(flags PlanEvalFlags) []checkItem {
-	items := make([]checkItem, len(planPhaseNames))
-	for i, name := range planPhaseNames {
-		items[i] = checkItem{phase: i, label: name, done: false}
-	}
-	for _, id := range skippedPhaseIDs(flags) {
-		if n, err := parsePhaseID(id); err == nil && n >= 0 && n < len(items) {
-			items[n].done = true
+// inferPlanPhase returns the first incomplete milestone, or the last when all
+// complete. Milestones before it are checked off, and a set skip marker checks
+// off the milestones that name it.
+func inferPlanPhase(milestones PlanMilestones, text string, skipped SkippedPhases, snap DispatchSnapshot) (int, []checkItem, error) {
+	items := make([]checkItem, len(milestones))
+	reached := len(milestones)
+	for i, m := range milestones {
+		complete, ok := planMilestoneComplete[m.ID]
+		if !ok {
+			return 0, nil, fmt.Errorf("plan milestone %q has no host completion predicate", m.ID)
+		}
+		items[i] = checkItem{label: m.Label, done: skipped.has(m.SkippedBy)}
+		in := planMilestoneInput{text: text, skipped: skipped.has(m.SkippedBy), snap: snap}
+		if reached == len(milestones) && !complete(in) {
+			reached = i
 		}
 	}
-	return items
-}
-
-func markDone(items []checkItem, through int) []checkItem {
-	for i := range items {
-		if items[i].phase <= through {
-			items[i].done = true
-		}
+	for i := range reached {
+		items[i].done = true
 	}
-	return items
+	return min(reached, len(milestones)-1), items, nil
 }
 
 func formatChecklist(items []checkItem) string {
 	var b strings.Builder
-	for _, it := range items {
+	for i, it := range items {
 		mark := "[ ]"
 		if it.done {
 			mark = "[x]"
 		}
-		fmt.Fprintf(&b, "%s Phase %d — %s\n", mark, it.phase, it.label)
+		fmt.Fprintf(&b, "%s Phase %d — %s\n", mark, i, it.label)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -163,29 +117,6 @@ func formatChecklist(items []checkItem) string {
 func scopeOrBreakingMissing(text string) bool {
 	return conditions.PlanSectionMissing(text, "## Scope", "## Plan implementation scope") ||
 		conditions.PlanSectionMissing(text, "## Breaking changes", "## Breaking", "## Plan breaking changes")
-}
-
-func researchGateOpen(text string, flags PlanEvalFlags, snap DispatchSnapshot) bool {
-	if flags.ResearchSkipped {
-		return false
-	}
-	if !conditions.ResearchRequiredText(text) {
-		return false
-	}
-	if snap.ResearchDispatches > 0 {
-		return false
-	}
-	return true
-}
-
-func criticsGateOpen(flags PlanEvalFlags, snap DispatchSnapshot) bool {
-	if flags.ReviewSkipped {
-		return false
-	}
-	if snap.CriticDispatches >= 2 {
-		return false
-	}
-	return true
 }
 
 // declaredResearchDepth returns the vocabulary member the blueprint declares, or
@@ -211,46 +142,27 @@ func sectionSnippet(text string, headings ...string) string {
 	return ""
 }
 
-func skippedPhaseIDs(flags PlanEvalFlags) []string {
+func (d PlanMilestones) skippedIDs(skipped SkippedPhases) []string {
 	var out []string
-	if flags.ResearchSkipped {
-		out = append(out, "2")
-	}
-	if flags.ReviewSkipped {
-		out = append(out, "4", "5")
+	for i, m := range d {
+		if skipped.has(m.SkippedBy) {
+			out = append(out, strconv.Itoa(i))
+		}
 	}
 	return out
 }
 
-func nextActionForPhase(phase int, flags PlanEvalFlags) string {
-	switch phase {
-	case 0:
-		return "Write the bound blueprint: " + strings.Join(conditions.PlanStubRequiredLabels(), ", ")
-	case 1:
-		return "write the linked blueprint: " + strings.Join(conditions.PlanStubRequiredLabels(), ", ")
-	case 2:
-		if flags.ResearchSkipped {
-			return "Research phase skipped — advance per tier path"
-		}
-		return "Task(repo-researcher) or path-explorer for research before expand"
-	case 3:
-		return "stub already includes ## Approach — continue to review depth / critics"
-	case 4:
-		return "add ## Plan review depth to the plan file"
-	case 5:
-		if flags.ReviewSkipped {
-			return "Critics phase skipped — advance per tier path"
-		}
-		return "Task(plan-reviewer) and plan-reviewer-alt for dual critic evidence"
-	case 6:
-		return "Complete critics and obtain plan approval before handoff_implement"
-	default:
-		return "Continue the spec posture plan workflow"
+func (d PlanMilestones) nextAction(ctx context.Context, phase int, skipped SkippedPhases) (string, error) {
+	m := d[phase]
+	text := m.Next
+	if m.SkippedNext != "" && skipped.has(m.SkippedBy) {
+		text = m.SkippedNext
 	}
-}
-
-func phaseSkippedVar(vars map[string]any, phase string) bool {
-	return conditions.DotPathTruthy(vars, "phase_skipped."+phase)
+	next, err := renderPlanCopy(ctx, text)
+	if err != nil {
+		return "", fmt.Errorf("plan milestone %q: %w", m.ID, err)
+	}
+	return next, nil
 }
 
 func intVar(vars map[string]any, keys ...string) int {
@@ -267,10 +179,4 @@ func intVar(vars map[string]any, keys ...string) int {
 		}
 	}
 	return 0
-}
-
-func parsePhaseID(id string) (int, error) {
-	var n int
-	_, err := fmt.Sscanf(strings.TrimSpace(id), "%d", &n)
-	return n, err
 }

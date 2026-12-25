@@ -1,3 +1,4 @@
+import { NOTICE_SCOPE } from "../api/vocab.generated.ts";
 import type { NoticeScope, NoticeScopeKind } from "./notice-scope.ts";
 import { APP_SCOPE, projectScope, widenNoticeScope } from "./notice-scope.ts";
 import { CLIENT_NOTICES, type ClientNoticeKind } from "./client-notices.generated.ts";
@@ -21,9 +22,9 @@ export function clientNoticeScope(
 
 /** Build a declared scope from available call-site ids. */
 export function scopeOfKind(kind: NoticeScopeKind, callSite: NoticeScope): NoticeScope {
-  if (kind === "app") return APP_SCOPE;
-  if (kind === "project") {
-    return callSite.kind === "app" ? APP_SCOPE : projectScope(callSite.projectId);
+  if (kind === NOTICE_SCOPE.APP) return APP_SCOPE;
+  if (kind === NOTICE_SCOPE.PROJECT) {
+    return callSite.kind === NOTICE_SCOPE.APP ? APP_SCOPE : projectScope(callSite.projectId);
   }
   return callSite;
 }

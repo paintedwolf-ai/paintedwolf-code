@@ -65,16 +65,20 @@ class Mailbox:
             raise ValueError('native input mailbox lost its physical private directory')
         return value
 
+    def native_input(self) -> protocol.NativeInput:
+        return protocol.NativeInput(format_version=1, binding=self.execution, vm_id=self.vm_id)
+
     def create(self):
         self.marker()
         self.path.mkdir(mode=0o700)
         self._directory()
-        self.write('binding.json', {'format_version': 1, 'binding': self.execution, 'vm_id': self.vm_id})
+        self.write('binding.json', self.native_input())
 
     def attach(self):
         self.marker()
         self._directory()
-        if self.read('binding.json') != {'format_version': 1, 'binding': self.execution, 'vm_id': self.vm_id}:
+        stored = self.read('binding.json')
+        if stored is None or protocol.canonical(stored) != protocol.canonical(self.native_input()):
             raise ValueError('native input mailbox differs from its fresh execution')
 
     @staticmethod

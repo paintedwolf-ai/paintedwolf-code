@@ -1,9 +1,7 @@
 import { For, Show } from "solid-js";
-import {
-  APP_SETTINGS,
-  type SettingsSection,
-} from "../../settings/settings-nav-model.ts";
+import { APP_SETTINGS } from "../../settings/settings-nav-model.ts";
 import { SettingsSectionList } from "./SettingsSectionList.tsx";
+import { type SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = {
   section: SettingsSection;

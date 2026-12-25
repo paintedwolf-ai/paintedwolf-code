@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,21 +33,42 @@ type RequestDebug struct {
 	WorkflowRevision int64
 	// Purpose labels one-shot utility completions.
 	Purpose string
+	// ProducerKind names the typed session producer that composed this dispatch.
+	ProducerKind SessionProducerKind
 	// CommandGuidance records rendered command-guidance templates and facts.
 	CommandGuidance *CommandGuidanceDebug
 	// ReaderFingerprint identifies the prompt Reader this request projects;
 	// empty when its host facts were unavailable.
 	ReaderFingerprint string
+	// LoadedTools lists the request-local loaded tools projected onto this
+	// request after any budget bounding, sorted by name.
+	LoadedTools []string
 	// HistoryCut records where fitted history starts for prefix-reuse attribution.
 	HistoryCut HistoryCutFacts
+	// CloseoutObservations carries the host-assembled closeout observations
+	// rendered into this request's synthesis-evidence inject; metadata only,
+	// never serialized onto external provider wires.
+	CloseoutObservations *CloseoutObservations `json:"-"`
+}
+
+// CloseoutObservations carries host-assembled closeout observations for the
+// harness pending DTO, drawn from the same snapshot rendered into the
+// synthesis-evidence inject.
+type CloseoutObservations struct {
+	ModelChecklist      string                                   `json:"model_authored_checklist,omitempty"`
+	VerificationSummary *api.CompletionReportVerificationSummary `json:"verification_summary,omitempty"`
 }
 
 // HistoryCutFacts are the host's history cutoffs for one request. Change names
 // why a cutoff moved since the previous request, empty when none did.
 type HistoryCutFacts struct {
 	Generation                                int
+	CoveredThroughOrd                         int64
+	CoveredThroughID                          string
 	TailOrd, WorkingSetOrd, FitOrd, BodiesOrd int64
 	Change                                    string
+	LimitingDimension                         string
+	Omissions                                 []HistoryOmissionInterval
 }
 
 // CommandGuidanceDebug records the command guidance templates/partials/units
@@ -53,6 +76,15 @@ type HistoryCutFacts struct {
 type CommandGuidanceDebug struct {
 	Templates []string       `json:"templates,omitempty"`
 	Facts     map[string]any `json:"facts,omitempty"`
+}
+
+// DispatchPurposeRefresh labels a prompt-cache refresh in diagnostics.
+const DispatchPurposeRefresh = "refresh"
+
+// IsCacheRefresh reports whether the refresh producer composed this
+// non-generating prompt-cache refresh.
+func (r CompletionRequest) IsCacheRefresh() bool {
+	return r.Debug.ProducerKind == ProducerRefresh
 }
 
 // RequestComposition says who composed a provider request.
@@ -96,7 +128,11 @@ type CompletionRequest struct {
 	AttemptBudget         *CompletionBudget                     `json:"-" yaml:"-"`
 	ThinkingOverride      *ThinkingOverride                     `json:"-" yaml:"-"`
 	ThinkingOverrideStyle modelinfo.ThinkStyle                  `json:"-" yaml:"-"`
+	CatalogRules          *providerprofile.CatalogRules         `json:"-" yaml:"-"`
 	ControlCapture        *RequestControlCapture                `json:"-" yaml:"-"`
+	// Provenance carries the transient assembly-to-wire source side-table and
+	// scoped change receipts; never serialized onto the provider wire.
+	Provenance *PromptProvenance `json:"-" yaml:"-"`
 	// Urgency orders this request against others for shared local compute.
 	Urgency       RequestUrgency `json:"-" yaml:"-"`
 	sourceCapture *SourceRequestCapture
@@ -111,10 +147,22 @@ type CompletionRequest struct {
 	Composition RequestComposition
 	// Think is the call site's reasoning directive.
 	Think ThinkLevel
+	// TurnClass is the declared class of a coordinator surface turn.
+	TurnClass turnclass.Class `json:"-" yaml:"-"`
 	// MaxTokens caps completion output when positive.
 	MaxTokens int
 	// ResponseFormat requests structured output.
 	ResponseFormat *ResponseFormat
+}
+
+// EffectiveCatalogRules returns the pinned catalog-rules generation stamped by
+// route resolution, or pins the currently active generation for unbound
+// standalone provider calls.
+func (r CompletionRequest) EffectiveCatalogRules() *providerprofile.CatalogRules {
+	if r.CatalogRules != nil {
+		return r.CatalogRules
+	}
+	return providerprofile.ActiveCatalogRules()
 }
 
 // ToolUse says whether the model may call a request's tools.

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -141,7 +142,7 @@ func TestLifecycleHintsDoNotChangeGuardDecisions(t *testing.T) {
 
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "workflow_transition"
-	gc.ObservedRejectCode = "WORKFLOW_FEEDBACK_PENDING"
+	gc.ObservedRejectCode = policycode.WorkflowFeedbackPending
 
 	resWith, err := pWith.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 	testutil.FailErr(t, "evaluate with hints", err)

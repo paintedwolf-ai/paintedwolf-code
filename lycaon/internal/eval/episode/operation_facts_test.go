@@ -106,7 +106,7 @@ func programOperations(t *testing.T, program api.CommandProgramReceipt, executio
 }
 
 func child(id, state string, status *int, effect string) api.CommandExecutionReceipt {
-	return api.CommandExecutionReceipt{ID: id, State: state, StatusCode: status, EffectCertainty: effect, OwnerInvoked: true, NativeCommand: "cat"}
+	return api.CommandExecutionReceipt{ID: id, State: api.CommandExecutionState(state), StatusCode: status, EffectCertainty: effect, OwnerInvoked: true, NativeCommand: "cat"}
 }
 
 func TestAFailedProgramKeepsItsSettledChildrenAndTheirEffects(t *testing.T) {

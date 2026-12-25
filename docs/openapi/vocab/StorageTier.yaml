@@ -1,0 +1,8 @@
+# StorageTier: stored in content_blob_objects.tier, projects.storage_tier.
+name: StorageTier
+go_package: lycaon/internal/db
+go_const_prefix: StorageTier
+description: "Where retained bytes live: hot local storage or the cold tier."
+values:
+  - id: hot
+  - id: cold

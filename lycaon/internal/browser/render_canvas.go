@@ -8,6 +8,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser/designkit"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // Render fit modes select document or viewport height.
@@ -53,7 +54,7 @@ func normalizeRenderFit(fit string) (string, error) {
 	case FitViewport:
 		return FitViewport, nil
 	default:
-		return "", browserengine.Reject("RENDER_KIT_UNKNOWN", map[string]any{
+		return "", browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 			"render_kit_kind":      "viewport_fit",
 			"name":                 fit,
 			"render_kit_available": renderFits(),
@@ -71,11 +72,8 @@ func ResolveRenderCanvas(width, height int, preset, fit string, scale float64) (
 	if err != nil {
 		return RenderCanvas{}, err
 	}
-	if width < MinViewportDim || height < MinViewportDim {
-		return RenderCanvas{}, browserengine.Reject("RENDER_MARKUP_INVALID", map[string]any{"reason": "viewport_too_small"})
-	}
 	if width > MaxViewportDim || height > MaxRenderCanvasHeight {
-		return RenderCanvas{}, browserengine.Reject("RENDER_MARKUP_OVERSIZED", map[string]any{
+		return RenderCanvas{}, browserengine.Reject(policycode.RenderMarkupOversized, map[string]any{
 			"width":                    width,
 			"height":                   height,
 			"max_width":                MaxViewportDim,
@@ -105,7 +103,7 @@ func presetEdges(width, height int, preset string) (int, int, error) {
 	if preset = strings.TrimSpace(preset); preset != "" {
 		p, ok := designkit.LookupViewportPreset(preset)
 		if !ok {
-			return 0, 0, browserengine.Reject("RENDER_KIT_UNKNOWN", map[string]any{
+			return 0, 0, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 				"render_kit_kind":      "viewport_preset",
 				"name":                 preset,
 				"render_kit_available": designkit.ViewportPresetNames(),
@@ -140,7 +138,7 @@ func fitToContent(page *rod.Page, canvas RenderCanvas) (RenderCanvas, error) {
 		return canvas, nil
 	}
 	if content > MaxRenderCanvasHeight {
-		return RenderCanvas{}, browserengine.Reject("RENDER_CANVAS_OVERFLOW", map[string]any{
+		return RenderCanvas{}, browserengine.Reject(policycode.RenderCanvasOverflow, map[string]any{
 			"width":          canvas.Width,
 			"content_height": content,
 			"max_height":     MaxRenderCanvasHeight,
@@ -162,7 +160,7 @@ func documentContentHeight(page *rod.Page) (int, error) {
 		return 0, cdpUnavailable("layout_metrics_failed", err)
 	}
 	if metrics == nil || metrics.CSSContentSize == nil {
-		return 0, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "layout_metrics_empty"})
+		return 0, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "layout_metrics_empty"})
 	}
 	height := int(math.Ceil(metrics.CSSContentSize.Height))
 	if height < MinViewportDim {

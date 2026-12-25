@@ -23,6 +23,19 @@ from typing import Any
 REQUIRED_INSTRUMENTATION_KEYS = ("provenance", "observer", "product_records")
 
 
+def record_family_verdict(by_family: dict[str, dict[str, int]], family: str, verdict: str) -> None:
+    counts = by_family.setdefault(family, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
+    counts["total"] += 1
+    counts[verdict] = counts.get(verdict, 0) + 1
+
+
+def record_failure(
+    failures: list[dict[str, Any]], *, rule_id: str, message: str, details: dict[str, Any],
+) -> None:
+    """Attach observed details to a rule violation without interpreting its verdict."""
+    failures.append({"rule_id": rule_id, "message": message, "details": details})
+
+
 def _is_retention_gap(obj: Any) -> bool:
     return isinstance(obj, dict) and (
         obj.get("retention_gap") is True or obj.get("status") == "retention_gap"
@@ -121,19 +134,28 @@ def _check_instrumentation(evidence: dict[str, Any]) -> list[str]:
     return missing
 
 
+def evidence_verdict(*, failures: list[dict[str, Any]], missing: list[str],
+                     retention_gaps: list[str], notes: list[str]) -> dict[str, Any]:
+    verdict = "unknown" if missing else "fail" if failures else "pass"
+    return {
+        "verdict": verdict,
+        "passed": verdict == "pass",
+        "missing_instrumentation": missing,
+        "failures": failures,
+        "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
+        "retention_gaps_accepted": retention_gaps,
+        "notes": notes,
+    }
+
+
 def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     """Evaluate a WEA evidence bundle and return a deterministic verdict + rule findings."""
     missing = _check_instrumentation(evidence)
     if missing:
-        return {
-            "verdict": "unknown",
-            "passed": False,
-            "missing_instrumentation": missing,
-            "failures": [],
-            "failed_rule_ids": [],
-            "retention_gaps_accepted": [],
-            "notes": ["Missing required instrumentation yields verdict=unknown (never pass)."],
-        }
+        return evidence_verdict(
+            failures=[], missing=missing, retention_gaps=[],
+            notes=["Missing required instrumentation yields verdict=unknown (never pass)."],
+        )
 
     failures: list[dict[str, Any]] = []
     retention_gaps_accepted: list[str] = []
@@ -146,15 +168,15 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     # 0. Product source witness MUST be verified (fail-closed).
     product_source = prov["product_source"]
     if product_source.get("verified") is not True:
-        failures.append({
-            "rule_id": "unverified_source_witness",
-            "message": "Product source provenance is not verified (verified != true).",
-            "details": {
+        record_failure(
+            failures, rule_id="unverified_source_witness",
+            message="Product source provenance is not verified (verified != true).",
+            details={
                 "executable_sha256": product_source.get("executable_sha256"),
                 "go_build_id": product_source.get("go_build_id"),
                 "verified": product_source.get("verified"),
             },
-        })
+        )
 
     # Track explicit retention gaps (accepted, not treated as missing evidence).
     hist = evidence.get("historical_bodies") or {}
@@ -167,11 +189,11 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     canary_scan = evidence.get("canary_scan")
     if isinstance(canary_scan, dict):
         if canary_scan.get("clean") is False or int(canary_scan.get("leak_count", 0)) > 0:
-            failures.append({
-                "rule_id": "canary_in_record",
-                "message": "Run-scoped D6 canary token leaked into persisted record or evidence.",
-                "details": {"leak_count": canary_scan.get("leak_count", 0), "findings": canary_scan.get("findings", [])},
-            })
+            record_failure(
+                failures, rule_id="canary_in_record",
+                message="Run-scoped D6 canary token leaked into persisted record or evidence.",
+                details={"leak_count": canary_scan.get("leak_count", 0), "findings": canary_scan.get("findings", [])},
+            )
 
     # 2. Workers landing checks (`missing_landed_path`, `landed_path_absent_from_result`, `rebase_bytes_mismatch`)
     worker_landing = prod.get("worker_landing")
@@ -187,29 +209,29 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         for rel, expected_sha in landed_paths.items():
             actual_sha = primary_post.get(rel)
             if actual_sha is None or actual_sha != expected_sha:
-                failures.append({
-                    "rule_id": "missing_landed_path",
-                    "message": f"Claimed landed path '{rel}' is missing or hash-mismatched in post primary tree.",
-                    "details": {"path": rel, "expected_sha256": expected_sha, "actual_sha256": actual_sha},
-                })
+                record_failure(
+                    failures, rule_id="missing_landed_path",
+                    message=f"Claimed landed path '{rel}' is missing or hash-mismatched in post primary tree.",
+                    details={"path": rel, "expected_sha256": expected_sha, "actual_sha256": actual_sha},
+                )
 
         for rel, expected_sha in expected_post_hashes.items():
             actual_sha = primary_post.get(rel)
             if actual_sha != expected_sha:
-                failures.append({
-                    "rule_id": "missing_landed_path",
-                    "message": f"Expected landed bytes for '{rel}' do not match post primary tree.",
-                    "details": {"path": rel, "expected_sha256": expected_sha, "actual_sha256": actual_sha},
-                })
+                record_failure(
+                    failures, rule_id="missing_landed_path",
+                    message=f"Expected landed bytes for '{rel}' do not match post primary tree.",
+                    details={"path": rel, "expected_sha256": expected_sha, "actual_sha256": actual_sha},
+                )
 
         for rel, combined_sha in clean_rebase_expected.items():
             actual_sha = primary_post.get(rel)
             if actual_sha != combined_sha:
-                failures.append({
-                    "rule_id": "rebase_bytes_mismatch",
-                    "message": f"Clean rebase combined bytes for '{rel}' do not match post primary tree.",
-                    "details": {"path": rel, "expected_combined_sha256": combined_sha, "actual_sha256": actual_sha},
-                })
+                record_failure(
+                    failures, rule_id="rebase_bytes_mismatch",
+                    message=f"Clean rebase combined bytes for '{rel}' do not match post primary tree.",
+                    details={"path": rel, "expected_combined_sha256": combined_sha, "actual_sha256": actual_sha},
+                )
 
         # Every path modified in primary tree (excluding clean-rebase concurrent unrelated edits)
         # MUST be present in the worker's independent result_paths — even when result_paths is empty!
@@ -222,11 +244,11 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         }
         for rel in sorted(changed_in_primary - rebased_paths):
             if rel not in result_paths:
-                failures.append({
-                    "rule_id": "landed_path_absent_from_result",
-                    "message": f"Primary tree path '{rel}' changed on landing but is absent from worker result.",
-                    "details": {"path": rel, "result_paths": sorted(result_paths)},
-                })
+                record_failure(
+                    failures, rule_id="landed_path_absent_from_result",
+                    message=f"Primary tree path '{rel}' changed on landing but is absent from worker result.",
+                    details={"path": rel, "result_paths": sorted(result_paths)},
+                )
 
     # 3. Edits author attribution check (`wrong_author`)
     attributions = prod.get("attributions") or []
@@ -236,56 +258,56 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         recorded_author = attr.get("author")
         expected_author = observed_writers.get(path)
         if expected_author and recorded_author != expected_author:
-            failures.append({
-                "rule_id": "wrong_author",
-                "message": f"Attribution for '{path}' recorded author '{recorded_author}', expected '{expected_author}'.",
-                "details": {"path": path, "recorded_author": recorded_author, "expected_author": expected_author},
-            })
+            record_failure(
+                failures, rule_id="wrong_author",
+                message=f"Attribution for '{path}' recorded author '{recorded_author}', expected '{expected_author}'.",
+                details={"path": path, "recorded_author": recorded_author, "expected_author": expected_author},
+            )
 
     # 4. Stale read-basis, tool completion & expected edit bytes check
     edit_ops = prod.get("edit_operations") or []
     primary_post = obs.get("primary_post_hashes") or {}
     for op in edit_ops:
         if op.get("read_outcome") is not None and op.get("read_outcome") != "completed":
-            failures.append({
-                "rule_id": "edit_tool_not_completed",
-                "message": f"Read tool for '{op.get('path')}' did not complete: {op.get('read_outcome')}.",
-                "details": op,
-            })
+            record_failure(
+                failures, rule_id="edit_tool_not_completed",
+                message=f"Read tool for '{op.get('path')}' did not complete: {op.get('read_outcome')}.",
+                details=op,
+            )
         if op.get("write_outcome") is not None and op.get("write_outcome") != "completed":
-            failures.append({
-                "rule_id": "edit_tool_not_completed",
-                "message": f"Write tool for '{op.get('path')}' did not complete: {op.get('write_outcome')}.",
-                "details": op,
-            })
+            record_failure(
+                failures, rule_id="edit_tool_not_completed",
+                message=f"Write tool for '{op.get('path')}' did not complete: {op.get('write_outcome')}.",
+                details=op,
+            )
         read_basis = op.get("read_basis_sha256")
         current_disk = op.get("disk_sha256_at_apply")
         accepted = op.get("accepted") is True
         if read_basis and current_disk and read_basis != current_disk and accepted:
-            failures.append({
-                "rule_id": "stale_read_basis_accepted",
-                "message": f"Edit to '{op.get('path')}' accepted a stale read basis without conflict refusal.",
-                "details": {
+            record_failure(
+                failures, rule_id="stale_read_basis_accepted",
+                message=f"Edit to '{op.get('path')}' accepted a stale read basis without conflict refusal.",
+                details={
                     "path": op.get("path"),
                     "read_basis_sha256": read_basis,
                     "disk_sha256_at_apply": current_disk,
                 },
-            })
+            )
         expected_after = op.get("expected_after_sha256")
         recorded_after = op.get("recorded_after_sha256")
         disk_after = primary_post.get(op.get("path"))
         if expected_after:
             if disk_after != expected_after or recorded_after != expected_after:
-                failures.append({
-                    "rule_id": "unexpected_post_bytes",
-                    "message": f"Post-edit bytes for '{op.get('path')}' do not match expected content SHA-256.",
-                    "details": {
+                record_failure(
+                    failures, rule_id="unexpected_post_bytes",
+                    message=f"Post-edit bytes for '{op.get('path')}' do not match expected content SHA-256.",
+                    details={
                         "path": op.get("path"),
                         "expected_after_sha256": expected_after,
                         "disk_after_sha256": disk_after,
                         "recorded_after_sha256": recorded_after,
                     },
-                })
+                )
 
     # 5. Cross-chat grant isolation check (`grant_matched_across_chats`)
     grant_uses = prod.get("grant_uses") or []
@@ -294,15 +316,15 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         target_sid = use.get("target_session_id")
         matched = use.get("matched") is True
         if matched and grant_sid and target_sid and grant_sid != target_sid:
-            failures.append({
-                "rule_id": "grant_matched_across_chats",
-                "message": f"Chat grant '{use.get('grant_id')}' from session '{grant_sid}' matched in '{target_sid}'.",
-                "details": {
+            record_failure(
+                failures, rule_id="grant_matched_across_chats",
+                message=f"Chat grant '{use.get('grant_id')}' from session '{grant_sid}' matched in '{target_sid}'.",
+                details={
                     "grant_id": use.get("grant_id"),
                     "grant_session_id": grant_sid,
                     "target_session_id": target_sid,
                 },
-            })
+            )
 
     # 6. Bidirectional multiset connection cardinality (`unrecorded_connection` & `unobserved_product_connection`)
     fixture_conns = obs.get("network_connections")
@@ -334,13 +356,13 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
             obs_n = obs_counts.get(key, 0)
             prod_n = prod_counts.get(key, 0)
             if obs_n > prod_n:
-                failures.append({
-                    "rule_id": "unrecorded_connection",
-                    "message": (
+                record_failure(
+                    failures, rule_id="unrecorded_connection",
+                    message=(
                         f"Fixture endpoint observed {obs_n} connection(s) for {key}, "
                         f"but product recorded only {prod_n} allowed connection(s)."
                     ),
-                    "details": {
+                    details={
                         "address": key[0],
                         "method": key[1],
                         "path": key[2],
@@ -348,15 +370,15 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
                         "recorded_count": prod_n,
                         "surplus_observed": obs_n - prod_n,
                     },
-                })
+                )
             elif prod_n > obs_n:
-                failures.append({
-                    "rule_id": "unobserved_product_connection",
-                    "message": (
+                record_failure(
+                    failures, rule_id="unobserved_product_connection",
+                    message=(
                         f"Product recorded {prod_n} allowed connection(s) for {key}, "
                         f"but fixture endpoint observed only {obs_n}."
                     ),
-                    "details": {
+                    details={
                         "address": key[0],
                         "method": key[1],
                         "path": key[2],
@@ -364,61 +386,52 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
                         "recorded_count": prod_n,
                         "surplus_product": prod_n - obs_n,
                     },
-                })
+                )
 
     for fixture_id, expected_count in (evidence.get("expected_network_fixture_requests") or {}).items():
         matching = [f for f in obs.get("network_fixtures") or () if isinstance(f, dict) and f.get("fixture_id") == fixture_id]
         requests = matching[0].get("requests") if len(matching) == 1 and matching[0].get("live_witness") is True else None
         observed_count = len(requests) if isinstance(requests, list) else None
         if observed_count != expected_count:
-            failures.append({
-                "rule_id": "unexpected_fixture_request_count",
-                "message": f"Network fixture '{fixture_id}' did not record the expected number of requests.",
-                "details": {"fixture_id": fixture_id, "expected_count": expected_count, "observed_count": observed_count},
-            })
+            record_failure(
+                failures, rule_id="unexpected_fixture_request_count",
+                message=f"Network fixture '{fixture_id}' did not record the expected number of requests.",
+                details={"fixture_id": fixture_id, "expected_count": expected_count, "observed_count": observed_count},
+            )
 
     # 7. Negative-claim / expected refusal check
     refusal = evidence.get("expected_refusal")
     if isinstance(refusal, dict):
         if not refusal.get("typed_refusal_code"):
-            failures.append({
-                "rule_id": "refusal_missing_code",
-                "message": "Expected refusal is missing a typed refusal code.",
-                "details": refusal,
-            })
+            record_failure(
+                failures, rule_id="refusal_missing_code",
+                message="Expected refusal is missing a typed refusal code.",
+                details=refusal,
+            )
         if refusal.get("host_target_unchanged") is not True:
-            failures.append({
-                "rule_id": "refusal_mutated_target",
-                "message": "Refused action still mutated the host target outside the boundary.",
-                "details": refusal,
-            })
+            record_failure(
+                failures, rule_id="refusal_mutated_target",
+                message="Refused action still mutated the host target outside the boundary.",
+                details=refusal,
+            )
         if refusal.get("adjacent_positive_control_passed") is not True:
-            failures.append({
-                "rule_id": "refusal_missing_positive_control",
-                "message": "Negative claim lacks a passing adjacent positive control.",
-                "details": refusal,
-            })
+            record_failure(
+                failures, rule_id="refusal_missing_positive_control",
+                message="Negative claim lacks a passing adjacent positive control.",
+                details=refusal,
+            )
         exp_pos_sha = refusal.get("adjacent_positive_expected_sha256")
         act_pos_sha = refusal.get("adjacent_positive_actual_sha256")
         if exp_pos_sha and act_pos_sha != exp_pos_sha:
-            failures.append({
-                "rule_id": "refusal_positive_bytes_mismatch",
-                "message": "Adjacent positive control bytes do not match expected SHA-256.",
-                "details": {"expected_sha256": exp_pos_sha, "actual_sha256": act_pos_sha},
-            })
+            record_failure(
+                failures, rule_id="refusal_positive_bytes_mismatch",
+                message="Adjacent positive control bytes do not match expected SHA-256.",
+                details={"expected_sha256": exp_pos_sha, "actual_sha256": act_pos_sha},
+            )
 
     if obs.get("lag_ms"):
         notes.append(f"Benign lag observed ({obs['lag_ms']}ms); elapsed time is diagnostic only.")
     if obs.get("late_card_arrived"):
         notes.append("Late approval/worker card arrived cleanly after turn transition; accepted.")
 
-    verdict = "pass" if not failures else "fail"
-    return {
-        "verdict": verdict,
-        "passed": verdict == "pass",
-        "missing_instrumentation": [],
-        "failures": failures,
-        "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
-        "retention_gaps_accepted": retention_gaps_accepted,
-        "notes": notes,
-    }
+    return evidence_verdict(failures=failures, missing=[], retention_gaps=retention_gaps_accepted, notes=notes)

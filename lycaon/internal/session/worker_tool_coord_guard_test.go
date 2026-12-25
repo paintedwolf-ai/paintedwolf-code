@@ -7,10 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/session/workerworkspace"
+
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -51,8 +52,8 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("expected ToolReject: %T %v", err, err)
 	}
-	if reject.Code != workerworkspace.TaskScopeReadMutationDeniedCode {
-		t.Fatalf("code = %q want %q", reject.Code, workerworkspace.TaskScopeReadMutationDeniedCode)
+	if reject.Code != policycode.TaskScopeReadMutationDenied {
+		t.Fatalf("code = %q want %q", reject.Code, policycode.TaskScopeReadMutationDenied)
 	}
 }
 

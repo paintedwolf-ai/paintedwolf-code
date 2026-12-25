@@ -2,8 +2,6 @@ import { type Nav, type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
 import { For, Show, createEffect, createSignal } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
-import { type Project } from "../../api/types.ts";
 import { moveSessionPin, setSessionPinned } from "../../chat/session/session-retirement.ts";
 import { draftCount, type HomeSection } from "../../home/home-model.ts";
 import { type NoticeStore } from "../../notices/notice-store.ts";
@@ -50,8 +48,10 @@ import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellPeerWindows } from "./shell-peer-windows.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellStagePlacement } from "./shell-stage-placement.ts";
+import { createLeftoverDraft } from "./leftover-draft.ts";
 import { WindowControls } from "./WindowControls.tsx";
 import { windowEdgeAttributes } from "./window-edges.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** Entering the sidebar lands on the current chat, then any chat, then any rail control. */
 const SIDEBAR_ENTRY_PRIORITY = [
@@ -59,12 +59,6 @@ const SIDEBAR_ENTRY_PRIORITY = [
   ".focused-session-list__row",
   ".den-shell-aside button",
 ] as const;
-
-function projectPromotionPending(
-  project: Pick<Project, "promotion"> | null | undefined,
-): boolean {
-  return project?.promotion != null && project.promotion.phase !== "committed";
-}
 
 type Props = Pick<
     ShellScope,
@@ -233,6 +227,7 @@ export function WorkspaceSidebar(props: Props) {
     cancelActiveProjectPromotion,
     openMoveDialog,
   } = props.projectLifecycle;
+  const { showLeftoverDraft } = createLeftoverDraft({ activeProject: props.activeProject, projects: props.projects });
   const noticeIndex = () => props.notices.index();
   const sidebarFocusClaim = {};
   const [sidebarEl, setSidebarEl] = createSignal<HTMLElement | null>(null);
@@ -360,7 +355,7 @@ export function WorkspaceSidebar(props: Props) {
                 onDetachFolder={(rootId) => void detachFolderFromActiveProject(rootId)}
                 onOpenStage={goToContextStage}
                 isStageActive={(id) =>
-                  crossbarOpen() ? id === "search" : stageEntryActive(id)
+                  crossbarOpen() ? id === CONTEXT_NAV_ITEM_ID.SEARCH : stageEntryActive(id)
                 }
                 isStageAvailable={(id) =>
                   stageAvailable(id)
@@ -378,9 +373,9 @@ export function WorkspaceSidebar(props: Props) {
                 configActive={nav() === "context"}
                 chatFocused={conversationInLayout()}
                 isDraft={activeProject()?.is_draft}
-                promotePending={projectPromotionPending(activeProject())}
-                promotionPhase={activeProject()?.promotion?.phase}
-                promotionError={activeProject()?.promotion?.last_error}
+                promotion={activeProject()?.promotion}
+                leftoverDraftPath={activeProject()?.leftover_draft_path}
+                onShowLeftover={showLeftoverDraft()}
                 onSaveDraft={() => {
                   const projectId = props.shell.state.activeProjectId;
                   if (projectId) openMoveDialog(projectId);

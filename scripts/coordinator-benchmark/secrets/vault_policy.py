@@ -7,11 +7,11 @@ from pathlib import Path
 import sqlite3
 import stat
 import subprocess
-from uuid import uuid4
 
 from app_journeys import _api, _application
 from checker import Grade
 from vault_recovery import populate, recovery_result, reopens
+from harness_requests import secret_create_request
 
 
 REPO = Path(__file__).resolve().parents[3]
@@ -64,8 +64,11 @@ def unknown_entry(args, scratch, tokens):
         (fixture / name).rename(config / name)
     route = f"/v1/projects/{project}/secrets"
     with _application(args, profile, reopen=True) as app:
-        other = _api(app, route, (201,), {"name": "known shape", "purpose": "compatibility neighbor",
-                     "operation_id": str(uuid4()), "secret_value": tokens["B"]})["reference"]
+        other = _api(app, route, (201,), secret_create_request(
+            name="known shape",
+            purpose="compatibility neighbor",
+            secret_value=tokens["B"],
+        ))["reference"]
         before = hashlib.sha256((config / VAULT).read_bytes()).digest()
         states = {r["reference"]: r["state"] for r in _api(app, route, (200,))["secrets"]}
         facts = {"unknown_unavailable": states.get(reference) == "unavailable",

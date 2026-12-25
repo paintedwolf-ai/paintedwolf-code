@@ -63,7 +63,7 @@ func TestCredentialFloorDoesNotRetainItsParentRuntime(t *testing.T) {
 	if len(before) == 0 {
 		t.Fatal("loaded credential floor is empty")
 	}
-	t.Cleanup(func() { confine.SetCredentialStorePathsSource(nil); confine.SetKeyMaterialPathsSource(nil) })
+	t.Cleanup(func() { confine.SetCredentialStorePathsSource(nil); confine.SetKeyMaterialSource(nil) })
 	for range 10 {
 		runtime.GC()
 		if retained.Value() == nil {

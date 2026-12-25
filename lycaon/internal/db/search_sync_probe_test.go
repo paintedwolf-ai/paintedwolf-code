@@ -179,3 +179,55 @@ func TestSearchSyncMessageWriteThroughUsesTriggers(t *testing.T) {
 		t.Fatalf("evidence fts hits = %d", evidenceHits)
 	}
 }
+
+// FTS keeps searchable rows through inserts, status changes and deletes.
+func TestMessageIndexTracksDeclaredKindsAndDraftStatuses(t *testing.T) {
+	store, err := db.Open(filepath.Join(t.TempDir(), "store.db"))
+	testutil.FailErr(t, "open store", err)
+	t.Cleanup(func() { _ = store.Close() })
+	testdbseed.InsertSession(t, store, "s1", "p1")
+	tx, err := store.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin message index transaction", err)
+	defer func() { _ = tx.Rollback() }()
+	testdbseed.InsertSessionEntry(t, tx, "slot", "s1", 1)
+	statuses := append(api.AllDraftStatusValues(), "")
+	for _, kind := range append(api.AllMessageKindValues(), "") {
+		for _, visibility := range api.AllMessageVisibilityValues() {
+			for _, status := range statuses {
+				for _, next := range statuses {
+					testMessageIndexChange(t, tx, kind, visibility, status, next)
+				}
+			}
+		}
+	}
+	testutil.FailErr(t, "commit message index transaction", tx.Commit())
+}
+
+func testMessageIndexChange(t *testing.T, tx db.DBTX, kind api.MessageKind, visibility api.MessageVisibility, status, next api.DraftStatus) {
+	t.Helper()
+	ctx := t.Context()
+	check := func(operation string, want bool) {
+		t.Helper()
+		var hits int
+		testutil.FailErr(t, "search message", tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM messages_fts WHERE messages_fts MATCH '"messageprobe"'`).Scan(&hits))
+		if hits > 1 || (hits == 1) != want {
+			t.Fatalf("%s kind=%q visibility=%q status=%q next=%q: hits=%d, want indexed=%v", operation, kind, visibility, status, next, hits, want)
+		}
+	}
+	indexed := func(s api.DraftStatus) bool {
+		return visibility.IsSearchable() && (kind != api.MessageKindDraft || s.IsSettled())
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, draft_status, visibility, ts)
+		VALUES ('message', 'slot', 's1', 'assistant', 'messageprobe', 'model', 'none', 'trusted', ?, ?, ?, '2026-01-01T00:00:00Z')`,
+		kind, status, visibility)
+	testutil.FailErr(t, "insert message", err)
+	check("insert", indexed(status))
+	_, err = tx.ExecContext(ctx, `UPDATE messages SET draft_status = ? WHERE id = 'message'`, next)
+	testutil.FailErr(t, "change draft status", err)
+	check("update", indexed(next))
+	_, err = tx.ExecContext(ctx, `DELETE FROM messages WHERE id = 'message'`)
+	testutil.FailErr(t, "delete message", err)
+	check("delete", false)
+}

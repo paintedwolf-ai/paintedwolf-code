@@ -22,7 +22,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -190,7 +192,13 @@ type Service struct {
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
-	previewMu       sync.Mutex
+	lifecycleMu     sync.Mutex
+	closing         bool
+	closeOnce       sync.Once
+	closeErr        error
+	inFlight        sync.WaitGroup
+	nextCall        uint64
+	activeCalls     map[uint64]context.CancelFunc
 	activePreviews  map[string]*pythonadmission.PreviewListener
 }
 
@@ -375,32 +383,9 @@ func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpRead
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
 func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
-// PackageHelp renders on-demand package discovery help from the verified manifest.
+// PackageHelp renders the full inventory of the verified manifest.
 func (s *Service) PackageHelp() string {
 	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
-}
-
-// Close shuts down the compiled Wasm runtime, stops any active supervised
-// preview listeners, and cleans up owned scratch state.
-func (s *Service) Close(ctx context.Context) error {
-	s.previewMu.Lock()
-	previews := make([]*pythonadmission.PreviewListener, 0, len(s.activePreviews))
-	for id, pl := range s.activePreviews {
-		previews = append(previews, pl)
-		delete(s.activePreviews, id)
-	}
-	s.previewMu.Unlock()
-	for _, pl := range previews {
-		_ = pl.Stop(ctx)
-	}
-	var err error
-	if s.runtime != nil {
-		err = s.runtime.Close(ctx)
-	}
-	if s.ownedScratch != "" {
-		_ = os.RemoveAll(s.ownedScratch)
-	}
-	return err
 }
 
 // ActivePreviewJobs returns snapshots of all currently active supervised
@@ -409,12 +394,14 @@ func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
 	if s == nil {
 		return nil
 	}
-	s.previewMu.Lock()
-	defer s.previewMu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	out := make([]pythonadmission.PreviewListenerRecord, 0, len(s.activePreviews))
 	for id, pl := range s.activePreviews {
 		if !pl.Active() {
-			delete(s.activePreviews, id)
+			if !pl.Record().StoppedAt.IsZero() {
+				delete(s.activePreviews, id)
+			}
 			continue
 		}
 		out = append(out, pl.Record())
@@ -428,12 +415,14 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	if s == nil {
 		return errors.New("portable python service is not initialized")
 	}
-	s.previewMu.Lock()
+	s.lifecycleMu.Lock()
 	pl, ok := s.activePreviews[jobID]
-	if ok {
+	if ok && pl != nil {
+		s.inFlight.Add(1)
+		defer s.inFlight.Done()
 		delete(s.activePreviews, jobID)
 	}
-	s.previewMu.Unlock()
+	s.lifecycleMu.Unlock()
 	if !ok || pl == nil {
 		return fmt.Errorf("preview job %q not found", jobID)
 	}
@@ -452,8 +441,7 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Databases DatabaseAccess
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -469,16 +457,20 @@ type ToolRequest struct {
 	ReadOnly           bool
 	ManagedRequestHelp bool
 
-	Mode         pythonruntime.ExecutionMode
-	Code         string
-	Script       string
-	Module       string
-	CLI          string
-	consoleEntry string
-	CWD          string
-	Args         []string
-	Env          map[string]string
-	Stdin        io.Reader
+	Mode            pythonruntime.ExecutionMode
+	Code            string
+	Script          string
+	SubmittedScript string
+	Module          string
+	CLI             string
+	consoleEntry    string
+	CWD             string
+	Args            []string
+	Env             map[string]string
+	Stdin           io.Reader
+
+	// Host-spelled layout constraints and shared untracked temp configuration.
+	TempLayout TempLayoutConfig
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -499,10 +491,20 @@ type ToolRequest struct {
 	InlineBudgetBytes int
 }
 
+// TempLayoutConfig configures host-spelled layout exclusions and shared untracked temp.
+type TempLayoutConfig struct {
+	BlockedPaths    []string
+	SharedTempDir   string
+	AllowSharedTemp bool
+}
+
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
+	Untrusted                bool                                     `json:"untrusted,omitempty"`
+	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
+	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`
@@ -530,27 +532,30 @@ type ToolResponse struct {
 }
 
 func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
-	if len(req.Args) == 0 {
-		return s.PackageHelp(), ctx.Err()
-	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
 	}
 	// A refused or revoked optional frame must not suppress ordinary
 	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
-	d, err := req.Databases(ctx, execID)
-	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+	d := req.Databases.Open(ctx, execID)
+	if d.Fault != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return ordinary, ctx.Err()
 	}
-	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
-	if err != nil {
-		return "", err
+	for _, basename := range d.Order {
+		text, err := req.Databases.Help(ctx, d.Namespace, basename)
+		if err != nil {
+			return "", err
+		}
+		if text == "" {
+			continue
+		}
+		if d.Validate(ctx) != nil {
+			break
+		}
+		return ordinary + "\n" + text, ctx.Err()
 	}
-	if d.Validate(ctx) != nil {
-		return ordinary, ctx.Err()
-	}
-	return ordinary + "\n" + text, ctx.Err()
+	return ordinary, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
@@ -562,6 +567,12 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	if s == nil || s.runtime == nil {
 		return nil, errors.New("portable python service is not initialized")
 	}
+
+	ctx, release, err := s.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	if req.RawArgs != nil {
 		validated, err := pythoncatalog.ValidateDirectToolArgs(req.RawArgs)
@@ -583,10 +594,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
+	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePip {
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
+	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePackageHelp {
 		help, err := s.packageHelp(ctx, req, execID)
 		if err != nil {
 			return nil, err
@@ -609,7 +620,7 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 			return nil, fmt.Errorf("close verified Python packages: %w", err)
 		}
 		if diagnostic != nil {
-			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
+			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: policycode.CommandOperandInvalid, Reason: diagnostic.Message}}, nil
 		}
 		req.consoleEntry = entry
 	}
@@ -636,15 +647,18 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-		ExecutionID: execID,
-		Store:       store,
-		Roots:       rootSpecs,
-		CWD:         req.CWD,
-		Evidence:    docEvidence,
-		Now:         s.clock.Now,
+		ExecutionID:    execID,
+		Store:          store,
+		Roots:          rootSpecs,
+		CWD:            req.CWD,
+		BlockedPaths:   req.TempLayout.BlockedPaths,
+		SharedTempPath: req.TempLayout.SharedTempDir,
+		Evidence:       docEvidence,
+		Now:            s.clock.Now,
 	})
 
-	execCtx, cancel := context.WithCancel(ctx)
+	execCtx, end := context.WithCancelCause(ctx)
+	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
@@ -678,6 +692,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
+	// limitRunTime enforces the time limit, so the runtime gets none.
+	execCtx = limitRunTime(execCtx, limits.Timeout, end)
+	limits.Timeout = 0
+
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
 	}
@@ -689,60 +707,60 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
-	guestCWD := pythonruntime.DefaultGuestWorkspaceMount
-	if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
-		guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
+	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
+	mounts := buildWorkspaceMounts(overlay, rootSpecs)
+
+	var (
+		tempGuestPath string
+		tempHostFS    *pythonruntime.ConfinedTempFS
+	)
+	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
+		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
+		if openErr != nil {
+			return nil, fmt.Errorf("open shared temp directory: %w", openErr)
+		}
+		tempHostFS = ctfs
+		tempGuestPath = req.TempLayout.SharedTempDir
+		defer cleanupSharedTemp()
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	inv := pythonruntime.Invocation{
-		ExecutionID:  execID,
-		Actor:        req.Actor,
-		View:         req.View,
-		Surface:      req.Surface,
-		Mode:         req.Mode,
-		Code:         req.Code,
-		Script:       req.Script,
-		Module:       req.Module,
-		CLI:          req.CLI,
-		ConsoleEntry: req.consoleEntry,
-		CWD:          guestCWD,
-		Args:         req.Args,
-		Env:          req.Env,
-		Stdin:        req.Stdin,
-		Stdout:       &stdoutBuf,
-		Stderr:       &stderrBuf,
-		Limits:       limits,
-		Workspace:    overlay,
-		Observer:     observer,
-		StopLatch:    stopLatch,
+		ExecutionID:   execID,
+		Actor:         req.Actor,
+		View:          req.View,
+		Surface:       req.Surface,
+		Mode:          req.Mode,
+		Code:          req.Code,
+		Script:        req.Script,
+		Module:        req.Module,
+		CLI:           req.CLI,
+		ConsoleEntry:  req.consoleEntry,
+		CWD:           guestCWD,
+		Args:          req.Args,
+		Env:           req.Env,
+		Stdin:         req.Stdin,
+		Stdout:        &stdoutBuf,
+		Stderr:        &stderrBuf,
+		Limits:        limits,
+		Workspace:     overlay,
+		Mounts:        mounts,
+		TempGuestPath: tempGuestPath,
+		Observer:      observer,
+		StopLatch:     stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
-	var workspace *workspaceDevice
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
-		if access, err := req.Databases(execCtx, execID); err == nil {
-			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
-				workspace = &workspaceDevice{session: session}
-				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
-				inv.DatabaseNamespace = session.access.Namespace
-				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
-			}
-		}
+	if tempHostFS != nil {
+		inv.TempHostFS = tempHostFS
 	}
+	workspace := s.attachWorkspace(execCtx, req, &inv, stopLatch, observer)
 	startedAt := s.clock.Now().UTC()
-	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
+	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
-		if workspace != nil {
-			defer func() {
-				if closeErr := workspace.close(); closeErr != nil {
-					runErr = errors.Join(runErr, closeErr)
-				}
-			}()
-		}
-		return s.runtime.Execute(execCtx, inv)
+		return s.runWithWorkspace(execCtx, inv, workspace)
 	}()
 	if err != nil {
 		return nil, err
@@ -754,6 +772,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	resp := &ToolResponse{
+		OutsidePaths:       res.OutsidePaths,
 		ExecutionID:        res.ExecutionID,
 		Backend:            res.Backend,
 		EngineTag:          res.EngineTag,
@@ -768,199 +787,81 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
-	if workspace != nil {
-		resp.Workspace = workspace.session.usage
-	}
+	applyWorkspaceOutcome(resp, workspace)
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
 }
 
-func (s *Service) executePreview(
-	ctx context.Context,
-	req ToolRequest,
-	execID string,
-	overlay *pythondocuments.OverlayAdapter,
-	observer *pythonadmission.AdmissionObserver,
-	stopLatch *pythonruntime.StopLatch,
-	admEvidence pythonadmission.EvidenceSink,
-	memAdm *pythonadmission.MemoryEvidenceStore,
-	memDoc *pythondocuments.EvidenceLog,
-) (*ToolResponse, error) {
-	jobReg := req.Admission.JobRegistry
-	if jobReg == nil {
-		jobReg = s.jobRegistry
+// applyWorkspaceOutcome projects the invocation's workspace session usage,
+// untrusted-output mark, and any latched copy refusal onto ToolResponse.
+func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
+	if resp == nil || workspace == nil {
+		return
 	}
-	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-		ExecutionID: execID,
-		CallID:      req.CallID,
-		CWD:         req.CWD,
-		Args:        req.Args,
-		Workspace:   overlay,
-		Observer:    observer,
-		JobRegistry: jobReg,
-		StopLatch:   stopLatch,
-		Clock:       s.clock,
-		Evidence:    admEvidence,
-	})
-	if err != nil {
-		return &ToolResponse{
-			ExecutionID:       execID,
-			ExitCode:          1,
-			CleanCompletion:   false,
-			Stderr:            err.Error() + "\n",
-			Stop:              stopLatch.Stop(),
-			AdmissionEvidence: memAdm,
-			DocumentEvidence:  memDoc,
-		}, err
+	resp.Workspace = workspace.session.usage
+	resp.Untrusted = workspace.session.copyState.Untrusted()
+	if ref, refused := workspace.session.copyState.Refused(); refused {
+		resp.CopyRefused = ref
+		resp.CleanCompletion = false
+		if resp.Stop == nil {
+			resp.Stop = &pythonruntime.TerminalStop{
+				Code:   policycode.CommandRecordsCopyRefused,
+				Reason: ref.Error(),
+			}
+		}
 	}
-	rec := pl.Record()
-	s.previewMu.Lock()
-	if s.activePreviews == nil {
-		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
-	}
-	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
-	resp := &ToolResponse{
-		ExecutionID:       execID,
-		ExitCode:          0,
-		CleanCompletion:   true,
-		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
-		Preview:           pl,
-		PreviewRecord:     &rec,
-		AdmissionEvidence: memAdm,
-		DocumentEvidence:  memDoc,
-	}
-	return resp, nil
 }
 
 func (s *Service) newDurableExecutionID() string {
 	return uuid.NewString()
 }
 
-func applyDefaultLimits(in pythonruntime.ResourceLimits) pythonruntime.ResourceLimits {
-	out := in
-	if out.Timeout <= 0 {
-		out.Timeout = defaultExecutionTimeout
+func resolveGuestCWD(reqCWD string, rootSpecs []pythondocuments.RootSpec) string {
+	if strings.HasPrefix(reqCWD, "/") {
+		return reqCWD
 	}
-	if out.MaxMemoryPages == 0 {
-		out.MaxMemoryPages = DefaultMaxMemoryPages
-	}
-	if out.MaxGuestWork == 0 {
-		out.MaxGuestWork = DefaultMaxGuestWork
-	}
-	if out.MaxHostWork == 0 {
-		out.MaxHostWork = DefaultMaxHostWork
-	}
-	if out.MaxOutputBytes <= 0 {
-		out.MaxOutputBytes = DefaultMaxOutputBytes
-	}
-	if out.MaxStagedBytes <= 0 {
-		out.MaxStagedBytes = DefaultMaxStagedBytes
-	}
-	return out
-}
-
-func mergeProtectedPaths(defaults, extra []string) []string {
-	seen := make(map[string]struct{}, len(defaults)+len(extra))
-	out := make([]string, 0, len(defaults)+len(extra))
-	for _, p := range defaults {
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
+	var defaultGuestPath string
+	for _, rs := range rootSpecs {
+		if rs.Default && strings.HasPrefix(rs.GuestPath, "/") {
+			defaultGuestPath = rs.GuestPath
+			break
 		}
 	}
-	for _, p := range extra {
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
-	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
-		return &ToolResponse{
-			ExecutionID:     execID,
-			ExitCode:        0,
-			CleanCompletion: true,
-			Stdout:          s.PackageHelp(),
-		}, nil
-	}
-	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args, managedRequestHelp)
-	if err != nil {
-		return nil, err
-	}
-	return &ToolResponse{
-		ExecutionID:     execID,
-		ExitCode:        pipRes.ExitStatus,
-		CleanCompletion: pipRes.ExitStatus == 0,
-		Stdout:          pipRes.Stdout,
-		Stderr:          pipRes.Stderr,
-		Diagnostic:      pipRes.Diagnostic,
-	}, nil
-}
-
-func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
-	if req.Store != nil {
-		return req.Store, req.RootSpecs
-	}
-	if len(req.Roots) == 0 {
-		mem := pythondocuments.NewMemoryDocumentStore()
-		specs := req.RootSpecs
-		if len(specs) == 0 {
-			specs = []pythondocuments.RootSpec{{
-				ID:       "default",
-				Label:    "workspace",
-				Default:  true,
-				ReadOnly: req.ReadOnly,
-			}}
-		}
-		return mem, specs
-	}
-	// Fail closed: never construct a parallel disk/fseffect write path here.
-	// Callers must inject Painted Wolf's single apply-and-record MutationDoor
-	// (e.g. native.NewPythonMutationDoor). When MutationDoor is nil,
-	// HostDocumentStore allows reads and rejects any workspace write with
-	// pythondocuments.ErrMutationDoorUnavailable.
-	store := pythondocuments.NewHostDocumentStore(req.Roots, req.Editor, req.MutationDoor)
-	specs := req.RootSpecs
-	if len(specs) == 0 {
-		specs = make([]pythondocuments.RootSpec, 0, len(req.Roots))
-		for i, r := range req.Roots {
-			id := r.ID
-			if id == "" {
-				id = "default"
+	if defaultGuestPath == "" {
+		for _, rs := range rootSpecs {
+			if strings.HasPrefix(rs.GuestPath, "/") {
+				defaultGuestPath = rs.GuestPath
+				break
 			}
-			specs = append(specs, pythondocuments.RootSpec{
-				ID:       id,
-				Label:    id,
-				Branch:   r.Branch,
-				Default:  i == 0,
-				ReadOnly: r.ReadOnly,
+		}
+	}
+	if defaultGuestPath == "" {
+		return ""
+	}
+	relCWD := strings.Trim(strings.TrimSpace(reqCWD), "/")
+	if relCWD == "" || relCWD == "." {
+		return defaultGuestPath
+	}
+	if defaultGuestPath == "/" {
+		return "/" + relCWD
+	}
+	return defaultGuestPath + "/" + relCWD
+}
+
+func buildWorkspaceMounts(overlay *pythondocuments.OverlayAdapter, rootSpecs []pythondocuments.RootSpec) []pythonruntime.MountSpec {
+	var mounts []pythonruntime.MountSpec
+	for _, rs := range rootSpecs {
+		if strings.HasPrefix(rs.GuestPath, "/") {
+			mounts = append(mounts, pythonruntime.MountSpec{
+				GuestPath:   rs.GuestPath,
+				Namespace:   pythonruntime.NamespaceWorkspace,
+				RootID:      rs.ID,
+				Branch:      rs.Branch,
+				Adapter:     overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:    rs.ReadOnly,
+				Materialize: rs.Materialize,
 			})
 		}
 	}
-	return store, specs
-}
-
-func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.ExecutionMode {
-	switch m {
-	case pythoncatalog.ModeCode:
-		return pythonruntime.ModeCode
-	case pythoncatalog.ModeScript:
-		return pythonruntime.ModeScript
-	case pythoncatalog.ModeModule:
-		return pythonruntime.ModeModule
-	case pythoncatalog.ModeStdin:
-		return pythonruntime.ModeStdin
-	default:
-		return pythonruntime.ExecutionMode(m)
-	}
+	return mounts
 }

@@ -211,7 +211,7 @@ func newTB06Env(t *testing.T, withGit bool) *tb06Env {
 	mutations := projectsource.NewSourceMutationService(sqlDB, ledger)
 	workspace := sessionscope.New(repos.Sessions)
 	workspace.SetProjects(projects)
-	captures := checkpointcontrol.NewCapture(dataDir, repos.Sessions, repos.Rewind, workspace)
+	captures := checkpointcontrol.NewCapture(dataDir, repos.Sessions, repos.Checkpoints, workspace)
 	sourceRw := &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}
 	rewinds := checkpointcontrol.NewRewinds(
 		repos.Sessions,
@@ -1157,7 +1157,7 @@ func TestWEATB06E06RewindBlockersAndBoundaries(t *testing.T) {
 		})
 
 		// Unrecorded change in later turn MUST be reported by PreviewRewind with empty PlanDigest.
-		cp := sessioncheckpoint.New(env.dataDir, env.projectDir, env.repos.Rewind)
+		cp := sessioncheckpoint.New(env.dataDir, env.projectDir, env.repos.Checkpoints)
 		if _, err := cp.Open(ctx, env.sessionID, second); err != nil {
 			t.Fatalf("cp.Open: %v", err)
 		}

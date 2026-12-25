@@ -69,14 +69,10 @@ type CheckpointRequest struct {
 	// ConsequenceBand / ConsequenceCode are presentation-only; minted after the gate decision.
 	ConsequenceBand api.ConsequenceBand
 	ConsequenceCode api.ConsequenceCode
-	// SocketCapability is typed AF_UNIX context for a local-service tool_approval card.
-	SocketCapability *SocketCapability
-	// DirectIPCapability is typed one-action direct-IP context for a tool_approval card.
-	DirectIPCapability *DirectIPCapability
-	// DeclaredEndpoints is the reviewed destination set.
-	DeclaredEndpoints *DeclaredEndpoints
-	// SecretScreen is redaction-safe context for any matcher-triggered outbound ask.
-	SecretScreen *SecretScreen
+	// Payload is the tool_approval card's typed subject, when it has one:
+	// local services, a direct IP, a declared destination set, or an outbound
+	// secret screen.
+	Payload ApprovalPayload
 	// QuietSkipKeys are quiet keys already live for this chat; Quiet options are
 	// not reminted for them.
 	QuietSkipKeys []string

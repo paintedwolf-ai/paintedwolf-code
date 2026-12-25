@@ -4,11 +4,13 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SourceProgress reports observed work within the current lifecycle phase.
 type SourceProgress struct {
-	Phase   string
+	Phase   api.SourceOperationPhase
 	Entries int64
 	Bytes   int64
 }
@@ -19,7 +21,7 @@ func WithSourceProgress(ctx context.Context, report func(SourceProgress)) contex
 	return context.WithValue(ctx, sourceProgressKey{}, report)
 }
 
-func reportSourceProgress(ctx context.Context, phase string, entries, bytes int64) {
+func reportSourceProgress(ctx context.Context, phase api.SourceOperationPhase, entries, bytes int64) {
 	if report, ok := ctx.Value(sourceProgressKey{}).(func(SourceProgress)); ok {
 		report(SourceProgress{Phase: phase, Entries: entries, Bytes: bytes})
 	}
@@ -43,13 +45,13 @@ func beginSourceEffect(ctx context.Context) error {
 type sourceWorkProgress struct {
 	mu             sync.Mutex
 	ctx            context.Context
-	phase          string
+	phase          api.SourceOperationPhase
 	entries, bytes int64
 	files          int64
 	last           time.Time
 }
 
-func newSourceWorkProgress(ctx context.Context, phase string) *sourceWorkProgress {
+func newSourceWorkProgress(ctx context.Context, phase api.SourceOperationPhase) *sourceWorkProgress {
 	p := &sourceWorkProgress{ctx: ctx, phase: phase}
 	p.report(true)
 	return p

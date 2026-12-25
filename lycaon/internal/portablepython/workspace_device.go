@@ -6,13 +6,26 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"regexp"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	w "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
+
+// DatabaseAccess is what a run is granted of the chat's databases. Without
+// Open it has none.
+type DatabaseAccess struct {
+	// Open admits the databases for one execution. A failure is the Fault of
+	// what it returns.
+	Open func(ctx context.Context, execution string) Databases
+	// Help describes how to connect to one of them. It is empty for a database
+	// this run cannot open now.
+	Help func(ctx context.Context, namespace, basename string) (string, error)
+}
 
 // One per invocation. The mount has no host paths and a single duplex
 // request descriptor, with only one bounded response in flight.
@@ -24,10 +37,35 @@ type workspaceDevice struct {
 	closed  bool
 }
 
+// attachWorkspace mounts the session's databases into inv, or returns nil when
+// this run is not granted them or a local module would shadow their client.
+func (s *Service) attachWorkspace(ctx context.Context, req ToolRequest, inv *pythonruntime.Invocation, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceDevice {
+	if req.Databases.Open == nil || !s.WorkspaceAvailable() || !workspaceImportFree(ctx, *inv) {
+		return nil
+	}
+	device := &workspaceDevice{session: newWorkspaceSession(ctx, req.Databases.Open(ctx, inv.ExecutionID), latch, observer)}
+	inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = device
+	inv.DatabaseNames = regexp.QuoteMeta(device.session.access.Namespace)
+	if inv.DatabaseNames == "" {
+		inv.DatabaseNames = enginepaths.DatabaseVariablePattern
+	}
+	inv.Workspace = workspaceSettlement{inv.Workspace, device}
+	return device
+}
+
+// runWithWorkspace runs the guest and then closes its database mount, if any;
+// a mount that does not close cleanly fails the run.
+func (s *Service) runWithWorkspace(ctx context.Context, inv pythonruntime.Invocation, device *workspaceDevice) (_ *pythonruntime.ExecutionResult, err error) {
+	if device != nil {
+		defer func() { err = errors.Join(err, device.close()) }()
+	}
+	return s.runtime.Execute(ctx, inv)
+}
+
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || !d.session.valid() {
+	if d.closed || !d.session.alive() {
 		return nil, w.EACCES
 	}
 	switch name {
@@ -37,9 +75,13 @@ func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.Fil
 		if d.active != nil {
 			return nil, w.EACCES
 		}
-		release, err := d.session.access.Budget.Reserve(d.session.ctx, "", 8*workspaceResponse)
-		if err != nil {
-			return nil, w.EACCES
+		release := func() {}
+		// A refusal is small and must not need what could not be opened.
+		if d.session.access.Fault == nil {
+			var err error
+			if release, err = d.session.access.Budget.Reserve(d.session.ctx, "", 8*workspaceResponse); err != nil {
+				return nil, w.EACCES
+			}
 		}
 		f := &workspaceFile{d: d, release: release}
 		d.active = f
@@ -50,7 +92,7 @@ func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.Fil
 func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || !d.session.valid() {
+	if d.closed || !d.session.alive() {
 		return sys.Stat_t{}, w.EACCES
 	}
 	switch name {
@@ -74,7 +116,8 @@ func (d *workspaceDevice) close() error {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+	_ = s.closeReader()
+	if s.failed || s.usage.Requests != 0 && !s.valid() {
 		return errWorkspace
 	}
 	return nil
@@ -109,6 +152,7 @@ type workspaceFile struct {
 	request  bytes.Buffer
 	response []byte
 	guard    *shell.Cursor
+	isError  bool
 	offset   int
 	release  func()
 }
@@ -134,12 +178,13 @@ func (f *workspaceFile) Stat() (sys.Stat_t, w.Errno) {
 	return stat, 0
 }
 func (f *workspaceFile) valid() bool {
-	return !f.d.closed && f.d.active == f && f.d.session.valid()
+	return !f.d.closed && f.d.active == f && f.d.session.alive()
 }
 func (f *workspaceFile) clear() {
 	f.request = bytes.Buffer{}
 	f.response = nil
 	f.guard = nil
+	f.isError = false
 	f.d.active = nil
 	f.release()
 	f.release = nil
@@ -184,7 +229,7 @@ func (f *workspaceFile) Seek(offset int64, whence int) (int64, w.Errno) {
 	if offset != 0 || whence != io.SeekStart || f.response != nil {
 		return 0, w.EINVAL
 	}
-	f.response, f.guard = f.d.session.exchange(f.request.Bytes())
+	f.response, f.guard, f.isError = f.d.session.exchange(f.request.Bytes())
 	return 0, 0
 }
 func (f *workspaceFile) Read(p []byte) (int, w.Errno) {
@@ -201,12 +246,14 @@ func (f *workspaceFile) Read(p []byte) (int, w.Errno) {
 	return n, 0
 }
 func (f *workspaceFile) publish(send func() error) bool {
-	if f.guard == nil {
-		return send() == nil
-	}
-	if f.guard.Guard(send) != nil {
+	if !f.isError && f.d.session.access.Validate(f.d.session.ctx) != nil {
 		f.d.session.failed = true
 		return false
 	}
-	return true
+	if f.guard == nil {
+		return send() == nil
+	}
+	err := f.guard.Guard(send)
+	f.d.session.settle(err)
+	return err == nil
 }

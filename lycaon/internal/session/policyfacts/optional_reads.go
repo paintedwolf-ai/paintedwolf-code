@@ -9,7 +9,6 @@ import (
 
 const (
 	maxOptionalReadNotices = 512
-	optionalReadNoticeCode = "OPTIONAL_PROTECTED_READ_WITHHELD"
 )
 
 type optionalReadNotices struct {

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -128,8 +129,9 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	history []api.Message,
 	turn *TurnAssemblyScratch,
 	policies []api.Message,
-) ([]api.Message, error) {
+) ([]api.Message, *modelcall.CloseoutObservations, error) {
 	var tail []api.Message
+	var closeoutObs *modelcall.CloseoutObservations
 
 	tail = append(tail, policies...)
 
@@ -163,12 +165,12 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	}
 
 	if msg, ok, err := e.workerRoundInject(ctx, sess); err != nil {
-		return tail, err
+		return tail, closeoutObs, err
 	} else if ok {
 		tail = append(tail, msg)
 	}
 	if msg, ok, err := e.workerMessagesInject(ctx, sess, turn); err != nil {
-		return tail, err
+		return tail, closeoutObs, err
 	} else if ok {
 		tail = append(tail, msg)
 	}
@@ -181,12 +183,13 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 		if turn != nil {
 			surfaceID = turn.SurfaceID
 		}
-		if injectMsgs := e.prependSynthesisEvidenceInject(ctx, sess, surfaceID); len(injectMsgs) > 0 {
+		if injectMsgs, obs := e.prependSynthesisEvidenceInject(ctx, sess, surfaceID); len(injectMsgs) > 0 {
 			tail = append(tail, injectMsgs...)
+			closeoutObs = obs
 		}
 		if block, ok := e.turnStateInject(ctx, sess, frame, history, turn); ok {
 			tail = append(tail, api.Message{
-				Role: api.MessageRoleSystem, Content: block,
+				ID: hostmarker.TurnStateBlockID, Role: api.MessageRoleSystem, Content: block,
 				Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
 			})
 		}
@@ -195,7 +198,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	if coordinator && deps.CoordinatorFrame != nil && deps.Injects != nil {
 		injectMsgs, err := e.prependCoordinatorRunInject(ctx, sess, frame, pendingKickIDs, turn, history)
 		if err != nil {
-			return tail, err
+			return tail, closeoutObs, err
 		}
 		tail = append(tail, injectMsgs...)
 	}
@@ -206,7 +209,7 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 		}
 	}
 
-	return tail, nil
+	return tail, closeoutObs, nil
 }
 
 // boardOrientRefreshLimit bounds frame refreshes after orientation advances a run.
@@ -235,7 +238,7 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		}
 		f.Roster = e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
 		r, _ := e.surface.turnReader(ctx, sess, *f, history, turn)
-		return r
+		return e.surface.withWorkspaceRoots(ctx, sess, r, turn)
 	}
 	run := frame.RunContext
 	block, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)

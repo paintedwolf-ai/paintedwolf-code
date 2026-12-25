@@ -17,7 +17,14 @@ func TestVerificationRequirementsDistinguishDeliveryFromTests(t *testing.T) {
 		{"evidence_passed:test", true},
 	} {
 		t.Run(tc.expression, func(t *testing.T) {
-			manifest := workflowdef.Manifest{Phases: []string{"work"}, PhaseDefs: []workflowdef.PhaseDef{{ID: "work", CompleteWhen: tc.expression}}}
+			manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+				ID:        "admission",
+				Version:   "1.0.0",
+				PhaseDefs: []workflowdef.PhaseDef{{ID: "work", CompleteWhen: tc.expression}},
+			})
+			if manifest.PhaseRequiresAgent("work") != tc.required || manifest.EntryRequiresAgent() != tc.required {
+				t.Errorf("agent admission must match verification requirement %t", tc.required)
+			}
 			got := workflowdef.PhaseEvidenceRequirements(manifest, "work")
 			if tc.required {
 				if len(got) != 1 || got[0] != "verify" {

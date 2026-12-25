@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - fetch_url
-requires_facts: [paintedwolf.content_type, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unsupported]
+requires_facts: [paintedwolf.content_type, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "FETCH_URL_TYPE_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable

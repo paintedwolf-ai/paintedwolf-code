@@ -72,8 +72,8 @@ func (gc *GuardContext) ObserveCommandOperationReach() {
 		need = strings.TrimSpace(need)
 	}
 	if need == "" {
-		gc.setObservationFact("command_operation_reachable", false)
-		gc.setObservationFact("admitted_command_forms", []string{})
+		PublishRecoveryFact(gc.RecoveryFacts(), KeyCommandOperationReachable, false)
+		PublishRecoveryFact(gc.RecoveryFacts(), KeyAdmittedCommandForms, []string{})
 		return
 	}
 	route := RouteTool(gc.Reach, need)
@@ -84,6 +84,6 @@ func (gc *GuardContext) ObserveCommandOperationReach() {
 		}
 	}
 	commandReachable := gc.Reach.Status(toolreach.ProgramTool) != toolreach.Absent
-	gc.setObservationFact("admitted_command_forms", admitted)
-	gc.setObservationFact("command_operation_reachable", commandReachable && len(admitted) > 0)
+	PublishRecoveryFact(gc.RecoveryFacts(), KeyAdmittedCommandForms, admitted)
+	PublishRecoveryFact(gc.RecoveryFacts(), KeyCommandOperationReachable, commandReachable && len(admitted) > 0)
 }

@@ -72,7 +72,7 @@ func checkRenderPath(r *invariants.Run, entry string, functions map[string][]ren
 		visited[name] = true
 		for _, item := range functions[name] {
 			files[item.file] = true
-			item.file.Calls(item.fn.Body, func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(item.fn.Body, func(call *ast.CallExpr) {
 				if callee := renderLocalCallee(item.fn, ast.Unparen(call.Fun)); callee != "" {
 					walk(callee)
 				}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -84,9 +85,10 @@ func TestBuildEvalContextUsesBoundCoordinatorTurnFrame(t *testing.T) {
 		ProjectRootCount: 2,
 		OverlayRootPaths: []string{"/project/.paintedwolf"},
 		Runtime: inject.WorkflowRuntimeSnapshot{
-			Blueprint:     &inject.BlueprintView{Path: "plan.md"},
-			BlueprintBody: "# plan",
-			PhaseExit:     &inject.PhaseExitView{ReviewLoopKey: "review"},
+			Blueprint:          &inject.BlueprintView{Path: "plan.md"},
+			BlueprintBody:      "# plan",
+			PhaseExit:          &inject.PhaseExitView{ReviewLoopKey: "review"},
+			PhaseHumanApproval: true,
 		},
 	}
 
@@ -109,7 +111,7 @@ func TestBuildEvalContextUsesBoundCoordinatorTurnFrame(t *testing.T) {
 	if len(eval.PostureRules) != 1 || eval.PostureRules[0] != "postures/spec.yaml" {
 		t.Fatalf("posture rules = %v", eval.PostureRules)
 	}
-	if !eval.ReviewLoopActive || eval.BlueprintPath != "plan.md" || eval.PlanContent != "# plan" {
+	if !eval.ReviewLoopActive || !eval.PhaseDeclaresHumanApproval || eval.BlueprintPath != "plan.md" || eval.PlanContent != "# plan" {
 		t.Fatalf("frame policy state = %+v", eval)
 	}
 	if eval.Vars["dispatch"] != "sealed" {
@@ -117,6 +119,37 @@ func TestBuildEvalContextUsesBoundCoordinatorTurnFrame(t *testing.T) {
 	}
 	if eval.ProjectRootCount != 2 || len(eval.OverlayRootPaths) != 1 || eval.OverlayRootPaths[0] != "/project/.paintedwolf" {
 		t.Fatalf("root policy state = count %d paths %v", eval.ProjectRootCount, eval.OverlayRootPaths)
+	}
+}
+
+// Plan progress comes from the declaration for the run's workflow, through the
+// workflow source and the bound turn frame alike; a workflow without one has none.
+func TestPlanProgressFollowsTheWorkflowDeclaration(t *testing.T) {
+	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
+	for _, declared := range []guidance.PlanMilestones{nil, {{ID: "stub", Label: "Stub", Next: "write the stub"}}} {
+		source := func(context.Context, string) (WorkflowSnapshot, error) {
+			return WorkflowSnapshot{WorkflowID: "wf", PlanContent: "# plan", PlanMilestones: declared}, nil
+		}
+		frame := &inject.CoordinatorTurnFrame{
+			PlanMilestones: declared,
+			Runtime:        inject.WorkflowRuntimeSnapshot{Blueprint: &inject.BlueprintView{Path: "plan.md"}, BlueprintBody: "# plan"},
+		}
+		for name, ctx := range map[string]context.Context{
+			"source": context.Background(),
+			"frame":  WithCoordinatorTurnFrame(context.Background(), frame),
+		} {
+			eval, err := BuildEvalContext(ctx, EngineDeps{Workflows: source}, sess, "read", nil)
+			if err != nil {
+				t.Fatalf("%s: build evaluation context: %v", name, err)
+			}
+			want := ""
+			if len(declared) > 0 {
+				want = declared[0].Next
+			}
+			if eval.PlanProgress.NextAction != want {
+				t.Fatalf("%s with %d declared milestones: next action = %q want %q", name, len(declared), eval.PlanProgress.NextAction, want)
+			}
+		}
 	}
 }
 

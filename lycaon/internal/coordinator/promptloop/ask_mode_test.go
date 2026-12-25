@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -26,12 +27,13 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
 		{Name: "command"}, {Name: "command_output"}, {Name: "command_stop"}, {Name: "request_tools"},
 		{Name: "verify"}, {Name: "code_rewrite"}, {Name: "promote_overlay"},
-		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, ReadOnlyHint: true},
-		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP},
+		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
+		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
 		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: metas},
+		Policy:             registryTestPolicy{metas: metas},
+		ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{"docs": false} }},
 		LoadedTools: func(string) map[string]bool {
 			return map[string]bool{
 				"verify": true, "code_rewrite": true, "promote_overlay": true,
@@ -42,7 +44,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
 	}})
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, posture := range api.AllSessionPostureValues() {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
@@ -120,7 +122,7 @@ func TestObserveModeUpgradeCoversMidTurnBetweenTurnAndRestart(t *testing.T) {
 	restarted := &promptContext{}
 	priorAskHistory := []api.Message{{
 		Role:       api.MessageRoleTool,
-		ToolResult: &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeRejected, Codes: []string{tools.AskModeActiveCode}},
+		ToolResult: &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.SessionAskModeActive.String()}},
 	}}
 	if !restarted.observeModeUpgrade(coord, "restarted-session", api.SessionModeAgent, api.SessionModeAgent, priorAskHistory) {
 		t.Fatal("restarted process with prior Ask rejection must emit upgrade notice once")

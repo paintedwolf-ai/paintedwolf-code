@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/hostidentity"
 	"github.com/lycaon/lycaon/internal/localdata"
 )
@@ -39,7 +40,7 @@ func liveStoreFilename(configDir, path string) (string, error) {
 		if reserved || name == PendingMarkerName || name == db.UpgradeRecoveryDirName || strings.HasPrefix(name, localdata.RestoreStagingDirPrefix) || strings.HasPrefix(name, localdata.RestorePreImageDirPrefix) || RestorableRelPath(name) || RestorableRelDir(name) || localdata.IsCredentialRel(name) {
 			return "", fmt.Errorf("backup: configured database conflicts with a durable configuration path")
 		}
-		for _, suffix := range db.StoreSidecarSuffixes() {
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			if strings.HasSuffix(name, suffix) {
 				return "", fmt.Errorf("backup: configured database cannot use a journal filename")
 			}
@@ -59,7 +60,7 @@ func recoverySourceRelPath(rel, liveName string) string {
 	if rel == storeRelPath {
 		return liveName
 	}
-	for _, suffix := range db.StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if rel == storeRelPath+suffix {
 			return liveName + suffix
 		}

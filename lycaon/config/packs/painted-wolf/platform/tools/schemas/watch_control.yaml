@@ -1,5 +1,6 @@
 tags: [process, sync]
 description: "Inspect a watch without acknowledging matches, update its delivery mode, or cancel it and return its final receipt."
+path_arguments: []
 schema:
   type: object
   properties:

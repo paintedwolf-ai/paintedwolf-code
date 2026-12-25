@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -72,14 +74,14 @@ func TestWorkerBranchClaimPolicyConsumesActualRefusals(t *testing.T) {
 			gc := oar.NewGuardContext()
 			gc.Session.SessionID = t.Name() + tool + code
 			gc.Invocation.Tool = tool
-			gc.ObservedRejectCode = code
+			gc.ObservedRejectCode, _ = registered.Lookup(code)
 			result, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 			contractcheck.FailErr(t, "evaluate branch refusal", err)
 			if code == "WORKER_BRANCH_CLAIM_FAILED" {
-				if result == nil || result.Decision == nil || result.Decision.Code != code || !carriesRuleCopy(result.Decision.Copy) {
+				if result == nil || result.Decision == nil || result.Decision.Code.String() != code || !carriesRuleCopy(result.Decision.Copy) {
 					t.Fatalf("%s refusal lost policy: %+v", tool, result)
 				}
-			} else if result != nil && result.Decision != nil && result.Decision.Code == "WORKER_BRANCH_CLAIM_FAILED" {
+			} else if result != nil && result.Decision != nil && result.Decision.Code == policycode.WorkerBranchClaimFailed {
 				t.Fatalf("%s unrelated refusal selected branch policy", tool)
 			}
 		}

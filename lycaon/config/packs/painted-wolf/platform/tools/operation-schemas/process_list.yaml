@@ -8,6 +8,7 @@ description: >-
   and unattributed_listeners lists held sockets whose process could not be
   read. If snapshot_complete is false with no next_after_pid, a port with no
   entry may still be held. Use command_output and command_stop for jobs you launched with command.
+path_arguments: []
 schema:
   type: object
   properties:

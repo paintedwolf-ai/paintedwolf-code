@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WindowEdgeChrome } from "../../platform/windows/window-chrome-layout.ts";
+import { WINDOW_CHROME_SIDES, type WindowChromeSide, type WindowEdgeChrome } from "../../platform/windows/window-chrome-layout.ts";
 import {
   nativeWindowEdgeAttributes,
   windowEdgeAttributes,
@@ -12,8 +12,9 @@ const chrome = vi.hoisted(() => ({
   left: null as WindowEdgeChrome | null,
   right: null as WindowEdgeChrome | null,
 }));
-vi.mock("../../platform/windows/window-chrome-layout.ts", () => ({
-  windowEdgeChrome: (side: "left" | "right") => chrome[side],
+vi.mock("../../platform/windows/window-chrome-layout.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../platform/windows/window-chrome-layout.ts")>(),
+  windowEdgeChrome: (side: WindowChromeSide) => chrome[side],
 }));
 
 afterEach(() => {
@@ -124,7 +125,7 @@ describe("window edge claims", () => {
 });
 
 describe("every layout", () => {
-  const sides = ["left", "right"] as const;
+  const sides = WINDOW_CHROME_SIDES;
   const flags = [false, true];
   const layouts: WindowEdgeLayout[] = [];
   for (const navSide of [null, ...sides])

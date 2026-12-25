@@ -73,11 +73,11 @@ func TestHarnessSocketCapabilityEmptyAndResolvedPathContracts(t *testing.T) {
 	applyHarnessSocketCapability(nil, confine.SocketGrant{ApprovedPath: "/fixture"}, "", "")
 	request := hitl.CheckpointRequest{ProposedAction: &hitl.ProposedAction{}}
 	applyHarnessSocketCapability(&request, confine.SocketGrant{}, "", "")
-	if request.SocketCapability != nil {
+	if hitl.PayloadAs[*hitl.SocketCapability](request.Payload) != nil {
 		t.Fatal("empty target created authority")
 	}
 	applyHarnessSocketCapability(&request, confine.SocketGrant{ApprovedPath: "/fixture"}, "", "")
-	if request.SocketCapability == nil || request.SocketCapability.Targets[0].ResolvedPath != "/fixture" || request.ProposedAction.Sockets.SocketGrants[0].ResolvedPath != "/fixture" {
+	if hitl.PayloadAs[*hitl.SocketCapability](request.Payload) == nil || hitl.PayloadAs[*hitl.SocketCapability](request.Payload).Targets[0].ResolvedPath != "/fixture" || request.ProposedAction.Sockets.SocketGrants[0].ResolvedPath != "/fixture" {
 		t.Fatal("display and action targets diverged")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -42,9 +43,9 @@ func (f *Frame) Reviews(key string, budget relation.Budget, propose Propose) (*R
 	if budget == nil || f == nil || f.area.directory == nil {
 		return nil, ErrUnavailable
 	}
-	for _, e := range f.entries {
+	for _, e := range append([]Entry{f.records}, f.entries...) {
 		if e.Key == key && !e.root.Frozen {
-			if e.root.ReadOnly {
+			if e.root.ReadOnly || e.records {
 				propose = nil
 			}
 			return &Reviews{f: f, entry: e, budget: budget, propose: propose}, nil
@@ -70,31 +71,35 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 		defer done()
 		if !d.persisted() {
 			if write {
-				return ErrUnavailable
+				return unreadable("missing ledger")
 			}
 			return nil
 		}
 		mode := "ro"
 		if write {
 			mode = "rw"
+			free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+			if err != nil {
+				return err
+			}
+			defer free()
 		}
 		db, err := privateDB(d.dir, mode)
 		if err != nil {
-			return ErrUnavailable
+			return Unreadable(err)
 		}
 		defer func() { _ = db.Close() }()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
-			return ErrUnavailable
+			return Unreadable(err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		if err := fn(tx); err != nil {
+		if err := fn(tx); errors.Is(err, sql.ErrNoRows) {
 			return err
+		} else if err != nil {
+			return Unreadable(err)
 		}
-		if tx.Commit() != nil {
-			return ErrUnavailable
-		}
-		return nil
+		return Unreadable(tx.Commit())
 	})
 }
 
@@ -151,7 +156,7 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 	result.Preview, result.Bases, result.State = p, bases, "ready"
 	wire, err := result.proposalWire()
 	if err != nil {
-		return Review{}, ErrUnavailable
+		return Review{}, Unreadable(err)
 	}
 	if len(wire) > maxProposalBytes {
 		return Review{Intent: in, State: "refused", Reason: "preview_too_large"}, nil
@@ -207,7 +212,10 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 	}
 	err = r.access(ctx, true, func(tx *sql.Tx) error {
 		count, size, _, err := reviewUsage(ctx, tx, in.PlanID)
-		if err != nil || count >= maxReviews || size+len(pending) > maxReviewBytes {
+		if err != nil {
+			return err
+		}
+		if count >= maxReviews || size+len(pending) > maxReviewBytes {
 			return shell.ErrQuota
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO NOTHING", in.RootID, r.entry.root.Authority, in.PlanID, target(in), pending)
@@ -229,19 +237,24 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 func (r *Reviews) save(ctx context.Context, item Review, from string) error {
 	b, err := json.Marshal(item)
 	if err != nil {
-		return ErrUnavailable
+		return Unreadable(err)
 	}
 	return r.access(ctx, true, func(tx *sql.Tx) error {
 		in := item.Intent
 		_, size, hunks, err := reviewUsage(ctx, tx, in.PlanID)
-		if err != nil || size+len(b) > maxReviewBytes || hunks+len(item.Preview.Hunks) > maxReviewRows {
+		if err != nil {
+			return err
+		}
+		if size+len(b) > maxReviewBytes || hunks+len(item.Preview.Hunks) > maxReviewRows {
 			return shell.ErrQuota
 		}
 		res, err := tx.ExecContext(ctx, "UPDATE reviews SET state=?,payload=?,hunks=? WHERE plan=? AND owner=? AND authority=? AND state=?", item.State, b, len(item.Preview.Hunks), in.PlanID, r.entry.Key, r.entry.root.Authority, from)
 		if err != nil {
-			return ErrUnavailable
+			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
 			return ErrStale
 		}
 		if item.State == "ready" {

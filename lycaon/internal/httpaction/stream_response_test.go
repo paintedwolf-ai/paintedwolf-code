@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -49,7 +50,7 @@ func TestStreamExcludesManagedBodyOptions(t *testing.T) {
 				return nil
 			}
 			_, err := Perform(t.Context(), Deps{Boundary: testBoundary()}, tc.args, sessionContext(t.TempDir(), tc.name), tc.opts)
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid || hits.Load() != 0 {
 				t.Fatal("invalid stream combination was not rejected before dispatch")
 			}
 		})

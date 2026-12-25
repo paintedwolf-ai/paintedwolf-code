@@ -133,7 +133,7 @@ func (c attemptController) settlePage(ctx context.Context, sc *compaction.Simple
 		}
 		return
 	}
-	if compactErr == nil && report.Reason == "insufficient_savings" {
+	if compactErr == nil && report.Reason == messageview.CompactionInsufficientSavings {
 		return
 	}
 	result := attemptResult{outcome: attemptNoReduction, reason: report.Reason, candidateThroughOrd: candidateThroughOrd, intentID: info.LatestUserRequestID}

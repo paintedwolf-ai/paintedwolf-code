@@ -133,6 +133,7 @@ func (e RegistryGateEvaluator) buildEvalContext(ctx context.Context, def workflo
 		sess, _ = e.Sessions.Get(ctx, run.SessionID)
 	}
 	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
+	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
 	ec.BindTopologyStage = def.BindTopologyStage
 	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
 	return ec

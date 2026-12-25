@@ -36,8 +36,38 @@ type SelectEngineReleaseRequest struct {
 	ArtifactBaseURL string
 	Tag             string
 	ExpectedCommit  string
+	License         string // Explicitly reviewed license for a descriptor without a declaration.
 	ManifestPath    string
 	HTTPClient      *http.Client
+}
+
+func authenticatedReleaseDescriptor(raw []byte, tag, expectedCommit string) (*EngineReleaseDescriptor, error) {
+	var desc EngineReleaseDescriptor
+	if err := json.Unmarshal(raw, &desc); err != nil {
+		return nil, fmt.Errorf("decode release descriptor: %w", err)
+	}
+	if desc.SchemaVersion != EngineReleaseDescriptorSchemaVersion {
+		return nil, fmt.Errorf("unsupported release descriptor schema_version %q (want %q)", desc.SchemaVersion, EngineReleaseDescriptorSchemaVersion)
+	}
+	if desc.EngineTag != tag {
+		return nil, fmt.Errorf("release descriptor engine_tag mismatch: got %q want %q", desc.EngineTag, tag)
+	}
+	if !strings.EqualFold(desc.SourceCommit, expectedCommit) {
+		return nil, fmt.Errorf("release descriptor source_commit mismatch: got %q want %q", desc.SourceCommit, expectedCommit)
+	}
+	if desc.ABIVersion != ExpectedNativeEngineABIVersion {
+		return nil, fmt.Errorf("release descriptor abi_version %d does not match expected %d", desc.ABIVersion, ExpectedNativeEngineABIVersion)
+	}
+	if !strings.EqualFold(desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256) {
+		return nil, fmt.Errorf("release descriptor abi_header_sha256 mismatch: got %s want %s", desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256)
+	}
+	if desc.ImportInventory.Count != ExpectedNativeEngineImportCount {
+		return nil, fmt.Errorf("release descriptor import_inventory.count %d does not match expected %d", desc.ImportInventory.Count, ExpectedNativeEngineImportCount)
+	}
+	if !strings.EqualFold(desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256) {
+		return nil, fmt.Errorf("release descriptor import_inventory.sha256 mismatch: got %s want %s", desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256)
+	}
+	return &desc, nil
 }
 
 // SelectEngineRelease fetches/reads PY07's release descriptor, validates its
@@ -63,58 +93,27 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	sum := sha256.Sum256(raw)
 	descriptorSHA := hex.EncodeToString(sum[:])
 
-	var desc EngineReleaseDescriptor
-	if err := json.Unmarshal(raw, &desc); err != nil {
-		return nil, fmt.Errorf("decode release descriptor: %w", err)
-	}
-	if desc.SchemaVersion != EngineReleaseDescriptorSchemaVersion {
-		return nil, fmt.Errorf("unsupported release descriptor schema_version %q (want %q)", desc.SchemaVersion, EngineReleaseDescriptorSchemaVersion)
-	}
-	if desc.EngineTag != req.Tag {
-		return nil, fmt.Errorf("release descriptor engine_tag mismatch: got %q want %q", desc.EngineTag, req.Tag)
-	}
-	if !strings.EqualFold(desc.SourceCommit, expectedCommit) {
-		return nil, fmt.Errorf("release descriptor source_commit mismatch: got %q want %q", desc.SourceCommit, expectedCommit)
-	}
-	if desc.ABIVersion != ExpectedNativeEngineABIVersion {
-		return nil, fmt.Errorf("release descriptor abi_version %d does not match expected %d", desc.ABIVersion, ExpectedNativeEngineABIVersion)
-	}
-	if !strings.EqualFold(desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256) {
-		return nil, fmt.Errorf("release descriptor abi_header_sha256 mismatch: got %s want %s", desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256)
-	}
-	if desc.ImportInventory.Count != ExpectedNativeEngineImportCount {
-		return nil, fmt.Errorf("release descriptor import_inventory.count %d does not match expected %d", desc.ImportInventory.Count, ExpectedNativeEngineImportCount)
-	}
-	if !strings.EqualFold(desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256) {
-		return nil, fmt.Errorf("release descriptor import_inventory.sha256 mismatch: got %s want %s", desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256)
+	desc, err := authenticatedReleaseDescriptor(raw, req.Tag, expectedCommit)
+	if err != nil {
+		return nil, err
 	}
 
 	upstreamVer := strings.TrimSpace(desc.CPython.Version)
 	if upstreamVer == "" {
-		upstreamVer = "3.12.0"
+		return nil, fmt.Errorf("release descriptor cpython.version required")
 	}
 	rev := desc.Revision
 	if rev == 0 {
 		rev = 1
 	}
 	version := fmt.Sprintf("%s+paintedwolf.%d", upstreamVer, rev)
-	license := strings.TrimSpace(desc.License)
-	if license == "" {
-		license = "PSF-2.0 AND Apache-2.0"
+	license, err := resolveReleaseLicense(desc.License, req.License)
+	if err != nil {
+		return nil, err
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.
-	baseDir := ""
-	baseURL := strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
-	if baseURL == "" {
-		if isHTTPSURL(req.DescriptorSource) {
-			if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
-				baseURL = req.DescriptorSource[:idx]
-			}
-		} else if abs, absErr := filepath.Abs(req.DescriptorSource); absErr == nil {
-			baseDir = filepath.Dir(abs)
-		}
-	}
+	baseURL, baseDir := resolveArtifactBaseLocation(req)
 
 	keys := make([]string, 0, len(desc.Artifacts))
 	for k := range desc.Artifacts {
@@ -190,10 +189,11 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 			Artifacts:             arts,
 		},
 		Selection: &EngineSelectionReference{
-			Tag:              desc.EngineTag,
-			ProducerCommit:   strings.ToLower(strings.TrimSpace(desc.SourceCommit)),
-			DescriptorSHA256: descriptorSHA,
-			EvidenceSHA256:   strings.ToLower(strings.TrimSpace(desc.EvidenceSHA256)),
+			LicenseFromSelector: desc.License == "",
+			Tag:                 desc.EngineTag,
+			ProducerCommit:      strings.ToLower(strings.TrimSpace(desc.SourceCommit)),
+			DescriptorSHA256:    descriptorSHA,
+			EvidenceSHA256:      strings.ToLower(strings.TrimSpace(desc.EvidenceSHA256)),
 		},
 	}
 	if err := ValidateBundledEngineManifest(manifest); err != nil {
@@ -208,12 +208,47 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	return manifest, nil
 }
 
+func resolveReleaseLicense(descLicense ReleaseLicense, rawSupplied string) (string, error) {
+	license := string(descLicense)
+	supplied := strings.TrimSpace(rawSupplied)
+	if rawSupplied != "" && supplied == "" {
+		return "", errors.New("empty selector license")
+	}
+	if license == "" {
+		if supplied == "" {
+			return "", errors.New("release descriptor omits license, supply --license for this tag and commit")
+		}
+		return supplied, nil
+	}
+	if supplied != "" && supplied != license {
+		return "", errors.New("selector license conflicts with release descriptor")
+	}
+	return license, nil
+}
+
+func resolveArtifactBaseLocation(req SelectEngineReleaseRequest) (baseURL, baseDir string) {
+	baseURL = strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
+	if baseURL != "" {
+		return baseURL, ""
+	}
+	if isHTTPSURL(req.DescriptorSource) {
+		if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
+			return req.DescriptorSource[:idx], ""
+		}
+		return "", ""
+	}
+	if abs, err := filepath.Abs(req.DescriptorSource); err == nil {
+		return "", filepath.Dir(abs)
+	}
+	return "", ""
+}
+
 func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) error {
 	out, err := yaml.Marshal(manifest)
 	if err != nil {
 		return fmt.Errorf("encode bundled manifest yaml: %w", err)
 	}
-	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/select-portable-python-engine.sh.\n"
+	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/portable-python/select-engine.sh.\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
 		return fmt.Errorf("create manifest parent dir: %w", err)
 	}
@@ -362,23 +397,23 @@ func StageEngineArtifact(ctx context.Context, m *BundledEngineManifest, srcDir, 
 	}
 	cleanupTmp = false
 
-	return VerifyStagedEngineArtifact(m, stageRoot, goos, goarch)
+	return VerifyStagedEngineArtifact(ctx, m, stageRoot, goos, goarch)
 }
 
 // VerifyStagedEngineArtifact checks that <stageRoot>/portable-python/engine
 // contains a regular, non-symlink shared library and artifact-manifest.json
 // whose SHA-256, size, ABI, and digests exactly match m.
-func VerifyStagedEngineArtifact(m *BundledEngineManifest, stageRoot, goos, goarch string) (string, error) {
+func VerifyStagedEngineArtifact(ctx context.Context, m *BundledEngineManifest, stageRoot, goos, goarch string) (string, error) {
 	art, err := m.ArtifactForPlatform(goos, goarch)
 	if err != nil {
 		return "", err
 	}
 	dir := StagedEngineDir(stageRoot)
-	return VerifyEngineDir(m, dir, goos, goarch, art)
+	return VerifyEngineDir(ctx, m, dir, goos, goarch, art)
 }
 
 // VerifyEngineDir verifies an engine directory directly against m and art.
-func VerifyEngineDir(m *BundledEngineManifest, engineDir, goos, goarch string, art *EngineReleaseArtifact) (string, error) {
+func VerifyEngineDir(ctx context.Context, m *BundledEngineManifest, engineDir, goos, goarch string, art *EngineReleaseArtifact) (string, error) {
 	if art == nil {
 		var err error
 		art, err = m.ArtifactForPlatform(goos, goarch)
@@ -391,7 +426,7 @@ func VerifyEngineDir(m *BundledEngineManifest, engineDir, goos, goarch string, a
 		if target, targetErr := pythonnative.ResolveTarget(goos, goarch); targetErr != nil || !target.RequiresHardenedSigning {
 			return "", fmt.Errorf("verify staged native python engine library: %w", err)
 		}
-		if sigErr := verifySignedDarwinEngineFile(libPath, art); sigErr != nil {
+		if sigErr := verifySignedDarwinEngineFile(ctx, libPath, art); sigErr != nil {
 			return "", fmt.Errorf("verify staged native python engine library: %w (darwin signed binding: %w)", err, sigErr)
 		}
 	}

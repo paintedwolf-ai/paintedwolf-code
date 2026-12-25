@@ -54,7 +54,7 @@ func TestTailStartBeyondWrappedEOFCompletesAndReleases(t *testing.T) {
 	input := wrappedEOFTailInput{Reader: strings.NewReader("abc")}
 	result, err := h.owners.Invoke(t.Context(), h.tc, mustPaths(t, h), requestFor(h, "tail", "-c", "+8"), commandprogram.Streams{Input: io.NopCloser(input), Output: &stdout, Error: &stderr})
 	testutil.FailErr(t, "read tail beyond exhausted source", err)
-	if input.Len() != 0 || stdout.Len() != 0 || stderr.Len() != 0 || result.Status != 0 || !result.Complete || !result.PublicationEligible || result.EffectCertainty != toolcontract.NoEffect || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
+	if input.Len() != 0 || stdout.Len() != 0 || stderr.Len() != 0 || result.Status != 0 || !result.Complete || !result.PublicationEligible || result.EffectCertainty != toolcontract.EffectNone || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("remaining=%d stdout=%q stderr=%q result=%+v memory=%+v", input.Len(), stdout.String(), stderr.String(), result, memory.InUse())
 	}
 }
@@ -70,7 +70,7 @@ func TestDumpStartBeyondWrappedEOFCompletesAndReleases(t *testing.T) {
 	input := wrappedEOFTailInput{Reader: strings.NewReader("abc")}
 	result, err := h.owners.Invoke(t.Context(), h.tc, mustPaths(t, h), requestFor(h, "xxd", "-s", "8"), commandprogram.Streams{Input: io.NopCloser(input), Output: &stdout, Error: &stderr})
 	testutil.FailErr(t, "read dump beyond exhausted source", err)
-	if input.Len() != 0 || stdout.Len() != 0 || stderr.Len() != 0 || result.Status != 0 || !result.Complete || !result.PublicationEligible || result.EffectCertainty != toolcontract.NoEffect || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
+	if input.Len() != 0 || stdout.Len() != 0 || stderr.Len() != 0 || result.Status != 0 || !result.Complete || !result.PublicationEligible || result.EffectCertainty != toolcontract.EffectNone || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("remaining=%d stdout=%q stderr=%q result=%+v memory=%+v", input.Len(), stdout.String(), stderr.String(), result, memory.InUse())
 	}
 }

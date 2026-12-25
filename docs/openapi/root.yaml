@@ -117,6 +117,8 @@ paths:
     $ref: paths/sessions/transcript.yaml#/paths/~1v1~1sessions~1{id}~1navigation
   /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore:
     $ref: paths/sessions/worker-workspaces.yaml#/paths/~1v1~1sessions~1{id}~1worker-workspaces~1{workspace_key}~1restore
+  /v1/sessions/{id}/workers/{worker_id}/workspace:
+    $ref: paths/sessions/worker-workspaces.yaml#/paths/~1v1~1sessions~1{id}~1workers~1{worker_id}~1workspace
   /v1/sessions/{id}/messages:
     $ref: paths/sessions/transcript.yaml#/paths/~1v1~1sessions~1{id}~1messages
   /v1/sessions/{id}/messages/{message_id}/content:
@@ -505,6 +507,8 @@ paths:
     $ref: paths/providers.yaml#/paths/~1v1~1providers
   /v1/provider-kinds:
     $ref: paths/providers.yaml#/paths/~1v1~1provider-kinds
+  /v1/model-rule-warnings:
+    $ref: paths/providers.yaml#/paths/~1v1~1model-rule-warnings
   /v1/providers/{provider_id}:
     $ref: paths/providers.yaml#/paths/~1v1~1providers~1{provider_id}
   /v1/providers/{provider_id}/credential:
@@ -723,6 +727,10 @@ components:
   schemas:
     InvestigationOffer:
       $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOffer
+    InvestigationCoverage:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationCoverage
+    InvestigationGap:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationGap
     InvestigationOptions:
       $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOptions
     InvestigationTransfer:
@@ -797,6 +805,12 @@ components:
       $ref: components/schemas/common.yaml#/components/schemas/NoticeCopy
     WakeState:
       $ref: components/schemas/wake-state.generated.yaml#/components/schemas/WakeState
+    WatchConditionKind:
+      $ref: components/schemas/watch-condition-kind.generated.yaml#/components/schemas/WatchConditionKind
+    WatchGateKind:
+      $ref: components/schemas/watch-condition-kind.generated.yaml#/components/schemas/WatchGateKind
+    StandingWatchTargetKind:
+      $ref: components/schemas/standing-watch-target-kind.generated.yaml#/components/schemas/StandingWatchTargetKind
     WakeReason:
       $ref: components/schemas/wake-reason.generated.yaml#/components/schemas/WakeReason
     TurnOutcomeKind:
@@ -833,6 +847,8 @@ components:
       $ref: components/schemas/events.yaml#/components/schemas/LLMCallEvent
     ActivityEvent:
       $ref: components/schemas/events.yaml#/components/schemas/ActivityEvent
+    JobLiveness:
+      $ref: components/schemas/job-liveness.generated.yaml#/components/schemas/JobLiveness
     BackgroundProcessTerminationReason:
       $ref: components/schemas/events.yaml#/components/schemas/BackgroundProcessTerminationReason
     BackgroundProcessActivity:
@@ -931,6 +947,10 @@ components:
       $ref: components/schemas/log_outline.yaml#/components/schemas/LogFormat
     LLMCallStatus:
       $ref: components/schemas/events.yaml#/components/schemas/LLMCallStatus
+    LLMCallWaitPhase:
+      $ref: components/schemas/events.yaml#/components/schemas/LLMCallWaitPhase
+    LLMCallTerminalCause:
+      $ref: components/schemas/events.yaml#/components/schemas/LLMCallTerminalCause
     LLMRetryReason:
       $ref: components/schemas/events.yaml#/components/schemas/LLMRetryReason
     MessageChangeOp:
@@ -1139,6 +1159,8 @@ components:
       $ref: components/schemas/search.yaml#/components/schemas/SearchInterpretation
     SearchScopeMode:
       $ref: components/schemas/search.yaml#/components/schemas/SearchScopeMode
+    SearchParseErrorKind:
+      $ref: components/schemas/search.yaml#/components/schemas/SearchParseErrorKind
     SearchExportFormat:
       $ref: components/schemas/search.yaml#/components/schemas/SearchExportFormat
     SearchExportRequest:
@@ -1211,8 +1233,22 @@ components:
       $ref: components/schemas/session/messages.yaml#/components/schemas/MessageRole
     MessageLiveStatus:
       $ref: components/schemas/session/messages.yaml#/components/schemas/MessageLiveStatus
+    ActionResultOutcome:
+      $ref: components/schemas/session/actions.yaml#/components/schemas/ActionResultOutcome
     DraftStatus:
       $ref: components/schemas/session/messages.yaml#/components/schemas/DraftStatus
+    CommandProgramState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgramState
+    CommandProgramProgressState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgramProgressState
+    CommandProgressReceiptState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgressReceiptState
+    CommandExecutionState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandExecutionState
+    CommandActivityState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandActivityState
+    CommandActivityPhase:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandActivityPhase
     DraftVersion:
       $ref: components/schemas/session/messages.yaml#/components/schemas/DraftVersion
     DraftVersionsResponse:
@@ -1333,6 +1369,14 @@ components:
       $ref: components/schemas/session/artifacts.yaml#/components/schemas/ArtifactListFacets
     SessionDatabases:
       $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabases
+    DatabaseCoverage:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseCoverage
+    DatabaseGap:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseGap
+    DatabaseGapReason:
+      $ref: components/schemas/database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason
+    DatabaseGapScope:
+      $ref: components/schemas/database-gap-scope.generated.yaml#/components/schemas/DatabaseGapScope
     SessionDatabase:
       $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabase
     DatabaseImpact:
@@ -1749,6 +1793,8 @@ components:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateParameter
     WorkflowTemplateSummary:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateSummary
+    DefaultWorkflowId:
+      $ref: components/schemas/watches.yaml#/components/schemas/DefaultWorkflowId
     WatchCalendarSchedule:
       $ref: components/schemas/watches.yaml#/components/schemas/WatchCalendarSchedule
     WatchCondition:
@@ -1773,8 +1819,8 @@ components:
       $ref: components/schemas/watches.yaml#/components/schemas/StandingWatch
     ProjectWatch:
       $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatch
-    ProjectWatchListResponse:
-      $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatchListResponse
+    ProjectWatchSnapshot:
+      $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatchSnapshot
     AgentWatchListResponse:
       $ref: components/schemas/watches.yaml#/components/schemas/AgentWatchListResponse
     WatchRunListResponse:

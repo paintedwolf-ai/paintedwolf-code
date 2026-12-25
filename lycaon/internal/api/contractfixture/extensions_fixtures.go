@@ -51,7 +51,9 @@ func ExtensionsScopeServer(t *testing.T) (*hostapi.Server, project.Registry) {
 	reg := project.NewSQLRegistry(sessionFixture.DB())
 	deps := hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessionFixture, Projects: reg, Settings: svc}, Storage: hostapi.StorageDependencies{ModuleRoot: configlayout.FindModuleRoot()}}
 	WithExtensionOwner(t)(&deps)
-	return hostapi.NewServer(RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken), reg
+	srv := hostapi.NewServer(RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
+	return srv, reg
 }
 
 func NewContributionHTTPTestServer(t *testing.T) *hostapi.Server {

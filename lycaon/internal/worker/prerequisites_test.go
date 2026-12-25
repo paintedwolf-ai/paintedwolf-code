@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,7 +95,7 @@ func TestPrerequisitesWaitForPromotedSuccessfulOutput(t *testing.T) {
 
 func TestPrerequisitesRejectCrossSessionAndResumedConsumers(t *testing.T) {
 	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "old-child", "other", "parent")
-	producer := api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture"}
+	producer := api.WorkerTask{AgentType: "implementer", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture"}
 	id, err := q.Enqueue(t.Context(), producer)
 	testutil.FailErr(t, "enqueue producer", err)
 	for _, task := range []api.WorkerTask{
@@ -102,6 +103,7 @@ func TestPrerequisitesRejectCrossSessionAndResumedConsumers(t *testing.T) {
 		{ParentSessionID: "parent", ProjectID: producer.ProjectID, AfterWorkers: []string{id}, ChildSessionID: "old-child"},
 		{ParentSessionID: "parent", ProjectID: producer.ProjectID, AfterWorkers: []string{id, id}},
 	} {
+		task.AgentType = "implementer"
 		task.Prompt = "fixture"
 		task.Brief = "fixture"
 		if _, err := q.Enqueue(t.Context(), task); err == nil {
@@ -171,5 +173,76 @@ func TestProducerPromotionPublishesConsumerReadiness(t *testing.T) {
 	testutil.FailErr(t, "read consumer event", err)
 	if state != "ready" {
 		t.Fatalf("consumer readiness = %q", state)
+	}
+}
+
+func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
+	database := testdbfixture.Open(t, "workers.db")
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	services := NewSQLServices(database, 2)
+	q := services.Queue
+	prom := services.Promotions
+	ctx := t.Context()
+
+	producer := api.WorkerTask{
+		WorkspacePath:   t.TempDir(),
+		ParentSessionID: "parent",
+		ProjectID:       testdbseed.DefaultProjectID,
+		Prompt:          "produce",
+		Brief:           "produce",
+		AgentType:       "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
+	}
+	producerID, err := q.Enqueue(ctx, producer)
+	testutil.FailErr(t, "enqueue producer", err)
+
+	consumer := producer
+	consumer.Brief = "consume"
+	consumer.AfterWorkers = []string{producerID}
+	consumerID, err := q.Enqueue(ctx, consumer)
+	testutil.FailErr(t, "enqueue consumer", err)
+
+	if err := prom.SetMergeStatus(ctx, producerID, api.WorkerMergeStatus("bogus_status")); err == nil {
+		t.Fatal("SetMergeStatus accepted unknown status; expected error")
+	}
+	if err := prom.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: producerID, Status: api.WorkerMergeStatus("bogus_status")}}); err == nil {
+		t.Fatal("SetMergeStatuses accepted unknown status; expected error")
+	}
+
+	row, err := db.New(database).GetWorkerJob(ctx, producerID)
+	testutil.FailErr(t, "get producer row", err)
+	task, err := (jobstate.Reader{}).FromRow(ctx, database, row)
+	testutil.FailErr(t, "FromRow empty merge_status", err)
+	if task.MergeStatus != "" {
+		t.Fatalf("expected empty MergeStatus for NULL/absent column, got %q", task.MergeStatus)
+	}
+
+	statuses := api.AllWorkerMergeStatusValues()
+	if len(statuses) == 0 {
+		t.Fatal("no persisted merge states to round-trip")
+	}
+	for _, valid := range statuses {
+		testutil.FailErr(t, "set valid merge status", prom.SetMergeStatus(ctx, producerID, valid))
+		row, err := db.New(database).GetWorkerJob(ctx, producerID)
+		testutil.FailErr(t, "get producer row", err)
+		got, err := (jobstate.Reader{}).FromRow(ctx, database, row)
+		testutil.FailErr(t, "FromRow valid merge_status", err)
+		if got.MergeStatus != valid {
+			t.Fatalf("FromRow MergeStatus = %q, want %q", got.MergeStatus, valid)
+		}
+	}
+
+	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status='complete', merge_status='corrupt_persisted' WHERE id=?`, producerID)
+	testutil.FailErr(t, "inject corrupt merge_status", err)
+	badRow, err := db.New(database).GetWorkerJob(ctx, producerID)
+	testutil.FailErr(t, "get corrupt producer row", err)
+	if _, err := (jobstate.Reader{}).FromRow(ctx, database, badRow); err == nil {
+		t.Fatal("FromRow accepted unknown persisted merge_status on task; expected error")
+	}
+
+	consumerRow, err := db.New(database).GetWorkerJob(ctx, consumerID)
+	testutil.FailErr(t, "get consumer row", err)
+	if _, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow); err == nil {
+		t.Fatal("FromRow accepted unknown persisted merge_status on prerequisite; expected error")
 	}
 }

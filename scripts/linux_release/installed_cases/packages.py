@@ -9,6 +9,7 @@ import re
 import subprocess
 
 from ..campaign.runtime import bind
+from ..installed_evidence import FinalArtifacts
 from .native_package.payload import inspect, name as payload_name
 from .native_package.native import command, conffiles_command, current_package, operations, owner_commands, purge_operation
 from .products import require_owned_guest
@@ -210,7 +211,7 @@ def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
             code, _ = run("restore", install)
             if code:
                 raise ValueError("native package restoration failed; guest requires recovery")
-            final = {"format_version": 1, "source_commit": binding["source_commit"], "artifacts": [binding["artifact"]]}
+            final = FinalArtifacts(format_version=1, source_commit=binding["source_commit"], artifacts=[binding["artifact"]])
             rebound = bind(final, binding["source_commit"], binding["artifact"]["id"], package.parent, Path(binding["install_root"]))
             binding.update(rebound)
             observations["restored"] = True

@@ -176,7 +176,7 @@ func BuildWorkerTypedChannel(
 				continue
 			}
 			path = filepath.ToSlash(strings.TrimSpace(rec.Path))
-		} else if rel := normalizedReportPath(roots, path, nil); rel != "" {
+		} else if rel := evidence.NormalizeResolvePath(roots, path); rel != "" {
 			path = rel
 		} else {
 			path = filepath.ToSlash(path)

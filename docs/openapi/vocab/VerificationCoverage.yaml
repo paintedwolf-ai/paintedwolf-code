@@ -1,0 +1,12 @@
+name: VerificationCoverage
+description: What a verification attempt covers, derived from its run disposition.
+go_const_prefix: VerificationCoverage
+values:
+  - id: declared_objective
+    comment: "covers the declared objective."
+  - id: related_attempt
+    comment: "is a related attempt at an objective."
+  - id: project_check
+    comment: "is the project's configured check."
+  - id: undeclared
+    comment: "covers no declared objective."

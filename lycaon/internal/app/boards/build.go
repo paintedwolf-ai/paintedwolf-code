@@ -106,6 +106,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		},
 		Worktree: r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
 	}
+	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 
 	r.deps.Sessions.Manager.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: r.Snapshot, Projects: r.deps.Storage.Projects}, board.DefaultInjectFormatter(), r.deps.Sessions.Manager.Promotion)
 	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Digests.ChangedSummary)
@@ -123,13 +124,17 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		RootSession:        r.rootSessionKey,
 		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
 		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
-		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries,
+		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
 		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}); err != nil {
 		return fmt.Errorf("board tools: %w", err)
 	}
 	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
 		return fmt.Errorf("read_review tool: %w", err)
+	}
+	if r.deps.Sessions != nil && r.deps.Sessions.Manager != nil && r.deps.Sessions.Manager.Workers != nil && r.deps.Sessions.Manager.Workers.Workspaces != nil &&
+		r.deps.Workflows != nil && r.deps.Workflows.Manager != nil && r.deps.Workflows.Manager.Store != nil {
+		r.deps.Sessions.Manager.Workers.Workspaces.SetReviewAssignments(r.deps.Workflows.Manager.Store.Assignments)
 	}
 
 	r.deps.Sessions.Manager.Coordinator.Loading.SetLedger(r.deps.Execution.TurnLoads)
@@ -155,6 +160,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		r.WebWarmer.Cost = r.deps.Providers.Costs
 		if r.deps.Providers.Service != nil {
 			r.WebWarmer.Plane = r.deps.Providers.Service.Utility
+			r.WebWarmer.UtilityCallsEnabled = r.deps.Providers.Service.UtilityCallsEnabled
 		}
 		r.deps.Sessions.Manager.Chats.Research.SetWarmer(r.WebWarmer)
 		r.WarmRunner = &webresearch.WarmRunner{
@@ -204,7 +210,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return fmt.Errorf("web research tools: %w", err)
 	}
 	httpDeps := httpaction.Deps{Boundary: r.deps.Execution.Host.Boundary, SecretMatcher: deps.SecretMatcher, SecretAsk: deps.SecretAsk}
-	if capabilities := r.deps.Security.Capabilities; capabilities != nil {
+	if capabilities := r.deps.Security.Capabilities(); capabilities != nil {
 		httpDeps.Secrets, httpDeps.Jars = capabilities, capabilities.Jars
 		httpDeps.ResolveSecrets = capabilities.Resolve
 	}

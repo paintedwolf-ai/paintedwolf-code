@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
+
 	"path"
-	"path/filepath"
+
 	"sort"
 	"strconv"
 	"strings"
@@ -16,32 +16,53 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var allWatchConditionKinds = map[string]bool{
-	"next_worker_done":        true,
-	"all_workers_idle":        true,
-	"overlay_promote_pending": true,
-	"worker_decision_needed":  true,
-	"worker_failed":           true,
-	"scan_done":               true,
-	"process_done":            true,
-	"process_output":          true,
-	"http_ready":              true,
-	"port_ready":              true,
-	"file_change":             true,
-	"git_ref":                 true,
-	"timer":                   true,
+const (
+	calendarEveryDay = "every_day"
+	calendarWeekdays = "weekdays"
+)
+
+func calendarDayGroup(day string) bool {
+	return day == calendarEveryDay || day == calendarWeekdays
 }
 
-var validCalendarWeekdays = map[string]bool{
-	"monday": true, "tuesday": true, "wednesday": true, "thursday": true,
-	"friday": true, "saturday": true, "sunday": true,
+func conditionNeedsRootGrant(kind string) bool {
+	return watchkind.Is(kind, watchkind.IsSourceBacked)
+}
+
+// NeedsRootGrant reports whether any condition reads a granted root, so the
+// owner's current roots must cover the registration.
+func (r Registration) NeedsRootGrant() bool { return hasStandingSourceCondition(r.Conditions) }
+
+func conditionStandingEligible(kind string) bool {
+	return watchkind.Is(kind, watchkind.IsStanding)
+}
+
+// standingConditionKindList renders the standing-eligible kinds for rejection reasons.
+func standingConditionKindList() string {
+	kinds := watchkind.Matching(watchkind.IsStanding)
+	if len(kinds) < 2 {
+		return strings.Join(kinds, "")
+	}
+	return strings.Join(kinds[:len(kinds)-1], ", ") + ", or " + kinds[len(kinds)-1]
+}
+
+func calendarWeekday(day string) bool {
+	for weekday := time.Sunday; weekday <= time.Saturday; weekday++ {
+		if day == strings.ToLower(weekday.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 func invalidField(field, msg string) error {
-	return &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field, Fields: []string{field}, Message: msg}
+	return &ValidationError{Code: policycode.WatchConditionInvalid, Field: field, Fields: []string{field}, Message: msg}
 }
 
 func invalidDraft(msg string, fields ...string) error {
@@ -49,13 +70,13 @@ func invalidDraft(msg string, fields ...string) error {
 	if len(fields) > 0 && fields[0] != "" {
 		primary = fields[0]
 	}
-	return &ValidationError{Code: "WATCH_DRAFT_INVALID", Field: primary, Fields: fields, Message: msg}
+	return &ValidationError{Code: policycode.WatchDraftInvalid, Field: primary, Fields: fields, Message: msg}
 }
 
 func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
 	items, ok := raw.([]any)
-	if !ok || len(items) == 0 || len(items) > MaxAlternatives {
-		return nil, invalidField("conditions", "conditions must be an array of 1 to 8 objects")
+	if !ok || len(items) < api.AgentWatchConditionsMinItems || len(items) > api.AgentWatchConditionsMaxItems {
+		return nil, invalidField("conditions", fmt.Sprintf("conditions must be an array of %d to %d objects", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems))
 	}
 	allowed := allowedConditionsForCall(deps.ProfileConditions, profileID, len(nonOutsideRoots(roots)) == 0 && len(roots) > 0)
 	out := make([]awaitstore.Condition, 0, len(items))
@@ -70,13 +91,13 @@ func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, 
 		if !ok || kind == "" {
 			return nil, invalidField(prefix+".kind", "condition kind is required")
 		}
-		if kind == ConditionWatchMatch || kind == "program_done" || !allWatchConditionKinds[kind] {
+		if declared, ok := watchkind.Lookup(kind); !ok || !declared.Watch {
 			return nil, invalidField(prefix+".kind", fmt.Sprintf("condition kind %q is not valid for watch", kind))
 		}
 		if allowed != nil && !allowed[kind] {
 			return nil, notAllowedReject(kind, profileID, allowed)
 		}
-		cond, err := parseSingleWatchCondition(prefix, kind, obj, now, effectiveExpiry, deps, sessionID, roots)
+		cond, err := parseSingleWatchCondition(prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +116,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 		if !v {
 			continue
 		}
-		if rootless && (k == "file_change" || k == "git_ref") {
+		if rootless && watchkind.Is(k, watchkind.IsSourceBacked) {
 			continue
 		}
 		out[k] = true
@@ -103,7 +124,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 	return out
 }
 
-func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string, roots []projectroot.RootRef) (awaitstore.Condition, error) {
+func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
 	if err := checkAllowedConditionKeys(prefix, kind, obj); err != nil {
 		return awaitstore.Condition{}, err
 	}
@@ -143,9 +164,9 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 	case "port_ready":
 		return parsePortWatchCondition(prefix, obj)
 	case "file_change":
-		return parseFileChangeCondition(prefix, obj, roots)
+		return parseFileChangeCondition(prefix, obj)
 	case "git_ref":
-		return parseGitRefCondition(prefix, obj, roots)
+		return parseGitRefCondition(prefix, obj)
 	case "timer":
 		return parseTimerCondition(prefix, obj, now, effectiveExpiry)
 	default:
@@ -154,34 +175,8 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 }
 
 func checkAllowedConditionKeys(prefix, kind string, obj map[string]any) error {
-	allowed := map[string]bool{"kind": true}
-	switch kind {
-	case "next_worker_done", "worker_decision_needed", "worker_failed", "process_done":
-		allowed["handles"] = true
-	case "process_output":
-		allowed["handle"] = true
-		allowed["cursor"] = true
-	case "http_ready":
-		for _, k := range []string{"url", "method", "status_min", "status_max", "port"} {
-			allowed[k] = true
-		}
-	case "port_ready":
-		allowed["host"] = true
-		allowed["port"] = true
-	case "file_change":
-		for _, k := range []string{"root", "path", "glob", "include_own"} {
-			allowed[k] = true
-		}
-	case "git_ref":
-		allowed["root"] = true
-		allowed["ref"] = true
-	case "timer":
-		for _, k := range []string{"delay_ms", "at", "calendar", "time_zone"} {
-			allowed[k] = true
-		}
-	}
 	for k := range obj {
-		if !allowed[k] {
+		if k != "kind" && !watchkind.Accepts(kind, k) {
 			return invalidField(prefix+"."+k, fmt.Sprintf("%s does not accept %s", kind, k))
 		}
 	}
@@ -193,8 +188,8 @@ func parseOptionalHandles(field string, raw any, capAtEight bool) ([]string, err
 		return nil, nil
 	}
 	items, ok := raw.([]any)
-	if !ok || len(items) == 0 || (capAtEight && len(items) > MaxAlternatives) {
-		return nil, invalidField(field, "handles must be a non-empty array of up to 8 strings")
+	if !ok || len(items) == 0 || (capAtEight && len(items) > MaxWaitHandles) {
+		return nil, invalidField(field, fmt.Sprintf("handles must be a non-empty array of up to %d strings", MaxWaitHandles))
 	}
 	out := make([]string, 0, len(items))
 	seen := map[string]bool{}
@@ -311,8 +306,8 @@ func parsePortWatchCondition(prefix string, obj map[string]any) (awaitstore.Cond
 	return awaitstore.Condition{Kind: "port_ready", Host: host, Port: uint16(portVal)}, nil
 }
 
-func parseFileChangeCondition(prefix string, obj map[string]any, roots []projectroot.RootRef) (awaitstore.Condition, error) {
-	rootLabel, _, err := resolveRootArg(prefix+".root", obj["root"], roots, false)
+func parseFileChangeCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
+	rootLabel, err := rootSelector(prefix+".root", obj["root"])
 	if err != nil {
 		return awaitstore.Condition{}, err
 	}
@@ -339,15 +334,10 @@ func parseFileChangeCondition(prefix string, obj map[string]any, roots []project
 	return cond, nil
 }
 
-func parseGitRefCondition(prefix string, obj map[string]any, roots []projectroot.RootRef) (awaitstore.Condition, error) {
-	rootLabel, rootPath, err := resolveRootArg(prefix+".root", obj["root"], roots, true)
+func parseGitRefCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
+	rootLabel, err := rootSelector(prefix+".root", obj["root"])
 	if err != nil {
 		return awaitstore.Condition{}, err
-	}
-	if rootPath != "" {
-		if _, statErr := os.Stat(filepath.Join(rootPath, ".git")); statErr != nil {
-			return awaitstore.Condition{}, invalidField(prefix+".root", fmt.Sprintf("root %q is not a Git repository or worktree", rootLabel))
-		}
 	}
 	ref, ok := obj["ref"].(string)
 	ref = strings.TrimSpace(ref)
@@ -386,8 +376,8 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 		}
 		delay, ok := strictInt64(obj["delay_ms"])
 		maxDelay := effectiveExpiry.Sub(now).Milliseconds()
-		if !ok || delay < 1000 || delay > maxDelay {
-			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be between 1000 and remaining time before expires_at")
+		if !ok || delay < 1000 || delay > maxDelay || time.Duration(delay)*time.Millisecond >= effectiveExpiry.Sub(now) {
+			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be at least 1000 and fire before expires_at")
 		}
 		return awaitstore.Condition{Kind: "timer", DelayMS: delay}, nil
 	}
@@ -398,7 +388,7 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 	if hasAt {
 		atStr, ok := obj["at"].(string)
 		atStr = strings.TrimSpace(atStr)
-		parsedAt, parseErr := time.ParseInLocation("2006-01-02T15:04", atStr, loc)
+		parsedAt, parseErr := resolveCivilMinute(atStr, loc)
 		if !ok || parseErr != nil {
 			return awaitstore.Condition{}, invalidField(prefix+".at", "timer.at must be local YYYY-MM-DDTHH:MM to the minute")
 		}
@@ -471,13 +461,13 @@ func parseCalendarDays(field string, raw any) ([]string, error) {
 		if !ok || d == "" {
 			return nil, invalidField(field, "each day must be a string")
 		}
-		if d == "every_day" || d == "weekdays" {
+		if calendarDayGroup(d) {
 			if len(items) != 1 {
 				return nil, invalidField(field, d+" cannot be combined with other day entries")
 			}
 			return []string{d}, nil
 		}
-		if !validCalendarWeekdays[d] {
+		if !calendarWeekday(d) {
 			return nil, invalidField(field, fmt.Sprintf("invalid weekday %q", d))
 		}
 		if seen[d] {
@@ -528,10 +518,10 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 		return nil, invalidDraft("standing watch drafts force delivery=collect and cannot use delivery=wake", "standing", "delivery")
 	}
 	for i, cond := range conditions {
-		if cond.Kind != "timer" && cond.Kind != "git_ref" && cond.Kind != "file_change" {
-			return nil, invalidDraft("standing drafts allow only timer, git_ref, or file_change conditions", "standing", fmt.Sprintf("conditions.%d.kind", i))
+		if !watchkind.Is(cond.Kind, watchkind.IsStanding) {
+			return nil, invalidDraft("standing drafts allow only "+standingConditionKindList()+" conditions", "standing", fmt.Sprintf("conditions.%d.kind", i))
 		}
-		if cond.Kind == "file_change" && cond.IncludeOwn {
+		if cond.IncludeOwn {
 			return nil, invalidDraft("standing file_change watches cannot set include_own", "standing", fmt.Sprintf("conditions.%d.include_own", i))
 		}
 	}
@@ -546,13 +536,13 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 	}
 	name, _ := obj["name"].(string)
 	name = strings.TrimSpace(name)
-	if n := utf8.RuneCountInString(name); n < 1 || n > 80 {
-		return nil, invalidDraft("standing.name must be 1 to 80 characters", "standing.name")
+	if n := utf8.RuneCountInString(name); n < api.AgentStandingDraftNameMinLength || n > api.AgentStandingDraftNameMaxLength {
+		return nil, invalidDraft(fmt.Sprintf("standing.name must be %d to %d characters", api.AgentStandingDraftNameMinLength, api.AgentStandingDraftNameMaxLength), "standing.name")
 	}
 	prompt, _ := obj["prompt"].(string)
 	prompt = strings.TrimSpace(prompt)
-	if n := utf8.RuneCountInString(prompt); n < 1 || n > 8000 {
-		return nil, invalidDraft("standing.prompt must be 1 to 8000 characters", "standing.prompt")
+	if n := utf8.RuneCountInString(prompt); n < api.AgentStandingDraftPromptMinLength || n > api.AgentStandingDraftPromptMaxLength {
+		return nil, invalidDraft(fmt.Sprintf("standing.prompt must be %d to %d characters", api.AgentStandingDraftPromptMinLength, api.AgentStandingDraftPromptMaxLength), "standing.prompt")
 	}
 	draft := &StandingDraft{Name: name, Prompt: prompt}
 	if rawReplaces, present := obj["replaces"]; present {
@@ -582,26 +572,12 @@ func nonOutsideRoots(roots []projectroot.RootRef) []projectroot.RootRef {
 	return out
 }
 
-func resolveRootArg(field string, raw any, roots []projectroot.RootRef, _ bool) (string, string, error) {
+func rootSelector(field string, raw any) (string, error) {
 	label, ok := raw.(string)
-	label = strings.TrimPrefix(strings.TrimSpace(label), "@")
-	if !ok || label == "" {
-		return "", "", invalidField(field, "root label is required")
+	if !ok || strings.TrimSpace(label) == "" {
+		return "", invalidField(field, "root label is required")
 	}
-	candidates := nonOutsideRoots(roots)
-	if len(candidates) == 0 {
-		return label, "", nil
-	}
-	for _, r := range candidates {
-		cand := strings.TrimPrefix(strings.TrimSpace(r.Label), "@")
-		if cand == label || strings.TrimSpace(r.ID) == label {
-			if cand != "" {
-				return cand, r.Path, nil
-			}
-			return label, r.Path, nil
-		}
-	}
-	return "", "", invalidField(field, fmt.Sprintf("unauthorized or unknown root label %q", label))
+	return label, nil
 }
 
 func cleanRelativeWatchPath(field string, raw any, allowDot bool) (string, error) {

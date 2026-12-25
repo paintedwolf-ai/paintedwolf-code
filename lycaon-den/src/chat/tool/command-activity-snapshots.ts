@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CommandProgramReceipt } from "../../api/types.ts";
+import { isCommandProgramStateActive } from "../../api/vocab-groups.generated.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 import { liveCommandProgram } from "./command-activity-live.ts";
@@ -83,7 +84,7 @@ function fetchSharedSummary(
 }
 
 export function commandProgramActive(program: CommandProgramReceipt): boolean {
-  return program.state === "running" || program.state === "waiting";
+  return isCommandProgramStateActive(program.state);
 }
 
 /** The newer of the persisted program and an observed one; ties go to the observation. */

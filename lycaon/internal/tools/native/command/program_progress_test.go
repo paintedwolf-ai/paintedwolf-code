@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -87,7 +88,7 @@ func TestProgramProgressEnvelopeInvalidHasZeroEffects(t *testing.T) {
 			},
 		})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("invalid envelope err = %v, want TOOL_ARGS_INVALID", err)
 		}
 		if got := f.Progress(t, t.Context()); got != "" {
@@ -110,7 +111,7 @@ func TestProgramProgressEnvelopeInvalidHasZeroEffects(t *testing.T) {
 			},
 		})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("invalid row err = %v, want TOOL_ARGS_INVALID", err)
 		}
 		if got := f.Progress(t, t.Context()); got != "" {
@@ -133,7 +134,7 @@ func TestProgramProgressEnvelopeInvalidHasZeroEffects(t *testing.T) {
 			},
 		})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "PROGRESS_NO_OPEN_STEP" {
+		if !errors.As(err, &reject) || reject.Code != policycode.ProgressNoOpenStep {
 			t.Fatalf("owner rejection err = %v, want PROGRESS_NO_OPEN_STEP", err)
 		}
 		if got := f.Progress(t, t.Context()); got != "" {
@@ -267,7 +268,7 @@ func TestProgramProgressSettlementFaultAfterCommit(t *testing.T) {
 		},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != toolrejection.ToolOwnerFailedCode {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolOwnerFailed {
 		t.Fatalf("settlement fault err = %v, want TOOL_OWNER_FAILED", err)
 	}
 	if reject.BeforeEffect {
@@ -291,7 +292,7 @@ func TestProgramProgressSettlementFaultAfterCommit(t *testing.T) {
 	}
 	page, err := f.Recorder.ReadProgramPage(t.Context(), f.Session, programID, "", 20)
 	testutil.FailErr(t, "read recovered program page", err)
-	if page.Program.State != "interrupted" || page.Program.StopCode != toolrejection.ToolOwnerInterruptedCode || page.Program.ProgressState != "unknown" {
+	if page.Program.State != "interrupted" || page.Program.StopCode != policycode.ToolOwnerInterrupted.String() || page.Program.ProgressState != "unknown" {
 		t.Fatalf("parent program was not terminally reconciled: %+v", page.Program)
 	}
 	if page.Progress == nil || page.Progress.State != "unknown" {
@@ -345,7 +346,7 @@ func TestProgramProgressPrecommitRejectionWithSettlementFault(t *testing.T) {
 	programID, _ := reject.Data["program_id"].(string)
 	page, err := f.Recorder.ReadProgramPage(t.Context(), f.Session, programID, "", 20)
 	testutil.FailErr(t, "read recovered rejected program page", err)
-	if page.Program.State != "interrupted" || page.Program.StopCode != toolrejection.ToolOwnerInterruptedCode {
+	if page.Program.State != "interrupted" || page.Program.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("fallback recovery did not settle parent program: %+v", page.Program)
 	}
 	_, err = f.Database.ExecContext(t.Context(), `DROP TRIGGER fixture_refusal_fault`)
@@ -371,7 +372,7 @@ func TestProgramProgressRejectedOnSurfaceWithoutStandaloneProgress(t *testing.T)
 		},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_NOT_OFFERED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolNotOffered {
 		t.Fatalf("surface-restricted progress_update err = %v, want TOOL_NOT_OFFERED", err)
 	}
 	if got := f.Progress(t, t.Context()); got != "" {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -101,8 +102,8 @@ func TestBB05_M07_ChildAdmissionVsStopBothWinners(t *testing.T) {
 		close(stopDone)
 		<-done
 		reject := toolrejection.AsToolReject(admitErr)
-		if reject == nil || reject.Code != toolrejection.ToolOwnerInterruptedCode {
-			t.Fatalf("AdmitChild after Stop = %v, want %s", admitErr, toolrejection.ToolOwnerInterruptedCode)
+		if reject == nil || reject.Code != policycode.ToolOwnerInterrupted {
+			t.Fatalf("AdmitChild after Stop = %v, want %s", admitErr, policycode.ToolOwnerInterrupted)
 		}
 		if childRan.Load() {
 			t.Fatal("child ran after Stop closed admission")
@@ -189,8 +190,8 @@ func TestBB05_M07_HoldAdmissionVsStopBothWinners(t *testing.T) {
 		close(stopped)
 		<-done
 		reject := toolrejection.AsToolReject(holdErr)
-		if reject == nil || reject.Code != toolrejection.ToolOwnerInterruptedCode {
-			t.Fatalf("Hold after Stop = %v, want %s", holdErr, toolrejection.ToolOwnerInterruptedCode)
+		if reject == nil || reject.Code != policycode.ToolOwnerInterrupted {
+			t.Fatalf("Hold after Stop = %v, want %s", holdErr, policycode.ToolOwnerInterrupted)
 		}
 		var settleCalls atomic.Int32
 		sup.AfterJobs(root.Identity.ProgramID, func(bool) { settleCalls.Add(1) })

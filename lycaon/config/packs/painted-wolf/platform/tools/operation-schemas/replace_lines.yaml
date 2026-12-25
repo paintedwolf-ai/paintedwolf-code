@@ -1,5 +1,6 @@
 tags: [edit, filesystem]
 description: "Atomically replace or reindent line ranges. Use direct fields once, or operations for coupled non-overlapping seams in one snapshot. Read the whole file in an earlier response (native command read or complete exact summarize window; partial windows and grep do not qualify); concurrent edits rebase against that observation. EDITOR_DOCUMENT_READ_REQUIRED or EDITOR_DOCUMENT_CHANGING requires rereading and recomputation."
+path_arguments: [path]
 schema:
   type: object
   properties:

@@ -9,6 +9,7 @@ import { ChromeCloseButton } from "../shell/ChromeCloseButton.tsx";
 import { DenRadioControl } from "../primitives/DenRadio.tsx";
 import { artifactWasDeleted, useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 /** Renders an ask artifact preview. */
 export function FeedbackArtifactThumb(props: {
@@ -75,7 +76,7 @@ export function FeedbackArtifactThumb(props: {
   const fallback = () => {
     const cause = failure();
     if (artifactWasDeleted(props.artifactId) ||
-      (cause instanceof LycaonApiError && cause.code === "artifact_deleted")) {
+      (cause instanceof LycaonApiError && cause.code === API_ERROR_CODE.ARTIFACT_DELETED)) {
       return <p class="den-workflow-feedback-card-artifact-loading" role="status" data-testid="artifact-tombstone">This artifact was deleted.</p>;
     }
     if (cause !== undefined) {

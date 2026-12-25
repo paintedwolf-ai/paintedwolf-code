@@ -18,7 +18,10 @@ func (s *workspaceStore) preimageDigest(ctx context.Context, name, descriptor st
 	}
 	defer func() { _ = rows.Close() }()
 	cols, err := rows.Columns()
-	if err != nil || len(cols) != columns {
+	if err != nil {
+		return "", err
+	}
+	if len(cols) != columns {
 		return "", fail(Recovery, "checkpoint width mismatch")
 	}
 	d := celldigest.Stream{Hash: sha256.New()}

@@ -9,15 +9,13 @@ Sidecar lane slots (live against `lycaon-dev`):
 Native Den guest/host helper (`--native-den-guest`):
   - Drives the real Linux Ubuntu Noble Xvfb native Den window
     (`pw-bbash-den-noble:20261126-native` + `dbus-run-session -- xvfb-run`)
-    or the real macOS native Den window in `gui/501` (`launchctl asuser 501 ...`).
-  - Per D10, browser runs are recorded as browser slots (`satisfies_native_slot=False`)
-    and NEVER satisfy C29/C30 native slots.
+    or the native macOS window in the selected GUI session.
+  - Browser runs leave native slots open.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import pathlib
@@ -44,7 +42,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from bootstrap_policy import open_request  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
@@ -56,13 +54,16 @@ from wait_watch.driver import (  # noqa: E402
     _host_identity,
     _make_wait_watch_app_factory,
 )
+from wait_watch import macos_navigation  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     DenObserver,
     RenderedInputObserver,
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    optional_file_sha256,
 )
+from harness_requests import tool_call
 
 SIDECAR_SLOTS = (
     "C28-api-sse-reconnect",
@@ -87,16 +88,6 @@ LINUX_NOBLE_IMAGE = "pw-bbash-den-noble:20261126-native"
 def _write_json(path: pathlib.Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def _file_sha256(path: pathlib.Path) -> str:
-    if not path.is_file():
-        return ""
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _http_json(
@@ -226,7 +217,7 @@ def _parse_prompt_budgets(path: pathlib.Path = PROMPT_BUDGETS_PATH) -> dict[str,
         raise ValueError(f"prompt budget ceilings must be positive integers in {path}")
     return {
         "source_path": str(path),
-        "source_sha256": _file_sha256(path),
+        "source_sha256": optional_file_sha256(path),
         "limits": limits,
         "exceptions": exceptions,
         "effective_ceilings": ceilings,
@@ -505,9 +496,9 @@ def run_slot_c28(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
-    storage_snap = StorageObserver(app_dir / "store.db").snapshot()
+    storage_snap = StorageObserver(ledger_path(app_dir)).snapshot()
     db_regs = (storage_snap.get("tables") or {}).get("watch_registrations") or []
     db_watches = {row.get("watch_id"): row for row in db_regs}
     agent_row = db_watches.get(agent_id, {})
@@ -600,11 +591,9 @@ def run_slot_c31_ceilings(
             {
                 "id": idle_req["id"],
                 "tool_calls": [
-                    {
-                        "id": w1_id,
-                        "name": "watch",
-                        "args": {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
-                    }
+                    tool_call(
+                        w1_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
+                    )
                 ],
             },
         )
@@ -618,11 +607,9 @@ def run_slot_c31_ceilings(
         # Register the remaining watches in two batches and vary the timers so
         # repeat-call protection cannot silently collapse the burst fixtures.
         calls = [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "watch",
-                "args": {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
-            }
+            tool_call(
+                str(uuid.uuid4()), "watch", {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
+            )
             for delay in (180_000, 190_000, 200_000, 210_000, 220_000, 1_000, 1_200)
         ]
         application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": calls[:4]})
@@ -638,7 +625,7 @@ def run_slot_c31_ceilings(
         burst_ids = {watch_id for watch_id, _ in burst_watches}
 
         def observed_burst():
-            snapshot = StorageObserver(app_dir / "store.db").snapshot(sess_id)
+            snapshot = StorageObserver(ledger_path(app_dir)).snapshot(sess_id)
             matched = {row.get("watch_id") for row in snapshot["tables"].get("watch_matches", [])}
             return burst_ids <= matched
 
@@ -763,17 +750,17 @@ def run_slot_c31_guidance_parity(
         idle_schemas = {t["name"]: t for t in (idle_req.get("tool_schemas") or ()) if isinstance(t, dict) and t.get("name")}
 
         # 1. Verify live serialized `watch` schema matches shipped watch.yaml contract.
-        watch_yaml_text = WATCH_SCHEMA_PATH.read_text(encoding="utf-8")
-        watch_schema = (idle_schemas.get("watch") or {}).get("schema") or {}
-        watch_props = watch_schema.get("properties") or {}
+        from vocab_catalog import load_tool_schema_properties, shipped_watch_contract
+        shipped_watch_props, shipped_delivery_enum, shipped_cond_kinds = shipped_watch_contract(WATCH_SCHEMA_PATH)
+        watch_props = ((idle_schemas.get("watch") or {}).get("schema") or {}).get("properties") or {}
         delivery_enum = ((watch_props.get("delivery") or {}).get("enum")) or []
         cond_kinds = (((watch_props.get("conditions") or {}).get("items") or {}).get("properties") or {}).get("kind", {}).get("enum") or []
-        expected_core_kinds = {"process_done", "timer", "file_change", "git_ref", "http_ready", "port_ready"}
+        expected_core_kinds = {"process_done", "timer", "file_change", "git_ref", "http_ready", "port_ready"} & shipped_cond_kinds
         missing_kinds = sorted(expected_core_kinds - set(cond_kinds))
         checks["live_watch_schema_present"] = "watch" in idle_schemas
-        checks["live_watch_delivery_enum_parity"] = set(delivery_enum) == {"collect", "wake"}
-        checks["live_watch_conditions_parity"] = len(missing_kinds) == 0
-        checks["live_watch_standing_prop_parity"] = "standing" in watch_props and "standing:" in watch_yaml_text
+        checks["live_watch_delivery_enum_parity"] = bool(shipped_delivery_enum) and set(delivery_enum) == shipped_delivery_enum
+        checks["live_watch_conditions_parity"] = len(expected_core_kinds) == 6 and len(missing_kinds) == 0
+        checks["live_watch_standing_prop_parity"] = "standing" in watch_props and "standing" in shipped_watch_props
         details["observed_watch_props"] = sorted(watch_props.keys())
         details["observed_watch_condition_kinds"] = sorted(cond_kinds)
         details["missing_watch_condition_kinds"] = missing_kinds
@@ -788,7 +775,7 @@ def run_slot_c31_guidance_parity(
             ok = exists and 0 < size <= 12_288
             if not ok:
                 all_skills_ok = False
-            skill_report[name] = {"exists": exists, "bytes": size, "sha256": _file_sha256(skill_md)}
+            skill_report[name] = {"exists": exists, "bytes": size, "sha256": optional_file_sha256(skill_md)}
         checks["bundled_watch_skills_present_and_bounded"] = all_skills_ok
         details["skills"] = skill_report
 
@@ -799,11 +786,9 @@ def run_slot_c31_guidance_parity(
             {
                 "id": idle_req["id"],
                 "tool_calls": [
-                    {
-                        "id": w_call_id,
-                        "name": "watch",
-                        "args": {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
-                    }
+                    tool_call(
+                        w_call_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
+                    )
                 ],
             },
         )
@@ -827,14 +812,14 @@ def run_slot_c31_guidance_parity(
         )
 
         # Verify live watch_control schema matches shipped watch_control.yaml (handle + operation + delivery).
-        wc_yaml_text = WATCH_CONTROL_SCHEMA_PATH.read_text(encoding="utf-8")
+        shipped_wc_props = load_tool_schema_properties(WATCH_CONTROL_SCHEMA_PATH)
+        shipped_wc_ops = ((shipped_wc_props.get("operation") or {}).get("enum")) or []
         wc_props = ((post_schemas.get("watch_control") or {}).get("schema") or {}).get("properties") or {}
         wc_op_enum = ((wc_props.get("operation") or {}).get("enum")) or []
         checks["live_watch_control_schema_parity"] = (
-            "operation" in wc_props
-            and "handle" in wc_props
-            and set(wc_op_enum) == {"inspect", "set_delivery", "cancel"}
-            and "operation:" in wc_yaml_text
+            "operation" in wc_props and "handle" in wc_props
+            and bool(shipped_wc_ops) and set(wc_op_enum) == set(shipped_wc_ops)
+            and "operation" in shipped_wc_props
         )
         details["observed_watch_control_props"] = sorted(wc_props.keys())
         details["observed_watch_control_operations"] = sorted(wc_op_enum)
@@ -977,7 +962,7 @@ def _run_native_den_linux_guest(
     actions: list[dict[str, Any]] = []
     subprocess.run([xdotool, "windowfocus", "--sync", window_id], check=False)
     for key in ("Tab", "Tab", "Shift+Tab"):
-        actions.append({"kind": "keyboard", "key": key, "ts_ns": time.time_ns()})
+        actions.append(DenObserver.keyboard_action(key))
         subprocess.run([xdotool, "key", "--window", window_id, key], check=False)
         time.sleep(0.25)
     after_tree = _snapshot_atspi()
@@ -1001,7 +986,7 @@ def _run_native_den_linux_guest(
         if exe_path.exists():
             resolved = exe_path.resolve()
             exe_path_str = str(resolved)
-            exe_sha = _file_sha256(resolved)
+            exe_sha = optional_file_sha256(resolved)
 
     focus_proc = subprocess.run([xdotool, "getwindowfocus"], capture_output=True, text=True, check=False)
     focused_win = focus_proc.stdout.strip()
@@ -1017,7 +1002,7 @@ def _run_native_den_linux_guest(
         actions=actions,
         after_tree=after_tree,
         screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=_file_sha256(screenshot_path),
+        screenshot_sha256=optional_file_sha256(screenshot_path),
         blocked_reason="" if focus_verified else f"window focus mismatch: focused={focused_win!r}, expected={window_id!r}",
     ).snapshot()
     return {
@@ -1045,108 +1030,40 @@ def _run_native_den_macos(
     out_dir: pathlib.Path,
     *,
     app_name: str = "Painted Wolf Code",
-    gui_uid: int = 501,
+    gui_uid: int | None = None,
 ) -> dict[str, Any]:
-    """Drive C29/C30 native Den checks on macOS inside `gui/<uid>` (`launchctl asuser <uid>`)."""
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return {
-            "slot_family": "C29+C30",
-            "surface": "macos-tauri-wkwebview",
-            "satisfies_native_slot": True,
-            "gui_domain": f"gui/{gui_uid}",
-            "den": DenObserver(
-                status="blocked",
-                surface="macos-tauri-wkwebview",
-                os_name="Darwin",
-                blocked_reason="osascript not available",
-                os_error="command not found: osascript",
-            ).snapshot(),
-        }
+    prefix = []
+    if gui_uid is not None:
+        launchctl = shutil.which("launchctl")
+        if launchctl and gui_uid > 0:
+            prefix = [launchctl, "asuser", str(gui_uid)]
+    if gui_uid is not None and not prefix:
+        observation = macos_navigation.Blocked(macos_navigation.Failure.GUI_DOMAIN)
+    else:
+        observation = macos_navigation.navigate(app_name, prefix, reverse=True)
+    receipt = {
+        "slot_family": "WW02-native-keyboard-smoke",
+        "surface": "macos-tauri-wkwebview",
+        "satisfies_native_slot": False,
+        "c29_slot_status": "open",
+        "c30_slot_status": "open",
+        "scenario_verified": False,
+        "gui_domain": f"gui/{gui_uid}" if gui_uid is not None else "current",
+        "used_launchctl_asuser": bool(prefix),
+    }
+    if isinstance(observation, macos_navigation.Blocked):
+        return {**receipt, "ww02_keyboard_smoke_status": "blocked", "den": observation.snapshot()}
 
-    probe_script = (
-        'tell application "System Events"\n'
-        '  set uiEnabled to UI elements enabled\n'
-        f'  set appRunning to (exists process "{app_name}")\n'
-        '  if not uiEnabled then error "TCC_ACCESSIBILITY_DENIED: Assistive access is not enabled"\n'
-        f'  if not appRunning then error "WINDOW_NOT_RUNNING: process {app_name} is not running"\n'
-        f'  tell process "{app_name}"\n'
-        '    set frontmost to true\n'
-        '    set winCount to count of windows\n'
-        '    if winCount < 1 then error "WINDOW_NOT_VISIBLE: no open window"\n'
-        '    set winName to name of window 1\n'
-        '    key code 48\n'
-        '    delay 0.2\n'
-        '    key code 48 using shift down\n'
-        '    return winName\n'
-        '  end tell\n'
-        'end tell\n'
-    )
-
-    launchctl = shutil.which("launchctl")
-    cmd = [osascript, "-e", probe_script]
-    used_asuser = False
-    if launchctl and gui_uid > 0:
-        # Run inside the logged-in user's gui/<uid> bootstrap domain (preserving existing permissions).
-        cmd = [launchctl, "asuser", str(gui_uid), osascript, "-e", probe_script]
-        used_asuser = True
-
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0 and used_asuser and "Permission denied" in (proc.stderr or ""):
-        # Fallback to direct osascript in the current user session if already in gui/<uid>.
-        used_asuser = False
-        proc = subprocess.run([osascript, "-e", probe_script], capture_output=True, text=True, check=False)
-
-    if proc.returncode != 0:
-        err_text = (proc.stderr or proc.stdout or "").strip()
-        if any(tok in err_text for tok in ("-1719", "-25211", "TCC_ACCESSIBILITY_DENIED", "not allowed assistive access")):
-            reason = "macOS Accessibility/TCC permission denied in gui/501 session"
-        elif any(tok in err_text for tok in ("-1743", "not authorized to send Apple events")):
-            reason = "macOS Automation/AppleEvents TCC permission denied in gui/501 session"
-        elif "WINDOW_NOT_RUNNING" in err_text or "WINDOW_NOT_VISIBLE" in err_text:
-            reason = f"native Den window ({app_name}) is not running in gui/{gui_uid}"
-        else:
-            reason = f"macOS native Den automation unavailable in gui/{gui_uid}"
-        return {
-            "slot_family": "C29+C30",
-            "surface": "macos-tauri-wkwebview",
-            "satisfies_native_slot": True,
-            "gui_domain": f"gui/{gui_uid}",
-            "used_launchctl_asuser": used_asuser,
-            "den": DenObserver(
-                status="blocked",
-                surface="macos-tauri-wkwebview",
-                os_name="Darwin",
-                blocked_reason=reason,
-                os_error=err_text,
-            ).snapshot(),
-        }
-
-    win_name = proc.stdout.strip()
-    pid_script = (
-        f'tell application "System Events" to get unix id of process "{app_name}"'
-    )
-    pid_cmd = [launchctl, "asuser", str(gui_uid), osascript, "-e", pid_script] if used_asuser and launchctl else [osascript, "-e", pid_script]
-    pid_proc = subprocess.run(pid_cmd, capture_output=True, text=True, check=False)
-    window_pid = int(pid_proc.stdout.strip()) if pid_proc.returncode == 0 and pid_proc.stdout.strip().isdigit() else None
+    win_name = observation.window
+    window_pid = observation.pid
     exe_path_str = ""
     exe_sha = ""
-    if window_pid is not None:
-        ps_proc = subprocess.run(["ps", "-p", str(window_pid), "-o", "comm="], capture_output=True, text=True, check=False)
-        if ps_proc.returncode == 0 and ps_proc.stdout.strip():
-            exe_path_str = ps_proc.stdout.strip()
-            exe_sha = _file_sha256(pathlib.Path(exe_path_str))
-
+    ps_proc = subprocess.run(["ps", "-p", str(window_pid), "-o", "comm="], capture_output=True, text=True, check=False)
+    if ps_proc.returncode == 0 and ps_proc.stdout.strip():
+        exe_path_str = ps_proc.stdout.strip()
+        exe_sha = optional_file_sha256(pathlib.Path(exe_path_str))
     screenshot_path = out_dir / "ww08-native-den-macos.png"
-    screencapture = shutil.which("screencapture")
-    if screencapture:
-        cap_cmd = (
-            [launchctl, "asuser", str(gui_uid), screencapture, "-x", str(screenshot_path)]
-            if used_asuser and launchctl
-            else [screencapture, "-x", str(screenshot_path)]
-        )
-        subprocess.run(cap_cmd, capture_output=True, check=False)
-
+    screenshot_sha = macos_navigation.capture(screenshot_path, prefix)
     den_snap = DenObserver(
         status="passed",
         surface="macos-tauri-wkwebview",
@@ -1155,30 +1072,20 @@ def _run_native_den_macos(
         executable_sha256=exe_sha,
         before_tree=[["window", win_name]],
         actions=[
-            {"kind": "keyboard", "key": "Tab", "key_code": 48, "ts_ns": time.time_ns()},
-            {"kind": "keyboard", "key": "Shift+Tab", "key_code": 48, "ts_ns": time.time_ns()},
+            DenObserver.keyboard_action("Tab", key_code=48),
+            DenObserver.keyboard_action("Shift+Tab", key_code=48),
         ],
         after_tree=[["window", win_name]],
-        screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=_file_sha256(screenshot_path),
+        screenshot_path=str(screenshot_path) if screenshot_sha else "",
+        screenshot_sha256=screenshot_sha,
     ).snapshot()
     return {
-        "slot_family": "WW02-native-keyboard-smoke",
-        "surface": "macos-tauri-wkwebview",
-        "satisfies_native_slot": False,
+        **receipt,
         "ww02_keyboard_smoke_status": "passed",
-        "c29_slot_status": "open",
-        "c30_slot_status": "open",
-        "scenario_verified": False,
-        "grading_note": (
-            "Graded as WW02-native-keyboard-smoke only. C29/C30 remain open until seeded "
-            "watch/proposal scenario, targeted keyboard action, and independent state observation pass."
-        ),
+        "grading_note": "Keyboard navigation leaves the watch and proposal scenarios unverified.",
         "window_pid": window_pid,
         "executable_path": exe_path_str,
         "executable_sha256": exe_sha,
-        "gui_domain": f"gui/{gui_uid}",
-        "used_launchctl_asuser": used_asuser,
         "den": den_snap,
     }
 
@@ -1189,7 +1096,7 @@ def run_native_den_guest(
     platform_name: str = "auto",
     surface: str = "native",
     window_title: str = "Painted Wolf Code",
-    gui_uid: int = 501,
+    gui_uid: int | None = None,
 ) -> dict[str, Any]:
     """Run the native Den guest/host helper (recording browser slots separately per D10)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1251,7 +1158,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--native-den-guest",
         action="store_true",
-        help="Run the native Den guest/host probe (Linux Ubuntu Noble Xvfb or macOS gui/501) instead of sidecar slots.",
+        help="Run the native Den guest/host probe (Linux Ubuntu Noble Xvfb or macOS) instead of sidecar slots.",
     )
     parser.add_argument(
         "--platform",
@@ -1266,7 +1173,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Surface tag for --native-den-guest (per D10, browser never satisfies native slots).",
     )
     parser.add_argument("--window-title", default="Painted Wolf Code", help="Native Den window title / app name.")
-    parser.add_argument("--gui-uid", type=int, default=501, help="macOS gui/<uid> bootstrap domain UID (default: 501).")
+    parser.add_argument("--gui-uid", type=int, help="Run the macOS probe with launchctl asuser for this UID.")
     return parser
 
 

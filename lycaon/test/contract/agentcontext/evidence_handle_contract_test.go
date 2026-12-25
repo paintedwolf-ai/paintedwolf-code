@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
@@ -118,7 +119,7 @@ func toolFactStates(t *testing.T, binding *evidence.Binding, units promptunit.Ca
 	plans, err := surface.CompileToolPlans(1)
 	contractcheck.FailErr(t, "compile coordinator surfaces", err)
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
-		states = append(states, toolFactState{name: "surface " + id, host: promptunit.HostCoordinator, mode: surface.ExecutionModeFamily(id),
+		states = append(states, toolFactState{name: "surface " + id, host: promptunit.HostCoordinator, mode: surfacecatalog.ExecutionMode(id),
 			offered: plans[id].ImmediateNames(), requestable: plans[id].DeferredNames()})
 	}
 	profiles, err := sandbox.LoadToolProfiles()

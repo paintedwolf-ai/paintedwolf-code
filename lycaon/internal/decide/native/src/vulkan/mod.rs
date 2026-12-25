@@ -86,7 +86,7 @@ fn guard<T>(what: &str, f: impl FnOnce() -> Result<T>) -> Result<T> {
                 .cloned()
                 .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                 .unwrap_or_else(|| "the runtime panicked".into());
-            Err(Error::Device(format!("vulkan: {what}: {message}")))
+            Err(Error::DevicePanic { operation: what.to_string(), message })
         }
     }
 }
@@ -116,13 +116,19 @@ fn test_gpu() -> Gpu {
 
 #[cfg(test)]
 mod tests {
+    use burn::tensor::Tensor;
+
     use super::*;
 
     #[test]
     fn a_runtime_panic_becomes_a_device_error() {
         let err = guard("probing", || -> Result<()> { panic!("device lost") }).unwrap_err();
         assert!(
-            matches!(err, Error::Device(ref m) if m.contains("probing") && m.contains("device lost")),
+            matches!(
+                err,
+                Error::DevicePanic { ref operation, ref message }
+                    if operation == "probing" && message == "device lost"
+            ),
             "{err}"
         );
         assert_eq!(guard("probing", || Ok(7)).unwrap(), 7);
@@ -134,6 +140,24 @@ mod tests {
             assert_eq!(gpu.index, i);
             assert!(gpu.key.starts_with(&gpu.name), "{}", gpu.key);
         }
+    }
+
+    #[test]
+    fn devices_can_be_listed_while_one_computes() {
+        let gpu = test_gpu();
+        let listed = enumerate(true).unwrap().len();
+        std::thread::scope(|scope| {
+            let listing = scope.spawn(|| {
+                for _ in 0..64 {
+                    assert_eq!(enumerate(true).unwrap().len(), listed);
+                }
+            });
+            while !listing.is_finished() {
+                let one = Tensor::<1>::ones([1], (&gpu.device, DType::F32));
+                let sum = (one.clone() + one).into_data().try_to_vec::<f32>().unwrap();
+                assert_eq!(sum, [2.0]);
+            }
+        });
     }
 
     #[test]

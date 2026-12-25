@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 func makeTarGz(t *testing.T, name string, data []byte) []byte {
@@ -63,6 +64,7 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 	desc.SchemaVersion = pythonruntime.EngineReleaseDescriptorSchemaVersion
 	desc.EngineTag = "pw-cpython-wasi-engine-v0.1.0"
 	desc.SourceCommit = commit
+	const reviewedLicense = "PSF-2.0 AND Apache-2.0"
 	desc.ABIVersion = pythonruntime.ExpectedNativeEngineABIVersion
 	desc.ABIHeaderSHA256 = pythonruntime.ExpectedNativeEngineABIHeaderSHA256
 	desc.CPython.Version = "3.12.0"
@@ -110,8 +112,15 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 		"-descriptor", descPath,
 		"-tag", desc.EngineTag,
 		"-expected-commit", commit,
+		"-license", reviewedLicense,
 	}); err != nil {
 		t.Fatalf("select failed: %v", err)
+	}
+
+	selected, err := pythonruntime.LoadBundledEngineManifestFile(manifestPath)
+	testutil.FailErr(t, "reload selected release", err)
+	if selected.Engine.License != reviewedLicense || selected.Selection == nil || !selected.Selection.LicenseFromSelector || selected.Selection.DescriptorSHA256 != sumHex(raw) {
+		t.Fatalf("release license or descriptor provenance lost: %+v", selected)
 	}
 
 	for _, target := range []string{"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"} {
@@ -132,16 +141,13 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 
 func TestPortablePythonArtifactInstalledBundle(t *testing.T) {
 	source := os.Getenv(configlayout.EnvEngineRoot)
-	image := pythonruntime.StagedImageDir(source)
+	image, engine := pythonruntime.StagedImageDir(source), pythonruntime.StagedEngineDir(source)
 	_, err := os.Stat(filepath.Join(image, "image-manifest.json"))
 	if source == "" || os.IsNotExist(err) {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatal("artifact qualification requires a staged Portable Python pair")
-		}
-		t.Skip("a staged Portable Python pair is required")
+		image, engine = bundledpython.ImageDir(t), bundledpython.EngineDir(t)
+		_, err = os.Stat(filepath.Join(image, "image-manifest.json"))
 	}
 	testutil.FailErr(t, "locate staged image", err)
-	engine := pythonruntime.StagedEngineDir(source)
 	stage := t.TempDir()
 	testutil.FailErr(t, "stage the installed Python image",
 		run([]string{"-mode", "stage-image", "-image-source", image, "-root", stage}))

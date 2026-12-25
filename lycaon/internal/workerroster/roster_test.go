@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -22,6 +23,10 @@ import (
 type jobs map[string]*api.WorkerTask
 
 func (j jobs) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; return t, ok }
+func (j jobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j.Get(id)
+	return task, ok, nil
+}
 
 type decisions map[string]api.WorkerDecisionRequest
 
@@ -89,9 +94,19 @@ func (f *fixture) settle(t *testing.T, workerID, jobID, checkpoint string, chang
 		t.Fatalf("settle %s touched %d rounds", jobID, n)
 	}
 	testutil.FailErr(t, "settle", err)
+	var summary *api.ChangedPathSummary
+	if len(changed) > 0 {
+		entries := make([]workercompletion.ChangedEntry, 0, len(changed))
+		for _, p := range changed {
+			entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+		}
+		s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+		testutil.FailErr(t, "summarize", err)
+		summary = &s
+	}
 	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed},
+		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed, Changed: summary},
 	}}
 }
 
@@ -200,16 +215,16 @@ func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, fixer, "job-f1", "checkpoint-f1", []string{"src/enc.go"})
 
-	notice, ok, err := f.source.ResultNotice(t.Context(), "job-f1")
+	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
 	testutil.FailErr(t, "result notice", err)
-	if !ok || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
+	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
 	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) || !slices.Equal(notice["not_applied"].([]string), []string{"check the encoder too"}) {
 		t.Fatalf("notice paths/instructions = %+v", notice)
 	}
-	if _, ok, err := f.source.ResultNotice(t.Context(), "job-unknown"); ok || err != nil {
-		t.Fatalf("job without a round: ok=%v err=%v", ok, err)
+	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
+		t.Fatalf("job without a round: notice=%v err=%v", got, err)
 	}
 }
 

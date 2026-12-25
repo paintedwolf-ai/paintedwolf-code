@@ -236,10 +236,10 @@ class D1WireContractAdapterTests(unittest.TestCase):
 
         obs = map_agent_tool_result(
             "survey_repo",
-            {"ok": False, "rejection_code": "SURVEY_INVENTORY_WARMING", "fresh": False, "generation_id": "g-4"},
+            {"ok": False, "rejection_code": "SURVEY_GLOB_INVALID", "fresh": False, "generation_id": "g-4"},
         )
         self.assertFalse(obs.ok)
-        self.assertEqual(obs.rejection_code, "SURVEY_INVENTORY_WARMING")
+        self.assertEqual(obs.rejection_code, "SURVEY_GLOB_INVALID")
 
 
 class SidecarLiveSSESubscriberAndControlsTests(unittest.TestCase):

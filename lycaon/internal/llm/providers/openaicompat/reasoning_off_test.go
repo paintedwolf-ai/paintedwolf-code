@@ -48,7 +48,7 @@ func TestReasoningOffPolicyAndBudget(t *testing.T) {
 		{name: "always on", model: "accounts/fireworks/models/glm-5p3-flash", req: modelcall.CompletionRequest{Think: modelcall.ThinkOff}, want: "low"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := New("fixture", "https://example.invalid", "", nil).WithProfile(providerprofile.Fireworks())
+			p := New("fixture", "https://example.invalid", "", nil).WithProfile(profileForKind(t, "fireworks", providerprofile.Fireworks()))
 			tc.req.Model = tc.model
 			tc.req.MaxTokens = 2048
 			got := p.resolveRequestControls(tc.req, tc.model, tc.opts)

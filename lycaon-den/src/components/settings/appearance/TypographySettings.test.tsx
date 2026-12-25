@@ -39,7 +39,7 @@ const platformMock = vi.hoisted(() => vi.fn<() => "macos" | "linux" | "windows" 
 
 vi.mock("../../../platform/runtime.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../platform/runtime.ts")>();
-  return { ...actual, detectedPlatform: () => platformMock() };
+  return { ...actual, tauriPlatform: () => platformMock() };
 });
 
 /** Simulate a machine with no custom fonts. */

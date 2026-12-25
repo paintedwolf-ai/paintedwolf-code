@@ -3,9 +3,8 @@ id: COMMAND_SYNTAX_INVALID
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.diagnostic_top_level, paintedwolf.expected_form, paintedwolf.parser_expected, paintedwolf.parser_expected_closer, paintedwolf.parser_expected_following, paintedwolf.parser_invalid_utf8, paintedwolf.parser_message, paintedwolf.parser_nul_byte, paintedwolf.parser_single_quote, paintedwolf.parser_unclosed_heredoc, paintedwolf.parser_unclosed_quote, paintedwolf.parser_utf8_bom, paintedwolf.rejection_code, paintedwolf.source_column, paintedwolf.source_excerpt, paintedwolf.source_excerpt_column, paintedwolf.source_excerpt_line, paintedwolf.source_line]
 when: paintedwolf.rejection_code == "COMMAND_SYNTAX_INVALID"
 effect: block

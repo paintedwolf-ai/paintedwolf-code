@@ -10,7 +10,8 @@ import { CitationGroundingPanel } from "./CitationGroundingPanel.tsx";
 const openSourceLocation = vi.hoisted(() => vi.fn());
 const confirmAndOpenExternalLink = vi.hoisted(() => vi.fn());
 
-vi.mock("../../platform/navigation/open-source.ts", () => ({
+vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../platform/navigation/open-source.ts")>(),
   openSourceLocation,
 }));
 

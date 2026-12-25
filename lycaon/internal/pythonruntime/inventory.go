@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // ImportDisposition records the host policy for a Wasm binary import.
@@ -32,7 +34,7 @@ type WasmImportSpec struct {
 	FailureMode string            `json:"failure_mode,omitempty"`
 }
 
-// ImportAuditReport is the result of auditing a compiled Wasm module's actual
+// ImportAuditReport is the result of auditing a Wasm module's actual
 // imported functions against a declared disposition policy.
 type ImportAuditReport struct {
 	Observed   []WasmImportSpec `json:"observed"`
@@ -41,82 +43,6 @@ type ImportAuditReport struct {
 	Denied     []WasmImportSpec `json:"denied,omitempty"`
 	Undeclared []WasmImportSpec `json:"undeclared,omitempty"`
 	Passed     bool             `json:"passed"`
-}
-
-// DefaultWASIImportPolicy returns the baseline disposition table for
-// wasi_snapshot_preview1 imports used by CPython/WASI.
-func DefaultWASIImportPolicy() []WasmImportSpec {
-	const mod = "wasi_snapshot_preview1"
-	allowed := []string{
-		"args_get",
-		"args_sizes_get",
-		"clock_res_get",
-		"clock_time_get",
-		"environ_get",
-		"environ_sizes_get",
-		"fd_advise",
-		"fd_close",
-		"fd_fdstat_get",
-		"fd_fdstat_set_flags",
-		"fd_filestat_get",
-		"fd_prestat_dir_name",
-		"fd_prestat_get",
-		"fd_read",
-		"fd_readdir",
-		"fd_seek",
-		"fd_tell",
-		"fd_write",
-		"poll_oneoff",
-		"proc_exit",
-		"random_get",
-		"sched_yield",
-	}
-	mediated := []string{
-		"fd_allocate",
-		"fd_datasync",
-		"fd_filestat_set_size",
-		"fd_filestat_set_times",
-		"fd_pread",
-		"fd_pwrite",
-		"fd_renumber",
-		"fd_sync",
-		"path_create_directory",
-		"path_filestat_get",
-		"path_filestat_set_times",
-		"path_link",
-		"path_open",
-		"path_readlink",
-		"path_remove_directory",
-		"path_rename",
-		"path_symlink",
-		"path_unlink_file",
-	}
-	// Socket WASI imports are statically linked by wasi-libc in CPython 3.12;
-	// zero socket preopens are granted, so wazero returns ENOSYS/ENOTSUP.
-	noAuthoritySockets := []string{
-		"sock_accept",
-		"sock_recv",
-		"sock_send",
-		"sock_shutdown",
-	}
-	denied := []string{
-		"proc_raise",
-	}
-
-	specs := make([]WasmImportSpec, 0, len(allowed)+len(mediated)+len(noAuthoritySockets)+len(denied))
-	for _, name := range allowed {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportAllowed, Authority: "runtime"})
-	}
-	for _, name := range mediated {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportMediated, Authority: "workspace_adapter"})
-	}
-	for _, name := range noAuthoritySockets {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportMediated, Authority: "none", FailureMode: "ENOSYS/ENOTSUP (no preopened sockets)"})
-	}
-	for _, name := range denied {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportDenied, Authority: "none", FailureMode: "rejected at module load"})
-	}
-	return specs
 }
 
 // AuditObservedImports classifies an observed list of Wasm imports against a
@@ -128,15 +54,16 @@ func AuditObservedImports(observed []WasmImportSpec, policy []WasmImportSpec) *I
 	type key struct {
 		module string
 		name   string
+		kind   string
 	}
 	index := make(map[key]WasmImportSpec, len(policy))
 	for _, spec := range policy {
-		index[key{module: spec.Module, name: spec.Name}] = spec
+		index[key{module: spec.Module, name: spec.Name, kind: spec.Kind}] = spec
 	}
 
 	report := &ImportAuditReport{Passed: true}
 	for _, obs := range observed {
-		spec, declared := index[key{module: obs.Module, name: obs.Name}]
+		spec, declared := index[key{module: obs.Module, name: obs.Name, kind: obs.Kind}]
 		if !declared {
 			undeclared := WasmImportSpec{
 				Module: obs.Module, Name: obs.Name, Kind: obs.Kind, Disposition: ImportDenied,
@@ -167,15 +94,32 @@ func AuditObservedImports(observed []WasmImportSpec, policy []WasmImportSpec) *I
 	return report
 }
 
+var (
+	ErrInvalidWasmModule = errors.New("invalid wasm module")
+	ErrImportAuditFailed = errors.New("wasm import audit failed")
+)
+
 // ParseWasmImportedFunctions parses the Wasm binary Import Section (section ID 2)
 // and returns every imported function without compiling the module.
 func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
-	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:4], []byte{0x00, 0x61, 0x73, 0x6d}) {
+	imports, err := readWasmImports(wasmBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidWasmModule, err)
+	}
+	return imports, nil
+}
+
+func readWasmImports(wasmBytes []byte) ([]WasmImportSpec, error) {
+	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:8], []byte{0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0}) {
 		return nil, fmt.Errorf("invalid wasm binary header")
 	}
+	var out []WasmImportSpec
 	pos := 8
 	for pos < len(wasmBytes) {
 		secID := wasmBytes[pos]
+		if secID > 13 {
+			return nil, fmt.Errorf("unknown wasm section %d", secID)
+		}
 		pos++
 		secSize, next, err := readWasmULEB128(wasmBytes, pos)
 		if err != nil {
@@ -190,11 +134,14 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 			pos = end
 			continue
 		}
-		count, cur, err := readWasmULEB128(wasmBytes, pos)
+		if out != nil {
+			return nil, fmt.Errorf("duplicate wasm import section")
+		}
+		count, cur, err := readWasmULEB128(wasmBytes[:end], pos)
 		if err != nil {
 			return nil, fmt.Errorf("read wasm import count: %w", err)
 		}
-		out := make([]WasmImportSpec, 0, count)
+		out = make([]WasmImportSpec, 0)
 		for i := uint32(0); i < count; i++ {
 			modName, nextCur, err := readWasmName(wasmBytes, cur, end)
 			if err != nil {
@@ -213,7 +160,7 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 			cur++
 			switch kind {
 			case 0x00: // func: typeidx
-				_, cur, err = readWasmULEB128(wasmBytes, cur)
+				_, cur, err = readWasmULEB128(wasmBytes[:end], cur)
 				if err != nil {
 					return nil, fmt.Errorf("read wasm func import %d typeidx: %w", i, err)
 				}
@@ -241,40 +188,34 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 				return nil, fmt.Errorf("unsupported wasm import %d kind 0x%02x", i, kind)
 			}
 		}
-		sortImportSpecs(out)
-		return out, nil
+		if cur != end {
+			return nil, fmt.Errorf("trailing data in wasm import section")
+		}
+		pos = end
 	}
-	return nil, nil
+	sortImportSpecs(out)
+	return out, nil
 }
 
 func readWasmULEB128(b []byte, pos int) (uint32, int, error) {
-	var result uint32
-	var shift uint
-	for {
-		if pos >= len(b) {
-			return 0, pos, fmt.Errorf("unexpected EOF in LEB128")
-		}
-		v := b[pos]
-		pos++
-		result |= uint32(v&0x7f) << shift
-		if v&0x80 == 0 {
-			return result, pos, nil
-		}
-		shift += 7
-		if shift >= 35 {
-			return 0, pos, fmt.Errorf("LEB128 overflow")
-		}
+	if pos < 0 || pos > len(b) {
+		return 0, pos, fmt.Errorf("wasm offset exceeds section bounds")
 	}
+	value, n, err := readULEB128(b[pos:])
+	return value, pos + n, err
 }
 
 func readWasmName(b []byte, pos, end int) (string, int, error) {
-	n, next, err := readWasmULEB128(b, pos)
+	n, next, err := readWasmULEB128(b[:end], pos)
 	if err != nil {
 		return "", pos, err
 	}
 	strEnd := next + int(n)
 	if strEnd < next || strEnd > end {
 		return "", next, fmt.Errorf("wasm name exceeds section bounds")
+	}
+	if !utf8.Valid(b[next:strEnd]) {
+		return "", next, fmt.Errorf("invalid UTF-8 in wasm name")
 	}
 	return string(b[next:strEnd]), strEnd, nil
 }

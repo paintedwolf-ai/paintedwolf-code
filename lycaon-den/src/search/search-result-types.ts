@@ -1,4 +1,5 @@
-import type { SearchHit } from "../api/types.ts";
+import type { SearchHit, SearchHitKind } from "../api/types.ts";
+import { isSearchHitKind } from "../api/vocab-groups.generated.ts";
 
 /**
  * One family of search results. Each is a Crossbar tab, a section of
@@ -15,46 +16,69 @@ export type SearchResultType = {
   emptyLabel: string;
 };
 
-const EVIDENCE_KINDS = [
-  "evidence",
-  "claim",
-  "tool",
-  "web",
-  "artifact",
-  "outcome",
-  "network",
-] as const;
+type SearchHitKindMeta = {
+  readonly family: SearchResultTypeId | null;
+  readonly label: string;
+  readonly openTarget: "open" | "chat" | "chat_if_session";
+  readonly preview: "none" | "code" | "tool" | "prose";
+};
+
+/** Single exhaustive presentation and family table for known host hit kinds. */
+export const SEARCH_HIT_KIND_META = {
+  message: { family: "messages", label: "Message", openTarget: "chat", preview: "prose" },
+  file: { family: "files", label: "File", openTarget: "open", preview: "none" },
+  symbol: { family: "symbols", label: "Symbol", openTarget: "open", preview: "code" },
+  code: { family: "code", label: "Code", openTarget: "open", preview: "code" },
+  finding: { family: null, label: "Finding", openTarget: "open", preview: "prose" },
+  evidence: { family: "evidence", label: "Evidence", openTarget: "chat", preview: "prose" },
+  claim: { family: "evidence", label: "Claim", openTarget: "chat", preview: "prose" },
+  tool: { family: "evidence", label: "Tool", openTarget: "chat", preview: "tool" },
+  web: { family: "evidence", label: "Web", openTarget: "open", preview: "prose" },
+  artifact: { family: "evidence", label: "Artifact", openTarget: "open", preview: "prose" },
+  outcome: { family: "evidence", label: "Outcome", openTarget: "chat_if_session", preview: "prose" },
+  network: { family: "evidence", label: "Network", openTarget: "chat_if_session", preview: "prose" },
+} as const satisfies Record<SearchHitKind, SearchHitKindMeta>;
+
+export function normalizeSearchHitKind(raw: string): SearchHitKind | undefined {
+  const normalized = raw.trim().toLowerCase();
+  return isSearchHitKind(normalized) ? normalized : undefined;
+}
+
+const kindsForFamily = (family: SearchResultTypeId): readonly SearchHitKind[] =>
+  (Object.keys(SEARCH_HIT_KIND_META) as SearchHitKind[]).filter(
+    (kind) => SEARCH_HIT_KIND_META[kind].family === family,
+  );
 
 /** Tab and selector order. */
 export const SEARCH_RESULT_TYPES: readonly SearchResultType[] = [
   {
     id: "messages",
     label: "Messages",
-    kinds: ["message"],
+    kinds: kindsForFamily("messages"),
     emptyLabel: "No messages match",
   },
   {
     id: "files",
     label: "Files",
-    kinds: ["file"],
+    kinds: kindsForFamily("files"),
     emptyLabel: "No files match",
   },
   {
     id: "symbols",
     label: "Symbols",
-    kinds: ["symbol"],
+    kinds: kindsForFamily("symbols"),
     emptyLabel: "No symbols match",
   },
   {
     id: "code",
     label: "Code",
-    kinds: ["code"],
+    kinds: kindsForFamily("code"),
     emptyLabel: "No code matches",
   },
   {
     id: "evidence",
     label: "Evidence",
-    kinds: EVIDENCE_KINDS,
+    kinds: kindsForFamily("evidence"),
     emptyLabel: "No evidence matches",
   },
 ] as const;
@@ -66,7 +90,8 @@ export const SEARCH_RESULT_TYPE_BY_ID: Record<SearchResultTypeId, SearchResultTy
   >;
 
 export function hitInResultType(hit: SearchHit, id: SearchResultTypeId): boolean {
-  return SEARCH_RESULT_TYPE_BY_ID[id].kinds.includes(hit.hit_kind.trim().toLowerCase());
+  const kind = normalizeSearchHitKind(hit.hit_kind);
+  return kind !== undefined && SEARCH_HIT_KIND_META[kind].family === id;
 }
 
 export function isSearchResultTypeId(value: string): value is SearchResultTypeId {

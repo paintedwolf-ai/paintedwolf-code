@@ -17,7 +17,7 @@ describe("ProvidersPanel API key status", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue(providers),
+            listProviders: vi.fn().mockResolvedValue({ providers }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -174,6 +174,7 @@ describe("ProvidersPanel credential mode", () => {
       configured: true,
       ready_to_assign: false,
       credential_present: false,
+      credential_source: "none",
       requires_api_key: false,
       ambient_auth: "google-adc",
       features: {
@@ -276,6 +277,7 @@ describe("ProvidersPanel credential mode", () => {
       configured: false,
       ready_to_assign: false,
       credential_present: false,
+      credential_source: "none",
       requires_api_key: true,
       features: {
         tool_calls: true,

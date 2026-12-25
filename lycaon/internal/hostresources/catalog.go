@@ -432,10 +432,9 @@ func validPathTemplate(template string) bool {
 	if value == "" || len(value) > PathBytesMax || strings.ContainsRune(value, 0) {
 		return false
 	}
-	for _, token := range []string{"{home}", "{config_dir}", "{runtime_dir}"} {
-		value = strings.ReplaceAll(value, token, "/root")
-	}
-	if strings.ContainsAny(value, "{}") {
+	probe := discoveryEnvironment{homeDir: "/root", configDir: "/root", runtimeDir: "/root"}
+	value, ok := probe.bindPath(value)
+	if !ok {
 		return false
 	}
 	return strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\\`) || windowsPathPattern.MatchString(value)

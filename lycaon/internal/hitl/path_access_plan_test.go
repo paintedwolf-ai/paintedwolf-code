@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -294,17 +295,26 @@ func TestResolveApprovalOptionGrantsPathSubjectsExactly(t *testing.T) {
 	mgr.Authority.SetApprovalAuthorityInstaller(installer)
 
 	base := pathgrant.Canonical(t.TempDir())
-	subj, err := pathgrant.FileToolSubject("write", filepath.Join(base, "dir", "notes.txt"), pathgrant.AccessWrite, nil)
-	testutil.FailErr(t, "build file subject", err)
+	crossing := filepath.Join(base, "dir", "notes.txt")
 	action := testPathAction(sessionID, t.TempDir())
-	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
-	testutil.FailErr(t, "PathAccessPlan", err)
-	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
-		SessionID: sessionID, Kind: api.CheckpointKindToolApproval, Title: plan.Subject.Title,
+	action.Invocation.Files = append(action.Invocation.Files, crossing)
+	decision := &gate.Decision{
+		Primary: api.GateOutsideRootsWrite,
+		File:    &gate.FileTarget{Path: crossing, Mode: gate.ModeWrite, OutsideRoots: true},
+	}
+	req := hitl.CheckpointRequest{
+		SessionID: sessionID, Kind: api.CheckpointKindToolApproval, Title: "Review file access",
 		ToolCallID: "call-exact", ProjectID: action.Scope.ProjectID, Type: hitl.DecisionTypeApprove,
-		ProposedAction: &action, ApprovalPlan: plan,
-	})
+		ProposedAction: &action, Decision: decision,
+	}
+	plan, err := hitl.CompileCheckpointApprovalPlan(req)
+	testutil.FailErr(t, "compile filesystem crossing", err)
+	resp, err := mgr.RequestCheckpoint(ctx, req)
 	testutil.FailErr(t, "RequestCheckpoint", err)
+
+	// Resolution must use only the stored subject.
+	decision.File = nil
+	action.Invocation.Files = nil
 
 	var lease string
 	for _, option := range plan.Options {
@@ -321,10 +331,72 @@ func TestResolveApprovalOptionGrantsPathSubjectsExactly(t *testing.T) {
 	var granted []string
 	for _, delta := range installer.installed[0].Authority {
 		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			if p := delta.Grant.Predicate.Path; p.Access != pathgrant.AccessWrite || p.Tree {
+				t.Fatalf("reloaded grant changed scope: %+v", p)
+			}
 			granted = append(granted, delta.Grant.Predicate.Path.Path)
 		}
 	}
-	if len(granted) != 1 || granted[0] != subj.Path {
-		t.Fatalf("granted paths = %v, want exactly %q", granted, subj.Path)
+	if len(granted) != 1 || granted[0] != crossing {
+		t.Fatalf("granted paths = %v, want exactly %q", granted, crossing)
+	}
+}
+
+func TestPathAccessPlanPreservesRequestedSpellingAtRungZeroAndClearsOnWiden(t *testing.T) {
+	realParent := t.TempDir()
+	resolvedParent, err := filepath.EvalSymlinks(realParent)
+	testutil.FailErr(t, "resolve real parent", err)
+	realDir := filepath.Join(realParent, "nested")
+	testutil.FailErr(t, "create nested dir", os.MkdirAll(realDir, 0o755))
+	aliasParent := filepath.Join(t.TempDir(), "alias")
+	testutil.FailErr(t, "create alias symlink", os.Symlink(realParent, aliasParent))
+	aliasedFile := filepath.Join(aliasParent, "nested", "notes.txt")
+	wantCanonical := filepath.Join(resolvedParent, "nested", "notes.txt")
+
+	for _, tc := range []struct {
+		name         string
+		rung         int
+		wantPath     string
+		wantApproved string
+	}{
+		{name: "rung 0 preserves granted spelling", rung: 0, wantPath: wantCanonical, wantApproved: aliasedFile},
+		{name: "widened rung clears child spelling", rung: 1, wantPath: filepath.Join(resolvedParent, "nested"), wantApproved: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sqlDB, mgr, sessionID := newTestManager(t)
+			ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+			insertSession(t, sqlDB, sessionID)
+			installer := &spyPathInstaller{}
+			mgr.Authority.SetApprovalAuthorityInstaller(installer)
+
+			subj, err := pathgrant.FileToolSubject("write", aliasedFile, pathgrant.AccessWrite, nil)
+			testutil.FailErr(t, "build aliased file subject", err)
+			action := testPathAction(sessionID, t.TempDir())
+			plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
+			testutil.FailErr(t, "PathAccessPlan", err)
+			resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+				SessionID: sessionID, Kind: api.CheckpointKindToolApproval, Title: plan.Subject.Title,
+				ToolCallID: "call-alias", ProjectID: action.Scope.ProjectID, Type: hitl.DecisionTypeApprove,
+				ProposedAction: &action, ApprovalPlan: plan,
+			})
+			testutil.FailErr(t, "RequestCheckpoint", err)
+
+			var lease string
+			for _, option := range plan.Options {
+				if option.Kind == hitl.ApprovalOptionLease && !option.Disabled {
+					lease = option.ID
+					break
+				}
+			}
+			_, err = mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, resp.CheckpointID, lease, hitl.HumanApproval().WithPathRungs([]int{tc.rung}))
+			testutil.FailErr(t, "ResolveApprovalOptionBy", err)
+			if len(installer.installed) != 1 || len(installer.installed[0].Authority) != 1 || installer.installed[0].Authority[0].Grant == nil {
+				t.Fatalf("unexpected installed option: %+v", installer.installed)
+			}
+			g := installer.installed[0].Authority[0].Grant
+			if g.Predicate.Path == nil || g.Predicate.Path.Path != tc.wantPath || g.ApprovedPath != tc.wantApproved {
+				t.Fatalf("grant path=%+v approved=%q, want path=%q approved=%q", g.Predicate.Path, g.ApprovedPath, tc.wantPath, tc.wantApproved)
+			}
+		})
 	}
 }

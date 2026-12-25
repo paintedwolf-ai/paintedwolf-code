@@ -10,9 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/worker"
+
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,11 +36,11 @@ func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := s.workerCancel.CancelJob(r.Context(), id, ""); err != nil {
 		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && reject.Code == worker.WorkerCancelNotFoundCode {
+		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelNotFound {
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 			return
 		}
-		if errors.As(err, &reject) && reject.Code == worker.WorkerCancelTerminalCode {
+		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotCancelable, "the worker can no longer be canceled")
 			return
 		}

@@ -463,11 +463,37 @@ func TestScreenedSecretsAreRedactedOnceAndMatchOutputCopy(t *testing.T) {
 	}
 }
 
+// For every output budget tier, and at each tier's edges, the delivered
+// receipt fits the budget with the stream window taking what the receipt's own
+// fields leave; the durable window equals the model's after recorder reopen,
+// and an incomplete descriptor is rejected.
 func TestDeliveryWindowSurvivesRecorderReopenAndRejectsIncompleteDescriptor(t *testing.T) {
+	windows := []int{0, 1, 16000, 32768, 32769, 127999, 128000, 1 << 20}
+	largest, tiers := 0, map[int]bool{}
+	for _, window := range windows {
+		largest = max(largest, command.CommandOutputBudget(window))
+		tiers[command.CommandOutputBudget(window)] = true
+	}
+	if len(tiers) < 3 {
+		t.Fatalf("context windows reach budgets %v; want every tier", tiers)
+	}
+	const line = "line for retained output\n"
+	// Every tier truncates: the stream is several times the largest budget.
+	body := strings.Repeat(line, 4*largest/len(line))
+	for _, contextWindow := range windows {
+		t.Run(fmt.Sprint(contextWindow), func(t *testing.T) {
+			deliveryWindowAtContext(t, contextWindow, body)
+		})
+	}
+}
+
+func deliveryWindowAtContext(t *testing.T, contextWindow int, body string) {
 	f := newOutputDeliveryFixture(t)
 	immediate := &tools.ToolInvocationOut{}
-	f.Context = func(_ string, tc *tools.ToolContext) { tc.Host.ModelContextWindow = 16000; tc.Effects.Out = immediate }
-	body := strings.Repeat("line for retained output\n", 2000)
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.ModelContextWindow = contextWindow
+		tc.Effects.Out = immediate
+	}
 	testutil.FailErr(t, "write window fixture", os.WriteFile(filepath.Join(f.Dir, "window.txt"), []byte(body), 0600))
 	raw, err := f.Call(t, t.Context(), "cat window.txt")
 	testutil.FailErr(t, "produce window", err)
@@ -478,8 +504,14 @@ func TestDeliveryWindowSurvivesRecorderReopenAndRejectsIncompleteDescriptor(t *t
 	reopened := invocation.NewSQLRecorder(f.Database)
 	page, err := reopened.ReadProgramPage(t.Context(), f.Session, outcome.ProgramID, "", 10)
 	testutil.FailErr(t, "read reopened receipt", err)
-	if !reflect.DeepEqual(page.Program.Outputs, outcome.Outputs) || len(page.Program.Outputs) != 1 || page.Program.Outputs[0].InlineBudgetBytes != 12<<10 {
+	if !reflect.DeepEqual(page.Program.Outputs, outcome.Outputs) || len(page.Program.Outputs) != 1 {
 		t.Fatalf("durable windows=%+v model windows=%+v", page.Program.Outputs, outcome.Outputs)
+	}
+	budget := command.CommandOutputBudget(contextWindow)
+	window := outcome.Outputs[0]
+	inline := window.HeadEndByte + window.TotalBytes - window.TailStartByte
+	if !window.Truncated || window.InlineBudgetBytes <= 0 || window.InlineBudgetBytes > budget || inline > int64(window.InlineBudgetBytes) || len(raw) > budget {
+		t.Fatalf("window=%+v inline=%d receipt=%d budget=%d", window, inline, len(raw), budget)
 	}
 	_, err = f.Database.ExecContext(t.Context(), `UPDATE invocation_program_outputs SET preview_truncated=1 WHERE program_id=? AND reference=?`, outcome.ProgramID, "output:program:"+outcome.ProgramID+":window:stdout")
 	testutil.FailErr(t, "damage descriptor preview", err)

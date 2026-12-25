@@ -111,6 +111,7 @@ type Prepared struct {
 	Operation string
 	Mode      string
 	Argv      commandprogram.BoundArgv
+	operands  queryOperands
 	Review    commandprogram.ArgvReview
 	owners    *Owners
 	program   Program
@@ -125,13 +126,8 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 }
 
 func queryMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) string {
-	if mode, ok := commandmode.SelectMultiMode(spec, bound); ok {
-		return mode
-	}
-	if len(spec.Effects) == 1 {
-		return spec.Effects[0].Mode
-	}
-	return ""
+	mode, _ := commandmode.SelectMode(spec, bound)
+	return mode
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
@@ -157,14 +153,15 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	if command == "jq-edit" {
 		review.PairSinks = map[string]string{"--arg": editVarsSlot}
 	}
-	review.PathTargets = queryPathTargets(bound, program.Paths)
-	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+	operands := readOperands(context.Background(), bound, program.Paths)
+	review.PathTargets = queryPathTargets(bound, operands)
+	return Prepared{Operation: o.ops[command], Mode: mode, Argv: bound, operands: operands, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if p.run == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("query invocation is not prepared")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("query invocation is not prepared")
 	}
 	inv := newInvocation(ctx, p, tc, streams)
 	defer func() {
@@ -188,7 +185,7 @@ func (o *Owners) Invoke(ctx context.Context, tc tools.ToolContext, program Progr
 	//nolint:contextcheck // Query target preparation uses the bound ProgramPaths frame context.
 	prepared, err := o.Prepare(program, request)
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
 		}

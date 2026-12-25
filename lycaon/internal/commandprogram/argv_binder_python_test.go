@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -12,13 +13,14 @@ func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 	t.Parallel()
 	// Interpreter grammar is exercised through an explicit declaration.
 	spec := toolcontract.CommandSpecification{
-		Name:    "python",
-		Aliases: []string{"python3"},
+		Name:          "python",
+		Aliases:       []string{"python3"},
+		OptionGrammar: toolcontract.OptionGrammarInterpreter,
 		Forms: []toolcontract.OptionForm{
 			{Spellings: []string{"-u"}},
 			{Spellings: []string{"-B"}},
-			{Spellings: []string{"-c"}, Arity: 1, ValueRole: "code"},
-			{Spellings: []string{"-m"}, Arity: 1, ValueRole: "module"},
+			{Spellings: []string{"-c"}, Arity: 1, ValueRole: "code", TerminatesOptions: true},
+			{Spellings: []string{"-m"}, Arity: 1, ValueRole: "module", TerminatesOptions: true},
 		},
 	}
 
@@ -70,7 +72,7 @@ func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 
 	_, err := (CatalogBinder{}).Bind(spec, argvFields("python3", "--not-a-version-1-option"))
 	var argvErr *ArgvError
-	if !errors.As(err, &argvErr) || argvErr.Code != argvOptionUnsupported {
+	if !errors.As(err, &argvErr) || argvErr.Code.String() != policycode.CommandOptionUnsupported.String() {
 		t.Fatalf("unsupported interpreter option returned %v", err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -287,15 +288,22 @@ func TestHTTPDebugMiddlewareDetectsAResponseThatCrossesTheCapInAnotherWrite(t *t
 	}
 }
 
-func TestRedactHTTPBodyCoversEverySecretFieldName(t *testing.T) {
-	for _, name := range SecretFieldNames() {
-		body := `{"provider":"anthropic","` + name + `":"sk-live-must-not-appear"}`
-		got := RedactCaptureText(body)
-		if strings.Contains(got, "sk-live-must-not-appear") {
-			t.Errorf("RedactCaptureText left %q in cleartext: %s", name, got)
-		}
-		if !strings.Contains(got, `"provider":"anthropic"`) {
-			t.Errorf("RedactCaptureText for %q destroyed non-secret context: %s", name, got)
+func TestRedactHTTPBodyCoversEveryCredentialName(t *testing.T) {
+	names := credentialname.Bundled().Names(credentialname.Field)
+	if len(names) == 0 {
+		t.Fatal("no credential fields selected")
+	}
+	// Equal, ordinary values distinguish key-based redaction from token detection.
+	const value = "ordinary-field-value"
+	for _, name := range names {
+		raw, err := json.Marshal(map[string]string{"provider": value, name: value})
+		testutil.FailErr(t, "encode capture", err)
+		for _, capture := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw)} {
+			var fields map[string]string
+			testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(capture), &fields))
+			if fields[name] != redacted || fields["provider"] != value || len(fields) != 2 {
+				t.Errorf("credential field %q was not selectively redacted", name)
+			}
 		}
 	}
 }
@@ -499,5 +507,73 @@ func TestDeclaredCredentialBodyRedactsEveryLeafShape(t *testing.T) {
 	}
 	if !strings.Contains(declared, `"nested"`) || !strings.Contains(declared, `"pin"`) {
 		t.Fatalf("declared credential body lost its shape: %s", declared)
+	}
+}
+
+func TestCredentialFieldBoundariesAcrossCaptureFormats(t *testing.T) {
+	for field, want := range map[string]string{
+		"appKey": redacted, "xApiKey": redacted, "subscriptionKey": redacted, "authorizationHeader": redacted,
+		"key": "ordinary", "workspace_key": "ordinary", "monkey": "ordinary", "keyboard": "ordinary", "hockeyScore": "ordinary",
+	} {
+		for _, shape := range []string{field + "=", "--" + field + " "} {
+			if got := RedactString(shape + "ordinary"); got != shape+want {
+				t.Errorf("capture %q, want %q", got, shape+want)
+			}
+		}
+		raw, err := json.Marshal(map[string]string{field: "ordinary"})
+		testutil.FailErr(t, "encode", err)
+		for _, capture := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw)} {
+			var fields map[string]string
+			testutil.FailErr(t, "decode", json.Unmarshal([]byte(capture), &fields))
+			if fields[field] != want {
+				t.Errorf("capture %q, want %q for %q", capture, want, field)
+			}
+		}
+	}
+}
+
+func TestCaptureProtectsEscapedValuesAndInterleavedFlags(t *testing.T) {
+	const value = "begin\\\"end-marker"
+	for _, name := range catalogFieldCredentialNames() {
+		raw, err := json.Marshal(map[string]any{"nested": []any{map[string]string{name: value}}, "ordinary": "keep"})
+		testutil.FailErr(t, "encode capture", err)
+		for _, got := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw), strings.TrimPrefix(RedactCaptureText("debug "+string(raw)), "debug ")} {
+			if !json.Valid([]byte(got)) || strings.Contains(got, "end-marker") || !strings.Contains(got, redacted) || !strings.Contains(got, "keep") {
+				t.Errorf("%q lost capture boundaries: %q", name, got)
+			}
+		}
+		const id = "9223372036854775807"
+		nested, err := json.Marshal(map[string]any{"id": json.Number(id), "body": string(raw)})
+		testutil.FailErr(t, "encode nested capture", err)
+		var decoded struct {
+			ID   json.Number
+			Body string
+		}
+		testutil.FailErr(t, "decode nested capture", json.Unmarshal([]byte(RedactCaptureJSON(nested)), &decoded))
+		if decoded.ID.String() != id || !json.Valid([]byte(decoded.Body)) || strings.Contains(decoded.Body, "end-marker") || !strings.Contains(decoded.Body, redacted) {
+			t.Errorf("nested capture lost identity or protection for %q: %+v", name, decoded)
+		}
+		for _, separator := range []string{" ", "="} {
+			input := "run --verbose --" + name + separator + "sensitive-marker --next"
+			if got := RedactString(input); got != strings.Replace(input, "sensitive-marker", redacted, 1) {
+				t.Errorf("%q lost flag boundaries: %q", name, got)
+			}
+		}
+	}
+}
+
+func TestCapturePreservesUnscreenedJSONSpans(t *testing.T) {
+	const ordinary = " \n[ { \"z\":\"<>&\", \"a\":1.0, \"z\":\"\\u0041\" } ]\t"
+	if got := RedactCaptureText(ordinary); got != ordinary {
+		t.Fatalf("ordinary content changed to %q", got)
+	}
+	for _, field := range catalogFieldCredentialNames() {
+		member := `"` + field + `" : `
+		doc := "{ " + member + "123, " + member + `{"nested":true}, "body":` + ordinary + "}"
+		masked := member + `"` + redacted + `"`
+		want := "{ " + masked + ", " + masked + `, "body":` + ordinary + "}"
+		if got := RedactCaptureJSON([]byte(doc)); got != want {
+			t.Errorf("field %q changed surrounding bytes: %q", field, got)
+		}
 	}
 }

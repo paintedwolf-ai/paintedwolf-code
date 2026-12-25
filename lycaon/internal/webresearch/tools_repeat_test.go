@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -31,7 +32,7 @@ func TestWebSearchRaisesDuplicateQueryFromRepeatFact(t *testing.T) {
 		if result.RepeatSearch {
 			repeats++
 		}
-		if got := out.Facts.HasCode(webSearchDuplicateQueryCode); got != result.RepeatSearch {
+		if got := out.Facts.HasCode(policycode.WebSearchDuplicateQuery); got != result.RepeatSearch {
 			t.Fatalf("duplicate-query raised = %v, result repeat = %v", got, result.RepeatSearch)
 		}
 	}

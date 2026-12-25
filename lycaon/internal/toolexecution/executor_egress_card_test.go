@@ -82,8 +82,8 @@ func TestConcurrentHostsFromOneCommandAskSeparately(t *testing.T) {
 	}
 	named := map[string]bool{}
 	for _, req := range reqs {
-		if req.DeclaredEndpoints != nil {
-			t.Fatalf("an observed host was folded into a set: %+v", req.DeclaredEndpoints)
+		if hitl.PayloadAs[*hitl.DeclaredEndpoints](req.Payload) != nil {
+			t.Fatalf("an observed host was folded into a set: %+v", hitl.PayloadAs[*hitl.DeclaredEndpoints](req.Payload))
 		}
 		plan, err := hitl.CompileCheckpointApprovalPlan(req)
 		testutil.FailErr(t, "compile plan", err)

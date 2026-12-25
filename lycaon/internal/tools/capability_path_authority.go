@@ -4,9 +4,10 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -22,7 +23,7 @@ func ValidateCapabilityPathAuthority(args map[string]any, scratch, output string
 			if _, err := confine.CaptureControlPlaneAccess(path, confine.AccessRead, scope); err == nil {
 				continue
 			}
-			return &toolrejection.ToolReject{Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": path, "capability": "read_path"}}
+			return &toolrejection.ToolReject{Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": path, "capability": "read_path"}}
 		}
 	}
 	for _, root := range request.WriteRoots {
@@ -33,7 +34,7 @@ func ValidateCapabilityPathAuthority(args map[string]any, scratch, output string
 					continue
 				}
 			}
-			return &toolrejection.ToolReject{Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": root, "capability": "write_root"}}
+			return &toolrejection.ToolReject{Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": root, "capability": "write_root"}}
 		}
 	}
 	return nil

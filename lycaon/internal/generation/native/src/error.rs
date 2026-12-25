@@ -1,5 +1,20 @@
 //! Error types for the generation service.
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidOutputToken {
+    Control(u32),
+    NonControl,
+}
+
+impl std::fmt::Display for InvalidOutputToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Control(token) => write!(f, "control token {token}"),
+            Self::NonControl => f.write_str("non-control token"),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("checkpoint: {0}")]
@@ -12,6 +27,11 @@ pub enum Error {
     Device(String),
     #[error("protocol: {0}")]
     Protocol(String),
+    #[error("protocol: output {kind} is invalid in {state}")]
+    InvalidOutputToken {
+        kind: InvalidOutputToken,
+        state: String,
+    },
     #[error("capacity: {0}")]
     Capacity(String),
     #[error("mlx: {0}")]

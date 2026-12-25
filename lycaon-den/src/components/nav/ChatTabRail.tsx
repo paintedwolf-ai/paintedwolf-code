@@ -7,7 +7,8 @@ import type { OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { projectWatchesFor } from "../../watches/watches-store.ts";
-import { sessionExportOverflowItems, messagesHaveExportableTranscript } from "../../session/session-export-menu.ts";
+import { sessionExportOverflowItems } from "../../session/session-export-menu.ts";
+import { hasDenTranscriptMessages } from "../../chat/transcript/projection/message-transcript.ts";
 import { exportSessionTranscript } from "../../settings/storage/data-backup-actions.ts";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { BrowseOverflowMenu } from "../browse/BrowseOverflowMenu.tsx";
@@ -71,13 +72,18 @@ export function ChatTabRail(props: ChatTabRailProps) {
   );
 
   const canExportConversation = createMemo(() =>
-    messagesHaveExportableTranscript(props.appStore.state.messages),
+    hasDenTranscriptMessages(props.appStore.state.messages),
   );
 
   const onExportConversation = (format: "md" | "json") => {
     const client = getLycaonClient();
     if (!client) return;
-    void exportSessionTranscript(client, props.sessionId, format);
+    void exportSessionTranscript(
+      client,
+      props.sessionId,
+      format,
+      props.appStore.state.currentSession?.project_id ?? "",
+    );
   };
 
   const pairedRestore = () => props.navCollapsed && props.conversationSeam != null &&

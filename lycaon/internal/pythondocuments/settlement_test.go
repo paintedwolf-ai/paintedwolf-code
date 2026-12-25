@@ -257,3 +257,164 @@ func TestPartialMultiFileCommitFifthTargetConflicts(t *testing.T) {
 		t.Fatalf("decoded PublicationRecord mismatch: %+v", decoded)
 	}
 }
+
+func TestSettlePublishesCreateDeleteMkdirAndDirectoryMove(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryDocumentStore()
+	store.SetSaved("r1", "", "obsolete.txt", []byte("bye"), 0o644)
+	store.SetDir("r1", "", "olddir", 0o755)
+
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-ops",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "r1", Label: "main", Default: true}},
+	})
+
+	f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "fresh.txt",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open fresh.txt: %s", errno)
+	}
+	_, _ = f.Write([]byte("new-content"))
+	_ = f.Close()
+
+	if errno := adapter.Unlink(ctx, "obsolete.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Unlink obsolete.txt: %s", errno)
+	}
+	if errno := adapter.Mkdir(ctx, "newdir", 0o755); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Mkdir newdir: %s", errno)
+	}
+	if errno := adapter.Rename(ctx, "olddir", "moveddir"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename olddir -> moveddir: %s", errno)
+	}
+
+	report, err := adapter.Settle(ctx, true)
+	testutil.FailErr(t, "Settle create/delete/mkdir/dir-move", err)
+	if len(report.Conflicts) != 0 {
+		t.Fatalf("unexpected conflicts: %+v", report.Conflicts)
+	}
+	seenOps := map[string]bool{}
+	for _, call := range store.PublishLog() {
+		if call.Conflict {
+			t.Fatalf("unexpected conflict call in PublishLog: %+v", call)
+		}
+		seenOps[call.Operation] = true
+	}
+	for _, want := range []string{
+		pythonruntime.WorkspaceCreate,
+		pythonruntime.WorkspaceDelete,
+		pythonruntime.WorkspaceMkdir,
+		pythonruntime.WorkspaceMove,
+	} {
+		if !seenOps[want] {
+			t.Fatalf("PublishLog missing operation %q: %+v", want, store.PublishLog())
+		}
+	}
+	if saved, ok := store.SavedBytes("r1", "", "fresh.txt"); !ok || string(saved) != "new-content" {
+		t.Fatalf("fresh.txt = (%q, %v), want (new-content, true)", string(saved), ok)
+	}
+	if _, ok := store.SavedBytes("r1", "", "obsolete.txt"); ok {
+		t.Fatal("obsolete.txt still present after settled delete")
+	}
+}
+
+func TestSettleConflictsAcrossDeleteMkdirAndMove(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("delete_conflict", func(t *testing.T) {
+		store := NewMemoryDocumentStore()
+		store.SetSaved("r1", "", "victim.txt", []byte("v1"), 0o644)
+		adapter := NewOverlayAdapter(OverlayConfig{
+			Store: store,
+			Roots: []RootSpec{{ID: "r1", Label: "main", Default: true}},
+		})
+		if errno := adapter.Unlink(ctx, "victim.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Unlink: %s", errno)
+		}
+		store.BeforePublish = func(op string, target pythonruntime.CanonicalTarget) {
+			if op == pythonruntime.WorkspaceDelete && target.RelPath == "victim.txt" {
+				store.SetSaved("r1", "", "victim.txt", []byte("v2"), 0o644)
+			}
+		}
+		report, err := adapter.Settle(ctx, true)
+		if err == nil || len(report.Conflicts) != 1 {
+			t.Fatalf("Settle delete conflict = (%+v, %v), want 1 conflict", report, err)
+		}
+		if logs := store.PublishLog(); len(logs) != 1 || logs[0].Operation != pythonruntime.WorkspaceDelete || !logs[0].Conflict {
+			t.Fatalf("PublishLog = %+v, want conflict delete", logs)
+		}
+	})
+
+	t.Run("mkdir_conflict", func(t *testing.T) {
+		store := NewMemoryDocumentStore()
+		adapter := NewOverlayAdapter(OverlayConfig{
+			Store: store,
+			Roots: []RootSpec{{ID: "r1", Label: "main", Default: true}},
+		})
+		if errno := adapter.Mkdir(ctx, "race-dir", 0o755); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Mkdir: %s", errno)
+		}
+		store.BeforePublish = func(op string, target pythonruntime.CanonicalTarget) {
+			if op == pythonruntime.WorkspaceMkdir && target.RelPath == "race-dir" {
+				store.SetDir("r1", "", "race-dir", 0o755)
+			}
+		}
+		report, err := adapter.Settle(ctx, true)
+		if err == nil || len(report.Conflicts) != 1 {
+			t.Fatalf("Settle mkdir conflict = (%+v, %v), want 1 conflict", report, err)
+		}
+		if logs := store.PublishLog(); len(logs) != 1 || logs[0].Operation != pythonruntime.WorkspaceMkdir || !logs[0].Conflict {
+			t.Fatalf("PublishLog = %+v, want conflict mkdir", logs)
+		}
+	})
+
+	t.Run("move_source_conflict", func(t *testing.T) {
+		store := NewMemoryDocumentStore()
+		store.SetSaved("r1", "", "src.txt", []byte("orig"), 0o644)
+		adapter := NewOverlayAdapter(OverlayConfig{
+			Store: store,
+			Roots: []RootSpec{{ID: "r1", Label: "main", Default: true}},
+		})
+		if errno := adapter.Rename(ctx, "src.txt", "dst.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename: %s", errno)
+		}
+		store.BeforePublish = func(op string, target pythonruntime.CanonicalTarget) {
+			if op == pythonruntime.WorkspaceMove && target.RelPath == "dst.txt" {
+				store.SetSaved("r1", "", "src.txt", []byte("concurrent-src"), 0o644)
+			}
+		}
+		report, err := adapter.Settle(ctx, true)
+		if err == nil || len(report.Conflicts) != 1 {
+			t.Fatalf("Settle move source conflict = (%+v, %v), want 1 conflict", report, err)
+		}
+		if logs := store.PublishLog(); len(logs) != 1 || logs[0].Operation != pythonruntime.WorkspaceMove || !logs[0].Conflict {
+			t.Fatalf("PublishLog = %+v, want conflict move", logs)
+		}
+	})
+
+	t.Run("move_target_conflict", func(t *testing.T) {
+		store := NewMemoryDocumentStore()
+		store.SetSaved("r1", "", "src.txt", []byte("orig"), 0o644)
+		adapter := NewOverlayAdapter(OverlayConfig{
+			Store: store,
+			Roots: []RootSpec{{ID: "r1", Label: "main", Default: true}},
+		})
+		if errno := adapter.Rename(ctx, "src.txt", "dst.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename: %s", errno)
+		}
+		store.BeforePublish = func(op string, target pythonruntime.CanonicalTarget) {
+			if op == pythonruntime.WorkspaceMove && target.RelPath == "dst.txt" {
+				store.SetSaved("r1", "", "dst.txt", []byte("concurrent-dst"), 0o644)
+			}
+		}
+		report, err := adapter.Settle(ctx, true)
+		if err == nil || len(report.Conflicts) != 1 {
+			t.Fatalf("Settle move target conflict = (%+v, %v), want 1 conflict", report, err)
+		}
+		if logs := store.PublishLog(); len(logs) != 1 || logs[0].Operation != pythonruntime.WorkspaceMove || !logs[0].Conflict {
+			t.Fatalf("PublishLog = %+v, want conflict move", logs)
+		}
+	})
+}

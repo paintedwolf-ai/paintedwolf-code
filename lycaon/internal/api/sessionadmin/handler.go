@@ -1,6 +1,8 @@
 package sessionadmin
 
 import (
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/promptadmin"
@@ -84,11 +86,14 @@ type Lifecycle struct {
 	Sessions        *session.Host
 	Settings        *settings.Service
 	SessionStore    sessionstore.SessionRepository
+	TranscriptStore sessionstore.TranscriptRepository
 	Workflows       *workflow.RunManager
 	background      *taskgroup.Group
-	responses       *httpio.Responder
-	sourceWatch     *sourceapi.Watch
-	sourceWorkspace *sourceapi.Workspace
+	// databaseOperations holds each databaseOperation that runs or was checked.
+	databaseOperations sync.Map
+	responses          *httpio.Responder
+	sourceWatch        *sourceapi.Watch
+	sourceWorkspace    *sourceapi.Workspace
 }
 
 type Navigation struct {
@@ -135,7 +140,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	)
 	h := Handler{}
 	h.Bootstrap = &Bootstrap{Checkpoints: deps.Checkpoints, EventPublisher: deps.EventPublisher, Events: deps.Events, Preview: deps.Preview, ProgressStore: deps.ProgressStore, SessionView: deps.SessionView, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Tasks: deps.Tasks, responses: responses}
-	h.Lifecycle = &Lifecycle{Events: deps.Events, Git: deps.Git, LLMService: deps.LLMService, ProjectRules: deps.ProjectRules, Projects: deps.Projects, Prompt: deps.Prompt.Queue, SessionView: deps.SessionView, Sessions: deps.Sessions, Settings: deps.Settings, SessionStore: deps.Store.Sessions, Workflows: deps.Workflows, background: background, responses: responses, sourceWatch: deps.Sources.Watch, sourceWorkspace: deps.Sources.Workspace}
+	h.Lifecycle = &Lifecycle{Events: deps.Events, Git: deps.Git, LLMService: deps.LLMService, ProjectRules: deps.ProjectRules, Projects: deps.Projects, Prompt: deps.Prompt.Queue, SessionView: deps.SessionView, Sessions: deps.Sessions, Settings: deps.Settings, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, Workflows: deps.Workflows, background: background, responses: responses, sourceWatch: deps.Sources.Watch, sourceWorkspace: deps.Sources.Workspace}
 	h.Navigation = &Navigation{Branches: deps.Branches, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Tasks: deps.Tasks, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses, sourceWorkspace: deps.Sources.Workspace}
 	h.Recovery = &Recovery{Sessions: deps.Sessions, responses: responses}
 	h.Rewind = &Rewind{Sessions: deps.Sessions, responses: responses}

@@ -8,6 +8,7 @@ components:
       - kind
       - configured
       - credential_present
+      - credential_source
       - requires_api_key
       - features
       - models
@@ -132,9 +133,17 @@ components:
           - stale
           - unavailable
           description: models.dev document freshness for catalog merge.
+        bundled_runtime:
+          type: boolean
+          description: >
+            True when this provider uses the bundled local generation runtime
+            (derived from provider-kinds.yaml), independent of local_runtime
+            status availability.
         local_runtime:
           x-go-pointer: true
           $ref: local-runtime.yaml#/components/schemas/LocalGenerationStatus
+        picker_group:
+          $ref: ../provider-picker-group.generated.yaml#/components/schemas/ProviderPickerGroup
         discovery_status:
           type: string
           enum:
@@ -185,6 +194,23 @@ components:
             - macos
             - windows
             - linux
+        picker_group:
+          $ref: ../provider-picker-group.generated.yaml#/components/schemas/ProviderPickerGroup
+        requires_deployments:
+          type: boolean
+          description: >
+            True when this kind's model ids are the person's deployment names,
+            so a new instance needs at least one. Omitted means false.
+        requires_account_id:
+          type: boolean
+          description: >
+            True when this kind's endpoint names the person's account. Omitted
+            means false.
+        api_key_optional:
+          type: boolean
+          description: >
+            True when the person chooses whether this kind's endpoint needs an
+            API key. Omitted means false.
     ProviderEndpointStyle:
       type: string
       enum:
@@ -405,6 +431,7 @@ components:
       type: object
       required:
       - id
+      - kind
       additionalProperties: false
       properties:
         id:
@@ -413,7 +440,7 @@ components:
           description: Instance id the caller chooses; unique among provider instances.
         kind:
           type: string
-          description: Provider type for this instance, immutable afterward. Defaults to the instance id.
+          description: Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
         base_url:
           type: string
           description: Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
@@ -482,6 +509,20 @@ components:
           description: Configured model overrides. Null clears stored overrides so live discovery supplies available models.
           items:
             $ref: "#/components/schemas/ProviderModelConfig"
+    ModelRuleWarning:
+      x-go-generate: true
+      type: object
+      required: [table, index, reason]
+      additionalProperties: false
+      properties:
+        table:
+          $ref: ../model-rule-table.generated.yaml#/components/schemas/ModelRuleTable
+        index:
+          type: integer
+          minimum: 0
+          description: Zero-based rule position within this table.
+        reason:
+          $ref: ../model-rule-warning-reason.generated.yaml#/components/schemas/ModelRuleWarningReason
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -493,6 +534,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProviderMeta"
+    ModelRuleWarningListResponse:
+      x-go-generate: true
+      type: object
+      required:
+      - model_rule_warnings
+      additionalProperties: false
+      properties:
+        model_rule_warnings:
+          type: array
+          description: Device rule locations needing repair. Selector values stay private.
+          items:
+            $ref: "#/components/schemas/ModelRuleWarning"
     ProviderKindListResponse:
       x-go-generate: true
       type: object

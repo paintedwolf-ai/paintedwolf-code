@@ -3,7 +3,6 @@ package survey
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -17,16 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/docrefs"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"golang.org/x/mod/modfile"
 )
 
 const callSiteExcerptMaxRunes = 120
-
-// fitDocExts identifies documentation targets by extension.
-
-var fitDocExts = map[string]bool{
-	".md": true, ".markdown": true, ".txt": true, ".rst": true, ".adoc": true,
-}
 
 // gatherFitEdges builds one-hop context for single-file summaries.
 
@@ -57,17 +51,10 @@ func (g *summaryRelations) gatherFitEdges(
 	if target == nil {
 		return summarize.FitEdges{}, nil
 	}
-	if isFitDocTarget(target.RelPath, target.Language) {
+	if grammars.IsProseFilename(target.RelPath) {
 		return summarize.FitEdges{Neighbors: g.fitDocNeighbors(ctx, *target)}, nil
 	}
 	return g.fitCodeEdges(ctx, *target)
-}
-
-func isFitDocTarget(rel, language string) bool {
-	if strings.EqualFold(strings.TrimSpace(language), "markdown") {
-		return true
-	}
-	return fitDocExts[strings.ToLower(filepath.Ext(rel))]
 }
 
 func (g *summaryRelations) fitDocNeighbors(ctx context.Context, target summarize.StructureCandidate) []summarize.PackNeighbor {
@@ -141,8 +128,8 @@ func (g *summaryRelations) resolveDocRef(ctx context.Context, docDir, tok string
 		if err != nil {
 			continue
 		}
-		info, err := os.Stat(resolved.Abs)
-		if err != nil || info.IsDir() {
+		info, err := g.access.reads.Stat(resolved)
+		if err != nil || info.Mode.IsDir() {
 			continue
 		}
 		return resolved.DisplayPath, true
@@ -324,10 +311,8 @@ func outboundImportModules(ctx context.Context, rel string, content []byte) []st
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range refs {
-		switch r.Kind {
-		case "import", "from_import", "load":
-		default:
-			continue // skip package clause etc.
+		if !r.Kind.Dependency() {
+			continue
 		}
 		mod := strings.TrimSpace(r.Path)
 		if mod == "" || seen[mod] {
@@ -411,8 +396,8 @@ func (g *summaryRelations) resolveGoPackageImportPath(ctx context.Context, rel s
 		}
 		resolved, err := g.access.reads.Resolve(ctx, modRel)
 		if err == nil {
-			info, serr := os.Stat(resolved.Abs)
-			if serr == nil && !info.IsDir() {
+			info, serr := g.access.reads.Stat(resolved)
+			if serr == nil && !info.Mode.IsDir() {
 				f := g.parseGoModCached(ctx, resolved.Abs)
 				if f == nil || f.Module == nil || f.Module.Mod.Path == "" {
 					return ""

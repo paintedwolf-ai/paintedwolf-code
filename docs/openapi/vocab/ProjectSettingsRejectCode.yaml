@@ -1,0 +1,12 @@
+# ProjectSettingsRejectCode — why a project settings overlay file was not fully applied.
+name: ProjectSettingsRejectCode
+go_const_prefix: ProjectSettingsReject
+description: >-
+  Why a project settings overlay file was not fully applied. project_unreadable
+  means the file could not be read or holds a key or value the host does not
+  accept, so none of it applied. project_fields_forbidden means it sets keys a
+  project cannot hold; those were ignored and the rest applied. Clients branch
+  on this rather than on detail.
+values:
+  - id: project_unreadable
+  - id: project_fields_forbidden

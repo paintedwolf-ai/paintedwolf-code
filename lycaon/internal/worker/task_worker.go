@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -15,10 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// TaskWorkerNameTakenCode refuses a task whose name another worker of the
-// session already holds; that worker is directed with instruct_worker.
-const TaskWorkerNameTakenCode = "TASK_WORKER_NAME_TAKEN"
 
 func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, sourceDigest string) (string, bool, error) {
 	if deps.TaskReceipt == nil || strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
@@ -81,7 +78,7 @@ func applyPlannedWorkerTask(
 	}
 	if name != "" && name != w.Name {
 		return nil, nil, nil, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"tool": "task", "field": "name", "worker": w.Name, "reason": "planned_worker_name_mismatch"},
 		}
 	}
@@ -128,7 +125,7 @@ func workerNameArg(args map[string]any) (string, error) {
 	name, ok := raw.(string)
 	name = strings.TrimSpace(name)
 	if !ok || name == "" || len([]rune(name)) > 64 {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "task", "field": "name", "reason": "invalid_worker_name"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "name", "reason": "invalid_worker_name"}}
 	}
 	return name, nil
 }
@@ -161,7 +158,7 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	})
 	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return receipt, &toolrejection.ToolReject{Code: TaskWorkerNameTakenCode, Data: map[string]any{"tool": "task", "worker": name}}
+		return receipt, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": name}}
 	}
 	return receipt, err
 }
@@ -243,7 +240,7 @@ func bindReviewSubject(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCo
 	handle, _ := raw.(string)
 	handle = strings.TrimSpace(handle)
 	invalid := func(reason string) error {
-		return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "task", "field": "review_of", "reason": reason}}
+		return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "review_of", "reason": reason}}
 	}
 	switch {
 	case handle == "":
@@ -274,7 +271,7 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 	for _, name := range after {
 		w, err := deps.WorkerRecords.Resolve(ctx, actor, name)
 		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-			return nil, &toolrejection.ToolReject{Code: "WORKER_NAME_UNKNOWN", Data: map[string]any{"tool": "task", "worker": name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "task", "worker": name}}
 		}
 		if err != nil {
 			return nil, err
@@ -284,7 +281,7 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 			return nil, err
 		}
 		if len(rounds) == 0 {
-			return nil, &toolrejection.ToolReject{Code: "WORKER_NAME_UNKNOWN", Data: map[string]any{"tool": "task", "worker": name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "task", "worker": name}}
 		}
 		jobs = append(jobs, rounds[len(rounds)-1].JobID)
 	}
@@ -292,7 +289,7 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 		handle := strings.TrimSpace(scope.BaseOverlayID)
 		ref, err := deps.WorkerRecords.Result(ctx, actor, handle)
 		if errors.Is(err, workerrecords.ErrResultNotFound) {
-			return nil, &toolrejection.ToolReject{Code: "RESULT_HANDLE_UNKNOWN", Data: map[string]any{"tool": "task", "overlay_id": handle}}
+			return nil, &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
 		}
 		if err != nil {
 			return nil, err
@@ -316,26 +313,19 @@ func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.To
 	return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), subject)
 }
 
-// ReviewOfNotAdmittedCode refuses a review of a result whose changes were
-// already landed or rejected.
-const ReviewOfNotAdmittedCode = "REVIEW_OF_NOT_ADMITTED"
-
-// ReviewOfNoChangesCode refuses a review of a result that changed nothing.
-const ReviewOfNoChangesCode = "REVIEW_OF_NO_CHANGES"
-
 func reviewReject(handle string, err error) error {
 	var settled *workerops.ReviewSettledError
 	switch {
 	case errors.Is(err, workerrecords.ErrResultNotFound):
-		return &toolrejection.ToolReject{Code: "RESULT_HANDLE_UNKNOWN", Data: map[string]any{"tool": "task", "overlay_id": handle}}
+		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
 	case errors.Is(err, workerops.ErrReviewNoChanges):
-		return &toolrejection.ToolReject{Code: ReviewOfNoChangesCode, Data: map[string]any{"tool": "task", "overlay_id": handle}}
+		return &toolrejection.ToolReject{Code: policycode.ReviewOfNoChanges, Data: map[string]any{"tool": "task", "overlay_id": handle}}
 	case errors.As(err, &settled):
 		status := api.WorkerMergeStatusRejected
 		if settled.Change == workerrecords.ChangeLanded {
 			status = api.WorkerMergeStatusMerged
 		}
-		return &toolrejection.ToolReject{Code: ReviewOfNotAdmittedCode, Data: map[string]any{"tool": "task", "overlay_id": handle, "worker": settled.Worker, "merge_status": string(status)}}
+		return &toolrejection.ToolReject{Code: policycode.ReviewOfNotAdmitted, Data: map[string]any{"tool": "task", "overlay_id": handle, "worker": settled.Worker, "merge_status": string(status)}}
 	}
 	return err
 }

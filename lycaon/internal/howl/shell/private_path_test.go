@@ -47,9 +47,11 @@ func checkPrivateImage(t *testing.T, path string) {
 	if n != 27 || writeErr == nil {
 		t.Fatalf("read %d, write %v", n, writeErr)
 	}
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+	// A journal may belong to a writer that is still running. The other two
+	// never appear beside a private image.
+	for suffix, want := range map[string]ErrorKind{"-journal": Busy, "-wal": Recovery, "-shm": Recovery} {
 		testutil.FailErr(t, "stage sidecar", os.WriteFile(path+suffix, []byte{1}, 0600))
-		if _, err := privatePath(path, true, false); Kind(err) != Recovery {
+		if _, err := privatePath(path, true, false); Kind(err) != want {
 			t.Fatalf("sidecar %s: %v", suffix, err)
 		}
 		testutil.FailErr(t, "remove sidecar", os.Remove(path+suffix))

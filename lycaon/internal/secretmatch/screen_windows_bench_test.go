@@ -3,8 +3,6 @@ package secretmatch
 import (
 	"context"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,10 +12,9 @@ import (
 
 func windowFixtureMatcher(tb testing.TB) *Matcher {
 	tb.Helper()
-	dir := tb.TempDir()
 	rule := "id: window-fixture\ntitle: Window fixture\nregex: 'CopperWindow[ \\n]IndigoField'\nseverity: high\nkeywords:\n  - copperwindow\n"
-	testutil.FailErr(tb, "write local rule", os.WriteFile(filepath.Join(dir, "window-fixture.yaml"), []byte(rule), 0o600))
-	m, err := BuildMatcher(Bundled(), Dir(dir))
+	units := append(bundledUnits(tb), fixtureUnits(tb, "window-fixture.yaml", []byte(rule))...)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(tb, "build matcher", err)
 	return m
 }

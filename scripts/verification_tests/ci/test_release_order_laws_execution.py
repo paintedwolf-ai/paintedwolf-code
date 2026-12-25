@@ -4,12 +4,15 @@ import unittest
 
 from verification_tests.ci.workflows import evaluate, render, taskfile, truthy, workflow
 
-SOURCE, CONTROLLER = "s" * 40, "c" * 40
-CONTEXT = {"needs": {"classify": {"outputs": {"source_sha": SOURCE}}},
-           "steps": {"source": {"outputs": {"source_sha": SOURCE}}},
+SOURCE, CONTROLLER, BOUND_CONTROLLER = "s" * 40, "c" * 40, "m" * 40
+CONTEXT = {"needs": {"classify": {"outputs": {"source_sha": SOURCE, "controller_sha": BOUND_CONTROLLER}}},
+           "steps": {"source": {"outputs": {"source_sha": SOURCE, "controller_sha": BOUND_CONTROLLER}}},
+           "inputs": {"controller_sha": BOUND_CONTROLLER, "source_sha": SOURCE},
            "github": {"workflow_sha": CONTROLLER, "sha": "t" * 40}}
-# Rehearsal jobs run the controller's harness against fixtures prepared from the selected source.
-CONTROLLER_JOBS = {"bundle-upgrade", "replay-bundle-upgrade"}
+# Diagnostic replay skips classify and runs directly on its workflow revision.
+REPLAY_JOBS = {"replay-bundle-upgrade"}
+# Non-privileged jobs that check out the bound controller first and detach to the bound source via admission.
+ADMITTED_SOURCE_JOBS = {"classify", "compatibility"}
 HALT_MUTATIONS = (("release:halt", "--apply-prepared"), ("scripts.linux_release.repository_withdrawal", "apply"),
                   ("scripts.nix_cache.release_lane", "withdraw"), ("scripts/release_withdrawal.py", "apply"))
 HALT_PREPARATIONS = ("linux_plan", "ledger_plan", "feed_plan", "nix_plan", "distribution_plan")
@@ -133,23 +136,41 @@ class ReleaseGateLaws(unittest.TestCase):
 
 class ReleaseCheckoutLaws(unittest.TestCase):
     def test_every_checkout_binds_the_selected_source_or_its_trusted_controller(self):
-        for name, job in workflow("release").jobs.items():
-            for index, step in enumerate(job.checkouts()):
-                if step.inputs.get("repository"):
-                    continue
-                with self.subTest(job=name, checkout=index):
-                    ref = render(step.inputs.get("ref", ""), CONTEXT)
-                    controller = step.inputs.get("path") == ".release-controller" or name == "classify" and index == 0
-                    if controller:
-                        self.assertIn(ref, {"refs/heads/main", CONTROLLER})
-                    elif name in CONTROLLER_JOBS:
-                        self.assertEqual(ref, CONTROLLER)
-                    else:
-                        self.assertEqual(ref, SOURCE)
+        for wf_name in ("release", "release-linux-delivery"):
+            for name, job in workflow(wf_name).jobs.items():
+                for index, step in enumerate(job.checkouts()):
+                    if step.inputs.get("repository"):
+                        continue
+                    with self.subTest(workflow=wf_name, job=name, checkout=index):
+                        ref = render(step.inputs.get("ref", ""), CONTEXT)
+                        if wf_name == "release" and name in REPLAY_JOBS:
+                            self.assertEqual(ref, CONTROLLER)
+                        else:
+                            # Static refs/heads/main checkout avoids CodeQL untrusted-ref findings,
+                            # and every downstream job immediately binds the immutable controller_sha
+                            # via ci_policy.qualification_source checkout-controller.
+                            self.assertEqual(ref, "refs/heads/main")
+                if wf_name == "release" and name in ADMITTED_SOURCE_JOBS:
+                    self.assertTrue(any("ci_policy.qualification_source" in step.modules() for step in job.steps), name)
+                if not (wf_name == "release" and name in {"classify"} | REPLAY_JOBS) and job.checkouts():
+                    bind_steps = [step for step in job.steps
+                                  if "ci_policy.qualification_source" in step.modules()
+                                  and "checkout-controller" in step.raw.get("run", "")]
+                    self.assertTrue(bind_steps, f"{wf_name}.{name} must bind immutable controller_sha")
+                    self.assertTrue(any(render(step.env.get("CONTROLLER_SHA", ""), CONTEXT) == BOUND_CONTROLLER
+                                        for step in bind_steps), f"{wf_name}.{name}")
+                if job.environment in {"release-signing", "release-publication"}:
+                    # Privileged signing and publication jobs never detach the workspace to candidate code.
+                    for step in job.steps:
+                        if "ci_policy.qualification_source" in step.modules() and "checkout-source" in step.raw.get("run", ""):
+                            self.assertIn("--target", step.raw.get("run", ""), f"{wf_name}.{name}")
+        delivery_call = workflow("release").jobs["linux-delivery"].raw["with"]
+        self.assertEqual(delivery_call["controller_sha"], "${{ needs.classify.outputs.controller_sha }}")
+        self.assertIs(workflow("release-linux-delivery").trigger("workflow_call")["inputs"]["controller_sha"]["required"], True)
 
     def test_rehearsal_checkouts_are_single_immutable_and_credential_free(self):
         jobs = workflow("release").jobs
-        for name in ("prepare-bundle-upgrade", *CONTROLLER_JOBS):
+        for name in ("prepare-bundle-upgrade", "bundle-upgrade", *REPLAY_JOBS):
             paths = [step.inputs.get("path", "") for step in jobs[name].checkouts()]
             self.assertTrue(paths, name)
             self.assertEqual(len(paths), len(set(paths)), name)

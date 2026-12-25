@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -31,7 +32,7 @@ func newAdapterFixture(t *testing.T) (editorDocumentsAdapter, *editordoc.Service
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.txt"), []byte("base\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory12 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p})
+	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p}, documentcore.New)
 	return editorDocumentsAdapter{service: service}, service, p, rootID
 }
 

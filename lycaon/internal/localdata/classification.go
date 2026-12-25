@@ -26,9 +26,9 @@ const (
 	ClassDurableDir EntryClass = "durable_dir"
 	// ClassArchiveExcluded survives local data clears but stays out of backups.
 	ClassArchiveExcluded EntryClass = "archive_excluded"
-	// ClassLocalDataBucket is rebuildable state cleared through a local-data bucket.
+	// ClassLocalDataBucket is state cleared through a local-data bucket.
 	ClassLocalDataBucket EntryClass = "local_data_bucket"
-	// ClassStoreCoupled is rebuildable state keyed by store.db identities.
+	// ClassStoreCoupled is state keyed by store.db identities.
 	ClassStoreCoupled EntryClass = "store_coupled"
 	// ClassRuntime is live process state such as locks and host mirrors.
 	ClassRuntime EntryClass = "runtime"
@@ -53,9 +53,6 @@ const (
 	storeFileName   = "store.db"
 	appStateDirName = "app-state-v1"
 )
-
-// sqliteJournalSuffixes name the files SQLite keeps beside a database.
-var sqliteJournalSuffixes = []string{"-wal", "-shm", "-journal"}
 
 var configRootRegistry = []ConfigRootEntry{
 	// Durable files
@@ -107,7 +104,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: enginepaths.WorkerPlacementsFileName, IsDir: false, Class: ClassArchiveExcluded, Reason: "this device's registry of worker branch folders on other volumes; its paths mean nothing elsewhere"},
 	{Name: storeFileName + db.StoreUpgradeJournalSuffix, Class: ClassArchiveExcluded, Reason: "journal for atomic store upgrade publication; resolved under the installation lease"},
 
-	// Rebuildable state keyed by store.db identities
+	// State keyed by store.db identities
 	{Name: webIndexFileName, IsDir: false, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketWebIndex, Reason: "rebuildable personal web index SQLite database"},
 	{Name: webIndexFileName + "-wal", IsDir: false, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketWebIndex, Reason: "SQLite write-ahead log for web-index.db"},
 	{Name: webIndexFileName + "-shm", IsDir: false, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketWebIndex, Reason: "SQLite shared memory index for web-index.db"},
@@ -120,7 +117,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: enginepaths.WorkerRecoveryDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, IncludeInBackup: true, Reason: "worker lifecycle journals, retained checkpoints and quarantined interrupted work; never cleared as a cache"},
 	{Name: retiredWorkerSeedsDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Reason: "an ephemeral cache this engine no longer writes, cleared at startup"},
 	{Name: enginepaths.SessionWorktreesDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Reason: "session worktrees outside project roots"},
-	{Name: enginepaths.SessionDatabaseDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketSessionScratch, Reason: "private saved session investigations and previews"},
+	{Name: enginepaths.SessionDatabaseDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, IncludeInBackup: true, Bucket: BucketInvestigations, Reason: "databases a chat saved; the person's work, copied through SQLite into backups"},
 	{Name: enginepaths.ScratchDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketSessionScratch, Reason: "per-session scratch folders keyed by session id; clearable chat working data that nothing rebuilds"},
 
 	// Rebuildable caches cleared through local-data buckets
@@ -172,7 +169,7 @@ func entryNames(match func(ConfigRootEntry) bool) []string {
 // isStoreFile reports the database, journals, and quarantine that db.RemoveStore owns.
 func isStoreFile(name string) bool {
 	rest, ok := strings.CutPrefix(name, storeFileName)
-	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(sqliteJournalSuffixes, rest))
+	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(enginepaths.SQLiteSidecarSuffixes(), rest))
 }
 
 // IsDiagnosticsAllowed reports whether a config-root file may enter a diagnostics bundle.

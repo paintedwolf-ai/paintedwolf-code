@@ -161,8 +161,8 @@ func TestSourceRequestPublishesEveryPersistedState(t *testing.T) {
 	}
 
 	// The list endpoint is a seed; every later state reaches Den as an event.
-	states := map[string]bool{}
-	for !states["completed"] {
+	states := map[wire.SourceOperationState]bool{}
+	for !states[wire.SourceOperationStateCompleted] {
 		select {
 		case envelope := <-stream:
 			if envelope.Topic != wire.EventTopicSourceOperation {
@@ -178,7 +178,7 @@ func TestSourceRequestPublishesEveryPersistedState(t *testing.T) {
 			t.Fatalf("states seen = %v", states)
 		}
 	}
-	if !states["queued"] || !states["running"] {
+	if !states[wire.SourceOperationStateQueued] || !states[wire.SourceOperationStateRunning] {
 		t.Fatalf("states seen = %v", states)
 	}
 }

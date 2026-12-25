@@ -190,12 +190,12 @@ func TestLimitsStoreMerge(t *testing.T) {
 	if global.MaxToolResultBytes != 12345 {
 		t.Fatalf("global max_tool_result_bytes = %v", global.MaxToolResultBytes)
 	}
-	if err := store.PutProject(projectDir, settings.SessionLimits{MaxIterations: 3}); err != nil {
+	if err := store.PutProject(projectDir, settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3}); err != nil {
 		testutil.FailErr(t, "store.PutProject failed", err)
 	}
 	project := store.Get(llm.SettingsScopeProject, projectDir)
-	if project.MaxIterations != 3 {
-		t.Fatalf("project max_iterations = %d", project.MaxIterations)
+	if !project.SpendCeilingEnabled || project.SessionSpendCeilingUSD != 3 || project.MaxToolResultBytes != 12345 {
+		t.Fatalf("project limits = %+v, want the project ceiling over the device's limits", project)
 	}
 }
 
@@ -203,11 +203,11 @@ func TestLimitsStoreClearsEmptyProjectOverlay(t *testing.T) {
 	_, globalLimits, projectDir := testSettingsPaths(t)
 	store, err := settings.NewLimitsStoreAt(globalLimits)
 	testutil.FailErr(t, "settings.NewLimitsStoreAt", err)
-	testutil.FailErr(t, "store.PutProject", store.PutProject(projectDir, settings.SessionLimits{MaxIterations: 3}))
+	testutil.FailErr(t, "store.PutProject", store.PutProject(projectDir, settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3}))
 	testutil.FailErr(t, "store.PutProject clear", store.PutProject(projectDir, settings.SessionLimits{}))
 
-	if got := store.Get(llm.SettingsScopeProject, projectDir).MaxIterations; got != 500 {
-		t.Fatalf("max_iterations after clear = %d want 500", got)
+	if got := store.Get(llm.SettingsScopeProject, projectDir); got.SpendCeilingEnabled {
+		t.Fatalf("project ceiling after clear = %+v want none", got)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, ".paintedwolf", "limits.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("project limits file after clear: %v", err)

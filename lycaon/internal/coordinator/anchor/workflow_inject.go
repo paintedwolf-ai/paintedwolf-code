@@ -10,14 +10,16 @@ import (
 
 // WorkflowInject is a workflow-tier Anchor Binding authored in workflow.yaml.
 type WorkflowInject struct {
-	On       string    `yaml:"on" json:"on"`
-	Selector Selector  `yaml:"selector" json:"selector"`
-	Effect   string    `yaml:"effect" json:"effect"`
-	When     string    `yaml:"when,omitempty" json:"when,omitempty"`
-	Render   string    `yaml:"render,omitempty" json:"render,omitempty"`
-	HintCode string    `yaml:"hint_code,omitempty" json:"hint_code,omitempty"`
-	Tier     string    `yaml:"tier,omitempty" json:"tier,omitempty"`
-	Dedup    yaml.Node `yaml:"dedup,omitempty" json:"-"`
+	On           string    `yaml:"on" json:"on"`
+	Selector     Selector  `yaml:"selector" json:"selector"`
+	Effect       string    `yaml:"effect" json:"effect"`
+	When         string    `yaml:"when,omitempty" json:"when,omitempty"`
+	Render       string    `yaml:"render,omitempty" json:"render,omitempty"`
+	HintCode     string    `yaml:"hint_code,omitempty" json:"hint_code,omitempty"`
+	Tier         string    `yaml:"tier,omitempty" json:"tier,omitempty"`
+	Parts        string    `yaml:"parts,omitempty" json:"parts,omitempty"`
+	CurrentRoots bool      `yaml:"current_roots,omitempty" json:"current_roots,omitempty"`
+	Dedup        yaml.Node `yaml:"dedup,omitempty" json:"-"`
 }
 
 // NewWorkflowBinding validates and binds the inject to its containing workflow and exact version.
@@ -30,11 +32,7 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 	if effect == "" {
 		return nil, fmt.Errorf("inject on %s: missing effect", on)
 	}
-	tier := strings.TrimSpace(in.Tier)
-	if tier == "" {
-		tier = "workflow"
-	}
-	if !strings.EqualFold(tier, "workflow") {
+	if tier := strings.TrimSpace(in.Tier); tier != "" && BindingTier(tier) != BindingTierWorkflow {
 		return nil, fmt.Errorf("inject on %s: tier must be workflow (got %q)", on, tier)
 	}
 	wf := strings.TrimSpace(workflowID)
@@ -48,14 +46,11 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 	b := &Binding{
 		On: on, Selector: in.Selector, Effect: effect,
 		When: strings.TrimSpace(in.When), Render: strings.TrimSpace(in.Render),
-		HintCode: strings.TrimSpace(in.HintCode), Tier: "workflow",
-		workflowVersion: ver,
+		HintCode: strings.TrimSpace(in.HintCode), Tier: BindingTierWorkflow,
+		CurrentRoots: in.CurrentRoots, workflowVersion: ver,
 	}
-	if b.IsInform() && b.Render == "" {
-		return nil, fmt.Errorf("inject on %s: inform requires render", on)
-	}
-	if !b.IsInform() && b.HintCode != "" {
-		return nil, fmt.Errorf("inject on %s: hint_code requires effect: inform", on)
+	if err := b.setTemplate(in.Parts); err != nil {
+		return nil, fmt.Errorf("inject on %s: %w", on, err)
 	}
 	if b.Selector.Workflow == nil || strings.TrimSpace(*b.Selector.Workflow) == "" {
 		b.Selector.Workflow = &wf

@@ -8,10 +8,13 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
 )
 
@@ -41,27 +44,25 @@ type workspaceStore struct {
 type session struct {
 	store                        workspaceStore
 	prefix                       string
+	progress                     progress
+	connected                    connected
 	pending                      []pendingOutput
-	changes, rowID               int64
 	reader                       *Cursor
 	params                       Parameters
 	arguments                    []any
 	opts                         Options
 	bindings                     map[string]any
 	delivered, bytes, statements int
-	// unresolved counts call sites in the current statement's scope that
-	// are listed in unresolved_calls instead of calls.
-	unresolved int64
-	// limited counts files the current statement's reads left out at the
-	// resource limit; unscoped marks such a read of a relation a path prefix
-	// does not narrow.
-	limited       int64
-	unscoped      bool
-	retired       map[string]bool
-	result        Result
-	module        *graphsql.Module
-	deadlineAfter sqlconn.After
-	release       func()
+	retired                      map[string]bool
+	result                       Result
+	module                       *graphsql.Module
+	records                      *recordsql.Module
+	copyState                    *CopyState
+	// scripts holds the invocation's whole input, when it is known.
+	scripts []string
+	// askPlanned is the last statement whose approvals were requested.
+	askPlanned int
+	release    func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -77,12 +78,24 @@ func privatePath(path string, readonly, create bool) (string, error) {
 		// Never use an immutable URI for a live database. Do not bypass
 		// SQLite locking by opening and closing a second fd on the image.
 		info, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", classify(Unreadable, err)
+		}
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return "", fail(Missing, "missing read-only workspace")
 		}
-		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-			if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
-				return "", fail(Recovery, "workspace busy or recovery required")
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+			_, err := os.Lstat(path + suffix)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case err != nil:
+				return "", classify(Unreadable, err)
+			case suffix == "-journal":
+				// The lease refused a journal without a writer, so this one
+				// belongs to a write that started since.
+				return "", fail(Busy, "workspace is being written")
+			default:
+				return "", fail(Recovery, "workspace recovery required")
 			}
 		}
 		mode = "ro"
@@ -110,9 +123,14 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 
 func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (*session, error) {
 	var err error
+	cs := in.CopyState
+	if cs == nil {
+		cs = NewCopyState()
+	}
 	s := &session{
-		retired: map[string]bool{},
-		store:   workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
+		retired:   map[string]bool{},
+		copyState: cs,
+		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
 	ok := false
 	defer func() {
@@ -134,13 +152,29 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+	if !main.Records {
+		if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+			return nil, err
+		}
+	}
+	s.records, err = recordsql.Register(s.store.driver)
+	if err != nil {
 		return nil, err
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}}
+	s.records.SetBudget(in.Budget)
+	if err := s.records.Bind("main", main.RecordReaders); err != nil {
+		return nil, err
+	}
+	s.records.BindReach("main", main.Reach)
+	ro := readonly || main.ReadOnly
+	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
+		ro = true
+	}
+	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
+	s.records.SetOrigin("main", main.RootID, "")
 	ok = true
 	return s, nil
 }
@@ -157,6 +191,8 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 		stat, err := os.Lstat(main.Path)
 		if main.New && (errors.Is(err, os.ErrNotExist) || err == nil && stat.Mode().IsRegular() && stat.Size() == 0) {
 			bootstrap = true
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return classify(Unreadable, err)
 		} else if err != nil || !stat.Mode().IsRegular() || stat.Size() == 0 {
 			return fail(Recovery, "missing or damaged workspace, recovery required")
 		}
@@ -168,7 +204,10 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 	var err error
 	s.db, s.c, err = sqlconn.Open(ctx, s.driver, path)
 	if err != nil {
-		return errors.New("cannot open private SQLite workspace")
+		if Kind(err) == Execution {
+			err = classify(Unreadable, err)
+		}
+		return err
 	}
 	if err := s.initialize(ctx, bootstrap); err != nil {
 		return err
@@ -180,8 +219,11 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 }
 
 func validLease(ctx context.Context, l *Lease) error {
-	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
+	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || (l.Source == nil) != l.Records {
 		return fail(Admission, "invalid database lease")
+	}
+	if l.Records && (!l.New || !l.Memory || !l.ReadOnly) {
+		return fail(Admission, "invalid records lease")
 	}
 	return l.Validate(ctx)
 }
@@ -190,10 +232,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		if !s.store.autocommit() {
-			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-		}
-		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
+		err = errors.Join(s.store.rollback(ctx), s.store.c.Close(), s.store.db.Close())
 	}
 	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {
@@ -219,9 +258,9 @@ CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
-const sessionSetup = `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
- PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
- ATTACH DATABASE ':memory:' AS ` + schema.CatalogSchema + `; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`
+var sessionSetup = fmt.Sprintf(`PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
+ PRAGMA synchronous=FULL;PRAGMA cache_size=-%d;
+ ATTACH DATABASE ':memory:' AS %s; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`, mainCacheBytes>>10, schema.CatalogSchema)
 
 func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err := sqlconn.Limits(s.c); err != nil {
@@ -232,7 +271,10 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	}
 	if !s.policy.ReadOnly {
 		var journal string
-		if err := s.c.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&journal); err != nil || journal != "delete" {
+		if err := s.c.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&journal); err != nil {
+			return err
+		}
+		if journal != "delete" {
 			return fail(Recovery, "unsupported workspace journal")
 		}
 	}
@@ -256,6 +298,10 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	records, err := schema.Records()
+	if err != nil {
+		return err
+	}
 	for _, o := range objects {
 		s.policy.Objects[o.Qualified()] = o
 		if o.Kind == schema.Catalog {
@@ -264,12 +310,19 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			}
 		}
 	}
+	for _, o := range records {
+		s.policy.Objects[o.Qualified()] = o
+	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 && bootstrap {
-		if err := s.create(ctx, objects); err != nil {
+		layout := objects
+		if s.leases["main"].Records {
+			layout = records
+		}
+		if err := s.create(ctx, layout); err != nil {
 			return err
 		}
 	}
@@ -289,7 +342,7 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 			}
 		}()
 	}
-	if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	var n int
@@ -297,14 +350,13 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 		return err
 	}
 	if n != 0 {
-		_, err := s.c.ExecContext(ctx, "ROLLBACK")
-		return err
+		return s.rollback(ctx)
 	}
 	if err := s.createLayout(ctx, "main", objects); err != nil {
 		return err
 	}
 	root := s.leases["main"].RootID
-	return s.publish(ctx, []string{root}, func() error { _, err := s.c.ExecContext(ctx, "COMMIT"); return err })
+	return s.publish(ctx, []string{root}, func() error { return sqlconn.Change(ctx, s.c, "COMMIT") })
 }
 
 // createLayout is shared between the durable owner and transient read-only
@@ -332,6 +384,13 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
 			continue
 		}
+		if s.leases[alias].Records {
+			if o.Kind != schema.Record || !o.Records {
+				continue
+			}
+		} else if o.Records {
+			continue
+		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {
 			return fmt.Errorf("create %s: %w", o.Name, err)
 		}
@@ -345,6 +404,11 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 	var root, digest string
 	var gen int64
 	err := s.c.QueryRowContext(ctx, "SELECT root,digest,generation FROM "+quote(alias)+".howl_owner WHERE id=1").Scan(&root, &digest, &gen)
+	// A database without its owner record is damaged. Any other failure to
+	// read that record keeps its own kind.
+	if err != nil && Kind(err) != Execution {
+		return err
+	}
 	if err != nil || root != s.leases[alias].RootID || digest != schema.Digest() || gen < 0 {
 		return fail(Recovery, "incompatible or unowned database, recovery required")
 	}

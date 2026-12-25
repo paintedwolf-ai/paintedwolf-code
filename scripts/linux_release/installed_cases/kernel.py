@@ -16,7 +16,7 @@ import sys
 import tempfile
 import uuid
 
-from .app import InstalledApp, process_identity
+from .app import InstalledApp, NAMESPACE_NAMES, process_identity
 from .provider import ProviderFixture
 from .security_boundary import successful_invocation
 from .workflow import ToolTurn
@@ -135,17 +135,16 @@ def namespace_observer(identity: dict) -> dict:
     """The selected engine's namespace identities, read while its identity holds."""
     if process_identity(identity['pid']) != identity:
         raise ValueError('helper observer lost its selected engine identity')
-    names = ('user', 'mnt', 'pid', 'net')
     arguments = ['/usr/bin/sudo', '-n', '/usr/bin/stat', '-L', '-c', '%i',
-                 *[f"/proc/{identity['pid']}/ns/{name}" for name in names]]
+                 *[f"/proc/{identity['pid']}/ns/{name}" for name in NAMESPACE_NAMES]]
     result = subprocess.run(arguments, capture_output=True, timeout=10, check=False,
                             env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
     rows = result.stdout.splitlines()
-    if (result.returncode or len(rows) != len(names) or len(result.stdout) > 1024
+    if (result.returncode or len(rows) != len(NAMESPACE_NAMES) or len(result.stdout) > 1024
             or any(not row.isdigit() or int(row) <= 0 for row in rows)
             or process_identity(identity['pid']) != identity):
         raise ValueError('helper observer did not retain exact engine namespace identities')
-    return dict(zip(names, map(int, rows)))
+    return dict(zip(NAMESPACE_NAMES, map(int, rows)))
 
 
 def helper_observation(observation: dict) -> bool:

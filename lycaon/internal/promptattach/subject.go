@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// SubjectBindingSource stamps the host subject-binding ContentPart.
-const SubjectBindingSource = "attachment_subject_binding"
-
 // maxSubjectNames caps names listed in SubjectBindingNotice.
 const maxSubjectNames = 8
 

@@ -24,8 +24,35 @@ use crate::tokenizer::SpecialTokens;
 /// Default batch size, bounding padding across candidate rows.
 pub const DEFAULT_MAX_ROWS: usize = 32;
 
-/// The heads a shared backbone can serve, by the names requests use.
-pub const HEAD_NAMES: [&str; 5] = [HEAD_TURN_LOAD, HEAD_UNIT_RANK, HEAD_CODE_RANK, HEAD_WEB_RANK, HEAD_RETENTION];
+/// The head catalog the host also reads: every head a shared backbone can serve.
+const HEAD_CATALOG: &str =
+    include_str!("../../../../config/packs/painted-wolf/platform/host/decision-heads.json");
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeadCatalog {
+    version: u32,
+    heads: Vec<HeadEntry>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeadEntry {
+    name: String,
+    #[allow(dead_code)]
+    summary: String,
+}
+
+/// The heads a shared backbone can serve, by the names requests use, in catalog order.
+pub fn head_names() -> &'static [&'static str] {
+    static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let catalog: HeadCatalog =
+            serde_json::from_str(HEAD_CATALOG).expect("decision-heads.json parses");
+        assert_eq!(catalog.version, 1, "decision-heads.json version");
+        catalog.heads.into_iter().map(|head| &*Box::leak(head.name.into_boxed_str())).collect()
+    })
+}
 /// Turn decisions: which loadable tools a request needs and the turn kind.
 pub const HEAD_TURN_LOAD: &str = "turn-load";
 /// Unit ranking: skill cards and loadable tool schemas against a request.
@@ -205,9 +232,10 @@ impl Engine {
     /// candidates first.
     pub fn load(opts: &EngineOptions) -> Result<Self> {
         for (name, _) in &opts.heads {
-            if !HEAD_NAMES.contains(&name.as_str()) {
+            if !head_names().contains(&name.as_str()) {
                 return Err(Error::Head(format!(
-                    "{name:?} is not a head this engine serves; choose one of {HEAD_NAMES:?}"
+                    "{name:?} is not a head this engine serves; choose one of {:?}",
+                    head_names()
                 )));
             }
         }
@@ -317,22 +345,23 @@ impl Engine {
     /// trained heads are loaded, a head that did not load is refused rather than answered
     /// by the untrained one.
     fn head_for(&self, name: &str) -> Result<&RuntimeHead> {
-        if !HEAD_NAMES.contains(&name) {
+        if !head_names().contains(&name) {
             return Err(Error::Protocol(format!(
-                "unknown head {name:?}; choose one of {HEAD_NAMES:?}"
+                "unknown head {name:?}; choose one of {:?}",
+                head_names()
             )));
         }
         if self.heads.is_empty() {
             return Ok(&self.base);
         }
-        self.heads
-            .get(name)
-            .ok_or_else(|| Error::Head(format!("head {name:?} is not loaded; loaded: {:?}", self.loaded_heads())))
+        self.heads.get(name).ok_or_else(|| Error::HeadNotLoaded {
+            name: name.to_string(), loaded: self.loaded_heads().into_iter().map(String::from).collect(),
+        })
     }
 
     /// The names of the heads that loaded, in catalog order.
     fn loaded_heads(&self) -> Vec<&str> {
-        HEAD_NAMES.iter().copied().filter(|name| self.heads.contains_key(*name)).collect()
+        head_names().iter().copied().filter(|name| self.heads.contains_key(*name)).collect()
     }
 
     /// Run one small batch so device kernels are compiled before the first real request.
@@ -489,11 +518,9 @@ pub(crate) fn millis(d: Duration) -> f64 {
 fn load_head(runtime: &Runtime, path: &Path, backbone: &str) -> Result<(String, RuntimeHead)> {
     let meta = heads::read_metadata_of(path)?;
     if meta.backbone != backbone {
-        return Err(Error::Head(format!(
-            "{}: trained on {}, but this checkpoint's encoder is {backbone}",
-            path.display(),
-            meta.backbone
-        )));
+        return Err(Error::HeadBackboneMismatch {
+            path: path.display().to_string(), head_backbone: meta.backbone, checkpoint_backbone: backbone.to_string(),
+        });
     }
     let head = runtime.load_head(path, &path.display().to_string())?;
     Ok((meta.label, head))
@@ -501,7 +528,7 @@ fn load_head(runtime: &Runtime, path: &Path, backbone: &str) -> Result<(String, 
 
 /// One string for the handshake: `name=label` pairs in catalog order.
 fn head_label(labels: &HashMap<String, String>) -> String {
-    HEAD_NAMES
+    head_names()
         .iter()
         .filter_map(|name| labels.get(*name).map(|label| format!("{name}={label}")))
         .collect::<Vec<_>>()
@@ -524,6 +551,15 @@ mod tests {
             ..Default::default()
         };
         (Engine::load(&opts).unwrap(), dir)
+    }
+
+    #[test]
+    fn every_named_head_is_a_catalog_head_once() {
+        let names = head_names();
+        for head in [HEAD_TURN_LOAD, HEAD_UNIT_RANK, HEAD_CODE_RANK, HEAD_WEB_RANK, HEAD_RETENTION] {
+            assert_eq!(names.iter().filter(|name| **name == head).count(), 1, "{head}");
+        }
+        assert_eq!(names.len(), 5, "catalog heads without an engine name: {names:?}");
     }
 
     #[test]
@@ -619,8 +655,8 @@ mod tests {
         // The loaded head answers; a head that did not load is refused rather than
         // answered by the checkpoint's own untrained head.
         assert_eq!(engine.rank(HEAD_CODE_RANK, "pick", &candidates).unwrap().len(), 1);
-        let refused = engine.rank(HEAD_WEB_RANK, "pick", &candidates).unwrap_err().to_string();
-        assert!(refused.contains("not loaded"), "{refused}");
+        let refused = engine.rank(HEAD_WEB_RANK, "pick", &candidates).unwrap_err();
+        assert!(matches!(refused, Error::HeadNotLoaded { ref name, .. } if name == HEAD_WEB_RANK), "{refused}");
         // Warming never depends on which heads loaded.
         engine.warm().unwrap();
     }
@@ -640,10 +676,7 @@ mod tests {
             Ok(_) => panic!("a head from another backbone loaded"),
             Err(e) => e,
         };
-        assert!(
-            matches!(err, Error::Head(ref m) if m.contains("trained on answerdotai/ModernBERT-large")),
-            "{err}"
-        );
+        assert!(matches!(err, Error::HeadBackboneMismatch { ref head_backbone, ref checkpoint_backbone, .. } if head_backbone == "answerdotai/ModernBERT-large" && checkpoint_backbone == "tiny"), "{err}");
     }
 
     #[test]

@@ -2,10 +2,12 @@ package browser
 
 import (
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser/designkit"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // assetOriginHost is the synthetic host half of AssetOrigin. The hijack gate
@@ -138,11 +141,11 @@ func (m *AssetMount) serveAsset(urlPath string) ([]byte, string, *browserengine.
 		return nil, "", rej
 	}
 	if m.root == "" {
-		return nil, "", assetReject("RENDER_ASSET_NOT_FOUND", rel, map[string]any{"reason": "no_project_root"})
+		return nil, "", assetReject(policycode.RenderAssetNotFound, rel, map[string]any{"reason": "no_project_root"})
 	}
 	full, ok := safeJoinUnderRoot(m.root, rel)
 	if !ok {
-		return nil, "", assetReject("RENDER_ASSET_DENIED", rel, map[string]any{"reason": "path_escape"})
+		return nil, "", assetReject(policycode.RenderAssetDenied, rel, map[string]any{"reason": "path_escape"})
 	}
 	fi, err := os.Stat(full)
 	if err != nil {
@@ -150,23 +153,23 @@ func (m *AssetMount) serveAsset(urlPath string) ([]byte, string, *browserengine.
 		if os.IsNotExist(err) {
 			reason = "not_found"
 		}
-		return nil, "", assetReject("RENDER_ASSET_NOT_FOUND", rel, map[string]any{"reason": reason})
+		return nil, "", assetReject(policycode.RenderAssetNotFound, rel, map[string]any{"reason": reason})
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, "", assetReject("RENDER_ASSET_NOT_FOUND", rel, map[string]any{"reason": "not_regular_file"})
+		return nil, "", assetReject(policycode.RenderAssetNotFound, rel, map[string]any{"reason": "not_regular_file"})
 	}
 	if fi.Size() > int64(m.budgets.MaxAssetBytes) {
-		return nil, "", assetReject("RENDER_ASSET_TOO_LARGE", rel, map[string]any{
+		return nil, "", assetReject(policycode.RenderAssetTooLarge, rel, map[string]any{
 			"bytes":           fi.Size(),
 			"max_asset_bytes": m.budgets.MaxAssetBytes,
 		})
 	}
 	body, err := readRenderAsset(full, m.budgets.MaxAssetBytes)
 	if err != nil {
-		return nil, "", assetReject("RENDER_ASSET_NOT_FOUND", rel, map[string]any{"reason": "read_failed"})
+		return nil, "", assetReject(policycode.RenderAssetNotFound, rel, map[string]any{"reason": "read_failed"})
 	}
 	if len(body) > m.budgets.MaxAssetBytes {
-		return nil, "", assetReject("RENDER_ASSET_TOO_LARGE", rel, map[string]any{"bytes": len(body), "max_asset_bytes": m.budgets.MaxAssetBytes})
+		return nil, "", assetReject(policycode.RenderAssetTooLarge, rel, map[string]any{"bytes": len(body), "max_asset_bytes": m.budgets.MaxAssetBytes})
 	}
 	ctype, rej := assetContentType(rel, body)
 	if rej != nil {
@@ -183,7 +186,7 @@ func (m *AssetMount) account(rel string, size int) *browserengine.RejectError {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.totalBytes+size > m.budgets.MaxRenderBytes {
-		return assetReject("RENDER_ASSET_TOO_LARGE", rel, map[string]any{
+		return assetReject(policycode.RenderAssetTooLarge, rel, map[string]any{
 			"reason":                "render_total",
 			"render_total_exceeded": true,
 			"total_bytes":           m.totalBytes + size,
@@ -207,44 +210,50 @@ func normalizeAssetPath(urlPath string) (string, *browserengine.RejectError) {
 	}
 	rel := strings.TrimPrefix(path.Clean("/"+unescaped), "/")
 	if rel == "" || rel == "." {
-		return "", assetReject("RENDER_ASSET_NOT_FOUND", rel, map[string]any{"reason": "empty_path"})
+		return "", assetReject(policycode.RenderAssetNotFound, rel, map[string]any{"reason": "empty_path"})
 	}
 	for _, seg := range strings.Split(rel, "/") {
 		if seg == ".git" {
-			return "", assetReject("RENDER_ASSET_DENIED", rel, map[string]any{"reason": "git_path"})
+			return "", assetReject(policycode.RenderAssetDenied, rel, map[string]any{"reason": "git_path"})
 		}
 	}
 	return rel, nil
 }
 
+var sanitizedAssets = map[string]struct {
+	mime     string
+	sanitize func([]byte) *browserengine.RejectError
+}{
+	".svg": {"image/svg+xml", sanitizeSVGAsset},
+	".css": {"text/css; charset=utf-8", sanitizeCSSAsset},
+}
+
 // assetContentType gates served bytes: raster images by content sniff, SVG and
 // CSS by extension plus serve-time sanitize.
 func assetContentType(rel string, body []byte) (string, *browserengine.RejectError) {
-	switch strings.ToLower(path.Ext(rel)) {
-	case ".svg":
-		if rej := sanitizeSVGAsset(body); rej != nil {
+	if asset, ok := sanitizedAssets[strings.ToLower(path.Ext(rel))]; ok {
+		if rej := asset.sanitize(body); rej != nil {
 			return "", assetReject(rej.Code, rel, rej.Data)
 		}
-		return "image/svg+xml", nil
-	case ".css":
-		if rej := sanitizeCSSAsset(body); rej != nil {
-			return "", assetReject(rej.Code, rel, rej.Data)
-		}
-		return "text/css; charset=utf-8", nil
-	default:
-		sniffed := http.DetectContentType(body)
-		base := strings.TrimSpace(strings.SplitN(sniffed, ";", 2)[0])
-		if !assetRasterMIMEs[base] {
-			return "", assetReject("RENDER_ASSET_TYPE", rel, map[string]any{
-				"detected": base,
-				"allowed":  []string{"png", "jpeg", "webp", "gif", "svg", "css"},
-			})
-		}
-		return sniffed, nil
+		return asset.mime, nil
 	}
+	sniffed := http.DetectContentType(body)
+	base := strings.TrimSpace(strings.SplitN(sniffed, ";", 2)[0])
+	if !assetRasterMIMEs[base] {
+		allowed := slices.Collect(maps.Keys(assetRasterMIMEs))
+		for _, asset := range sanitizedAssets {
+			allowed = append(allowed, asset.mime)
+		}
+		slices.Sort(allowed)
+		return "", assetReject(policycode.RenderAssetType, rel, map[string]any{
+			"detected": base,
+			"allowed":  strings.Join(allowed, ", "),
+		})
+	}
+	return sniffed, nil
 }
 
-func assetReject(code, rel string, data map[string]any) *browserengine.RejectError {
+func assetReject(code policycode.Code, rel string, data map[string]any) *browserengine.RejectError {
 	merged := map[string]any{"path": rel, "render_asset_origin": AssetOrigin}
 	for k, v := range data {
 		merged[k] = v

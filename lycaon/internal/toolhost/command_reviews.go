@@ -39,17 +39,12 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 				return preview, nil, err
 			}
 			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
+			var refused *workspace.SourceError
+			if errors.As(err, &refused) {
+				return relation.Preview{Reason: string(refused.Reason)}, nil, nil
+			}
 			if err != nil {
-				reason := "destination_unavailable"
-				switch {
-				case errors.Is(err, native.ErrDatabaseDestinationScope):
-					reason = "destination_scope"
-				case errors.Is(err, native.ErrDatabaseDestinationCapture):
-					reason = "destination_revision_unavailable"
-				case errors.Is(err, workspace.ErrStale):
-					reason = "destination_changed"
-				}
-				return relation.Preview{Reason: reason}, nil, nil
+				return relation.Preview{}, nil, err
 			}
 			return preview, bases, lease.Validate(ctx)
 		}
@@ -59,11 +54,12 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 
 // PersonDatabaseReviews opens a fresh graph view for a stored intent after
 // the human review surface has verified ownership and resolved current rights.
+// A review compares source alone, so it needs no authority over records.
 func PersonDatabaseReviews(ctx context.Context, tc tools.ToolContext, entry workspace.Entry, revisions native.ExecutionRevisions, snapshot string) (*workspace.Reviews, error) {
 	if revisions.Memory == nil || revisions.Boundary == nil || snapshot == "" || tc.Source.AskMode || tc.Source.ReadOnly {
 		return nil, workspace.ErrUnavailable
 	}
-	broker, err := databaseBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
+	broker, err := sourceBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
 	if err != nil {
 		return nil, err
 	}

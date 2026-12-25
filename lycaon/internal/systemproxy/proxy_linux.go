@@ -4,9 +4,7 @@ package systemproxy
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -37,26 +35,9 @@ var cache = desktopCache{sources: []desktopSource{
 	func(context.Context) (Configuration, bool, error) { return readKIOConfiguration(os.LookupEnv) },
 }}
 
-// Current returns the desktop's proxy configuration.
-func Current() (Configuration, error) {
-	return CurrentContext(context.Background())
-}
-
 // CurrentContext bounds native discovery by the caller's lifetime.
 func CurrentContext(ctx context.Context) (Configuration, error) {
 	return cache.current(ctx)
-}
-
-// Lookup resolves the desktop-configured proxy for target.
-func Lookup(target *url.URL) (*url.URL, error) {
-	if target == nil {
-		return nil, errors.New("system proxy target is required")
-	}
-	config, err := Current()
-	if err != nil {
-		return nil, err
-	}
-	return config.ProxyFor(target)
 }
 
 func (c *desktopCache) current(ctx context.Context) (Configuration, error) {

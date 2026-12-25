@@ -1,4 +1,10 @@
-import type { ApprovalPosture } from "../../api/types.ts";
+import type {
+  ApprovalEffect,
+  ApprovalOverlayRejectedRow,
+  ApprovalPosture,
+  ApprovalRuleScope,
+  DetectionPackRejectCode,
+} from "../../api/types.ts";
 
 /** Per-action consequence copy lives in the registry. */
 
@@ -29,9 +35,28 @@ export const APPROVAL_POSTURE_CARDS: readonly PostureCard[] = [
   },
 ] as const;
 
-export const DEFAULT_APPROVAL_POSTURE: ApprovalPosture = "balanced";
-
 export type ApprovalsSettingsTab = "ask" | "saved" | "detections";
+
+const DETECTION_PACK_REJECT_REASON = {
+  project_unknown_id: "No pack with this id is installed on this device.",
+  project_fields_forbidden:
+    "A project may only turn a pack on, so a row may set id and nothing else. Turning a pack off is a device decision.",
+  project_unreadable: "The file could not be read, so none of it was applied.",
+  duplicate_id: "This id appears more than once.",
+  invalid_entry: "This row is not a valid pack entry.",
+} as const satisfies Record<DetectionPackRejectCode, string>;
+
+const APPROVAL_OVERLAY_REJECT_REASON = {
+  project_unreadable:
+    "The file could not be read, so this project uses Strict with approvals on until it is fixed.",
+  project_fields_forbidden:
+    "A project can only add asks. This part would have granted or loosened approval, so it was ignored.",
+  invalid_entry: "This part is not valid, so it was ignored.",
+} as const satisfies Record<ApprovalOverlayRejectedRow["code"], string>;
+
+const MANAGED_RULE_EFFECT = { deny: "Block", ask: "Ask" } as const satisfies Record<ApprovalEffect, string>;
+
+const MANAGED_RULE_SCOPE = { project: "Repository", device: "Device" } as const satisfies Record<ApprovalRuleScope, string>;
 
 export const DETECTIONS_COPY = {
   tab: "Detections",
@@ -102,22 +127,10 @@ export const DETECTIONS_COPY = {
   rejectedHint:
     "This project's detection-packs.yaml asked for something we could not apply. These lines changed nothing — the packs above are what is actually running here.",
   rejectedRowLabel: (id: string) => (id ? id : "A row with no id"),
-  rejectedReason: (code: string): string => {
-    switch (code) {
-      case "project_unknown_id":
-        return "No pack with this id is installed on this device.";
-      case "project_fields_forbidden":
-        return "A project may only turn a pack on, so a row may set id and nothing else. Turning a pack off is a device decision.";
-      case "project_unreadable":
-        return "The file could not be read, so none of it was applied.";
-      case "duplicate_id":
-        return "This id appears more than once.";
-      case "invalid_entry":
-        return "This row is not a valid pack entry.";
-      default:
-        return "This row was not applied.";
-    }
-  },
+  rejectedReason: (code: DetectionPackRejectCode): string =>
+    Object.hasOwn(DETECTION_PACK_REJECT_REASON, code)
+      ? DETECTION_PACK_REJECT_REASON[code]
+      : "This row was not applied for a reason this version can’t show.",
 } as const;
 
 export const APPROVALS_SETTINGS_COPY = {
@@ -140,18 +153,10 @@ export const APPROVALS_SETTINGS_COPY = {
   rejectedHint:
     "This project's approvals.yaml has parts we could not apply. A project can only add asks, so a file or approval level we cannot read applies as Strict with approvals on. Fix the file to change this project's approvals here.",
   rejectedEntryLabel: (entry: string | undefined) => entry ?? "The whole file",
-  rejectedReason: (code: string): string => {
-    switch (code) {
-      case "project_unreadable":
-        return "The file could not be read, so this project uses Strict with approvals on until it is fixed.";
-      case "project_fields_forbidden":
-        return "A project can only add asks. This part would have granted or loosened approval, so it was ignored.";
-      case "invalid_entry":
-        return "This part is not valid, so it was ignored.";
-      default:
-        return "This part was not applied.";
-    }
-  },
+  rejectedReason: (code: ApprovalOverlayRejectedRow["code"]): string =>
+    Object.hasOwn(APPROVAL_OVERLAY_REJECT_REASON, code)
+      ? APPROVAL_OVERLAY_REJECT_REASON[code]
+      : "This part was not applied for a reason this version can’t show.",
   optionsHeading: "Options",
   baselineHeading: "Always on",
   baselineLines: [
@@ -168,8 +173,10 @@ export const APPROVALS_SETTINGS_COPY = {
   managedRulesProjectIntro:
     "Read-only device and repository extension policies. Repository rules can add an ask or deny, but can never remove or replace a device rule.",
   managedRulesEmpty: "No extension policies apply here.",
-  managedRuleEffect: (effect: string) => effect === "deny" ? "Block" : "Ask",
-  managedRuleScope: (scope: string) => scope === "project" ? "Repository" : "Device",
+  managedRuleEffect: (effect: ApprovalEffect) =>
+    Object.hasOwn(MANAGED_RULE_EFFECT, effect) ? MANAGED_RULE_EFFECT[effect] : "Unknown effect",
+  managedRuleScope: (scope: ApprovalRuleScope) =>
+    Object.hasOwn(MANAGED_RULE_SCOPE, scope) ? MANAGED_RULE_SCOPE[scope] : "Unknown scope",
   saveError: "Could not save your approval setting.",
 } as const;
 
@@ -198,24 +205,19 @@ export const NEVER_ASK_COPY = {
   saveError: "Could not change the approval setting.",
 } as const;
 
-export const DEFAULT_NEVER_ASK = false;
-
-export const DEFAULT_AI_RATIONALE_ENABLED = true;
-
-export function postureLabel(posture: string | undefined): string {
+export function postureLabel(posture: ApprovalPosture): string {
   const card = APPROVAL_POSTURE_CARDS.find((c) => c.id === posture);
-  return card?.label ?? "Balanced";
+  return card?.label ?? "Unknown approval level";
 }
 
 /** Compact summary for the project override “following Settings” line. */
 export function approvalsFollowingSummary(opts: {
-  posture?: string;
-  aiRationaleEnabled?: boolean;
-  neverAsk?: boolean;
+  posture: ApprovalPosture;
+  aiRationaleEnabled: boolean;
+  neverAsk: boolean;
 }): string {
   const posture = postureLabel(opts.posture);
   if (opts.neverAsk) return `Off · ${posture} saved`;
-  const ai =
-    (opts.aiRationaleEnabled ?? DEFAULT_AI_RATIONALE_ENABLED) ? "AI note on" : "AI note off";
+  const ai = opts.aiRationaleEnabled ? "AI note on" : "AI note off";
   return `${posture} · ${ai}`;
 }

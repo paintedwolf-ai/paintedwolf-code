@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
@@ -133,7 +134,7 @@ func TestSymbolicLinkRefusesEscapeAndHardLinks(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside")
 	for _, target := range []string{outside, filepath.Join("..", "outside")} {
 		result := h.run("", "ln", "-s", target, "link.txt")
-		if reject := toolrejection.AsToolReject(result.err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" {
+		if reject := toolrejection.AsToolReject(result.err); reject == nil || reject.Code != policycode.SurveyPathEscape {
 			t.Fatalf("escape %q: %+v", target, result)
 		}
 		if !h.absent("link.txt") {
@@ -141,7 +142,7 @@ func TestSymbolicLinkRefusesEscapeAndHardLinks(t *testing.T) {
 		}
 	}
 	hard := h.run("", "ln", "target.txt", "link.txt")
-	if reject := toolrejection.AsToolReject(hard.err); reject == nil || reject.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+	if reject := toolrejection.AsToolReject(hard.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported {
 		t.Fatalf("hard link: %+v", hard)
 	}
 	if !h.absent("link.txt") {
@@ -155,7 +156,7 @@ func TestSymbolicLinkRefusesEscapeAndHardLinks(t *testing.T) {
 		testutil.FailErr(t, "os.Symlink failed", err)
 	}
 	escape := h.run("", "ln", "-s", "alias/../outside", "link.txt")
-	if reject := toolrejection.AsToolReject(escape.err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" {
+	if reject := toolrejection.AsToolReject(escape.err); reject == nil || reject.Code != policycode.SurveyPathEscape {
 		t.Fatalf("symlink-parent escape: %+v", escape)
 	}
 }

@@ -153,12 +153,17 @@ describe("version navigation", () => {
     expect(nav.versionForBuffer(BUFFER)).toBeNull();
   });
 
-  it("toggles version comparison", () => {
+  it("toggles comparable versions and returns to current when the earlier side is unavailable", () => {
     const shown: FileVersionView = { versionId: "v1", fileId: "f1", rootId: "r1", path: "src/main.ts", op: "write",
       ts: "2026-08-24T12:00:00Z", beforeAvailability: "available", availability: "available", sha256: null, sizeBytes: 2,
       source: { kind: "text", before: "", after: "v1" }, initialComparison: "current" };
     expect(selectedVersionComparison(PROJECT, KEY)).toBeNull();
     expect(toggleVersionComparison(PROJECT, KEY, shown)).toBe("before");
     expect(toggleVersionComparison(PROJECT, KEY, shown)).toBe("current");
+    expect(toggleVersionComparison(PROJECT, KEY, { ...shown, beforeAvailability: "absent" })).toBe("before");
+    const missing = { ...shown, beforeAvailability: "unavailable" as const };
+    expect(toggleVersionComparison(PROJECT, KEY, missing)).toBe("current");
+    expect(toggleVersionComparison(PROJECT, KEY, missing)).toBe("current");
+    expect(selectedVersionComparison(PROJECT, KEY)).toBe("current");
   });
 });

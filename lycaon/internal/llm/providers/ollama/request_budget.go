@@ -15,7 +15,7 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model})
+	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model, ModelIDNamespace: p.profile.ModelIDNamespace})
 	_, output := p.resolveControls(req, model)
 	if output <= 0 {
 		output = ollamaDefaultCompletionReserve

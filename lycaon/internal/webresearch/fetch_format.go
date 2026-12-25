@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -65,7 +66,7 @@ func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit 
 
 // writeOutlineMap locates sections for cached line paging.
 func writeOutlineMap(b *strings.Builder, outline fileoutline.Result) {
-	if outline.LogDigest != nil {
+	if outline.Kind == api.OutlineKindLogDigest {
 		fmt.Fprintf(b, "\nlog digest (format %s, %d/%d records parsed) — page clusters with fetch_url offset/limit\n",
 			outline.LogDigest.Format, outline.LogDigest.ParsedCount, outline.LogDigest.RecordCount)
 		return

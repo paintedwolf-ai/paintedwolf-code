@@ -83,7 +83,18 @@ func (s *scan) resolve(d funcDecl, expr ast.Expr, depth int) resolution {
 	if tv, ok := p.TypesInfo.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
 		return resolution{codes: []string{constant.StringVal(tv.Value)}}
 	}
+	if code, ok := policyCodeValue(p, expr); ok {
+		return code
+	}
 	switch e := expr.(type) {
+	case *ast.UnaryExpr:
+		if e.Op == token.AND {
+			return s.resolve(d, e.X, depth+1)
+		}
+	case *ast.CompositeLit:
+		if em, ok := s.emissionOf(p, e); ok {
+			return s.resolve(d, em.code, depth+1)
+		}
 	case *ast.SelectorExpr:
 		if sel, ok := p.TypesInfo.Selections[e]; ok && sel.Kind() == types.FieldVal {
 			return s.resolveFieldRead(declaringType(sel), e.Sel.Name)
@@ -105,8 +116,15 @@ func (s *scan) resolve(d funcDecl, expr ast.Expr, depth int) resolution {
 			return resolution{outcome: OutcomeFamily, upstream: constant.StringVal(tv.Value)}
 		}
 	case *ast.CallExpr:
+		// A policy code's String method returns the identifier it holds.
+		if fun, ok := e.Fun.(*ast.SelectorExpr); ok && fun.Sel.Name == "String" && len(e.Args) == 0 && isPolicyCode(p.TypesInfo.TypeOf(fun.X)) {
+			return s.resolve(d, fun.X, depth+1)
+		}
 		return s.resolveCall(d, e, 0, depth)
 	case *ast.Ident:
+		if _, ok := p.TypesInfo.Uses[e].(*types.Nil); ok {
+			return resolution{}
+		}
 		return s.resolveLocal(d, e, depth+1)
 	}
 	return unresolved("expression has no typed producer")
@@ -118,6 +136,9 @@ func (s *scan) resolveCall(d funcDecl, call *ast.CallExpr, index, depth int) res
 	fn := calledFunc(p, call)
 	if fn == nil {
 		return unresolved("call of a function value")
+	}
+	if index == 0 && len(call.Args) > 0 && policyCodeLookup(fn) {
+		return s.resolve(d, call.Args[len(call.Args)-1], depth+1)
 	}
 	if callee, ok := s.decls[fn.FullName()]; ok {
 		return s.resolveReturns(callee, index)

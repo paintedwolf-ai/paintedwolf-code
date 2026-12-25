@@ -23,7 +23,7 @@ func TestSecureAskOrdinaryAnswer(t *testing.T) {
 			run, err := startRun(ctx, mgr, "sess-1", "ask-user-host", "1.0.0")
 			testutil.FailErr(t, "start run", err)
 			request := workflowinputs.UserInputRequest{
-				Prompt: "Enter the password", ResponseType: workflowdef.FeedbackResponseSecret, ToolCallID: "password-question",
+				Prompt: "Enter the password", ResponseType: api.FeedbackResponseSecret, ToolCallID: "password-question",
 				Secret: &workflowdef.SecretInputSpec{Name: "Account password", Purpose: "Sign in", Scope: "chat"},
 			}
 			handle, err := mgr.Asks.RequestUserInput(ctx, run.SessionID, request)
@@ -53,7 +53,7 @@ func TestSecureAskOrdinaryAnswer(t *testing.T) {
 			if path == "replay" {
 				replayed, err := mgr.Asks.RequestUserInput(ctx, run.SessionID, request)
 				testutil.FailErr(t, "replay original tool call", err)
-				if replayed.PhaseID != handle.PhaseID || replayed.ResponseType != workflowdef.FeedbackResponseSecret || replayed.Secret == nil {
+				if replayed.PhaseID != handle.PhaseID || replayed.ResponseType != api.FeedbackResponseSecret || replayed.Secret == nil {
 					t.Fatal("replay lost the secure question")
 				}
 			} else {

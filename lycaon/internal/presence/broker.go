@@ -24,15 +24,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
 	// PublicKeyEnv carries the native shell's ephemeral verification key.
 	PublicKeyEnv = "LYCAON_PRESENCE_PUBLIC_KEY"
-
-	AuthenticatorMacOS   = "macos_user_presence"
-	AuthenticatorWindows = "windows_user_presence"
-	AuthenticatorLinux   = "linux_user_presence"
 
 	protocol = "painted-wolf-presence-v1"
 
@@ -297,11 +295,7 @@ func randomNonce() (string, error) {
 // IsAuthenticator reports whether value names a supported native
 // user-presence authenticator.
 func IsAuthenticator(value string) bool {
-	switch value {
-	case AuthenticatorMacOS, AuthenticatorWindows, AuthenticatorLinux:
-		return true
-	}
-	return false
+	return api.PresenceAuthenticator(value).IsAccepted()
 }
 
 // IsWindowLabel reports whether value is a usable native window label.

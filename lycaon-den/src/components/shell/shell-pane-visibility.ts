@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { widenWindowBy, windowGeometryClaimPending } from "../../platform/windows/window-chrome.ts";
 import type { WindowSubject } from "../../platform/windows/window-subject.ts";
 import {
@@ -34,6 +33,7 @@ import {
 } from "./window-edges.ts";
 import type { StageEdgePanes } from "../nav/StageEdgeControls.tsx";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type PaneVisibilityDependencies = {
   windowSubject: WindowSubject | null;

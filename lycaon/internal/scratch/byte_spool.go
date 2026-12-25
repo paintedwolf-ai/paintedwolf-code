@@ -1,6 +1,7 @@
 package scratch
 
 import (
+	"context"
 	"io"
 	"os"
 	"sync"
@@ -26,14 +27,25 @@ func NewByteSpool() (*ByteSpool, error) {
 }
 
 func (s *ByteSpool) Write(p []byte) (int, error) {
+	return s.WriteContext(context.Background(), p)
+}
+
+func (s *ByteSpool) WriteContext(ctx context.Context, p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {
 		return 0, os.ErrClosed
 	}
-	n, err := s.file.Write(p)
+	n, err := s.file.WriteContext(ctx, p)
 	s.size += int64(n)
 	return n, err
+}
+
+// Size returns the number of bytes written to the spool so far.
+func (s *ByteSpool) Size() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.size
 }
 
 // Reader returns an independent snapshot of the bytes written so far. Later
@@ -45,6 +57,19 @@ func (s *ByteSpool) Reader() (*io.SectionReader, error) {
 		return nil, os.ErrClosed
 	}
 	return io.NewSectionReader(s.file, 0, s.size), nil
+}
+
+// SliceReader returns an independent reader over [offset, offset+length).
+func (s *ByteSpool) SliceReader(offset, length int64) (*io.SectionReader, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return nil, os.ErrClosed
+	}
+	if offset < 0 || length < 0 || offset+length > s.size {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return io.NewSectionReader(s.file, offset, length), nil
 }
 
 func (s *ByteSpool) Close() error {

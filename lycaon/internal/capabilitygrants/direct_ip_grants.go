@@ -91,7 +91,7 @@ func directIPChatGrantOffer(action hitl.ProposedAction, lease hitl.DirectIPLease
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeChat),
-		hitl.ApprovalGrantCategoryDirectIP,
+		string(hitl.ApprovalGrantCategoryDirectIP),
 		chatConfinement,
 		action.Scope.ChatSession(),
 	}, "\x00")))

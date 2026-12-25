@@ -44,19 +44,19 @@ func (d *Delivery) ownerFor(ctx context.Context, sess *api.Session) (Owner, bool
 	}, true
 }
 
-func (d *Delivery) PrepareWatches(ctx context.Context, sess *api.Session, requestKey string) (inject.WatchDelivery, error) {
+func (d *Delivery) PrepareWatches(ctx context.Context, sess *api.Session, destination inject.WatchDestination) (inject.WatchDelivery, error) {
 	owner, ok := d.ownerFor(ctx, sess)
 	if !ok {
 		return inject.WatchDelivery{}, nil
 	}
-	batch, hasMatches, err := ReserveCollectBatch(ctx, d.Store, owner, requestKey)
+	batch, hasMatches, err := ReserveCollectBatch(ctx, d.Store, owner, destination)
 	if err != nil || !hasMatches {
 		return inject.WatchDelivery{}, err
 	}
 	return inject.WatchDelivery{
-		DeliveryID: batch.DeliveryID,
-		RequestKey: batch.RequestKey,
-		Block:      FormatCollectedBatch(batch),
+		DeliveryID:  batch.DeliveryID,
+		Destination: destination,
+		Block:       FormatCollectedBatch(batch),
 	}, nil
 }
 

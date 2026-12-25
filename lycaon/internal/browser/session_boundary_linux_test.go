@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -59,7 +60,7 @@ func refuseBrowserWithoutLandlock(t *testing.T) {
 		t.Fatal("browser received a boundary with unavailable Landlock")
 	}
 	var rejection *browserengine.RejectError
-	if !errors.As(err, &rejection) || rejection.Code != "BROWSER_UNAVAILABLE" || rejection.Data["reason"] != "confinement_unavailable" {
+	if !errors.As(err, &rejection) || rejection.Code != policycode.BrowserUnavailable || rejection.Data["reason"] != "confinement_unavailable" {
 		t.Fatalf("browser boundary = %v, want a typed confinement refusal", err)
 	}
 	caps, ok := rejection.Data["linux_capabilities"].(linuxsandbox.Capabilities)

@@ -21,12 +21,17 @@ var hostDoors = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/native/git_commit_staging.go")},
 	Exempt:  []invariants.Exemption{{Key: "internal/tools/native/git_commit_staging.go", Reason: "narrows whole-tree dirtiness to session authorship"}},
 	Check: func(r *invariants.Run) {
+		changedPaths := invariants.Identity{
+			Pkg:  "github.com/lycaon/lycaon/internal/git",
+			Recv: "GitManager",
+			Name: "ChangedPaths",
+		}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && f.Dir == "internal/tools/native" }, "internal/tools/native") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if invariants.CalleeName(call) == "ChangedPaths" && !r.Exempt(f.Rel) {
-					r.ReportAt(call.Pos(), "reads ChangedPaths; narrow through session authorship in git_commit_staging.go")
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !r.Exempt(f.Rel) {
+					r.ReportAt(ref.Pos, "reads ChangedPaths; narrow through session authorship in git_commit_staging.go")
 				}
-			})
+			}, changedPaths)
 		}
 	},
 }, {
@@ -36,7 +41,7 @@ var hostDoors = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/app"), invariants.Package("internal/bootrecovery"), invariants.Package("internal/db")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/app", "internal/bootrecovery", "internal/db") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				sel, ok := call.Fun.(*ast.SelectorExpr)
 				if !ok {
 					return
@@ -51,14 +56,17 @@ var hostDoors = []invariants.Invariant{{
 	// Dotted-path reads of workflow variables go through conditions.DotPathGet.
 	Name:    "dot-path-reads-have-one-authority",
 	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "DotPathGet")},
-	Exempt:  []invariants.Exemption{{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"},
+		{Key: "internal/toolschema/path_arguments.go:DeclaredArgument", Reason: "resolves a declared argument path through a JSON Schema's properties and items, not a value map"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			if invariants.Under(f, "internal/conditions") {
 				continue
 			}
 			f.Funcs(func(fn *ast.FuncDecl) {
-				if walksDotSeparatedPath(f, fn.Body) && !r.Exempt(f.Rel+":"+fn.Name.Name) {
+				if walksDotSeparatedPath(r, f, fn.Body) && !r.Exempt(f.Rel+":"+fn.Name.Name) {
 					r.ReportAt(fn.Pos(), "%s walks a dotted path; call conditions.DotPathGet", fn.Name.Name)
 				}
 			})
@@ -69,18 +77,23 @@ var hostDoors = []invariants.Invariant{{
 	Name:    "no-unbounded-http-clients",
 	Anchors: []invariants.Anchor{invariants.Package("internal/httpclient")},
 	Check: func(r *invariants.Run) {
+		unboundedHTTP := []invariants.Identity{
+			{Pkg: "net/http", Name: "DefaultClient"},
+			{Pkg: "net/http", Name: "Get"},
+			{Pkg: "net/http", Name: "Post"},
+			{Pkg: "net/http", Name: "Head"},
+			{Pkg: "net/http", Name: "PostForm"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			if invariants.Under(f, "internal/httpclient") {
 				continue
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "net/http" && contains([]string{"DefaultClient", "Get", "Post", "Head", "PostForm"}, name) {
-					r.ReportAt(sel.Pos(), "http.%s has no deadline; use internal/httpclient", name)
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "http.%s has no deadline; use internal/httpclient", ref.Object.Name)
+			}, unboundedHTTP...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if lit, ok := n.(*ast.CompositeLit); ok && len(lit.Elts) == 0 {
-					if pkg, name, ok := f.Qualified(lit.Type); ok && pkg == "net/http" && name == "Client" {
+				if lit, ok := n.(*ast.CompositeLit); ok && len(lit.Elts) == 0 && invariants.TypeName(lit.Type) == "Client" {
+					if id, ok := r.Qualified(f, lit.Type); ok && id.Is("net/http", "Client") {
 						r.ReportAt(lit.Pos(), "http.Client{} has no deadline; use internal/httpclient")
 					}
 				}
@@ -92,16 +105,20 @@ var hostDoors = []invariants.Invariant{{
 
 // walksDotSeparatedPath detects a string-keyed dotted-path read: a split on
 // "." and an assertion to map[string]any.
-func walksDotSeparatedPath(f *invariants.GoFile, body *ast.BlockStmt) bool {
+func walksDotSeparatedPath(r *invariants.Run, f *invariants.GoFile, body *ast.BlockStmt) bool {
 	splitsOnDot, assertsStringMap := false, false
+	r.RefsTo(f, body, func(ref invariants.Reference) {
+		if ref.Use != invariants.RefCall {
+			return
+		}
+		call := ref.Node.(*ast.CallExpr)
+		if len(call.Args) == 2 {
+			sep, _ := invariants.StringLit(call.Args[1])
+			splitsOnDot = splitsOnDot || sep == "."
+		}
+	}, invariants.Identity{Pkg: "strings", Name: "Split"})
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.CallExpr:
-			if pkg, name, ok := f.Qualified(node.Fun); ok && pkg == "strings" && name == "Split" && len(node.Args) == 2 {
-				sep, _ := invariants.StringLit(node.Args[1])
-				splitsOnDot = splitsOnDot || sep == "."
-			}
-		case *ast.TypeAssertExpr:
+		if node, ok := n.(*ast.TypeAssertExpr); ok {
 			if mp, ok := node.Type.(*ast.MapType); ok {
 				if key, ok := mp.Key.(*ast.Ident); ok && key.Name == "string" && isEmptyInterface(mp.Value) {
 					assertsStringMap = true
@@ -154,20 +171,27 @@ var egressSeams = []invariants.Invariant{{
 	Name:    "provider-http-uses-the-egress-guard",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "PinnedTransport"), invariants.Package("internal/webresearch")},
 	Check: func(r *invariants.Run) {
+		const webresearchPkg = "github.com/lycaon/lycaon/internal/webresearch"
 		for _, step := range providerEgressChain {
 			f, fn := r.FuncNamed("internal/webresearch", step[0])
 			calls := false
-			f.Calls(fn.Body, func(call *ast.CallExpr, _, _ string) { calls = calls || invariants.CalleeName(call) == step[1] })
+			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+				if ref.Use == invariants.RefCall {
+					calls = true
+				}
+			}, invariants.Identity{Pkg: webresearchPkg, Name: step[1]})
 			if !calls {
 				r.ReportAt(fn.Pos(), "%s must call %s", step[0], step[1])
 			}
 		}
+		httpBypassTargets := []invariants.Identity{
+			{Pkg: "net/http", Name: "DefaultClient"},
+			{Pkg: "net/http", Name: "ProxyFromEnvironment"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/webresearch") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "net/http" && (name == "DefaultClient" || name == "ProxyFromEnvironment") {
-					r.ReportAt(sel.Pos(), "http.%s bypasses the guarded transport", name)
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "http.%s bypasses the guarded transport", ref.Object.Name)
+			}, httpBypassTargets...)
 		}
 	},
 }, {
@@ -176,20 +200,27 @@ var egressSeams = []invariants.Invariant{{
 	Name:    "argv-has-one-whitespace-vocabulary",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/argv/whitespace.go")},
 	Check: func(r *invariants.Run) {
+		whitespaceTargets := []invariants.Identity{
+			{Pkg: "strings", Name: "TrimSpace"},
+			{Pkg: "strings", Name: "TrimLeft"},
+			{Pkg: "strings", Name: "TrimRight"},
+			{Pkg: "strings", Name: "Fields"},
+			{Pkg: "bytes", Name: "TrimSpace"},
+			{Pkg: "bytes", Name: "TrimLeft"},
+			{Pkg: "bytes", Name: "TrimRight"},
+			{Pkg: "bytes", Name: "Fields"},
+			{Pkg: "unicode", Name: "IsSpace"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/argv") {
 			if f.Rel == "internal/argv/whitespace.go" {
 				continue
 			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "calls %s; ask trimCommandLine, trimmedEdge or argSeparator", ref.Object.Name)
+			}, whitespaceTargets...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch v := n.(type) {
-				case *ast.CallExpr:
-					if name := invariants.CalleeName(v); contains([]string{"TrimSpace", "TrimLeft", "TrimRight", "IsSpace", "Fields"}, name) {
-						r.ReportAt(v.Pos(), "calls %s; ask trimCommandLine, trimmedEdge or argSeparator", name)
-					}
-				case *ast.BasicLit:
-					if v.Kind == token.CHAR && isWhitespaceRune(v.Value) {
-						r.ReportAt(v.Pos(), "names the whitespace literal %s; ask argSeparator or trimmedEdge", v.Value)
-					}
+				if v, ok := n.(*ast.BasicLit); ok && v.Kind == token.CHAR && isWhitespaceRune(v.Value) {
+					r.ReportAt(v.Pos(), "names the whitespace literal %s; ask argSeparator or trimmedEdge", v.Value)
 				}
 				return true
 			})

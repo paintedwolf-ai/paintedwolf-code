@@ -6,7 +6,7 @@ components:
       additionalProperties: false
       required: [status]
       properties:
-        status: {type: string}
+        status: {$ref: verification-decision.generated.yaml#/components/schemas/VerificationDecision}
         reason: {type: string}
         receipt_id: {type: string, pattern: '^\S+$'}
         subject: {type: string}

@@ -25,6 +25,7 @@ func run(args []string) error {
 	manifestPath := fs.String("manifest", "", "path to bundled-manifest.yaml (defaults to embedded)")
 	descriptor := fs.String("descriptor", "", "local path or HTTPS URL to PY07 release descriptor JSON")
 	tag := fs.String("tag", "", "authenticated PY07 release tag")
+	license := fs.String("license", "", "reviewed license for a selected release without a declaration")
 	expectedCommit := fs.String("expected-commit", "", "expected 40-char PY07 producer git commit")
 	root := fs.String("root", "", "engine stage root directory")
 	cacheDir := fs.String("cache-dir", "", "local cache directory for fetched native engine artifacts")
@@ -54,20 +55,13 @@ func run(args []string) error {
 	ctx := context.Background()
 	switch *mode {
 	case "select":
-		if strings.TrimSpace(*manifestPath) == "" {
-			return fmt.Errorf("-manifest is required for select mode")
-		}
-		m, err := pythonruntime.SelectEngineRelease(ctx, pythonruntime.SelectEngineReleaseRequest{
+		return selectRelease(ctx, pythonruntime.SelectEngineReleaseRequest{
 			DescriptorSource: *descriptor,
 			Tag:              *tag,
 			ExpectedCommit:   *expectedCommit,
+			License:          *license,
 			ManifestPath:     *manifestPath,
 		})
-		if err != nil {
-			return err
-		}
-		fmt.Printf("selected portable-python native engine %s (tag=%s commit=%s)\n", m.Engine.Version, m.Selection.Tag, m.Selection.ProducerCommit)
-		return nil
 
 	case "fetch", "resolve":
 		m, err := loadManifest(*manifestPath)
@@ -120,7 +114,7 @@ func run(args []string) error {
 		if strings.TrimSpace(*root) == "" {
 			return fmt.Errorf("-root is required for verify mode")
 		}
-		libPath, err := pythonruntime.VerifyStagedEngineArtifact(m, *root, resolvedGOOS, resolvedGOARCH)
+		libPath, err := pythonruntime.VerifyStagedEngineArtifact(ctx, m, *root, resolvedGOOS, resolvedGOARCH)
 		if err != nil {
 			return err
 		}
@@ -163,7 +157,7 @@ func run(args []string) error {
 		}, resolvedGOOS, resolvedGOARCH)
 
 	case "verify-bundle":
-		return verifyBundle(*manifestPath, *root, resolvedGOOS, resolvedGOARCH, *buildIdentity)
+		return verifyBundle(ctx, *manifestPath, *root, resolvedGOOS, resolvedGOARCH, *buildIdentity)
 
 	case "identity":
 		m, err := loadManifest(*manifestPath)
@@ -225,7 +219,7 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	return nil
 }
 
-func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
+func verifyBundle(ctx context.Context, manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
 	m, err := loadManifestWithIdentity(manifest, buildIdentity)
 	if err != nil {
 		return err
@@ -237,7 +231,7 @@ func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity st
 	if err != nil {
 		return err
 	}
-	libPath, err := pythonruntime.VerifyStagedEngineArtifact(m, root, resolvedGOOS, resolvedGOARCH)
+	libPath, err := pythonruntime.VerifyStagedEngineArtifact(ctx, m, root, resolvedGOOS, resolvedGOARCH)
 	if err != nil {
 		return err
 	}
@@ -262,4 +256,16 @@ func loadManifest(path string) (*pythonruntime.BundledEngineManifest, error) {
 		return pythonruntime.LoadBundledEngineManifestFile(path)
 	}
 	return pythonruntime.LoadBundledEngineManifest()
+}
+
+func selectRelease(ctx context.Context, request pythonruntime.SelectEngineReleaseRequest) error {
+	if strings.TrimSpace(request.ManifestPath) == "" {
+		return fmt.Errorf("-manifest is required for select mode")
+	}
+	m, err := pythonruntime.SelectEngineRelease(ctx, request)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("selected portable-python native engine %s (tag=%s commit=%s)\n", m.Engine.Version, m.Selection.Tag, m.Selection.ProducerCommit)
+	return nil
 }

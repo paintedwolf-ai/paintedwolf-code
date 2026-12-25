@@ -42,7 +42,7 @@ func TestResearchFamilyReachesCoordinatorAndWorkerCalls(t *testing.T) {
 				metas := []tools.ToolMeta{{Name: "web_search", Deferred: true}, {Name: "fetch_url", Deferred: true}}
 				sess := &api.Session{ID: "s"}
 				coordinator := loop.Context.compileRuntimeToolPlan(plan, api.CoordinatorRunContext{}, metas, ledger.Active("s"), tools.MCPToolPlan{}, true, sess)
-				worker := loop.Context.compileWorkerToolPlan(t.Context(), sess, metas, ledger.Active("s"))
+				worker, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), sess, metas, ledger.Active("s"))
 				for _, current := range []toolsurface.Plan{coordinator, worker} {
 					for _, name := range []string{"web_search", "fetch_url"} {
 						if current.Immediate(name) != enabled || (!enabled && current.Addressable(name)) {

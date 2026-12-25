@@ -2,7 +2,7 @@ id: research-addenda
 extends: worker-leg-default
 description: "Research phase exploration checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["research"]
 checklist:
   - "Use read-only `command` programs (cat, find, grep) per offered tools"

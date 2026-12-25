@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/webresearch"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -136,8 +137,22 @@ func (m *Context) Build() promptloop.ContextDeps {
 			}
 			return m.Verification.CheckMatchesCurrentSource(ctx, sess, check.CheckID, check.SourceRevision, check.SourceRootDigest)
 		},
-		HostFacts:   m.ReaderFacts.HostFacts,
-		LoadedTools: m.Loading.LoadedTools,
+		HostFacts:           m.ReaderFacts.HostFacts,
+		LoadedTools:         m.Loading.LoadedTools,
+		RequiredLoadedTools: m.Loading.RequiredLoadedTools,
+		OfferOrder:          m.Loading.OfferOrder,
+		StandingActivations: m.Loading.StandingActivations,
+		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
+			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
+			return promptloop.WorkerToolAffordances{
+				Tools: aff.Tools,
+				Roster: tools.TurnWorkerRoster{
+					Known:      aff.ObservedKnown,
+					Unreadable: aff.ObservationFailed,
+					Rounds:     aff.ObservedRounds,
+				},
+			}
+		},
 		LiveResources: func(ctx context.Context, sessionID string) toolcontract.ResourcePresence {
 			presence := toolcontract.ResourcePresence{}
 			if m != nil && m.Processes.Background != nil {
@@ -162,9 +177,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 			SetPromptTurnSurface: func(sessionID, surfaceID string) {
 				rt.Assembly().SetTurnSurfaceID(sessionID, surfaceID)
 			},
-			PromptTurnSurface: func(sessionID string) string {
-				return rt.PromptTurnSurfaceID(sessionID)
-			},
 			CoordinatorPostureRules: func(ctx context.Context, sess *api.Session) ([]string, error) {
 				if sess == nil || sess.Posture == "" {
 					return nil, nil
@@ -185,6 +197,10 @@ func (m *Context) Build() promptloop.ContextDeps {
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
+			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
+				m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
+			},
+			OnModelFailover: m.Loading.RecordModelFailover,
 		},
 	}
 	deps.RefreshToolContext = func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error) {
@@ -211,6 +227,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 
 	if m.Prompts != nil {
 		deps.ToolProcedures = m.ToolProcedures
+		deps.ToolProcedureInputs = m.ToolProcedureInputs
 		deps.PromptSurface = m.PromptSurface
 	}
 	return deps
@@ -219,6 +236,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 // ToolProcedures renders the standing procedures of the tools reader offers.
 func (m *Context) ToolProcedures(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error) {
 	return inject.RenderToolProceduresBlock(ctx, prompts.NewInjectRenderer(m.Prompts), sess.ID, reader)
+}
+
+// ToolProcedureInputs lists the offered tools participating in standing:host-tool-procedures.
+func (m *Context) ToolProcedureInputs(ctx context.Context, reader prompts.Reader) ([]string, error) {
+	return inject.ToolProcedureInputs(ctx, prompts.NewInjectRenderer(m.Prompts), reader)
 }
 
 // PromptSurface reports the host facts that shaped a request offering these
@@ -301,6 +323,8 @@ func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]strin
 	return frame.RunContext.AllowedAgents, nil
 }
 
+// RunContext reports the chat's workflow run. A run that cannot continue is
+// reported as the run it is; only a failed read is an error.
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {
 	if m == nil || m.Sessions == nil {
 		return api.CoordinatorRunContext{}, fmt.Errorf("session store not configured")
@@ -313,11 +337,11 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, nil
 	}
 	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
-	if err != nil {
+	if err != nil && !runstate.RunCannotContinue(err) {
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext
-	state := m.WorkerState.ForSession(ctx, sess)
+	state := m.WorkerState.CountsForSession(ctx, sess)
 	if wirePhase := batch.ToWirePhase(state.BatchPhase); wirePhase != "" {
 		runCtx.BatchPhase = wirePhase
 		runCtx.BatchSeq = state.BatchSeq

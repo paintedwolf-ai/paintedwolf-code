@@ -114,3 +114,22 @@ rows:
     notes: |
       Static dictionary for screening trivial passwords. Move with `./task
       secret-mint:vendor:bump`, then run `secret-mint:vendor:check`.
+
+  - id: glib-gtk3-backport
+    name: '`lycaon-den/src-tauri/vendor/glib-0.18.5`'
+    pins:
+      - label: version
+        from: json lycaon-den/src-tauri/vendor/glib-0.18.5-provenance.json version
+      - label: patch
+        from: json lycaon-den/src-tauri/vendor/glib-0.18.5-provenance.json patch_sha256
+    urgency: high
+    urgency_reason: |
+      Backports `gtk-rs/gtk-rs-core#1343` (`GHSA-wrw7-89jp-8q8g`) to the GTK3/WebKitGTK
+      `glib 0.18.5` line on Linux while `desktop-settings-observer` stays on crates.io
+      `glib 0.22.11`.
+    friction: moderate
+    friction_reason: |
+      Patched via `[patch.crates-io]` in `lycaon-den/src-tauri/Cargo.toml`; provenance and
+      checksums live in `lycaon-den/src-tauri/vendor/glib-0.18.5-provenance.json` and
+      `lycaon-den/src-tauri/vendor/glib-0.18.5.md`; `./task den:test:rust` verifies the vendored
+      bytes against them. Remove once Linux GTK3/WebKitGTK moves off the `0.18.x` line.

@@ -4,20 +4,29 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // factValues closes the literal vocabulary of string facts; facts absent here
 // accept any literal.
 var factValues = map[string]map[string]struct{}{
-	"batch_phase":   setOf("pre_dispatch", "dispatch", "integrate", "synthesize", "closed"),
-	"phase":         setOf("plan", "execute", "verify", "report", "completed", "review", "drafting", "building", "approved", "changed", "ready", "rejected"),
-	"surface":       surfaceFactVocabulary(),
-	"scope_mode":    setOf("read", "write"),
-	"status":        setOf("queued", "running", "completed", "failed", "canceled", "aborted"),
-	"promote_order": setOf("independent", "clean_if_first", "sequential", "clean_after"),
-	"profile":       setOf("coordinator", "worker", "implementer", "reviewer"),
+	"batch_phase": setOf(batch.AllPhases()...),
+	"phase":       setOf("plan", "execute", "verify", "report", "completed", "review", "drafting", "building", "approved", "changed", "ready", "rejected"),
+	"surface":     surfaceFactVocabulary(),
+	"scope_mode":  setOf(string(api.TaskScopeModeRead), string(api.TaskScopeModeWrite)),
+	"status":      setOf("queued", "running", "completed", "failed", "canceled", "aborted"),
+	"promote_order": setOf(
+		string(api.WorkerPromoteOrderIndependent),
+		string(api.WorkerPromoteOrderCleanIfFirst),
+		string(api.WorkerPromoteOrderSequential),
+		string(api.WorkerPromoteOrderCleanAfter),
+	),
+	"profile":      setOf("coordinator", "worker", "implementer", "reviewer"),
+	"session_role": setOf(hostfact.AllRoles()...),
 }
 
 func surfaceFactVocabulary() map[string]struct{} {

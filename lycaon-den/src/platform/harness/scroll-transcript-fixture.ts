@@ -1,4 +1,5 @@
 import type { Message } from "../../api/types.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 /** Varied persisted rows for native input and virtualization qualification. */
 export function scrollTranscriptFixture(turns: number, start = 0, activity = false): Message[] {
@@ -7,9 +8,9 @@ export function scrollTranscriptFixture(turns: number, start = 0, activity = fal
   }
   const message = (role: Message["role"], content: string): Message => ({
     id: crypto.randomUUID(), role, content, created_at: new Date().toISOString(),
-    origin: role === "user" ? "user" : role === "tool" ? "tool" : "model",
-    authority: role === "user" ? "user" : "none",
-    trust_tier: role === "tool" ? "untrusted" : "trusted",
+    origin: role === MESSAGE_ROLE.USER ? "user" : role === MESSAGE_ROLE.TOOL ? "tool" : "model",
+    authority: role === MESSAGE_ROLE.USER ? "user" : "none",
+    trust_tier: role === MESSAGE_ROLE.TOOL ? "untrusted" : "trusted",
   });
   const shapes = [
     (i: number) => `Step ${i} walks through the setup.\n\n` + "The profile holds the team and the entitlements it grants. ".repeat(12),

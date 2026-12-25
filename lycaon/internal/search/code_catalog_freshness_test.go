@@ -1,9 +1,13 @@
 package search
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -11,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 func TestCompleteCodeSearchSeesImmediateAtomicCreate(t *testing.T) {
@@ -57,10 +62,132 @@ func TestCompleteCodeSearchSeesImmediateAtomicCreate(t *testing.T) {
 			// the rename before the search. A delivery published while the
 			// search runs leaves the catalog refreshing, which the report must
 			// declare; any other gap is a defect.
-			concurrent := disableBarrier && !repochange.EpochCurrent(path, published)
+			concurrent := (disableBarrier || !repochange.PlatformBarrierOrdered) && !repochange.EpochCurrent(path, published)
 			if len(issues) != 0 && (!concurrent || len(issues) != 1 || issues[0].Reason != IssueCatalogRefreshing) {
 				t.Fatalf("complete search reported a gap (delivery during search %v): %+v", concurrent, issues)
 			}
 		})
 	}
+}
+
+func TestCompleteSearchJoinsRefreshWhileWatcherDeliveryIsHeld(t *testing.T) {
+	root := t.TempDir()
+	leg := coldLeg(root)
+	leg.Code.Budget = BudgetComplete
+	r := leg.Code.PathRoots[0]
+	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(root, "existing.txt"), []byte("original"), 0o600))
+	repochangetest.Watch(t, root)
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	testutil.FailErr(t, "warm root", catalogtest.AwaitIndex(t.Context(), catalog, r.ProjectID, sourcecatalog.Root{ID: r.RootID, Path: root}))
+
+	entered, releaseDelivery := repochangetest.HoldDeliverySynced(t, root)
+	defer releaseDelivery()
+	staged := filepath.Join(t.TempDir(), "staged")
+	testutil.FailErr(t, "stage", os.WriteFile(staged, []byte("needle"), 0o600))
+	testutil.FailErr(t, "publish", os.Rename(staged, filepath.Join(root, "published.txt")))
+	repochange.NotifyWorktreeDebounced(t.Context(), root, []string{"published.txt"}, repochange.SourceWatcher)
+	repochangetest.AwaitDeliveryHeld(t, entered, releaseDelivery)
+
+	release, err := holdSearchDirectoryLane(t.Context(), root)
+	testutil.FailErr(t, "hold catalog refresh", err)
+	defer release()
+	executor := &CodeExecutor{catalog: catalog}
+	ctx, cancel := context.WithCancel(workcount.Operation(t.Context(), t.Name()))
+	defer cancel()
+	waits := workcount.For("blocking_waits")
+	key := t.Name() + "." + string(workcount.WaitCatalogReadiness)
+	before := waits.Count(key)
+	result := make(chan error, 1)
+	go func() {
+		_, runErr := executor.Run(ctx, leg)
+		result <- runErr
+	}()
+	testutil.WaitFor(t, "complete search joins the held refresh", func() bool {
+		select {
+		case err := <-result:
+			t.Fatalf("search returned while delivery and refresh were held: %v", err)
+		default:
+		}
+		return waits.Count(key) > before
+	})
+	cancel()
+	if err := testutil.Receive(t, "cancel catalog join", result); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled search returned %v", err)
+	}
+
+	interactive := *leg.Code
+	interactive.Budget = BudgetInteractive
+	partial, err := executor.Run(t.Context(), PlanLeg{Code: &interactive})
+	testutil.FailErr(t, "read while refreshing", err)
+	if !hasCoverageIssue(partial.CoverageIssues(ExecutorCode), IssueCatalogRefreshing) {
+		t.Fatalf("interactive search omitted pending refresh: %+v", partial)
+	}
+
+	expired := *leg.Code
+	expired.PathRoots = append(expired.PathRoots, CodeRoot{ProjectID: r.ProjectID, RootID: "later", Path: t.TempDir()})
+	bounded := &CodeExecutor{catalog: catalog, legDeadline: expiredCodeLegDeadline}
+	incomplete, err := bounded.Run(t.Context(), PlanLeg{Code: &expired})
+	testutil.FailErr(t, "exhausted leg", err)
+	if !incomplete.TimedOut || !hasCoverageIssue(incomplete.CoverageIssues(ExecutorCode), IssueTimeBudget) {
+		t.Fatalf("exhausted search hid unfinished roots: %+v", incomplete)
+	}
+
+	release()
+	report, err := executor.Run(t.Context(), leg)
+	testutil.FailErr(t, "complete search during watcher lag", err)
+	if len(report.Hits) != 1 || report.Hits[0].Path != "published.txt" || len(report.CoverageIssues(ExecutorCode)) != 0 {
+		t.Fatalf("complete search did not use refreshed generation: %+v", report)
+	}
+}
+
+func TestRepeatedUnchangedCodeSearchWarmCatalogCost(t *testing.T) {
+	ctx := t.Context()
+	path := t.TempDir()
+	for i := range 500 {
+		dir := filepath.Join(path, fmt.Sprintf("pkg_%02d", i%20))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o755))
+		body := fmt.Sprintf("package pkg%02d\n// warm catalog file %d\n", i%20, i)
+		if i == 0 {
+			body += "const warmNeedle = \"found\"\n"
+		}
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, fmt.Sprintf("file_%03d.go", i)), []byte(body), 0o600))
+	}
+	root := CodeRoot{ProjectID: "p-warm", RootID: "r-warm", Path: path}
+	catalog := sourcecatalog.Process()
+	repochangetest.Watch(t, path)
+	testutil.FailErr(t, "settle initial source catalog", catalogtest.AwaitIndex(ctx, catalog, root.ProjectID,
+		sourcecatalog.Root{ID: root.RootID, Path: root.Path}))
+
+	executor := NewCodeExecutor(decide.Reranker{})
+	interactiveLeg := PlanLeg{Code: &CodePlanLeg{
+		Query: TextExpr{Text: "warmNeedle"}, PathRoots: []CodeRoot{root}, Lines: true, Budget: BudgetInteractive,
+	}}
+	completeLeg := PlanLeg{Code: &CodePlanLeg{
+		Query: TextExpr{Text: "warmNeedle"}, PathRoots: []CodeRoot{root}, Lines: true, Budget: BudgetComplete,
+	}}
+
+	t0 := time.Now()
+	iRep, err := executor.Run(ctx, interactiveLeg)
+	iDur := time.Since(t0)
+	testutil.FailErr(t, "interactive warm search", err)
+
+	t1 := time.Now()
+	cRep1, err := executor.Run(ctx, completeLeg)
+	cDur1 := time.Since(t1)
+	testutil.FailErr(t, "complete warm search 1", err)
+
+	t2 := time.Now()
+	cRep2, err := executor.Run(ctx, completeLeg)
+	cDur2 := time.Since(t2)
+	testutil.FailErr(t, "complete warm search 2", err)
+
+	if len(iRep.Hits) != 1 || len(cRep1.Hits) != 1 || len(cRep2.Hits) != 1 {
+		t.Fatalf("hits = (interactive=%d complete1=%d complete2=%d), want (1, 1, 1)",
+			len(iRep.Hits), len(cRep1.Hits), len(cRep2.Hits))
+	}
+	t.Logf("500-file warm catalog search (ordered=%v): interactive=%v (issues=%d) complete1=%v (issues=%d) complete2=%v (issues=%d)",
+		repochange.PlatformBarrierOrdered, iDur, len(iRep.CoverageIssues(ExecutorCode)),
+		cDur1, len(cRep1.CoverageIssues(ExecutorCode)),
+		cDur2, len(cRep2.CoverageIssues(ExecutorCode)))
 }

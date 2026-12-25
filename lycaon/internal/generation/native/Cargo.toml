@@ -7,6 +7,9 @@ license = "Apache-2.0"
 publish = false
 description = "Native local generation service for Gemma 4 E4B"
 
+[package.metadata.notices]
+features = ["mlx", "vulkan"]
+
 [lib]
 name = "nativegen"
 path = "src/lib.rs"

@@ -2,7 +2,7 @@
 
 This page owns the threat model, how the security layers compose, and confinement. Approvals and grants are in [Authorization](authorization.md); credentials and redaction in [Secrets and redaction](secrets.md).
 
-**See also:** [Architecture](architecture.md#security-boundaries) · [Project overlay](project-overlay.md#project-trust) · [Detection packs](detection-packs.md) · [MCP](mcp.md) · [Privacy](privacy.md)
+**See also:** [Architecture](architecture.md#security-boundaries) · [Project overlay](project-overlay.md#project-trust) · [Detection packs](detection-packs.md) · [MCP](mcp.md) · [Git](git.md#agent-git) · [Privacy](privacy.md) · [Chat databases](chat-databases.md)
 
 **Machine truth:** [`internal/confine`](../lycaon/internal/confine), [`internal/egress`](../lycaon/internal/egress), [`internal/hostproxy`](../lycaon/internal/hostproxy), [`internal/isolation`](../lycaon/internal/isolation), [`internal/gate`](../lycaon/internal/gate), [`internal/protectedpath`](../lycaon/internal/protectedpath), [`cmd/pw-launch`](../lycaon/cmd/pw-launch), security catalogs under `lycaon/config/`; vulnerability reporting in [`SECURITY.md`](../SECURITY.md)
 
@@ -27,14 +27,14 @@ Confinement answers whether an effect stayed inside permitted capability, not wh
 
 Each quiet is a decision with an accepted cost; changing one means revisiting its reason.
 
-- **Recoverable work is quiet.** Source history keeps what the agent changes in attached folders, so a mistaken edit is undone rather than prevented.
-- **Observed work is quiet.** A destination the broker records can be audited afterwards, so a new host is not a card by itself. Once the chat has read untrusted content, its next send to a host asks once, because the choice of destination may not be the agent's own.
-- **Unobserved authority asks, once per chat.** Direct network, services the chat did not start, OS credential store reads, process control and host execution ask at every posture, because only the person can vouch for what the host cannot witness.
-- **Local development is contained.** The chat's own servers stay quiet; asking about other services guards against local SSRF.
-- **Default roots follow operating-system conventions.** A list of ecosystems would always be one behind. Tool homes stay out to bound the cost that a cache can hold a program that later runs.
-- **Light keeps only what no posture can drop:** outbound secrets, changed tools, critical detections, unobserved channels. **With approvals off**, every capability is granted and the sandbox is the only floor.
-- **Detections are what the quiet protects.** No capability approval silences a detection or a person's own ask rule.
-- **Without the sandbox, everything asks.** A host that cannot apply the sandbox refuses the launch rather than falling back to asking.
+- **Recoverable work is quiet.** Source history keeps agent changes in attached folders, so mistakes are undone rather than prevented.
+- **Observed work is quiet.** A recorded destination can be audited afterwards, so a new host does not ask alone. After reading untrusted content, the chat's next send to a host asks once.
+- **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
+- **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
+- **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
+- **Light keeps only non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **With approvals off**, every capability is granted and the sandbox is the floor.
+- **Detections protect the quiet.** No capability approval silences a detection or a person's ask rule.
+- **Without the sandbox, launch fails.** A host that cannot apply the sandbox refuses rather than falling back to asking.
 
 ## Name vs place
 
@@ -58,7 +58,9 @@ The host serves its owner over loopback. Loopback is not caller identity: a proc
 | Model output and tool arguments | Unintended mutation, command injection, disclosure, runaway work |
 | Fetched pages and search results | Instruction injection, hostile markup, misleading provenance |
 | MCP definitions and results | Capability widening, schema manipulation, external effects |
-| Same-user local process | API access, provider spend, state mutation, release of a stored value (refused unless [native presence unlocked the chat](secrets.md#unlocking-a-chat-and-revealing-a-value)) |
+| Same-user local process | API access, provider spend, state mutation, stored-value release (requires [native presence](secrets.md#unlocking-a-chat-and-revealing-a-value)) |
+| Backup archives | Symlink escape on restore (untrusted whoever created it; restore accepts only relative links without `..` resolving inside the restore root) |
+| Den web view | Arbitrary local file read or open after rendered-content compromise (sends a project ID; Rust resolves and caches roots from the engine) |
 
 The host trusts the installed binary and its catalogs, the operating system's enforcement primitives, protected credential storage, and human decisions over host-authored plans.
 
@@ -100,13 +102,13 @@ Project trust admits content, not authority: repository policy may tighten the h
 
 ## Confinement
 
-Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. If it cannot be applied or attested, the launch fails closed, uniformly across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, because the posture would otherwise report a sandbox that is not there. A reviewed `host_execution` action runs unconfined and its receipt says so.
+Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, the launch fails closed, uniformly across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, because the posture would otherwise report a sandbox that is not there. A reviewed `host_execution` action runs unconfined and its receipt says so.
 
-Agent commands start from a reduced environment; the engine's inherited environment never reaches them. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
+Agent commands start from a reduced environment; the engine's inherited environment never reaches them. No program inherits the engine's open descriptors. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
 
 ### Filesystem
 
-Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Reads are broad enough for toolchains, with the app's configuration tree and protected locations held separately. Tool homes and their `bin` directories are not write roots, because programs installed there run outside the sandbox. On Linux, XDG data and state directories are not write roots, which keeps user services and desktop entries outside the boundary.
+Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Reads are broad enough for toolchains; the app's configuration tree and protected locations are held separately. [Chat databases](chat-databases.md#who-can-read-and-save) are never reachable as files. Tool homes and their `bin` directories are not write roots: programs there run unsandboxed. Nor, on Linux, are XDG data and state directories, which hold user services and desktop entries.
 
 One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, compiles the Linux plan and answers host verdicts, so the three cannot disagree; a kernel parity test holds them together. A worker's mounted view is its only path to its work; the backing store and other workers' branches are floors with no approval route.
 
@@ -163,8 +165,6 @@ An exact socket may front a daemon with more power than its path suggests: appro
 
 A file card names exactly the path requested, and the person may widen it to any ancestor folder. No folder is refused as too broad: inside every grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). A write grant allows reading, and approving a missing path creates it. A refused command reports the refused paths; nothing is derived from a containing folder or repository.
 
-Git runs in a hermetic boundary: repository configuration cannot gain execution, remotes are admitted before contact, and credentials go only to admitted recipients ([Agent Git](git.md#agent-git)).
-
 ## Untrusted content (inbound)
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
@@ -172,10 +172,6 @@ Fetched pages, tool output, MCP results, project prose and model output are data
 ### Rule of two
 
 The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
-
-## Outbound secret guardrails
-
-The secret screen checks host-built plaintext against observed credential evidence and patterns before it leaves, and redaction happens before anything persists. If a required checkpoint cannot be created, the action fails rather than proceeding. See [Secrets and redaction](secrets.md).
 
 ## Invariants
 

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
 )
 
@@ -144,10 +145,7 @@ func decorateSkillWithHostResources(ctx context.Context, skill skills.Skill, res
 			"id": id, "status": string(state.Status), "access": string(state.Access), "routes": uniqueStrings(modes),
 		})
 		for _, use := range reach.MatchingUses(state, snapshot) {
-			uses = append(uses, map[string]any{
-				"resource": id, "label": use.Label, "capabilities": use.Capabilities,
-				"alone": use.Alone, "ports": use.Ports, "through": use.Through,
-			})
+			uses = append(uses, prompts.AgentHostResourceUse(use).TemplateVars(id))
 		}
 	}
 	header, err := pongoplain.Execute(ctx, tpl, map[string]any{"resources": resources, "uses": uses})

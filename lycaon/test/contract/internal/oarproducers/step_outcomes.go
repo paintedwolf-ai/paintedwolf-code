@@ -96,7 +96,7 @@ func ObserveDeliveredRefusal(ref *guidance.Refusal) DeliveredRefusalObservation 
 	if ref == nil {
 		return DeliveredRefusalObservation{Kind: RefusalDeliveryOmitted}
 	}
-	code := strings.TrimSpace(ref.Code())
+	code := ref.Code()
 	body := strings.TrimSpace(ref.Body)
 	hist, actions := SplitDeliveredRefusalBody(body)
 	fb := ref.Facts.FeedbackFor(code)
@@ -117,7 +117,7 @@ func ObserveDeliveredRefusal(ref *guidance.Refusal) DeliveredRefusalObservation 
 	}
 	return DeliveredRefusalObservation{
 		Kind:         kind,
-		Code:         code,
+		Code:         code.String(),
 		PolicyRule:   policyRule,
 		PolicyAnchor: policyAnchor,
 		Body:         body,

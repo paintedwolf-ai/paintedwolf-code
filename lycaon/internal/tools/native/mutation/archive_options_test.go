@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -82,7 +83,7 @@ func TestTarExclusionsLeaveOutTreesBeforeExaminingThem(t *testing.T) {
 	if r := h.run("", "tar", "-xzf", "out.tgz", "-C", "x", "--exclude=README"); r.err != nil || !h.absent("x/README") || h.read("x/src/main.go") != "package main\n" {
 		t.Fatalf("tar -x --exclude: %+v %v", r.result, r.err)
 	}
-	if r := h.run("", "tar", "-czf", "linked.tgz", "proj"); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+	if r := h.run("", "tar", "-czf", "linked.tgz", "proj"); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != policycode.CommandNativeFormUnsupported {
 		t.Fatalf("an unexcluded link was archived: %+v %v", r.result, r.err)
 	}
 }
@@ -169,16 +170,16 @@ func TestCompressedTarExtractionKeepsEveryGuard(t *testing.T) {
 		h := newHarness(t, map[string]string{"dest/": ""})
 		testutil.FailErr(t, "write slip", os.WriteFile(h.path("slip.tar"), enc(t, plain(t, "../escape.txt", []byte("x"))), 0o644))
 		r := h.run("", "tar", "-x", flag, "-f", "slip.tar", "-C", "dest")
-		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "EXTRACT_ZIP_SLIP" || r.result.Terminal != toolcontract.ProducerRefused || !h.absent("escape.txt") {
+		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.ExtractZipSlip || r.result.Terminal != toolcontract.ProducerRefused || !h.absent("escape.txt") {
 			t.Fatalf("%s traversal member: %+v %v", flag, r.result, r.err)
 		}
 		testutil.FailErr(t, "write bomb", os.WriteFile(h.path("bomb.tar"), enc(t, plain(t, "zeros", make([]byte, 4<<20))), 0o644))
 		r = h.run("", "tar", "-xf", "bomb.tar", "-C", "dest")
-		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "EXTRACT_SIZE_EXCEEDED" || !h.absent("dest/zeros") {
+		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.ExtractSizeExceeded || !h.absent("dest/zeros") {
 			t.Fatalf("%s expansion bomb: %+v %v", flag, r.result, r.err)
 		}
 		r = h.run("", "tar", "-tf", "bomb.tar")
-		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" {
+		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandLimitExceeded {
 			t.Fatalf("%s listing a bomb: %+v %v", flag, r.result, r.err)
 		}
 	}

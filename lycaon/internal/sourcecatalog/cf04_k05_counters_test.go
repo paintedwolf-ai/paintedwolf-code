@@ -42,8 +42,7 @@ func TestCF04K05ScaleWorkCounters(t *testing.T) {
 			shape, err := scalefixture.WriteTree(treeDir, files)
 			testutil.FailErr(t, "write scalefixture tree", err)
 
-			groupDirs := (shape.Directories + scalefixture.DirectoriesPerGroup - 1) / scalefixture.DirectoriesPerGroup
-			expectedTotalDirs := 1 + groupDirs + shape.Directories
+			expectedTotalDirs := shape.TotalDirectories()
 
 			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 			c := New()

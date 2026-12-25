@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // evidenceSummarizeCommit mints summarize#1..#N per anchor, then assigns the parent
@@ -14,7 +15,7 @@ func evidenceSummarizeCommit(roots evidence.CitationRoots, content string, rec e
 		ordinalCursor[kind]++
 		return ordinalCursor[kind]
 	}
-	patched, children = mintToolHighlightRecords(roots, "summarize", content, nextOrdinal)
+	patched, children = mintToolHighlightRecords(roots, toolcontract.ToolSummarize, content, nextOrdinal)
 	parentOrd := startOrdinal
 	if len(children) > 0 {
 		parentOrd = startOrdinal + len(children)
@@ -58,22 +59,28 @@ func mintCaptureFrameHighlightRecords(content string, nextOrdinal func(kind stri
 	return patchedOut, records
 }
 
+// highlightMinter parses one tool's own result format into highlight records
+// and writes their handles back into it.
+type highlightMinter struct {
+	mint  func(evidence.CitationRoots, string) []evidence.Record
+	patch func(content string, handles []string) (string, error)
+}
+
+// highlightMinters are keyed by tool identity: each parses that tool's output.
+var highlightMinters = map[string]highlightMinter{
+	toolcontract.ToolRead:      {evidence.ReadHighlightRecords, evidence.PatchReadHighlightHandles},
+	toolcontract.ToolListDir:   {evidence.ListHighlightRecords, evidence.PatchReadHighlightHandles},
+	toolcontract.ToolGrep:      {evidence.GrepHighlightRecords, evidence.PatchReadHighlightHandles},
+	toolcontract.ToolFind:      {evidence.FindHighlightRecords, evidence.PatchReadHighlightHandles},
+	toolcontract.ToolSummarize: {evidence.SummarizeAnchorHighlightRecords, evidence.PatchSummarizeAnchorHandles},
+}
+
 func mintToolHighlightRecords(roots evidence.CitationRoots, toolName, content string, nextOrdinal func(kind string) int) (patched string, records []evidence.Record) {
-	var highlights []evidence.Record
-	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "read":
-		highlights = evidence.ReadHighlightRecords(roots, content)
-	case "list_dir":
-		highlights = evidence.ListHighlightRecords(roots, content)
-	case "grep":
-		highlights = evidence.GrepHighlightRecords(roots, content)
-	case "find":
-		highlights = evidence.FindHighlightRecords(roots, content)
-	case "summarize":
-		highlights = evidence.SummarizeAnchorHighlightRecords(roots, content)
-	default:
+	minter, ok := highlightMinters[strings.ToLower(strings.TrimSpace(toolName))]
+	if !ok {
 		return content, nil
 	}
+	highlights := minter.mint(roots, content)
 	if len(highlights) == 0 {
 		return content, nil
 	}
@@ -85,13 +92,7 @@ func mintToolHighlightRecords(roots evidence.CitationRoots, toolName, content st
 		records = append(records, rec)
 		handles = append(handles, handle)
 	}
-	var patchedOut string
-	var err error
-	if strings.EqualFold(toolName, "summarize") {
-		patchedOut, err = evidence.PatchSummarizeAnchorHandles(content, handles)
-	} else {
-		patchedOut, err = evidence.PatchReadHighlightHandles(content, handles)
-	}
+	patchedOut, err := minter.patch(content, handles)
 	if err != nil || strings.TrimSpace(patchedOut) == "" {
 		return content, records
 	}

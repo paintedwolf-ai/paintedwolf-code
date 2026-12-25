@@ -24,7 +24,7 @@ func kindForRef(ref string) (kind, rel string, ok bool) {
 	for _, m := range []struct{ prefix, kind string }{
 		{"agents/", "agents/prompts"},
 		{"partials/", "shared/partials"},
-		{"units/", "shared/units"},
+		{promptunit.RefPrefix, strings.TrimSuffix(promptunit.UnitIDPrefix, "/")},
 		{"archetypes/", "shared/archetypes"},
 		{"kicks/", "guidance"},
 		{"inject/", "guidance"},
@@ -71,6 +71,14 @@ func TemplateUnitID(eff *extpacks.EffectiveCatalog, ref string) (string, bool) {
 	return "", false
 }
 
+// Unit front matter describes the catalog entry and is never rendered.
+func templateBody(id string, content []byte) []byte {
+	if strings.HasPrefix(id, promptunit.UnitIDPrefix) {
+		return promptunit.Body(content)
+	}
+	return content
+}
+
 // findInKind resolves captured bytes for one catalog unit.
 func findInKind(kind, rel string, eff *extpacks.EffectiveCatalog) ([]byte, extpacks.Source, error) {
 	rel = strings.TrimPrefix(path.Clean(rel), "/")
@@ -83,11 +91,7 @@ func findInKind(kind, rel string, eff *extpacks.EffectiveCatalog) ([]byte, extpa
 		}
 		if content, _, ok := eff.UnitContent(id); ok {
 			at, _ := eff.UnitPath(id)
-			if kind == "shared/units" {
-				// A unit's front matter is catalog data, not template text.
-				content = promptunit.Body(content)
-			}
-			return content, at, nil
+			return templateBody(id, content), at, nil
 		}
 		if len(eff.InspectContributions(id)) == 0 {
 			continue

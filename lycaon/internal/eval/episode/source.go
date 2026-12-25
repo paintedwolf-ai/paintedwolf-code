@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
@@ -28,7 +29,7 @@ type Snapshot struct {
 type fileIdentity struct{ sha256, git string }
 
 // ReadSources compares every captured generation with the retained delivery.
-func (e *Evidence) ReadSources(ctx context.Context, capture, project string) error {
+func (e *Evidence) ReadSources(ctx context.Context, ledger, project string) error {
 	delivered, err := deliveredFiles(ctx, project)
 	if err != nil {
 		return err
@@ -38,7 +39,7 @@ func (e *Evidence) ReadSources(ctx context.Context, capture, project string) err
 		e.DeliveredPaths = append(e.DeliveredPaths, path)
 	}
 	slices.Sort(e.DeliveredPaths)
-	database, err := openCapture(ctx, capture)
+	database, err := openLedger(ctx, ledger)
 	if err != nil {
 		return err
 	}
@@ -82,7 +83,7 @@ func (s *Snapshot) compare(ctx context.Context, database *sql.DB, delivered map[
 	for _, root := range roots {
 		s.Roots = append(s.Roots, root.RootPath)
 	}
-	if s.Quality != "exact" || len(roots) != 1 {
+	if sourcesnapshot.CaptureQuality(s.Quality) != sourcesnapshot.CaptureExact || len(roots) != 1 {
 		return nil
 	}
 	boundaries, err := queries.ListSourceSnapshotBoundaries(ctx, s.ID)
@@ -91,7 +92,7 @@ func (s *Snapshot) compare(ctx context.Context, database *sql.DB, delivered map[
 	}
 	// A bounded or incomplete capture cannot establish whole-delivery equality.
 	for _, boundary := range boundaries {
-		if (sourcesnapshot.Boundary{Reason: boundary.Reason}).Budgeted() {
+		if sandbox.BoundaryReason(boundary.Reason).Budgeted() {
 			return nil
 		}
 	}
@@ -107,12 +108,12 @@ func (s *Snapshot) compare(ctx context.Context, database *sql.DB, delivered map[
 		if !found {
 			return nil
 		}
-		switch entry.Identity {
-		case "hashed":
+		switch sourcesnapshot.Identity(entry.Identity) {
+		case sourcesnapshot.IdentityHashed:
 			if entry.Sha256 == "" || entry.Sha256 != file.sha256 {
 				return nil
 			}
-		case "index":
+		case sourcesnapshot.IdentityIndex:
 			if entry.GitOid == "" || entry.GitOid != file.git {
 				return nil
 			}

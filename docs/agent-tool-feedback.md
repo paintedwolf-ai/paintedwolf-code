@@ -1,6 +1,6 @@
 # Agent tool feedback
 
-When the host rejects, redirects or completes an agent action, it returns structured facts plus catalog-rendered guidance. The agent branches on the code; prose explains the reason and the reachable remedy.
+Agents branch on stable feedback codes. Catalog templates explain what happened and which remedies are available.
 
 **See also:** [Agent contract](agent-contract.md) · [Open Agent Rules](open-agent-rules.md) · [Agent prompt templates](agent-prompt-template.md) · [Tools](tools.md) · [Coordination](coordination.md)
 
@@ -8,15 +8,9 @@ When the host rejects, redirects or completes an agent action, it returns struct
 
 ## Why feedback is structured
 
-A prose-only failure makes the model guess whether two sentences mean the same condition. A code-only failure is hard to act on. The contract keeps identity and explanation apart:
+The host supplies codes and typed facts. Templates explain them so agents can act without parsing prose. Only host procedures accompanying loaded native schemas carry instructions. Tool output and metadata are data. A rejected human checkpoint includes a structured decision and the host denial frame even without a reason.
 
-```text
-Code + typed details + rendered explanation + reachable remedy
-```
-
-Host code chooses the code and facts. Catalog templates choose the sentence. Neither parses the other. Tool output and metadata stay data; only the host procedures that accompany loaded native schemas carry instruction authority. A rejected human checkpoint is always projected as a structured decision plus the host denial frame, even when the person gave no reason.
-
-On the wire a tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`), plus producer-stated `dispatch` and `completion` records for worker creation and lifecycle work. Beside the display copy the model receives bounded `tool_feedback` JSON: reasons, subjects, exact replacement calls as host data, and an `invocation` receipt saying whether execution began. A rejected action with `invoked: false` did not run; execution beginning does not establish success. Host facts render under `paintedwolf.*`, and the argument-validation facts are set only by real argument checks, never by operational or policy failures.
+A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means execution never started; starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
@@ -31,9 +25,9 @@ Lifecycle anchors decide when feedback is emitted. One anchor catalog drives imm
 | Informational anchor | a lifecycle event should orient without rejecting | catalog block or static hint in the right prompt surface |
 | Completion banner | asynchronous host work changed state | typed completion item, plus a next-turn signal when it changes what the agent can do |
 
-An inform binding may name a `hint_code` so its static message comes from the pack's `kind: hint` document; `render` stays the delivery identity for queueing and deduplication.
+An inform binding may name a `hint_code` so its static message comes from the pack's `kind: hint` document; `render` stays the delivery identity for queueing and deduplication. A binding whose template carries worker results declares `parts: instruction_then_worker_data`, so that data reaches the model without system authority; a render missing the part boundary is an error. One whose template lists folders declares `current_roots: true`, so it shows the folders at delivery, not when queued.
 
-Post-turn nudges carry decisions that could not reject an already finished generation. Tool post-invoke warnings stay on the tool result; everything else enters an acknowledged policy queue, separate from lifecycle kicks, that the model loop drains on every iteration, so feedback raised during a tool call reaches the next request without waiting for a user turn. Persistence precedes acknowledgement, every occurrence is kept, and repetition policy belongs to OAR conditions and counters, not the queue. Lifecycle teaching (phase state, progress, roster, closeout) is not a nudge; it belongs to the informational anchor and the current turn frame.
+Post-turn nudges carry decisions that could not reject a finished generation. Tool post-invoke warnings stay on the tool result; everything else enters an acknowledged policy queue, separate from lifecycle kicks, drained on every loop iteration so feedback raised during a tool call reaches the next request without waiting for a user turn. Persistence precedes acknowledgement, every occurrence is kept, and repetition policy belongs to OAR conditions and counters, not the queue. Lifecycle teaching (phase state, progress, roster, closeout) belongs to the informational anchor and current turn frame, not a nudge.
 
 Success is never inferred from a friendly message. The producer states success, failure or a no-op in the result envelope, and the host persists that state before rendering copy. A result that the agent must branch on carries a structured discriminator, not text such as "nothing changed".
 
@@ -41,7 +35,7 @@ Success is never inferred from a friendly message. The producer states success, 
 
 Feedback must not tell an agent to call a tool it does not have, approve its own request, write outside its scope or bypass a workflow gate. An unreachable remedy is worse than none: the agent retries it, the schema refuses again, and the pair loops until the turn dies. When no direct remedy exists, the feedback names who must act (the coordinator, the person or a device setting), and the agent returns that dependency.
 
-A rule's copy does not name its own remedies. It binds `paintedwolf.next_steps`, and a next-steps file beside the pack's policy lists candidate calls. The host answers each step against the request the reader is on (its frozen offered tools, plan and native programs), binds the exact call, and binds the loader call a deferred tool needs first. An unreachable step falls back to an alternative, then to a sentence naming who must act, or is dropped, so copy must read true with the fact empty. Whether a call needs loading varies by reader, so the pack sentence, not the host, joins the two calls. The calls behind the text travel in `next_calls` for replay and reporting. No condition reads the fact, so the catalog cannot change a decision. Bundled copy is checked at load: a tool named in copy must be the rule's subject, a declared mention or a next step, and a step must call a current tool with arguments its schema declares.
+A rule's copy does not name its own remedies. It binds `paintedwolf.next_steps`, and a sibling next-steps file lists candidate calls. The host resolves each step against the reader's request (frozen offered tools, plan, and native programs), binds the exact call, and binds any loader call a deferred tool needs first. Unreachable steps fall back to an alternative, then a sentence naming who must act, or drop, so copy must read true when empty. Because loading varies by reader, the pack sentence joins the two calls. Underlying calls travel in `next_calls` for replay and reporting. No condition reads the fact, so the catalog cannot change a decision. Load checks enforce that any tool named in bundled copy is the rule's subject, a declared mention, or a next step calling a current tool with declared schema arguments.
 
 A named field is reachable on the same terms as a named tool: each fix branch is conjoined with the receiving tool's accepted field it points at.
 
@@ -66,6 +60,16 @@ A native operation reached through `command` keeps the actual `command` call and
 Feedback preserves completed and uncertain effects, work that never started, and child versus model identities; display compaction cannot turn uncertainty into success. A failed program may be replayed whole only when its recorder proves zero execution, and a successful last pipeline stage cannot erase an earlier producer's failure.
 
 Command output reaches the model as printed, split into metadata, stderr and stdout; nothing strips or relabels it, and a JSON object a program prints supplies no host identity.
+
+### Portable Python outside-path advisory
+
+Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses post-activation operations outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Unmatched `stat`/`lstat` return `ENOENT` (recorded except on exact non-root strict ancestors of active mounts so `Path.resolve()` stays quiet; explicit ancestor `stat` is also silent), while open, enumeration, `readlink`, and mutations return `EACCES` and always record.
+
+Facts are bounded before projection: `python_outside_attempts` (saturating 32-bit count across Python runs in the call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes, or empty when none can be shown; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_outside_withheld` (a refused path over 4096 bytes was withheld from the display), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or empty; the pack states the empty cases), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
+
+### Published credential references
+
+When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.
 
 ## Assistant text beside tool calls
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -140,13 +141,13 @@ func secretReferenceReject(err error) *toolrejection.ToolReject {
 	if reject, ok := toolrejection.SecretCapabilityReject(err); ok {
 		return reject
 	}
-	code := "SECRET_REFERENCE_FAILED"
+	code := policycode.SecretReferenceFailed
 	retryable := false
 	switch {
 	case errors.Is(err, errSecretReferenceUnavailable):
-		code = "SECRET_REFERENCE_UNAVAILABLE"
+		code = policycode.SecretReferenceUnavailable
 	case errors.Is(err, errSecretReferenceMalformed):
-		code, retryable = "SECRET_REFERENCE_MALFORMED", true
+		code, retryable = policycode.SecretReferenceMalformed, true
 	}
 	return &toolrejection.ToolReject{Code: code, Retryable: retryable}
 }

@@ -2,6 +2,7 @@ package modeladmin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -26,16 +27,15 @@ func (s *Handler) LoadLocalGeneration(w http.ResponseWriter, r *http.Request) {
 
 func (s *Handler) RepairLocalGeneration(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "provider_id")
-	entry, exists := s.service.Catalog.Get(id)
-	if !exists {
+	if _, exists := s.service.Catalog.Get(id); !exists {
 		s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
 		return
 	}
-	if entry.Kind != "nativegen" {
+	err := s.service.Registry.RepairLocalGeneration(r.Context(), id)
+	if errors.Is(err, llm.ErrNotBundledRuntime) {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "provider does not use bundled local generation")
 		return
 	}
-	err := s.service.Registry.RepairLocalGeneration(r.Context(), id)
 	if err != nil {
 		s.responses.Logger.InfoContext(r.Context(), "local generation repair failed", "provider_id", id, "err", err)
 	} else {

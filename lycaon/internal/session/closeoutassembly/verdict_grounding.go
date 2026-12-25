@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,13 +26,17 @@ func (m *Service) EvaluateVerdictGrounding(
 		return guidance.VerdictGroundingEval{}, nil
 	}
 	var roots evidence.CitationRoots
-	if sess, err := m.sessionStore.Get(ctx, sessionID); err == nil && sess != nil {
+	var sess *api.Session
+	if got, err := m.sessionStore.Get(ctx, sessionID); err == nil && got != nil {
+		sess = got
 		roots, _ = m.CitationRoots(ctx, sess)
 	}
 	history, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
 		return guidance.VerdictGroundingEval{}, err
 	}
+	currentTurn := verdictUserTurn(sess, history)
+	visibleRoots := roots.VisibleRootIDs()
 	ev, err := guidance.UnionCloseoutEvidence(ctx, m.evidence, sessionID, history)
 	if err != nil {
 		return guidance.VerdictGroundingEval{}, err
@@ -40,13 +46,14 @@ func (m *Service) EvaluateVerdictGrounding(
 		return guidance.VerdictGroundingEval{}, err
 	}
 	eval := guidance.EvaluateVerdictGrounding(roots, ev, cited, citedURLs, reviewers)
-	if eval.Code != guidance.VerdictCitationsRequiredCode && eval.Code != guidance.VerdictReviewerUncitedCode {
+	if eval.Code.String() != policycode.SubmitVerdictCitationsRequired.String() && eval.Code.String() != policycode.SubmitVerdictReviewerUncited.String() {
+		attachVerdictUncredited(ctx, sessionID, currentTurn, visibleRoots, &eval)
 		return eval, nil
 	}
 	forcingCode := eval.Code
 
 	neededReviewers := reviewers
-	if eval.Code == guidance.VerdictReviewerUncitedCode {
+	if eval.Code.String() == policycode.SubmitVerdictReviewerUncited.String() {
 		neededReviewers = selectReviewerEvidence(reviewers, eval.UncitedReviewers)
 	}
 	boundEvidence, boundURLs, assembled := bindReviewerCloseoutEvidence(
@@ -54,17 +61,18 @@ func (m *Service) EvaluateVerdictGrounding(
 	)
 	if assembled {
 		bound := guidance.EvaluateVerdictGrounding(roots, ev, boundEvidence, boundURLs, reviewers)
-		if bound.Code == "" && bound.Grounding != nil {
+		if bound.Code.IsZero() && bound.Grounding != nil {
 			bound.Grounding.HostAssembled = true
-			bound.Grounding.HintCode = forcingCode
+			bound.Grounding.HintCode = forcingCode.String()
 			return bound, nil
 		}
-		if bound.Code != guidance.VerdictCitationsRequiredCode && bound.Code != guidance.VerdictReviewerUncitedCode {
+		if bound.Code.String() != policycode.SubmitVerdictCitationsRequired.String() && bound.Code.String() != policycode.SubmitVerdictReviewerUncited.String() {
+			attachVerdictUncredited(ctx, sessionID, currentTurn, visibleRoots, &bound)
 			return bound, nil
 		}
 		eval = bound
 		neededReviewers = reviewers
-		if eval.Code == guidance.VerdictReviewerUncitedCode {
+		if eval.Code.String() == policycode.SubmitVerdictReviewerUncited.String() {
 			neededReviewers = selectReviewerEvidence(reviewers, eval.UncitedReviewers)
 		}
 	}
@@ -76,13 +84,34 @@ func (m *Service) EvaluateVerdictGrounding(
 		return eval, nil
 	}
 	bound := guidance.EvaluateVerdictGrounding(roots, ev, boundEvidence, boundURLs, reviewers)
-	if bound.Code != "" || bound.Grounding == nil {
+	if !bound.Code.IsZero() || bound.Grounding == nil {
+		attachVerdictUncredited(ctx, sessionID, currentTurn, visibleRoots, &bound)
 		return bound, nil
 	}
 	bound.Grounding.HostAssembled = true
 	bound.Grounding.Traced = false
-	bound.Grounding.HintCode = forcingCode
+	bound.Grounding.HintCode = forcingCode.String()
 	return bound, nil
+}
+
+func verdictUserTurn(sess *api.Session, history []api.Message) int {
+	if sess != nil && sess.CurrentTurn > 0 {
+		return sess.CurrentTurn
+	}
+	return api.UserTurnOrdinal(history)
+}
+
+func attachVerdictUncredited(ctx context.Context, sessionID string, currentTurn int, visibleRoots map[string]bool, eval *guidance.VerdictGroundingEval) {
+	if eval == nil || eval.Code != policycode.SubmitVerdictCitationUngrounded {
+		return
+	}
+	reach := toolreach.FromContext(ctx)
+	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, eval.UngroundedSample, func(relation, rootID string) bool {
+		return reach.RecordRelation(relation, rootID, visibleRoots)
+	}); ok {
+		eval.UncreditedReason = resolved.Reason
+		eval.UncreditedQuery = resolved.DirectQuery
+	}
 }
 
 // bindReviewerCloseoutEvidence reuses the validated citations already carried

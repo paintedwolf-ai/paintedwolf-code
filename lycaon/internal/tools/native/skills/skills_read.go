@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -49,11 +50,11 @@ func (t *SkillsReadTool) Run(ctx context.Context, args map[string]any, tctx tool
 	}
 	need, cursor, err := turnload.ParseDiscoveryNeed(need)
 	if err != nil {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error()})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error()})
 	}
 	if cursor != "" {
 		if resource != "" {
-			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "discovery continuation cannot be combined with resource"})
+			return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "discovery continuation cannot be combined with resource"})
 		}
 		return skillDiscovery(ctx, tctx, need, cursor, "catalog", "", catalog)
 	}
@@ -229,7 +230,7 @@ func isSkillEntryPath(skillName, resource string) bool {
 }
 
 func skillUnknown(need string) error {
-	return safecmd.Reject("SKILL_UNKNOWN", map[string]any{
+	return safecmd.Reject(policycode.SkillUnknown, map[string]any{
 		"need": need,
 	})
 }
@@ -239,14 +240,14 @@ func skillTemplateInvalid(name string, err error) error {
 	if err != nil {
 		detail = err.Error()
 	}
-	return safecmd.Reject("SKILL_TEMPLATE_INVALID", map[string]any{
+	return safecmd.Reject(policycode.SkillTemplateInvalid, map[string]any{
 		"name":   name,
 		"detail": detail,
 	})
 }
 
 func skillResourceUnknown(sk skills.Skill, resource string) error {
-	return safecmd.Reject("SKILL_RESOURCE_UNKNOWN", map[string]any{
+	return safecmd.Reject(policycode.SkillResourceUnknown, map[string]any{
 		"name":      sk.Name,
 		"resource":  resource,
 		"available": append([]string(nil), sk.Resources...),

@@ -62,17 +62,28 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
+	if state.WorkerReadUnknown {
+		return
+	}
 	seq := m.Sequence(state)
+	cycleIdle := func() (bool, error) {
+		if cycleState, ok := m.state.(interface {
+			WorkerCycleIdle(context.Context, *api.Session, string) (bool, error)
+		}); ok {
+			return cycleState.WorkerCycleIdle(ctx, sess, "")
+		}
+		return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workerQueue, sess.ProjectID, sessionID, "")
+	}
 
 	if len(state.PendingOverlayIDs) > 0 {
-		idle, idleErr := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workerQueue, sess.ProjectID, sessionID, "")
+		idle, idleErr := cycleIdle()
 		if idleErr == nil && idle {
 			m.Apply(ctx, sessionID, batch.EventOverlaysPendingIdle, seq)
 		}
 		return
 	}
 
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.workerQueue, sess.ProjectID, sessionID, "")
+	idle, err := cycleIdle()
 	if err != nil || !idle {
 		return
 	}
@@ -88,7 +99,11 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	}
 	var progressSnapshot progress.Snapshot
 	if m.progress != nil {
-		progressSnapshot, _ = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+		var snapErr error
+		progressSnapshot, snapErr = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
+		if snapErr != nil {
+			return
+		}
 	}
 	verifyRequired, verifyPassed, _, verifyUnverified := m.verification.WorkflowGateState(ctx, sess, msgs)
 	if !workeroutcomes.BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
@@ -126,6 +141,9 @@ func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
+	if state.WorkerReadUnknown {
+		return
+	}
 	switch state.BatchPhase {
 	case batch.PhaseSynthesize, batch.PhaseClosed:
 		m.loop.DisarmTimerBackstop(ctx, sessionID)

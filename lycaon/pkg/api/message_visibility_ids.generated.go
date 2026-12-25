@@ -20,3 +20,18 @@ var allMessageVisibilityValues = []MessageVisibility{
 func AllMessageVisibilityValues() []MessageVisibility {
 	return append([]MessageVisibility(nil), allMessageVisibilityValues...)
 }
+
+// IsSearchable reports whether the value is in the searchable group: People
+// see the message in the chat, so project search indexes it.
+func (v MessageVisibility) IsSearchable() bool {
+	switch v {
+	case MessageVisibilityTranscript:
+		return true
+	}
+	return false
+}
+
+// MessageVisibilitySearchableValues returns the searchable group in vocab order.
+func MessageVisibilitySearchableValues() []MessageVisibility {
+	return []MessageVisibility{MessageVisibilityTranscript}
+}

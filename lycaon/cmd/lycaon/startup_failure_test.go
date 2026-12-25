@@ -5,13 +5,18 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
+	"github.com/lycaon/lycaon/internal/clisocket"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/hostlock"
+	"github.com/lycaon/lycaon/internal/shellcontract"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestReadStartupAPITokenFromStdin(t *testing.T) {
@@ -50,6 +55,64 @@ func TestStartupFailureSeparatesCustodyFromCorruption(t *testing.T) {
 			if got := startupFailureCode(wrapped); got != want {
 				t.Errorf("%v: got %q, want %q", wrapped, got, want)
 			}
+		}
+	}
+}
+
+func TestStoreContentionPreservesTheShellSignalAcrossWrappedFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	claim, err := hostlock.AcquireStore(path)
+	testutil.FailErr(t, "claim store", err)
+	defer claim.Release()
+	other, locked := hostlock.AcquireStore(path)
+	if locked == nil {
+		other.Release()
+		t.Fatal("a second process claim must fail")
+	}
+	var stderr bytes.Buffer
+	if status := reportCLIResult(&stderr, nil); status != 0 || stderr.Len() != 0 {
+		t.Fatalf("success status %d, stderr %q", status, stderr.String())
+	}
+	var stdout bytes.Buffer
+	unrelated := reportOpen(&stdout, &stderr, clisocket.Response{Status: clisocket.StatusError, Message: locked.Error()})
+	if status := reportCLIResult(&stderr, unrelated); status != 1 || stdout.Len() != 0 {
+		t.Fatalf("an unrelated failure with matching text produced status %d", status)
+	}
+	stderr.Reset()
+	combined := errors.Join(errors.New("cleanup"), fmt.Errorf("startup: %w", locked))
+	if status := reportCLIResult(&stderr, combined); status != shellcontract.Values.StoreInstanceLockedExit ||
+		startupFailureCode(combined) != "store_locked" || !strings.Contains(stderr.String(), path) {
+		t.Fatalf("store contention status %d, startup %q, stderr %q", status, startupFailureCode(combined), stderr.String())
+	}
+}
+
+func TestOpenResponseSeparatesProjectSelectionFromCreationAndAmbiguity(t *testing.T) {
+	const name = "distinctive-project"
+	resp := clisocket.Response{
+		Status:   clisocket.StatusOK,
+		Action:   api.CLIOpenActionOpen,
+		Projects: []clisocket.ProjectRow{{Name: name, Path: "/first"}},
+	}
+	var stdout, stderr bytes.Buffer
+	testutil.FailErr(t, "open existing", reportOpen(&stdout, &stderr, resp))
+	if !strings.Contains(stdout.String(), name) || stderr.Len() != 0 {
+		t.Fatalf("open output %q, stderr %q", stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	resp.Action = api.CLIOpenActionCreate
+	testutil.FailErr(t, "propose creation", reportOpen(&stdout, &stderr, resp))
+	if stdout.Len() == 0 || strings.Contains(stdout.String(), name) || stderr.Len() != 0 {
+		t.Fatalf("creation output %q, stderr %q", stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	resp.Status = clisocket.StatusAmbiguous
+	resp.Projects = append(resp.Projects, clisocket.ProjectRow{Name: name, Path: "/second"})
+	if err := reportOpen(&stdout, &stderr, resp); err == nil || stdout.Len() != 0 {
+		t.Fatalf("ambiguity output %q, error %v", stdout.String(), err)
+	}
+	for _, project := range resp.Projects {
+		if !strings.Contains(stderr.String(), project.Path) {
+			t.Fatalf("ambiguity omitted %q from %q", project.Path, stderr.String())
 		}
 	}
 }

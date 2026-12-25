@@ -1,0 +1,19 @@
+# InvocationEffectCertainty: how sure the host is that a tool call's effect
+# happened. Stored in invocation_program_executions.effect_certainty. The
+# toolcontract constants and the SQL lists are generated from this file.
+name: InvocationEffectCertainty
+go_package: lycaon/internal/toolcontract
+go_type: EffectCertainty
+go_const_prefix: Effect
+description: How sure the host is that a tool call's effect happened.
+groups:
+  uncertain: The effect may or may not have happened, so the receipt reports it as uncertain.
+  possible: The execution may have had an effect, so its activity counts as admitted.
+values:
+  - id: none
+  - id: completed
+    groups: [possible]
+  - id: attempted
+    groups: [uncertain, possible]
+  - id: unknown
+    groups: [uncertain, possible]

@@ -42,6 +42,10 @@ The composer's elevated-access lock and chat unlock render host facts only: Den 
 
 Rewind restores the boundary before a selected visible human prompt. Den shows the host's preview and submits its plan digest with a stable operation id; a changed plan requires renewed review. The client never removes rows optimistically or writes restored bytes. See [Session](session.md#session-recovery-rewind).
 
+### Source check history
+
+Turn preparation displays recorded check verdicts without starting or joining a source snapshot. The source match remains `unknown` unless an observed invalidation establishes `different_source`. A historical pass cannot satisfy a workflow gate by itself. Authoritative verification independently settles the source and checks the receipt against the current content and root.
+
 ---
 
 ## 3. EventHub protocol
@@ -139,6 +143,10 @@ Extensions contribute declarative units that compile into the same host contract
 ## 9. Responsive project work
 
 Responsiveness is bounded projections and explicit warming, not duplicated client logic. A cold catalog reports warming or partial, never empty; source-event overflow requests a resync rather than an unbounded queue; and session creation commits only what a first prompt needs, so a slow optional subsystem never holds the first turn open. Document working sets and Den's subscription hygiene are in [Den](den.md) and [Files live](files-live.md).
+
+### Foreground preparation isolation
+
+Optional enrichment (source inventory refresh, project trust refresh, global policy listing, board enrichment, title generation, background compaction, and summarization) never holds the first turn open. Only required foreground preparation—history reads, request budget calculation, scoped policies, and foreground credential screening—gates provider dispatch. Foreground preparation enforces a stall threshold and a no-progress local cancellation ([`prep_guard.go`](../lycaon/internal/observability/prep_guard.go)) driven by real joined work units, so unrelated background progress never resets the stall clock.
 
 ### Home starts
 

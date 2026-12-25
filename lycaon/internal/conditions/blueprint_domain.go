@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprintfile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BlueprintMaterializedText requires authored content and a host-set lifecycle.
@@ -13,13 +14,12 @@ func BlueprintMaterializedText(content string) bool {
 	if strings.TrimSpace(body) == "" {
 		return false
 	}
-	if raw, ok := meta["status"]; ok {
-		switch strings.ToLower(strings.TrimSpace(fmt.Sprint(raw))) {
-		case "approved", "implementing", "done":
-			return false
-		}
+	raw, ok := meta["status"]
+	if !ok {
+		return true
 	}
-	return true
+	// Only a draft is still authored text; every later or undeclared lifecycle is not.
+	return api.BlueprintStatus(fmt.Sprint(raw)) == api.BlueprintStatusDraft
 }
 
 // OptionsSelectionValidText validates the durable decision record Options asks

@@ -11,6 +11,7 @@ export type DiffViewerRequest = {
   /** Resolved by Shell when mounting the drawer; enables Reveal / Open in editor. */
   absolutePath?: string;
   rootId?: string;
+  fileId?: string;
 };
 
 const [viewerRequest, setViewerRequest] =

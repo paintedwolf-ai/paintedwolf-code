@@ -17,6 +17,7 @@ import {
 } from "../../checkpoint/CheckpointDecisionChicklet.tsx";
 import { KeyedIndex } from "../../keyed-index.tsx";
 import { DecisionRow, decisionRowLabel } from "../DecisionRow.tsx";
+import { CHECKPOINT_STATUS } from "../../../api/vocab.generated.ts";
 
 type Props = {
   groupKey: string;
@@ -72,7 +73,7 @@ export function ActivityGroupApprovals(props: Props) {
   });
 
   const firstPending = createMemo(() =>
-    props.approvals.find((approval) => approval.meta.status === "pending"),
+    props.approvals.find((approval) => approval.meta.status === CHECKPOINT_STATUS.PENDING),
   );
   const resolvedHint = createMemo(() => resolvedApprovalsHint(props.approvals));
   const approvalToolCallIds = createMemo(() => {

@@ -3,6 +3,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { BackupRestoreResult } from "../../api/types.ts";
 import { pickBackupArchive } from "../../platform/files/folder.ts";
 import { confirmDestructive } from "../../platform/interaction/confirm-dialog.ts";
+import { reportSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { hostSharesDevice } from "../../platform/connection/host-identity.ts";
@@ -11,6 +12,7 @@ import {
   DATA_SETTINGS_COPY,
   restoreStagedMessage,
 } from "./data-settings-copy.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export type BackupActionOptions = BackupTransferOptions & {
   /** Overrides the handshake where the host serves none. */
@@ -97,10 +99,10 @@ export async function runRestoreBackup(
     };
   } catch (err) {
     if (err instanceof LycaonApiError) {
-      if (err.code === "backup_invalid") {
+      if (err.code === API_ERROR_CODE.BACKUP_INVALID) {
         return { kind: "failed", detail: DATA_SETTINGS_COPY.invalidBackup };
       }
-      if (err.code === "backup_incompatible") {
+      if (err.code === API_ERROR_CODE.BACKUP_INCOMPATIBLE) {
         return { kind: "failed", detail: DATA_SETTINGS_COPY.incompatibleBackup };
       }
     }
@@ -111,11 +113,23 @@ export async function runRestoreBackup(
   }
 }
 
+const EXPORT_FAILED: SurfaceFailureCopy = {
+  code: "chat_export_failed",
+  title: "Chat not exported",
+  suggestedAction: "Export the chat again.",
+};
+
+/** Saves a chat to a file. A failure becomes a notice of the chat's project. */
 export async function exportSessionTranscript(
   client: LycaonClient,
   sessionId: string,
   format: "md" | "json",
+  projectId: string,
 ): Promise<void> {
-  const { blob, filename } = await client.exportSessionTranscript(sessionId, format);
-  await downloadExport(blob, filename);
+  try {
+    const { blob, filename } = await client.exportSessionTranscript(sessionId, format);
+    await downloadExport(blob, filename);
+  } catch (failure) {
+    reportSurfaceFailure(EXPORT_FAILED, failure, projectId);
+  }
 }

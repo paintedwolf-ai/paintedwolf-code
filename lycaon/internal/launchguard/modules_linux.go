@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/launchverify"
 )
 
 // moduleRoots is every root-controlled path the module view leaves executable
@@ -26,7 +28,7 @@ func moduleRoots(policy GenerationPolicy, interpreter string) []string {
 // reopenImage opens the desktop image again inside the module view, where the
 // entry executes it, and proves it is the inode the stage selected.
 func reopenImage(policy GenerationPolicy, selected *os.File) (*os.File, error) {
-	reopened, err := os.Open(filepath.Join(policy.LogicalInstallRoot, "bin/painted-wolf-code"))
+	reopened, err := os.Open(filepath.Join(policy.LogicalInstallRoot, launchverify.RoleRelativePath(launchverify.RoleDesktopApp)))
 	if err != nil {
 		return nil, err
 	}

@@ -733,7 +733,10 @@ const TSLanguage *tree_sitter_policy(void) {
 		t.Fatalf("ReduceSymbols = %v, want [4 5]", got.ReduceSymbols)
 	}
 
-	lang := BuildLanguage(g)
+	lang, err := BuildLanguage(g)
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 	if len(lang.ConflictPolicies) != 1 {
 		t.Fatalf("BuildLanguage ConflictPolicies = %d, want 1", len(lang.ConflictPolicies))
 	}
@@ -822,7 +825,7 @@ func TestExtractConflictPoliciesRejectsUnsafeActionShapes(t *testing.T) {
 }
 
 func TestBuildLanguageDropsGeneratedRepeatAuxConflictPolicies(t *testing.T) {
-	lang := BuildLanguage(&ExtractedGrammar{
+	lang, err := BuildLanguage(&ExtractedGrammar{
 		Name:        "repeat_policy",
 		SymbolCount: 4,
 		TokenCount:  2,
@@ -838,6 +841,9 @@ func TestBuildLanguageDropsGeneratedRepeatAuxConflictPolicies(t *testing.T) {
 			{State: 5, Lookahead: 1, Kind: "repetition_shift", ReduceSymbols: []int{3}},
 		},
 	})
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 
 	if len(lang.ConflictPolicies) != 1 {
 		t.Fatalf("BuildLanguage kept %d policies, want only non-generated reduce policy", len(lang.ConflictPolicies))
@@ -1101,7 +1107,10 @@ func TestExtractCRecoveryCostCompetitionCapabilityDoesNotDefaultEnable(t *testin
 	if g.CRecoveryCostCompetitionEnabledByDefault {
 		t.Fatal("ExtractGrammar default-enabled C recovery from parser.c evidence")
 	}
-	lang := BuildLanguage(g)
+	lang, err := BuildLanguage(g)
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 	if !lang.CRecoveryCostCompetitionCapable {
 		t.Fatal("BuildLanguage did not preserve C recovery capability")
 	}
@@ -1110,14 +1119,17 @@ func TestExtractCRecoveryCostCompetitionCapabilityDoesNotDefaultEnable(t *testin
 	}
 
 	g.CRecoveryCostCompetitionEnabledByDefault = true
-	lang = BuildLanguage(g)
+	lang, err = BuildLanguage(g)
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 	if !lang.CRecoveryCostCompetitionCapable || !lang.CRecoveryCostCompetitionEnabledByDefault {
 		t.Fatal("BuildLanguage did not preserve explicit C recovery default certification")
 	}
 }
 
 func TestBuildLanguageInfersGeneratedRepeatAuxMetadata(t *testing.T) {
-	lang := BuildLanguage(&ExtractedGrammar{
+	lang, err := BuildLanguage(&ExtractedGrammar{
 		Name:        "repeat_meta",
 		SymbolCount: 5,
 		TokenCount:  2,
@@ -1136,6 +1148,9 @@ func TestBuildLanguageInfersGeneratedRepeatAuxMetadata(t *testing.T) {
 			{Named: true},
 		},
 	})
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 
 	if !lang.SymbolMetadata[2].GeneratedRepeatAux {
 		t.Fatal("BuildLanguage did not infer GeneratedRepeatAux for invisible anonymous module_repeat1")
@@ -1159,7 +1174,10 @@ func TestGenerateEmbeddedGo(t *testing.T) {
 
 	g.ExternalSymbols = []uint16{5}
 	g.ExternalLexStates = [][]bool{{false}, {true}}
-	lang := BuildLanguage(g)
+	lang, err := BuildLanguage(g)
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 	if lang == nil {
 		t.Fatal("BuildLanguage returned nil")
 	}
@@ -1349,7 +1367,10 @@ func TestUnescapeCStringFullEscapeSet(t *testing.T) {
 }
 
 func TestParseUint16List(t *testing.T) {
-	vals := parseUint16List("1, 2, 3, 100, 65535")
+	vals, err := parseUint16List("1, 2, 3, 100, 65535")
+	if err != nil {
+		t.Fatalf("parseUint16List failed: %v", err)
+	}
 	want := []uint16{1, 2, 3, 100, 65535}
 	if len(vals) != len(want) {
 		t.Fatalf("len = %d, want %d", len(vals), len(want))
@@ -1449,7 +1470,10 @@ func TestBuildLanguageCarriesNonTerminalAliasMap(t *testing.T) {
 			{4, 5},
 		},
 	}
-	lang := BuildLanguage(g)
+	lang, err := BuildLanguage(g)
+	if err != nil {
+		t.Fatalf("BuildLanguage failed: %v", err)
+	}
 	if len(lang.NonTerminalAliasMap) != len(g.NonTerminalAliasMap) {
 		t.Fatalf("language alias map rows = %d, want %d", len(lang.NonTerminalAliasMap), len(g.NonTerminalAliasMap))
 	}

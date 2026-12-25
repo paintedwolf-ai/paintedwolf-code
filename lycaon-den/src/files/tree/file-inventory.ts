@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceSearchHighlight, SourceSearchMatch, SourceSearchResponse } from "../../api/types.ts";
+import { SOURCE_INDEX_STATE } from "../../api/vocab.generated.ts";
 
 export type InventoryAddress = {
   rootId: string;
@@ -60,7 +61,7 @@ export async function watchIndexedFiles(
     });
     opts?.signal?.throwIfAborted();
     publish(result.matches.map(toInventoryFile), result);
-    if (!result.refreshing && result.state !== "warming") return;
+    if (!result.refreshing && result.state !== SOURCE_INDEX_STATE.WARMING) return;
     const delay = Math.min(Math.max(result.retry_after_ms ?? 0, 750 * 2 ** attempt), 5000);
     attempt = Math.min(attempt + 1, 3);
     await abortableDelay(delay, opts?.signal);

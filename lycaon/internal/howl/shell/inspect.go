@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // Metadata is safe to display only after every aggregate input was authorized.
@@ -70,7 +72,7 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	return out, nil
 }
 func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]string) error {
-	if _, err := s.c.ExecContext(ctx, "BEGIN"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "BEGIN"); err != nil {
 		return err
 	}
 	if err := s.pin(ctx); err != nil {
@@ -124,7 +126,10 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]st
 		return err
 	}
 	st, err := os.Lstat(s.leases["main"].Path)
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil {
+		return classify(Unreadable, err)
+	}
+	if !st.Mode().IsRegular() {
 		return fail(Recovery, "invalid metadata owner")
 	}
 	return s.in.Broker.Guard(ctx, deps.roots(s.leases["main"].RootID), func() error {

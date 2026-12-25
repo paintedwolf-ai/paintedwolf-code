@@ -31,7 +31,7 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		}
 		return "", nil
 	}
-	if in.HostSignal == nil {
+	if !in.IsHostTurn() {
 		var err error
 		if in.AuthorPersonID, err = m.transcript.PromptAuthor(ctx, in); err != nil {
 			return "", err
@@ -53,7 +53,10 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		ArtifactIDs:    append([]string(nil), in.ArtifactIDs...),
 		CreatedAt:      time.Now().UTC(),
 	}
-	if in.HostSignal != nil {
+	if in.WorkerAssignment {
+		userMsg.Kind = api.MessageKindWorkerAssignment
+	}
+	if in.IsHostTurn() {
 		userMsg.Origin = api.MessageOriginHost
 		userMsg.Authority = api.ContentAuthoritySystem
 		userMsg.Kind = in.HostSignal.Kind

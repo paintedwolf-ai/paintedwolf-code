@@ -1,4 +1,5 @@
 description: Record session-folder-relative path reservations on the parent session plane (informational; merge resolves overlaps).
+path_arguments: [paths]
 schema:
   type: object
   properties:

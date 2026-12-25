@@ -3,6 +3,9 @@ package guidance
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // GroundingOffenderKey fingerprints a grounding reject for stuck-loop detection.
@@ -27,12 +30,7 @@ func GroundingOffenderKey(code string, data map[string]any) string {
 // CitationsRequiredFamily identifies missing typed references when the ledger
 // contains observations. Its offender key stays Code-only.
 func CitationsRequiredFamily(code string) bool {
-	switch strings.TrimSpace(code) {
-	case InvestCitationsRequiredCode, SynthCitationsRequiredCode:
-		return true
-	default:
-		return false
-	}
+	return hintregistry.InFamily(code, hintregistry.FamilyCitationsRequired)
 }
 
 // GroundingRetryBypassesStuckDetection reports codes where the model can fix the
@@ -40,10 +38,9 @@ func CitationsRequiredFamily(code string) bool {
 // so repeating the same unread member or URL must not exhaust the retry budget early.
 func GroundingRetryBypassesStuckDetection(code string) bool {
 	switch strings.TrimSpace(code) {
-	case InvestURLNotObservedCode, SynthURLNotObservedCode, WorkerURLNotObservedCode,
-		ReportFenceUnreadableCode, ReportDocumentInvalidCode, ReportClaimUnreportedCode, ReportInventoryUnaccountedCode:
+	case policycode.InvestUrlNotObserved.String(), policycode.SynthUrlNotObserved.String(), policycode.WorkerUrlNotObserved.String():
 		return true
 	default:
-		return false
+		return hintregistry.InFamily(code, hintregistry.FamilyReportDocument)
 	}
 }

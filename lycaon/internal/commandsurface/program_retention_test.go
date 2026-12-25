@@ -21,7 +21,7 @@ func programMemory(t *testing.T, state int64) *toolcontract.ProgramMemory {
 
 func stateLimit(err error) bool {
 	var limit *toolcontract.ProgramMemoryLimitError
-	return errors.As(err, &limit) && limit.Account == "state"
+	return errors.As(err, &limit) && limit.LimitID == "program_state_bytes"
 }
 
 func TestExecutionPlanAndDetachedSnapshotRetainIndependentStateLeases(t *testing.T) {

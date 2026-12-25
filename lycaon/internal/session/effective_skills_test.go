@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
@@ -269,7 +270,7 @@ func TestTerminalEmptyResponseRendersContextualOAR(t *testing.T) {
 		if !blocked {
 			continue
 		}
-		if reject.Code() != "MODEL_RESPONSE_EMPTY" {
+		if reject.Code() != policycode.ModelResponseEmpty {
 			t.Fatalf("wrong rejection: %+v", reject)
 		}
 		for _, clause := range []struct {

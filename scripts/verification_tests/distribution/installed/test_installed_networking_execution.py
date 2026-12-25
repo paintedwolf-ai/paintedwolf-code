@@ -81,14 +81,15 @@ class NetworkingProxyDriverTests(unittest.TestCase):
 
     # 2. networking/pac-wpad-refusal
     def test_pac_wpad_refusal_passes_when_refused_and_fails_when_falling_back_direct(self):
-        def refuse_pac(pw_bin, url, env):
-            return {"exit_code": 1, "stdout": "", "stderr": "automatic PAC/WPAD proxy configuration is refused"}
+        def refuse_pac(pw_bin, url, env, *, structured):
+            self.assertTrue(structured)
+            return {"exit_code": 1, "stdout": '{"decision":"unsupported","source":"gsettings","mode":"auto"}', "stderr": ""}
 
         out = self._exec("pac-wpad-refusal", run_proxy=refuse_pac)
         self.assertEqual(out["status"], "passed")
 
         # Broken-app negative control: silently falling back to direct -> failed
-        def silent_direct(pw_bin, url, env):
+        def silent_direct(pw_bin, url, env, *, structured):
             return {"exit_code": 0, "stdout": "direct", "stderr": ""}
 
         self.assertEqual(self._exec("pac-wpad-refusal", run_proxy=silent_direct)["status"], "failed")

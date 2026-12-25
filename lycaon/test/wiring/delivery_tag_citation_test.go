@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -251,7 +251,7 @@ func TestPipelineCoordinateRepairsThroughACommandExcerpt(t *testing.T) {
 				}
 				return
 			}
-			if g.Traced || !g.HostAssembled || g.HintCode != guidance.InvestHandleNotObservedCode {
+			if g.Traced || !g.HostAssembled || g.HintCode != policycode.InvestHandleNotObserved.String() {
 				t.Fatalf("grounding = %+v, want refusal of unsupported command excerpt", g)
 			}
 			for _, cited := range g.CitedEvidence {

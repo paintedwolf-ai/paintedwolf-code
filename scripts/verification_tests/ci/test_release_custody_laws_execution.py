@@ -124,15 +124,16 @@ class CredentialCustodyLaws(unittest.TestCase):
 
     def test_qualification_and_release_forward_secrets_only_to_release_secrets_check(self):
         probe_target = "./.github/workflows/release-secrets-check.yml"
-        for caller_name, expected_source_expr in (
-            ("release", "${{ needs.classify.outputs.source_sha }}"),
-            ("qualification", "${{ needs.source.outputs.source-sha }}"),
+        for caller_name, expected_source_expr, expected_controller_expr in (
+            ("release", "${{ needs.classify.outputs.source_sha }}", "${{ needs.classify.outputs.controller_sha }}"),
+            ("qualification", "${{ needs.source.outputs.source-sha }}", "${{ fromJSON(needs.source.outputs.record).controller_sha }}"),
         ):
             caller = workflow(caller_name)
             creds = caller.jobs["credentials"]
             self.assertEqual(creds.raw.get("uses"), probe_target, caller_name)
             self.assertEqual(creds.raw.get("secrets"), "inherit", caller_name)
             self.assertEqual((creds.raw.get("with") or {}).get("source_sha"), expected_source_expr, caller_name)
+            self.assertEqual((creds.raw.get("with") or {}).get("controller_sha"), expected_controller_expr, caller_name)
         qualification = workflow("qualification")
         for job_name, job in qualification.jobs.items():
             if job_name == "credentials":
@@ -140,11 +141,40 @@ class CredentialCustodyLaws(unittest.TestCase):
             self.assertIsNone(job.raw.get("secrets"), f"qualification.{job_name} must not forward secrets")
             self.assertEqual(job.secrets(), set(), f"qualification.{job_name} must not hold secrets directly")
         probe = workflow("release-secrets-check")
+        self.assertIsNone(probe.jobs["controller"].environment)
+        self.assertEqual(probe.jobs["controller"].secrets(), set())
+        self.assertIs(probe.trigger("workflow_call")["inputs"]["controller_sha"]["required"], True)
         self.assertEqual(probe.jobs["signing"].environment, SIGNING)
         self.assertEqual(probe.jobs["macos-signing"].environment, SIGNING)
         self.assertEqual(probe.jobs["publication"].environment, PUBLICATION)
         self.assertEqual(probe.jobs["nix-cache-credential"].environment, PUBLICATION)
         self.assertEqual(probe.jobs["feed-credentials"].environment, PUBLICATION)
+        for job_name in ("feed-credentials", "publication", "nix-cache-credential", "signing", "macos-signing"):
+            job = probe.jobs[job_name]
+            self.assertIn("controller", job.needs, job_name)
+            for checkout in job.checkouts():
+                self.assertEqual(checkout.inputs.get("ref"), "refs/heads/main", job_name)
+            bind_steps = [step for step in job.steps
+                          if "ci_policy.qualification_source" in step.modules()
+                          and "checkout-controller" in step.raw.get("run", "")]
+            self.assertTrue(bind_steps, job_name)
+            self.assertEqual(bind_steps[0].env.get("CONTROLLER_SHA"), "${{ needs.controller.outputs.controller_sha }}", job_name)
+
+    def test_credential_reachability_gates_release_on_admitted_main_and_keeps_rehearsals_credential_free(self):
+        # Every privileged job or secret-forwarding reusable call in release.yml waits for classify
+        # (which refuses non-main dry runs before any credential or environment is reached).
+        release = workflow("release")
+        privileged = [name for name, job in release.jobs.items()
+                      if job.secrets() or job.raw.get("secrets") or job.environment in {SIGNING, PUBLICATION}]
+        self.assertTrue(privileged)
+        for name in privileged:
+            self.assertIn("classify", release.jobs[name].ancestors(), name)
+        # Isolated non-main rehearsal workflows hold zero signing/publication credentials or environments.
+        for wf_name in ("release-rehearsal", "release-prepare"):
+            for job in workflow(wf_name).jobs.values():
+                self.assertIsNone(job.environment, f"{wf_name}.{job.name}")
+                self.assertIsNone(job.raw.get("secrets"), f"{wf_name}.{job.name}")
+                self.assertEqual(job.secrets(), set(), f"{wf_name}.{job.name}")
 
 
 class ArtifactFlowLaws(unittest.TestCase):

@@ -26,7 +26,10 @@ func (f *Frame) Metadata(ctx context.Context, dir string, entry Entry, budget re
 		return shell.Metadata{}, err
 	}
 	current, err := f.Lookup(entry.Name)
-	if err != nil || entry != current {
+	if err != nil {
+		return shell.Metadata{}, err
+	}
+	if entry != current {
 		return shell.Metadata{}, ErrStale
 	}
 	return shell.Inspect(ctx, shell.Invocation{Args: []string{filepath.Join(dir, current.Name)}, Budget: budget, Broker: broker})
@@ -39,7 +42,9 @@ func (f *Frame) ReviewOperand(entry Entry, budget relation.Budget, write bool) (
 	if f == nil || f.area.directory == nil || budget == nil || write && entry.root.ReadOnly {
 		return empty, ErrUnavailable
 	}
-	if current, err := f.Lookup(entry.Name); err != nil || current != entry {
+	if current, err := f.Lookup(entry.Name); err != nil {
+		return empty, err
+	} else if current != entry {
 		return empty, ErrStale
 	}
 	dir := filepath.Join(f.area.directory.dir, f.namespace)

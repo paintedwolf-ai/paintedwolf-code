@@ -2,9 +2,10 @@ package providerwire
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,33 +26,7 @@ func SystemPreambleEnd(messages []api.Message) int {
 
 // SystemPreamble keeps host events in order for templates with one system slot.
 func SystemPreamble(messages []api.Message) []api.Message {
-	out := make([]api.Message, 0, len(messages))
-	leading := SystemPreambleEnd(messages)
-	var parts []string
-	for _, message := range messages[:leading] {
-		parts = append(parts, message.Content)
-	}
-	if leading > 0 {
-		preamble := messages[0]
-		preamble.Content = strings.Join(parts, "\n\n")
-		// The merged block ends at the last boundary inside it.
-		for _, message := range messages[:leading] {
-			if message.PromptCacheBreakpoint != api.PromptCacheTierNone {
-				preamble.PromptCacheBreakpoint = message.PromptCacheBreakpoint
-			}
-		}
-		out = append(out, preamble)
-	}
-	for _, message := range messages[leading:] {
-		if message.Role == api.MessageRoleSystem {
-			if len(out) > 0 && out[len(out)-1].Role == api.MessageRoleTool {
-				foldSystemIntoTool(&out[len(out)-1], message)
-				continue
-			}
-			message.Role = api.MessageRoleUser
-		}
-		out = append(out, message)
-	}
+	out, _ := SystemPreambleWithProvenance(messages)
 	return out
 }
 
@@ -96,9 +71,13 @@ const (
 	ReasoningReplayCurrentToolLoop
 )
 
-// ProjectReasoning selects replay state without changing durable messages.
-func ProjectReasoning(messages []api.Message, providerID, model string, scope ReasoningReplayScope) []api.Message {
-	policy := modelinfo.ResolveContinuationPolicy(model)
+// ProjectReasoningWith selects replay state against one pinned catalog-rules
+// generation without changing durable messages.
+func ProjectReasoningWith(rules *providerprofile.CatalogRules, messages []api.Message, providerID, model string, ns providerkind.ModelIDNamespace, scope ReasoningReplayScope) []api.Message {
+	if rules == nil {
+		rules = providerprofile.ActiveCatalogRules()
+	}
+	policy := rules.ResolveContinuationPolicyFor(ns, model)
 	switch policy {
 	case modelinfo.ContinuationPolicyStripReasoning:
 		scope = ReasoningReplayNone

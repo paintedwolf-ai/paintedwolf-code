@@ -32,7 +32,7 @@ var topology = []invariants.Invariant{{
 			}
 			loaded++
 			switch spec.WorkspaceMode {
-			case "", orchestration.WorkspaceShared, orchestration.WorkspaceIsolated:
+			case orchestration.WorkspaceShared, orchestration.WorkspaceIsolated:
 			default:
 				r.Report("%s: unknown workspace_mode %q", e.Name(), spec.WorkspaceMode)
 			}

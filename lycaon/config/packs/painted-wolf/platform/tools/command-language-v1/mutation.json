@@ -171,6 +171,15 @@
         "cp-option-v-verbose",
         "cp-option-c",
         "cp-option-X"
+      ],
+      "custody": "copy",
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Move or copy files",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -287,6 +296,15 @@
         "mv-option-f",
         "mv-option-n",
         "mv-option-v-verbose"
+      ],
+      "custody": "move",
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Move or copy files",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -427,6 +445,14 @@
         "ln-option-n-no-dereference",
         "ln-option-v-verbose",
         "ln-option-r-relative"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Move or copy files",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -496,7 +522,15 @@
             "revision",
             "recovery"
           ],
-          "mode": "each-target"
+          "mode": "each-target",
+          "alternative": {
+            "next_action": "list_delete_targets",
+            "command": [
+              "ls",
+              "-ld"
+            ],
+            "operands": "bound"
+          }
         }
       ],
       "platform_capabilities": [
@@ -556,6 +590,15 @@
         "rm-option-f",
         "rm-option-v-verbose",
         "rm-option-d-dir"
+      ],
+      "custody": "remove",
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Remove files",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -581,7 +624,15 @@
             "revision",
             "recovery"
           ],
-          "mode": "each-target"
+          "mode": "each-target",
+          "alternative": {
+            "next_action": "list_delete_targets",
+            "command": [
+              "ls",
+              "-ld"
+            ],
+            "operands": "bound"
+          }
         }
       ],
       "platform_capabilities": [
@@ -637,6 +688,14 @@
       "fixture_ids": [
         "rmdir-operands-valid",
         "rmdir-rejection"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Remove files",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -756,6 +815,14 @@
         "mkdir-option-p-parents",
         "mkdir-option-m",
         "mkdir-option-v-verbose"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Create directory",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -923,6 +990,15 @@
         "touch-option-d-date",
         "touch-option-r-reference",
         "touch-option-f"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Write file",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1029,6 +1105,14 @@
         "mktemp-rejection",
         "mktemp-option-d",
         "mktemp-option-t"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Create directory",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1136,6 +1220,15 @@
         "tee-rejection",
         "tee-option-a-append",
         "tee-option-syntax-override-reason"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Write file",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1215,6 +1308,14 @@
       "fixture_ids": [
         "chmod-operands-valid",
         "chmod-rejection"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Change permissions",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1294,6 +1395,14 @@
       "fixture_ids": [
         "chown-operands-valid",
         "chown-rejection"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Managing files",
+          "label": "Change permissions",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1378,7 +1487,15 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "inspect_target",
+            "command": [
+              "cat",
+              "-n"
+            ],
+            "operands": "target_path"
+          }
         }
       ],
       "platform_capabilities": [
@@ -1439,6 +1556,15 @@
         "edit-option-newstring",
         "edit-option-replaceall",
         "edit-option-syntax-override-reason"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Edit file",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1525,7 +1651,15 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "inspect_target",
+            "command": [
+              "cat",
+              "-n"
+            ],
+            "operands": "target_path"
+          }
         }
       ],
       "platform_capabilities": [
@@ -1586,6 +1720,15 @@
         "replace-lines-option-end",
         "replace-lines-option-content",
         "replace-lines-option-syntax-override-reason"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Edit file",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1692,12 +1835,23 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "dry_run_preview",
+            "add_option": "--dry-run"
+          }
         },
         {
           "mode": "dry-run",
           "requires": [
             "read"
+          ],
+          "when": [
+            {
+              "any_option": [
+                "--dry-run"
+              ]
+            }
           ]
         }
       ],
@@ -1759,6 +1913,15 @@
         "code-rewrite-option-path",
         "code-rewrite-option-recursive",
         "code-rewrite-option-dryrun"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Rewrite code",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -1935,13 +2098,24 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation"
+          "mode": "mutation",
+          "alternative": {
+            "next_action": "dry_run_preview",
+            "add_option": "--dry-run"
+          }
         },
         {
           "requires": [
             "read"
           ],
-          "mode": "dry-run"
+          "mode": "dry-run",
+          "when": [
+            {
+              "any_option": [
+                "--dry-run"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -2012,6 +2186,15 @@
         "patch-option-E-remove-empty-files",
         "patch-option-no-backup-if-mismatch",
         "patch-option-u-unified"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Edit file",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -2087,7 +2270,15 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "inspect_target",
+            "command": [
+              "cat",
+              "-n"
+            ],
+            "operands": "target_path"
+          }
         }
       ],
       "platform_capabilities": [
@@ -2147,6 +2338,15 @@
         "jq-edit-option-query",
         "jq-edit-option-format",
         "jq-edit-option-arg"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "headline_tier": 1,
+          "label": "Update data file",
+          "phase": "mutate"
+        }
       ]
     }
   ]

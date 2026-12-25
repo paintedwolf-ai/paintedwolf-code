@@ -2,12 +2,11 @@ package workflow
 
 import (
 	"context"
-	"testing"
-
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"testing"
 )
 
 func postureJourneyManifest(mode string) workflowdef.Manifest {
@@ -49,7 +48,7 @@ func finishPostureJourney(t *testing.T, mgr *RunManager, run *api.WorkflowRun, m
 }
 
 func TestWorkflowTerminalRestoresSessionPosture(t *testing.T) {
-	for _, baseline := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec, api.SessionPostureVet} {
+	for _, baseline := range api.AllSessionPostureValues() {
 		for _, mode := range []string{"initial", "transition", "advance", "final advance", "failed", "canceled", "interrupted"} {
 			t.Run(string(baseline)+"/"+mode, func(t *testing.T) {
 				mgr, sessions, _, _ := testManager(t)
@@ -74,7 +73,7 @@ func TestWorkflowTerminalRestoresSessionPosture(t *testing.T) {
 				assertPosture(t.Context(), baseline)
 				stored, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 				testutil.FailErr(t, "read terminal run", err)
-				if !runstate.IsTerminal(stored.Status) {
+				if !stored.Status.IsTerminal() {
 					t.Fatalf("workflow still %s", stored.Status)
 				}
 			})

@@ -43,7 +43,7 @@ func predicateFileError(path string, err error) error {
 	var issues PredicateErrors
 	if errors.As(err, &issues) {
 		for i := range issues {
-			issues[i].Field = path + ": " + issues[i].Field
+			issues[i] = workflowdiag.InFile(path, issues[i])
 		}
 	}
 	return fmt.Errorf("%s: %w", path, err)

@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SecurityFinding, SourceAttributionResponse } from "../../api/types.ts";
+import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 type AnnotationSource = {
   projectId: string;
@@ -30,7 +31,7 @@ export async function loadEditorAnnotations(
 
 async function loadScanFindings(client: LycaonClient, source: AnnotationSource) {
   const { scans } = await client.listCodeScans(source.projectId, { limit: 8 });
-  const scanId = scans.find((scan) => scan.status === "complete")?.id ?? "";
+  const scanId = scans.find((scan) => scan.status === CODE_SCAN_STATUS.COMPLETE)?.id ?? "";
   if (!scanId) return { scanId, findings: [] };
   const result = await client.queryCodeScan(source.projectId, scanId, { path: source.path, limit: 200 });
   return { scanId, findings: result.findings ?? [] };

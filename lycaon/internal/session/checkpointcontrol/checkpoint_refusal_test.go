@@ -140,9 +140,9 @@ func TestRecoveryResolvesPreparedAndAppliedRewindReceipts(t *testing.T) {
 			testutil.FailErr(t, "read recovered receipt", err)
 			raw, err := os.ReadFile(path)
 			testutil.FailErr(t, "read recovered source bytes", err)
-			wantStatus, wantBytes := "rolled_back", "after"
+			wantStatus, wantBytes := sessionstore.RewindRolledBack, "after"
 			if applied {
-				wantStatus, wantBytes = "committed", "before"
+				wantStatus, wantBytes = sessionstore.RewindCommitted, "before"
 			}
 			if retained == nil || retained.Status != wantStatus || string(raw) != wantBytes {
 				t.Fatalf("recovery receipt=%+v source=%q", retained, raw)

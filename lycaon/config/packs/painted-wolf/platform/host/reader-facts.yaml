@@ -154,7 +154,7 @@ facts:
     states: At least one workspace-mutating tool or mutating command is reachable.
   - name: private_tmp_programs
     type: "[]string"
-    states: Reachable command programs that run in Portable Python, which gives each run a private temporary folder instead of the session program temporary folder.
+    states: Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder.
   - name: progress_gated_tools
     type: "[]string"
     states: Offered tools gated on an active progress checklist item.
@@ -191,6 +191,15 @@ facts:
   - name: runner_inline_wait_seconds
     type: int
     states: Seconds a command call waits for running work before returning its handle.
+  - name: profile_produces_visual
+    type: bool
+    states: An offered tool produces citable visual artifacts (produces_visual class or terminal capture).
+  - name: program_local_listen
+    type: bool
+    states: An offered program-execution tool can bind a local listener.
+  - name: program_loopback_connect
+    type: bool
+    states: An offered program-execution tool can connect to loopback ports.
   - name: runner_local_listen_tools
     type: "[]string"
     states: Offered host-runner tools that can bind a local listener.
@@ -296,7 +305,7 @@ families:
     type: bool
     states: Reader can mint the named evidence kind.
   - pattern: receipt_kind.{tool}
-    over: tools
+    over: receipt_tools
     type: string
     states: Evidence kind minted by tool when called on this reader.
   - pattern: agent_has_skill_{skill}
@@ -320,3 +329,9 @@ reserved_prefixes:
   - can_git_
   - can_spawn_
   - can_run
+
+# Template {% set %} names under these prefixes read as capability predicates,
+# so a template may not bind them even when no fact of that name is declared.
+capability_binding_prefixes:
+  - can_
+  - has_

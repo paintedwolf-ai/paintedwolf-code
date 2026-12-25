@@ -44,7 +44,7 @@ func TestToolBatchOptInsStayExplicitThroughTheRuntime(t *testing.T) {
 			if schemaRequires(meta.ArgsSchema, optInArg) {
 				t.Fatalf("%s.%s is required; omission must preserve serial execution", tool, optInArg)
 			}
-			if !slices.Contains(cfg.GrantIdentityNeutralArgs[tool], optInArg) {
+			if !slices.Contains(cfg.Properties.GrantIdentityNeutralArgs[tool], optInArg) {
 				t.Fatalf("%s.%s changes scheduling, not authority; add it to grant_identity_neutral_args", tool, optInArg)
 			}
 
@@ -154,7 +154,7 @@ func TestDurableJobSummaryModesStayOptionalAndBounded(t *testing.T) {
 			t.Errorf("%s.timeout_ms is required; the host default must remain usable", row.Tool)
 		}
 		for _, arg := range []string{"completion", "timeout_ms"} {
-			if !slices.Contains(cfg.GrantIdentityNeutralArgs[row.Tool], arg) {
+			if !slices.Contains(cfg.Properties.GrantIdentityNeutralArgs[row.Tool], arg) {
 				t.Errorf("%s.%s changes waiting or presentation, not authority; add it to grant_identity_neutral_args", row.Tool, arg)
 			}
 		}

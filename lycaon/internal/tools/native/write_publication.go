@@ -3,6 +3,7 @@ package native
 import (
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -15,10 +16,10 @@ type UnpublishedWrite struct {
 	reject     *toolrejection.ToolReject
 }
 
-func (e *UnpublishedWrite) Error() string { return "COMMAND_PUBLICATION_PENDING" }
+func (e *UnpublishedWrite) Error() string { return policycode.CommandPublicationPending.String() }
 func (e *UnpublishedWrite) Unwrap() []error {
 	e.rejectOnce.Do(func() {
-		e.reject = &toolrejection.ToolReject{Code: "COMMAND_PUBLICATION_PENDING", Data: map[string]any{"path": e.Result.Path, "document_id": e.Result.DocumentID, "held_version_id": e.Result.HeldVersionID}}
+		e.reject = &toolrejection.ToolReject{Code: policycode.CommandPublicationPending, Data: map[string]any{"path": e.Result.Path, "document_id": e.Result.DocumentID, "held_version_id": e.Result.HeldVersionID}}
 	})
 	causes := []error{e.reject}
 	if e.Result.PublicationError != nil {
@@ -28,5 +29,5 @@ func (e *UnpublishedWrite) Unwrap() []error {
 }
 func (e *UnpublishedWrite) ProducerResult() toolcontract.ProducerResult {
 	accepted, _ := e.Result.SettlementRevisions()
-	return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_PUBLICATION_PENDING", EffectCertainty: toolcontract.EffectCompleted, Evidence: toolcontract.OperationEvidence{OwnerRef: e.Result.DocumentID, Kind: toolcontract.AcceptedUnpublishedWrite, EvidenceRef: accepted, RecoveryRef: e.Result.HeldVersionID, HeldVersionID: e.Result.HeldVersionID}}
+	return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandPublicationPending, EffectCertainty: toolcontract.EffectCompleted, Evidence: toolcontract.OperationEvidence{OwnerRef: e.Result.DocumentID, Kind: toolcontract.AcceptedUnpublishedWrite, EvidenceRef: accepted, RecoveryRef: e.Result.HeldVersionID, HeldVersionID: e.Result.HeldVersionID}}
 }

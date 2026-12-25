@@ -8,23 +8,17 @@ testutil wait, then SIGQUIT prints every goroutine stack.
 from __future__ import annotations
 
 import os
-import math
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
 
-# Time for the pending waits to print before the stacks, and for the binaries to exit after them.
-REPORT_SECONDS = 2
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from verification_lifecycle.backstop import REPORT_SECONDS, positive_seconds, run_deadline  # noqa: E402
+
+# Time for the binaries to exit after their stacks.
 RELAY_SECONDS = 5
-
-
-def timeout_seconds(value):
-    timeout = float(value)
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("watchdog timeout must be a finite positive number of seconds")
-    return timeout
 
 
 def test_binaries(pgid):
@@ -65,20 +59,21 @@ def report_waits(pgid):
 
 def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--validate":
-        timeout_seconds(sys.argv[2])
+        positive_seconds(sys.argv[2])
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--deadline":
+        print(repr(run_deadline(sys.argv[2], os.environ, time.monotonic())))
         return 0
     if len(sys.argv) != 5:
         print("usage: process-group-watchdog.py SECONDS PGID FLAG DESCRIPTION", file=sys.stderr)
         return 2
-    timeout = timeout_seconds(sys.argv[1])
+    timeout = positive_seconds(sys.argv[1])
     pgid = int(sys.argv[2])
     if pgid <= 1:
         raise ValueError("watchdog requires a process group id greater than one")
     flag = Path(sys.argv[3])
     description = sys.argv[4]
-    deadline = time.monotonic() + timeout
-    if os.environ.get("PW_TEST_WATCHDOG_DEADLINE"):
-        deadline = min(deadline, timeout_seconds(os.environ["PW_TEST_WATCHDOG_DEADLINE"]))
+    deadline = run_deadline(timeout, os.environ, time.monotonic())
     while True:
         try:
             os.killpg(pgid, 0)

@@ -40,7 +40,7 @@ func TestJqEditPreservesFormatAndPublishesAtItsPins(t *testing.T) {
 
 	unchanged := h.exec("", "jq-edit", "--path", "svc.yaml", "--query", ".")
 	unchanged.expect(t, "identity edit", "", 0)
-	if unchanged.result.EffectCertainty != toolcontract.NoEffect {
+	if unchanged.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("identity edit published: %+v", unchanged.result)
 	}
 

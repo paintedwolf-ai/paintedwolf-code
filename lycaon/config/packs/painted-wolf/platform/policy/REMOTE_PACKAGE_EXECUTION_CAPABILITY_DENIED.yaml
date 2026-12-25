@@ -3,15 +3,14 @@ id: REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
-    - terminal_open
+  x-paintedwolf-tools:
+    - {class: command_surface}
 requires_facts: [paintedwolf.command, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-families: [isolation]
 message: downloaded package code cannot widen its execution boundary
 what: the package action `{{ paintedwolf.command }}` asked to widen the remote-package execution boundary.
 cause: newly downloaded code cannot inherit local services, direct networking, or listener authority.

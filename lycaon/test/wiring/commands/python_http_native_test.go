@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,10 +15,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -27,13 +28,16 @@ import (
 
 func requirePythonHTTPRuntime(t *testing.T, run *secretSinkRun) *portablepython.Service {
 	t.Helper()
-	if svc := run.h.Commands.PortablePython(); svc != nil {
+	return requirePythonRuntime(t, run.h.Commands.PortablePython())
+}
+
+func requirePythonRuntime(t *testing.T, svc *portablepython.Service) *portablepython.Service {
+	t.Helper()
+	if svc != nil {
 		return svc
 	}
-	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR") != "" || os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR") != "" {
-		t.Fatal("portable Python runtime required for staged tool qualification")
-	}
-	t.Skip("staged portable Python is unavailable")
+	_, lookup := portablepython.DiscoverImageDir()
+	bundledpython.Missing(t, lookup == nil, lookup)
 	return nil
 }
 
@@ -126,7 +130,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						}
 					} else {
 						resp := lastPythonResponse(t, run)
-						if resp.Stop == nil || resp.Stop.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" {
+						if resp.Stop == nil || resp.Stop.Code != policycode.SandboxLoopbackConnectDenied {
 							t.Fatalf("wrong stop: %v", resp.Stop)
 						}
 					}
@@ -251,7 +255,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					return
 				}
 				if status == 302 && !route.samePort {
-					if res.Stop == nil || res.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || res.Stop.Port != uint16(to.Listener.Addr().(*net.TCPAddr).Port) || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
+					if res.Stop == nil || res.Stop.Code != policycode.SandboxTryLoopbackConnect || res.Stop.Port != uint16(to.Listener.Addr().(*net.TCPAddr).Port) || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
 						t.Fatalf("cross-port stop: python=%v curl=%s hits=%d", res.Stop, curlResult.StopCode, len(observed))
 					}
 					run.script.Steps = append(run.script.Steps,

@@ -15,7 +15,7 @@ import {
   createShellWorkspacePresentation,
   createWorkspaceIdentity,
 } from "./shell-workspace-presentation.ts";
-import { type ShellScope, type ShellProps } from "./shell-scope.ts";
+import { createPrimaryRootLookup, PrimaryRootContext, type ShellScope, type ShellProps } from "./shell-scope.ts";
 import { createShellChatActions } from "./shell-chat-actions.ts";
 import { createShellPeerWindows } from "./shell-peer-windows.ts";
 import { createShellContributions } from "./shell-contributions.ts";
@@ -23,11 +23,9 @@ import { createHomeLaunchController } from "./home-launch-controller.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle, createWorkspaceProjectRemoval } from "./project-lifecycle.ts";
 import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
-import { isAnySessionActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
-import { APP_SCOPE, projectScope } from "../../notices/notice-scope.ts";
-import { noticeReporterFor, onCLIOpenEvent } from "../../platform/connection/app-connection.ts";
+import { onCLIOpenEvent } from "../../platform/connection/app-connection.ts";
+import { isSidecarDisconnected } from "../../platform/connection/sidecar-status.ts";
 import { focusAppWindow, windowFocused } from "../../platform/windows/window-chrome.ts";
 import { windowSubject } from "../../platform/windows/window-subject.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
@@ -58,8 +56,8 @@ import {
   subjectSplit,
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
-import { NotificationStack } from "../NotificationStack.tsx";
-import { createProjectOpening } from "./project-opening.ts";
+import { createShellNotices } from "./shell-notices.tsx";
+import { createProjectOpening, handleCLIOpenEvent } from "./project-opening.ts";
 import { ProjectLoadingStage } from "./ProjectLoadingStage.tsx";
 import { SplitDivider } from "./SplitDivider.tsx";
 import { StageSplitHost } from "./StageSplitHost.tsx";
@@ -72,14 +70,15 @@ import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import { createShellAttention } from "./shell-attention.ts";
 import { traceShellPresentation } from "./shell-presentation-trace.ts";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();
+  const hasPrimaryRoot = createPrimaryRootLookup(props.projects);
   const { activeProject, activeChat, stageScope, readyChat, presentedChat, chatPresence, homeSummaries } =
     createWorkspaceIdentity(props);
-  /** App-scoped reporter for shell conditions that name no project or chat. */
-  const shellAppReporter = () => noticeReporterFor(APP_SCOPE);
-  const noticeIndex = () => props.notices.index();
+  const { reportAppError, reportProjectError, notificationStack } =
+    createShellNotices(props, (id) => openProject(id));
 
   const navigation = createShellNavigationState(
     () => props.shell.state.activeProjectId,
@@ -111,7 +110,7 @@ export function Shell(props: ShellProps) {
     shell: props.shell, appStore: props.appStore, projects: props.projects, recents: props.recents,
     projectSessions: props.projectSessions, activeProjectId: () => props.shell.state.activeProjectId,
     activeProject, activeChat, readyChat, stageScope, nav, setNav, showProjects: () => setNav("projects"),
-    stageAvailable, splitLive, reportError: (error) => shellAppReporter().reportError(error),
+    stageAvailable, splitLive, reportError: reportAppError,
     isPeerWindow: itemSubject != null, helpOpen, setHelpOpen, launcherOpen, setLauncherOpen,
     recentSwitcher: () => recentSwitcher, peerViewSwitcher: () => peerViewSwitcher,
   };
@@ -130,7 +129,7 @@ export function Shell(props: ShellProps) {
   const search = createShellSearchState({
     ...scope, showSearch: () => setNav("search"), closeLauncher: () => setLauncherOpen(false),
     routeToSearch: (open) => routeToStage("search", open),
-    searchIsSplitCompanion: () => companionStageId() === "search" && splitLive(),
+    searchIsSplitCompanion: () => companionStageId() === CONTEXT_NAV_ITEM_ID.SEARCH && splitLive(),
   });
   const { searchArgs,
     closeSearch, openSearch, closeCrossbar, openCrossbar} = search;
@@ -188,7 +187,7 @@ export function Shell(props: ShellProps) {
   });
 
   const { navigateFromSearch, revealFromSearch, crossbarGotoTargets, navigateFromCrossbarGoto } = createShellSearchNavigation({
-    ...scope, closeSearch, closeLauncher: () => setLauncherOpen(false),
+    ...scope, settingsStore: props.settingsStore, closeSearch, closeLauncher: () => setLauncherOpen(false),
     openProject: (id) => openProject(id), resumeSession: (row, options) => resumeSession(row, options),
     openWorkers, openWorklog: () => sessionDrawer.openWorklog(), attentionIndex, securityScannersFeatureOn, routeToStage, selectSettingsSection, openSettings,
     openStageWithPlacement: (stage, arrival) => openStageWithPlacement(stage, arrival),
@@ -235,7 +234,7 @@ export function Shell(props: ShellProps) {
   createEffect(() => props.appStore.state.sidecarStatus, (status) => {
     if (status === "connected") {
       props.shell.setConnection("connected");
-    } else if (status === "disconnected" || status === "reconnecting") {
+    } else if (isSidecarDisconnected(status)) {
       props.shell.setConnection("offline");
     }
   });
@@ -393,14 +392,14 @@ export function Shell(props: ShellProps) {
     stage: ContextNavItemId,
     arrival: "routed" | "deliberate",
     open: () => void = stageOpeners[stage],
-  ) => {
+  ) => navigation.visitStage(stage, () => {
     if (hiddenSplitPanePref() === "stage") void panes.showContext();
     else void claimStageChrome(stagePlacementMode() === "split", stage);
     // Companion navigation preserves the split layout.
     if (props.shell.state.activeProjectId && stagePlacementMode() === "split" && nav() === stage) return;
     if (arrival === "routed") routeToStage(stage, open);
     else open();
-  };
+  });
 
   const settingsProjectDir = () =>
     projectDirForChat() ||
@@ -429,18 +428,18 @@ export function Shell(props: ShellProps) {
     openContextSection(section);
   };
 
-  const openRunningForProject = (projectId?: string) => {
+  const openRunningForProject = (projectId?: string) => navigation.visitStage("running", () => {
     if (projectId && props.shell.state.activeProjectId !== projectId) {
       openProject(projectId);
     }
-    goToContextStage("running");
-  };
+    openStageWithPlacement("running", "routed");
+  }, projectId);
 
   const { toggleStar, renameProject, dialogError, moveTarget, setMoveTarget, moveBusy, moveError, setMoveError, openMoveDialog, submitMove, activeProjectRoots, retryActiveProjectPromotion, cancelActiveProjectPromotion, addFolderToActiveProject, detachFolderFromActiveProject, detachProjectRoot } = createProjectLifecycle({
     projects: props.projects,
     activeProjectId: () => props.shell.state.activeProjectId,
     activeProject,
-    report: (projectId, error) => noticeReporterFor(projectScope(projectId)).reportError(error),
+    report: reportProjectError,
     onOpenRunning: openRunningForProject,
   });
 
@@ -451,17 +450,13 @@ export function Shell(props: ShellProps) {
     formatError: dialogError,
     shell: props.shell, projects: props.projects, showProjects: () => setNav("projects"),
     beginWorkspaceOpening, abandonWorkspaceOpening,
-    reportError: (error) => shellAppReporter().reportError(error), startSession: startEmptySession,
+    reportError: reportAppError, startSession: startEmptySession,
   });
 
   // External opens use the folder-open path.
   createEffect(() => undefined, () => onCLIOpenEvent((ev) => {
     void focusAppWindow();
-    if (ev.action === "open" && ev.project_id) {
-      openProject(ev.project_id);
-    } else if (ev.action === "create") {
-      void proposeFolderAsProject(ev.path, { forceNew: true });
-    }
+    handleCLIOpenEvent(ev, { openProject, proposeFolderAsProject });
   }), { schedule: true });
 
   const { showPromoteNudge, showNoFolderBanner } = observeProjectNudges();
@@ -486,18 +481,6 @@ export function Shell(props: ShellProps) {
     isThisSessionWindow: (id) => peerWindows.isThisSessionWindow(id),
     filePeer: (path, rootId) => peerWindows.filePeer(path, rootId),
   });
-
-  /** Notifications appear on Home and in the chat dock. */
-  const notificationStack = () => (
-    <NotificationStack
-      index={noticeIndex()}
-      activeProjectId={props.shell.state.activeProjectId ?? undefined}
-      projectName={(projectId) => props.projects.summary(projectId)?.displayName}
-      onOpenProject={openProject}
-      onDismiss={(id) => props.notices.dismiss(id)}
-      announceLive={!isAnySessionActivityLive(props.appStore)}
-    />
-  );
 
   const railStatusSessionId = (projectId: string): string => {
     const chat = presentedChat();
@@ -544,6 +527,7 @@ export function Shell(props: ShellProps) {
         presentedSplitLive={presentedSplitLive} layoutTriggerRef={(el) => (layoutTriggerEl = el)}
       />
       {/* Home alone uses the stage wash. */}
+      <PrimaryRootContext value={hasPrimaryRoot}>
       <StageSplitHost
         splitLive={presentedSplitLive()}
         stageColumnOccupied={showStageColumn()}
@@ -652,6 +636,7 @@ export function Shell(props: ShellProps) {
           </ShellChatColumn>
         }
       />
+      </PrimaryRootContext>
       <Show when={workspaceVeilKey()} keyed>
         <WorkspaceOpeningVeil visible={!workspaceRevealed()}>
           <ProjectLoadingStage

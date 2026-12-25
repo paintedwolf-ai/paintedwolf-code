@@ -35,7 +35,9 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
+import { SECRET_SPAN_STATE } from "../../api/vocab.generated.ts";
 
 type FilesEditorActionsOptions = Pick<FilesScope, "projectId" | "client" | "activeBuffer" | "state" | "filesRoots" |
   "versionForBuffer" | "setSaveError" | "copyAbsolutePathRef" | "copyRelativePathRef"> & {
@@ -151,7 +153,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     const buffer = activeBuffer();
     if (!target || !buffer) return;
     const span = secretActionRange(target.view, at)?.span;
-    if (!span || span.state !== "detected") return;
+    if (!span || span.state !== SECRET_SPAN_STATE.DETECTED) return;
     const value = target.view.state.doc.sliceString(span.from, span.to);
     setIgnoreSecretTarget({ projectId: projectId(), rootId: buffer.rootId, value: async () => value });
   };
@@ -165,11 +167,15 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     if (!view) return null;
     editorActionAbort?.abort();
     editorActionAbort = new AbortController();
+    const pid = projectId();
+    const isOutside = isOutsideRoot(pid, buf.rootId);
     return {
       client: c,
-      projectId: projectId(),
+      projectId: pid,
       sessionId,
       rootId: buf.rootId,
+      isOutside,
+      fileId: isOutside ? buf.fileId ?? undefined : undefined,
       path: buf.path,
       bufferKey: buf.key,
       rootLabel: buf.rootLabel,
@@ -284,10 +290,10 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
         ...(!historical && (span || selectionEligible)
           ? { markSelection }
           : {}),
-        ...(!historical && span?.state === "detected"
+        ...(!historical && span?.state === SECRET_SPAN_STATE.DETECTED
           ? { trackSpan: markSelection }
           : {}),
-        ...(!historical && span?.state === "detected"
+        ...(!historical && span?.state === SECRET_SPAN_STATE.DETECTED
           ? { ignoreSpan: () => ignoreSecretSpanAction(capturedPosition) }
           : {}),
         ...(span && span.reference

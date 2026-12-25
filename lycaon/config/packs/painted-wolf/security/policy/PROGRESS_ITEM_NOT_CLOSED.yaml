@@ -2,6 +2,7 @@ spec_version: "1.0"
 id: PROGRESS_ITEM_NOT_CLOSED
 kind: hint
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-prerequisite-tool: update_progress
 x-paintedwolf-status: deprecated
 x-paintedwolf-successor: PROGRESS_RECONCILIATION_REQUIRED
 x-paintedwolf-category: recoverable

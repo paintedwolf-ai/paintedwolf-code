@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,7 +78,7 @@ func (s *Handler) RefreshModels(w http.ResponseWriter, r *http.Request) {
 		s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
 		return
 	}
-	if entry.Kind == "nativegen" {
+	if spec, _ := providerkind.Lookup(entry.Kind); spec.BundledRuntime() {
 		s.service.Registry.RefreshDiscovery(id)
 		s.publishProviderEvent(r.Context(), "models_refreshed", id)
 		httpio.WriteJSON(w, http.StatusOK, s.findProviderMeta(r.Context(), id))

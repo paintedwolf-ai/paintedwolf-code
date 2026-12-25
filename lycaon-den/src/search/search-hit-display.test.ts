@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { SearchHitKind } from "../api/types.ts";
+import { SEARCH_HIT_KIND_META } from "./search-result-types.ts";
+import { searchHitToNavTarget } from "./search-hit-nav.ts";
 import {
   searchHitDisplay,
   softTitle,
@@ -191,5 +194,70 @@ describe("searchHitDisplay", () => {
   it("softTitle only ellipsizes extreme lengths", () => {
     expect(softTitle("short")).toBe("short");
     expect(softTitle("x".repeat(300)).endsWith("…")).toBe(true);
+  });
+
+  it("derives open labels from declared openTarget policy with and without session_id and preserves unknown fallback", () => {
+    const expectedByKind: Record<SearchHitKind, { withSession: string; withoutSession: string }> = {
+      message: { withSession: "Open in chat", withoutSession: "Open in chat" },
+      evidence: { withSession: "Open in chat", withoutSession: "Open in chat" },
+      claim: { withSession: "Open in chat", withoutSession: "Open in chat" },
+      tool: { withSession: "Open in chat", withoutSession: "Open in chat" },
+      file: { withSession: "Open", withoutSession: "Open" },
+      symbol: { withSession: "Open", withoutSession: "Open" },
+      code: { withSession: "Open", withoutSession: "Open" },
+      finding: { withSession: "Open", withoutSession: "Open" },
+      web: { withSession: "Open", withoutSession: "Open" },
+      artifact: { withSession: "Open", withoutSession: "Open" },
+      outcome: { withSession: "Open in chat", withoutSession: "Open" },
+      network: { withSession: "Open in chat", withoutSession: "Open" },
+    };
+
+    const declaredKinds = Object.keys(SEARCH_HIT_KIND_META) as SearchHitKind[];
+    expect([...declaredKinds].sort()).toEqual(Object.keys(expectedByKind).sort());
+
+    for (const kind of declaredKinds) {
+      const withSessionHit = {
+        hit_id: `${kind}-with-session`,
+        hit_kind: kind,
+        source: "tool" as const,
+        project_id: "p",
+        session_id: "s1",
+        title: kind,
+      };
+      const withoutSessionHit = {
+        hit_id: `${kind}-without-session`,
+        hit_kind: kind,
+        source: "tool" as const,
+        project_id: "p",
+        title: kind,
+      };
+      expect(searchHitDisplay(withSessionHit).openLabel).toBe(expectedByKind[kind].withSession);
+      expect(searchHitDisplay(withoutSessionHit).openLabel).toBe(expectedByKind[kind].withoutSession);
+      if (SEARCH_HIT_KIND_META[kind].openTarget === "chat_if_session") {
+        expect(searchHitToNavTarget(withSessionHit).sessionId).toBe("s1");
+        expect(searchHitToNavTarget(withoutSessionHit).sessionId).toBeUndefined();
+      }
+    }
+
+    const unknownWithSession = {
+      hit_id: "unknown-with-session",
+      hit_kind: "future_kind" as SearchHitKind,
+      source: "tool" as const,
+      project_id: "p",
+      session_id: "s1",
+      title: "Future",
+    };
+    const unknownWithoutSession = {
+      hit_id: "unknown-without-session",
+      hit_kind: "future_kind" as SearchHitKind,
+      source: "tool" as const,
+      project_id: "p",
+      title: "Future",
+    };
+    expect(searchHitDisplay(unknownWithSession).kindLabel).toBe("Future kind");
+    expect(searchHitDisplay(unknownWithSession).openLabel).toBe("Open in chat");
+    expect(searchHitDisplay(unknownWithoutSession).openLabel).toBe("Open");
+    expect(searchHitToNavTarget(unknownWithSession).sessionId).toBe("s1");
+    expect(searchHitToNavTarget(unknownWithoutSession).sessionId).toBeUndefined();
   });
 });

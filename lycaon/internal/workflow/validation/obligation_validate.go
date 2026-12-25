@@ -45,7 +45,7 @@ func ValidatePhaseObligations(specs ObligationSpecs, m workflowdef.Manifest, p w
 				map[string]any{"phase": p.ID, "kind": kind}))
 		}
 	}
-	if p.HasOnEnterObligations() && workflowdef.EffectiveAdvancePolicy(m, p) != workflowdef.AdvanceWhenGateMetAuto {
+	if p.HasOnEnterObligations() && workflowdef.EffectiveAdvancePolicy(m, p) != api.AdvanceWhenGateMetAuto {
 		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("obligation_advance_not_host"),
 			fmt.Sprintf("phases[%s].advance", p.ID),
 			map[string]any{"phase": p.ID}))

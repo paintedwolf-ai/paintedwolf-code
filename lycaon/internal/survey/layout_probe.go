@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"os"
 	"path"
 	"path/filepath"
@@ -64,7 +63,7 @@ func runLayoutProbe(
 	if readFilter == nil && scope.Boundary != nil {
 		profileID := strings.TrimSpace(scope.ToolCtx.Identity.Agent)
 		if profileID == "" {
-			profileID = toolprofiles.DefaultToolProfileID
+			return nil, 0, ProbeCoverage{}, fmt.Errorf("layout probe: agent profile required")
 		}
 		readFilter, err = scope.Boundary.CompileReadFilter(ctx, root.Path, profileID)
 		if err != nil {
@@ -95,17 +94,32 @@ func runLayoutProbe(
 	roots := []sourcecatalog.Root{{ID: root.ID, Path: root.Path}}
 	joinCtx, cancel := context.WithTimeout(ctx, layoutCatalogJoinBudget)
 	snapshot, joinErr := catalog.Observe(joinCtx, scope.ToolCtx.Identity.ProjectID, roots)
+	joinExpired := errors.Is(joinCtx.Err(), context.DeadlineExceeded)
 	cancel()
-	if joinErr != nil && ctx.Err() != nil {
+	if ctx.Err() != nil && joinErr != nil {
 		return nil, 0, ProbeCoverage{}, ctx.Err()
 	}
-	if joinErr != nil && !errors.Is(joinCtx.Err(), context.DeadlineExceeded) {
-		return nil, 0, ProbeCoverage{}, joinErr
+	state, err := layoutInventoryState(snapshot.State, joinErr, joinExpired)
+	if err != nil {
+		return nil, 0, ProbeCoverage{}, err
 	}
-	if joinErr == nil && layoutSnapshotCovers(snapshot, root.ID, base) {
+	if state == sourcecatalog.StateReady && layoutSnapshotCovers(snapshot, root.ID, base) {
 		return layoutRecordsFromSnapshot(ctx, probe.Label, snapshot, root.ID, base, displayBase, readFilter, groupCap, scope.LayoutDepth)
 	}
-	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, snapshot.State, readFilter, groupCap)
+	return shallowLayoutRecords(probe.Label, resolved.Abs, base, displayBase, state, readFilter, groupCap)
+}
+
+// layoutInventoryState is the inventory state an observation supports. An
+// inventory that is still being built is warming, whatever an older snapshot
+// said; any other failure is an error of the probe.
+func layoutInventoryState(state sourcecatalog.State, observeErr error, joinExpired bool) (sourcecatalog.State, error) {
+	if observeErr != nil && !joinExpired && !errors.Is(observeErr, sourcecatalog.ErrRefreshUnresolved) {
+		return "", observeErr
+	}
+	if state == "" || (observeErr != nil && state == sourcecatalog.StateReady) {
+		return sourcecatalog.StateWarming, nil
+	}
+	return state, nil
 }
 
 func layoutFileRecord(label, rel string, info os.FileInfo) []evidence.Record {

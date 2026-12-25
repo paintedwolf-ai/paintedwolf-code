@@ -54,3 +54,57 @@ const EVENT_TOPIC_SET: ReadonlySet<string> = new Set(ALL_EVENT_TOPICS);
 export function isKnownEventTopic(topic: string): topic is EventTopic {
   return EVENT_TOPIC_SET.has(topic);
 }
+
+/** How Den dispatches an EventTopic: to AppStoreActions or subscriber handlers only. */
+export type EventTopicDenDispatch = "store" | "subscriber";
+
+/** Declared EventTopicDenDispatch values. */
+export const EVENT_TOPIC_DEN_DISPATCH_MODE = {
+  STORE: "store",
+  SUBSCRIBER: "subscriber",
+} as const satisfies Record<string, EventTopicDenDispatch>;
+
+/** Each EventTopic's declared Den dispatch mode. */
+export const EVENT_TOPIC_DEN_DISPATCH: Readonly<Record<EventTopic, EventTopicDenDispatch>> = {
+  "session": "store",
+  "message": "store",
+  "worker": "store",
+  "checkpoint": "store",
+  "board": "subscriber",
+  "cost": "subscriber",
+  "llm": "store",
+  "continuation_notice": "store",
+  "continuation": "store",
+  "activity": "store",
+  "oar": "subscriber",
+  "scan": "store",
+  "providers": "subscriber",
+  "model_policy": "subscriber",
+  "settings": "subscriber",
+  "workflow": "store",
+  "grounding": "subscriber",
+  "findings": "subscriber",
+  "progress": "subscriber",
+  "queue": "subscriber",
+  "project": "subscriber",
+  "project_background": "subscriber",
+  "process": "subscriber",
+  "preview": "subscriber",
+  "attention": "subscriber",
+  "cli_open": "subscriber",
+  "source_changed": "subscriber",
+  "source_operation": "subscriber",
+  "source_index": "subscriber",
+  "file_briefing": "subscriber",
+  "briefing": "subscriber",
+  "artifact": "subscriber",
+  "agent_presence": "subscriber",
+  "editor_document": "subscriber",
+  "preflight": "subscriber",
+  "turn_clock": "store",
+  "turn_load": "store",
+  "chat_vault": "store",
+  "source_view": "subscriber",
+  "watch.updated": "subscriber",
+  "watch_run.updated": "subscriber",
+};

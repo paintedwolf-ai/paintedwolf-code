@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -40,7 +42,7 @@ func (e *MergeConflictError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *MergeConflictError) Code() string { return "GIT_MERGE_CONFLICT" }
+func (e *MergeConflictError) Code() policycode.Code { return policycode.GitMergeConflict }
 
 // AddWorktree creates a linked worktree checkout.
 func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, branch, baseRef string) error {
@@ -144,6 +146,9 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 	return parseWorktreePorcelainZ(out), nil
 }
 
+// ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
+var ErrWorktreeMismatch = errors.New("worktree registration mismatch")
+
 // ValidateWorktree confirms a registered branch checkout.
 func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch string) error {
 	return validateWorktree(ctx, m, toplevel, path, branch)
@@ -162,7 +167,7 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 		return fmt.Errorf("worktree path: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("worktree path is not a directory: %s", path)
+		return fmt.Errorf("%w: worktree path is not a directory: %s", ErrWorktreeMismatch, path)
 	}
 	path, err = filepath.EvalSymlinks(path)
 	if err != nil {
@@ -187,18 +192,18 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 			continue
 		}
 		if strings.TrimSpace(branch) != "" && entry.Branch != branch {
-			return fmt.Errorf("worktree branch is %q, want %q", entry.Branch, branch)
+			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, entry.Branch, branch)
 		}
 		current, branchErr := m.Branch(ctx, path)
 		if branchErr != nil {
 			return branchErr
 		}
 		if strings.TrimSpace(branch) != "" && current != branch {
-			return fmt.Errorf("worktree branch is %q, want %q", current, branch)
+			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, current, branch)
 		}
 		return nil
 	}
-	return fmt.Errorf("worktree is not registered: %s", path)
+	return fmt.Errorf("%w: worktree is not registered: %s", ErrWorktreeMismatch, path)
 }
 
 // RemoveStaleWorktreeRegistration removes only the administrative registration for a missing checkout path,

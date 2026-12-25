@@ -10,6 +10,10 @@ import sys
 import tempfile
 
 
+class ImmutableConflict(ValueError):
+    pass
+
+
 def require_environment():
     required = ["R2_S3_ENDPOINT", "R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
     if any(not os.environ.get(key) for key in required):
@@ -113,7 +117,7 @@ def immutable(key, source, content_type, cache_control):
         metadata = head.get("Metadata", {})
         same = metadata.get("sha256") == sha.hexdigest() if "sha256" in metadata else existing["etag"] == md5.hexdigest()
         if head.get("ContentLength") != size or not same:
-            raise ValueError("immutable R2 object already exists with different bytes")
+            raise ImmutableConflict("immutable R2 object already exists with different bytes")
         return
     put(key, source, content_type, cache_control)
     head = request("head-object", "--key", key)
@@ -145,6 +149,8 @@ def main():
                 parser.error("upload requires an input file")
             (immutable if args.operation == "immutable" else put)(
                 args.key, args.file, args.content_type, args.cache_control)
+    except ImmutableConflict as error:
+        parser.exit(os.EX_DATAERR, str(error) + "\n")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         message = str(error) if isinstance(error, ValueError) else "S3 object operation failed"
         parser.exit(1, message + "\n")

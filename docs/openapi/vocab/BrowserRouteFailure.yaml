@@ -1,0 +1,17 @@
+name: BrowserRouteFailure
+go_package: lycaon/internal/browser
+go_const_prefix: routeFailure
+description: Network failure returned by a matching browser route.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/capture_page.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/page_act.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/page_open.yaml
+values:
+  - id: failed
+  - id: aborted
+  - id: timed_out
+  - id: connection_refused
+  - id: connection_reset
+  - id: name_not_resolved
+  - id: internet_disconnected
+  - id: blocked

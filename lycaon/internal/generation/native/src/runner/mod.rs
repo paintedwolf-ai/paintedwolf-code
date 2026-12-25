@@ -282,6 +282,6 @@ fn code(error: &Error) -> Code {
         Error::Allocation(_) => Code::Allocation,
         Error::Device(_) | Error::Mlx(_) => Code::Device,
         Error::Checkpoint(_) | Error::Tokenizer(_) | Error::Io(_) => Code::Artifact,
-        Error::Protocol(_) => Code::InvalidRequest,
+        Error::Protocol(_) | Error::InvalidOutputToken { .. } => Code::InvalidRequest,
     }
 }

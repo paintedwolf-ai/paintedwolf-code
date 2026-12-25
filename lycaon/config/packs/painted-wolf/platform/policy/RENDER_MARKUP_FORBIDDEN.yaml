@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - render_view
-requires_facts: [paintedwolf.forbidden, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "RENDER_MARKUP_FORBIDDEN"
 effect: block
 x-paintedwolf-category: recoverable

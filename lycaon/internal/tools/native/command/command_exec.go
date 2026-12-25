@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,10 +17,12 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -226,6 +227,9 @@ func runCommandForeground(
 		releaseHistory()
 		index.Release()
 		bound.close(ctx)
+		if reject := projectpaths.StartFolderReject(ctx, err, cwdDisplay); reject != nil {
+			return RunOutcome{}, reject
+		}
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
 	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
@@ -496,7 +500,7 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: "COMMAND_PWD_NOT_CWD",
+		Code: policycode.CommandPwdNotCwd,
 		Data: map[string]any{
 			"command": canonicalCommand,
 			"cwd":     commandDirDisplay(tctx, cwdDisplay),
@@ -533,22 +537,18 @@ func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
 	if canonical == "" {
 		return ""
 	}
-	for _, area := range []struct{ label, dir string }{
-		{projectroot.VirtualOutputLabel, tctx.Host.SessionOutputDir},
-		{projectroot.VirtualScratchLabel, tctx.Host.SessionScratchDir},
-	} {
-		host := strings.TrimSpace(area.dir)
-		if host == "" {
-			continue
-		}
-		rel, err := filepath.Rel(fspath.CanonicalPath(host), canonical)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		if rel == "." {
-			return "$" + area.label
-		}
-		return "$" + area.label + "/" + filepath.ToSlash(rel)
+	areas := projectroot.SessionAreas{
+		Scratch: canonicalSessionDir(tctx.Host.SessionScratchDir),
+		Output:  canonicalSessionDir(tctx.Host.SessionOutputDir),
 	}
-	return ""
+	display, _ := areas.DisplayAbs(canonical, "$")
+	return display
+}
+
+func canonicalSessionDir(dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
+	}
+	return fspath.CanonicalPath(trimmed)
 }

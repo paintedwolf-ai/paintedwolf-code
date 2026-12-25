@@ -212,7 +212,12 @@ class InstalledScenario:
             assert method == "POST"
             assert body["workflow_id"] == "portable-python-workbook"
             manifest = (self.workspace / ".paintedwolf" / "workflows" / body["workflow_id"] / "workflow.yaml")
-            assert json.loads(manifest.read_text(encoding="utf-8"))["coordinator_profile"] == "implement"
+            workflow = json.loads(manifest.read_text(encoding="utf-8"))
+            assert workflow["coordinator_profile"] == "implement"
+            assert workflow["version"] == body["workflow_version"]
+            phases = {phase["id"]: phase for phase in workflow["phases"]}
+            finish = phases[phases["workbook"]["next"]]
+            assert finish["terminal"] and finish["complete_when"] == "orchestration_complete"
             self.workbook_workflow_started = True
             return 201, {"current_phase": "workbook"}
         if path.endswith("/prompts"):
@@ -220,11 +225,15 @@ class InstalledScenario:
                 assert self.workbook_workflow_started
             self.prompt_ids.append(body["operation_id"])
             if len(self.prompt_ids) == 1:
-                raise RuntimeError("session_preparing")
+                from qual_wire import ApiRequestError
+                raise ApiRequestError(method, path, 409, json.dumps({"code": "session_preparing"}))
             self.write_execution_evidence()
             return 200, {}
+        if path.endswith("/checkpoints?status=pending"):
+            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            return 200, {"checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/bootstrap"):
-            pending = [{"id": "checkpoint", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
             return 200, {"pending_checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/checkpoints/checkpoint"):
             self.approvals.append(body)
@@ -233,7 +242,7 @@ class InstalledScenario:
             return 200, [{"role": "tool", "content": "retained transcript"}]
         if path == "/v1/sessions/session-qualified":
             self.session_polls += 1
-            status = "running" if self.session_polls == 1 or self.workbook else "idle"
+            status = "busy" if self.session_polls == 1 or self.workbook else "idle"
             return 200, {"status": status}
         raise AssertionError(f"unexpected request {method} {path}")
 
@@ -329,8 +338,39 @@ class InstalledQualificationTest(unittest.TestCase):
                 self.assertEqual(scenario.sidecar_profiles, [scenario.sidecar_profiles[0]] * 2)
                 self.assertTrue((scenario.out / "receipts/publications.jsonl").is_file())
                 self.assertTrue((scenario.out / "api-reopen-messages.json").is_file())
-                self.assertGreater(verdict["retained_output_blobs"][0]["bytes"], 65000)
+                self.assertEqual(set(verdict["api_scope_artifacts"]),
+                                 {path.name for path in scenario.out.glob("api-reopen-*")})
+                for blob in verdict["retained_output_blobs"]:
+                    raw = (scenario.out / blob["archived_file"]).read_bytes()
+                    self.assertGreater(len(raw), 65000)
+                    self.assertEqual(len(raw), blob["bytes"])
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), blob["sha256"])
                 self.assertTrue(all(proc.stopped for proc in scenario.processes))
+
+    def test_archive_requires_readable_complete_retained_evidence(self):
+        runtime = load_driver("verify-py09-den-reopen").qual_runtime
+        with tempfile.TemporaryDirectory() as root:
+            source, dest = Path(root) / "src", Path(root) / "dest"
+            source.mkdir()
+            partial = "PY09_RETAINED_STDOUT_BEGIN" + "x" * 65536
+            (source / "partial").write_text(partial)
+            unreadable = source / "inaccessible"
+            unreadable.write_text(partial + "PY09_RETAINED_STDOUT_END")
+            read = Path.read_text
+
+            def read_text(path, **kwargs):
+                if path == unreadable:
+                    raise PermissionError
+                return read(path, **kwargs)
+
+            with patch.object(Path, "read_text", read_text):
+                with self.assertRaises(PermissionError):
+                    runtime.archive_run(source, dest, skip_unreadable=False)
+                with self.assertRaises(AssertionError):
+                    runtime.archive_run(source, dest, skip_unreadable=True)
+                (source / "complete").write_text(partial + "PY09_RETAINED_STDOUT_END")
+                evidence = runtime.archive_run(source, dest, skip_unreadable=True)
+                self.assertEqual([blob["source_rel"] for blob in evidence], ["complete"])
 
     def test_native_reopen_rejects_dom_claim_without_live_native_window(self):
         scenario = self.scenario("verify-py09-macos-tauri-reopen", windows=False)

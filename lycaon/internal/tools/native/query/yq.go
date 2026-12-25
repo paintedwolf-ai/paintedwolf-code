@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
@@ -77,23 +78,13 @@ func runYq(inv *invocation) error {
 	return nil
 }
 
-// newYqRun applies yq's argument rules: an optional eval/eval-all word, then
-// the expression unless the first word is "-" or is classified as a file.
+// newYqRun checks the operands against the options and resolves the formats.
 func newYqRun(inv *invocation) (*yqRun, error) {
-	operands := inv.argv.Operands()
-	run := &yqRun{inv: inv, sources: map[commandprogram.Field]*source{}}
-	if len(operands) > 0 {
-		switch operands[0].Value {
-		case "eval", "e":
-			operands = operands[1:]
-		case "eval-all", "ea":
-			run.all, operands = true, operands[1:]
-		}
-	}
+	run := &yqRun{inv: inv, sources: map[commandprogram.Field]*source{}, all: inv.operands.evaluateAll, files: inv.operands.files}
 	if expression, ok := inv.value("--expression"); ok {
 		run.expression = expression
-	} else if len(operands) > 0 && operands[0].Value != "-" && operands[0].ProcessSubstitution() == nil && !yqImplicitFile(inv.ctx, inv.paths, inv.argv, operands[0].Value) {
-		run.expression, operands = operands[0].Value, operands[1:]
+	} else if inv.operands.query != nil {
+		run.expression = inv.operands.query.Value
 	}
 	if inv.flag("-P") {
 		if run.expression == "" {
@@ -102,7 +93,6 @@ func newYqRun(inv *invocation) (*yqRun, error) {
 			run.expression += " | " + yqlib.PrettyPrintExp
 		}
 	}
-	run.files = operands
 	switch {
 	case inv.flag("-i") && (len(run.files) == 0 || run.files[0].Value == "-"):
 		return nil, run.fail(errors.New("write in place flag only applicable when giving an expression and at least one file"))
@@ -180,7 +170,7 @@ func regularYqFile(ctx context.Context, paths *projectpaths.ProgramPaths, operan
 	bound, err := paths.Bind(ctx, operand, false)
 	if err != nil {
 		reject := toolrejection.AsToolReject(err)
-		return reject != nil && reject.Code == "SURVEY_PATH_ESCAPE"
+		return reject != nil && reject.Code == policycode.SurveyPathEscape
 	}
 	if bound.Null {
 		return false

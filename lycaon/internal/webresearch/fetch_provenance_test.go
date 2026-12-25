@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -197,7 +198,7 @@ func TestFetchURLRefusedAddressFetchesNothing(t *testing.T) {
 	err := fetchKnowing(t, nil,
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call"}}, srv.URL+"/refused")
 	reject := &toolrejection.ToolReject{}
-	if !errors.As(err, &reject) || reject.Code != "WEB_SEARCH_HOST_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WebSearchHostDenied {
 		t.Fatalf("error = %v, want WEB_SEARCH_HOST_DENIED", err)
 	}
 	if served != 0 {

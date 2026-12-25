@@ -42,7 +42,7 @@ func (l *modelTurn) withdrawIncompleteReply(ctx context.Context, sessionID strin
 	}
 	message.ContentParts = []api.MessageContentPart{
 		{Content: completion.Content, Origin: api.MessageOriginModel, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted},
-		{Content: data, Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "incomplete_model_output"},
+		{Content: data, Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceIncompleteModelOutput},
 	}
 	if st != nil && st.usesCoordinatorDraftSlot(message.ID) {
 		if err := l.Nudges.stampDraftVersionCount(ctx, sessionID, &message); err != nil {

@@ -123,6 +123,23 @@ func (q *Queries) BindWorkerChildByJob(ctx context.Context, arg BindWorkerChildB
 	return result.RowsAffected()
 }
 
+const closePlannedRunWorkers = `-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
+WHERE workflow_run_id = ?3 AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
+`
+
+type ClosePlannedRunWorkersParams struct {
+	ClosedAt      sql.NullString `json:"closed_at"`
+	ClosedReason  string         `json:"closed_reason"`
+	WorkflowRunID sql.NullString `json:"workflow_run_id"`
+}
+
+func (q *Queries) ClosePlannedRunWorkers(ctx context.Context, arg ClosePlannedRunWorkersParams) error {
+	_, err := q.db.ExecContext(ctx, closePlannedRunWorkers, arg.ClosedAt, arg.ClosedReason, arg.WorkflowRunID)
+	return err
+}
+
 const closeWorker = `-- name: CloseWorker :execrows
 UPDATE workers SET closed_at = ?1, closed_reason = ?2, updated_at = ?1
 WHERE id = ?3 AND closed_at IS NULL
@@ -225,6 +242,18 @@ func (q *Queries) CountWorkerLaterUnsettledRounds(ctx context.Context, jobID str
 	return count, err
 }
 
+const deletePlannedRunWorkerProducerDependencies = `-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = ?1 AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id)
+`
+
+func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context, workflowRunID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, deletePlannedRunWorkerProducerDependencies, workflowRunID)
+	return err
+}
+
 const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
 DELETE FROM workers WHERE id = ?
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
@@ -279,7 +308,11 @@ ON CONFLICT (result_id) DO UPDATE SET
     accounted_operation_id = CASE WHEN worker_result_dispositions.accounted_at IS NULL
         THEN excluded.accounted_operation_id ELSE worker_result_dispositions.accounted_operation_id END,
     accounted_at = COALESCE(worker_result_dispositions.accounted_at, excluded.accounted_at)
-WHERE worker_result_dispositions.change_state IN ('', 'shelved')
+WHERE worker_result_dispositions.change_state IN (
+    -- codegen:ChangeState.unsettled:start
+    '', 'shelved'
+    -- codegen:ChangeState.unsettled:end
+)
 `
 
 type DisposeWorkerResultsByJobParams struct {
@@ -626,19 +659,21 @@ func (q *Queries) GetWorkerDeliveredThrough(ctx context.Context, arg GetWorkerDe
 }
 
 const getWorkerJobBinding = `-- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?
 `
 
 type GetWorkerJobBindingRow struct {
 	ParentSessionID string `json:"parent_session_id"`
 	ChildSessionID  string `json:"child_session_id"`
+	WorkflowRunID   string `json:"workflow_run_id"`
 }
 
 func (q *Queries) GetWorkerJobBinding(ctx context.Context, id string) (GetWorkerJobBindingRow, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerJobBinding, id)
 	var i GetWorkerJobBindingRow
-	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID)
+	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID, &i.WorkflowRunID)
 	return i, err
 }
 
@@ -1595,7 +1630,11 @@ JOIN worker_jobs j ON j.id = prior.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN ('', 'shelved')
+  AND COALESCE(d.change_state, '') IN (
+      -- codegen:ChangeState.unsettled:start
+      '', 'shelved'
+      -- codegen:ChangeState.unsettled:end
+  )
 ORDER BY prior.ordinal
 `
 
@@ -1676,7 +1715,11 @@ JOIN worker_jobs j ON j.id = later.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN ('', 'shelved')
+  AND COALESCE(d.change_state, '') IN (
+      -- codegen:ChangeState.unsettled:start
+      '', 'shelved'
+      -- codegen:ChangeState.unsettled:end
+  )
 ORDER BY later.ordinal
 `
 
@@ -2134,6 +2177,31 @@ func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg Re
 	return result.RowsAffected()
 }
 
+const resolveHistoryWorkerID = `-- name: ResolveHistoryWorkerID :one
+WITH candidates(worker_id, priority) AS (
+    SELECT worker_id, 1 FROM worker_rounds WHERE job_id = ?2
+    UNION ALL
+    SELECT id, 2 FROM workers WHERE id = ?2
+    UNION ALL
+    SELECT id, 3 FROM workers WHERE child_session_id = ?2
+)
+SELECT w.id FROM candidates c JOIN workers w ON w.id = c.worker_id
+WHERE w.session_id = ?1
+ORDER BY c.priority LIMIT 1
+`
+
+type ResolveHistoryWorkerIDParams struct {
+	SessionID string `json:"session_id"`
+	Identity  string `json:"identity"`
+}
+
+func (q *Queries) ResolveHistoryWorkerID(ctx context.Context, arg ResolveHistoryWorkerIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, resolveHistoryWorkerID, arg.SessionID, arg.Identity)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const setWorkerResultChangeState = `-- name: SetWorkerResultChangeState :execrows
 INSERT INTO worker_result_dispositions (
     result_id, worker_id, change_state, change_operation_id, landed_change_id, shelve_reason, changed_at
@@ -2145,7 +2213,11 @@ ON CONFLICT (result_id) DO UPDATE SET
     change_state = excluded.change_state, change_operation_id = excluded.change_operation_id,
     landed_change_id = excluded.landed_change_id, shelve_reason = excluded.shelve_reason,
     changed_at = excluded.changed_at
-WHERE worker_result_dispositions.change_state IN ('', 'shelved')
+WHERE worker_result_dispositions.change_state IN (
+    -- codegen:ChangeState.unsettled:start
+    '', 'shelved'
+    -- codegen:ChangeState.unsettled:end
+)
 `
 
 type SetWorkerResultChangeStateParams struct {

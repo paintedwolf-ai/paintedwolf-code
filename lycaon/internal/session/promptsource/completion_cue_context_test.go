@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -54,7 +55,7 @@ func TestContextBuildWiresCompletionCueCallbacks(t *testing.T) {
 
 	srcFile := filepath.Join(sess.WorkspacePath, "file.txt")
 	testutil.FailErr(t, "write file", os.WriteFile(srcFile, []byte("v1"), 0o600))
-	repochange.Advance(sess.WorkspacePath)
+	repochangetest.Publish(t, repochange.Event{ProjectDir: sess.WorkspacePath, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "file.txt", Kind: repochange.WorktreeChangeContent}}})
 	rev, root := verif.Revision(ctx, sess.WorkspacePath)
 	if rev == "" || root == "" {
 		t.Fatal("expected non-empty source revision and root digest")

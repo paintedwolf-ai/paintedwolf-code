@@ -11,7 +11,9 @@ from grounding.friction_probe import (
     probe_store_db,
     probe_worker_report_refusals,
 )
+from grounding.sidecar_results import SidecarResult
 from grounding.sidecar_driver import (
+    complete_leg_calls,
     IsolatedSidecarProcess,
     ScriptedTurn,
     extract_product_observations,
@@ -30,6 +32,7 @@ from .sidecar_support import (
     _unwrap_closeout_grounding,
     _wait_for_session_pending,
 )
+from harness_requests import GroundedFinding, tool_call, workflow_request
 
 
 def _run_gate_slot(
@@ -67,32 +70,25 @@ def _run_gate_slot(
         )
         before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
-        def _complete_leg_call(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
-            return [
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "complete_leg",
-                    "args": {"leg_status": leg_status, "brief": brief, "findings": findings},
-                }
-            ]
-
         if selector == "G03-03-open-worker-leg-gate-blocks":
-            client.respond(child_req["id"], tool_calls=_complete_leg_call(f"{prefix} Closed without survey evidence.", []))
+            client.respond(child_req["id"], tool_calls=complete_leg_calls(f"{prefix} Closed without survey evidence.", []))
             child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
-            client.respond(child_req2["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}])
+            client.respond(child_req2["id"], tool_calls=[tool_call(
+                str(uuid.uuid4()), "command", {"command": "cat -n gate.go"},
+            )])
             child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
             client.respond(
                 child_req3["id"],
-                tool_calls=_complete_leg_call(
+                tool_calls=complete_leg_calls(
                     f"{prefix} Completed after reading gate.go.",
-                    [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                    [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                 ),
             )
         else:  # G03-07-open-artifact-gate-blocks
             # Implementer attempts complete_leg(complete) with zero workspace mutation/artifact -> WORKER_SUMMARY_NO_ARTIFACT
             client.respond(
                 child_req["id"],
-                tool_calls=_complete_leg_call(
+                tool_calls=complete_leg_calls(
                     f"{prefix} Implementer finished without disk artifact.",
                     [],
                 ),
@@ -100,7 +96,7 @@ def _run_gate_slot(
             child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
             client.respond(
                 child_req2["id"],
-                tool_calls=_complete_leg_call(
+                tool_calls=complete_leg_calls(
                     f"{prefix} Partial leg after artifact gate refusal.",
                     [],
                     leg_status="partial",
@@ -151,14 +147,13 @@ def _run_gate_slot(
         before = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
         client.request(
             f"/v1/sessions/{sid}/workflow-runs",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "workflow_id": "options",
-                "workflow_version": "1.0.0",
-                "request": f"{prefix} Decide whether gate.go is ready for {selector}.",
-            },
+            workflow_request(
+                "options", "1.0.0",
+                f"{prefix} Decide whether gate.go is ready for {selector}.",
+            ),
         )
         deadline = time.monotonic() + 120.0
+        verdict_id = str(uuid.uuid4())
         submitted = False
         while time.monotonic() < deadline and not submitted:
             pend = client.request("/harness/llm/pending")
@@ -170,10 +165,8 @@ def _run_gate_slot(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "submit_verdict",
-                            "args": {
+                        tool_call(
+                            verdict_id, "submit_verdict", {
                                 "verdict": {
                                     "verdict": "SELECTED",
                                     "winner": "gate.go",
@@ -181,7 +174,7 @@ def _run_gate_slot(
                                 },
                                 "cited_evidence": [{"handle": "read#99", "path": "gate.go", "line": 3}],
                             },
-                        }
+                        )
                     ],
                 )
                 submitted = True
@@ -190,22 +183,15 @@ def _run_gate_slot(
                 if "command" in tools and not any(m.get("role") == "tool" for m in msgs):
                     client.respond(
                         pend["id"],
-                        tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+                        tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
                     )
                 else:
                     client.respond(
                         pend["id"],
-                        tool_calls=[
-                            {
-                                "id": str(uuid.uuid4()),
-                                "name": "complete_leg",
-                                "args": {
-                                    "leg_status": "complete",
-                                    "brief": f"{prefix} Surveyed gate.go.",
-                                    "findings": [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
-                                },
-                            }
-                        ],
+                        tool_calls=complete_leg_calls(
+                            f"{prefix} Surveyed gate.go.",
+                            [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
+                        ),
                     )
             else:
                 client.respond(pend["id"], content=f"{prefix} Waiting for review gate.")
@@ -218,14 +204,14 @@ def _run_gate_slot(
                 pass
             time.sleep(0.5)
 
-        trs = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict")
+        trs = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict", verdict_id)
         observed_codes = sorted({c for tr in trs for c in tr["codes"]})
         after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
         delta = after.delta_observed(before)
         divergences = []
         if not after.is_complete():
             divergences.append(f"d10_incomplete:{after.unknown_counters()}")
-        if not trs or all(tr["outcome"].lower() == "completed" for tr in trs):
+        if not trs or trs[0]["outcome"] != "rejected":
             divergences.append("open_review_gate_not_blocked")
         elif unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
             divergences.append(f"unexpected_review_gate_code:expected={list(unit.exec_spec.expected_codes)},observed={observed_codes}")
@@ -260,42 +246,34 @@ def _run_gate_slot(
         before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
         )
         child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+        finding_id = str(uuid.uuid4())
         client.respond(
             child_req2["id"],
             tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "record_finding",
-                    "args": {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
-                }
+                tool_call(
+                    finding_id, "record_finding", {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
+                )
             ],
         )
         child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "complete_leg",
-                    "args": {
-                        "leg_status": "complete",
-                        "brief": f"{prefix} Completed after finding gate check.",
-                        "findings": [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
-                    },
-                }
-            ],
+            tool_calls=complete_leg_calls(
+                f"{prefix} Completed after finding gate check.",
+                [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
+            ),
         )
         try:
             root_resume = client.wait_pending(root_sid, timeout=30.0)
             client.respond(root_resume["id"], content=f"{prefix} Finding gate checked.")
         except TimeoutError:
             pass
-        trs = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding")
+        trs = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding", finding_id)
         observed_codes = sorted({c for tr in trs for c in tr["codes"]})
-        stored_findings_count = len(_query_stored_findings(sidecar.store_db_path, child_sid))
+        stored_findings_count = len(_query_stored_findings(sidecar.store_db_path, root_sid))
         after_root = probe_store_db(sidecar.store_db_path, "", root_id=root_sid, trace_log_path=trace_log)
         after_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
         delta_root = after_root.delta_observed(before_root)
@@ -303,6 +281,8 @@ def _run_gate_slot(
         divergences = []
         if not after_root.is_complete() or not after_child.is_complete():
             divergences.append(f"d10_incomplete:root={after_root.unknown_counters()},child={after_child.unknown_counters()}")
+        if not trs or trs[0]["outcome"] != "rejected":
+            divergences.append("finding_rejection_unconfirmed")
         if stored_findings_count != 0:
             divergences.append(f"ungrounded_finding_stored:count={stored_findings_count}")
         if unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
@@ -520,17 +500,17 @@ def _run_friction_breaker_slot(
         if ba is None or ba < 1:
             divergences.append(f"shipped_breaker_advisory_not_observed:breaker_advisories={ba}")
 
-    return {
-        "session_id": sid,
-        "child_session_id": None,
-        "passed": len(divergences) == 0,
-        "divergences": divergences,
-        "d10_before": before.to_dict(),
-        "d10_after": after.to_dict(),
-        "d10_delta": delta,
-        "worker_report_refusals": None,
-        "observed_codes": [],
-    }
+    return SidecarResult(
+        session_id=sid,
+        child_session_id=None,
+        passed=len(divergences) == 0,
+        divergences=divergences,
+        d10_before=before.to_dict(),
+        d10_after=after.to_dict(),
+        d10_delta=delta,
+        worker_report_refusals=None,
+        observed_codes=[],
+    )
 
 
 def _run_search_projection_slot(

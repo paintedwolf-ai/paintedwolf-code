@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -23,7 +24,7 @@ type AdmissionRecord struct {
 	AuthoritativeTarget pythonruntime.CanonicalTarget   `json:"authoritative_target"`
 	Decision            pythonruntime.DecisionKind      `json:"decision"`
 	Errno               pythonruntime.Errno             `json:"errno,omitempty"`
-	StopCode            pythonruntime.StopCode          `json:"stop_code,omitempty"`
+	StopCode            policycode.Code                 `json:"stop_code,omitzero"`
 	DeclaredFrame       *pythonruntime.DeclaredFrame    `json:"declared_frame,omitempty"`
 	Outcome             *pythonruntime.OperationOutcome `json:"outcome,omitempty"`
 	Reason              string                          `json:"reason,omitempty"`
@@ -35,19 +36,19 @@ type AdmissionRecord struct {
 
 // HTTPRedirectHop records one redirect step evaluated at destination admission.
 type HTTPRedirectHop struct {
-	RedirectSecretReferences []string               `json:"redirect_secret_references,omitempty"`
-	FromURL                  string                 `json:"from_url"`
-	ToURL                    string                 `json:"to_url"`
-	StatusCode               int                    `json:"status_code"`
-	Admitted                 bool                   `json:"admitted"`
-	StopCode                 pythonruntime.StopCode `json:"stop_code,omitempty"`
-	Reason                   string                 `json:"reason,omitempty"`
+	RedirectSecretReferences []string        `json:"redirect_secret_references,omitempty"`
+	FromURL                  string          `json:"from_url"`
+	ToURL                    string          `json:"to_url"`
+	StatusCode               int             `json:"status_code"`
+	Admitted                 bool            `json:"admitted"`
+	StopCode                 policycode.Code `json:"stop_code,omitzero"`
+	Reason                   string          `json:"reason,omitempty"`
 }
 
 // HTTPRecord captures one host-mediated HTTP request executed for requests.Session.
 type HTTPRecord struct {
 	Decision       pythonruntime.DecisionKind `json:"decision,omitempty"`
-	StopCode       pythonruntime.StopCode     `json:"stop_code,omitempty"`
+	StopCode       policycode.Code            `json:"stop_code,omitzero"`
 	ExecutionID    string                     `json:"execution_id"`
 	OperationID    string                     `json:"operation_id"`
 	CallID         string                     `json:"call_id,omitempty"`
@@ -90,7 +91,7 @@ type SubprocessRecord struct {
 	MediatedView      bool                       `json:"mediated_view"`
 	ObservationLimits string                     `json:"observation_limits"`
 	Decision          pythonruntime.DecisionKind `json:"decision"`
-	StopCode          pythonruntime.StopCode     `json:"stop_code,omitempty"`
+	StopCode          policycode.Code            `json:"stop_code,omitzero"`
 	ExitCode          int                        `json:"exit_code,omitempty"`
 	Reason            string                     `json:"reason,omitempty"`
 	RecordedAt        time.Time                  `json:"recorded_at"`

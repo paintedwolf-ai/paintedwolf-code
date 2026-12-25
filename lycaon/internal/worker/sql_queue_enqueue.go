@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -174,7 +174,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	var interruptErr error
-	if task.ChildSessionID != "" || task.Status == api.WorkerStatusRunning || task.Status == api.WorkerStatusWaiting {
+	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
 		q.mu.Lock()
 		onCancel := q.onRunningCancel
 		q.mu.Unlock()
@@ -215,7 +215,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 			if err != nil {
 				return err
 			}
-			if job.Status != "running" || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
+			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
 				return nil
 			}
 			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
@@ -237,7 +237,10 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		q.mu.Lock()
 		deps := q.cancelReports
 		q.mu.Unlock()
-		result = cancellationResultForJob(ctx, q.reads, jobID, deps)
+		var err error
+		if result, err = cancellationResultForJob(ctx, q.reads, jobID, deps); err != nil {
+			return err
+		}
 	}
 	return q.finalizeCanceled(ctx, jobID, result)
 }

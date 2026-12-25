@@ -4,26 +4,28 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestElevatedGrantEffects(t *testing.T) {
 	tests := []struct {
-		category, pattern string
-		want              []api.ElevatedAccessEffect
+		category ApprovalGrantCategory
+		pattern  string
+		want     []api.ElevatedAccessEffect
 	}{
 		{ApprovalGrantCategoryDirectIP, "", []api.ElevatedAccessEffect{api.ElevatedAccessEffectDirectNetwork}},
 		{ApprovalGrantCategorySocketPath, "/service.sock", []api.ElevatedAccessEffect{api.ElevatedAccessEffectLocalService}},
-		{ApprovalGrantCategoryExecutionCapability, "host_execution", []api.ElevatedAccessEffect{api.ElevatedAccessEffectHostExecution}},
-		{ApprovalGrantCategoryExecutionCapability, "process_signal", []api.ElevatedAccessEffect{api.ElevatedAccessEffectProcessControl}},
-		{ApprovalGrantCategoryExecutionCapability, "credential_store", []api.ElevatedAccessEffect{api.ElevatedAccessEffectCredentialStore}},
-		{ApprovalGrantCategoryExecutionCapability, "process_list", nil},
-		{"host", "example.com", nil}, {"write_root", "/tmp", nil}, {"secret_redact", "", nil},
-		{"local_port", "8080 (listen)", nil}, {"local_port", "8080 (connect)", nil},
-		{"host_resource", "daemon", nil},
+		{ApprovalGrantCategoryExecutionCapability, string(ExecutionCapabilityHostExecution), []api.ElevatedAccessEffect{api.ElevatedAccessEffectHostExecution}},
+		{ApprovalGrantCategoryExecutionCapability, string(ExecutionCapabilityProcessSignal), []api.ElevatedAccessEffect{api.ElevatedAccessEffectProcessControl}},
+		{ApprovalGrantCategoryExecutionCapability, string(ExecutionCapabilityCredentialStore), []api.ElevatedAccessEffect{api.ElevatedAccessEffectCredentialStore}},
+		{ApprovalGrantCategoryExecutionCapability, string(ExecutionCapabilityProcessList), nil},
+		{ApprovalGrantCategoryHost, "example.com", nil}, {ApprovalGrantCategoryPath, "/tmp", nil}, {ApprovalGrantCategorySecretRedact, "", nil},
+		{ApprovalGrantCategoryLocalPort, "8080 (listen)", nil}, {ApprovalGrantCategoryLocalPort, "8080 (connect)", nil},
+		{ApprovalGrantCategoryHostResource, "daemon", nil},
 	}
 	for _, tt := range tests {
-		t.Run(tt.category+tt.pattern, func(t *testing.T) {
+		t.Run(string(tt.category)+tt.pattern, func(t *testing.T) {
 			got := ElevatedGrantEffects(ApprovalGrant{Predicate: ApprovalGrantPredicate{Category: tt.category, Pattern: tt.pattern}})
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("effects = %v, want %v", got, tt.want)
@@ -34,12 +36,14 @@ func TestElevatedGrantEffects(t *testing.T) {
 
 func TestElevatedQuietClassification(t *testing.T) {
 	for _, subject := range []string{"direct_ip", "host_execution", "unconfined", "process_control", "credential_store", "native_process:signal", "socket:/var/run/test.sock"} {
-		if len(elevatedQuietEffects(string(api.GateUnobservedChannel)+":"+subject)) != 1 {
+		reason, ok := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
+		if !ok || len(reason.ElevatedEffects()) != 1 {
 			t.Errorf("missing effect for %s", subject)
 		}
 	}
 	for _, subject := range []string{"native_process:list", "loopback:8080", "listen:8080", "external link"} {
-		if got := elevatedQuietEffects(string(api.GateUnobservedChannel) + ":" + subject); len(got) != 0 {
+		reason, _ := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
+		if got := reason.ElevatedEffects(); len(got) != 0 {
 			t.Errorf("unexpected effect for %s: %v", subject, got)
 		}
 	}

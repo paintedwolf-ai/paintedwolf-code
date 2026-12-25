@@ -8,29 +8,21 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
-)
-
-// The project tier may only enable installed packs. A clone arrives with its
-// overlay already in the tree, so disabling from there would let unreviewed
-// content decide which rules never fire; enabling only adds asks.
-
-// Reject codes for project overlay rows.
-const (
-	RejectProjectUnknownID       = "project_unknown_id"
-	RejectProjectFieldsForbidden = "project_fields_forbidden"
-	RejectProjectUnreadable      = "project_unreadable"
-	RejectDuplicateID            = "duplicate_id"
-	RejectInvalidEntry           = "invalid_entry"
 )
 
 // RejectedRow is one refused project overlay row.
 type RejectedRow struct {
 	ID     string
-	Code   string
+	Code   api.DetectionPackRejectCode
 	Detail string
 }
 
+// The project tier may only enable installed packs. A clone arrives with its
+// overlay already in the tree, so disabling from there would let unreviewed
+// content decide which rules never fire; enabling only adds asks.
+//
 // projectRowFields are the only keys a project row may carry.
 var projectRowFields = map[string]bool{"id": true, "enabled": true}
 
@@ -57,7 +49,7 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 			return nil, nil
 		}
 		return nil, []RejectedRow{{
-			Code:   RejectProjectUnreadable,
+			Code:   api.DetectionPackRejectProjectUnreadable,
 			Detail: fmt.Sprintf("could not read %s: %v", ProjectPacksRelPath(), err),
 		}}
 	}
@@ -67,7 +59,7 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 	}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, []RejectedRow{{
-			Code:   RejectProjectUnreadable,
+			Code:   api.DetectionPackRejectProjectUnreadable,
 			Detail: fmt.Sprintf("could not parse %s: %v", ProjectPacksRelPath(), err),
 		}}
 	}
@@ -91,15 +83,15 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 			sort.Strings(extra)
 			rejected = append(rejected, RejectedRow{
 				ID:   id,
-				Code: RejectProjectFieldsForbidden,
+				Code: api.DetectionPackRejectProjectFieldsForbidden,
 				Detail: "a project row may only set id and enabled; saw " +
 					strings.Join(extra, ", "),
 			})
 		case id == "":
-			rejected = append(rejected, RejectedRow{Code: RejectInvalidEntry, Detail: "row is missing id"})
+			rejected = append(rejected, RejectedRow{Code: api.DetectionPackRejectInvalidEntry, Detail: "row is missing id"})
 		default:
 			if _, dup := seen[id]; dup {
-				rejected = append(rejected, RejectedRow{ID: id, Code: RejectDuplicateID, Detail: "id appears more than once"})
+				rejected = append(rejected, RejectedRow{ID: id, Code: api.DetectionPackRejectDuplicateID, Detail: "id appears more than once"})
 				continue
 			}
 			seen[id] = struct{}{}
@@ -107,7 +99,7 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 			if !ok {
 				rejected = append(rejected, RejectedRow{
 					ID:     id,
-					Code:   RejectInvalidEntry,
+					Code:   api.DetectionPackRejectInvalidEntry,
 					Detail: "enabled must be true",
 				})
 				continue
@@ -115,7 +107,7 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 			if !enabled {
 				rejected = append(rejected, RejectedRow{
 					ID:   id,
-					Code: RejectInvalidEntry,
+					Code: api.DetectionPackRejectInvalidEntry,
 					Detail: "a project may only turn a pack on; turning one off is a " +
 						"device decision, made in Settings",
 				})
@@ -141,7 +133,7 @@ func applyProjectEnableOverlay(packs []Pack, rows []projectPackRow) []RejectedRo
 		if !ok {
 			rejected = append(rejected, RejectedRow{
 				ID:     row.id,
-				Code:   RejectProjectUnknownID,
+				Code:   api.DetectionPackRejectProjectUnknownID,
 				Detail: "no detection pack with this id is installed on this device",
 			})
 			continue

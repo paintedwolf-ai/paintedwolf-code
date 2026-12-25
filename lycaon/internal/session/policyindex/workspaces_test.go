@@ -23,8 +23,8 @@ func TestPolicyUsesTheInvokedWorkerWorkspaceForEverySurface(t *testing.T) {
 	bound[0].Path = branch
 	m.SetWorkspaceRoots(func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return bound, nil })
 	m.Warm(t.Context(), sess)
-	index, ok := m.Index(t.Context(), sess)
-	if !ok || !strings.Contains(index.Content, "worker-only/AGENTS.md") {
+	index := m.Index(t.Context(), sess, true)
+	if !strings.Contains(index.Message.Content, "worker-only/AGENTS.md") || index.RootOnly {
 		t.Fatal("policy index did not follow the execution workspace")
 	}
 	delivery, err := m.ResolveCurrent(t.Context(), sess, nil)

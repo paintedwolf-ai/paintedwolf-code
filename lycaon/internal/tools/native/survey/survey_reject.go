@@ -2,13 +2,14 @@ package survey
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 )
 
 func grepPathNotFound(path string) error {
 	return &toolrejection.ToolReject{
-		Code: "GREP_PATH_NOT_FOUND",
+		Code: policycode.GrepPathNotFound,
 		Data: map[string]any{"path": path},
 	}
 }

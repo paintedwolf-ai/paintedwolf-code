@@ -7,6 +7,10 @@ import shlex
 import ledger
 from ledger import instant
 from episode_evidence import read, member
+from grounding.delivery_log import GROUNDED_VERDICTS
+from vocab_catalog import native_tool_class
+
+PROGRAM_EXECUTION_TOOLS = native_tool_class("program_execution")
 
 RETRY_SUBJECTS = {'SANDBOX_TRY_LOOPBACK_CONNECT': 'loopback_connect'}
 
@@ -74,7 +78,7 @@ def matches(facts, record, session_id, lineage):
         return False
     proof=record.get('artifacts') or {}
     if (proof.get('session_id') not in lineage or proof.get('is_check') is not True or proof.get('exit_code')!=0
-        or proof.get('producer') not in {'verify','command'} or not proof.get('check_id')):
+        or proof.get('producer') not in PROGRAM_EXECUTION_TOOLS or not proof.get('check_id')):
         return False
     snapshot=facts['snapshots'].get(proof.get('source_revision'))
     if not snapshot or not snapshot['matches_delivered'] or snapshot['roots_key']!=proof.get('source_root_digest'):
@@ -84,7 +88,7 @@ def matches(facts, record, session_id, lineage):
 
 
 def citation_matches(actual, required):
-    return (actual.get('verdict') in {'matched', 'traced'}
+    return (actual.get('verdict') in GROUNDED_VERDICTS
             and actual.get('path') == required['path']
             and (not actual.get('line') or 'line' not in required or actual['line'] == required['line']))
 
@@ -166,7 +170,7 @@ def runs_program(result, program, arguments=()):
         return False
     if argv[1:2] == ['-B']:
         argv.pop(1)
-    return (argv[1:] == [program, *arguments] and result['tool'] in {'command', 'verify'} and result['invoked'] is True
+    return (argv[1:] == [program, *arguments] and result['tool'] in PROGRAM_EXECUTION_TOOLS and result['invoked'] is True
             and (result.get('args') or {}).get('cwd', '') in {'', '.'})
 
 

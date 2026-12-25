@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 
@@ -508,7 +509,7 @@ func TestPromoteOverlayRejectsWrongSession(t *testing.T) {
 		Reject: mergeRejectFmt(t),
 	}
 	_, err := svc.PromoteOverlay(ctx, "other-session", "job-3", api.PromoteOverlayInput{})
-	if err == nil || !strings.Contains(err.Error(), worker.OverlayPromoteSessionMismatchCode) {
+	if err == nil || !strings.Contains(err.Error(), policycode.OverlayPromoteSessionMismatch.String()) {
 		t.Fatalf("expected session mismatch: %v", err)
 	}
 }
@@ -604,7 +605,7 @@ func TestPromoteOverlayInvalidResolutionLeavesCleanPathsUntouched(t *testing.T) 
 		}},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != worker.OverlayPromoteResolutionsRequiredCode {
+	if !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired {
 		t.Fatalf("expected resolution rejection, got %v", err)
 	}
 	reason, _ := reject.Data["reason"].(string)
@@ -633,8 +634,8 @@ func TestRejectOverlayNotPendingNamesTheResult(t *testing.T) {
 	}
 	_, err := svc.RejectOverlay(t.Context(), "parent-1", "job-9", "no longer needed")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != worker.OverlayPromoteNotPendingCode {
-		t.Fatalf("err = %v, want %s", err, worker.OverlayPromoteNotPendingCode)
+	if !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteNotPending {
+		t.Fatalf("err = %v, want %s", err, policycode.OverlayPromoteNotPending)
 	}
 	if reject.Data["overlay_id"] != "result-9" || reject.Data["worker"] != "parser-fix" || reject.Data["job_id"] != nil {
 		t.Fatalf("reject data = %v, want the worker and result handle without the job", reject.Data)

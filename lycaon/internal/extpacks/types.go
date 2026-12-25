@@ -1,5 +1,7 @@
 package extpacks
 
+import wire "github.com/lycaon/lycaon/pkg/api"
+
 // DesiredState is the merged extensions.yaml document.
 type DesiredState struct {
 	Format   int               `yaml:"format" json:"format"`
@@ -72,20 +74,20 @@ const (
 
 // PackSummary is Extensions list row material.
 type PackSummary struct {
-	ID                string            `json:"id"`
-	Name              string            `json:"name"`
-	Version           string            `json:"version"`
-	VersionConstraint string            `json:"version_constraint,omitempty"`
-	ResolvedRevision  string            `json:"resolved_revision,omitempty"`
-	Integrity         string            `json:"integrity,omitempty"`
-	ExtensionAPI      string            `json:"extension_api"`
-	InstallationState string            `json:"installation_state"`
-	InstallationScope string            `json:"installation_scope"`
-	Dependencies      map[string]string `json:"dependencies,omitempty"`
-	DependencyOf      []string          `json:"dependency_of,omitempty"`
-	Source            string            `json:"source,omitempty"`
-	Ref               string            `json:"ref,omitempty"`
-	Kind              PackKind          `json:"kind"`
+	ID                string                          `json:"id"`
+	Name              string                          `json:"name"`
+	Version           string                          `json:"version"`
+	VersionConstraint string                          `json:"version_constraint,omitempty"`
+	ResolvedRevision  string                          `json:"resolved_revision,omitempty"`
+	Integrity         string                          `json:"integrity,omitempty"`
+	ExtensionAPI      string                          `json:"extension_api"`
+	InstallationState string                          `json:"installation_state"`
+	InstallationScope wire.ExtensionInstallationScope `json:"installation_scope"`
+	Dependencies      map[string]string               `json:"dependencies,omitempty"`
+	DependencyOf      []string                        `json:"dependency_of,omitempty"`
+	Source            string                          `json:"source,omitempty"`
+	Ref               string                          `json:"ref,omitempty"`
+	Kind              PackKind                        `json:"kind"`
 	// Bundled records binary provenance required for stock authority.
 	Bundled               bool          `json:"bundled,omitempty"`
 	Enabled               bool          `json:"enabled"`
@@ -165,6 +167,7 @@ var diagnosticSeverity = map[string]DiagnosticSeverity{
 	DiagDesiredStateRejected:      SeverityError,
 	DiagDetectionPackInvalid:      SeverityError,
 	DiagDetectionPackForeignUnit:  SeverityError,
+	DiagPlatformCatalogRefused:    SeverityError,
 	DiagDetectionPackIDTaken:      SeverityError,
 	DiagDetectionRehearsalFailed:  SeverityError,
 	DiagUnitNotRegular:            SeverityError,
@@ -276,6 +279,7 @@ const (
 	DiagOwnRefused                = "own_refused"
 	DiagDetectionPackInvalid      = "detection_pack_invalid"
 	DiagDetectionPackForeignUnit  = "detection_pack_foreign_unit"
+	DiagPlatformCatalogRefused    = "platform_catalog_refused"
 	DiagDetectionPackIDTaken      = "detection_pack_id_taken"
 	DiagProjectTrustOff           = "project_trust_off"
 	DiagDetectionRehearsalFailed  = "detection_rehearsal_failed"
@@ -320,6 +324,7 @@ var allDiagnosticCodes = []string{
 	DiagOwnRefused,
 	DiagDetectionPackInvalid,
 	DiagDetectionPackForeignUnit,
+	DiagPlatformCatalogRefused,
 	DiagDetectionPackIDTaken,
 	DiagProjectTrustOff,
 	DiagDetectionRehearsalFailed,

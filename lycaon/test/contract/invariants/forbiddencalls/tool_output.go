@@ -35,14 +35,17 @@ var toolOutput = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/tools/native", "internal/scan", "internal/repomap", "internal/git", "internal/webresearch",
 			"internal/coordinator/loopwake", "internal/tooloutput", "internal/browser"}
+		jsonTargets := []invariants.Identity{
+			{Pkg: "encoding/json", Name: "Marshal"},
+			{Pkg: "encoding/json", Name: "MarshalIndent"},
+			{Pkg: "encoding/json", Name: "NewEncoder"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "encoding/json" && (name == "Marshal" || name == "MarshalIndent" || name == "NewEncoder") {
-					if !r.Exempt(f.Rel) {
-						r.ReportAt(sel.Pos(), "json.%s on a path to model context; use literaljson.Marshal", name)
-					}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !r.Exempt(f.Rel) {
+					r.ReportAt(ref.Pos, "json.%s on a path to model context; use literaljson.Marshal", ref.Object.Name)
 				}
-			})
+			}, jsonTargets...)
 		}
 	},
 }, {
@@ -51,14 +54,19 @@ var toolOutput = []invariants.Invariant{{
 	Name:    "no-content-substring-tool-routing",
 	Anchors: goPaths(toolRoutingFiles),
 	Check: func(r *invariants.Run) {
+		containsTarget := invariants.Identity{Pkg: "strings", Name: "Contains"}
 		for _, rel := range toolRoutingFiles {
 			f := r.GoFile(rel)
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg != "strings" || name != "Contains" || len(call.Args) != 2 {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) != 2 {
 					return
 				}
 				arg, ok := call.Args[0].(*ast.Ident)
-				_, literal := invariants.StringLit(call.Args[1])
+				_, literal := invariants.PolicyCodeID(r, f, call.Args[1])
 				if !ok || !literal || !contentSniffArg.MatchString(arg.Name) {
 					return
 				}
@@ -69,7 +77,7 @@ var toolOutput = []invariants.Invariant{{
 				if !r.Exempt(site) {
 					r.ReportAt(call.Pos(), "strings.Contains on %s selects by output content; route by tool identity", arg.Name)
 				}
-			})
+			}, containsTarget)
 		}
 	},
 }, {

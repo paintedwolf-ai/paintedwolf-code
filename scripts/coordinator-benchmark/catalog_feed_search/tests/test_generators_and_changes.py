@@ -13,11 +13,14 @@ if _BENCHMARK_DIR not in sys.path:
 
 from catalog_feed_search.change_runner import (
     CHANGE_OP_KINDS,
+    WriteLog,
     ChangeOp,
     ChangeRunner,
     ChangeScript,
     generate_change_script,
 )
+from catalog_feed_search.checker_feed import COMPATIBLE_FEED_OPS, FeedEvent, ProductFeedAnswer, check_change_feed
+from catalog_feed_search.checker_types import Verdict
 from catalog_feed_search.generators import (
     TreeGenOptions,
     TreeSpec,
@@ -133,6 +136,16 @@ class ChangeRunnerTests(unittest.TestCase):
             root = Path(tmp)
             log = runner.run(root, explicit_script)
             self.assertEqual(log.clock_domain, "manual")
+            self.assertEqual(set(COMPATIBLE_FEED_OPS), set(CHANGE_OP_KINDS))
+            for entry in log.entries:
+                single = WriteLog(clock_domain=log.clock_domain, entries=(entry,))
+                for op, verdict in ((entry.op, Verdict.PASS), ("change", Verdict.PASS),
+                                    ("unsupported", Verdict.DEFECT)):
+                    with self.subTest(source=entry.op, emitted=op):
+                        events = tuple(FeedEvent(path=path, batch_id="batch", op=op, root_id=entry.root_id)
+                                       for path in (entry.path, entry.new_path) if path)
+                        result = check_change_feed(single, ProductFeedAnswer(events=events))
+                        self.assertEqual(result.verdict, verdict)
             self.assertEqual([e.seq for e in log.entries], [1, 2, 3, 4, 5, 6])
             self.assertEqual([e.timestamp_ns for e in log.entries], [1000, 1100, 1200, 1300, 1400, 1500])
             # Create had no before_sha256, edit had before==create.after, delete had after==None.

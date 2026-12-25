@@ -2,11 +2,16 @@ package history
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,39 +31,62 @@ const (
 )
 
 type synthesisSource struct {
-	first, last     attemptSource
-	through, from   int64
-	rows            int
-	provider, model string
+	first, last        attemptSource
+	through, from, gap int64
+	rows               int
+	pendingDigest      string
+	provider, model    string
 }
 
-// scheduleSynthesis starts optional enrichment for the published baseline.
-func (m *Service) scheduleSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
-	if snapshot.Continuation == nil || len(originals) == 0 || ctx.Err() != nil {
+// continuationEnrichment improves a published continuation in the background. It
+// keeps the no-advance memo and publishes only while the snapshot it read is current.
+type continuationEnrichment struct {
+	sessions    Sessions
+	compactions Compaction
+	gate        *lifecycle.State
+	runner      *Runner
+	model       func(context.Context, *api.Session) (string, string)
+	attempts    *scopedstore.LRU[synthesisSource]
+	pending     *pendingEnrichment
+	cutoffs     *cutoffTracker
+}
+
+func (m *Service) continuationEnricher() continuationEnrichment {
+	return continuationEnrichment{sessions: m.sessionStore, compactions: m.compactionStore, gate: m.Gate,
+		runner: m.Runner, model: m.Model, attempts: &m.synthesisAttempts, pending: &m.enrichment, cutoffs: &m.cutoffs}
+}
+
+// schedule starts optional enrichment for the published baseline.
+func (e continuationEnrichment) schedule(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
+	if snapshot.Continuation == nil || ctx.Err() != nil {
 		return
 	}
-	token, err := m.Gate.Capture(ctx, info.ID)
+	token, err := e.gate.Capture(ctx, info.ID)
 	if err != nil {
 		return
 	}
-	_ = m.Gate.WithSessionTreeAdmission(ctx, info.ID, func() error {
-		if !m.Gate.MayDrain(token) {
+	_ = e.gate.WithSessionTreeAdmission(ctx, info.ID, func() error {
+		if !e.gate.MayDrain(token) {
 			return lifecycle.ErrStopping
 		}
-		m.Runner.Synthesis.StartLatest(ctx, info.ID, func(workCtx context.Context) {
-			m.runSynthesis(workCtx, token, sc, info, originals, snapshot)
+		e.runner.Synthesis.StartLatest(ctx, info.ID, func(workCtx context.Context) {
+			e.run(workCtx, token, sc, info, originals, snapshot)
 		})
 		return nil
 	})
 }
 
-func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
+func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
 	source := synthesisSource{
-		first: attemptSource{ord: originals[0].Ord, id: originals[0].ID},
-		last:  attemptSource{ord: originals[len(originals)-1].Ord, id: originals[len(originals)-1].ID},
-		rows:  len(originals),
-		from:  snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
-		provider: info.ProviderID, model: info.Model,
+		rows: len(originals),
+		from: snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
+		gap:           snapshot.Continuation.UnsummarizedGapOrd,
+		pendingDigest: pendingSourcesDigest(snapshot.Continuation.Sources),
+		provider:      info.ProviderID, model: info.Model,
+	}
+	if len(originals) > 0 {
+		source.first = attemptSource{ord: originals[0].Ord, id: originals[0].ID}
+		source.last = attemptSource{ord: originals[len(originals)-1].Ord, id: originals[len(originals)-1].ID}
 	}
 	for _, row := range originals {
 		source.last.seq = max(source.last.seq, row.Seq)
@@ -66,15 +94,20 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	calls := 0
 	var err error
 	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
+	chunkRevision, revErr := e.pending.nextRevision(ctx, e.compactions, info.ID)
+	if revErr != nil {
+		err = revErr
+		return
+	}
 	beforeCall := func(callCtx context.Context) error {
-		if err := checkSynthesisSnapshot(callCtx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
+		if err := e.checkSnapshot(callCtx, info, snapshot); err != nil {
 			return err
 		}
 		if calls == 0 {
-			if prior, ok := m.synthesisAttempts.Load(info.ID); ok && prior == source {
+			if prior, ok := e.attempts.Load(info.ID); ok && prior == source {
 				return synthesisNoAdvance
 			}
-			m.synthesisAttempts.Store(info.ID, source)
+			e.attempts.Store(info.ID, source)
 		}
 		calls++
 		return nil
@@ -84,12 +117,12 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	if err != nil {
 		return
 	}
-	err = m.Runner.Execute(ctx, info.ID, func(publishCtx context.Context) error {
-		return m.Gate.WithSessionTreeAdmission(publishCtx, info.ID, func() error {
-			if !m.Gate.MayDrain(token) {
+	err = e.runner.Execute(ctx, info.ID, func(publishCtx context.Context) error {
+		return e.gate.WithSessionTreeAdmission(publishCtx, info.ID, func() error {
+			if !e.gate.MayDrain(token) {
 				return synthesisStale
 			}
-			return m.publishSynthesis(publishCtx, info, snapshot, enriched)
+			return e.publishWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
 		})
 	})
 }
@@ -112,30 +145,30 @@ func logSynthesisOutcome(ctx context.Context, id string, generation int, source 
 		"through_ord", source.through, "source_first_ord", source.first.ord, "source_last_ord", source.last.ord, "model_calls", calls)
 }
 
-func checkSynthesisSnapshot(ctx context.Context, sessions Sessions, compactions Compaction, receiver func(context.Context, *api.Session) (string, string), info compaction.SessionInfo, snapshot store.CompactionView) error {
-	sess, err := sessions.Get(ctx, info.ID)
+func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView) error {
+	sess, err := e.sessions.Get(ctx, info.ID)
 	if err != nil {
 		return err
 	}
 	if sess.CompactionGeneration != snapshot.Generation {
 		return synthesisStale
 	}
-	provider, model := receiver(ctx, sess)
+	provider, model := e.model(ctx, sess)
 	if provider != info.ProviderID || model != info.Model {
 		return synthesisModelChanged
 	}
-	current, err := compactions.CompactionViewCurrent(ctx, info.ID, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
+	current, err := e.compactions.CompactionViewCurrent(ctx, info.ID, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	if err == nil && !current {
 		return synthesisStale
 	}
 	return err
 }
 
-func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
-	if err := checkSynthesisSnapshot(ctx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
+func (e continuationEnrichment) publishWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
+	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
 		return err
 	}
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, info.ID)
+	view, ok, err := e.compactions.GetCompactionView(ctx, info.ID)
 	if err != nil {
 		return err
 	}
@@ -145,13 +178,13 @@ func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionI
 	if view.Generation != snapshot.Generation {
 		return synthesisStale
 	}
-	if view.Continuation.ThroughOrd != enriched.ThroughOrd || view.Continuation.SummaryThroughOrd >= enriched.SummaryThroughOrd {
+	if view.Continuation.ThroughOrd != enriched.ThroughOrd || !continuationAdvanced(view.Continuation, enriched) {
 		return synthesisNoAdvance
 	}
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return m.compactionStore.PutCompactionView(ctx, info.ID, *view)
+	return e.pending.stage(ctx, e.compactions, !e.cutoffs.hasSession(info.ID), info, snapshot, view, chunkRevision)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.
@@ -182,7 +215,7 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	if err != nil {
 		return err
 	}
-	if !fits || enriched.Level == "references" {
+	if !fits || enriched.Level == messageview.ContinuationLevelReferences {
 		return synthesisWouldGrow
 	}
 	view.Messages = messages
@@ -190,4 +223,50 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	view.Generation++
 	view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(messages))
 	return nil
+}
+
+func pendingSourcesDigest(sources []messageview.ContinuationSource) string {
+	var keys []string
+	for _, src := range sources {
+		if src.IsPendingReference() {
+			keys = append(keys, fmt.Sprintf("%d:%s", src.Ord, src.MessageID))
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.Sort(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		_, _ = h.Write([]byte(k))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func continuationAdvanced(prior, enriched *messageview.Continuation) bool {
+	if prior == nil || enriched == nil {
+		return false
+	}
+	if enriched.SummaryThroughOrd > prior.SummaryThroughOrd {
+		return true
+	}
+	if enriched.SummaryThroughOrd < prior.SummaryThroughOrd {
+		return false
+	}
+	if prior.UnsummarizedGapOrd > 0 && (enriched.UnsummarizedGapOrd == 0 || enriched.UnsummarizedGapOrd > prior.UnsummarizedGapOrd) {
+		return true
+	}
+	priorPending := make(map[string]bool)
+	for _, src := range prior.Sources {
+		if src.IsPendingReference() {
+			priorPending[src.MessageID] = true
+		}
+	}
+	for _, src := range enriched.Sources {
+		if priorPending[src.MessageID] && !src.IsPendingReference() {
+			return true
+		}
+	}
+	return false
 }

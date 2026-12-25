@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -21,14 +22,14 @@ func (inv *invocation) clientTLS() (*outboundhttp.ClientTLS, error) {
 	}
 	out := &outboundhttp.ClientTLS{}
 	var bundles [][]byte
-	if t.cacert != "" {
+	if t.cacert.path() != "" {
 		data, err := inv.readFile(t.cacert)
 		if err != nil {
 			return nil, err
 		}
 		bundles = append(bundles, data)
 	}
-	if t.capath != "" {
+	if t.capath.path() != "" {
 		data, err := inv.readCAPath(t.capath)
 		if err != nil {
 			return nil, err
@@ -42,13 +43,13 @@ func (inv *invocation) clientTLS() (*outboundhttp.ClientTLS, error) {
 		}
 		out.Roots = pool
 	}
-	if t.cert != "" {
+	if t.cert.path() != "" {
 		certPEM, err := inv.readFile(t.cert)
 		if err != nil {
 			return nil, err
 		}
 		var keyPEM []byte
-		if t.key != "" {
+		if t.key.path() != "" {
 			if keyPEM, err = inv.readFile(t.key); err != nil {
 				return nil, err
 			}
@@ -74,13 +75,13 @@ func materialFailure(code int, message string, err error) error {
 	if errors.As(err, &material) {
 		message += ": " + material.Reason
 	}
-	return &curlFailure{code: code, message: message, certainty: toolcontract.NoEffect, cause: err}
+	return &curlFailure{code: code, message: message, certainty: toolcontract.EffectNone, cause: err}
 }
 
 // readCAPath concatenates the regular files of a --capath directory, read
 // through read authority, as one bundle; non-certificate files add nothing.
-func (inv *invocation) readCAPath(operand string) ([]byte, error) {
-	bound, err := inv.program.Paths.Bind(inv.ctx, operand, false)
+func (inv *invocation) readCAPath(directory *fileOperand) ([]byte, error) {
+	bound, err := inv.program.Paths.Bind(inv.ctx, directory.path(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +116,7 @@ func (inv *invocation) readCAPath(operand string) ([]byte, error) {
 		}
 		bundle = append(append(bundle, data...), '\n')
 		if int64(len(bundle)) > maximum {
-			return nil, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": int64(len(bundle))}}
+			return nil, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": int64(len(bundle))}}
 		}
 	}
 	return bundle, nil

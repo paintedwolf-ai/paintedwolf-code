@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -241,13 +243,21 @@ func (hf *hostOSFile) Close() experimentalsys.Errno {
 
 func osFileInfoToSysStat(info fs.FileInfo) sys.Stat_t {
 	mtim := info.ModTime().UnixNano()
+	atim := mtim
+	if at, ok := fseffect.AccessTime(info); ok {
+		atim = at.UnixNano()
+	}
+	dev, ino, ok := fspath.StatDevIno(info)
+	if !ok {
+		dev, ino = 1, 1
+	}
 	return sys.Stat_t{
-		Dev:   1,
-		Ino:   1,
+		Dev:   dev,
+		Ino:   ino,
 		Mode:  info.Mode(),
 		Nlink: 1,
 		Size:  info.Size(),
-		Atim:  mtim,
+		Atim:  atim,
 		Mtim:  mtim,
 		Ctim:  mtim,
 	}

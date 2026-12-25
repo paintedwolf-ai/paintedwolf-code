@@ -31,7 +31,7 @@ func readerEndpoint(side wire.SourceComparisonSide) *wire.SourceReaderEndpoint {
 }
 
 func readerTextSide(path, text string) wire.SourceComparisonSide {
-	return wire.SourceComparisonSide{Path: path, Content: text, State: "content", Availability: "available", Sha256: sourcecomparison.Hash(text), SizeBytes: int64(len(text))}
+	return wire.SourceComparisonSide{Path: path, Content: text, State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityAvailable, Sha256: sourcecomparison.Hash(text), SizeBytes: int64(len(text))}
 }
 
 func (s *Comparisons) readChatFileEdit(ctx context.Context, sessionID string, ref wire.FileEditReference) (wire.FileEditSnapshot, error) {
@@ -64,7 +64,7 @@ func (s *Comparisons) readerCurrentSide(ctx context.Context, p *project.Project,
 	}
 	snapshot, err := s.EditorDocuments.ResolveSourceSnapshot(ctx, p, projectsource.SourceReadRequest{RootID: target.RootID, Path: target.Path}, editordoc.ObserveCurrent)
 	if errors.Is(err, projectsource.ErrSourceNotFound) {
-		return wire.SourceComparisonSide{Path: target.Path, State: "absent", Availability: "absent"}, nil
+		return wire.SourceComparisonSide{Path: target.Path, State: wire.SourceVersionStateAbsent, Availability: wire.SourceContentAvailabilityAbsent}, nil
 	}
 	if err != nil {
 		return wire.SourceComparisonSide{}, err
@@ -74,7 +74,7 @@ func (s *Comparisons) readerCurrentSide(ctx context.Context, p *project.Project,
 	}
 	read := snapshot.Source
 	if read.Binary || read.OverLimit {
-		return wire.SourceComparisonSide{Path: target.Path, State: "content", Availability: "unavailable"}, nil
+		return wire.SourceComparisonSide{Path: target.Path, State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityUnavailable}, nil
 	}
 	return readerTextSide(target.Path, read.Content), nil
 }
@@ -224,7 +224,7 @@ func (s *Comparisons) MapSourceComparison(ctx context.Context, projectID string,
 		screenCtx, _, err := secretview.ProjectContext(s.ManagedSecrets, ctx, projectID)
 		if err == nil {
 			for _, side := range []*wire.SourceComparisonSide{out.Before, out.After} {
-				if side.Availability == "available" {
+				if side.Availability == wire.SourceContentAvailabilityAvailable {
 					side.SecretScreen = secretview.ScreenText(s.SecretSpans, screenCtx, side.Content)
 				}
 			}
@@ -250,7 +250,7 @@ func mapUnscreenedSourceComparison(d sourceledger.Comparison) wire.SourceCompari
 func mapSourceComparisonSide(side sourceledger.ComparisonSide) wire.SourceComparisonSide {
 	return wire.SourceComparisonSide{VersionID: side.VersionID, RootID: side.RootID,
 		Path: side.Path, State: side.State, Sha256: side.SHA256, SizeBytes: side.SizeBytes,
-		Availability: string(side.Availability), Reason: side.Reason, Content: side.Content}
+		Availability: side.Availability, Reason: side.Reason, Content: side.Content}
 }
 
 // commitLens binds attached roots to known repository tops.

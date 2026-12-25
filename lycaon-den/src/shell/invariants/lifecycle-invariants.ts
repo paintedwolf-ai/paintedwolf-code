@@ -1,8 +1,17 @@
+import { assertFilesChat01 } from "../test/files-workspace-invariant.tsx";
+import * as ts from "typescript";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
+  findCallExpressions,
+  findJsxElements,
+  findJsxSubtreesWithAttr,
+  findPropertyAssignments,
+} from "../test/ast-helpers.ts";
+import {
   denSrc,
+  denTypeScriptFile,
   shellSource,
   type InvariantEntry,
 } from "./common.ts";
@@ -26,18 +35,35 @@ function assertOpen01(): void {
   expect(nav).toMatch(/data-presentation=\{props\.statusRevealed === false \? "preparing" : "published"\}/);
   // The session board and its git read are part of the open.
   for (const file of ["platform/connection/app-boot.ts", "components/shell/session-creation.ts"]) {
-    const source = readSourceText(join(denSrc, file));
-    const afterEnrich = source.slice(source.indexOf("afterEnrich:"), source.indexOf("onOpened:"));
-    expect(afterEnrich).toMatch(/workspacePreparation\([^)]*\)\.run\(\s*"session-board"/);
+    const ast = denTypeScriptFile(file).ast;
+    const afterEnrichProps = findPropertyAssignments(ast, "afterEnrich");
+    expect(afterEnrichProps.length).toBeGreaterThan(0);
+    const hasSessionBoardRun = afterEnrichProps.some((prop) =>
+      findCallExpressions(prop.initializer, "run").some((call) => {
+        const firstArg = call.arguments[0];
+        if (!firstArg || !ts.isStringLiteral(firstArg) || firstArg.text !== "session-board") {
+          return false;
+        }
+        return (
+          ts.isPropertyAccessExpression(call.expression) &&
+          ts.isCallExpression(call.expression.expression) &&
+          ts.isIdentifier(call.expression.expression.expression) &&
+          call.expression.expression.expression.text === "workspacePreparation"
+        );
+      }),
+    );
+    expect(hasSessionBoardRun, `${file}: afterEnrich must run session-board preparation`).toBe(
+      true,
+    );
   }
   const rail = readSourceText(join(denSrc, "components/nav/ChatTabRail.tsx"));
   expect(rail).toMatch(/usePresentationParticipant\(\s*"git-status"/);
-  const columns = readSourceText(join(denSrc, "components/shell/ShellColumns.tsx"));
-  const stageColumn = columns.slice(
-    columns.indexOf('aria-label="Stage"'),
-    columns.indexOf("export function ShellChatColumn"),
-  );
-  expect(stageColumn).not.toMatch(/ProjectLoadingStage/);
+  const columnsAst = denTypeScriptFile("components/shell/ShellColumns.tsx").ast;
+  const stageTrees = findJsxSubtreesWithAttr(columnsAst, "aria-label", "Stage");
+  expect(stageTrees.length).toBeGreaterThan(0);
+  for (const stageTree of stageTrees) {
+    expect(findJsxElements(stageTree, "ProjectLoadingStage")).toHaveLength(0);
+  }
 
   const veil = readSourceText(
     join(denSrc, "components/shell/WorkspaceOpeningVeil.tsx"),
@@ -49,24 +75,6 @@ function assertOpen01(): void {
   const presentation = readSourceText(join(denSrc, "files/components/files-workspace-presentation.ts"));
   expect(presentation).toMatch(/name: "files-stage"/);
   expect(shell).toMatch(/workspacePreparation\(projectId\)\.ready\(\)/);
-}
-
-function assertFilesChat01(): void {
-  const view = readSourceText(join(denSrc, "files/components/ProjectFilesView.tsx"));
-  // Chat changes invalidate workspace resolution, not file acquisition.
-  expect(view).toMatch(/const sourceSessionId = \(\) => untrack\(chatSessionId\);/);
-  expect(view).toMatch(/createFilesWorkspace\(\{[^}]*chatSessionId/);
-  expect(view).toMatch(/<FilesNavigationPane[\s\S]*?sessionId=\{filesSourceAddress\(\)\}/);
-  const navigation = readSourceText(join(denSrc, "files/components/FilesNavigationPane.tsx"));
-  expect(navigation).toMatch(/<FilesTree[\s\S]*?sessionId=\{props\.sessionId\}/);
-  // A prop taking the untracked read would freeze on the chat that mounted the stage.
-  expect(view).not.toMatch(/=\{sourceSessionId\(\)\}/);
-  const workspace = readSourceText(join(denSrc, "files/source/files-workspace.ts"));
-  // Workspace identity is independent of the selected chat.
-  const scopeKey = /scopeKey: JSON\.stringify\(\[([^\]]*)\]\)/.exec(workspace)?.[1];
-  expect(scopeKey).toBeDefined();
-  expect(scopeKey).not.toMatch(/session|chat/i);
-  expect(workspace).toMatch(/const address = workspace\.session_scoped \? sessionId : undefined;/);
 }
 
 function assertView01(): void {

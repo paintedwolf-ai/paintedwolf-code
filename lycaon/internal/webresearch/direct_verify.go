@@ -178,7 +178,7 @@ func (crawler *Crawler) verifyHits(ctx context.Context, picks []indexCandidate, 
 			Kind:     "probe",
 			URL:      c.URL,
 			Host:     strings.ToLower(urlHost(c.URL)),
-			Source:   c.Source,
+			Source:   string(c.Source),
 			FetchMs:  probeMs[i],
 			Verdict:  verdict,
 		})

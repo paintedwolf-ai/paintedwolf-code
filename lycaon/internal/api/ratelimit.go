@@ -69,28 +69,24 @@ func (s *Server) rateLimitOperation(operation generatedOperation, next http.Hand
 	})
 }
 
+// operationLimiter returns the limiter of the operation's declared
+// x-rate-limit class. An undeclared operation takes the method default: reads
+// are unlimited and writes share one limiter.
 func (s *Server) operationLimiter(operation generatedOperation) *rate.Limiter {
-	switch operation.ID {
-	case operationCreateSession.ID:
+	switch operation.RateLimit {
+	case rateLimitSessions:
 		return s.rateLimits.sessions
-	case operationSendPrompt.ID:
+	case rateLimitPrompts:
 		return s.rateLimits.prompts
-	case operationReleaseSourceView.ID, operationReleaseSourcePresentation.ID,
-		operationReleaseSourceViewportInterest.ID, operationLeaveEditorDocument.ID,
-		operationWithdrawProjectSourcePresentation.ID:
+	case rateLimitSource:
+		return s.rateLimits.source
+	case rateLimitEditor:
+		return s.rateLimits.editor
+	case rateLimitPresence:
+		return s.rateLimits.presence
+	case rateLimitExempt:
 		// Releasing owned resources must remain possible while admission is busy.
 		return nil
-	case operationCreateSourceView.ID, operationApplySourceViewIntent.ID, operationDigestSourceComparisons.ID,
-		operationCreateSourcePresentation.ID, operationReplaceSourceViewportInterest.ID,
-		operationCompleteProjectSourcePresentation.ID:
-		return s.rateLimits.source
-	case operationOpenEditorDocument.ID, operationObserveEditorDocument.ID,
-		operationSyncEditorDocument.ID, operationSubmitEditorDocumentUpdate.ID,
-		operationReplaceEditorDocument.ID, operationReplaceEditorDocumentRetention.ID,
-		operationReadEditorDocumentStatuses.ID:
-		return s.rateLimits.editor
-	case operationPublishEditorDocumentPresence.ID, operationReplaceProjectView.ID:
-		return s.rateLimits.presence
 	}
 	switch operation.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:

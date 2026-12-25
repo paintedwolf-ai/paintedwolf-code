@@ -6,21 +6,77 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+type invocationLog struct {
+	mu   sync.Mutex
+	data bytes.Buffer
+}
+
+func (l *invocationLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.data.Write(p)
+}
+
+type invocationHandler struct {
+	slog.Handler
+	scope *invocationLog
+}
+
+func (h invocationHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return ctx.Value(h.scope) != nil && h.Handler.Enabled(ctx, level)
+}
+
+func (h invocationHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func (h invocationHandler) WithGroup(name string) slog.Handler {
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
+// The default logger is process-wide, so capture only the invocation and its children.
+func invocationDiagnostics(ctx context.Context, invoke func(context.Context)) []byte {
+	previous := slog.Default()
+	writer, flags := log.Writer(), log.Flags()
+	defer func() {
+		slog.SetDefault(previous)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	}()
+	var logs invocationLog
+	slog.SetDefault(slog.New(invocationHandler{Handler: slog.NewJSONHandler(&logs, nil), scope: &logs}))
+	invoke(context.WithValue(ctx, &logs, true))
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	return bytes.Clone(logs.data.Bytes())
+}
 
 func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	f := newComposedProgramFixture(t)
@@ -80,24 +136,36 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	}
 	_, err := store.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME TO fixture_unavailable")
 	testutil.FailErr(t, "make the disposable binding table unavailable", err)
-	var logs bytes.Buffer
-	original := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(original) })
-	raw, err := f.Invoke(t, t.Context(), "python", code, runner.Run)
+	var raw string
+	logs := invocationDiagnostics(t.Context(), func(ctx context.Context) {
+		raw, err = f.Invoke(t, ctx, "python", code, runner.Run)
+	})
 	reject := toolrejection.AsToolReject(err)
 	const outage = "SECRET_STORE_UNAVAILABLE"
-	if raw != "" || reject == nil || reject.Code != outage || !reject.BeforeEffect || len(reject.Data) != 0 {
+	if raw != "" || reject == nil || reject.Code.String() != outage || !reject.BeforeEffect || len(reject.Data) != 0 {
 		t.Fatal("direct Python did not publish a before-effect store refusal")
 	}
-	var entry struct {
-		Message      string `json:"msg"`
-		CauseType    string `json:"cause_type"`
-		DatabaseCode int    `json:"database_code"`
+	if bytes.Contains(logs, []byte("fixture_unavailable")) || bytes.Contains(logs, []byte("guest started")) {
+		t.Fatal("Python invocation diagnostics exposed database or guest details")
 	}
-	testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &entry))
-	if entry.Message != "visible managed secret bindings query failed" || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 || strings.Contains(logs.String(), "fixture_unavailable") || strings.Contains(logs.String(), "guest started") {
-		t.Fatal("missing safe database failure diagnostics")
+	warnings := 0
+	for line := range bytes.Lines(logs) {
+		var entry struct {
+			Message      string `json:"msg"`
+			Level        string `json:"level"`
+			CauseType    string `json:"cause_type"`
+			DatabaseCode int    `json:"database_code"`
+		}
+		testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(line, &entry))
+		if entry.Message == "visible managed secret bindings query failed" {
+			warnings++
+			if entry.Level != "WARN" || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 {
+				t.Fatal("missing safe database failure diagnostics")
+			}
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("binding failure diagnostics = %d, want 1", warnings)
 	}
 
 	raw, err = f.Call(t, t.Context(), "touch x; pytest -q")
@@ -118,5 +186,175 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 		if state != step.state || certainty != step.certainty || stop != step.stop {
 			t.Fatalf("durable %s state=%s certainty=%s stop=%s", step.name, state, certainty, stop)
 		}
+	}
+}
+
+func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
+	ctx := t.Context()
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "readonly_profile", Tools: map[string]bool{"python": true, "command": true}, CommandEffects: pyEffectReadOnly},
+	})
+
+	// Nil boundary must not mark an unresolved profile.
+	nilEffects, nilUnresolved := resolvePythonAllowedEffects(ctx, nil, tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "nonexistent_profile_xyz"},
+	})
+	if nilUnresolved || !nilEffects.Allows(pyEffectMutation) {
+		t.Fatalf("nil boundary = (%v, %v), want (mutation allowed, unresolved=false)", nilEffects, nilUnresolved)
+	}
+
+	// Valid restricted profile resolves cleanly without unresolvedProfile stop.
+	roTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "readonly_profile", SessionID: "sess-ro"},
+		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
+	}
+	roEffects, roUnresolved := resolvePythonAllowedEffects(ctx, boundary, roTC)
+	if roUnresolved || roEffects.Allows(pyEffectMutation) {
+		t.Fatalf("readonly_profile = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
+	}
+	roPolicy := buildPythonSessionPolicy(roTC, false, roUnresolved)
+	if dec := roPolicy(ctx, pythonruntime.ReachedOperation{
+		Family:    pythonruntime.EffectFilesystemMetadata,
+		Operation: "stat",
+		Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RelPath: ""},
+	}); dec.Kind != pythonruntime.DecisionAllow {
+		t.Fatalf("valid restricted profile root metadata = %+v, want DecisionAllow", dec)
+	}
+
+	// Unresolved required profile keeps read-only fallback and stops workspace metadata/read/write.
+	unkTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: "nonexistent_profile_xyz", SessionID: "sess-unk"},
+		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
+	}
+	unkEffects, unkUnresolved := resolvePythonAllowedEffects(ctx, boundary, unkTC)
+	if !unkUnresolved || unkEffects.Allows(pyEffectMutation) {
+		t.Fatalf("unresolved profile = (%v, %v), want (no mutation, unresolved=true)", unkEffects, unkUnresolved)
+	}
+	unkPolicy := buildPythonSessionPolicy(unkTC, false, unkUnresolved)
+	for _, tcCase := range []struct {
+		name   string
+		family pythonruntime.EffectFamily
+		rel    string
+	}{
+		{"root_metadata", pythonruntime.EffectFilesystemMetadata, ""},
+		{"subdir_metadata", pythonruntime.EffectFilesystemMetadata, "sub"},
+		{"workspace_read", pythonruntime.EffectFilesystemRead, "readable.txt"},
+		{"workspace_write", pythonruntime.EffectFilesystemWrite, "unknown_profile.txt"},
+	} {
+		dec := unkPolicy(ctx, pythonruntime.ReachedOperation{
+			Family:    tcCase.family,
+			Operation: "stat",
+			Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RelPath: tcCase.rel},
+		})
+		if dec.Kind != pythonruntime.DecisionStop || dec.Condition != pythonadmission.ConditionEffectDenied {
+			t.Fatalf("unresolved profile %s = %+v, want DecisionStop(ConditionEffectDenied)", tcCase.name, dec)
+		}
+	}
+	// Non-workspace namespace metadata (e.g. scratch) is not treated as a workspace profile stop.
+	if dec := unkPolicy(ctx, pythonruntime.ReachedOperation{
+		Family:    pythonruntime.EffectFilesystemMetadata,
+		Operation: "stat",
+		Target:    pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceScratch, RelPath: ""},
+	}); dec.Kind != pythonruntime.DecisionAllow {
+		t.Fatalf("unresolved profile scratch metadata = %+v, want DecisionAllow", dec)
+	}
+}
+
+func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
+	ctx := t.Context()
+	rootDir := t.TempDir()
+	tcWithRoot := tools.ToolContext{
+		Source: tools.InvocationSource{
+			ActiveRootID: "r-sole",
+			Roots: []projectroot.RootRef{{
+				ID:        "r-sole",
+				Label:     "sole",
+				Variable:  "sole",
+				Path:      rootDir,
+				IsPrimary: true,
+			}},
+		},
+	}
+	layoutWithRoot := projectpaths.BuildPythonLayout(tcWithRoot, false)
+	boundCWD, err := projectpaths.BindPythonCWD(ctx, tcWithRoot, layoutWithRoot, "")
+	testutil.FailErr(t, "bind default cwd before approval", err)
+
+	// 1. Sole root removed after default-cwd approval -> must fail closed before dispatch.
+	runner := &portablePythonRunner{service: &portablepython.Service{}}
+	var tcVanished tools.ToolContext
+	tcVanished.Host.BoundPython = &projectpaths.PythonBoundInvocation{
+		CWD:    boundCWD,
+		HasCWD: true,
+	}
+	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcVanished)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.CwdOutOfScope {
+		t.Fatalf("sole root removed after approval: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, reject)
+	}
+
+	// 2. Detached-root context (no admitted folders) refuses ordinary code, explicit cwd,
+	//    and script runs with CWD_OUT_OF_SCOPE.
+	tcDetached := tools.ToolContext{}
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"detached_code", map[string]any{"code": "print(1)"}},
+		{"detached_explicit_cwd", map[string]any{"code": "print(1)", "cwd": "."}},
+		{"detached_script", map[string]any{"script": "run.py"}},
+	} {
+		_, err = runner.Run(ctx, call.args, tcDetached)
+		if r := toolrejection.AsToolReject(err); r == nil || r.Code != policycode.CwdOutOfScope {
+			t.Fatalf("%s: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", call.name, err, r)
+		}
+	}
+}
+
+func TestPythonApprovalAndExecutionAgreeOnWorkingDirectory(t *testing.T) {
+	ctx := toolexecution.WithSecretBindingLoader(t.Context(), func() (map[string]string, error) { return nil, nil })
+	// This service cannot execute a guest; reaching it means execution needed no working directory.
+	runner := &portablePythonRunner{service: &portablepython.Service{}}
+	var detached tools.ToolContext
+	type call struct {
+		name string
+		args map[string]any
+	}
+	var calls []call
+	for _, module := range pythoncatalog.ManifestModules() {
+		calls = append(calls,
+			call{module, map[string]any{"module": module}},
+			call{module + " with cwd", map[string]any{"module": module, "cwd": "."}},
+		)
+	}
+	calls = append(calls,
+		call{"project module", map[string]any{"module": "json.tool"}},
+		call{"code", map[string]any{"code": "print(1)"}},
+		call{"script", map[string]any{"script": "run.py"}},
+	)
+	needsCWD := func(err error) bool {
+		r := toolrejection.AsToolReject(err)
+		return r != nil && r.Code == policycode.CwdOutOfScope
+	}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			validated, err := projectpaths.ValidatePythonToolArgs(c.args)
+			testutil.FailErr(t, "validate python args", err)
+			want := c.args["cwd"] != nil || !validated.RunsFromManifest()
+			bound, approvalErr := projectpaths.BindPythonApproval(ctx, detached, validated)
+			if needsCWD(approvalErr) != want {
+				t.Fatalf("approval needed cwd = %t (err=%v), want %t", needsCWD(approvalErr), approvalErr, want)
+			}
+			_, execErr := runner.Run(ctx, c.args, detached)
+			if needsCWD(execErr) != want {
+				t.Fatalf("execution needed cwd = %t (err=%v), want %t", needsCWD(execErr), execErr, want)
+			}
+			if approvalErr == nil {
+				approved := detached
+				approved.Host.BoundPython = &bound
+				if _, err := runner.Run(ctx, c.args, approved); needsCWD(err) || toolrejection.AsToolReject(err) != nil {
+					t.Fatalf("execution refused the approved binding: %v", err)
+				}
+			}
+		})
 	}
 }

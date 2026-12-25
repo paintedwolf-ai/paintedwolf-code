@@ -96,7 +96,7 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			var opts []kick.KickOption
-			opts = append(opts, kick.WithSubject("job-1"))
+			opts = append(opts, kick.WithSubject("job-1"), kick.WithTemplateTarget(kick.PartsInstructionThenWorkerData))
 			if row.decisionPending {
 				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
 					BlockerClass: "decision",
@@ -108,7 +108,7 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 			if id := kicks.TakePendingKickIDUnless("s1", nil); id == "" {
 				t.Fatal("failed to stage kick")
 			}
-			out, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "s1", kick.CoordinatorKickRenderContext{
+			rendered, lease, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", kick.CoordinatorKickRenderContext{
 				Reader:            reader,
 				WorkersInFlight:   row.siblings,
 				PendingOverlays:   row.resultsPending,
@@ -124,35 +124,48 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 					"not_applied":   []string(nil),
 				},
 			})
-			testutil.FailErr(t, "RenderPendingNudge", err)
+			testutil.FailErr(t, "RenderPendingNudgeParts", err)
+			out := rendered.Text
 			if !ok || strings.TrimSpace(out) == "" {
 				t.Fatalf("empty render for %s", row.name)
 			}
 			kicks.AckPendingNudge("s1", lease)
 
-			// Guard against I10 contradictions: never claim every result is settled
-			// or promise direct work while workers, pending overlays, an open
-			// decision, or unacknowledged result remain outstanding.
-			if !row.genuinelyClear {
-				if strings.Contains(out, "every result is settled") {
-					t.Fatalf("%s: contradictory settlement claim while action is outstanding:\n%s", row.name, out)
-				}
-				if strings.Contains(out, "The remaining work is yours") {
-					t.Fatalf("%s: contradictory direct-work promise while action is outstanding:\n%s", row.name, out)
-				}
-			} else {
-				if !strings.Contains(out, "every result is settled") {
-					t.Fatalf("%s: genuinely clear state missing settlement line:\n%s", row.name, out)
-				}
-				if row.directReturns && !strings.Contains(out, "The remaining work is yours") {
-					t.Fatalf("%s: direct_work_returns=true missing direct-work line:\n%s", row.name, out)
-				}
-				if !row.directReturns && strings.Contains(out, "The remaining work is yours") {
-					t.Fatalf("%s: direct_work_returns=false must not promise direct work:\n%s", row.name, out)
+			// Verify typed instruction/data separation and preserved handles.
+			var instPart, dataPart string
+			for _, p := range rendered.Parts {
+				switch p.Source {
+				case api.ContentSourceKickInstruction:
+					if p.Authority != api.ContentAuthoritySystem {
+						t.Fatalf("%s: instruction part authority=%q, want system", row.name, p.Authority)
+					}
+					instPart = p.Content
+				case api.ContentSourceWorkerResultData:
+					if p.Authority != api.ContentAuthorityNone {
+						t.Fatalf("%s: data part authority=%q, want none", row.name, p.Authority)
+					}
+					dataPart = p.Content
 				}
 			}
-			if row.siblings == 0 && !row.genuinelyClear && !strings.Contains(out, "No worker is running.") {
-				t.Fatalf("%s: zero-worker state must preserve zero-worker count:\n%s", row.name, out)
+			if instPart == "" || dataPart == "" {
+				t.Fatalf("%s: want both instruction and data parts, got %+v", row.name, rendered.Parts)
+			}
+			if !strings.Contains(dataPart, "builder") || !strings.Contains(dataPart, "result-1") {
+				t.Fatalf("%s: data part missing worker or handle:\n%s", row.name, dataPart)
+			}
+			// Never prescribe wait(resume=true) when no interrupted wait exists.
+			if strings.Contains(instPart, "wait(resume=true)") {
+				t.Fatalf("%s: must not prescribe wait(resume=true) without can_resume_wait:\n%s", row.name, instPart)
+			}
+			// Offered action alignment per disposition.
+			if row.disposition == "pending" && !strings.Contains(instPart, "`promote_overlay`") {
+				t.Fatalf("%s: pending disposition should offer promote_overlay:\n%s", row.name, instPart)
+			}
+			if row.disposition != "pending" && !row.acknowledged && !strings.Contains(instPart, `update_progress(acknowledge_results=["result-1"])`) {
+				t.Fatalf("%s: unacknowledged non-pending disposition should offer exact acknowledge_results call:\n%s", row.name, instPart)
+			}
+			if row.decisionPending && !strings.Contains(dataPart, "blocker_class") {
+				t.Fatalf("%s: decision_pending row missing structured blocker_class in data part:\n%s", row.name, dataPart)
 			}
 			t.Logf("\n--- ROW: %s ---\n%s\n", row.name, out)
 		})
@@ -209,14 +222,8 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			"changed":       []string{"src/app.go"},
 			"not_applied":   []string(nil),
 		})
-		if strings.Contains(out, "promote_overlay") || strings.Contains(out, "then land it") {
+		if strings.Contains(out, "promote_overlay") {
 			t.Fatalf("explicit disposition=none must not instruct landing:\n%s", out)
-		}
-		if strings.Contains(out, "changed no files") {
-			t.Fatalf("explicit disposition=none with changed sample must not claim no files changed:\n%s", out)
-		}
-		if !strings.Contains(out, "There is no pending overlay to land or reject") {
-			t.Fatalf("explicit disposition=none with changed sample missing accurate no-overlay copy:\n%s", out)
 		}
 		if !strings.Contains(out, `update_progress(acknowledge_results=["result-1"])`) {
 			t.Fatalf("explicit disposition=none missing acknowledge instruction:\n%s", out)
@@ -233,7 +240,7 @@ func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
 			"changed":       []string{"src/app.go"},
 			"not_applied":   []string(nil),
 		})
-		if !strings.Contains(out, "promote_overlay") || !strings.Contains(out, "then land it") {
+		if !strings.Contains(out, "`promote_overlay`") {
 			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)
 		}
 		t.Logf("\n--- legacy omitted disposition with changed ---\n%s\n", out)

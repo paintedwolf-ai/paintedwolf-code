@@ -1,6 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
 import { createEffect, createMemo, untrack } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { type WindowSubject } from "../../platform/windows/window-subject.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
 import { currentSplitFocusRegion } from "../../shell/workspace-layout.ts";
@@ -16,6 +15,7 @@ import { mainWorkspaceViewPresents } from "../../platform/windows/workspace-view
 import { editorDocumentParticipantsFor } from "../../files/documents/editor-document.ts";
 import { type FileBufferKey } from "../../files/components/project-files-model.ts";
 import { openSourceInFilesStage } from "../../files/components/project-files-open.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type PeerWindowDependencies = Pick<ShellScope,
   "shell" | "appStore" | "projects" | "activeProjectId" | "activeProject" | "stageAvailable" | "projectSessions" | "activeChat"> & {
@@ -62,7 +62,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       contextStage: stageId,
       contextTitle: stageId ? stageLabelFor(stageId) : null,
       activeFile:
-        activeBuf && stageId === "files"
+        activeBuf && stageId === CONTEXT_NAV_ITEM_ID.FILES
           ? {
               rootId: activeBuf.rootId,
               path: activeBuf.path,
@@ -75,7 +75,6 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
                 title: itemSubject.path.split("/").pop() || "File",
               }
             : null,
-      filesStageWithoutEditor: stageId === "files" && activeBuf == null,
       splitFocusRegion: splitLive() ? currentSplitFocusRegion() : null,
       splitLive: splitLive(),
     });

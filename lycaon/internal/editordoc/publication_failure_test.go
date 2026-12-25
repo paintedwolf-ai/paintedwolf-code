@@ -5,6 +5,7 @@ import (
 	"github.com/google/uuid"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -38,7 +39,7 @@ func TestAgentPublicationFailureRecoversOriginalBytesAtomically(t *testing.T) {
 	_, err = f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: current.Revision}, Content: "agent with later typing\n", EOL: "lf", MixedEOL: false})
 	testutil.FailErr(t, "accept later typing", err)
 	testutil.FailErr(t, "stop service", f.service.Close(t.Context()))
-	restarted := New(f.store, ledger, ledger.History, fixedRoots{p: f.project})
+	restarted := New(f.store, ledger, ledger.History, fixedRoots{p: f.project}, documentcore.New)
 	closeServiceAtCleanup(t, restarted)
 	replayed, err := restarted.ApplyAgentEdit(t.Context(), in)
 	testutil.FailErr(t, "recover interrupted publication", err)
@@ -47,8 +48,8 @@ func TestAgentPublicationFailureRecoversOriginalBytesAtomically(t *testing.T) {
 	}
 	held, err := ledger.History.ReadRestorableVersion(t.Context(), f.project.ID, replayed.HeldVersionID)
 	testutil.FailErr(t, "read original held publication", err)
-	if text, ok := held.Text(); !ok || text != "agent\n" {
-		t.Fatalf("held bytes = %q, readable=%v", text, ok)
+	if text, err := held.Text(); err != nil || text != "agent\n" {
+		t.Fatalf("held bytes = %q, %v", text, err)
 	}
 	mutation, err = f.store.Mutation(t.Context(), in.OperationID)
 	testutil.FailErr(t, "read terminal receipt", err)

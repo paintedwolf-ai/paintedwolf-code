@@ -85,7 +85,7 @@ def observe(url, expected, call=serving_check.call):
     """The artifact's tokenization and greedy continuation of every reference prompt."""
     observed = []
     for prompt in expected["prompts"]:
-        tokens = call(url, "/tokenize", {"content": prompt["prompt"], "add_special": False, "parse_special": True})["tokens"]
+        tokens = serving_check.tokenize(call, url, prompt["prompt"], add_special=False)
         result = call(url, "/completion", {"prompt": prompt["prompt_tokens"], "n_predict": len(prompt["tokens"]),
                                            "temperature": 0, "seed": 0, "cache_prompt": False, "return_tokens": True})
         observed.append({"prompt_tokens": tokens, "tokens": result["tokens"]})

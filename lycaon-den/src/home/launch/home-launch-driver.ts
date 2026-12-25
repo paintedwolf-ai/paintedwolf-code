@@ -2,6 +2,7 @@ import type { LaunchBlocker } from "./home-launch-state.ts";
 import { API_ERROR_RECOVERY } from "../../api/api-error-recovery.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode, LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeHomePromptRefresh, isApiErrorCodeHomeReplacementRefresh } from "../../api/vocab-groups.generated.ts";
 import type { HomeStart, PromptAttachmentPart, PromptReferencePart } from "../../api/types.ts";
 import { attachmentReceiptToPending, attachmentRejectCode, fileToComposerAttachment, isSendablePendingAttachment, mediaMimeFromPath, nativeProjectionMimeFromPath, rejectMessageForCode, type ComposerPendingAttachment } from "../../chat/composer/composer-attachments.ts";
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
@@ -27,6 +28,7 @@ import {
   waitForHomeSubmission,
 } from "./home-launches.ts";
 import { noteLaunchFailure } from "./home-launch-diagnostics.ts";
+import { ATTACHMENT_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type LaunchDriverDeps = {
   /** The connected client, or null while the engine is unreachable. */
@@ -204,16 +206,16 @@ async function runLaunch(
         await follow((state) => state.phase !== "reserved" && state.phase !== "project_created");
         continue;
       }
-      if (reserved.session_status === "preparing") {
+      if (reserved.session_status === SESSION_STATUS.PREPARING) {
         setLaunchRuntime(launchId, { step: "preparing" });
-        await follow((state) => state.session_status !== "preparing" || state.phase !== "session_bound");
+        await follow((state) => state.session_status !== SESSION_STATUS.PREPARING || state.phase !== "session_bound");
         continue;
       }
       const bound = record();
       if (!bound) return;
       if (firstPromptAdmitted(bound)) return handoff(bound, deps, bound.proposedText);
       const chat = boundChat(bound);
-      if (!chat || reserved.session_status === "error") { await block({ code: "chat_failed" }); continue; }
+      if (!chat || reserved.session_status === SESSION_STATUS.ERROR) { await block({ code: "chat_failed" }); continue; }
       if (bound.proposedText !== undefined && bound.sendAttempted) {
         await replaceFirstPrompt(launchId, request);
         continue;
@@ -248,7 +250,7 @@ async function runLaunch(
         }));
       } catch (error) {
         if (isApiErrorCode(error, ["session_preparing"])) { await sleep(POLL_START_MS); continue; }
-        if (isApiErrorCode(error, ["home_start_closed", "home_start_conflict"])) {
+        if (error instanceof LycaonApiError && isApiErrorCodeHomePromptRefresh(error.code)) {
           applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
           continue;
         }
@@ -335,7 +337,7 @@ async function replaceFirstPrompt(
       sendAttempted: false,
     }));
   } catch (error) {
-    if (isApiErrorCode(error, ["home_start_admitted", "home_start_conflict"])) {
+    if (error instanceof LycaonApiError && isApiErrorCodeHomeReplacementRefresh(error.code)) {
       applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
       return;
     }
@@ -389,7 +391,7 @@ async function prepareFirstPrompt(
       const receipt = await importExternalAttachment(chat.projectId, chip.absolutePath);
       reference.mediaType = receipt.mime;
       const payload = attachmentReceiptToPending(receipt, { importedCopy: true });
-      staged.push(...(receipt.kind === "document" || receipt.kind === "video" ? [payload, reference] : [reference]));
+      staged.push(...(receipt.kind === ATTACHMENT_KIND.DOCUMENT || receipt.kind === ATTACHMENT_KIND.VIDEO ? [payload, reference] : [reference]));
     } catch (error) {
       const code = attachmentRejectCode(error);
       changed[chip.itemId] = { ...chip, snapshot: code === "attachment_unavailable" ? "missing" : "changed" };

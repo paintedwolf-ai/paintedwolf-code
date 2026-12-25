@@ -3,9 +3,8 @@ id: COMMAND_NOT_FOUND
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.command, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_NOT_FOUND"
 effect: block

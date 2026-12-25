@@ -371,10 +371,9 @@ func TestCerebrasDiscoveryAndErrorRecovery(t *testing.T) {
 				MaxRetries: 0,
 				MaxWaitMs:  100,
 				Statuses:   []int{http.StatusTooManyRequests},
-				Capacity: &providerretry.ProviderHTTPRetry{
-					MaxRetries: 0,
-					MaxWaitMs:  100,
-					Statuses:   []int{http.StatusServiceUnavailable},
+				Capacity: &providerretry.ProviderCapacityMapping{
+					Disabled: true,
+					Statuses: []int{http.StatusServiceUnavailable},
 				},
 			})
 

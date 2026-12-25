@@ -56,17 +56,54 @@ func (r *Runner) nextWake(ctx context.Context) time.Duration {
 }
 
 // waitForWork reports whether the delay elapsed rather than a signal arriving.
-func waitForWork(ctx context.Context, wake, settingsChanged <-chan struct{}, delay time.Duration) bool {
+func (r *Runner) waitForWork(ctx context.Context, wake, settingsChanged <-chan struct{}, delay time.Duration) bool {
 	timer := time.NewTimer(max(delay, 0))
 	defer timer.Stop()
+	for {
+		var probe <-chan chan bool
+		if r.activeWorkers.Load() == 0 {
+			probe = r.idleProbe
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wake:
+			return false
+		case <-settingsChanged:
+			return false
+		case <-timer.C:
+			return true
+		case <-r.workerIdle:
+		case ack := <-probe:
+			if wakeReady(ctx, wake, settingsChanged) {
+				ack <- false
+				return false
+			}
+			ack <- r.activeWorkers.Load() == 0
+		}
+	}
+}
+
+func wakeReady(ctx context.Context, wake, settingsChanged <-chan struct{}) bool {
 	select {
 	case <-ctx.Done():
-	case <-wake:
-	case <-settingsChanged:
-	case <-timer.C:
 		return true
+	case <-wake:
+		return true
+	case <-settingsChanged:
+		return true
+	default:
+		return false
 	}
-	return false
+}
+
+func (r *Runner) workerDone() {
+	if r.activeWorkers.Add(-1) == 0 && r.workerIdle != nil {
+		select {
+		case r.workerIdle <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func sooner(delay time.Duration, deadline time.Time) time.Duration {

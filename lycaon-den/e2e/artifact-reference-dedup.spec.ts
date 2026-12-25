@@ -130,10 +130,13 @@ webE2e(
     await reconcileSessionInPlace(page, project.id, sessionId);
     await enableManualLLM(page);
 
-    await expect(page.getByText("here is a fixture image")).toBeVisible({
+    const stage = liveChatStage(page);
+    await expect(
+      stage.getByTestId("transcript-article-user").getByText("here is a fixture image"),
+    ).toBeVisible({
       timeout: 60_000,
     });
-    await expect(page.getByTestId("visual-present-block")).toBeVisible({
+    await expect(stage.getByTestId("visual-present-block")).toBeVisible({
       timeout: 60_000,
     });
 
@@ -188,17 +191,17 @@ webE2e(
 
     await reconcileSessionInPlace(page, project.id, sessionId);
 
-    const full = page.locator(
+    const full = stage.locator(
       `[data-testid="transcript-visual-artifact"][data-artifact-id="${artifactId}"]`,
     );
-    const chips = page.locator(
+    const chips = stage.locator(
       `[data-testid="artifact-reference-chip"][data-artifact-id="${artifactId}"]`,
     );
 
     await expect.poll(async () => full.count(), { timeout: 60_000 }).toBe(1);
     await expect.poll(async () => chips.count(), { timeout: 60_000 }).toBe(1);
     await expect
-      .poll(async () => page.locator("img.den-transcript-visual__img").count(), {
+      .poll(async () => stage.locator("img.den-transcript-visual__img").count(), {
         timeout: 60_000,
       })
       .toBe(1);
@@ -210,14 +213,14 @@ webE2e(
     expect(removed.ok(), await removed.text()).toBeTruthy();
     await expect(full).toHaveCount(0);
     await expect(chips).toBeDisabled();
-    await expect(page.getByText("This artifact was deleted.", { exact: true })).toBeVisible();
-    await expect(page.locator("img.den-transcript-visual__img")).toHaveCount(0);
+    await expect(stage.getByText("This artifact was deleted.", { exact: true })).toBeVisible();
+    await expect(stage.locator("img.den-transcript-visual__img")).toHaveCount(0);
 
     await page.reload();
     await waitHarnessConnected(page);
-    await expect(page.getByText("This artifact was deleted.", { exact: true })).toBeVisible();
+    await expect(stage.getByText("This artifact was deleted.", { exact: true })).toBeVisible();
     await expect(chips).toBeDisabled();
-    await expect(page.locator("img.den-transcript-visual__img")).toHaveCount(0);
+    await expect(stage.locator("img.den-transcript-visual__img")).toHaveCount(0);
 
   },
 );

@@ -28,7 +28,7 @@ vi.mock("../project/ProjectContextView.tsx", () => ({ ProjectContextView: (p: ty
 vi.mock("../stage/stage-registry.tsx", () => ({ stageDefinition: () => ({ render: (p: typeof seams.stage) => { createEffect(() => ({ ...p }), (next) => { seams.stage = next; }); return null; } }) }));
 vi.mock("../../chat/session/session-retirement.ts", () => ({ setSessionArchived: seams.archived, setSessionPinned: seams.pinned, deleteSession: seams.deleted }));
 vi.mock("../../chat/session/session-lifecycle.ts", () => ({ recordCreatedSessionInRecents: seams.record }));
-const platform = vi.hoisted(() => ({ name: "macos" as "macos" | "linux" }));
+const platform = vi.hoisted(() => ({ name: "macos" as "macos" | "linux" | "windows" | null }));
 vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: () => true, tauriPlatform: () => platform.name }));
 vi.mock("../../platform/windows/window-subject.ts", () => ({ windowSubject: () => null }));
 
@@ -148,15 +148,28 @@ describe("workspace resident stage routing", () => {
     expect(seams.stage.projectId).toBe("project");
   });
 
-  it("carries Files tabs with native transfers only on Linux", () => {
-    platform.name = "macos";
-    const mac = mountStage(stageSurfaceKey("project", "files"));
-    expect(seams.stage.callbacks.fileTabWindowDrag?.begin).toBeDefined();
-    expect(seams.stage.callbacks.fileTabWindowDrag?.transfer).toBeUndefined();
-    mac.unmount();
+  it("wires cross-window tab transfer only when the window-drag owner supports it and preserves ordinary drag", () => {
+    for (const unsupported of ["macos", "windows", null] as const) {
+      platform.name = unsupported;
+      const mounted = mountStage(stageSurfaceKey("project", "files"));
+      const drag = seams.stage.callbacks.fileTabWindowDrag;
+      expect(drag?.begin).toBe(mounted.props.peerWindows.beginFileWindowDrag);
+      expect(drag?.move).toBeDefined();
+      expect(drag?.finish).toBeDefined();
+      expect(drag?.cancel).toBeDefined();
+      expect(drag?.transfer).toBeUndefined();
+      mounted.unmount();
+    }
+
     platform.name = "linux";
     const linux = mountStage(stageSurfaceKey("project", "files"));
-    expect(seams.stage.callbacks.fileTabWindowDrag?.transfer).toBe((linux.props.peerWindows as { transferFileTab: unknown }).transferFileTab);
+    const linuxDrag = seams.stage.callbacks.fileTabWindowDrag;
+    expect(linuxDrag?.begin).toBe(linux.props.peerWindows.beginFileWindowDrag);
+    expect(linuxDrag?.move).toBeDefined();
+    expect(linuxDrag?.finish).toBeDefined();
+    expect(linuxDrag?.cancel).toBeDefined();
+    expect(linuxDrag?.transfer).toBe(linux.props.peerWindows.transferFileTab);
+    linux.unmount();
     platform.name = "macos";
   });
 });

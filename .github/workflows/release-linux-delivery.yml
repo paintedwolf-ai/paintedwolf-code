@@ -6,6 +6,10 @@ name: Release Linux delivery
 on:
   workflow_call:
     inputs:
+      controller_sha:
+        description: Immutable trusted main controller commit bound at release classification
+        type: string
+        required: true
       source_sha:
         type: string
         required: true
@@ -41,8 +45,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - name: Require the provisioned production cache trust
         run: python3 -m scripts.nix_cache.release_lane check-trust
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2

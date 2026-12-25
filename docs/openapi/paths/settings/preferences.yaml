@@ -13,7 +13,7 @@ paths:
           format: uuid
       responses:
         '200':
-          description: Settings limits
+          description: Effective settings limits
           content:
             application/json:
               schema:
@@ -48,7 +48,7 @@ paths:
               $ref: ../../components/schemas/settings/preferences.yaml#/components/schemas/SettingsLimitsPatch
       responses:
         '200':
-          description: Updated settings limits
+          description: Effective settings limits after the update
           content:
             application/json:
               schema:

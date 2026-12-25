@@ -1,9 +1,8 @@
-export type TauriPlatform = "macos" | "windows" | "linux";
+import { TAURI_PLATFORM, TAURI_PLATFORMS, type TauriPlatform } from "../../shared/shell-vocabulary.generated.ts";
 
-/**
- * True inside the desktop webview. The build target alone does not count: a
- * browser on the Tauri dev server shares it but has no native window or IPC.
- */
+export type { TauriPlatform };
+
+/** True inside the desktop webview (a browser on the dev server lacks IPC globals). */
 export function isTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -11,35 +10,18 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-function platformFromNavigator(): TauriPlatform | null {
-  if (typeof navigator === "undefined") return null;
-  const ua = navigator.userAgent.toLowerCase();
-  const plat = navigator.platform.toLowerCase();
-  if (plat.includes("mac") || ua.includes("mac os")) return "macos";
-  if (plat.includes("linux") || ua.includes("linux")) return "linux";
-  if (plat.includes("win") || ua.includes("windows")) return "windows";
-  return null;
-}
-
-/** Desktop target platform, or null outside the desktop runtime. */
+/** Declared Tauri target platform, or null when undeclared or unrecognized. */
 export function tauriPlatform(): TauriPlatform | null {
   const platform = import.meta.env.TAURI_ENV_PLATFORM;
-  if (platform === "macos" || platform === "windows" || platform === "linux") {
-    return platform;
-  }
-  if (isTauriRuntime()) return platformFromNavigator();
-  return null;
-}
-
-/** Platform detected from runtime metadata or browser identity. */
-export function detectedPlatform(): TauriPlatform | null {
-  return tauriPlatform() ?? platformFromNavigator();
+  if (platform === "darwin") return TAURI_PLATFORM.MACOS;
+  const configured = TAURI_PLATFORMS.find((value) => value === platform);
+  return configured ?? null;
 }
 
 /** True when the target uses custom window chrome. */
 export function usesCustomWindowChrome(): boolean {
   const platform = tauriPlatform();
-  return platform === "macos" || platform === "linux";
+  return platform === TAURI_PLATFORM.MACOS || platform === TAURI_PLATFORM.LINUX;
 }
 
 // Deep regions include descendant hits; interactive children block dragging.

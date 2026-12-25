@@ -6,7 +6,7 @@ from pathlib import Path
 import signal
 import subprocess
 
-from .native_desktop import _command, _json, _wait
+from .native_desktop import ACTIONABLE_ROLES, _command, _json, _wait
 
 
 def _stop(process: subprocess.Popen) -> None:
@@ -128,7 +128,7 @@ class LinuxWindow:
             def match_control():
                 matches = [
                     node for node, info in self.visible_nodes()
-                    if info["name"] == name and info["role"] in ("push button", "link", "radio button")
+                    if info["name"] == name and info["role"] in ACTIONABLE_ROLES
                 ]
                 return matches[0] if len(matches) == 1 else None
 

@@ -1,3 +1,4 @@
+import { SCAN_CATEGORY } from "../../api/vocab.generated.ts";
 import { SECURITY_SCANNERS_SECTION_LABEL } from "../settings-nav-model.ts";
 import type { ScannerSlot } from "./scanners-catalog-model.ts";
 
@@ -13,14 +14,14 @@ export const SCANNERS_SETTINGS_COPY = {
   // Scanner slots.
   jobsHeading: "Jobs",
   slotLabel: {
-    sast: "Static analysis",
-    sca: "Dependencies",
-    secret: "Secrets",
+    [SCAN_CATEGORY.SAST]: "Static analysis",
+    [SCAN_CATEGORY.SCA]: "Dependencies",
+    [SCAN_CATEGORY.SECRET]: "Secrets",
   } satisfies Record<ScannerSlot, string>,
   slotHint: {
-    sast: "Finds insecure patterns in your code.",
-    sca: "Finds known CVEs in your dependencies.",
-    secret: "Finds credentials committed to the repo.",
+    [SCAN_CATEGORY.SAST]: "Finds insecure patterns in your code.",
+    [SCAN_CATEGORY.SCA]: "Finds known CVEs in your dependencies.",
+    [SCAN_CATEGORY.SECRET]: "Finds credentials committed to the repo.",
   } satisfies Record<ScannerSlot, string>,
   slotEmpty: "No scanner selected.",
   changeButton: "Change",

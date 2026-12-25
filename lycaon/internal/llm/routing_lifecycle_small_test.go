@@ -129,7 +129,7 @@ func TestRequestControlCaptureMatchesSentWireWithoutPrompt(t *testing.T) {
 	}))
 	defer server.Close()
 	model := "zai-org/GLM-5.3-Flash"
-	provider := wrapProviderIfDebug(openaicompat.New("fixture", server.URL, "fixture", []modelinfo.Entry{{ID: model}}).WithProfile(providerprofile.Together()))
+	provider := wrapProviderIfDebug(openaicompat.New("fixture", server.URL, "fixture", []modelinfo.Entry{{ID: model}}).WithProfile(profileForKind(t, "together", providerprofile.Together())))
 	wireCapture := &modelcall.WireCapture{}
 	_, err := provider.Complete(t.Context(), modelcall.CompletionRequest{Model: model, ControlCapture: &modelcall.RequestControlCapture{Wire: wireCapture},
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "private task"}},

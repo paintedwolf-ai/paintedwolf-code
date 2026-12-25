@@ -15,6 +15,7 @@ type TurnRepository interface {
 	ConfigureModelLimit(ctx context.Context, sessionID string, limit int) error
 	SettleTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) error
 	FinishTurn(ctx context.Context, turnID, attemptID string, status TurnStatus, finalOutputID, resultJSON, failure string) (Turn, error)
+	HasTurnDecision(ctx context.Context, sessionID string) (bool, error)
 	LatestTurnClock(ctx context.Context, sessionID string) (TurnClock, bool, error)
 	LatestTurnLoadReceipt(ctx context.Context, sessionID string) (TurnLoadReceipt, bool, error)
 	LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error)

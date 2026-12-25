@@ -441,7 +441,7 @@ func testOwner(t *testing.T, service *Service) string {
 // putPerson names the owner for person-supplied origins and nobody for agent ones.
 func putPerson(t *testing.T, service *Service, origin string) string {
 	t.Helper()
-	if agentAuthoredOrigin(origin) {
+	if !IsPersonSuppliedManagedSecretOrigin(origin) {
 		return ""
 	}
 	return testOwner(t, service)
@@ -488,4 +488,140 @@ func TestReferenceLimitCountsDistinctCapabilitiesAndWithholdsPartialResolution(t
 // storedEntry reads one vault entry through its envelope.
 func storedEntry(values *credentialstore.Store, versionID string) (protectedValue, bool) {
 	return vaultValues{store: values}.get(versionID)
+}
+
+func TestManagedSecretOriginGroupsAndConsumersFromIndependentInputs(t *testing.T) {
+	// Independent explicit membership table for every declared origin and unknown inputs.
+	membershipCases := []struct {
+		origin         string
+		jar            bool
+		personSupplied bool
+		projectEntered bool
+	}{
+		{origin: "generated", jar: false, personSupplied: false, projectEntered: false},
+		{origin: "ask_user_response", jar: false, personSupplied: true, projectEntered: false},
+		{origin: "detected", jar: false, personSupplied: false, projectEntered: false},
+		{origin: "file_marked", jar: false, personSupplied: true, projectEntered: true},
+		{origin: "composer_marked", jar: false, personSupplied: true, projectEntered: false},
+		{origin: "settings_entered", jar: false, personSupplied: true, projectEntered: true},
+		{origin: "cookie_jar", jar: true, personSupplied: false, projectEntered: false},
+		{origin: "token_jar", jar: true, personSupplied: false, projectEntered: false},
+		{origin: "", jar: false, personSupplied: false, projectEntered: false},
+		{origin: "unknown_origin", jar: false, personSupplied: false, projectEntered: false},
+	}
+	for _, tc := range membershipCases {
+		if got := IsJarManagedSecretOrigin(tc.origin); got != tc.jar {
+			t.Fatalf("IsJarManagedSecretOrigin(%q) = %t, want %t", tc.origin, got, tc.jar)
+		}
+		if got := IsPersonSuppliedManagedSecretOrigin(tc.origin); got != tc.personSupplied {
+			t.Fatalf("IsPersonSuppliedManagedSecretOrigin(%q) = %t, want %t", tc.origin, got, tc.personSupplied)
+		}
+		if got := IsProjectEnteredManagedSecretOrigin(tc.origin); got != tc.projectEntered {
+			t.Fatalf("IsProjectEnteredManagedSecretOrigin(%q) = %t, want %t", tc.origin, got, tc.projectEntered)
+		}
+	}
+
+	service, _, _ := testService(t)
+	owner := testOwner(t, service)
+	ctx := t.Context()
+
+	makeReq := func(origin, scope, sessionID, chatSessionID, personID, opSuffix string) PutRequest {
+		req := PutRequest{
+			ProjectID:     testdbseed.DefaultProjectID,
+			Scope:         scope,
+			SessionID:     sessionID,
+			ChatSessionID: chatSessionID,
+			PersonID:      personID,
+			OperationID:   "indep-" + origin + "-" + opSuffix,
+			Name:          "secret-" + origin + "-" + opSuffix,
+			Purpose:       "independent origin contract test",
+			Origin:        origin,
+			Value:         "value-for-" + origin + "-" + opSuffix + "-1234567890",
+		}
+		if origin == "generated" {
+			req.Format = FormatHex
+			req.EntropyBits = 128
+		}
+		return req
+	}
+
+	// Independent acceptance/refusal for person-supplied and project-entered provenance.
+	for _, tc := range []struct {
+		origin         string
+		scope          string
+		sessionID      string
+		chatSessionID  string
+		acceptPersonID string
+		refusePersonID string
+		rejectNoSess   bool
+	}{
+		{origin: "generated", scope: ScopeChat, sessionID: "root-1", chatSessionID: "root-1", acceptPersonID: "", refusePersonID: owner, rejectNoSess: true},
+		{origin: "ask_user_response", scope: ScopeChat, sessionID: "root-1", chatSessionID: "root-1", acceptPersonID: owner, refusePersonID: "", rejectNoSess: true},
+		{origin: "detected", scope: ScopeChat, sessionID: "root-1", chatSessionID: "root-1", acceptPersonID: "", refusePersonID: owner, rejectNoSess: true},
+		{origin: "composer_marked", scope: ScopeChat, sessionID: "root-1", chatSessionID: "root-1", acceptPersonID: owner, refusePersonID: "", rejectNoSess: true},
+		{origin: "cookie_jar", scope: ScopeChat, sessionID: "root-1", chatSessionID: "root-1", acceptPersonID: "", refusePersonID: owner, rejectNoSess: true},
+		{origin: "token_jar", scope: ScopeChat, sessionID: "root-1", chatSessionID: "root-1", acceptPersonID: "", refusePersonID: owner, rejectNoSess: true},
+		{origin: "file_marked", scope: ScopeProject, sessionID: "", chatSessionID: "", acceptPersonID: owner, refusePersonID: "", rejectNoSess: false},
+		{origin: "settings_entered", scope: ScopeProject, sessionID: "", chatSessionID: "", acceptPersonID: owner, refusePersonID: "", rejectNoSess: false},
+	} {
+		put, err := service.Put(ctx, makeReq(tc.origin, tc.scope, tc.sessionID, tc.chatSessionID, tc.acceptPersonID, "ok"))
+		testutil.FailErr(t, "Put expected accept for "+tc.origin, err)
+
+		if _, err := service.Put(ctx, makeReq(tc.origin, tc.scope, tc.sessionID, tc.chatSessionID, tc.refusePersonID, "bad-person")); !errors.Is(err, ErrInvalidPut) {
+			t.Fatalf("Put(%q, wrong person) err = %v, want ErrInvalidPut", tc.origin, err)
+		}
+		if tc.rejectNoSess {
+			if _, err := service.Put(ctx, makeReq(tc.origin, ScopeProject, "", "", tc.acceptPersonID, "no-sess")); !errors.Is(err, ErrInvalidPut) {
+				t.Fatalf("Put(%q, missing session) err = %v, want ErrInvalidPut", tc.origin, err)
+			}
+		} else {
+			if _, err := service.Put(ctx, makeReq(tc.origin, ScopeProject, "root-1", "root-1", tc.acceptPersonID, "with-sess")); !errors.Is(err, ErrInvalidPut) {
+				t.Fatalf("Put(%q, with session) err = %v, want ErrInvalidPut", tc.origin, err)
+			}
+			if _, err := service.Put(ctx, makeReq(tc.origin, ScopeChat, "", "", tc.acceptPersonID, "chat-scope")); !errors.Is(err, ErrInvalidPut) {
+				t.Fatalf("Put(%q, chat scope) err = %v, want ErrInvalidPut", tc.origin, err)
+			}
+		}
+
+		// Independent jar vs non-jar consumer checks (HoldValue, ReplaceValue, ResolvableVariables).
+		switch tc.origin {
+		case "cookie_jar", "token_jar":
+			if put.Metadata.Variable != "" {
+				t.Fatalf("jar origin %q unexpectedly allocated variable %q", tc.origin, put.Metadata.Variable)
+			}
+			if _, err := service.HoldValue(ctx, testdbseed.DefaultProjectID, put.Metadata.Reference); !errors.Is(err, ErrInvalidUpdate) {
+				t.Fatalf("HoldValue(%q) err = %v, want ErrInvalidUpdate", tc.origin, err)
+			}
+			if _, err := service.ReplaceValue(ctx, ReplaceValueRequest{
+				ProjectID: testdbseed.DefaultProjectID,
+				Reference: put.Metadata.Reference,
+				Value:     "replacement-value-1234567890",
+			}); !errors.Is(err, ErrInvalidPut) {
+				t.Fatalf("ReplaceValue(%q) err = %v, want ErrInvalidPut", tc.origin, err)
+			}
+		case "settings_entered":
+			if put.Metadata.Variable == "" {
+				t.Fatal("settings_entered did not allocate a variable")
+			}
+			if _, err := service.ReplaceValue(ctx, ReplaceValueRequest{
+				ProjectID: testdbseed.DefaultProjectID,
+				Reference: put.Metadata.Reference,
+				Value:     "replacement-value-1234567890",
+			}); err != nil {
+				t.Fatalf("ReplaceValue(%q) unexpected error: %v", tc.origin, err)
+			}
+			if _, err := service.HoldValue(ctx, testdbseed.DefaultProjectID, put.Metadata.Reference); err != nil {
+				t.Fatalf("HoldValue(%q) unexpected error: %v", tc.origin, err)
+			}
+		}
+	}
+
+	// Unknown origins are refused regardless of PersonID (unknown rejection runs before person comparison).
+	for _, unknown := range []string{"", "unknown_origin"} {
+		for _, pid := range []string{"", owner} {
+			if _, err := service.Put(ctx, makeReq(unknown, ScopeChat, "root-1", "root-1", pid, "unk-"+pid)); !errors.Is(err, ErrInvalidPut) {
+				t.Fatalf("Put(unknown=%q, person=%q) err = %v, want ErrInvalidPut", unknown, pid, err)
+			}
+		}
+	}
 }

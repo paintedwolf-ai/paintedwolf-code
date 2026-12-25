@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+from scripts.verification_tests.distribution.release_provider_fixtures import stage_linux_support
 from unittest.mock import patch
 
 from release_upgrade.plan import plan
@@ -123,6 +125,7 @@ class ManifestHistoryTests(unittest.TestCase):
         for name in ("release-validate-updater-manifest.sh", "semver-compare.py", "release_semver.py", "update_keys.py", "updater_signature.py"):
             shutil.copyfile(ROOT / "scripts" / name, self.root / "scripts" / name)
         shutil.copytree(ROOT / "scripts/release_distribution_contract", self.root / "scripts/release_distribution_contract")
+        stage_linux_support(ROOT, self.root)
         shutil.copyfile(ROOT / "packaging/update-keys.json", self.root / "packaging/update-keys.json")
         catalog = json.loads((ROOT / "packaging/release-platforms.json").read_text())
         for row in catalog["platforms"]:

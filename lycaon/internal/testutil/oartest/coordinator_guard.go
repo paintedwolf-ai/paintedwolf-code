@@ -23,7 +23,7 @@ func EvaluateHasCode(t *testing.T, facts *oar.GuardContext, anchor, code string)
 	t.Helper()
 	decision, err := NewCoordinatorGuardPipeline(t).EvaluateBlock(t.Context(), anchor, facts)
 	testutil.FailErr(t, "evaluate guard", err)
-	return decision != nil && decision.Decision != nil && decision.Decision.Code == code
+	return decision != nil && decision.Decision != nil && decision.Decision.Code.String() == code
 }
 
 func FormatFirstBlock(t *testing.T, facts *oar.GuardContext, formatter *guidance.StaticRejectFormatter, anchors ...string) (string, bool) {
@@ -36,7 +36,7 @@ func FormatFirstBlock(t *testing.T, facts *oar.GuardContext, formatter *guidance
 			continue
 		}
 		decision := block.Decision
-		formatted, err := formatter.Format(decision.Code, decision.Data)
+		formatted, err := formatter.Format(decision.Code.String(), decision.Data)
 		testutil.FailErr(t, "format guard rejection", err)
 		return formatted, true
 	}

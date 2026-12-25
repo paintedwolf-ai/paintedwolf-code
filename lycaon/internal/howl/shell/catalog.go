@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -35,7 +33,7 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 		}
 		deps, err := s.objects(ctx, "main", name)
 		if err != nil {
-			if kind == "view" {
+			if kind == "view" && omitted(err) {
 				continue
 			}
 			return err
@@ -45,8 +43,10 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 			deps.merge(live)
 		}
 		sources := deps.ordered()
-		if err := s.authorize(ctx, deps); err != nil {
+		if err := s.authorize(ctx, deps); omitted(err) {
 			continue
+		} else if err != nil {
+			return err
 		}
 		// Reading status does not inherit the partial status it describes.
 		for _, src := range deps {
@@ -82,13 +82,21 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 	return rows.Err()
 }
 
-func (s *session) dot(ctx context.Context, line string) error {
-	if len(line) > sqlconn.MaxSQL {
-		return fail(Unsupported, "oversized dot command")
+// omitted reports an object the caller cannot use, which a listing leaves
+// out. A failure to find that out is never a shorter listing.
+func omitted(err error) bool {
+	switch Kind(err) {
+	case "", Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
+		return false
+	default:
+		return true
 	}
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return nil
+}
+
+func (s *session) dot(ctx context.Context, line string) error {
+	act, present, parseErr := parseDot(s.store.c, line)
+	if !present {
+		return parseErr
 	}
 	s.statements++
 	if s.statements > MaxStatements {
@@ -100,79 +108,29 @@ func (s *session) dot(ctx context.Context, line string) error {
 	if err := s.advancePrefix("dot", line, nil); err != nil {
 		return err
 	}
-	switch fields[0] {
-	case ".quit":
-		return errQuit
+	if parseErr != nil {
+		return parseErr
+	}
+	switch act.cmd {
 	case ".parameter":
-		return s.parameter(line)
-	case ".tables", ".indexes", ".schema":
-		if len(fields) > 2 {
-			return errors.New("unexpected metadata arguments")
-		}
-		pattern := "%"
-		if len(fields) > 1 {
-			pattern = fields[1]
-		}
-		return s.list(ctx, fields[0], pattern)
-	}
-	if len(fields) != 2 {
-		return errors.New("invalid dot arguments")
-	}
-	switch fields[0] {
-	case ".mode":
-		return s.opts.setMode(fields[1])
-	case ".nullvalue":
-		s.opts.null = strings.Trim(fields[1], "\"'")
-	case ".separator":
-		s.opts.sep = strings.Trim(fields[1], "\"'")
-	case ".headers":
-		switch fields[1] {
-		case "on", "1":
-			s.opts.header = true
-		case "off", "0":
-			s.opts.header = false
-		default:
-			return errors.New("expected on or off")
-		}
-	default:
-		return fail(Unsupported, "unsupported managed dot command")
-	}
-	return nil
-}
-func (s *session) parameter(line string) error {
-	toks, _, err := sqlconn.Lex(s.store.c, line)
-	if err != nil {
-		return err
-	}
-	if len(toks) == 3 {
-		switch toks[2] {
-		case "init":
-			return nil
+		switch act.paramOp {
 		case "clear":
 			clear(s.bindings)
-			return nil
+		case "set":
+			s.bindings[act.paramName] = act.paramValue
 		}
+		return nil
+	case ".tables", ".indexes", ".schema":
+		return s.list(ctx, act.cmd, act.pattern)
+	case ".mode":
+		return s.opts.setMode(act.mode)
+	case ".nullvalue":
+		s.opts.null = act.nullValue
+	case ".separator":
+		s.opts.sep = act.separator
+	case ".headers":
+		s.opts.header = act.header
 	}
-	if len(toks) != 5 || toks[2] != "set" || !strings.ContainsAny(toks[3][:1], ":@$") {
-		return errors.New("expected a named literal parameter")
-	}
-	value := toks[4]
-	var literal any
-	switch {
-	case len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'':
-		literal = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
-	case len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"':
-		literal = strings.ReplaceAll(value[1:len(value)-1], "\"\"", "\"")
-	case strings.EqualFold(value, "NULL"):
-		literal = nil
-	default:
-		n, err := strconv.ParseInt(value, 10, 64)
-		if err != nil {
-			return errors.New("expected a literal, expressions disabled")
-		}
-		literal = n
-	}
-	s.bindings[toks[3]] = literal
 	return nil
 }
 
@@ -195,15 +153,20 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			if strings.HasPrefix(table, "howl_") || strings.HasPrefix(name, "sqlite_") {
 				continue
 			}
+			if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
+				continue
+			}
 			deps, err := s.store.objects(ctx, db, table)
 			if err != nil {
-				if kind == "view" {
+				if kind == "view" && omitted(err) {
 					continue
 				}
 				return err
 			}
-			if err := s.store.authorize(ctx, deps); err != nil {
+			if err := s.store.authorize(ctx, deps); omitted(err) {
 				continue
+			} else if err != nil {
+				return err
 			}
 			combined.merge(deps)
 			if db != "main" && db != "temp" {
@@ -219,7 +182,7 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 					lines = append(lines, name)
 				}
 			case ".schema":
-				if o := s.store.policy.Objects[table]; o.Kind == schema.Graph {
+				if o := s.store.policy.Object(db, table); o.Kind == schema.Graph || o.Kind == schema.Record {
 					ddl = o.SQL
 				}
 				if ddl != "" {
@@ -240,5 +203,5 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 	if cmd != ".schema" {
 		sort.Strings(lines)
 	}
-	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"))
+	return s.emit(ctx, combined, []byte(strings.Join(lines, "\n")+"\n"), nil)
 }

@@ -3,6 +3,7 @@ package httpaction
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -57,7 +58,7 @@ func placedTokens(req outboundRequest, jar *secretcap.TokenJar, spec requestSpec
 	}
 	if len(missing) > 0 {
 		return nil, &toolrejection.ToolReject{
-			Code: TokenNotHeldCode,
+			Code: policycode.HttpRequestTokenNotHeld,
 			Data: map[string]any{"jar": jar.Name, "missing": missing, "held": jar.Names()},
 		}
 	}

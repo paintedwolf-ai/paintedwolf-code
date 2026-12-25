@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import analysis_tools  # noqa: E402
 import arch_lint_changes  # noqa: E402
 import change_report  # noqa: E402
 
@@ -58,7 +59,7 @@ class ArchLintChangesTest(unittest.TestCase):
         (self.repo / "lycaon-den" / "bun.lock").write_text("shared lock")
         (self.repo / "fake_knip.py").write_text(FAKE_KNIP)
         (self.repo / "lycaon" / "internal" / "store" / "store.go").write_text("package store\n")
-        (self.repo / "lycaon" / "go.mod").write_text("module x\n\ngo 1.22\n")
+        (self.repo / "lycaon" / "go.mod").write_text(f"module x\n\ngo {analysis_tools.toolchain().removeprefix('go')}\n")
         self.git("init", "-q", "-b", "main")
         self.write_findings({"reach": [finding("dead-func", "x/store.Old")]})
         self.git("add", "-A")
@@ -99,6 +100,30 @@ class ArchLintChangesTest(unittest.TestCase):
         again = arch_lint_changes.base_checks(self.repo, self.base, self.binary, POLICY, self.work)
         self.assertEqual(list(again), [("dead-func", "x/store.Old")])
 
+    def test_retained_compatibility_fact_is_notice_while_invalid_marker_fails(self):
+        self.write_findings({
+            "reach": [
+                finding("dead-func", "x/store.Old"),
+                finding("retained-compatibility-fact", "paintedwolf.hunk_count", "lycaon/config/packs/oar-profile.yaml"),
+            ],
+        })
+        scope = change_report.Scope(self.base, "test base", ["lycaon/config/packs/oar-profile.yaml"])
+        _, findings, failed = arch_lint_changes.changes(
+            self.repo, scope, POLICY, self.work, self.binary, self.linter)
+        self.assertFalse(failed)
+        self.assertEqual([(f.level, f.area) for f in findings], [("notice", "retained-compatibility-fact")])
+
+        self.write_findings({
+            "reach": [
+                finding("dead-func", "x/store.Old"),
+                finding("invalid-compatibility-fact", "paintedwolf.fake", "lycaon/config/packs/oar-profile.yaml"),
+            ],
+        })
+        _, findings, failed = arch_lint_changes.changes(
+            self.repo, scope, POLICY, self.work, self.binary, self.linter)
+        self.assertTrue(failed)
+        self.assertEqual([(f.level, f.area) for f in findings], [("error", "invalid-compatibility-fact")])
+
     def test_check_subprocesses_use_the_module_toolchain_with_modules_off(self):
         toolchain = self.tmp / "module toolchain"
         (toolchain / "bin").mkdir(parents=True)
@@ -118,9 +143,11 @@ fi
         env = {"PATH": str(self.tmp) + os.pathsep + os.environ["PATH"], "MODULE": str((self.repo / "lycaon").resolve()),
                "TOOLCHAIN": str(toolchain), "PROBES": str(probes), "GOROOT": str(self.tmp / "old")}
 
-        def check(*args):
+        def check(*args, env=None):
             probe = 'GO111MODULE=off go version && echo "$GOROOT"'
             self.assertEqual(subprocess.check_output(["sh", "-c", probe], text=True).splitlines(),
+                             ["module", str(toolchain)])
+            self.assertEqual(subprocess.check_output(["sh", "-c", probe], env=env, text=True).splitlines(),
                              ["module", str(toolchain)])
             return "checked", [], False
 
@@ -285,11 +312,86 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
                 self.assertEqual(arch_lint_changes.main(["--den"]), 0)
                 self.assertEqual(arch_lint_changes.main(["--all"]), 0)
 
+    def test_go_checks_and_unparam_scope_cgo_cflags_per_tree(self):
+        probe_arch = self.executable("probe-arch-lint", """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[0] in ("reach", "vet"):
+    go_dir = args[args.index("-dir") + 1]
+    with open(os.path.join(go_dir, f"cgo-{args[0]}.txt"), "w") as out:
+        out.write(os.environ.get("CGO_CFLAGS", ""))
+print("[]")
+""")
+        probe_linter = self.executable("probe-linter", """#!/usr/bin/env python3
+import os
+with open("cgo-unparam.txt", "w") as out:
+    out.write(os.environ.get("CGO_CFLAGS", ""))
+print("{}")
+""")
+        arch_lint_changes.checks(probe_arch, self.repo, POLICY, go=True, den=False, refs=False)
+        arch_lint_changes.unparam(self.repo, self.base, probe_linter, ["./internal/store"])
+        reach_cflags = (self.repo / "lycaon" / "cgo-reach.txt").read_text()
+        vet_cflags = (self.repo / "lycaon" / "cgo-vet.txt").read_text()
+        unparam_cflags = (self.repo / "lycaon" / "cgo-unparam.txt").read_text()
+        self.assertIn("-DPW_GO_ANALYSIS_DIR=", reach_cflags)
+        self.assertEqual(reach_cflags, vet_cflags)
+        self.assertEqual(reach_cflags, unparam_cflags)
+
+        seen_base = []
+        real_run = arch_lint_changes.run
+
+        def capture_base(args, cwd=None, env=None):
+            if args and str(args[0]) == str(probe_arch) and args[1] == "reach":
+                seen_base.append(env["CGO_CFLAGS"])
+            return real_run(args, cwd=cwd, env=env)
+
+        with mock.patch.object(arch_lint_changes, "run", side_effect=capture_base):
+            arch_lint_changes.base_checks(self.repo, self.base, probe_arch, POLICY, self.work, go=True, den=False, refs=False)
+        self.assertEqual(len(seen_base), 1)
+        self.assertIn("-DPW_GO_ANALYSIS_DIR=", seen_base[0])
+        self.assertNotEqual(seen_base[0], reach_cflags)
+
     def test_main_needs_a_base(self):
         with mock.patch.object(arch_lint_changes, "build", return_value=self.binary), \
                 mock.patch.object(change_report, "resolve", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "PW_CHANGE_BASE"):
                 arch_lint_changes.main([])
+
+    def test_build_and_checks_propagate_resolved_toolchain_and_preserve_errors(self):
+        target_bin = self.tmp / "pinned-go" / "bin"
+        target_bin.mkdir(parents=True)
+        target_go = target_bin / "go"
+        target_go.write_text(f"#!{sys.executable}\nprint('pinned-go-ok')\n")
+        target_go.chmod(0o755)
+        resolved_env = {
+            **os.environ,
+            "GOTOOLCHAIN": analysis_tools.toolchain(self.repo),
+            "PATH": os.pathsep.join([str(target_bin), os.environ.get("PATH", "")]),
+        }
+        probe = self.executable(
+            "probe-arch-lint",
+            f"#!{sys.executable}\n"
+            "import json, os, shutil, sys\n"
+            "if sys.argv[1] in ('reach', 'vet'):\n"
+            "    found = shutil.which('go')\n"
+            f"    if not found or os.path.realpath(found) != os.path.realpath({str(target_go)!r}):\n"
+            "        print('wrong go: ' + str(found), file=sys.stderr)\n"
+            "        sys.exit(2)\n"
+            f"    if os.environ.get('GOTOOLCHAIN') != {resolved_env['GOTOOLCHAIN']!r}:\n"
+            "        print('wrong GOTOOLCHAIN', file=sys.stderr)\n"
+            "        sys.exit(2)\n"
+            "print('[]')\n",
+        )
+        with mock.patch.object(analysis_tools, "toolchain_env", return_value=resolved_env):
+            self.assertEqual(arch_lint_changes.checks(probe, self.repo, POLICY, go=True, refs=True), {})
+
+        failing = self.executable(
+            "failing-arch-lint",
+            f"#!{sys.executable}\nimport sys\nprint('analyzer boom', file=sys.stderr)\nsys.exit(2)\n",
+        )
+        with mock.patch.object(analysis_tools, "toolchain_env", return_value=resolved_env):
+            with self.assertRaisesRegex(RuntimeError, "analyzer boom"):
+                arch_lint_changes.checks(failing, self.repo, POLICY, go=True, refs=False)
 
 
 if __name__ == "__main__":

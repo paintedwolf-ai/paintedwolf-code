@@ -1,4 +1,5 @@
 import type { CitationVerdict } from "../../api/types.ts";
+import { CITATION_VERDICT } from "../../api/vocab.generated.ts";
 
 export const GROUNDING_STATUS_GROUNDED = "Grounded";
 export const GROUNDING_STATUS_PARTIAL = "Partial";
@@ -44,11 +45,11 @@ export function citationVerdictLabel(
   verdict?: CitationVerdict,
 ): string | undefined {
   switch (verdict) {
-    case "matched":
+    case CITATION_VERDICT.MATCHED:
       return GROUNDING_VERDICT_MATCHED;
-    case "traced":
+    case CITATION_VERDICT.TRACED:
       return GROUNDING_VERDICT_TRACED;
-    case "unverifiable":
+    case CITATION_VERDICT.UNVERIFIABLE:
       return GROUNDING_VERDICT_UNVERIFIABLE;
     default:
       return undefined;

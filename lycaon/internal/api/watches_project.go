@@ -3,8 +3,9 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -16,7 +17,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Request) {
+func (h *Watches) handleGetProjectWatchSnapshot(w http.ResponseWriter, r *http.Request) {
 	proj, ok := requestscope.ProjectByURLID(h.projectRegistry, h.responses, w, r)
 	if !ok {
 		return
@@ -30,13 +31,20 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if h.watches == nil || !h.watches.Configured() {
-		httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchListResponse{Watches: []wire.ProjectWatch{}})
+		httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchSnapshot{Watches: []wire.ProjectWatch{}})
 		return
 	}
 
 	ctx := r.Context()
+	// Read the lower bound before the projected rows. Events newer than
+	// this sequence must win over a snapshot still in flight.
+	sequence, err := h.watches.ProjectWatchSequence(ctx, proj.ID)
+	if err != nil {
+		h.responses.InternalError(w, r, err)
+		return
+	}
 	now := h.watches.Clock().Now()
-	runsByWatch, err := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, now.Add(-24*time.Hour))
+	runsByWatch, err := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, now.Add(-watch.RecentRunWindow))
 	if err != nil {
 		h.responses.InternalError(w, r, err)
 		return
@@ -61,8 +69,10 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	var window []wire.WatchRun
 	items := make([]wire.ProjectWatch, 0)
 	if ownerFilter == "all" || ownerFilter == "person" {
+		window = watch.ProjectRunWindow(runsByWatch)
 		for _, sw := range allStanding {
 			swWire := watch.StandingWatchToWire(sw, runsByWatch[sw.WatchID])
 			items = append(items, wire.ProjectWatch{
@@ -81,7 +91,11 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		for _, reg := range agentRegs {
-			aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+			aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+			if readErr != nil {
+				h.responses.InternalError(w, r, readErr)
+				return
+			}
 			items = append(items, wire.ProjectWatch{
 				WatchID:    reg.WatchID,
 				OwnerKind:  string(reg.Owner.Kind),
@@ -94,8 +108,8 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchListResponse{
-		Watches:                  items,
+	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchSnapshot{
+		Watches: items, Sequence: sequence, Runs: window,
 		DailySpendCapNanoUsd:     dailyCapNano,
 		HasUnpricedStandingWatch: hasUnpriced,
 		EnabledStandingTotal:     enabledCount,
@@ -117,7 +131,12 @@ func (h *Watches) handleCreateStandingWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caller := requestscope.Caller(r)
-	sw, err := h.watches.Standing().Create(r.Context(), caller.ID, watch.CreateRequestToInput(proj.ID, req))
+	in, err := watch.CreateRequestToInput(proj.ID, req)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+	sw, err := h.watches.Standing().Create(r.Context(), caller.ID, in)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
@@ -151,7 +170,11 @@ func (h *Watches) handleGetProjectWatch(w http.ResponseWriter, r *http.Request) 
 			h.failWatchLookupError(w, r, sErr)
 			return
 		}
-		runsByWatch, _ := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+		runsByWatch, readErr := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
+		if readErr != nil {
+			h.responses.InternalError(w, r, readErr)
+			return
+		}
 		swWire := watch.StandingWatchToWire(sw, runsByWatch[sw.WatchID])
 		httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatch{
 			WatchID:       sw.WatchID,
@@ -162,7 +185,11 @@ func (h *Watches) handleGetProjectWatch(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
-	aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+	aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatch{
 		WatchID:    reg.WatchID,
 		OwnerKind:  string(reg.Owner.Kind),
@@ -197,13 +224,26 @@ func (h *Watches) handleUpdateStandingWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caller := requestscope.Caller(r)
-	patch, baseRev := watch.UpdateRequestToPatch(req)
-	sw, err := h.watches.Standing().Update(r.Context(), caller.ID, proj.ID, watchID, baseRev, patch)
+	if req.State != nil && !slices.Contains(wire.AllStandingWatchUpdateStateValues(), *req.State) {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "state must be enabled")
+		return
+	}
+	patch, err := watch.UpdateRequestToPatch(req)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
 	}
-	runsByWatch, _ := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+
+	sw, err := h.watches.Standing().Update(r.Context(), caller.ID, proj.ID, watchID, req.Revision, patch)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, watch.StandingWatchToWire(sw, runsByWatch[sw.WatchID]))
 }
 
@@ -220,7 +260,17 @@ func (h *Watches) handleDeleteStandingWatch(w http.ResponseWriter, r *http.Reque
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
 		return
 	}
-	if err := h.watches.Standing().Delete(r.Context(), proj.ID, watchID); err != nil {
+	revs := r.URL.Query()["revision"]
+	if len(revs) != 1 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidQuery, "one revision is required")
+		return
+	}
+	revision, err := strconv.Atoi(revs[0])
+	if err != nil || revision <= 0 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidQuery, "revision must be a positive integer")
+		return
+	}
+	if err := h.watches.Standing().Delete(r.Context(), requestscope.Caller(r).ID, proj.ID, watchID, revision); err != nil {
 		h.failActionWatchError(w, r, err)
 		return
 	}
@@ -249,12 +299,16 @@ func (h *Watches) handlePauseStandingWatch(w http.ResponseWriter, r *http.Reques
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
 		return
 	}
-	sw, err := h.watches.Standing().Pause(r.Context(), proj.ID, watchID, req.Revision)
+	sw, err := h.watches.Standing().Pause(r.Context(), requestscope.Caller(r).ID, proj.ID, watchID, req.Revision)
 	if err != nil {
 		h.failActionWatchError(w, r, err)
 		return
 	}
-	runsByWatch, _ := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, watch.StandingWatchToWire(sw, runsByWatch[sw.WatchID]))
 }
 
@@ -286,7 +340,11 @@ func (h *Watches) handleResumeStandingWatch(w http.ResponseWriter, r *http.Reque
 		h.failMutationWatchError(w, r, err)
 		return
 	}
-	runsByWatch, _ := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, watch.StandingWatchToWire(sw, runsByWatch[sw.WatchID]))
 }
 
@@ -303,18 +361,22 @@ func (h *Watches) handleRunStandingWatchNow(w http.ResponseWriter, r *http.Reque
 		h.responses.Fail(w, wire.ApiErrorCodeWatchNotFound, "watch not found")
 		return
 	}
+	var req wire.StandingWatchRevisionRequest
+	if err := httpio.DecodeJSON(w, r, &req); err != nil {
+		h.responses.DecodeError(w, r, err)
+		return
+	}
+	if req.Revision <= 0 {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "revision is required")
+		return
+	}
 	caller := requestscope.Caller(r)
-	sw, err := h.watches.Standing().Get(r.Context(), proj.ID, watchID)
+	run, err := h.watches.Standing().RunNow(r.Context(), caller.ID, proj.ID, watchID, req.Revision)
 	if err != nil {
 		h.failActionWatchError(w, r, err)
 		return
 	}
-	run, err := h.watches.Standing().RunNow(r.Context(), caller.ID, proj.ID, watchID)
-	if err != nil {
-		h.failActionWatchError(w, r, err)
-		return
-	}
-	httpio.WriteJSON(w, http.StatusOK, watch.WatchRunToWire(run, sw.Name))
+	httpio.WriteJSON(w, http.StatusOK, watch.WatchRunToWire(run))
 }
 
 func (h *Watches) handleListWatchRuns(w http.ResponseWriter, r *http.Request) {
@@ -336,11 +398,6 @@ func (h *Watches) handleListWatchRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	sw, err := h.watches.Standing().Get(ctx, proj.ID, watchID)
-	if err != nil {
-		h.failActionWatchError(w, r, err)
-		return
-	}
 	if page.Cursor != "" && uuid.Validate(page.Cursor) != nil {
 		h.responses.PageCursorError(w, r, "cursor", pagecursor.ErrInvalid)
 		return
@@ -357,7 +414,7 @@ func (h *Watches) handleListWatchRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	wireRuns := make([]wire.WatchRun, len(runs))
 	for i, run := range runs {
-		wireRuns[i] = watch.WatchRunToWire(run, sw.Name)
+		wireRuns[i] = watch.WatchRunToWire(run)
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.WatchRunListResponse{
 		Runs:       wireRuns,
@@ -380,6 +437,7 @@ func (h *Watches) failActionWatchError(w http.ResponseWriter, r *http.Request, e
 		revConflict *watch.RevisionConflictError
 		runActive   *watch.RunActiveError
 		capReached  *watch.DailyCapReachedError
+		sampler     *watch.CapacityError
 		nameTaken   *watch.NameTakenError
 		notOwner    *watch.NotOwnerError
 		notPerson   *watch.NotPersonOwnedError
@@ -394,6 +452,8 @@ func (h *Watches) failActionWatchError(w http.ResponseWriter, r *http.Request, e
 		h.responses.Fail(w, wire.ApiErrorCodeWatchRevisionConflict, revConflict.Error())
 	case errors.As(err, &runActive):
 		h.responses.Fail(w, wire.ApiErrorCodeWatchRunActive, runActive.Error())
+	case errors.As(err, &sampler):
+		h.responses.Fail(w, wire.ApiErrorCodeWatchCapacityReached, sampler.Error())
 	case errors.As(err, &capReached):
 		h.responses.Fail(w, wire.ApiErrorCodeWatchDailyCapReached, capReached.Error())
 	case errors.As(err, &nameTaken):

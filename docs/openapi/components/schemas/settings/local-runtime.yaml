@@ -7,9 +7,7 @@ components:
       additionalProperties: false
       properties:
         state:
-          type: string
-          enum: [idle, loading, ready, repairing, unavailable, repair_required, insufficient_memory, downloading, opted_out, stopped]
-          description: Current host runtime state, independent of cached model discovery.
+          $ref: ../local-runtime-state.generated.yaml#/components/schemas/LocalRuntimeState
         recovery_action:
           type: string
           enum: [none, retry, repair, reinstall]
@@ -29,9 +27,7 @@ components:
           enum: [system, gpu]
           description: Memory named in local model requirements on this generation host.
         selection_state:
-          type: string
-          enum: [unconfigured, selected, opted_out]
-          description: Persisted local model decision when the host can read its store.
+          $ref: ../local-model-selection-state.generated.yaml#/components/schemas/LocalModelSelectionState
         selected_model:
           type: string
         target_model:

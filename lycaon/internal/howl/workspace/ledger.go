@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
@@ -15,9 +17,9 @@ type Ledger struct{ db *sql.DB }
 
 func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	if db == nil {
-		return nil, ErrUnavailable
+		return nil, unreadable("missing ledger")
 	}
-	_, err := db.ExecContext(ctx, `
+	err := sqlconn.Change(ctx, db, `
  CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
  CREATE TABLE IF NOT EXISTS reviews (
     owner TEXT NOT NULL, authority TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
@@ -44,6 +46,7 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 
 type mapping struct {
 	entries   []Entry
+	records   Entry
 	namespace string
 }
 
@@ -69,14 +72,14 @@ func namespace(ctx context.Context, tx *sql.Tx, scope string, inv Inventory) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) || inv.occupied(name) || inv.Namespace != "" && name != inv.Namespace {
-		return "", ErrUnavailable
+		return "", corrupt("conflicting database namespace")
 	}
 	return name, nil
 }
 
 func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if inv.Generation < 0 {
-		return nil, ErrUnavailable
+		return nil, unreadable("invalid registry generation")
 	}
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -84,6 +87,11 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	scope := opaque(inv.Scope.Project, inv.Scope.Session)
+	// Reserve the records entry before any root label, current or retired.
+	records, err := reserveRecords(ctx, tx, scope)
+	if err != nil {
+		return nil, err
+	}
 	var previous int64
 	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM generations WHERE scope=?", scope).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -93,7 +101,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 			continue
 		}
 		if change.Generation > inv.Generation || change.ID == "" {
-			return nil, ErrUnavailable
+			return nil, corrupt("invalid name history")
 		}
 		key := opaque(scope, change.ID)
 		if _, err := reserve(ctx, tx, scope, key, change.Label); err != nil {
@@ -110,8 +118,10 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n, err := updated.RowsAffected(); err != nil || n != 1 {
-		return nil, ErrStale
+	if n, err := updated.RowsAffected(); err != nil {
+		return nil, err
+	} else if n != 1 {
+		return nil, corrupt("ledger is newer than the registry")
 	}
 	ns, err := namespace(ctx, tx, scope, inv)
 	if err != nil {
@@ -126,7 +136,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	for _, r := range inv.Roots {
 		key := opaque(scope, r.ID)
 		if r.ID == "" || r.Authority == "" || seen[key] {
-			return nil, ErrUnavailable
+			return nil, unreadable("invalid root in inventory")
 		}
 		seen[key] = true
 		if active[key] {
@@ -134,7 +144,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 		} else {
 			// A duplicate retired ID is an invariant violation. Never resurrect it.
 			if _, err := tx.ExecContext(ctx, "INSERT INTO incarnations(scope,owner) VALUES(?,?)", scope, key); err != nil {
-				return nil, ErrUnavailable
+				return nil, err
 			}
 		}
 		name, err := reserve(ctx, tx, scope, key, r.Label)
@@ -153,7 +163,25 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &mapping{entries: entries, namespace: ns}, nil
+	return &mapping{entries: entries, records: Entry{Key: opaque(records, inv.Scope.Actor), Name: RecordsName, records: true}, namespace: ns}, nil
+}
+
+// reserveRecords fails closed rather than suffixing: the records operand is
+// the same in every session. opaque length-prefixes each part, so this
+// three-part owner key never equals a root's two-part key.
+func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, error) {
+	key := opaque(scope, "", RecordsName)
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, RecordsName, key); err != nil {
+		return "", err
+	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, "SELECT owner FROM reservations WHERE scope=? AND name=?", scope, RecordsName).Scan(&owner); err != nil {
+		return "", err
+	}
+	if owner != key {
+		return "", corrupt("records name belongs to another database")
+	}
+	return key, nil
 }
 
 func activeIDs(ctx context.Context, tx *sql.Tx, scope string) (map[string]bool, error) {
@@ -178,14 +206,22 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 	if err != nil {
 		return "", err
 	}
-	for i := 0; i < 32; i++ {
-		candidate := name
+	stem, forcedSuffix := safeRootBase(name)
+	start := 0
+	if forcedSuffix {
+		start = 1
+	}
+	for i := start; i < start+32; i++ {
+		candidate := stem + ".db"
 		if i > 0 {
-			prefix := strings.TrimSuffix(name, ".db")
+			prefix := stem
 			if len(prefix) > 215 {
 				prefix = prefix[:215]
 			}
 			candidate = fmt.Sprintf("%s~%s-%d.db", prefix, key[:16], i)
+		}
+		if ReservedOperand(candidate) {
+			continue
 		}
 		_, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, candidate, key)
 		if err != nil {
@@ -199,10 +235,10 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 			return candidate, nil
 		}
 	}
-	return "", ErrUnavailable
+	return "", shell.ErrQuota
 }
 
-var validNamespace = regexp.MustCompile("^db(_([2-9]|[1-9][0-9]{1,8}))?$")
+var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePattern + ")$")
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {
@@ -211,7 +247,7 @@ func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (st
 		return "", err
 	}
 	if !validNamespace.MatchString(name) {
-		return "", ErrUnavailable
+		return "", corrupt("invalid stored namespace")
 	}
 	return name, nil
 }

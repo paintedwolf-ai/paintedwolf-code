@@ -63,7 +63,7 @@ func TestApprovalPlanUsesCatalogRedactionForDisplayProjection(t *testing.T) {
 		t.Fatalf("file change text was not screened in place: %+v", change)
 	}
 	// The digest still binds the unscreened action.
-	if plan.ActionDigest != GrantKey(action) {
+	if plan.ActionDigest != GrantKey(action).String() {
 		t.Fatal("screening the presentation changed the action digest")
 	}
 }

@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import type { SearchExportFormat } from "../../api/types.ts";
 import type { SearchMatchOptions } from "../../api/http-capabilities/search.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSearchQueryLint } from "../../api/vocab-groups.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { lintFromApiError, type QueryLintError } from "../../search/search-query-model.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
@@ -29,11 +30,7 @@ export function createSearchExport(options: Options) {
       await downloadExport(result.blob, result.filename);
       setExportTruncated(result.truncated);
     } catch (err) {
-      if (
-        err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
-      ) {
+      if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         options.setApiLint(lintFromApiError(err));
         return;
       }

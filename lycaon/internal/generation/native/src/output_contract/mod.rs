@@ -1,3 +1,4 @@
+use crate::error::InvalidOutputToken;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
@@ -200,11 +201,14 @@ impl Envelope {
 
     fn invalid(&self, token: u32) -> Error {
         let kind = if reserved(token) {
-            format!("control token {token}")
+            InvalidOutputToken::Control(token)
         } else {
-            "non-control token".to_owned()
+            InvalidOutputToken::NonControl
         };
-        Error::Protocol(format!("output {kind} is invalid in {:?}", self.state))
+        Error::InvalidOutputToken {
+            kind,
+            state: format!("{:?}", self.state),
+        }
     }
 
     #[cfg(test)]

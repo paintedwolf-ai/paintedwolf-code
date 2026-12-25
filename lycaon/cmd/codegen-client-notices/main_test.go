@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/clientnotice"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestRenderTypeScriptNormalizesCatalogEntries(t *testing.T) {
@@ -28,6 +29,17 @@ func TestRenderTypeScriptNormalizesCatalogEntries(t *testing.T) {
 	}
 	if strings.Contains(got, "satisfies Record<string") {
 		t.Fatalf("generated TypeScript uses an open catalog key type:\n%s", got)
+	}
+}
+
+func TestClientNoticeActionTypeIsTheDeclaredActions(t *testing.T) {
+	none := &clientnotice.Catalog{Notices: []clientnotice.Notice{{Kind: "a"}}}
+	if got := clientNoticeActionType(none); got != "never" {
+		t.Fatalf("no actions = %s", got)
+	}
+	two := &clientnotice.Catalog{Notices: []clientnotice.Notice{{Kind: "a", Action: "prompt_retry"}, {Kind: "b", Action: "open_ai_providers"}, {Kind: "c", Action: "prompt_retry"}}}
+	if got := clientNoticeActionType(two); got != `"open_ai_providers" | "prompt_retry"` {
+		t.Fatalf("actions = %s", got)
 	}
 }
 
@@ -69,6 +81,27 @@ func TestRenderTypeScriptEmitsEveryStartFailureFact(t *testing.T) {
 			n.Kind, n.StartFailure.Recovery, n.StartFailure.Resettable, n.StartFailure.ShowDiagnostic)
 		if !named || !strings.Contains(facts, fact) {
 			t.Fatalf("%s facts missing; want %q in:\n%s", n.Kind, fact, got)
+		}
+	}
+}
+
+func TestRenderTypeScriptCarriesConnectivityForEveryCatalogNotice(t *testing.T) {
+	cat, err := clientnotice.Load()
+	testutil.FailErr(t, "clientnotice.Load failed", err)
+	got := renderTypeScript(cat)
+	_, entries, found := strings.Cut(got, "export const CLIENT_NOTICES")
+	entries, _, closed := strings.Cut(entries, "\n};\n")
+	if !found || !closed {
+		t.Fatalf("generated TypeScript has no notice catalog:\n%s", got)
+	}
+	for _, n := range cat.Notices {
+		_, entry, ok := strings.Cut(entries, "\n  "+n.Kind+": {\n")
+		entry, _, _ = strings.Cut(entry, "\n  },")
+		if !ok {
+			t.Fatalf("%s has no generated entry", n.Kind)
+		}
+		if carried := strings.Contains(entry, "connectivity: true,"); carried != n.Connectivity {
+			t.Errorf("%s carries connectivity = %t, declares %t", n.Kind, carried, n.Connectivity)
 		}
 	}
 }

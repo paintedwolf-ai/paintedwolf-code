@@ -1,6 +1,8 @@
 package nativemanifest_test
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +49,40 @@ func TestValidateFamiliesRejectsOverlapAndUnknown(t *testing.T) {
 	for _, want := range []string{"missing", "command in families", "unknown fact"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("error %q missing %q", got, want)
+		}
+	}
+}
+
+func TestImpliedControlsBelongToOneResourceFamily(t *testing.T) {
+	cfg, err := nativemanifest.Load()
+	testutil.FailErr(t, "load native manifest", err)
+	testutil.FailErr(t, "validate bundled families", cfg.ValidateFamilies())
+
+	exclusive := nativemanifest.ExclusiveImplied(cfg.ResourceImplied)
+	for fact, tools := range cfg.ResourceImplied {
+		for i, tool := range tools {
+			mutated := cfg
+			mutated.ResourceImplied = maps.Clone(cfg.ResourceImplied)
+			for _, duplicate := range []string{tool, " " + tool + " "} {
+				mutated.ResourceImplied[fact] = append(slices.Clone(tools), duplicate)
+				if mutated.ValidateFamilies() == nil {
+					t.Errorf("%s accepted a duplicate %q", fact, duplicate)
+				}
+			}
+			shared := false
+			for other, members := range cfg.ResourceImplied {
+				shared = shared || other != fact && slices.Contains(members, tool)
+			}
+			if slices.Contains(exclusive[fact], tool) == shared {
+				t.Errorf("%s: wrong control identity for %q, shared=%v", fact, tool, shared)
+			}
+			if shared {
+				continue
+			}
+			mutated.ResourceImplied[fact] = slices.Delete(slices.Clone(tools), i, i+1)
+			if mutated.ValidateFamilies() == nil {
+				t.Errorf("%s accepted an incomplete control family without %q", fact, tool)
+			}
 		}
 	}
 }

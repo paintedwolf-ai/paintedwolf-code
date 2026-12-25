@@ -119,9 +119,11 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 	if fe, ok := pe.(*prompts.FileTemplateEngine); ok && agentType != "" {
 		reader, err := e.workerTurnReader(ctx, sess, frame, turn)
 		if err == nil {
-			workerVars := vars
-			if vars != nil && vars["agent_skills"] != nil {
-				workerVars = maps.Clone(vars)
+			workerVars, err := e.workerHostValues(ctx, sess, vars)
+			if err != nil {
+				return "", err
+			}
+			if workerVars["agent_skills"] != nil {
 				filterOccurrenceSkillsForReader(fe, reader, workerVars)
 			}
 			out, renderErr := prompts.RenderPersona(ctx, fe, agentType, reader, workerVars)
@@ -143,6 +145,23 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 	return pe.Render(ctx, templateRef, vars)
 }
 
+// Only a child reports to a parent. A root can run a worker persona
+// without having a recipient whose window determines its brief limit.
+func (e *promptSurface) workerHostValues(ctx context.Context, sess *api.Session, vars map[string]any) (map[string]any, error) {
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]any{}
+	}
+	if limit := e.deps.WorkerSummaryMaxChars; limit != nil && sess.IsWorkerChild() {
+		n, err := limit(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		out["worker_summary_max_chars"] = n
+	}
+	return out, nil
+}
+
 // workerTurnReader is the Reader of the worker request this assembly precedes,
 // under the tool profile the session catalog gives the worker's agent.
 func (e *promptSurface) workerTurnReader(
@@ -161,13 +180,17 @@ func (e *promptSurface) workerTurnReader(
 	return e.requestReader(ctx, sess, nil, frame)
 }
 
+// errWorkerAgentUnset refuses a worker request whose session names no agent.
+var errWorkerAgentUnset = errors.New("worker session has no agent type")
+
 func (e *promptSurface) workerProfileID(ctx context.Context, sess *api.Session) (string, error) {
 	agentType := ""
 	if sess != nil {
 		agentType = strings.TrimSpace(sess.AgentType)
 	}
 	if agentType == "" {
-		agentType = "implementer"
+		// A worker child is created with its agent; one without names no tools.
+		return "", errWorkerAgentUnset
 	}
 	if agents := e.agentsForSession(ctx, sess); agents != nil {
 		if profile, err := agents.Get(agentType); err == nil && strings.TrimSpace(profile.ToolProfile) != "" {

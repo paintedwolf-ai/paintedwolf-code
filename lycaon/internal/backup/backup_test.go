@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -373,8 +374,20 @@ func TestRoundTripPreservesNestedHistoryDraftModesAndSymlinks(t *testing.T) {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(fixture.body), fixture.mode))
 	}
 	linkRel := "drafts/project-1/run"
+	link := filepath.Join(configDir, filepath.FromSlash(linkRel))
+	for _, unsafe := range []string{filepath.Join(configDir, "store.db"), "../other"} {
+		testutil.FailErr(t, "create unsafe link", os.Symlink(unsafe, link))
+		_, _, err := createArchive(t, ctx, backup.CreateOpts{
+			ConfigDir: configDir, SQLDB: sqlDB, DBPath: dbPath,
+			AppVersion: "test", SchemaUserVersion: db.SchemaVersion,
+		})
+		if !errors.Is(err, backup.ErrCaptureIncomplete) {
+			t.Fatalf("capture of unrestorable link %q: %v", unsafe, err)
+		}
+		testutil.FailErr(t, "remove unsafe link", os.Remove(link))
+	}
 	testutil.FailErr(t, "create draft symlink",
-		os.Symlink("scripts/run", filepath.Join(configDir, filepath.FromSlash(linkRel))))
+		os.Symlink("scripts/run", link))
 
 	raw, _, err := createArchive(t, ctx, backup.CreateOpts{
 		ConfigDir: configDir, SQLDB: sqlDB, DBPath: dbPath,
@@ -554,7 +567,7 @@ func TestApplyClearsSidecarsLeftByTheOutgoingStore(t *testing.T) {
 
 	testutil.FailErr(t, "apply", backup.ApplyPending(t.Context(), configDir))
 
-	for _, suffix := range db.StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if _, err := os.Stat(dbPath + suffix); !os.IsNotExist(err) {
 			t.Fatalf("apply left %s beside the restored store", dbPath+suffix)
 		}

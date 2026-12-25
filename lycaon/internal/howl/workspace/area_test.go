@@ -112,7 +112,10 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 		testutil.FailErr(t, "guard", err)
 	}
 	r.Roots[0].Visible = false
-	for _, keys := range [][]string{{first, peer}, {first, "unknown"}, nil} {
+	if err := f.Guard(t.Context(), []string{first, peer}, publish); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("withdrawn permission=%v", err)
+	}
+	for _, keys := range [][]string{{first, "unknown"}, nil} {
 		if err := f.Guard(t.Context(), keys, publish); !errors.Is(err, workspace.ErrUnavailable) {
 			t.Fatalf("denial=%v", err)
 		}
@@ -123,6 +126,11 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 	r.Roots[1].Frozen = true
 	if err := f.Guard(t.Context(), []string{first}, publish); !errors.Is(err, workspace.ErrBusy) {
 		t.Fatalf("freeze=%v", err)
+	}
+	r.Roots[0].Visible = true
+	moving := capture(t, ":memory:", r)
+	if listed, err := moving.Visible(t.Context()); err != nil || !slices.Equal(listed[1:], moving.Entries()) || len(listed) != 3 {
+		t.Fatalf("listed while a folder moves %+v: %v", listed, err)
 	}
 	r.Roots[1].Frozen = false
 	r.Roots[1].Authority = "other path"
@@ -229,7 +237,7 @@ func TestLegacyNamespaceAndWorkerIsolation(t *testing.T) {
 	}
 	r.Generation++
 	r.Roots = append(r.Roots, root("z", "Db_3"))
-	if err := next.Guard(t.Context(), []string{next.Entries()[0].Key}, func() error { t.Fatal("colliding namespace"); return nil }); !errors.Is(err, workspace.ErrUnavailable) {
+	if err := next.Guard(t.Context(), []string{next.Entries()[0].Key}, func() error { t.Fatal("colliding namespace"); return nil }); !errors.Is(err, workspace.ErrStale) {
 		t.Fatalf("unexpected area result: %v", err)
 	}
 }
@@ -297,7 +305,7 @@ func TestDirectoryReservationSurvivesRestartAndRejectsRetiredAndReplacedBindings
 	if err := os.Mkdir(dir, 0700); err != nil {
 		testutil.FailErr(t, "mkdir", err)
 	}
-	if err := f.Guard(ctx, []string{key}, func() error { t.Fatal("accepted replacement"); return nil }); !errors.Is(err, workspace.ErrUnavailable) {
+	if err := f.Guard(ctx, []string{key}, func() error { t.Fatal("accepted replacement"); return nil }); !errors.Is(err, workspace.ErrUnreadable) {
 		t.Fatalf("unexpected area result: %v", err)
 	}
 }
@@ -394,7 +402,7 @@ func TestActivationNeverReplacesExistingOrLostState(t *testing.T) {
 		testutil.FailErr(t, "remove", err)
 	}
 	for _, disk := range []bool{true, false} {
-		if _, err := open(disk); !errors.Is(err, workspace.ErrUnavailable) {
+		if _, err := open(disk); shell.Kind(err) != shell.Recovery {
 			t.Fatal("replaced missing workspace", err)
 		}
 	}
@@ -420,7 +428,7 @@ func TestFrameReorderAndStaleAuthority(t *testing.T) {
 		}
 		next := capture(t, path, r)
 		visible, err := f.Visible(t.Context())
-		if err != nil || !slices.Equal(visible, entries) || !slices.Equal(next.Entries(), want) || f.Epoch() != 1 || next.Epoch() != r.Generation {
+		if err != nil || len(visible) == 0 || !visible[0].Records() || !slices.Equal(visible[1:], entries) || !slices.Equal(next.Entries(), want) || f.Epoch() != 1 || next.Epoch() != r.Generation {
 			t.Fatalf("order=%v frozen=%v next=%v err=%v", order, visible, next.Entries(), err)
 		}
 		if err := f.Guard(t.Context(), all, func() error { return nil }); err != nil {

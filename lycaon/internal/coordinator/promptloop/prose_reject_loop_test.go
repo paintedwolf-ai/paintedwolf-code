@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -49,7 +50,7 @@ func TestRepeatedProseRejectionEndsWithBoundedHandoff(t *testing.T) {
 	deps.Context.Tools = toolstest.NewRegistry()
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
-		return guidance.NewRefusal("SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", "Required check is unresolved."), true
+		return guidance.NewRefusal(policycode.SourceEvidenceUnmetBeforeCloseout, "Required check is unresolved."), true
 	}
 	deps.Closeout.TurnCloseoutNudge = func(context.Context, *api.Session, prompts.Reader, promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "Report delivered work and the unresolved check."}
@@ -57,7 +58,6 @@ func TestRepeatedProseRejectionEndsWithBoundedHandoff(t *testing.T) {
 	deps.Closeout.AssembleLedgerCloseout = func(_ context.Context, _, _ string, _ []string, drafted guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 		return guidance.CoordinatorCompletionReport{Synthesis: drafted.Synthesis}, &api.CitationGrounding{HostAssembled: true}
 	}
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_investigate" }
 	loop := promptloop.NewPromptLoopForTest(deps)
 	result, err := loop.Run(t.Context(), promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("Make the edit"), ProfileID: "coordinator", ToolCtx: tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID},
@@ -104,14 +104,14 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 					if needsRepair {
 						cause = errors.Join(cause, guidance.ErrCloseoutNeedsRepairTurn)
 					}
-					return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow evidence remains open").
+					return guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Required workflow evidence remains open").
 						WithPolicyCopy(map[string]string{"message": noticeCopy}).
 						WithDetails(map[string]any{"phase": "implement", "closeout_gate_open_leaves": "test, build"}, nil).
 						WithCause(cause)
 				}
 				rejections := 0
 				if barrier {
-					deps.Closeout.AssertCompletion = func(context.Context, *api.Session) error {
+					deps.Closeout.AssertCompletion = func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
 						if gateOpen {
 							rejections++
 							return refusal(rejections == 1)
@@ -125,7 +125,7 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 						}
 						rejections++
 						if invoke {
-							return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow evidence remains open").
+							return guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Required workflow evidence remains open").
 								WithDetails(map[string]any{"phase": "implement", "closeout_gate_open_leaves": "test, build"}, nil), true
 						}
 						return refusal(rejections == 1), true
@@ -200,7 +200,7 @@ func TestGatedCloseoutPathsSettleAsCloseoutBlocked(t *testing.T) {
 				if needsRepair {
 					cause = errors.Join(cause, guidance.ErrCloseoutNeedsRepairTurn)
 				}
-				ref := guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow gate remains open").WithCause(cause)
+				ref := guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Required workflow gate remains open").WithCause(cause)
 				if path != "completion_barrier" || needsRepair {
 					ref = ref.WithDetails(map[string]any{"phase": "verify", "closeout_gate_open_leaves": "lint"}, nil)
 				}
@@ -208,10 +208,10 @@ func TestGatedCloseoutPathsSettleAsCloseoutBlocked(t *testing.T) {
 			}
 			rejections := 0
 			if path == "completion_barrier" {
-				deps.Closeout.AssertCompletion = func(context.Context, *api.Session) error {
+				deps.Closeout.AssertCompletion = func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
 					rejections++
 					if rejections == 3 {
-						return guidance.NewRefusal("", "unreadable gate state").WithCause(guidance.ErrCloseoutStopped)
+						return guidance.NewRefusal(policycode.Code{}, "unreadable gate state").WithCause(guidance.ErrCloseoutStopped)
 					}
 					return stoppedRefusal(rejections == 1)
 				}
@@ -219,7 +219,7 @@ func TestGatedCloseoutPathsSettleAsCloseoutBlocked(t *testing.T) {
 				deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, invoke bool) (*guidance.Refusal, bool) {
 					rejections++
 					if invoke && rejections <= 2 {
-						return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow gate remains open").
+						return guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Required workflow gate remains open").
 							WithDetails(map[string]any{"phase": "verify", "closeout_gate_open_leaves": "lint"}, nil), true
 					}
 					return stoppedRefusal(!invoke && rejections == 1), true

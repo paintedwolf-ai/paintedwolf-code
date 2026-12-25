@@ -1,9 +1,9 @@
 package toolexecution_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolapproval"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -107,7 +106,7 @@ func (g *denyRuleGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.App
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{
 		Denied:   true,
-		DenyCode: "APPROVAL_RULE_DENIED",
+		DenyCode: policycode.ApprovalRuleDenied,
 		MatchedRules: []hitl.ApprovalRuleMatch{{
 			Category: "command", Pattern: "wget*", Effect: "deny",
 			Command: "wget https://example.com",
@@ -132,7 +131,7 @@ func TestApprovalRuleDenyRendersTheMatchedRule(t *testing.T) {
 	if decision == nil || !decision.Blocked {
 		t.Fatalf("denied command must be blocked: %+v", decision)
 	}
-	if decision.RejectCode != "APPROVAL_RULE_DENIED" {
+	if decision.RejectCode != policycode.ApprovalRuleDenied {
 		t.Fatalf("reject code = %q", decision.RejectCode)
 	}
 	if got, _ := decision.RejectData["rule_unit_id"].(string); got != "approvals/rules/deny-wget" {
@@ -207,6 +206,7 @@ func TestExecutorAskRuleSuspendsNotHardError(t *testing.T) {
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 
 	ctx := t.Context()
@@ -229,6 +229,8 @@ func TestExecutorAskRuleSuspendsNotHardError(t *testing.T) {
 	select {
 	case <-mgr.requested:
 		mgr.approve()
+	case early := <-ch:
+		t.Fatalf("write returned before approval: %v", early.err)
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for approval request")
 	}
@@ -267,7 +269,11 @@ func TestExecutorCarriesApprovalToCheckpointAndRevalidatesAfterReview(t *testing
 		})
 		done <- err
 	}()
-	<-mgr.requested
+	select {
+	case <-mgr.requested:
+	case err := <-done:
+		t.Fatalf("read returned before approval: %v", err)
+	}
 	beforeReview := gate.calls.Load()
 	if beforeReview != 1 {
 		t.Fatalf("approval gate calls before human review = %d, want one evaluation carried to checkpoint", beforeReview)
@@ -302,7 +308,6 @@ func TestExecutorCommandStopApprovalShowsRecordedCommand(t *testing.T) {
 
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
 	executor := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
-		Allowed:          true,
 		RequiresApproval: true,
 	}}, reg, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
@@ -373,6 +378,7 @@ func TestExecutorRejectReturnsApprovalDenied(t *testing.T) {
 	outcomes := bundledOutcomes(t)
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	exec.Approvals.SetApprovalOutcomeRenderer(outcomes)
 
@@ -386,14 +392,14 @@ func TestExecutorRejectReturnsApprovalDenied(t *testing.T) {
 		t.Fatal("expected error after reject")
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code() != approvaloutcome.CodeApprovalDenied {
+	if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code().String() != policycode.ApprovalDenied.String() {
 		t.Fatalf("approval refusal lost its structured outcome: %v", err)
 	}
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.FailureClass != api.FailureClassPolicyRejection {
 		t.Fatalf("approval failure metadata: %+v", reject)
 	}
-	wantDenied := outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalDenied, map[string]any{
+	wantDenied := outcomes.ApprovalOutcome(policycode.ApprovalDenied.String(), map[string]any{
 		"guidance": mgr.guidance,
 	})
 	if !strings.Contains(err.Error(), wantDenied) {
@@ -429,6 +435,7 @@ func TestExecutorExpiryReturnsTimeoutNotDenial(t *testing.T) {
 	outcomes := bundledOutcomes(t)
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	exec.Approvals.SetApprovalOutcomeRenderer(outcomes)
 
@@ -441,11 +448,11 @@ func TestExecutorExpiryReturnsTimeoutNotDenial(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error after expiry")
 	}
-	wantExpired := outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalExpired, nil)
+	wantExpired := outcomes.ApprovalOutcome(policycode.ApprovalExpired.String(), nil)
 	if !strings.Contains(err.Error(), wantExpired) {
 		t.Fatalf("err = %v want %q", err, wantExpired)
 	}
-	if strings.Contains(err.Error(), outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalDenied, nil)) {
+	if strings.Contains(err.Error(), outcomes.ApprovalOutcome(policycode.ApprovalDenied.String(), nil)) {
 		t.Fatalf("expiry must not surface as a denial: %v", err)
 	}
 	if ran {
@@ -510,15 +517,16 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 
-	_, err = exec.Invoke(context.Background(), "write", map[string]any{"path": "a.txt"}, tools.ToolContext{
+	_, err = exec.Invoke(context.Background(), "write", map[string]any{"path": "a.txt", "content": "x"}, tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: tmp, IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: "sess-1",
 			Agent: "implement"},
 	})
 	rejected := toolrejection.AsToolReject(err)
-	if calls.Load() != 0 || effects.Load() != 0 || rejected == nil || rejected.Code != isolation.CodeApprovalUnavailable || !rejected.BeforeEffect {
+	if calls.Load() != 0 || effects.Load() != 0 || rejected == nil || rejected.Code != policycode.SandboxApprovalUnavailable || !rejected.BeforeEffect {
 		t.Fatalf("missing checkpoint manager must reject before invoking write: calls=%d effects=%d rejection=%+v err=%v", calls.Load(), effects.Load(), rejected, err)
 	}
 }

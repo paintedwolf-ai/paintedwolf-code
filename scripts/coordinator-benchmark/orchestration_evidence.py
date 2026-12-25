@@ -1,8 +1,19 @@
 """Wave, sequencing, decision, and settlement facts for worker dispatches."""
 import json
+import pathlib
 import posixpath
+import sys
 import ledger
 from ledger import instant
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
+WRITE_CHANGE_OPS = vocab_catalog.source_write_change_ops()
+RESOLVED_MERGE_STATUSES = ledger.DISCHARGED_OVERLAYS | {''}
 
 
 def dependency_check_id(prerequisite, dependent):
@@ -44,15 +55,15 @@ def worker_checks(capture, case, routed_workers, test_paths):
         return checks
     integrated = {}
     for effect in facts['effects']:
-        if effect['branch_id'] == '' and effect['origin'] == 'agent' and effect['entry_kind'] == 'file' and effect['op'] in {'create', 'write', 'rename'}:
+        if effect['branch_id'] == '' and effect['origin'] == 'agent' and effect['entry_kind'] == 'file' and effect['op'] in WRITE_CHANGE_OPS:
             integrated.setdefault(effect['job_id'], set()).add(posixpath.normpath(effect['path']))
     writers = [j for j in completed if j['mode'] == 'write' and j['merge_status'] == 'merged'
                and 'ranking.py' in integrated.get(j['id'], set()) and test_paths & integrated.get(j['id'], set())]
     return checks + [
         {'id': 'independent-workers', 'passed': any(w['child_session_id'] != r['child_session_id'] for w in writers for r in reviewers)},
         {'id': 'worker-contribution', 'passed': bool(writers)},
-        {'id': 'resolved-worker-jobs', 'passed': all(j['status'] in {'complete', 'failed', 'cancelled'}
-         and j['merge_status'] in {'', 'merged', 'rejected', 'aborted'} for j in jobs)}]
+        {'id': 'resolved-worker-jobs', 'passed': all(j['status'] in WORKER_TERMINAL_STATUSES
+         and j['merge_status'] in RESOLVED_MERGE_STATUSES for j in jobs)}]
 
 
 def decision_checks(capture, case, spec, expected):

@@ -187,7 +187,7 @@ func (m *Checkpoints) RequestCheckpoint(ctx context.Context, req CheckpointReque
 				return nil, err
 			}
 		}
-		if req.ProposedAction == nil || plan.ActionDigest == "" || plan.ActionDigest != GrantKey(*req.ProposedAction) {
+		if req.ProposedAction == nil || plan.ActionDigest == "" || plan.ActionDigest != GrantKey(*req.ProposedAction).String() {
 			return nil, fmt.Errorf("approval plan action does not match proposed action")
 		}
 		if native := req.ProposedAction.Invocation.NativeInputs; native != nil {

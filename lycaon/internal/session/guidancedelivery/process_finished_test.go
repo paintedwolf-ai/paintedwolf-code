@@ -23,6 +23,13 @@ func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Me
 	return nil
 }
 
+func (r *recordedSignals) AppendWorkerNotice(ctx context.Context, session string, message api.Message, _ api.WorkerResultRef) (api.Message, error) {
+	if err := r.Append(ctx, session, message); err != nil {
+		return api.Message{}, err
+	}
+	return message, nil
+}
+
 func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 	const session = "session"
 	cfg := bgprocess.DefaultConfig()

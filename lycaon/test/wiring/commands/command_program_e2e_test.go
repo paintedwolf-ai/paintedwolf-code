@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -115,7 +114,7 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 	}
 	testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlay, "approvals.yaml"), []byte(rules), 0o600))
 	projectID := uuid.NewString()
-	testdbseed.InsertProjectRoot(t, h.DB, projectID, dir)
+	h.AttachProjectRoot(t, projectID, dir)
 	request.ProjectID = projectID
 	sess, err := h.Store.Sessions.Create(t.Context(), request, projectID)
 	testutil.FailErr(t, "create session", err)

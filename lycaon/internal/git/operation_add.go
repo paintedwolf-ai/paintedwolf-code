@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 func (p *preparedOperation) addPaths() []string {
@@ -26,7 +27,7 @@ func (p *preparedOperation) addPaths() []string {
 }
 
 func (p *preparedOperation) statusArgs() []string {
-	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	args := gitstate.StatusArgs()
 	if paths := p.addPaths(); len(paths) > 0 {
 		args = append(args, "--")
 		args = append(args, paths...)
@@ -54,7 +55,11 @@ func (p *preparedOperation) copyNestedRepo(ctx context.Context, root, scratch, p
 
 func (p *preparedOperation) indexContent(ctx context.Context, scratch, path string, entry operationIndexEntry) (RestoreContent, error) {
 	if p.request.metadataStage() && entry.oid != "" {
-		if kind, body, ok := readLooseGitObject(scratch, entry.oid); ok && kind == "blob" {
+		kind, body, ok, lErr := readLooseGitObject(scratch, entry.oid)
+		if lErr != nil {
+			return RestoreContent{}, lErr
+		}
+		if ok && kind == "blob" {
 			return RestoreContent{Exists: true, Mode: entry.mode, Size: int64(len(body)), ObjectID: entry.oid}, nil
 		}
 		out, code, err := gitexec.Run(ctx, scratch, []string{"--no-replace-objects", "cat-file", "-s", entry.oid}, hermeticOpts(0))

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,11 +11,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Exercise the publication boundary directly: the reviewer saw both bases,
@@ -60,15 +64,15 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 				defer revoke(false)
 			}
 			var held, released bool
-			enter := func(root string, paths []string) (func(), bool) {
+			enter := func(root string, paths []string) (func(), error) {
 				if root != dir || len(paths) != len(preview.Hunks) || paths[0] != preview.Hunks[0].Path || paths[1] != preview.Hunks[1].Path {
 					t.Fatal("wrong checkpoint targets")
 				}
 				if mode == "history-changed" {
-					return nil, false
+					return nil, workspace.ErrStale
 				}
 				held = true
-				return func() { held = false; released = true }, true
+				return func() { held = false; released = true }, nil
 			}
 			n, unknown, err := owner.PublishDatabaseChanges(tc, entry, enter)(publishCtx, op, preview, bases, func(prepared []string) error {
 				if !held {
@@ -117,5 +121,101 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 				}
 			}
 		})
+	}
+}
+
+// Each state of a source file has its own answer, and only a file that was
+// read and differs is a changed source.
+func checkSourceAnswers(t *testing.T, tc tools.ToolContext, owner native.ExecutionRevisions, entry workspace.Entry, dir string) {
+	t.Helper()
+	ctx := sandbox.WithSessionID(t.Context(), tc.Identity.SessionID)
+	const text = "package src\nvar Original = 1\n"
+	path := filepath.Join(dir, "answers.go")
+	refused := func(reason workspace.SourceReason) func(error) bool {
+		return func(err error) bool {
+			var got *workspace.SourceError
+			return errors.As(err, &got) && got.Reason == reason
+		}
+	}
+	for name, state := range map[string]struct {
+		change func() error
+		want   func(error) bool
+	}{
+		"unchanged":  {func() error { return nil }, func(err error) bool { return err == nil }},
+		"edited":     {func() error { return os.WriteFile(path, []byte(text+"// edited\n"), 0o600) }, func(err error) bool { return errors.Is(err, workspace.ErrSourceChanged) }},
+		"removed":    {func() error { return os.Remove(path) }, func(err error) bool { return errors.Is(err, workspace.ErrSourceChanged) }},
+		"unreadable": {func() error { return os.Chmod(path, 0o200) }, func(err error) bool { return errors.Is(err, workspace.ErrUnreadable) }},
+		"read-only":  {func() error { return os.Chmod(path, 0o400) }, refused(workspace.SourceReadOnly)},
+		"too large":  {func() error { return os.Truncate(path, readcaps.MaxMutationBytes+1) }, refused(workspace.SourceTooLarge)},
+	} {
+		testutil.FailErr(t, "seed source", os.WriteFile(path, []byte(text), 0o600))
+		offset := strings.Index(text, "Original")
+		preview := relation.Preview{Hunks: []relation.Hunk{{Path: "answers.go", Start: offset, End: offset + len("Original"), Original: "Original", Replacement: "Replacement", Digest: textfile.SHA256([]byte(text))}}}
+		bases, err := owner.DatabaseBases(ctx, tc, entry, preview)
+		testutil.FailErr(t, "bases", err)
+		testutil.FailErr(t, name, state.change())
+		_, err = owner.DatabaseBases(ctx, tc, entry, preview)
+		if !state.want(err) {
+			t.Errorf("%s source, prepared: %v", name, err)
+		}
+		_, done, err := owner.DatabaseChanges(ctx, tc, entry, preview, bases)
+		if !state.want(err) {
+			t.Errorf("%s source, inspected: %v", name, err)
+		}
+		if done != nil {
+			done()
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			testutil.FailErr(t, "remove source", err)
+		}
+	}
+}
+
+// unreadableDrafts cannot tell whether a file has a draft.
+type unreadableDrafts struct {
+	*workspaceDrafts
+	failed bool
+}
+
+func (d *unreadableDrafts) OpenDocument(ctx context.Context, project string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	if d.failed {
+		return tools.EditorDocumentText{}, false, errors.New("drafts cannot be read")
+	}
+	return d.workspaceDrafts.OpenDocument(ctx, project, branch, rootID, path)
+}
+
+// A destination the host fails to read refuses nothing: once it can be read,
+// the same change is ready for review.
+func TestUnreadDestinationRefusesNoChange(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"), 0o600))
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}
+	dir := filepath.Join(t.TempDir(), "private", "session")
+	testutil.FailErr(t, "storage", os.MkdirAll(dir, 0o700))
+	d := workspace.NewDirectory(dir, nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "bind", err)
+	drafts := &unreadableDrafts{workspaceDrafts: newWorkspaceDrafts(), failed: true}
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Host.Databases = frame
+		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+		tc.Source.EditorDocuments = drafts
+	}
+	const (
+		rename = `sqlite3 "$db/root.db" "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Changed' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Callee'"`
+		states = `sqlite3 "$db/root.db" "SELECT count(*) FILTER (WHERE state='refused'),count(*) FILTER (WHERE state='ready') FROM catalog.edit_plans"`
+	)
+	callComposedProgram(t, f, rename)
+	if got := callComposedProgram(t, f, states); got.Status != 0 || got.Stdout != "0|0\n" {
+		t.Fatalf("while drafts cannot be read: %+v refusal=%+v", got, got.Refusal)
+	}
+	drafts.failed = false
+	if got := callComposedProgram(t, f, rename); got.Status != 0 {
+		t.Fatalf("change: %+v refusal=%+v", got, got.Refusal)
+	}
+	if got := callComposedProgram(t, f, states); got.Status != 0 || got.Stdout != "0|1\n" {
+		t.Fatalf("once drafts can be read: %+v refusal=%+v", got, got.Refusal)
 	}
 }

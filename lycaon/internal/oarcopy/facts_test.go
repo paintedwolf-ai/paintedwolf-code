@@ -1,9 +1,11 @@
 package oarcopy
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 func TestFactsFromDataPublishesReasonFieldAndPath(t *testing.T) {
@@ -38,20 +40,26 @@ func TestFactsFromDataPublishesReasonFieldAndPath(t *testing.T) {
 	}
 }
 
-func TestFactsFromDataReasonFlags(t *testing.T) {
-	got := FactsFromData(map[string]any{"reason": "bare_repo_scope"})
-	if got["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("flag = %#v", got["paintedwolf.bare_repo_scope"])
-	}
-}
-
-func TestParserReasonFlagsRemainExact(t *testing.T) {
-	for _, reason := range []string{"unescaped_newline", "unexpected_end", "invalid_escape", "unknown", "unescaped_newline trailing"} {
-		got := FactsFromData(map[string]any{"reason": reason})
-		for _, candidate := range []string{"unescaped_newline", "unexpected_end", "invalid_escape"} {
-			if (got["paintedwolf.json_"+candidate] == true) != (candidate == reason) {
-				t.Fatalf("reason %q produced wrong parser flag %q: %#v", reason, candidate, got)
-			}
+func TestFactsFromDataDoesNotSynthesizeBooleanFlagsFromFreeReason(t *testing.T) {
+	for _, tc := range []struct {
+		reason   string
+		factName string
+	}{
+		{"bare_repo_scope", "paintedwolf.bare_repo_scope"},
+		{"unpaginated_survey", "paintedwolf.unpaginated_survey"},
+		{"opaque_overflow", "paintedwolf.opaque_overflow"},
+		{"reference_required", "paintedwolf.reference_required"},
+		{"grounding_escalated", "paintedwolf.grounding_escalated"},
+		{"unescaped_newline", "paintedwolf.json_unescaped_newline"},
+		{"unexpected_end", "paintedwolf.json_unexpected_end"},
+		{"invalid_escape", "paintedwolf.json_invalid_escape"},
+	} {
+		got := FactsFromData(map[string]any{"reason": tc.reason})
+		if got["paintedwolf.rejection_reason"] != tc.reason {
+			t.Fatalf("reason %q not preserved as opaque rejection_reason: %#v", tc.reason, got)
+		}
+		if _, leaked := got[tc.factName]; leaked {
+			t.Fatalf("free reason %q must not synthesize %s: %#v", tc.reason, tc.factName, got)
 		}
 	}
 }
@@ -176,5 +184,72 @@ func TestFactsFromDataPublishesSecretRequestPosition(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testing.T) {
+	diag := DiagnosticFactsFromData(map[string]any{
+		"tool":                        "write",
+		"tool_changes_files":          true,
+		"paintedwolf.tool_is_task":    true,
+		"tool_payload_chunkable":      true,
+		"paintedwolf.tool_is_program": true,
+		"reason":                      "bare_repo_scope",
+	})
+	if diag["paintedwolf.bare_repo_scope"] == true {
+		t.Fatal("diagnostic text acquired the authority of a scope observation")
+	}
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{".", true},
+		{"src", false},
+	} {
+		code, data := tooloutput.ClassifyEmitReject("summarize", map[string]any{"path": tc.path}, `{"pack":{"size":100}}`, 1)
+		if code.IsZero() {
+			t.Fatalf("no overflow for path %q", tc.path)
+		}
+		for _, reason := range []string{"", "bare_repo_scope", "unrelated"} {
+			data["reason"] = reason
+			projected := DiagnosticFactsFromData(data)
+			if got := projected["paintedwolf.bare_repo_scope"]; got != tc.want {
+				t.Errorf("path %q with reason %q: bare repo scope = %v, want %v", tc.path, reason, got, tc.want)
+			}
+		}
+	}
+	for _, fact := range []string{
+		"paintedwolf.tool_changes_files",
+		"paintedwolf.tool_is_task",
+		"paintedwolf.tool_payload_chunkable",
+		"paintedwolf.tool_is_program",
+		"paintedwolf.tool_is_state",
+		"paintedwolf.tool_is_delegation",
+		"paintedwolf.tool_is_python",
+		"paintedwolf.tool_is_handoff",
+	} {
+		if val, exists := diag[fact]; exists {
+			t.Errorf("DiagnosticFactsFromData leaked tool property %s = %#v", fact, val)
+		}
+	}
+
+	// Standalone copy projection resolves properties from tool and rejects conflicting raw metadata.
+	standalone := FactsFromData(map[string]any{
+		"tool":                     "read",
+		"tool_changes_files":       true,
+		"paintedwolf.tool_is_task": true,
+	})
+	if standalone["paintedwolf.tool_changes_files"] != false || standalone["paintedwolf.tool_is_task"] != false {
+		t.Fatalf("standalone FactsFromData allowed conflicting raw metadata: %#v", standalone)
+	}
+	absent := FactsFromData(map[string]any{
+		"tool_changes_files":       true,
+		"paintedwolf.tool_is_task": true,
+	})
+	if _, leaked := absent["paintedwolf.tool_changes_files"]; leaked {
+		t.Fatalf("absent tool leaked paintedwolf.tool_changes_files: %#v", absent)
+	}
+	if _, leaked := absent["paintedwolf.tool_is_task"]; leaked {
+		t.Fatalf("absent tool leaked paintedwolf.tool_is_task: %#v", absent)
 	}
 }

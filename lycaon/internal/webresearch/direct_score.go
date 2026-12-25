@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// seedRankBonus rewards pages the seed LLM proposed directly.
+	// seedRankBonus rewards candidates from a seeded source.
 	seedRankBonus = 0.25
 	// The bonus uses the explicit period, independently of query year tokens.
 	periodMatchBonus = 0.15
@@ -195,7 +195,7 @@ func (s *queryScorer) rankCandidate(c indexCandidate) float64 {
 	if s.anyPhraseIn(text) {
 		score += phraseBonus
 	}
-	if c.Source == "llm_seed" || c.Source == "llm_lead" || c.Source == sourceDeclaredPage || c.Source == sourceProviderSeed {
+	if c.Source.traits().seeded {
 		score += seedRankBonus
 	}
 	score += s.recencyBoost(c.Date)
@@ -213,7 +213,7 @@ func (s *queryScorer) probeEligible(c indexCandidate) bool {
 	if matches >= probePrimaryFloor(s.meaningfulPrimary()) {
 		return true
 	}
-	if (c.Source == "llm_seed" || c.Source == "llm_lead") && isSiteRootCandidateURL(c.URL) {
+	if c.Source.traits().modelProposed && isSiteRootCandidateURL(c.URL) {
 		return true
 	}
 	return false

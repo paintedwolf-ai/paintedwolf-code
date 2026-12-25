@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,7 +44,7 @@ func TestSpecRulesDenyDelegationViaRegistryEngine(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny")
 	}
-	if out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", out.Code)
 	}
 }

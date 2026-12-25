@@ -5,6 +5,12 @@ import type {
   ExtensionUnitStatus,
 } from "../../api/types.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
+import {
+  EXTENSION_BLOCKED_REASON,
+  EXTENSION_DIAGNOSTIC_SEVERITY,
+  EXTENSION_PACK_KIND,
+  EXTENSION_UNIT_STATUS,
+} from "../../api/vocab.generated.ts";
 
 export type ExtensionChipClass =
   | "stock"
@@ -34,13 +40,13 @@ export type UnitChipInput = {
 };
 
 export function unitStatusChip(unit: UnitChipInput): ExtensionChip {
-  if (unit.status === "disabled") {
+  if (unit.status === EXTENSION_UNIT_STATUS.DISABLED) {
     return { label: "Disabled", className: "disabled" };
   }
-  if (unit.status === "conflict") {
+  if (unit.status === EXTENSION_UNIT_STATUS.CONFLICT) {
     return { label: "Conflict", className: "conflict" };
   }
-  if (unit.status === "owned") {
+  if (unit.status === EXTENSION_UNIT_STATUS.OWNED) {
     return { label: "Selected", className: "selected" };
   }
   if (unit.contributions.length === 1) {
@@ -60,8 +66,8 @@ export function unitViaLabel(
     packNames?: Readonly<Record<string, string>>;
   },
 ): string {
-  if (unit.status === "disabled") return "Disabled here";
-  if (unit.status === "conflict") return "Needs selection";
+  if (unit.status === EXTENSION_UNIT_STATUS.DISABLED) return "Disabled here";
+  if (unit.status === EXTENSION_UNIT_STATUS.CONFLICT) return "Needs selection";
   const id = unit.winner_pack_id || unit.contributions[0]?.pack_id;
   if (!id) return "—";
   return unit.packNames?.[id] ?? id;
@@ -72,7 +78,7 @@ export function packRowChips(
   diagnostics: readonly ExtensionDiagnostic[] = [],
 ): ExtensionChip[] {
   const chips: ExtensionChip[] = [];
-  if (pack.kind === "stock") {
+  if (pack.kind === EXTENSION_PACK_KIND.STOCK) {
     chips.push({ label: "Stock", className: "stock" });
   } else if (pack.installation_state === "development") {
     chips.push({ label: "Development", className: "add" });
@@ -103,23 +109,23 @@ export function packRowChips(
   if (pack.needs_reload) {
     chips.push({ label: "Disk changed", className: "reload" });
   }
-  if (pack.blocked_reason === "invalid") {
+  if (pack.blocked_reason === EXTENSION_BLOCKED_REASON.INVALID) {
     chips.push({ label: "Has an error", className: "invalid" });
   }
-  if (pack.blocked_reason === "integrity") {
+  if (pack.blocked_reason === EXTENSION_BLOCKED_REASON.INTEGRITY) {
     chips.push({ label: "Won't load", className: "integrity" });
   }
   if (
-    pack.blocked_reason === "requires_scanners" ||
+    pack.blocked_reason === EXTENSION_BLOCKED_REASON.REQUIRES_SCANNERS ||
     (pack.unmet_requires_scanners?.length ?? 0) > 0
   ) {
     chips.push({ label: "Needs scanner", className: "scanner" });
   }
   // Pack failures take precedence over unit diagnostics.
   if (!pack.blocked_reason) {
-    if (diagnostics.some((d) => d.severity === "error")) {
+    if (diagnostics.some((d) => d.severity === EXTENSION_DIAGNOSTIC_SEVERITY.ERROR)) {
       chips.push({ label: "Has an error", className: "invalid" });
-    } else if (diagnostics.some((d) => d.severity === "warning")) {
+    } else if (diagnostics.some((d) => d.severity === EXTENSION_DIAGNOSTIC_SEVERITY.WARNING)) {
       chips.push({ label: "Has a warning", className: "warning" });
     }
   }

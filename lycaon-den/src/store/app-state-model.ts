@@ -1,5 +1,5 @@
 import type { TranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
-import type { ActivityEvent, BoardView, CodeScanEvent, CoordinatorLoopProgress, CoordinatorRunContext, LLMCallEvent, LLMRetryReason, Message, MessageEvent, CheckpointEvent, BlueprintSummary, WorkflowSummary, FindingsDigest, GitRepoEntry, ProgressDigest, TurnClock, TurnLoad, QueueDraft, Session, SessionBootstrap, SessionEvent, SessionTranscriptPage, WorkerEvent, WorkerTask, WorkflowEvent, WorkflowRun } from "../api/types.ts";
+import type { ActivityEvent, BoardView, CodeScanEvent, CoordinatorLoopProgress, CoordinatorRunContext, LLMCallEvent, LLMCallTerminalCause, LLMCallWaitPhase, LLMRetryReason, Message, MessageEvent, CheckpointEvent, BlueprintSummary, WorkflowSummary, FindingsDigest, GitRepoEntry, ProgressDigest, TurnClock, TurnLoad, QueueDraft, Session, SessionBootstrap, SessionEvent, SessionTranscriptPage, WorkerEvent, WorkerTask, WorkflowEvent, WorkflowRun } from "../api/types.ts";
 import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { PendingCheckpoint } from "../chat/checkpoint/checkpoint-model.ts";
 import type { LoadState } from "./load-state.ts";
@@ -36,13 +36,29 @@ export type SidecarStatus =
 /** Coordinator LLM call chrome — stop/thinking activity, not transcript content. */
 export interface LlmTurnActivity {
   callId?: string;
+  /** Monotonic host sequence for stale-event rejection. */
+  seq?: number;
   status: "active" | "done" | "error";
   /** Provider instance id used by the waiting label. */
   provider?: string;
+  /** Host-authoritative wait phase; omitted once headers arrive or on terminal status. */
+  waitPhase?: LLMCallWaitPhase;
+  /** Host UTC timestamp when the logical call started. */
+  startedAt?: string;
+  /** Host UTC timestamp for the next scheduled retry; client countdowns format this only. */
+  nextRetryAt?: string;
+  /** Actual request writes observed on the wire so far for this logical call. */
+  writes?: number;
+  /** 1-based ordinal of a future attempt scheduled during backoff before its send occurs. */
+  scheduledAttempt?: number;
+  /** Structured terminal cause when status is done or error. */
+  terminalCause?: LLMCallTerminalCause;
+  /** True on terminal failure when a written request never received response headers. */
+  uncertainDelivery?: boolean;
   /** Present only while the call is being reissued; see LLMCallEvent.attempt. */
   retry?: {
     attempt: number;
-    maxAttempts: number;
+    maxAttempts?: number;
     reason?: LLMRetryReason;
     /** Host-measured dead air on the previous attempt; only with reason silent. */
     silenceMs?: number;

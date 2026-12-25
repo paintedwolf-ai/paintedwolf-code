@@ -147,7 +147,7 @@ func TestSoftStopDropsWorkerDelegation(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "promote_overlay" {
 		t.Fatalf("filtered calls = %+v", got)
 	}
-	metas := filterSpendSoftStopToolMetas([]tools.ToolMeta{{Name: "task"}, {Name: "instruct_worker"}, {Name: "answer_decision"}, {Name: "read"}})
+	metas := filterSpendSoftStopToolMetas([]tools.ToolMeta{{Name: "task"}, {Name: "instruct_worker"}, {Name: "answer_decision"}, {Name: "read"}}, make(modelcall.ToolSelection))
 	if len(metas) != 1 || metas[0].Name != "read" {
 		t.Fatalf("filtered metadata = %+v", metas)
 	}
@@ -423,6 +423,7 @@ func TestContextOverflow400RetryFailsTurnAfterSingleRetry(t *testing.T) {
 			LLM: provider,
 		},
 		Tools: ToolsDeps{
+			PolicyCode:                  stockPolicyCode,
 			CompactOversizedToolResults: func(context.Context, string, *api.Session) error { return nil },
 			ReloadHistory: func(context.Context, string, *api.Session, string) ([]api.Message, error) {
 				return []api.Message{

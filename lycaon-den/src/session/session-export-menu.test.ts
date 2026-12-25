@@ -1,25 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  messagesHaveExportableTranscript,
   sessionExportItems,
   sessionExportOverflowItems,
 } from "./session-export-menu.ts";
-
-describe("messagesHaveExportableTranscript", () => {
-  it("is false for system-only / empty transcripts", () => {
-    expect(messagesHaveExportableTranscript([])).toBe(false);
-    expect(messagesHaveExportableTranscript([{ role: "system" }])).toBe(false);
-  });
-
-  it("is true when a user or assistant turn exists", () => {
-    expect(
-      messagesHaveExportableTranscript([
-        { role: "system" },
-        { role: "user" },
-      ]),
-    ).toBe(true);
-  });
-});
 
 describe("sessionExportItems", () => {
   it("groups Markdown/JSON under a disabled Export submenu", () => {

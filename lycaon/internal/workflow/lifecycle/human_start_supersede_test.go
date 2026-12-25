@@ -58,7 +58,7 @@ func TestHumanStartSupersedesAcrossWorkflows(t *testing.T) {
 	testutil.FailErr(t, "StartHuman plan", err)
 
 	second, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options supersede", err)
 	if second.WorkflowID != "options" {
@@ -100,13 +100,13 @@ func TestHumanReplacementRequiresReviewedActiveRevision(t *testing.T) {
 	testutil.FailErr(t, "StartHuman plan", err)
 
 	_, err = mgr.Starts.Start(hostctx.WithHumanWorkflowStart(ctx), sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	if !errors.Is(err, runstate.ErrWorkflowReplacementTargetRequired) {
 		t.Fatalf("missing target error = %v, want runstate.ErrWorkflowReplacementTargetRequired", err)
 	}
 	_, err = mgr.Starts.Start(hostctx.WithHumanWorkflowStart(ctx), sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 		ReplaceRunID: active.ID, ExpectedRevision: active.Revision + 1,
 	})
 	if !errors.Is(err, runstate.ErrRevisionConflict) {
@@ -129,7 +129,7 @@ func TestCoordinatorStartRequiresHumanActionWhenActive(t *testing.T) {
 	testutil.FailErr(t, "StartHuman", err)
 
 	if _, err := mgr.Starts.Start(ctx, sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	}); !errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
 		t.Fatalf("coordinator Start err = %v want runstate.ErrWorkflowStartRequiresHumanApproval", err)
 	}

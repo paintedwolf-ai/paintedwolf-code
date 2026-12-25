@@ -339,6 +339,7 @@ describe("refreshWorkflowCatalog", () => {
   const reviewEntry: WorkflowSummary = { id: "review", version: "1.0.0", name: "Review", trigger: "/review" };
   const blueprintEntry: BlueprintSummary = {
     id: "bp-1",
+    label: "Plan",
     title: "Deploy",
     path: "blueprints/deploy.md",
     status: "approved",

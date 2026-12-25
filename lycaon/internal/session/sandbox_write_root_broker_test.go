@@ -181,8 +181,8 @@ func TestWorkerUsesItsChatsApprovedWriteRoot(t *testing.T) {
 // A key-material declaration asks; approval grants exactly the declared path.
 func TestWriteRootAuthorizeAsksForKeyMaterial(t *testing.T) {
 	floor := fspath.CanonicalPath(t.TempDir())
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{floor} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{floor}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(nil) })
 
 	checkpoints := &cannedWriteRootCheckpoints{approve: true}
 	broker := &WriteRootCheckpointBroker{
@@ -204,8 +204,8 @@ func TestWriteRootAuthorizeAsksForKeyMaterial(t *testing.T) {
 
 func TestWriteRootWorkerApprovalStaysWithChildSession(t *testing.T) {
 	floor := t.TempDir()
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{floor} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{floor}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(nil) })
 	checkpoints := &cannedWriteRootCheckpoints{approve: true}
 	broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: approvalstate.NewSandboxPathGrantRuntime()}
 	_, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -308,8 +308,8 @@ func TestWriteRootAuthorizeDeniesControlPlaneSilently(t *testing.T) {
 // A key-material read declaration asks; approval grants exactly that file.
 func TestReadPathAuthorizeAsksForKeyMaterial(t *testing.T) {
 	floor := fspath.CanonicalPath(t.TempDir())
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{floor} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{floor}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(nil) })
 
 	checkpoints := &cannedWriteRootCheckpoints{approve: true}
 	broker := &WriteRootCheckpointBroker{
@@ -738,7 +738,7 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 			ProjectID:     projectID,
 			ProjectDir:    projectDir,
 			Predicate: hitl.ApprovalGrantPredicate{
-				Category: string(settings.ApprovalCategoryPath),
+				Category: hitl.ApprovalGrantCategoryPath,
 				Pattern:  grantPath,
 				Path:     &pathgrant.Path{Path: grantPath, Access: pathgrant.AccessWrite, Tree: true},
 			},
@@ -760,7 +760,7 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 			ProjectID:     projectID,
 			ProjectDir:    projectDir,
 			Predicate: hitl.ApprovalGrantPredicate{
-				Category: string(settings.ApprovalCategoryPath),
+				Category: hitl.ApprovalGrantCategoryPath,
 				Pattern:  grantPath,
 			},
 			Witness:   hitl.BoundaryWitness(hitl.Contained{}),
@@ -1276,8 +1276,8 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	exactOrdinaryDir := filepath.Join(outsideBase, "exact-ordinary")
 	testutil.FailErr(t, "create protected write fixture", os.Mkdir(protectedDir, 0o700))
 	testutil.FailErr(t, "create ordinary exact fixture", os.Mkdir(exactOrdinaryDir, 0o700))
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{protectedDir} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{protectedDir}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(nil) })
 	approvedExact := filepath.Join(protectedDir, "approved.txt")
 	siblingExact := filepath.Join(protectedDir, "sibling.txt")
 	for _, path := range []string{approvedExact, siblingExact} {

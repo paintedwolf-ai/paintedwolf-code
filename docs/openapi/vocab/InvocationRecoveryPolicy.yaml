@@ -1,0 +1,15 @@
+# InvocationRecoveryPolicy: stored in invocation_receipts.recovery_policy and
+# carried by InvocationReceipt.recovery_policy. The toolcontract constants and
+# the OpenAPI schema are generated from this file.
+name: InvocationRecoveryPolicy
+go_package: lycaon/internal/toolcontract
+openapi: true
+go_type: RecoveryPolicy
+go_const_prefix: Recovery
+description: How a tool call left unfinished is settled after a restart.
+values:
+  - id: none
+  - id: owner
+  - id: journal
+  - id: resume
+  - id: abandon

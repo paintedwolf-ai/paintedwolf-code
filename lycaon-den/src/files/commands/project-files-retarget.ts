@@ -21,6 +21,7 @@ export function retargetOpenFilesUnderPath(
     const buffer = state.byKey[key];
     if (
       buffer?.rootId === rootId &&
+      !buffer.source &&
       !isWorkerFileBuffer(buffer) &&
       retargetPathUnderPath(buffer.path, fromPath, toPath) != null
     ) {

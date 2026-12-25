@@ -3,7 +3,6 @@ package wiring
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,9 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -54,7 +54,7 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	uncited["coverage"] = securityCoverageFixture(t, h, ctx, run.ID)
 	out, err := h.Workflows.Manager.Verdicts.RecordReviewLoopVerdict(ctx, sess.ID, uncited, nil, nil)
 	testutil.FailErr(t, "RecordReviewLoopVerdict uncited claims", err)
-	if out.Valid || out.GroundingCode == "" {
+	if out.Valid || out.GroundingCode.IsZero() {
 		t.Fatalf("unresolved coverage citations outcome = %+v, want grounding refusal", out)
 	}
 
@@ -90,6 +90,19 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "RecordReviewLoopVerdict challenge", err)
 	if !out.Valid || !out.Terminal {
 		t.Fatalf("challenge verdict = %+v, want valid terminal outcome", out)
+	}
+	required := map[string]string{skepticChild: "skeptic", researcherChild: "web-researcher"}
+	for _, id := range out.AcceptedWorkerJobs {
+		job, ok := h.Workers.Tasks.Lookup(ctx, id)
+		if !ok || job.ParentSessionID != sess.ID || job.ResultHandle == "" || job.ResultDisposition != api.WorkerResultAccounted {
+			t.Fatalf("accepted result %q not accounted for: %+v", id, job)
+		}
+		if required[job.ChildSessionID] == job.AgentType {
+			delete(required, job.ChildSessionID)
+		}
+	}
+	if len(required) > 0 {
+		t.Fatalf("missing accepted challenge results: %v", required)
 	}
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "report")
 
@@ -198,7 +211,7 @@ func investigateSecurityQuestion(t *testing.T, h *Harness, ctx context.Context, 
 	verdict["coverage"] = securityCoverageFixture(t, h, ctx, runID)
 	out, err = h.Workflows.Manager.Verdicts.RecordReviewLoopVerdict(ctx, sess.ID, verdict, nil, nil)
 	testutil.FailErr(t, "reject uninvestigated question", err)
-	if out.Valid || out.QuestionIssue == nil || out.QuestionIssue.Code != workflowreview.ReviewRequiredCode || out.QuestionIssue.Data["action"] != "dispatch_work" {
+	if out.Valid || out.QuestionIssue == nil || out.QuestionIssue.Code != policycode.SubmitVerdictReviewRequired || out.QuestionIssue.Data["action"] != "dispatch_work" {
 		t.Fatalf("uninvestigated question outcome = %+v, want investigation-required rejection", out)
 	}
 	appendSucceededReviewAgent(t, h, ctx, sess, "repo-researcher", "question/c1")

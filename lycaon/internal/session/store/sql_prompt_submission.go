@@ -77,6 +77,11 @@ func putPromptSubmissionSQL(ctx context.Context, s *sqlCore, in PromptSubmission
 			}
 		}
 	}
+	if rows == 1 && in.Admission != nil && in.Admission.BeforeCommit != nil {
+		if err := in.Admission.BeforeCommit(ctx, tx); err != nil {
+			return nil, false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("commit prompt submission: %w", err)
 	}

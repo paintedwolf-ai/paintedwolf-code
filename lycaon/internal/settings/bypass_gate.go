@@ -94,6 +94,6 @@ func (BypassApprovalGate) ControlPlanePermit(confine.ControlPlaneInvocation, con
 
 func (BypassApprovalGate) ReleaseRun(string) {}
 
-func (BypassApprovalGate) ReleaseOnceCategory(string, string) {}
+func (BypassApprovalGate) ReleaseOnceCategory(string, hitl.ApprovalGrantCategory) {}
 
 func (BypassApprovalGate) Close() {}

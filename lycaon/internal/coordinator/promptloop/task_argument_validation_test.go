@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -104,7 +105,7 @@ func runTaskArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement
 			return "", false, scopeErr
 		}
 		if !scope.IsWrite() {
-			return "", false, guidance.NewRefusal("TASK_SCOPE_WRITE_REQUIRED", "write scope required")
+			return "", false, guidance.NewRefusal(policycode.TaskScopeWriteRequired, "write scope required")
 		}
 		return "", false, nil
 	}

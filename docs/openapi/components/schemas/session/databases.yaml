@@ -43,12 +43,37 @@ components:
         plans:
           type: array
           items: {$ref: '#/components/schemas/DatabasePlan'}
+    DatabaseGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: >-
+        A database this caller may see that the list could not read in full.
+        Databases the caller may not see are never reported.
+      required: [root_id, label, name, scope, reason]
+      properties:
+        root_id: {type: string, format: uuid, x-go-name: RootID}
+        label: {type: string}
+        name: {type: string}
+        scope: {$ref: ../database-gap-scope.generated.yaml#/components/schemas/DatabaseGapScope}
+        reason: {$ref: ../database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason}
+    DatabaseCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: What the list left out. No gaps means every database the caller may see was read in full.
+      required: [gaps]
+      properties:
+        gaps:
+          type: array
+          items: {$ref: '#/components/schemas/DatabaseGap'}
     SessionDatabases:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [entries]
+      required: [entries, coverage]
       properties:
+        coverage: {$ref: '#/components/schemas/DatabaseCoverage'}
         entries:
           type: array
           items: {$ref: '#/components/schemas/SessionDatabase'}

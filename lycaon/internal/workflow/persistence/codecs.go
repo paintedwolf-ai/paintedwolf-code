@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -116,7 +117,13 @@ func insertTeardownTx(ctx context.Context, tx *sql.Tx, op *runstate.TeardownInte
 		return nil
 	}
 	now := timelayout.Format(time.Now().UTC())
-	return db.New(tx).InsertWorkflowTeardownOperation(ctx, db.InsertWorkflowTeardownOperationParams{
+	queries := db.New(tx)
+	if op.AbortDelegation {
+		if err := workerrecords.WithdrawPlanned(ctx, queries, op.RunID, now); err != nil {
+			return err
+		}
+	}
+	return queries.InsertWorkflowTeardownOperation(ctx, db.InsertWorkflowTeardownOperationParams{
 		ID: op.ID, RunID: op.RunID, SourceRevision: op.SourceRevision,
 		CancelScope: string(op.CancelScope), AbortDelegation: boolInt64(op.AbortDelegation),
 		Reason: op.Reason, CreatedAt: now, UpdatedAt: now,
@@ -198,7 +205,7 @@ func verdictOperationFromRow(row db.WorkflowVerdictOperations) (runstate.Verdict
 	return runstate.VerdictOperation{
 		ToolCallID: row.ToolCallID, RunID: row.RunID, SourceRevision: row.SourceRevision,
 		Phase: row.Phase, InputDigest: row.InputDigest, EvidenceRecordID: row.EvidenceRecordID,
-		EvidenceJSON: row.EvidenceJson, Status: row.Status, ResponseJSON: row.ResponseJson.String,
+		EvidenceJSON: row.EvidenceJson, Status: runstate.VerdictOperationStatus(row.Status), ResponseJSON: row.ResponseJson.String,
 		Error: row.Error, CreatedAt: createdAt, EvidencePublished: row.EvidencePublished != 0,
 	}, nil
 }

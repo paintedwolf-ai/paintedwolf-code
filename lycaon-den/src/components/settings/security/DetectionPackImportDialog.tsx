@@ -15,6 +15,7 @@ import { DenButton } from "../../primitives/DenButton.tsx";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -76,7 +77,7 @@ export function DetectionPackImportDialog(props: Props) {
     } catch (err) {
       if (
         err instanceof LycaonApiError &&
-        err.code === "detection_pack_id_collision" &&
+        err.code === API_ERROR_CODE.DETECTION_PACK_ID_COLLISION &&
         !withReplace
       ) {
         // Device collision is recoverable via replace; a bundled pack is not.

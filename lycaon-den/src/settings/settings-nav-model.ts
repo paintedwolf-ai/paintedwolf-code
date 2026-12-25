@@ -1,16 +1,4 @@
-export type SettingsSection =
-  | "general"
-  | "providers"
-  | "approvals"
-  | "edit-review"
-  | "tests"
-  | "mcp"
-  | "scanners"
-  | "web-research"
-  | "extensions"
-  | "cost"
-  | "debug";
-
+import type { SettingsSection } from "../../shared/shell-vocabulary.generated.ts";
 /** Project configuration tabs. Trust is project-only. */
 export type ProjectContextSection =
   | "trust"

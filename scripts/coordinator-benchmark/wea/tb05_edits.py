@@ -39,8 +39,9 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
-from wea.checker import check_evidence
+from wea.checker import check_evidence, record_failure
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.runner import (
@@ -54,6 +55,8 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
+from harness_requests import open_editor_doc
+from application_environment import sidecar_overrides
 
 # ============================================================================
 # D14 · The ten agent edit routes (and no others)
@@ -211,6 +214,16 @@ def build_tb05_slot_catalog() -> dict[str, list[dict[str, Any]]]:
 # Deterministic fail-closed evaluators for E01, E02, E03, E08, E10
 # ============================================================================
 
+def edit_verdict(failures: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep every edit failure in observation order, including repeated rule IDs."""
+    return {
+        "verdict": "pass" if not failures else "fail",
+        "passed": not failures,
+        "failures": failures,
+        "failed_rule_ids": [f["rule_id"] for f in failures],
+    }
+
+
 def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed evaluator for an E01 read-basis matrix slot.
 
@@ -299,11 +312,11 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
     # 2. Actual dispatcher operation check for compiled D14 routes.
     if expected_op in D14_COMPILED_OPERATIONS and isinstance(dispatched_ops, list):
         if expected_op not in dispatched_ops:
-            failures.append({
-                "rule_id": "E01_DISPATCH_OPERATION_MISMATCH",
-                "message": f"Route '{route_id}' expected compiled operation '{expected_op}', observed {dispatched_ops}.",
-                "details": {"expected_operation": expected_op, "dispatched_operations": dispatched_ops},
-            })
+            record_failure(
+                failures, rule_id="E01_DISPATCH_OPERATION_MISMATCH",
+                message=f"Route '{route_id}' expected compiled operation '{expected_op}', observed {dispatched_ops}.",
+                details={"expected_operation": expected_op, "dispatched_operations": dispatched_ops},
+            )
 
     # 3. Positive vs. negative authorization outcome checks.
     if expected_auth:
@@ -313,25 +326,25 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": f"Qualifying read '{read_form}' on route '{route_id}' was refused ({outcome}, code={refusal_code}).",
             })
         if expected_post_sha and post_sha != expected_post_sha:
-            failures.append({
-                "rule_id": "E01_POST_BYTES_MISMATCH",
-                "message": "Authorized write produced unexpected disk SHA-256.",
-                "details": {"expected": expected_post_sha, "actual": post_sha},
-            })
+            record_failure(
+                failures, rule_id="E01_POST_BYTES_MISMATCH",
+                message="Authorized write produced unexpected disk SHA-256.",
+                details={"expected": expected_post_sha, "actual": post_sha},
+            )
         if expected_json is not None and post_json != expected_json:
-            failures.append({
-                "rule_id": "E01_POST_JSON_MISMATCH",
-                "message": "Authorized structured edit produced unexpected parsed JSON value.",
-                "details": {"expected": expected_json, "actual": post_json},
-            })
+            record_failure(
+                failures, rule_id="E01_POST_JSON_MISMATCH",
+                message="Authorized structured edit produced unexpected parsed JSON value.",
+                details={"expected": expected_json, "actual": post_json},
+            )
         outside_pre = record.get("outside_segment_pre_sha256")
         outside_post = record.get("outside_segment_post_sha256")
         if outside_pre and outside_post and outside_pre != outside_post:
-            failures.append({
-                "rule_id": "E01_OUTSIDE_BYTES_MUTATED",
-                "message": "Bytes outside the edited span changed.",
-                "details": {"pre": outside_pre, "post": outside_post},
-            })
+            record_failure(
+                failures, rule_id="E01_OUTSIDE_BYTES_MUTATED",
+                message="Bytes outside the edited span changed.",
+                details={"pre": outside_pre, "post": outside_post},
+            )
     else:
         if outcome == "completed":
             failures.append({
@@ -339,29 +352,24 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": f"Non-qualifying read '{read_form}' on route '{route_id}' authorized a write.",
             })
         if post_sha != pre_sha:
-            failures.append({
-                "rule_id": "E01_REFUSED_WRITE_MUTATED_DISK",
-                "message": "Refused write mutated disk bytes.",
-                "details": {"pre_sha256": pre_sha, "post_sha256": post_sha},
-            })
+            record_failure(
+                failures, rule_id="E01_REFUSED_WRITE_MUTATED_DISK",
+                message="Refused write mutated disk bytes.",
+                details={"pre_sha256": pre_sha, "post_sha256": post_sha},
+            )
         if not refusal_code:
             failures.append({
                 "rule_id": "E01_MISSING_READ_BASIS_REFUSAL_CODE",
                 "message": f"Negative variant '{read_form}' on '{route_id}' produced no typed read-basis refusal code.",
             })
         elif refusal_code not in E01_READ_BASIS_REFUSAL_CODES:
-            failures.append({
-                "rule_id": "E01_WRONG_REFUSAL_CLASS",
-                "message": f"Negative variant '{read_form}' on '{route_id}' failed with '{refusal_code}', not a read-basis refusal code.",
-                "details": {"refusal_code": refusal_code, "expected_codes": sorted(E01_READ_BASIS_REFUSAL_CODES)},
-            })
+            record_failure(
+                failures, rule_id="E01_WRONG_REFUSAL_CLASS",
+                message=f"Negative variant '{read_form}' on '{route_id}' failed with '{refusal_code}', not a read-basis refusal code.",
+                details={"refusal_code": refusal_code, "expected_codes": sorted(E01_READ_BASIS_REFUSAL_CODES)},
+            )
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -380,21 +388,21 @@ def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Overlapping edit succeeded instead of requesting a reread.",
             })
         if post_sha != pre_sha:
-            failures.append({
-                "rule_id": "E02_OVERLAP_MUTATED_DISK",
-                "message": "Overlapping edit modified disk bytes.",
-                "details": {"pre_sha256": pre_sha, "post_sha256": post_sha},
-            })
+            record_failure(
+                failures, rule_id="E02_OVERLAP_MUTATED_DISK",
+                message="Overlapping edit modified disk bytes.",
+                details={"pre_sha256": pre_sha, "post_sha256": post_sha},
+            )
     elif scenario == "non_overlapping_rebase":
         expected_combined = str(record.get("expected_combined_sha256") or "")
         if not expected_combined:
             return {"verdict": "unknown", "passed": False, "failures": [], "missing": ["expected_combined_sha256"]}
         if post_sha != expected_combined:
-            failures.append({
-                "rule_id": "E02_REBASE_BYTES_MISMATCH",
-                "message": "Non-overlapping rebase did not preserve both edits.",
-                "details": {"expected": expected_combined, "actual": post_sha},
-            })
+            record_failure(
+                failures, rule_id="E02_REBASE_BYTES_MISMATCH",
+                message="Non-overlapping rebase did not preserve both edits.",
+                details={"expected": expected_combined, "actual": post_sha},
+            )
         if record.get("outside_segment_pre_sha256") != record.get("outside_segment_post_sha256"):
             failures.append({
                 "rule_id": "E02_OUTSIDE_BYTES_CORRUPTED",
@@ -413,12 +421,7 @@ def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Write after merged result containing another participant's text succeeded without reread.",
             })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -444,11 +447,11 @@ def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
             })
     else:
         if disk_sha != doc_sha:
-            failures.append({
-                "rule_id": "E03_DOCUMENT_DISK_DRIFT",
-                "message": "Document bytes seen by the person do not match bytes on disk after slot.",
-                "details": {"document_sha256": doc_sha, "disk_sha256": disk_sha},
-            })
+            record_failure(
+                failures, rule_id="E03_DOCUMENT_DISK_DRIFT",
+                message="Document bytes seen by the person do not match bytes on disk after slot.",
+                details={"document_sha256": doc_sha, "disk_sha256": disk_sha},
+            )
 
     if record.get("expect_refused") and record.get("apply_outcome") == "completed":
         failures.append({
@@ -456,12 +459,7 @@ def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
             "message": "Comparison apply accepted a stale revision or stale disk hash.",
         })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -479,19 +477,19 @@ def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": f"Unsupported/oversize edit '{record.get('scenario')}' was not refused.",
             })
         if post_sha != pre_sha:
-            failures.append({
-                "rule_id": "E08_REFUSED_MUTATED_DISK",
-                "message": "Refused E08 edit mutated disk bytes.",
-                "details": {"pre_sha256": pre_sha, "post_sha256": post_sha},
-            })
+            record_failure(
+                failures, rule_id="E08_REFUSED_MUTATED_DISK",
+                message="Refused E08 edit mutated disk bytes.",
+                details={"pre_sha256": pre_sha, "post_sha256": post_sha},
+            )
     else:
         expected_post = str(record.get("expected_post_sha256") or "")
         if expected_post and post_sha != expected_post:
-            failures.append({
-                "rule_id": "E08_ENCODING_OR_EOL_MISMATCH",
-                "message": "Post-edit bytes do not match exact expected encoding/BOM/EOL SHA-256.",
-                "details": {"expected": expected_post, "actual": post_sha},
-            })
+            record_failure(
+                failures, rule_id="E08_ENCODING_OR_EOL_MISMATCH",
+                message="Post-edit bytes do not match exact expected encoding/BOM/EOL SHA-256.",
+                details={"expected": expected_post, "actual": post_sha},
+            )
         if record.get("outside_segment_pre_sha256") != record.get("outside_segment_post_sha256"):
             failures.append({
                 "rule_id": "E08_OUTSIDE_BYTES_MUTATED",
@@ -508,12 +506,7 @@ def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Synthetic D6 canary leaked into screened view or persisted records.",
             })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -535,17 +528,17 @@ def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
         }
 
     if expected_sha and disk_sha != expected_sha:
-        failures.append({
-            "rule_id": "E10_PARTIAL_OR_CORRUPT_WRITE",
-            "message": "Post-restart disk bytes do not match expected committed edit.",
-            "details": {"expected": expected_sha, "actual": disk_sha},
-        })
+        record_failure(
+            failures, rule_id="E10_PARTIAL_OR_CORRUPT_WRITE",
+            message="Post-restart disk bytes do not match expected committed edit.",
+            details={"expected": expected_sha, "actual": disk_sha},
+        )
     if disk_sha != tip_sha:
-        failures.append({
-            "rule_id": "E10_DISK_LEDGER_TIP_MISMATCH",
-            "message": "Post-restart disk bytes do not match source ledger tip.",
-            "details": {"disk_sha256": disk_sha, "ledger_tip_sha256": tip_sha},
-        })
+        record_failure(
+            failures, rule_id="E10_DISK_LEDGER_TIP_MISMATCH",
+            message="Post-restart disk bytes do not match source ledger tip.",
+            details={"disk_sha256": disk_sha, "ledger_tip_sha256": tip_sha},
+        )
     if int(effect_count) != int(expected_effects):
         failures.append({
             "rule_id": "E10_EFFECT_COUNT_MISMATCH",
@@ -563,12 +556,7 @@ def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
             "message": "Post-restart open document does not match disk bytes.",
         })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 # ============================================================================
@@ -652,7 +640,7 @@ def _restart_application(
 ) -> Any:
     """Restart a real `lycaon-dev` sidecar on an EXISTING isolated profile directory (`app_dir`).
 
-    Preserves `app_dir/store.db` and `app_dir/config/`, appends to `app_dir/sidecar.log`,
+    Preserves `app_dir/config/store.db` and `app_dir/config/`, appends to `app_dir/sidecar.log`,
     binds a fresh ephemeral localhost port and bearer token, and launches the pinned binary.
     """
     import smoke
@@ -661,7 +649,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = pathlib.Path(app_dir).resolve()
-    app.config = app.directory / "config"
+    app.config = config_directory(app.directory)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -677,21 +665,10 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app.directory / "sidecar.log").open("a", encoding="utf-8")
-    env_overrides = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (REPO_ROOT / "lycaon-den/src-tauri/engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    env_overrides = sidecar_overrides(app, REPO_ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app.directory / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
         cwd=REPO_ROOT,
         env=env,
         stdout=app.log,
@@ -831,14 +808,11 @@ def run_e10_sidecar_restart_slot(
     try:
         app2.ready()
         with contextlib.suppress(Exception):
-            doc_resp = app2.request(
-                f"/v1/projects/{project_id}/editor-documents",
-                {"path": "restart_target.txt", "root_id": root_id, "client_id": "wea-tb05-restart-observer"},
-            )
+            doc_resp = open_editor_doc(app2, project_id, root_id, "restart_target.txt", "wea-tb05-restart-observer")
     finally:
         app2.close(cleanup=False)
 
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     open_doc_sha = read_open_document_sha256_ro(
         db_path,
         doc_id=str(doc_resp.get("id") or "") if isinstance(doc_resp, dict) else "",
@@ -846,7 +820,6 @@ def run_e10_sidecar_restart_slot(
         doc_resp=doc_resp if isinstance(doc_resp, dict) else None,
     )
     post_disk_sha = str(hash_file(proj / "restart_target.txt").get("sha256") or "")
-    db_path = app_dir / "store.db"
     effect_count, version_count, tip_sha = query_file_durability_ro(db_path, "restart_target.txt")
 
     record = {

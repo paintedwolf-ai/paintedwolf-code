@@ -67,10 +67,29 @@ func TestWireBudgetRetainsNestedSpillReferences(t *testing.T) {
 }
 
 func TestWireSpillAcceptsAlreadyFittingStructuredResidue(t *testing.T) {
-	content := "{\n" + strings.Repeat(" ", 2000) + `"available":true,"sequence":9007199254740993}`
-	out := WireSpillToolOutput(t.Context(), t.TempDir(), Screened(content), 1000, 0)
-	if out.RejectCode != "" || out.SpillPath == "" || len(out.Preview) > 1000 || !strings.Contains(out.Preview, "9007199254740993") {
-		t.Fatalf("fitting residue rejected or changed facts: %+v", out)
+	dir := t.TempDir()
+	for _, sequence := range []int64{9007199254740993, -9007199254740993} {
+		body, err := json.Marshal(map[string]any{"available": true, "sequence": sequence})
+		testutil.FailErr(t, "marshal body", err)
+		content := "{" + strings.Repeat(" ", 2000) + string(body[1:])
+		out := WireSpillToolOutput(t.Context(), dir, Screened(content), 1000, 0)
+		if !out.RejectCode.IsZero() || out.SpillPath == "" || !out.Truncated || len(out.Preview) > 1000 {
+			t.Fatalf("fitting residue not delivered: %+v", out)
+		}
+		for _, item := range []struct{ body, path string }{
+			{out.Preview, out.SpillPath},
+			{readSpill(t, dir, out.SpillPath), ""},
+		} {
+			var decoded struct {
+				Available bool
+				Sequence  int64
+				Path      string `json:"wire_spill_path"`
+			}
+			testutil.FailErr(t, "decode residue", json.Unmarshal([]byte(item.body), &decoded))
+			if !decoded.Available || decoded.Sequence != sequence || decoded.Path != item.path {
+				t.Fatalf("wire or retained facts changed: %+v", decoded)
+			}
+		}
 	}
 }
 

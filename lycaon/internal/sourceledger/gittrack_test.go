@@ -291,7 +291,7 @@ func TestReadVersionGitSourceNamesTheCommit(t *testing.T) {
 	src, err := store.History.ReadVersionGitSource(ctx, "p1", gitVersionID)
 	testutil.FailErr(t, "read git source", err)
 	if src.Commit != "bbb" || src.RootID != "r1" || src.Path != "swapped.txt" ||
-		src.State != "content" || src.FileID != fileID || src.SHA256 == "" {
+		src.State != api.SourceVersionStateContent || src.FileID != fileID || src.SHA256 == "" {
 		t.Fatalf("git source = %+v", src)
 	}
 

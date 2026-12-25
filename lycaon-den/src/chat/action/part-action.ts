@@ -2,6 +2,7 @@ import type { ActionDescriptor } from "../../api/types.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import { commandActivityStatus } from "../tool/command-activity-facts.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
+import { catalogOwn, presentedToolName } from "../tool/presented-tool-name.ts";
 import { TOOL_ACTION_LABELS } from "../tool/tool-presentation.generated.ts";
 import { combineSourceObservations, mergeActions, withSourceObservation, type CardAction } from "./action-merge.ts";
 
@@ -31,7 +32,7 @@ export function partAction(part: ToolPartView): CardAction | undefined {
  */
 export function pendingAction(part: ToolPartView): CardAction {
   return {
-    label: TOOL_ACTION_LABELS[part.tool.toLowerCase()] ?? part.tool,
+    label: catalogOwn(TOOL_ACTION_LABELS, presentedToolName(part.tool)) ?? part.tool,
     status: part.status === "completed" ? "done" : part.status,
     ran: { text: part.title?.trim() || part.tool, noun: "target" },
     facts: [],

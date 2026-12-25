@@ -1,6 +1,7 @@
 import { LycaonApiError } from "../../api/http.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { workspaceMismatchId } from "./source-workspace-identity.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 const WORKSPACE_SYNC_RETRYING = "Editor sync is unavailable — retrying…";
 
@@ -15,7 +16,7 @@ export const WORKSPACE_IDENTITY_RECONCILE_LIMIT = 3;
 /** Transport gaps and an in-progress root transition can settle without user action. */
 export function workspaceLookupRetryable(err: unknown): boolean {
   return err instanceof BackendTransportError ||
-    (err instanceof LycaonApiError && err.code === "project_mutation_in_progress");
+    (err instanceof LycaonApiError && err.code === API_ERROR_CODE.PROJECT_MUTATION_IN_PROGRESS);
 }
 
 /** Hides transport details from workspace errors. */
@@ -32,7 +33,7 @@ export function workspaceFaultMessage(err: unknown): string {
 export const WORKSPACE_PROJECT_MUTATION_WAITING = "Project changes are still in progress — waiting…";
 
 export function workspaceRetryMessage(err: unknown): string {
-  return err instanceof LycaonApiError && err.code === "project_mutation_in_progress"
+  return err instanceof LycaonApiError && err.code === API_ERROR_CODE.PROJECT_MUTATION_IN_PROGRESS
     ? WORKSPACE_PROJECT_MUTATION_WAITING
     : WORKSPACE_SYNC_RETRYING;
 }

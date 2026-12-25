@@ -1,8 +1,30 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
-import { switchSession, type JumpDeps } from "./harness-jump.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openSearch, switchSession, type JumpDeps } from "./harness-jump.ts";
+import {
+  resetContributionStoreForTest,
+  seedContributionFrameForTest,
+} from "../../contributions/contribution-store.ts";
+import { STOCK_FRAME } from "../../contributions/stock-frame.generated.ts";
+import { seedStockFrame, stockBindingId } from "../../contributions/stock-frame-test.ts";
+import {
+  resetShortcutPrefsForTests,
+  saveShortcutOverride,
+} from "../../settings/system/shortcut-prefs.ts";
+import {
+  attachDispatcher,
+  registerCommandHandler,
+  resetDispatcherForTests,
+} from "../../shortcuts/dispatcher.ts";
 
-afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  document.body.replaceChildren();
+  resetShortcutPrefsForTests();
+  resetDispatcherForTests();
+  resetContributionStoreForTest();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 it("selects a stage's other chat, then activates that selected row to show the conversation", async () => {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -32,4 +54,161 @@ it("selects a stage's other chat, then activates that selected row to show the c
   };
   expect(await switchSession(deps, "next")).toMatchObject({ ok: true, state: { sessionId: "next" } });
   expect(click).toHaveBeenCalledTimes(2);
+});
+
+function mountVisibleCrossbar(): HTMLDivElement {
+  const el = document.createElement("div");
+  el.setAttribute("data-testid", "crossbar");
+  el.getClientRects = () =>
+    [
+      {
+        left: 0,
+        top: 0,
+        width: 400,
+        height: 300,
+        right: 400,
+        bottom: 300,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      },
+    ] as unknown as DOMRectList;
+  document.body.appendChild(el);
+  return el;
+}
+
+describe("openSearch", () => {
+  it("returns open immediately without dispatching when crossbar is already open", async () => {
+    mountVisibleCrossbar();
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    try {
+      expect(await openSearch()).toEqual({ ok: true, state: "open" });
+      expect(onKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onKeyDown);
+    }
+  });
+
+  it.each([
+    {
+      runtimePlatform: "macos" as const,
+      conflictingNavigator: { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" },
+      expectedMeta: true,
+      expectedCtrl: false,
+    },
+    {
+      runtimePlatform: "linux" as const,
+      conflictingNavigator: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" },
+      expectedMeta: false,
+      expectedCtrl: true,
+    },
+    {
+      runtimePlatform: "windows" as const,
+      conflictingNavigator: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" },
+      expectedMeta: false,
+      expectedCtrl: true,
+    },
+  ])(
+    "drives the real shortcut handler on $runtimePlatform even when navigator.platform conflicts",
+    async ({ runtimePlatform, conflictingNavigator, expectedMeta, expectedCtrl }) => {
+      seedStockFrame();
+      vi.stubEnv("TAURI_ENV_PLATFORM", runtimePlatform);
+      vi.stubGlobal("navigator", conflictingNavigator);
+
+      const detach = attachDispatcher();
+      const observed: KeyboardEvent[] = [];
+      const observer = (event: KeyboardEvent) => observed.push(event);
+      window.addEventListener("keydown", observer);
+      const unregister = registerCommandHandler("search.open", () => {
+        mountVisibleCrossbar();
+      });
+
+      try {
+        const result = await openSearch();
+        expect(result).toMatchObject({ ok: true });
+        expect(observed).toHaveLength(1);
+        expect(observed[0]!.key).toBe("k");
+        expect(observed[0]!.code).toBe("KeyK");
+        expect(observed[0]!.metaKey).toBe(expectedMeta);
+        expect(observed[0]!.ctrlKey).toBe(expectedCtrl);
+        expect(observed[0]!.defaultPrevented).toBe(true);
+      } finally {
+        unregister();
+        window.removeEventListener("keydown", observer);
+        detach();
+      }
+    },
+  );
+
+  it("dispatches a remapped search binding through the real shortcut handler", async () => {
+    seedStockFrame();
+    vi.stubEnv("TAURI_ENV_PLATFORM", "linux");
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)",
+    });
+    expect(await saveShortcutOverride(stockBindingId("search-open"), "Mod+J")).toEqual({
+      ok: true,
+    });
+
+    const detach = attachDispatcher();
+    const observed: KeyboardEvent[] = [];
+    const observer = (event: KeyboardEvent) => observed.push(event);
+    window.addEventListener("keydown", observer);
+    const unregister = registerCommandHandler("search.open", () => {
+      mountVisibleCrossbar();
+    });
+
+    try {
+      const result = await openSearch();
+      expect(result).toMatchObject({ ok: true });
+      expect(observed).toHaveLength(1);
+      expect(observed[0]!.key).toBe("j");
+      expect(observed[0]!.code).toBe("KeyJ");
+      expect(observed[0]!.metaKey).toBe(false);
+      expect(observed[0]!.ctrlKey).toBe(true);
+      expect(observed[0]!.defaultPrevented).toBe(true);
+    } finally {
+      unregister();
+      window.removeEventListener("keydown", observer);
+      detach();
+    }
+  });
+
+  it("fails clearly without dispatching keydown when the contribution frame is absent", async () => {
+    resetContributionStoreForTest();
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    try {
+      expect(await openSearch()).toEqual({
+        ok: false,
+        error: "no active search shortcut binding",
+      });
+      expect(onKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onKeyDown);
+    }
+  });
+
+  it("fails clearly without dispatching keydown when search has no active binding in the frame", async () => {
+    const searchBindingId = stockBindingId("search-open");
+    seedContributionFrameForTest({
+      ...STOCK_FRAME,
+      binding_defaults: STOCK_FRAME.binding_defaults.filter(
+        (row) => row.active !== searchBindingId,
+      ),
+    });
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    try {
+      expect(await openSearch()).toEqual({
+        ok: false,
+        error: "no active search shortcut binding",
+      });
+      expect(onKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onKeyDown);
+    }
+  });
 });

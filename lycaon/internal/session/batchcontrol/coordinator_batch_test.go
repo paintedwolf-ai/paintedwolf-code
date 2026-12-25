@@ -83,3 +83,28 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 		t.Fatal("synthesizing batch retained timer backstop")
 	}
 }
+
+func TestUnknownWorkerReadNeverDisarmsOrTransitionsBatch(t *testing.T) {
+	f := &reconcileFixture{
+		t: t,
+		state: surface.ImplementSessionState{
+			BatchSeq:          7,
+			BatchPhase:        batch.PhaseSynthesize,
+			WorkerReadUnknown: true,
+		},
+	}
+	s := New(f, f, f, f, f)
+	s.SetWorkflow(f)
+	s.SetProgress(completedProgress{})
+	s.SetLoop(f)
+
+	s.Reconcile(t.Context(), "session")
+	s.DisarmTerminal(t.Context(), "session")
+	s.AcceptSynthesis(t.Context(), "session")
+	if f.disarmed {
+		t.Fatal("DisarmTerminal must not disarm timer backstop when worker state is unknown")
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("batch transitioned on unknown worker read: %v", f.events)
+	}
+}

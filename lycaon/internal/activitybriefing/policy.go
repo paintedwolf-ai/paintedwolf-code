@@ -42,7 +42,7 @@ type facts struct {
 	settled    bool
 }
 
-func (f facts) anyState(states ...string) bool {
+func (f facts) anyState(states ...wire.CommandActivityState) bool {
 	for _, activity := range f.activities {
 		for _, state := range states {
 			if activity.State == state {
@@ -53,7 +53,7 @@ func (f facts) anyState(states ...string) bool {
 	return false
 }
 
-func (f facts) allState(state string) bool {
+func (f facts) allState(state wire.CommandActivityState) bool {
 	for _, activity := range f.activities {
 		if activity.State != state {
 			return false
@@ -62,7 +62,7 @@ func (f facts) allState(state string) bool {
 	return len(f.activities) > 0
 }
 
-func (f facts) phase(phase string) bool {
+func (f facts) phase(phase wire.CommandActivityPhase) bool {
 	for _, activity := range f.activities {
 		if activity.Phase == phase {
 			return true
@@ -76,7 +76,7 @@ func (f facts) stepsDiffer() bool {
 	seen := map[string]bool{}
 	for _, activity := range f.activities {
 		for _, step := range activity.Steps {
-			seen[step.State] = true
+			seen[string(step.State)] = true
 		}
 	}
 	return len(seen) > 1
@@ -92,11 +92,11 @@ func decide(f facts) decision {
 		return decision{row: RowTool, change: settledChange}
 	}
 	switch {
-	case f.allState("refused"):
+	case f.allState(wire.CommandActivityStateRefused):
 		return decision{row: RowRefused, change: changeNothingRan}
-	case f.anyState("failed", "interrupted"):
+	case f.anyState(wire.CommandActivityStateFailed, wire.CommandActivityStateInterrupted):
 		return decision{row: RowFailed, change: settledChange}
-	case f.phase("execute"):
+	case f.phase(wire.CommandActivityPhaseExecute):
 		return decision{row: RowExecute, change: settledChange}
 	case f.settled && f.stepsDiffer():
 		return decision{row: RowMixedSteps, change: settledChange}

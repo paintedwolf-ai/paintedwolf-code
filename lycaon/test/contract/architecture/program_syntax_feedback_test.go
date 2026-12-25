@@ -33,7 +33,7 @@ func TestProgramSyntaxFeedbackUsesTypedSpansWithoutGuessedRepairs(t *testing.T) 
 			t.Run(tc.name, func(t *testing.T) {
 				_, err := commandsurfacetest.Admit(t, []byte(tc.source), commandsurface.ParseOptions{SourceName: "fixture.pw", Sourced: sourced})
 				rejection := toolcommand.ProgramSyntaxObservation("command", err)
-				if rejection == nil || rejection.Code != tc.code {
+				if rejection == nil || rejection.Code.String() != tc.code {
 					t.Fatalf("sourced=%t: rejection = %+v, want %s (parse error %v)", sourced, rejection, tc.code, err)
 				}
 				span := map[string]any{"source_start_byte": tc.start, "source_end_byte": tc.end, "source_line": tc.line, "source_column": tc.col}
@@ -56,9 +56,9 @@ func TestProgramSyntaxFeedbackUsesTypedSpansWithoutGuessedRepairs(t *testing.T) 
 						t.Fatalf("sourced=%t: limit facts = %+v, want %s in bytes", sourced, rejection.Data, wantLimit)
 					}
 				}
-				out, err := formatter.Format(rejection.Code, rejection.Data)
+				out, err := formatter.Format(rejection.Code.String(), rejection.Data)
 				contractcheck.FailErr(t, "render syntax feedback", err)
-				if !strings.Contains(out, "Code: "+rejection.Code) {
+				if !strings.Contains(out, "Code: "+rejection.Code.String()) {
 					t.Fatalf("sourced=%t: feedback lost its code: %s", sourced, out)
 				}
 			})

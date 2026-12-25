@@ -5,17 +5,18 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const ReadReviewTool = "read_review"
-const ReadReviewInvalidCode = "READ_REVIEW_INVALID"
 
 func rejectReviewView(reason, field string) error {
-	return &toolrejection.ToolReject{Code: ReadReviewInvalidCode, Data: map[string]any{"reason": reason, "field": field}}
+	return &toolrejection.ToolReject{Code: policycode.ReadReviewInvalid, Data: map[string]any{"reason": reason, "field": field}}
 }
 
 // RegisterReadReviewTool registers read_review on reg.
@@ -29,6 +30,41 @@ func RegisterReadReviewTool(reg *tools.DefaultRegistry, view func(context.Contex
 		}
 		return view(ctx, args, tctx)
 	})
+}
+
+// ReviewSummary is what the active review phase covers and still needs.
+type ReviewSummary struct {
+	RunID              string            `json:"run_id"`
+	Phase              string            `json:"phase"`
+	Revision           string            `json:"revision"`
+	WorkIDs            map[string]string `json:"work_ids"`
+	Questions          json.RawMessage   `json:"questions"`
+	ReviewPrerequisite any               `json:"review_prerequisite"`
+}
+
+type reviewAssignmentItem struct {
+	AssignmentID      string   `json:"assignment_id"`
+	WorkID            string   `json:"work_id"`
+	Agent             string   `json:"agent"`
+	Purpose           string   `json:"purpose"`
+	JobStatus         string   `json:"job_status"`
+	Revision          string   `json:"revision"`
+	PredecessorJobIDs []string `json:"predecessor_job_ids"`
+}
+
+type reviewAssignmentsResult struct {
+	Assignments []reviewAssignmentItem `json:"assignments"`
+	NextCursor  string                 `json:"next_cursor"`
+}
+
+type reviewSubjectResult struct {
+	AssignmentID     string          `json:"assignment_id"`
+	Purpose          string          `json:"purpose"`
+	CoverageRequired bool            `json:"coverage_required"`
+	Revision         string          `json:"revision"`
+	Facts            json.RawMessage `json:"facts"`
+	Candidate        json.RawMessage `json:"candidate"`
+	NextCursor       string          `json:"next_cursor"`
 }
 
 // View exposes bounded workflow review context through read_review.
@@ -84,66 +120,36 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 	}
 	switch view {
 	case "summary":
-		manifest, err := m.Resolver.ForRun(ctx, run)
+		summary, err := m.Summary(ctx, run)
 		if err != nil {
 			return "", err
 		}
-		phase, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || phase.ReviewLoop == nil {
+		if summary == nil {
 			return "", rejectReviewView("phase_not_review", "view")
 		}
-		vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
-		if err != nil {
-			return "", err
-		}
-		facts, err := m.Coverage.CoverageFacts(ctx, run, manifest)
-		if err != nil {
-			return "", err
-		}
-		agents, _ := runstate.EffectiveReviewAgents(run.CurrentPhase, *phase.ReviewLoop, vars)
-		work := map[string]string{}
-		for _, agent := range agents {
-			work[agent] = reviewWorkID(agent)
-		}
-		questions, err := reviewQuestions(vars, run.CurrentPhase)
-		if err != nil {
-			return "", err
-		}
-		for i := range questions {
-			questions[i].ReviewWorkID = questionReviewWorkID(questions[i].ID)
-		}
-		tasks, err := m.WorkerTasks(ctx, run.ID)
-		if err != nil {
-			return "", err
-		}
-		service := m
-		subject, err := service.subjectFromFacts(ctx, run, manifest, *phase.ReviewLoop, facts)
-		if err != nil {
-			return "", err
-		}
-		prerequisite, err := service.validate(ctx, run, *phase.ReviewLoop, *subject, tasks)
-		if err != nil {
-			return "", err
-		}
-		var nextAction any
-		if prerequisite != nil {
-			nextAction = prerequisite.Data
-		}
-		out = map[string]any{"run_id": run.ID, "phase": run.CurrentPhase, "revision": facts.Revision, "work_ids": work, "questions": questions, "review_prerequisite": nextAction}
+		out = summary
 	case "assignments":
 		bindings, err := m.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, cursor, 50)
 		if err != nil {
 			return "", err
 		}
-		rows := make([]map[string]any, 0, len(bindings))
+		rows := make([]reviewAssignmentItem, 0, len(bindings))
 		for _, b := range bindings {
-			rows = append(rows, map[string]any{"assignment_id": b.ID, "work_id": b.WorkID, "agent": b.Agent, "purpose": b.Purpose, "job_status": b.JobStatus, "revision": b.Subject.Facts.Revision, "predecessor_job_ids": b.PredecessorJobs})
+			rows = append(rows, reviewAssignmentItem{
+				AssignmentID:      b.ID,
+				WorkID:            b.WorkID,
+				Agent:             b.Agent,
+				Purpose:           string(b.Purpose),
+				JobStatus:         b.JobStatus,
+				Revision:          b.Subject.Facts.Revision,
+				PredecessorJobIDs: b.PredecessorJobs,
+			})
 		}
 		next := ""
 		if len(bindings) == 50 {
 			next = bindings[len(bindings)-1].ID
 		}
-		out = map[string]any{"assignments": rows, "next_cursor": next}
+		out = reviewAssignmentsResult{Assignments: rows, NextCursor: next}
 	case "subject":
 		binding, err := m.Records.ReviewBinding(ctx, id)
 		if err != nil {
@@ -165,10 +171,81 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 		}
 		facts := page.Facts.Obligations
 		facts = append(facts, page.Facts.Gaps...)
-		out = map[string]any{"assignment_id": id, "purpose": binding.Purpose, "coverage_required": binding.CoverageRequired, "revision": binding.Subject.Facts.Revision, "facts": facts, "candidate": page.Candidate, "next_cursor": next}
+		factsRaw, err := json.Marshal(facts)
+		if err != nil {
+			return "", err
+		}
+		candidateRaw, err := json.Marshal(page.Candidate)
+		if err != nil {
+			return "", err
+		}
+		out = reviewSubjectResult{
+			AssignmentID:     id,
+			Purpose:          string(binding.Purpose),
+			CoverageRequired: binding.CoverageRequired,
+			Revision:         binding.Subject.Facts.Revision,
+			Facts:            factsRaw,
+			Candidate:        candidateRaw,
+			NextCursor:       next,
+		}
 	default:
 		return "", rejectReviewView("unknown_view", "view")
 	}
 	raw, err := json.Marshal(out)
 	return string(raw), err
+}
+
+// Summary returns run's review summary, or nil when its phase holds no review.
+func (m *Assignments) Summary(ctx context.Context, run *api.WorkflowRun) (*ReviewSummary, error) {
+	manifest, err := m.Resolver.ForRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	phase, ok := manifest.PhaseByID(run.CurrentPhase)
+	if !ok || phase.ReviewLoop == nil {
+		return nil, nil
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := m.Coverage.CoverageFacts(ctx, run, manifest)
+	if err != nil {
+		return nil, err
+	}
+	agents, _ := runstate.EffectiveReviewAgents(run.CurrentPhase, *phase.ReviewLoop, vars)
+	work := make(map[string]string, len(agents))
+	for _, agent := range agents {
+		work[agent] = reviewWorkID(agent)
+	}
+	questions, err := reviewQuestions(vars, run.CurrentPhase)
+	if err != nil {
+		return nil, err
+	}
+	for i := range questions {
+		questions[i].ReviewWorkID = questionReviewWorkID(questions[i].ID)
+	}
+	questionsRaw, err := json.Marshal(questions)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := m.WorkerTasks(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	subject, err := m.subjectFromFacts(ctx, run, manifest, *phase.ReviewLoop, facts)
+	if err != nil {
+		return nil, err
+	}
+	prerequisite, err := m.validate(ctx, run, *phase.ReviewLoop, *subject, tasks)
+	if err != nil {
+		return nil, err
+	}
+	summary := &ReviewSummary{
+		RunID: run.ID, Phase: run.CurrentPhase, Revision: facts.Revision, WorkIDs: work, Questions: questionsRaw,
+	}
+	if prerequisite != nil {
+		summary.ReviewPrerequisite = prerequisite.Data
+	}
+	return summary, nil
 }

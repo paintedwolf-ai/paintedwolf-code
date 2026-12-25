@@ -2,28 +2,35 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"maps"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Approvals) awaitApproval(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
-	tc tools.ToolContext,
+	tcPtr *tools.ToolContext,
 	approvalResult *hitl.ApprovalResult,
 	confReq confine.Request,
 ) (map[string]any, error) {
-	targets := nativePathTargets(tool, args, tc)
+	tc := *tcPtr
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
@@ -34,9 +41,9 @@ func (e *Approvals) awaitApproval(
 			Tool:               tool,
 			EntryTool:          tc.Invocation.EntryTool,
 			Args:               args,
-			Files:              append(filesForAction(tool, args, targets), policyWritePaths(confReq)...),
+			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
-			NativePathTargets:  targets,
+			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
@@ -55,8 +62,7 @@ func (e *Approvals) awaitApproval(
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            append([]string(nil), tc.Socket.SocketScopes...),
-			SocketGrantStates:       append([]string(nil), tc.Socket.SocketGrantStates...),
+			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
 			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{
@@ -84,20 +90,26 @@ func (e *Approvals) awaitApproval(
 	}
 	if action.Invocation.BoundStages != nil {
 		action.Presentation.Command = strings.Join(action.Invocation.BoundCommands(), " | ")
-	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
+	} else if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
-	} else if tool == "python" {
-		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
-			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
-				action.Presentation.Command = abs
-			} else {
-				action.Presentation.Command = script
-			}
-		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
-			action.Presentation.Command = "-m " + mod
+	} else if toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
+		validated, err := projectpaths.ValidatePythonToolArgs(args)
+		if err != nil {
+			return nil, err
 		}
+		boundInv, err := projectpaths.BindPythonApproval(ctx, tc, validated)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case boundInv.HasScript:
+			action.Presentation.Command = boundInv.Script.GuestPath
+		case validated.Mode == pythoncatalog.ModeModule:
+			action.Presentation.Command = "-m " + validated.Module
+		}
+		tcPtr.Host.BoundPython = &boundInv
 	}
-	if tool == "command_stop" && e.backgroundCommand != nil {
+	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)
 		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
 	}
@@ -166,12 +178,117 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
+}
+
+// ApproveRecordsKinds raises one production approval card covering the exact
+// requested record kinds for this invocation, with no grant beyond this call.
+func (e *Approvals) ApproveRecordsKinds(
+	ctx context.Context,
+	tc tools.ToolContext,
+	kinds []recordrelations.Kind,
+	rels []recordrelations.Name,
+) error {
+	if e == nil || e.checkpointMgr == nil {
+		return fmt.Errorf("records approval review unavailable")
+	}
+	if len(kinds) == 0 {
+		return nil
+	}
+	kindLabels := make([]string, 0, len(kinds))
+	targets := make([]hitl.ApprovalTarget, 0, len(kinds))
+	for _, k := range kinds {
+		kindLabels = append(kindLabels, string(k))
+		targets = append(targets, hitl.ApprovalTarget{Kind: api.ApprovalTargetKindRecords, Label: string(k)})
+	}
+	relLabels := make([]string, 0, len(rels))
+	for _, r := range rels {
+		relLabels = append(relLabels, string(r))
+	}
+	subject := strings.Join(kindLabels, ",")
+	tool := strings.TrimSpace(tc.Invocation.EntryTool)
+	if tool == "" {
+		tool = "sqlite3"
+	}
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: tool, EntryTool: tc.Invocation.EntryTool},
+		Scope: hitl.ActionScope{
+			ProjectID:     tc.Identity.ProjectID,
+			SessionID:     tc.Identity.SessionID,
+			RootSessionID: tc.ChatSessionID(),
+		},
+		Resources: hitl.ActionResources{
+			ApprovalCategory: string(settings.ApprovalCategoryRecords),
+			ApprovalSubject:  subject,
+		},
+	}
+	title := fmt.Sprintf("Allow reading %s host records", strings.Join(kindLabels, ", "))
+	option := hitl.ApprovalOption{
+		ID:             "approve_records_once",
+		Kind:           hitl.ApprovalOptionCurrentAction,
+		Rung:           hitl.ApprovalRungOnce,
+		Title:          hitl.TitleAllowOnce,
+		Coverage:       "only the requested record kinds for this call",
+		ExpiresWhen:    hitl.ExpiresAfterThisAction,
+		ReaskWhen:      hitl.ReaskWhenActionRunsAgain,
+		DecisionAction: "approve",
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityCurrentAction}},
+	}
+	plan, err := hitl.NewApprovalPlan(
+		action,
+		hitl.ApprovalStagePreSpawn,
+		hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: title, Targets: targets},
+		hitl.ApprovalPresentation{
+			Action:  "Read host records",
+			Tool:    tool,
+			Command: strings.Join(relLabels, ", "),
+			Impact:  "Reads host record relations for the approved kinds in this call only",
+			Gate:    api.GateUserRule,
+			Cited: []hitl.PresentedFact{{
+				Gate:   api.GateUserRule,
+				Key:    "records_kinds",
+				Value:  subject,
+				Source: "approval_rules",
+			}},
+		},
+		[]api.ApprovalGate{api.GateUserRule},
+		[]hitl.ApprovalOption{option},
+		hitl.FaceContext{},
+	)
+	if err != nil {
+		return err
+	}
+	final, err := e.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
+		Action:                 action,
+		Plan:                   plan,
+		Title:                  title,
+		ToolCallID:             tc.Identity.ToolCallID,
+		ProjectID:              tc.Identity.ProjectID,
+		SkipGrantOfferAutofill: true,
+		Presence:               tc.Effects.Presence,
+	})
+	if err != nil {
+		return err
+	}
+	if hitl.CheckpointAuthorizes(final) {
+		recordAuthorizedCheckpoint(ctx, action, final)
+		return nil
+	}
+	switch final.Status {
+	case hitl.DecisionStatusExpired:
+		return e.approvalRefusal(policycode.ApprovalExpired)
+	case hitl.DecisionStatusCanceled:
+		return e.approvalRefusal(policycode.ApprovalCanceled)
+	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
+		return errors.Join(recordrelations.ErrAskDenied, e.approvalRefusal(policycode.ApprovalDenied))
+	default:
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
 }

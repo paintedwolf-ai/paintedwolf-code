@@ -278,6 +278,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/workers/{worker_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the worker workspace a job writes in
+         * @description Summary of the worker's own copy of the project that holds this job's
+         *     writes, for links that name only the job. Computed from database facts
+         *     and volume stats; takes no lease and rebuilds nothing. A job without
+         *     its own copy of the project (one that reads the shared project tree or
+         *     reviews a result) has no worker workspace.
+         */
+        get: operations["getWorkerJobWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -2233,7 +2257,9 @@ export interface paths {
          *     nearest configuration file between the path's directory and the root.
          *     A nearer configuration the host cannot read, such as a JavaScript
          *     file, means that tool declares nothing for the path. The file itself
-         *     need not exist; unrecognized keys and values are ignored.
+         *     need not exist; unrecognized keys and values are ignored. When
+         *     `root_id` matches the project's outside root, returns 200 with empty
+         *     `sources`.
          */
         get: operations["getProjectSourceFormatSettings"];
         put?: never;
@@ -4128,6 +4154,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/model-rule-warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List device model rules skipped until repaired
+         * @description Returns each model_thinking, model_cutoff and model_prompt_cache rule in providers.local.yaml that the host skipped, by table, position and reason. Selector values stay private.
+         */
+        get: operations["listModelRuleWarnings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/{provider_id}": {
         parameters: {
             query?: never;
@@ -4413,7 +4459,7 @@ export interface paths {
         head?: never;
         /**
          * Apply model-policy slot assignments
-         * @description Omitted slots stay stored. A present key, including an empty ref, is the assignment.
+         * @description Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. Rejected role assignments include role, provider_id, model and reject_code in error details. The message explains the failure. Discovery outages retain provider_catalog_unavailable and are retryable.
          */
         patch: operations["updateModelPolicySettings"];
         trace?: never;
@@ -5914,10 +5960,22 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List agent watches and person-owned standing watches for a project */
-        get: operations["listProjectWatches"];
+        /** Get the project watch snapshot */
+        get: operations["getProjectWatchSnapshot"];
         put?: never;
-        /** Create a person-owned standing watch in a project */
+        /**
+         * Create a person-owned standing watch in a project
+         * @description A run consumes one daily start when its prompt is admitted. The allowance
+         *     resets at watch-local midnight. A zone change defers the current reset to
+         *     the first midnight in the new zone at or after the previous reset time.
+         *
+         *     The daily estimate assumes the current schedule and configured limits.
+         *     Actual charges can differ. A priced run counts estimated provider usage
+         *     from its own chat turn, workers and checkpoint continuations. Paid calls
+         *     already in flight can finish above the limit. Missing or unpriced usage
+         *     stops further paid calls. Allowing unpriced execution disables the run
+         *     limit and leaves the cumulative session ceiling in effect.
+         */
         post: operations["createStandingWatch"];
         delete?: never;
         options?: never;
@@ -5936,7 +5994,12 @@ export interface paths {
         get: operations["getProjectWatch"];
         put?: never;
         post?: never;
-        /** Delete a standing watch and its stored run history */
+        /**
+         * Remove a standing watch from the project and cancel future starts
+         * @description Deleting a watch preserves its chats and their origin. Admitted work
+         *     keeps its slot and spend guard until it settles. The host clears prompt
+         *     and gate snapshots after the completed-run retention window.
+         */
         delete: operations["deleteStandingWatch"];
         options?: never;
         head?: never;
@@ -6089,6 +6152,8 @@ export interface components {
             owner: string;
             digest: string;
             worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
             table: string;
             adopt: boolean;
             /** Format: int64 */
@@ -6097,7 +6162,17 @@ export interface components {
             destination_generation: number;
             partial: boolean;
         };
+        /** @description The workers whose tables this page could not offer. */
+        InvestigationCoverage: {
+            gaps: components["schemas"]["InvestigationGap"][];
+        };
+        /** @description A worker of this chat whose tables could not be read, reported on the page that reaches it. */
+        InvestigationGap: {
+            worker: string;
+            reason: components["schemas"]["DatabaseGapReason"];
+        };
         InvestigationOptions: {
+            coverage: components["schemas"]["InvestigationCoverage"];
             next_cursor?: string;
             offers: components["schemas"]["InvestigationOffer"][];
         };
@@ -6306,7 +6381,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -6452,8 +6530,7 @@ export interface components {
             /** @description Latest 1-based round ordinal when at least one round exists. */
             round?: number;
             scope_mode?: string;
-            /** @description Derived workspace state for this worker (shared, retained, preparing, refreshed, reset, recovering). */
-            workspace_state?: string;
+            workspace_state?: components["schemas"]["WorkerRosterWorkspaceState"];
             state: components["schemas"]["WorkerState"];
             reason?: components["schemas"]["WorkerStateReason"];
             /** @description Derived display label for state and reason. */
@@ -6555,7 +6632,16 @@ export interface components {
         /** @enum {string} */
         WakeState: "received" | "queued" | "deferred" | "delivered" | "consumed" | "routed_to_wait" | "held" | "skipped" | "denied" | "dropped" | "superseded";
         /** @enum {string} */
-        WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
+        WatchConditionKind: "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "scan_done" | "process_done" | "http_ready" | "port_ready" | "worker_decision_needed" | "worker_failed" | "process_output" | "file_change" | "git_ref" | "timer";
+        /** @enum {string} */
+        WatchGateKind: "file_change" | "git_ref";
+        /**
+         * @description Where a standing watch run delivers its work.
+         * @enum {string}
+         */
+        StandingWatchTargetKind: "new_chat" | "existing_chat";
+        /** @enum {string} */
+        WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "duplicate" | "turn_settled" | "defect";
         /** @enum {string} */
         TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
         /** @enum {string} */
@@ -6704,6 +6790,31 @@ export interface components {
              * @description How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.
              */
             silence_ms?: number;
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+             */
+            seq?: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks. */
+            epoch?: string;
+            wait_phase?: components["schemas"]["LLMCallWaitPhase"];
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+             */
+            next_retry_at?: string;
+            /** @description Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs. */
+            writes?: number;
+            /** @description 1-based ordinal of a future attempt scheduled during backoff before its request write occurs. */
+            scheduled_attempt?: number;
+            terminal_cause?: components["schemas"]["LLMCallTerminalCause"];
+            /** @description True on a terminal failure when a request was written on the wire without receiving response headers. */
+            uncertain_delivery?: boolean;
         };
         /** @description One session-scoped host activity lease. The active edge opens the lease and the done edge with the same activity_id closes it. Further active edges replace measured progress on that lease; arguments remain on the canonical transcript tool call. A lease outlives the turn that opened it: an awaiting_wake lease spans an idle session, so a client closes leases on their done edge or an authoritative session activity snapshot, never on a session status change. */
         ActivityEvent: {
@@ -6730,7 +6841,37 @@ export interface components {
             decision_trigger?: components["schemas"]["TurnLoadTrigger"];
             /** @description Present only on indexing_credentials. */
             indexing?: components["schemas"]["CredentialIndexingProgress"];
+            /**
+             * Format: uuid
+             * @description Turn identifier correlated with this activity lease, when known.
+             */
+            turn_id?: string;
+            /**
+             * Format: uuid
+             * @description Turn attempt identifier correlated with this activity lease, when known.
+             */
+            attempt_id?: string;
+            /**
+             * Format: uuid
+             * @description Model or utility call identifier correlated with this activity lease, when known.
+             */
+            call_id?: string;
+            /** @description Call role that opened or joined this activity lease. */
+            role: components["schemas"]["ActivityCallRole"];
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+             */
+            seq: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. */
+            epoch: string;
+            /** @description Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing. */
+            local_phase?: components["schemas"]["ActivityLocalPhase"];
+            /** @description True when a required local preparation child crossed the no-progress stall threshold. */
+            stalled?: boolean;
         };
+        /** @enum {string} */
+        JobLiveness: "active" | "unknown";
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
          * @enum {string}
@@ -6738,8 +6879,7 @@ export interface components {
         BackgroundProcessTerminationReason: "exited" | "timed_out" | "stopped_by_agent" | "stopped_by_user" | "chat_deleted" | "project_deleted" | "root_detached" | "app_quit" | "worker_completed" | "worker_canceled";
         /** @description The settled command activity, including handled nonzero exits. */
         BackgroundProcessActivity: {
-            /** @enum {string} */
-            state: "completed" | "failed" | "refused" | "interrupted";
+            state: components["schemas"]["CommandActivityState"];
             outcome: string;
         };
         BackgroundProcessEvent: {
@@ -6754,6 +6894,7 @@ export interface components {
              */
             end_offset: number;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
@@ -6765,6 +6906,7 @@ export interface components {
             output?: components["schemas"]["BackgroundProcessOutput"];
             process_id: string;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             stages?: components["schemas"]["BackgroundProcessStage"][];
             exit_code?: number;
             activity?: components["schemas"]["BackgroundProcessActivity"];
@@ -6796,6 +6938,7 @@ export interface components {
             process_id: string;
             chunks: components["schemas"]["BackgroundProcessChunk"][];
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             /** @description Earlier output was evicted from the host buffer or cut from this snapshot. */
             truncated?: boolean;
             exit_code?: number;
@@ -6842,6 +6985,7 @@ export interface components {
             stop_requested: boolean;
             /** @description True until the host has observed terminal process state. Wait for the process event instead of repeating stop. */
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
@@ -6867,6 +7011,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
@@ -6886,10 +7031,11 @@ export interface components {
             /** Format: uuid */
             session_id: string;
             /** @enum {string} */
-            action: "started" | "ports_changed" | "ended";
+            action: "started" | "ports_changed" | "liveness_changed" | "ended";
             /** Format: int64 */
             revision: number;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             ports?: string[];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
@@ -7060,6 +7206,8 @@ export interface components {
             workers: components["schemas"]["CostBreakdown"];
             /** @description Summarizer utility calls (compaction, curate, commit draft, and similar). */
             summarizer: components["schemas"]["CostBreakdown"];
+            /** @description Background prompt-cache refresh calls during host-managed waits. */
+            cache_refresh?: components["schemas"]["CostBreakdown"];
         };
         /** @enum {string} */
         CostScope: "session" | "project";
@@ -7077,6 +7225,8 @@ export interface components {
             workers: components["schemas"]["CostBreakdown"];
             /** @description Summarizer utility calls (compaction, curate, commit draft, and similar). */
             summarizer: components["schemas"]["CostBreakdown"];
+            /** @description Background prompt-cache refresh calls during host-managed waits. */
+            cache_refresh?: components["schemas"]["CostBreakdown"];
             estimate_coverage: components["schemas"]["CostEstimateCoverage"];
             /** @description Every pricing source represented in the estimate, sorted by source id. */
             pricing_provenance: components["schemas"]["CostPricingProvenance"][];
@@ -7231,10 +7381,20 @@ export interface components {
         /** @enum {string} */
         LLMCallStatus: "active" | "ok" | "error";
         /**
-         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), hold (turn-level wait), cooldown (slot), unreachable (the request never reached the provider), or silent (the provider took the request and sent no response headers), or empty_completion (the provider completed without assistant text or a tool call). The last three carry no HTTP status, so a client must not expect one alongside them.
+         * @description Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
          * @enum {string}
          */
-        LLMRetryReason: "status" | "capacity" | "hold" | "cooldown" | "unreachable" | "silent" | "empty_completion";
+        LLMCallWaitPhase: "awaiting_response" | "capacity_backoff";
+        /**
+         * @description Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
+         * @enum {string}
+         */
+        LLMCallTerminalCause: "ok" | "canceled" | "capacity_exhausted" | "response_header_timeout" | "uncertain_delivery" | "provider_error";
+        /**
+         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.
+         * @enum {string}
+         */
+        LLMRetryReason: "status" | "capacity" | "cooldown" | "unreachable" | "silent" | "empty_completion" | "interrupted";
         /**
          * @description append adds a new transcript row; patch replaces the row with the same message id.
          * @enum {string}
@@ -7308,6 +7468,8 @@ export interface components {
         BlueprintSummary: {
             /** Format: uuid */
             id: string;
+            /** @description Display label resolved from compatible workflows. */
+            label: string;
             title: string;
             /** @description Project-relative path under the overlay blueprints/ directory */
             path: string;
@@ -7392,6 +7554,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
+            /** @description The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty. */
+            leftover_draft_path?: string;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -7462,8 +7626,7 @@ export interface components {
             kind?: string;
         };
         FileBriefingSection: {
-            /** @enum {string} */
-            kind: "purpose" | "structure" | "key_behavior";
+            kind: components["schemas"]["FileBriefingSectionKind"];
             text: string;
         };
         FileBriefingResponse: {
@@ -7534,8 +7697,7 @@ export interface components {
             effect_ids?: string[];
         };
         SourceStepBriefingScope: {
-            /** @enum {string} */
-            kind: "file" | "command" | "git" | "outside";
+            kind: components["schemas"]["SourceStepBriefingScopeKind"];
             branch_id?: string;
             root_ids: string[];
             file_id?: string;
@@ -7620,8 +7782,7 @@ export interface components {
             cache_epoch: string;
             /** @description Decimal integer; zero only while absent. */
             revision: string;
-            /** @enum {string} */
-            status: "absent" | "idle" | "pending" | "complete" | "failed" | "canceled";
+            status: components["schemas"]["BriefingAttemptStatus"];
             attempt_id?: string;
             /** @enum {string} */
             attempt_trigger?: "automatic" | "manual";
@@ -7666,6 +7827,8 @@ export interface components {
             reason?: string;
             /** @description The excerpt submitted; absent for items that were not sent. */
             text?: string;
+            /** @description How the stored text reads; absent on records stored before the host declared it. */
+            text_form?: components["schemas"]["BriefingTextForm"];
         };
         BriefingRecordSection: {
             section_id: string;
@@ -7880,7 +8043,10 @@ export interface components {
             long_running_at?: string;
             long_running: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description Lifecycle of one code scan run.
+         * @enum {string}
+         */
         CodeScanStatus: "pending" | "running" | "complete" | "failed" | "timed_out" | "canceled" | "superseded";
         /** @enum {string} */
         ScanCategory: "security" | "sast" | "sca" | "container" | "secret" | "lint" | "types" | "style" | "license" | "custom";
@@ -7981,7 +8147,7 @@ export interface components {
             code: string;
             message: string;
             fix?: string;
-            severity?: string;
+            severity?: components["schemas"]["ScanGuidanceSeverity"];
             rule_id?: string;
             file?: string;
             line?: number;
@@ -8163,7 +8329,7 @@ export interface components {
              * @description Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
              */
             hit_id: string;
-            hit_kind: string;
+            hit_kind: components["schemas"]["SearchHitKind"];
             source: string;
             score?: number;
             /** Format: uuid */
@@ -8245,9 +8411,11 @@ export interface components {
          *     continuation; retrying the same query advances it.
          *     `symbol_budget`: a terminal declaration resource bound stopped discovery,
          *     so more declarations may match; retrying alone does not resolve it.
+         *     `watch_unproven`: a resumed multi-page scan continued without complete
+         *     ordered watch coverage, so changes on earlier pages may not be reflected.
          * @enum {string}
          */
-        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget";
+        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget" | "watch_unproven";
         SearchIssue: {
             executor: string;
             reason: components["schemas"]["SearchIssueReason"];
@@ -8267,6 +8435,11 @@ export interface components {
         };
         /** @enum {string} */
         SearchScopeMode: "global" | "current" | "slug";
+        /**
+         * @description Typed parse-error taxonomy returned by the search query compiler and consumed by Den's query linter.
+         * @enum {string}
+         */
+        SearchParseErrorKind: "syntax" | "empty_value" | "invalid_value";
         /** @enum {string} */
         SearchExportFormat: "jsonl" | "csv" | "sarif";
         /** @description Carries the same match flags as SearchRequest so an export reproduces exactly what the search view showed. */
@@ -8641,8 +8814,43 @@ export interface components {
          * @enum {string}
          */
         MessageLiveStatus: "streaming" | "complete";
+        /**
+         * @description How an action ended, as its result fact states it.
+         * @enum {string}
+         */
+        ActionResultOutcome: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "cancellation_requested" | "canceled";
         /** @enum {string} */
-        DraftStatus: "live" | "committed" | "withdrawn" | "rejected";
+        DraftStatus: "live" | "committed" | "step" | "withdrawn" | "rejected";
+        /**
+         * @description Lifecycle state of one command program receipt.
+         * @enum {string}
+         */
+        CommandProgramState: "running" | "waiting" | "completed" | "rejected" | "failed" | "interrupted";
+        /**
+         * @description What a command program's progress envelope did to the checklist.
+         * @enum {string}
+         */
+        CommandProgramProgressState: "unchanged" | "committed" | "rejected" | "unknown";
+        /**
+         * @description State of the progress envelope invocation inside one command program.
+         * @enum {string}
+         */
+        CommandProgressReceiptState: "running" | "unchanged" | "committed" | "rejected" | "unknown";
+        /**
+         * @description Lifecycle state of one host execution inside a command program.
+         * @enum {string}
+         */
+        CommandExecutionState: "prepared" | "waiting" | "running" | "completed" | "refused" | "failed" | "interrupted";
+        /**
+         * @description How one command activity, or one of its folded steps, stands.
+         * @enum {string}
+         */
+        CommandActivityState: "running" | "waiting" | "completed" | "refused" | "failed" | "interrupted" | "unknown";
+        /**
+         * @description Typed phase of one command activity. Folding and headline ranking compare this, never the display group.
+         * @enum {string}
+         */
+        CommandActivityPhase: "inspect" | "execute" | "mutate";
         DraftVersion: {
             version_index: number;
             body: string;
@@ -8872,6 +9080,15 @@ export interface components {
             continuations?: components["schemas"]["ActionContinuation"][];
             /** @description Current host work leases for this session. Omitted when no leases remain. */
             activities?: components["schemas"]["ActivityEvent"][];
+            /** @description Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active. */
+            active_llm_call?: components["schemas"]["LLMCallEvent"];
+            /**
+             * Format: int64
+             * @description Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+             */
+            active_llm_call_seq?: number;
+            /** @description Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts. */
+            active_llm_call_epoch?: string;
             transcript: components["schemas"]["SessionTranscriptPage"];
             progress: components["schemas"]["ProgressDigest"];
             turn_clock: components["schemas"]["TurnClock"];
@@ -8946,7 +9163,10 @@ export interface components {
             compaction_generation: number;
             oversized_chunks: number;
         };
-        /** @enum {string} */
+        /**
+         * @description Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
+         * @enum {string}
+         */
         SessionPosture: "spec" | "build" | "orchestrate" | "vet";
         /**
          * @description Capability ceiling for a root chat and its workers.
@@ -9108,10 +9328,12 @@ export interface components {
             action?: components["schemas"]["ActionDescriptor"];
             /** @description Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result. */
             card_facts?: components["schemas"]["ActionFact"][];
-            /** @description Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
+            /** @description Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
+            /** @description What an instruct_worker call did. */
+            instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
@@ -9176,11 +9398,8 @@ export interface components {
             source_coverage?: components["schemas"]["CommandFolderCoverage"][];
             /** @description source_observation: windows still settling when the result was published. */
             source_windows?: string[];
-            /**
-             * @description result: how the action ended.
-             * @enum {string}
-             */
-            outcome?: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "cancellation_requested" | "canceled";
+            /** @description result: how the action ended. */
+            outcome?: components["schemas"]["ActionResultOutcome"];
             /** @description result: process exit status. */
             exit_code?: number;
             /** @description result: HTTP response status. */
@@ -9460,8 +9679,26 @@ export interface components {
             session_ids: string[];
         };
         SessionDatabases: {
+            coverage: components["schemas"]["DatabaseCoverage"];
             entries: components["schemas"]["SessionDatabase"][];
         };
+        /** @description What the list left out. No gaps means every database the caller may see was read in full. */
+        DatabaseCoverage: {
+            gaps: components["schemas"]["DatabaseGap"][];
+        };
+        /** @description A database this caller may see that the list could not read in full. Databases the caller may not see are never reported. */
+        DatabaseGap: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            scope: components["schemas"]["DatabaseGapScope"];
+            reason: components["schemas"]["DatabaseGapReason"];
+        };
+        /** @enum {string} */
+        DatabaseGapReason: "recovery" | "limit" | "busy" | "writing" | "changed" | "unavailable";
+        /** @enum {string} */
+        DatabaseGapScope: "database" | "plans";
         SessionDatabase: {
             /** Format: uuid */
             root_id: string;
@@ -9712,7 +9949,7 @@ export interface components {
             trigger: components["schemas"]["TurnLoadTrigger"];
             /**
              * Format: uuid
-             * @description The user message that opened the turn the decision belongs to.
+             * @description The transcript message that opened the turn the decision belongs to: a person's prompt, a worker assignment, or a standing watch run's prompt.
              */
             opening_message_id: string;
             /** @description The model call that asked: the request_tools or skills_read call, or the loadable tool call of a tool_event. Omitted for a turn decision. */
@@ -9856,8 +10093,7 @@ export interface components {
         QueueMutateRequest: {
             /** @description Upgrade the session to Agent when sending queued prompts. */
             mode?: components["schemas"]["SessionMode"];
-            /** @enum {string} */
-            op?: "reorder" | "link" | "unlink" | "remove" | "update" | "hold" | "fire_now" | "send" | "cancel_send";
+            op?: components["schemas"]["QueueMutateOp"];
             /**
              * Format: int64
              * @description Queue revision the mutation was authored against; stale mutations are rejected atomically.
@@ -10338,7 +10574,7 @@ export interface components {
             managed_rules: components["schemas"]["ManagedApprovalRule"][];
             merged_from: string[];
             /** @description Effective ask-line (light|balanced|strict), after project overlay merge. */
-            approval_posture?: components["schemas"]["ApprovalPosture"];
+            approval_posture: components["schemas"]["ApprovalPosture"];
             /** @description Effective AI rationale toggle after merge. Default true. */
             ai_rationale_enabled: boolean;
             /** @description Effective never-ask override after merge. True means the approval layer is disabled outright — no discretionary, substrate, secret-screen, or detection asks. Global-only: a project overlay may restore asking but can never set this true. Default false. */
@@ -10559,7 +10795,7 @@ export interface components {
              * @description Credential source selected for this instance; environment hints are never a source.
              * @enum {string}
              */
-            credential_source?: "none" | "stored" | "ambient";
+            credential_source: "none" | "stored" | "ambient";
             /**
              * Format: date-time
              * @description When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
@@ -10591,7 +10827,10 @@ export interface components {
              * @enum {string}
              */
             catalog_status?: "ok" | "stale" | "unavailable";
+            /** @description True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability. */
+            bundled_runtime?: boolean;
             local_runtime?: components["schemas"]["LocalGenerationStatus"];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
             /**
              * @description Live /models discovery outcome for this list projection.
              * @enum {string}
@@ -10634,17 +10873,17 @@ export interface components {
         SetProviderCredentialRequest: {
             api_key: string;
         };
-        /** @description Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. */
+        /** @description Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own. */
         SettingsLimitsPatch: {
             /** @description Tool-loop iteration cap per prompt turn. */
             max_iterations?: number | null;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations?: number | null;
-            /** @description Tool results larger than this are truncated before LLM history append. */
+            /** @description Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies. */
             max_tool_result_bytes?: number | null;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean | null;
-            /** @description Per workflow run cap on coordinator loop wake cycles. */
+            /** @description Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window. */
             max_coordinator_loop_cycles?: number | null;
             /** @description Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds. */
             llm_turn_timeout_ms?: number | null;
@@ -10666,17 +10905,18 @@ export interface components {
             /** @description When true (default), a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling. */
             spend_soft_stop?: boolean | null;
         };
+        /** @description Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged. */
         SettingsLimitsResponse: {
             scope: components["schemas"]["SettingsScope"];
             /** @description Tool-loop iteration cap per prompt turn. */
             max_iterations: number;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations: number;
-            /** @description Tool results larger than this are truncated before LLM history append. */
+            /** @description Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. */
             max_tool_result_bytes: number;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean;
-            /** @description Per workflow run cap on coordinator loop wake cycles. */
+            /** @description Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset. */
             max_coordinator_loop_cycles?: number;
             /** @description Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds. */
             llm_turn_timeout_ms: number;
@@ -10701,7 +10941,7 @@ export interface components {
              */
             spend_soft_stop: boolean;
             merged_from: string[];
-            /** @description Present on project scope when the project's limits.yaml could not be applied. The limits shown are the device's, and the project's limits cannot be saved until the file is fixed. */
+            /** @description Present on project scope when the project's limits.yaml was not fully applied: an unreadable file, so the limits shown are the device's, or device-only keys, which are ignored while the file's spend guardrail applies. The project's limits cannot be saved until the file is fixed. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
         };
         ContentReviewRule: {
@@ -10920,8 +11160,8 @@ export interface components {
         CreateProviderRequest: {
             /** @description Instance id the caller chooses; unique among provider instances. */
             id: string;
-            /** @description Provider type for this instance, immutable afterward. Defaults to the instance id. */
-            kind?: string;
+            /** @description Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward. */
+            kind: string;
             /** @description Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived. */
             base_url?: string;
             /** @description Human-facing display name. Empty displays the instance id. */
@@ -10976,8 +11216,7 @@ export interface components {
             default_enabled?: boolean;
             configured: boolean;
             credential_present: boolean;
-            /** @enum {string} */
-            credential_source?: "none" | "stored" | "environment";
+            credential_source?: components["schemas"]["WebResearchCredentialSource"];
             credential_slot?: string;
             credential_rejected?: components["schemas"]["WebResearchCredentialRejection"];
             /** @description Catalog flag — when true, endpoint may use http and private/LAN addresses (still blocking loopback and link-local metadata). */
@@ -11031,8 +11270,13 @@ export interface components {
             status?: string;
             hint_code?: string;
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
+            /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
+            report_evaluated?: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description Where a worker job runs.
+         * @enum {string}
+         */
         ExecutionTarget: "local" | "runner";
         /** @enum {string} */
         SpawnReason: "initial" | "retry" | "human_request" | "closeout";
@@ -11054,8 +11298,7 @@ export interface components {
          */
         WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
         /**
-         * @description Lifecycle of a write overlay. Every transition is an explicit event
-         *     the coordinator can observe — there is no silent "skipped" state.
+         * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}
          */
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
@@ -11415,6 +11658,8 @@ export interface components {
             posture: string;
         };
         ComposeValidationError: {
+            /** @description Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body. */
+            path?: string;
             field: string;
             code: string;
             message: string;
@@ -11455,8 +11700,7 @@ export interface components {
             phase_surface_template?: string;
             phase_mode_refs?: string[];
             workflow_investigate_eligible?: boolean;
-            /** @enum {string} */
-            advance_when_gate_met?: "auto" | "coordinator";
+            advance_when_gate_met?: components["schemas"]["AdvanceWhenGateMet"];
             surface_profile?: string;
             /** @description The host holds the current phase until its obligations or topology legs settle; the coordinator only answers the person meanwhile. */
             phase_host_held?: boolean;
@@ -11479,11 +11723,7 @@ export interface components {
             phase_id: string;
             /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
-            /**
-             * @description Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-             * @enum {string}
-             */
-            response_type?: "text" | "single_choice" | "multi_choice" | "secret";
+            response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
             options?: string[];
             /** @description Whether a free-text answer outside options is accepted (choice asks). */
@@ -11528,11 +11768,8 @@ export interface components {
         SecretInputMeta: {
             name: string;
             purpose?: string;
-            /**
-             * @description Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
-             * @enum {string}
-             */
-            scope: "chat" | "project";
+            /** @description Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too. */
+            scope: components["schemas"]["ManagedSecretScope"];
             /**
              * Format: int64
              * @description Optional lifetime before the agent can no longer substitute the capability. Authenticated human reveal remains available for recovery, and this does not alter an external credential.
@@ -11695,21 +11932,27 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowTemplateParameter"];
             };
         };
+        /**
+         * @description The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+         * @constant
+         */
+        DefaultWorkflowId: "default";
         WatchCalendarSchedule: {
             days: ("every_day" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
             times: string[];
         };
         WatchCondition: {
-            /** @enum {string} */
-            kind: "process_done" | "process_output" | "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "worker_decision_needed" | "worker_failed" | "scan_done" | "http_ready" | "port_ready" | "timer" | "file_change" | "git_ref";
+            kind: components["schemas"]["WatchConditionKind"];
             process_id?: string;
             /** Format: int64 */
             cursor?: number;
             url?: string;
             host?: string;
             port?: number;
+            time_zone?: string;
             /** Format: int64 */
             delay_ms?: number;
+            /** @description A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset. */
             at?: string;
             /** Format: int64 */
             every_minutes?: number;
@@ -11721,16 +11964,14 @@ export interface components {
             ref?: string;
         };
         WatchGate: {
-            /** @enum {string} */
-            kind: "git_ref" | "file_change";
+            kind: components["schemas"]["WatchGateKind"];
             root_id?: string;
             path?: string;
             glob?: string;
             ref?: string;
         };
         StandingWatchTarget: {
-            /** @enum {string} */
-            kind: "new_chat" | "existing_chat";
+            kind: components["schemas"]["StandingWatchTargetKind"];
             /** Format: uuid */
             session_id?: string;
         };
@@ -11807,6 +12048,14 @@ export interface components {
             updated_at: string;
         };
         WatchRun: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            watch_state: components["schemas"]["WatchRunWatchState"];
+            /** Format: date-time */
+            reserved_at?: string;
             /** Format: uuid */
             run_id: string;
             /** Format: uuid */
@@ -11848,18 +12097,24 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes: number;
             target: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id: string;
             /** @description Model override. An empty value uses the project model when the watch runs. */
             model_id: string;
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
             allow_unpriced: boolean;
+            /**
+             * Format: date-time
+             * @description UTC instant when the current run allowance resets.
+             */
+            daily_reset_at?: string;
             daily_run_cap: number;
             time_zone: string;
             /** @enum {string} */
             state: "enabled" | "paused" | "disabled" | "completed";
             /** @enum {string|null} */
-            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "owner_access_revoked" | null;
+            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "source_unavailable" | "owner_access_revoked" | null;
             kept_from?: components["schemas"]["StandingWatchOrigin"];
             /** Format: date-time */
             next_run_at?: string | null;
@@ -11886,7 +12141,19 @@ export interface components {
             agent_watch?: components["schemas"]["AgentWatch"];
             standing_watch?: components["schemas"]["StandingWatch"];
         };
-        ProjectWatchListResponse: {
+        /**
+         * @description Watches and recent runs share an event position for reconciliation.
+         *     The owner filter selects watches. Agent-only snapshots return an
+         *     empty runs array. Spend estimates include all enabled standing watches in the project.
+         */
+        ProjectWatchSnapshot: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @description Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches. */
+            runs: components["schemas"]["WatchRun"][];
             watches: components["schemas"]["ProjectWatch"][];
             /** Format: int64 */
             daily_spend_cap_nano_usd: number;
@@ -11907,6 +12174,7 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11924,6 +12192,7 @@ export interface components {
             clear_gate?: boolean;
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11931,8 +12200,7 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
-            /** @enum {string} */
-            state?: "enabled" | "paused";
+            state?: components["schemas"]["StandingWatchUpdateState"];
         };
         StandingWatchRevisionRequest: {
             revision: number;
@@ -11945,9 +12213,12 @@ export interface components {
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
+            /** @description Clear the replacement gate. Do not send a gate with this option. */
+            clear_gate?: boolean;
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11955,7 +12226,10 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
+            /** @description Required when replacing a standing watch. Use the revision reviewed by the person. */
             revision?: number;
+            /** @description Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch. */
+            enable?: boolean;
         };
         KeepWatchResponse: {
             standing_watch: components["schemas"]["StandingWatch"];
@@ -11974,6 +12248,11 @@ export interface components {
             deleted: boolean;
         };
         WatchEvent: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
             /** @enum {string} */
             action: "updated" | "deleted";
             /** Format: uuid */
@@ -12002,7 +12281,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "database_access_changed" | "database_busy" | "database_limit_reached" | "database_damaged" | "database_commit_unconfirmed" | "database_source_refused" | "database_unreadable" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -12279,7 +12558,7 @@ export interface components {
             failed: number;
             refused: number;
             interrupted: number;
-            state: string;
+            state: components["schemas"]["CommandActivityState"];
             outcome: string;
         };
         CommandActivitySpan: {
@@ -12358,11 +12637,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             group: string;
-            /**
-             * @description Typed activity phase. Folding and headline ranking compare this, never the display group.
-             * @enum {string}
-             */
-            phase?: "inspect" | "execute" | "mutate";
+            /** @description Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group. */
+            headline_tier: number;
+            phase?: components["schemas"]["CommandActivityPhase"];
             label: string;
             subject: string;
             /** @description One-line screened process command for external processes and background launches; omitted for other activities. */
@@ -12371,8 +12648,7 @@ export interface components {
             job_handle?: string;
             directory?: string;
             outcome: string;
-            /** @enum {string} */
-            state: "running" | "waiting" | "completed" | "refused" | "failed" | "interrupted" | "unknown";
+            state: components["schemas"]["CommandActivityState"];
             status_code?: number;
             /** @description Number of executions of the primary structural operation. */
             repetitions?: number;
@@ -12436,13 +12712,11 @@ export interface components {
             catalog_digest: string;
             source_digest: string;
             source_ref: string;
-            /** @enum {string} */
-            state: "running" | "waiting" | "completed" | "rejected" | "failed" | "interrupted";
+            state: components["schemas"]["CommandProgramState"];
             status_code?: number;
             stop_code?: string;
             detail_ref: string;
-            /** @enum {string} */
-            progress_state: "unchanged" | "committed" | "rejected" | "unknown";
+            progress_state: components["schemas"]["CommandProgramProgressState"];
             progress_ref?: string;
             /** Format: date-time */
             started_at: string;
@@ -12469,6 +12743,11 @@ export interface components {
         };
         /** @enum {string} */
         WaitDeliveryState: "waiting" | "report_pending" | "delivering";
+        /**
+         * @description Closed reason why the credential indexer is running the current step.
+         * @enum {string}
+         */
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -12476,7 +12755,34 @@ export interface components {
             root_label: string;
             directories_visited: number;
             credential_files_read: number;
+            /** @description Closed reason why the current credential indexing step is running. */
+            step_reason?: components["schemas"]["CredentialIndexingStepReason"];
+            /**
+             * Format: int64
+             * @description Per-root step sequence. The host publishes no progress from a step older than the latest one.
+             */
+            step_sequence?: number;
+            /**
+             * Format: int64
+             * @description Monotonic cumulative directories visited across steps for this root lifetime.
+             */
+            cumulative_directories_visited?: number;
+            /**
+             * Format: int64
+             * @description Monotonic cumulative credential files read across steps for this root lifetime.
+             */
+            cumulative_credential_files_read?: number;
         };
+        /**
+         * @description Why a host activity lease exists on behalf of a call or background job.
+         * @enum {string}
+         */
+        ActivityCallRole: "coordinator" | "worker" | "utility" | "background";
+        /**
+         * @description Closed local preparation phase active or stalled before provider transport.
+         * @enum {string}
+         */
+        ActivityLocalPhase: "turn_preparation" | "message_assembly" | "tool_projection" | "policy_binding" | "history_read" | "history_fit" | "outbound_gate" | "credential_wait";
         /**
          * @description Structured source of model-visible content; independent of provider role.
          * @enum {string}
@@ -12506,6 +12812,8 @@ export interface components {
             source?: string;
             /** @description Optional MIME type for this text projection. */
             media_type?: string;
+            /** @description Family the host detected for a payload attachment. Absent on other parts. */
+            attachment_kind?: components["schemas"]["AttachmentKind"];
             /**
              * Format: uuid
              * @description Host-stamped visual derived from this attachment or path reference. Edit restoration keeps the original source part instead of relinking this derived image again.
@@ -12538,8 +12846,13 @@ export interface components {
             /** @description Inclusive 1-based last line of a path_file reference's scope. */
             end_line?: number;
         };
+        /**
+         * @description The host decision on a declared verification objective.
+         * @enum {string}
+         */
+        VerificationDecision: "verified" | "failed" | "unverified" | "skipped";
         ProgressVerification: {
-            status: string;
+            status: components["schemas"]["VerificationDecision"];
             reason?: string;
             receipt_id?: string;
             subject?: string;
@@ -12579,8 +12892,16 @@ export interface components {
             summary?: components["schemas"]["ProgressUpdateSummary"];
             initial: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+         * @enum {string}
+         */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
+        /**
+         * @description Where a managed secret may be used.
+         * @enum {string}
+         */
+        ManagedSecretScope: "chat" | "project";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
             phase_id?: string;
@@ -12646,14 +12967,14 @@ export interface components {
         /** @enum {string} */
         BlueprintTranscriptStatus: "proposed" | "awaiting_approval" | "approved" | "revised" | "superseded" | "rejected";
         /** @enum {string} */
-        BlueprintCardPhase: "drafting" | "ready" | "changed" | "approved" | "building" | "rejected";
+        BlueprintCardPhase: "drafting" | "ready" | "changed" | "approved" | "building" | "rejected" | "unknown";
         BlueprintMeta: {
             /** @description Project-relative path under the overlay blueprints/ directory */
             blueprint_path: string;
             revision: number;
             revision_key: string;
             status: components["schemas"]["BlueprintTranscriptStatus"];
-            /** @description Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. */
+            /** @description Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared. */
             phase: components["schemas"]["BlueprintCardPhase"];
             phase_label: string;
             blueprint_title: string;
@@ -12731,10 +13052,10 @@ export interface components {
             reason: string;
         };
         /**
-         * @description The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
+         * @description The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
          * @enum {string}
          */
-        CompletionReportDefectCode: "REPORT_FENCE_UNREADABLE" | "REPORT_DOCUMENT_INVALID" | "REPORT_CLAIM_UNREPORTED" | "REPORT_INVENTORY_UNACCOUNTED";
+        CompletionReportDefectCode: "REPORT_CLAIM_UNREPORTED" | "REPORT_DOCUMENT_INVALID" | "REPORT_FENCE_UNREADABLE" | "REPORT_INVENTORY_UNACCOUNTED";
         /** @description One document requirement a stored run report failed. */
         CompletionReportDefect: {
             code: components["schemas"]["CompletionReportDefectCode"];
@@ -12744,6 +13065,70 @@ export interface components {
             subjects?: string[];
             /** @description How many subjects there are; larger than the sample when it was capped. */
             count?: number;
+        };
+        /** @description Primary declared verification objective for the closeout. */
+        CompletionReportRequestedCheck: {
+            objective_id: string;
+            subject: string;
+            version?: string;
+            assertion?: string;
+            selector?: string;
+            expected?: string;
+            decision: components["schemas"]["VerificationDecision"];
+            reason?: string;
+        };
+        /**
+         * @description How a verification attempt relates to the declared objective.
+         * @enum {string}
+         */
+        VerificationRunDisposition: "exact" | "related" | "configured_project_check" | "observation";
+        /**
+         * @description How far a verification attempt ran.
+         * @enum {string}
+         */
+        VerificationExecutionState: "unstarted" | "running" | "executed" | "unknown";
+        /**
+         * @description The verdict a settled verification attempt observed.
+         * @enum {string}
+         */
+        VerificationObservedVerdict: "passed" | "failed" | "unverifiable" | "skipped";
+        /**
+         * @description Whether a recorded verification observation matches the session's current source revision and root.
+         * @enum {string}
+         */
+        VerificationSourceMatch: "current" | "different_source" | "unknown";
+        /**
+         * @description What a verification attempt covers, derived from its run disposition.
+         * @enum {string}
+         */
+        VerificationCoverage: "declared_objective" | "related_attempt" | "project_check" | "undeclared";
+        /** @description One host-observed verification attempt or check observation. */
+        CompletionReportVerificationAttempt: {
+            check_ref: string;
+            /** @description Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise. */
+            tool_call_id?: string;
+            display_name: string;
+            objective_id?: string;
+            subject?: string;
+            observed_version?: string;
+            objective_decision?: components["schemas"]["VerificationDecision"];
+            run_disposition: components["schemas"]["VerificationRunDisposition"];
+            execution_state: components["schemas"]["VerificationExecutionState"];
+            observed_verdict?: components["schemas"]["VerificationObservedVerdict"];
+            exit_code?: number;
+            assertion_satisfied?: boolean;
+            source_match: components["schemas"]["VerificationSourceMatch"];
+            coverage: components["schemas"]["VerificationCoverage"];
+            prior_user_intent?: boolean;
+            detail_ref?: string;
+            stale_reason?: string;
+            refusal_code?: string;
+        };
+        /** @description Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence. */
+        CompletionReportVerificationSummary: {
+            requested_check?: components["schemas"]["CompletionReportRequestedCheck"];
+            attempts: components["schemas"]["CompletionReportVerificationAttempt"][];
+            omitted_count: number;
         };
         /** @description Identity of a grounded completion report. Present on every message of kind completion_report. Only a run-scoped completion from a workflow with enabled reports can produce a PDF; session and phase completions are ordinary replies without document downloads. */
         CompletionReportMeta: {
@@ -12766,18 +13151,59 @@ export interface components {
             set_asides?: components["schemas"]["CompletionReportSetAside"][];
             /** @description Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted. */
             defects?: components["schemas"]["CompletionReportDefect"][];
+            /** @description Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot. */
+            verification_summary?: components["schemas"]["CompletionReportVerificationSummary"];
         };
+        /**
+         * @description Source of a web index warming operation.
+         * @enum {string}
+         */
+        IndexWarmingTrigger: "declared_url" | "search" | "search_seed" | "fetch" | "stack_warm" | "history_rewarm" | "starved_rewarm" | "bootstrap";
+        /**
+         * @description Work attempted while warming the web index.
+         * @enum {string}
+         */
+        IndexWarmingTier: "crawl" | "seed" | "crawl+seed";
+        /**
+         * @description Reason that web index warming could not complete.
+         * @enum {string}
+         */
+        IndexWarmingSkipKind: "discovery_busy" | "hourly_seed_cap" | "summarizer_unavailable" | "interactive_search_active" | "seed_failure";
         IndexWarmingMeta: {
-            trigger: string;
-            tier?: string;
+            trigger: components["schemas"]["IndexWarmingTrigger"];
+            tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
             /** Format: int64 */
             duration_ms?: number;
+            skip_kind?: components["schemas"]["IndexWarmingSkipKind"];
             skip_reason?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description The kind of effect a tool call has, which decides how it recovers.
+         * @enum {string}
+         */
+        InvocationLifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
+        /**
+         * @description Whether a tool call's effect can be undone.
+         * @enum {string}
+         */
+        InvocationReversibility: "reversible" | "recoverable" | "irreversible";
+        /**
+         * @description The proof a settled tool call keeps.
+         * @enum {string}
+         */
+        InvocationEvidencePolicy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
+        /**
+         * @description How a tool call left unfinished is settled after a restart.
+         * @enum {string}
+         */
+        InvocationRecoveryPolicy: "none" | "owner" | "journal" | "resume" | "abandon";
+        /**
+         * @description Durable state of one registered tool call.
+         * @enum {string}
+         */
         InvocationStatus: "running" | "completed" | "rejected" | "error" | "interrupted";
         InvocationEvidence: {
             kind: string;
@@ -12801,6 +13227,11 @@ export interface components {
             /** @enum {string} */
             disposition: "retry" | "human_decision" | "control_plane";
         };
+        /**
+         * @description The verdict on a tool call's source evidence.
+         * @enum {string}
+         */
+        SourceVerdict: "passed" | "failed" | "unverifiable";
         InvocationReceipt: {
             /** Format: uuid */
             id: string;
@@ -12809,14 +13240,10 @@ export interface components {
             contract_digest: string;
             args_digest: string;
             owner: string;
-            /** @enum {string} */
-            lifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
-            /** @enum {string} */
-            reversibility: "reversible" | "recoverable" | "irreversible";
-            /** @enum {string} */
-            evidence_policy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
-            /** @enum {string} */
-            recovery_policy: "none" | "owner" | "journal" | "resume" | "abandon";
+            lifecycle: components["schemas"]["InvocationLifecycle"];
+            reversibility: components["schemas"]["InvocationReversibility"];
+            evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
+            recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
             invoked: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
@@ -12826,17 +13253,17 @@ export interface components {
             source_revision?: string;
             /** @description SHA-256 identity of the workspace root, without exposing its local path. */
             source_root_digest?: string;
-            /**
-             * @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is.
-             * @enum {string}
-             */
-            source_verdict?: "passed" | "failed" | "unverifiable";
+            /** @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is. */
+            source_verdict?: components["schemas"]["SourceVerdict"];
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
             settled_at?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description The terminal result reported by a tool.
+         * @enum {string}
+         */
         ToolResultOutcome: "completed" | "rejected" | "error";
         FeedbackSubject: {
             kind: string;
@@ -12865,6 +13292,24 @@ export interface components {
             delegation_id?: string;
             leg_id?: string;
         };
+        /**
+         * @description What an instruction to a worker did.
+         * @enum {string}
+         */
+        WorkerInstructOutcome: "queued" | "started";
+        WorkerInstructReceipt: {
+            outcome: components["schemas"]["WorkerInstructOutcome"];
+            /**
+             * Format: int64
+             * @description The worker round the instruction reached.
+             */
+            round?: number;
+            /**
+             * Format: int64
+             * @description The instruction's place in the worker conversation.
+             */
+            instruction_seq: number;
+        };
         /** @description A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message. */
         ToolCompletion: {
             operation: string;
@@ -12892,6 +13337,11 @@ export interface components {
             reason: string;
             paths?: string[];
         };
+        /**
+         * @description A reviewer's assessment of a coverage obligation or gap.
+         * @enum {string}
+         */
+        CoverageDisposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
         CitationGroundingCitedEvidence: {
             /** @description Host-minted evidence handle resolved from the session ledger. */
             handle?: string;
@@ -12908,8 +13358,7 @@ export interface components {
         };
         CoverageAssessment: {
             id: string;
-            /** @enum {string} */
-            disposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
+            disposition: components["schemas"]["CoverageDisposition"];
             reason: string;
             obligations?: string[];
             cited_evidence: components["schemas"]["CitationGroundingCitedEvidence"][];
@@ -12924,6 +13373,11 @@ export interface components {
             method: "inspection" | "targeted" | "project" | "blocked";
             reason: string;
         };
+        /**
+         * @description How much of its leg a worker's completion report covers.
+         * @enum {string}
+         */
+        CompletionLegStatus: "complete" | "partial" | "blocked";
         WorkerCompletionFinding: {
             path: string;
             evidence?: string;
@@ -12948,16 +13402,10 @@ export interface components {
             coverage_gaps?: components["schemas"]["WorkerCoverageGap"][];
             coverage_review?: components["schemas"]["CoverageReview"];
             verification?: components["schemas"]["CitationVerification"];
-            /**
-             * @description Leg status the worker declared; leg_status is the host-graded status.
-             * @enum {string}
-             */
-            declared_leg_status?: "complete" | "partial" | "blocked";
-            /**
-             * @description Host-graded leg status.
-             * @enum {string}
-             */
-            leg_status: "complete" | "partial" | "blocked";
+            /** @description Leg status the worker declared; leg_status is the host-graded status. */
+            declared_leg_status?: components["schemas"]["CompletionLegStatus"];
+            /** @description Host-graded leg status. */
+            leg_status: components["schemas"]["CompletionLegStatus"];
             files_modified?: string[];
             objectives_met?: string[];
             remaining_risk?: string[];
@@ -12995,6 +13443,14 @@ export interface components {
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
         };
+        /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
+        FileEditCheckout: {
+            /** Format: uuid */
+            worktree_id: string;
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+        };
         /**
          * @description The tool result list a file edit reference indexes. `file_edit` is file_edits; `overlay_promotion` is the promoted files.
          * @enum {string}
@@ -13015,6 +13471,7 @@ export interface components {
              * @description Attached folder containing the file. Absent for edits outside attached folders.
              */
             root_id?: string;
+            checkout?: components["schemas"]["FileEditCheckout"];
             reference: components["schemas"]["FileEditReference"];
             added: number;
             removed: number;
@@ -13032,6 +13489,7 @@ export interface components {
             /** @description The write removed the file; its diff has no current file target. */
             deleted?: boolean;
             path: string;
+            checkout?: components["schemas"]["FileEditCheckout"];
             before?: string | null;
             after: string;
         };
@@ -13146,9 +13604,13 @@ export interface components {
             /** @description Host citation audit of the verdict's cited evidence. */
             grounding?: components["schemas"]["CitationGrounding"];
         };
+        /**
+         * @description Who holds a listening loopback port an exchange reached.
+         * @enum {string}
+         */
+        LoopbackHolderKind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
         LoopbackListenerHolder: {
-            /** @enum {string} */
-            kind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             pid?: number;
             process_name?: string;
@@ -13173,8 +13635,7 @@ export interface components {
         };
         /** @description Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address. */
         LoopbackListenerFact: {
-            /** @enum {string} */
-            kind?: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind?: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             connected_address?: string;
             pid?: number;
@@ -13213,6 +13674,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside target.
+             */
+            location_id?: string;
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
@@ -13282,6 +13748,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside reference.
+             */
+            location_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
             unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];
@@ -13377,11 +13848,20 @@ export interface components {
          * @enum {string}
          */
         CoordinatorBatchPhase: "dispatch" | "integrate" | "synthesize" | "closed";
+        /**
+         * @description Who advances a workflow phase once its gates are satisfied.
+         * @enum {string}
+         */
+        AdvanceWhenGateMet: "auto" | "coordinator";
+        /**
+         * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+         * @enum {string}
+         */
+        WorkerDependencyState: "ready" | "waiting" | "blocked";
         WorkerDependency: {
             /** Format: uuid */
             worker_id: string;
-            /** @enum {string} */
-            state: "ready" | "waiting" | "blocked";
+            state: components["schemas"]["WorkerDependencyState"];
         };
         /** @description Per-worker context occupancy mirrored to the Den worker-card ring: prompt tokens on the latest turn against the model window, plus the compaction trigger point. Same shape the coordinator context ring uses. */
         WorkerContextUsage: {
@@ -13421,7 +13901,10 @@ export interface components {
             unreadable_entries?: number;
             not_clonable_reason?: components["schemas"]["WorkspaceNotClonableReason"];
         };
-        /** @enum {string} */
+        /**
+         * @description Selects read-only or write-overlay worker behavior.
+         * @enum {string}
+         */
         TaskScopeMode: "read" | "write";
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus
@@ -13443,6 +13926,22 @@ export interface components {
              */
             base_overlay_id?: string;
         };
+        ChangedPathGroup: {
+            segment: string;
+            files: number;
+            in_scope: number;
+        };
+        ChangedPathSummary: {
+            files: number;
+            deleted: number;
+            directories: number;
+            groups?: components["schemas"]["ChangedPathGroup"][];
+            groups_omitted?: number;
+            groups_omitted_files?: number;
+            sample?: string[];
+            omitted?: number;
+            paths_ref?: string;
+        };
         WorkerDiffStat: {
             path: string;
             insertions: number;
@@ -13450,6 +13949,7 @@ export interface components {
         };
         WorkerChangeReport: {
             changed_paths?: string[];
+            changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
             mutation_tools?: string[];
             survey_tools?: string[];
@@ -13498,9 +13998,22 @@ export interface components {
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
         ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_port" | "destination_set" | "path_access" | "secret" | "package_set";
+        /**
+         * @description What one reviewed target of an approval subject is.
+         * @enum {string}
+         */
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
+        /**
+         * @description Registry identity the host resolved for a package target.
+         * @enum {string}
+         */
+        PackageIdentityStatus: "resolved" | "not_found" | "unavailable" | "unsupported";
         ApprovalTarget: {
-            kind: string;
+            kind: components["schemas"]["ApprovalTargetKind"];
             label: string;
+            identity_status?: components["schemas"]["PackageIdentityStatus"];
+            /** @description Listeners holding the reviewed local ports, on local listen and loopback connect targets. */
+            holders?: components["schemas"]["LoopbackListenerHolder"][];
             details?: {
                 [key: string]: unknown;
             };
@@ -13536,6 +14049,11 @@ export interface components {
             preview_note?: string;
         };
         /**
+         * @description Host-mediated outbound seam that raised the secret approval.
+         * @enum {string}
+         */
+        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file";
+        /**
          * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
          * @enum {string}
          */
@@ -13543,7 +14061,7 @@ export interface components {
         /** @description Reviewed handoff identity. It does not assert onward delivery or authentication. */
         ApprovalSecretRecipient: {
             label: string;
-            surface: string;
+            surface: components["schemas"]["ApprovalSecretSurface"];
             kind: components["schemas"]["ApprovalSecretDestinationKind"];
         };
         /** @enum {string} */
@@ -13807,8 +14325,7 @@ export interface components {
             program_id: string;
             /** Format: uuid */
             root_session_id: string;
-            /** @enum {string} */
-            state: "running" | "unchanged" | "committed" | "rejected" | "unknown";
+            state: components["schemas"]["CommandProgressReceiptState"];
             owner_invoked: boolean;
             arguments_representation?: string;
             arguments_digest: string;
@@ -13890,8 +14407,7 @@ export interface components {
             arguments_ref: string;
             /** @description Compact display only. Not authority or replay input. */
             command: string;
-            /** @enum {string} */
-            state: "prepared" | "waiting" | "running" | "completed" | "refused" | "failed" | "interrupted";
+            state: components["schemas"]["CommandExecutionState"];
             /** @description Durable before-owner marker; host loss can precede actual invocation. */
             owner_started: boolean;
             /** @description Actual invocation observed by the admission caller. Absence after a start marker is unknown. */
@@ -14149,6 +14665,16 @@ export interface components {
         PreviewListResponse: {
             previews: components["schemas"]["PreviewAttachment"][];
         };
+        /**
+         * @description How a managed secret came to be held.
+         * @enum {string}
+         */
+        ManagedSecretOrigin: "generated" | "ask_user_response" | "detected" | "file_marked" | "composer_marked" | "settings_entered" | "cookie_jar" | "token_jar";
+        /**
+         * @description The alphabet of a generated managed secret.
+         * @enum {string}
+         */
+        ManagedSecretFormat: "base64url" | "hex" | "alphanumeric";
         /** @description Metadata for protected material. Ordinary reads are value-free. A person using the installed desktop app may reveal the current value through fresh, challenge-bound operating-system authentication. */
         ManagedSecret: {
             /** @description Provider-safe token accepted by supported outbound agent tools. */
@@ -14166,23 +14692,16 @@ export interface components {
             /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
             variable?: string;
             purpose?: string;
-            /** @enum {string} */
-            scope: "chat" | "project";
-            /**
-             * @description How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-             * @enum {string}
-             */
-            origin: "generated" | "ask_user_response" | "detected" | "file_marked" | "composer_marked" | "settings_entered" | "cookie_jar" | "token_jar";
+            scope: components["schemas"]["ManagedSecretScope"];
+            /** @description How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses. */
+            origin: components["schemas"]["ManagedSecretOrigin"];
             /**
              * @description Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person's verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent's work beyond one chat. Absent when no value is readable.
              * @enum {string}
              */
             custody?: "person" | "file" | "chat" | "host";
-            /**
-             * @description Present only for generated material.
-             * @enum {string}
-             */
-            format?: "base64url" | "hex" | "alphanumeric";
+            /** @description Present only for generated material. */
+            format?: components["schemas"]["ManagedSecretFormat"];
             /** @description Present only for generated material. */
             entropy_bits?: number;
             /** Format: date-time */
@@ -14228,14 +14747,16 @@ export interface components {
             kind: components["schemas"]["ArtifactReferenceKind"];
             count: number;
         };
+        /** @enum {string} */
+        QueueMutateOp: "reorder" | "link" | "unlink" | "remove" | "update" | "hold" | "fire_now" | "send" | "cancel_send";
         CheckpointListResponse: {
             checkpoints: components["schemas"]["CheckpointEvent"][];
         };
         /**
-         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
          * @enum {string}
          */
-        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence";
+        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence" | "linux_app_password";
         /** @description Challenge-bound native user-presence proof. The signature covers the challenge payload plus the authenticator identifier. */
         PresenceProof: {
             /** Format: uuid */
@@ -14292,7 +14813,11 @@ export interface components {
             init_git: boolean;
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
-            last_error: string;
+            /**
+             * @description Typed recovery state when a promotion step stopped and kept its phase.
+             * @enum {string}
+             */
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
             /** Format: date-time */
             updated_at: string;
         };
@@ -14355,12 +14880,16 @@ export interface components {
             /** @description Install choices available before opening the project. */
             extension_suggestions?: components["schemas"]["ExtensionSuggestionsResponse"];
         };
+        /**
+         * @description Whether a removal check read its subject; unknown checks block nothing but are reported.
+         * @enum {string}
+         */
+        ProjectRemovalCheckState: "checked" | "unknown";
         ProjectRemovalCheck: {
             /** Format: uuid */
             project_id: string;
             name: string;
-            /** @enum {string} */
-            state: "checked" | "unknown";
+            state: components["schemas"]["ProjectRemovalCheckState"];
             revision: string;
             /**
              * @description Why an unknown check could not read the project's references. Absent when checked.
@@ -14404,6 +14933,11 @@ export interface components {
             completed: number;
             total: number;
         };
+        /**
+         * @description Independent receipt for the deleted project's engine-managed data directory.
+         * @enum {string}
+         */
+        ManagedFilesState: "pending" | "removed" | "retained";
         ProjectRemovalResult: {
             progress?: components["schemas"]["ProjectRemovalProgress"] | null;
             assessment?: components["schemas"]["ProjectRemovalAssessment"] | null;
@@ -14415,11 +14949,7 @@ export interface components {
             project_state: "deleted" | "retained" | "unknown";
             /** @enum {string} */
             cleanup_state: "not_requested" | "removed" | "retained" | "failed" | "interrupted";
-            /**
-             * @description Independent receipt for the deleted project's engine-managed data directory.
-             * @enum {string}
-             */
-            managed_files_state?: "pending" | "removed" | "retained";
+            managed_files_state?: components["schemas"]["ManagedFilesState"];
             extensions: string[];
             reason: string;
             failure_code: string;
@@ -14495,6 +15025,16 @@ export interface components {
             /** @description The new credential. Never echoed back. Named so the host's own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked. */
             secret_value: string;
         };
+        /**
+         * @description What happened to a managed secret's value on one use.
+         * @enum {string}
+         */
+        ManagedSecretDelivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+        /**
+         * @description How one use of a managed secret resolved.
+         * @enum {string}
+         */
+        ManagedSecretUseOutcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
         ManagedSecretUseRecipient: {
             label: string;
             surface: string;
@@ -14503,19 +15043,13 @@ export interface components {
         ManagedSecretUse: {
             /** @description Invocation identity shared with authorization history; absent for non-tool resolution. */
             tool_call_id?: string;
-            /**
-             * @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
-             * @enum {string}
-             */
-            delivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+            /** @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded. */
+            delivery: components["schemas"]["ManagedSecretDelivery"];
             /** Format: date-time */
             used_at: string;
             tool_name: string;
-            /**
-             * @description `resolved` means the host substituted the value. Other outcomes are refusals.
-             * @enum {string}
-             */
-            outcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
+            /** @description `resolved` means the host substituted the value. Other outcomes are refusals. */
+            outcome: components["schemas"]["ManagedSecretUseOutcome"];
             /** @description Stored value the attempt reached; absent when it was refused before one was read. */
             version?: number;
             /** Format: uuid */
@@ -14578,6 +15112,16 @@ export interface components {
             label?: string;
         };
         /**
+         * @description Lifecycle of one durable source file request.
+         * @enum {string}
+         */
+        SourceOperationState: "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
+        /**
+         * @description Current work phase of a durable file operation. Progress counts describe that phase and may reset on phase changes.
+         * @enum {string}
+         */
+        SourceOperationPhase: "preparing" | "preserving" | "copying" | "restoring" | "verifying" | "applying" | "completed" | "interrupted";
+        /**
          * @description Completed in-app creation. Only the normalized path comes back — a new
          *     file is read through GET /source like any other, which is where the
          *     editor gets the sha256 its first save must echo.
@@ -14626,10 +15170,8 @@ export interface components {
             /** Format: uuid */
             operation_id: string;
             complete: boolean;
-            /** @enum {string} */
-            state: "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
-            /** @description Current work phase. Progress counts describe that phase and may reset on phase changes. */
-            phase: string;
+            state: components["schemas"]["SourceOperationState"];
+            phase: components["schemas"]["SourceOperationPhase"];
             /** @enum {string} */
             operation: "createProjectSourceEntry" | "deleteProjectSource" | "renameProjectSource" | "copyProjectSource" | "undoProjectSourceHistory" | "redoProjectSourceHistory";
             /** @description Cancellation is available before filesystem publication; published changes finish reconciliation and support undo through file history. */
@@ -14657,6 +15199,16 @@ export interface components {
         };
         /** @enum {string} */
         SourceEncoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16le-bom" | "utf-16be" | "utf-16be-bom";
+        /**
+         * @description What a retained file state holds. A link state is a symbolic link; its content is the link target.
+         * @enum {string}
+         */
+        SourceVersionState: "content" | "directory" | "link" | "absent" | "unresolved";
+        /**
+         * @description Whether an endpoint's exact content can be shown, and why not when it cannot.
+         * @enum {string}
+         */
+        SourceContentAvailability: "available" | "absent" | "directory" | "unavailable" | "not_captured" | "binary" | "unresolved";
         /**
          * @description What the host knows about the bytes under one screened span. The state is the ledger's standing of those bytes, never the reach of whoever reads the screen. `tracked` is the current value of a live managed capability: the agent never reads it, and chats the capability admits use it by reference. `retired` is a replaced version or a revoked capability; its reference no longer resolves while its bytes remain screening evidence, so the file still holds a live credential nothing can spend. `detected` is a catalog or container-evidence hit with nothing tracking it, screened by shape rather than exact provenance.
          * @enum {string}
@@ -14707,13 +15259,11 @@ export interface components {
             /** Format: uuid */
             root_id?: string;
             path?: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             sha256?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @enum {string} */
-            availability: "available" | "absent" | "directory" | "unavailable" | "not_captured" | "binary" | "unresolved";
+            availability: components["schemas"]["SourceContentAvailability"];
             reason?: string;
             /** @description Screening summary for this endpoint. Exact spans arrive with requested rows. Omitted when screening is unavailable or this side has no readable text. */
             secret_screen?: components["schemas"]["SecretScreen"];
@@ -15317,6 +15867,11 @@ export interface components {
             secret_screen_status: components["schemas"]["SecretScreenStatus"];
             secret_screen?: components["schemas"]["SecretScreen"];
         };
+        /**
+         * @description Whether one secret ignore rule takes effect; only an active rule suppresses findings.
+         * @enum {string}
+         */
+        SecretIgnoreStatus: "active" | "expired" | "protected" | "untrusted" | "invalid";
         SecretIgnoreRule: {
             id: string;
             value: string;
@@ -15326,8 +15881,7 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            status: "active" | "expired" | "protected" | "untrusted" | "invalid";
+            status: components["schemas"]["SecretIgnoreStatus"];
         };
         SecretIgnoreList: {
             rules: components["schemas"]["SecretIgnoreRule"][];
@@ -16375,6 +16929,16 @@ export interface components {
              */
             coverage?: components["schemas"]["SourceWindowFolderCoverage"][];
         };
+        /**
+         * @description What a step briefing's scope covers.
+         * @enum {string}
+         */
+        SourceStepBriefingScopeKind: "file" | "command" | "git" | "outside";
+        /**
+         * @description Settlement of a briefing target's latest attempt; absent when the target was never requested.
+         * @enum {string}
+         */
+        BriefingAttemptStatus: "absent" | "idle" | "pending" | "complete" | "failed" | "canceled";
         SourceWalkResponse: {
             /**
              * @description The baseline this page answered, in the request's grammar. A
@@ -16416,6 +16980,11 @@ export interface components {
             commit_available: boolean;
         };
         /**
+         * @description Whether a source version's bytes were retained; only stored content can be read back or restored.
+         * @enum {string}
+         */
+        SourceCaptureState: "stored" | "metadata_only" | "not_applicable";
+        /**
          * @description One retained state of a logical file. States a recorded effect produced
          *     carry operation_id, effect_id, op, origin, and cause; states the ledger
          *     kept without a causing action — a tracked baseline, a preserved
@@ -16447,13 +17016,11 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             content_sha256?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @enum {string} */
-            capture_state: "stored" | "metadata_only" | "not_applicable";
+            capture_state: components["schemas"]["SourceCaptureState"];
             capture_reason?: string;
             /** @enum {string} */
             capture_quality: "exact" | "observed" | "reconciled";
@@ -16634,6 +17201,16 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description File briefing sections in presentation order.
+         * @enum {string}
+         */
+        FileBriefingSectionKind: "purpose" | "structure" | "key_behavior";
+        /**
+         * @description How a briefing input's stored text reads. The host declares it for every input it records.
+         * @enum {string}
+         */
+        BriefingTextForm: "prose" | "literal" | "recent_results" | "action" | "receipts" | "call_result" | "diffs";
         /** @description A file whose latest look is still current, with the effects that look covered. */
         SourceSeenFile: {
             /** Format: uuid */
@@ -16736,6 +17313,11 @@ export interface components {
             completed: number;
             files: number;
         };
+        /**
+         * @description The compact severity scan guidance reports; an error blocks the scan gate.
+         * @enum {string}
+         */
+        ScanGuidanceSeverity: "error" | "warning" | "info";
         SecurityFindingCallTrace: {
             location: components["schemas"]["SecurityFindingLocation"];
             intermediates?: components["schemas"]["SecurityFindingLocation"][];
@@ -16934,6 +17516,11 @@ export interface components {
             head_commit?: string;
             head_ref?: string;
         };
+        /**
+         * @description Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
+         * @enum {string}
+         */
+        CommitComparisonStage: "working" | "staged" | "unstaged";
         /** @description Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes. */
         SourceAttributedText: {
             index: number;
@@ -16963,13 +17550,11 @@ export interface components {
             /** Format: uuid */
             root_id?: string;
             path?: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             sha256?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @enum {string} */
-            availability: "available" | "absent" | "directory" | "unavailable" | "not_captured" | "binary" | "unresolved";
+            availability: components["schemas"]["SourceContentAvailability"];
             reason?: string;
             /** @description Exact decoded text when availability is available; otherwise empty. */
             content: string;
@@ -17159,6 +17744,11 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /**
+         * @description Derived workspace state for this worker.
+         * @enum {string}
+         */
+        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -17216,11 +17806,25 @@ export interface components {
          * @enum {string}
          */
         SearchBudget: "complete" | "interactive";
+        /**
+         * @description Kind of indexed or live hit returned by global and project search.
+         * @enum {string}
+         */
+        SearchHitKind: "evidence" | "message" | "claim" | "finding" | "web" | "code" | "file" | "symbol" | "tool" | "network" | "artifact" | "outcome";
         /** @description One recognized filter with its polarity preserved */
         SearchInterpretedFilter: {
             field: string;
             value: string;
             negated?: boolean;
+        };
+        /** @description Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses. */
+        SearchQueryInvalidDetails: {
+            reason?: string;
+            offset?: number;
+            field?: string;
+            kind?: components["schemas"]["SearchParseErrorKind"];
+        } & {
+            [key: string]: unknown;
         };
         SearchReplacePreviewRequest: {
             query: string;
@@ -17295,13 +17899,18 @@ export interface components {
             exclude?: string[];
             files: components["schemas"]["SearchReplaceApplyFile"][];
         };
+        /**
+         * @description Why a selected file was left unchanged by a search-and-replace apply.
+         * @enum {string}
+         */
+        SearchReplaceSkipReason: "source_path_denied" | "source_binary" | "source_too_large" | "source_write_conflict" | "source_not_found" | "source_write_failed" | "no_hunks_selected";
         SearchReplaceFileOutcome: {
             /** Format: uuid */
             root_id: string;
             path: string;
             applied: boolean;
             skipped: boolean;
-            reason?: string;
+            reason?: components["schemas"]["SearchReplaceSkipReason"];
             matches?: number;
         };
         SearchReplaceApplyResponse: {
@@ -17387,14 +17996,18 @@ export interface components {
              */
             prompt_cache: "explicit_breakpoints" | "automatic_prefix" | "local_kv" | "none";
         };
+        /**
+         * @description Whether a model declares reasoning controls.
+         * @enum {string}
+         */
+        ThinkingCapabilityState: "unknown" | "unsupported" | "supported";
         ThinkingBudgetRange: {
             min: number;
             max?: number;
         };
         /** @description Native thinking controls resolved by the host from provider configuration, model discovery, and model-family rules, constrained by transport support. */
         ThinkingCapabilities: {
-            /** @enum {string} */
-            state: "unknown" | "unsupported" | "supported";
+            state: components["schemas"]["ThinkingCapabilityState"];
             efforts?: string[];
             can_enable?: boolean;
             can_disable?: boolean;
@@ -17451,6 +18064,16 @@ export interface components {
              */
             overage_nano_usd?: number;
         };
+        /**
+         * @description Current host runtime state, independent of cached model discovery.
+         * @enum {string}
+         */
+        LocalRuntimeState: "idle" | "loading" | "ready" | "repairing" | "unavailable" | "repair_required" | "insufficient_memory" | "downloading" | "opted_out" | "stopped";
+        /**
+         * @description Persisted local model decision when the host can read its store.
+         * @enum {string}
+         */
+        LocalModelSelectionState: "unconfigured" | "selected" | "opted_out";
         LocalModelTier: {
             id: string;
             display_name: string;
@@ -17463,11 +18086,7 @@ export interface components {
             download_available: boolean;
         };
         LocalGenerationStatus: {
-            /**
-             * @description Current host runtime state, independent of cached model discovery.
-             * @enum {string}
-             */
-            state: "idle" | "loading" | "ready" | "repairing" | "unavailable" | "repair_required" | "insufficient_memory" | "downloading" | "opted_out" | "stopped";
+            state: components["schemas"]["LocalRuntimeState"];
             /**
              * @description Available recovery action selected from host facts.
              * @enum {string}
@@ -17484,11 +18103,7 @@ export interface components {
              * @enum {string}
              */
             memory_kind?: "system" | "gpu";
-            /**
-             * @description Persisted local model decision when the host can read its store.
-             * @enum {string}
-             */
-            selection_state?: "unconfigured" | "selected" | "opted_out";
+            selection_state?: components["schemas"]["LocalModelSelectionState"];
             selected_model?: string;
             target_model?: string;
             /**
@@ -17505,6 +18120,11 @@ export interface components {
             seed_available?: boolean;
             available_models?: components["schemas"]["LocalModelTier"][];
         };
+        /**
+         * @description Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+         * @enum {string}
+         */
+        ProviderPickerGroup: "local" | "cloud" | "custom";
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
         };
@@ -17529,9 +18149,36 @@ export interface components {
             ambient_auth?: string;
             /** @description Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT. */
             platforms?: ("macos" | "windows" | "linux")[];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
+            /** @description True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false. */
+            requires_deployments?: boolean;
+            /** @description True when this kind's endpoint names the person's account. Omitted means false. */
+            requires_account_id?: boolean;
+            /** @description True when the person chooses whether this kind's endpoint needs an API key. Omitted means false. */
+            api_key_optional?: boolean;
         };
         ProviderKindListResponse: {
             kinds: components["schemas"]["ProviderKindTemplate"][];
+        };
+        /**
+         * @description Device provider settings table containing a model selector.
+         * @enum {string}
+         */
+        ModelRuleTable: "model_thinking" | "model_cutoff" | "model_prompt_cache";
+        /**
+         * @description Reason a device model rule could not be applied.
+         * @enum {string}
+         */
+        ModelRuleWarningReason: "unsupported_substring" | "empty_exact";
+        ModelRuleWarning: {
+            table: components["schemas"]["ModelRuleTable"];
+            /** @description Zero-based rule position within this table. */
+            index: number;
+            reason: components["schemas"]["ModelRuleWarningReason"];
+        };
+        ModelRuleWarningListResponse: {
+            /** @description Device rule locations needing repair. Selector values stay private. */
+            model_rule_warnings: components["schemas"]["ModelRuleWarning"][];
         };
         LocalModelSelectionRequest: {
             model: string;
@@ -17545,6 +18192,11 @@ export interface components {
         };
         /** @enum {string} */
         WebResearchProviderRole: "results" | "seeds";
+        /**
+         * @description Where a web research provider's credential comes from; none when it has no usable credential.
+         * @enum {string}
+         */
+        WebResearchCredentialSource: "none" | "stored" | "environment";
         /** @description The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested. */
         WebResearchCredentialRejection: {
             /** @description Machine error code from the provider response, or http_<status>. */
@@ -17574,8 +18226,8 @@ export interface components {
         };
         WebResearchWarmActivity: {
             at: string;
-            trigger: string;
-            tier?: string;
+            trigger: components["schemas"]["IndexWarmingTrigger"];
+            tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
@@ -17603,12 +18255,16 @@ export interface components {
             health: components["schemas"]["WebResearchIndexHealth"];
             activity: components["schemas"]["WebResearchWarmActivity"][];
         };
+        /**
+         * @description Whether the application chooses reasoning per request or one fixed control applies.
+         * @enum {string}
+         */
+        ThinkingMode: "application" | "fixed";
         /** @description Fixed requires exactly one native effort, enabled flag, or token budget. Application carries no controls and explicitly restores application behavior. */
         ThinkingOverride: {
             provider_id: string;
             model: string;
-            /** @enum {string} */
-            mode: "application" | "fixed";
+            mode: components["schemas"]["ThinkingMode"];
             effort?: string;
             enabled?: boolean;
             budget_tokens?: number;
@@ -17694,20 +18350,25 @@ export interface components {
             since_at: string;
             asks: components["schemas"]["ApprovalRecentAskRow"][];
         };
+        /**
+         * @description Why a project detection-pack row was refused. Clients branch on this rather than on detail.
+         * @enum {string}
+         */
+        DetectionPackRejectCode: "project_unknown_id" | "project_fields_forbidden" | "project_unreadable" | "duplicate_id" | "invalid_entry";
         DetectionPackRejectedRow: {
             /** @description The pack id the row named. Absent when the row omitted one. */
             id?: string;
-            /** @description Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail. */
-            code: string;
+            code: components["schemas"]["DetectionPackRejectCode"];
             /** @description What was wrong, for display beside the row. */
             detail?: string;
         };
+        /**
+         * @description Why a project settings overlay file was not fully applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
+         * @enum {string}
+         */
+        ProjectSettingsRejectCode: "project_unreadable" | "project_fields_forbidden";
         ProjectSettingsRejectedRow: {
-            /**
-             * @description Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. Clients branch on this rather than on detail.
-             * @enum {string}
-             */
-            code: "project_unreadable";
+            code: components["schemas"]["ProjectSettingsRejectCode"];
             /** @description What was wrong, naming the file. */
             detail: string;
         };
@@ -17749,13 +18410,15 @@ export interface components {
          */
         SourceVerify: "stat" | "content";
         /**
-         * @description Closed set of rebuildable local-data bucket ids.
+         * @description Closed set of storage groups a person can measure and clear.
          * @enum {string}
          */
-        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch";
+        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch" | "investigations";
         LocalDataBucketStatus: {
             id: components["schemas"]["LocalDataBucketId"];
             present: boolean;
+            /** @description Whether the host makes this content again after it is cleared. Clearing any other group loses it. */
+            rebuildable: boolean;
             /**
              * Format: int64
              * @description Best-effort on-disk size; may be omitted when unknown
@@ -17798,8 +18461,13 @@ export interface components {
              */
             content_bytes: number;
         };
+        /**
+         * @description A store whose retained bytes Storage settings reports.
+         * @enum {string}
+         */
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch" | "investigations";
         HistoryStorageLane: {
-            id: string;
+            id: components["schemas"]["HistoryStorageLaneId"];
             /**
              * Format: int64
              * @description Retained file bytes, deduplicated within the lane. This is not exclusive filesystem allocation. The upgrade-recovery lane reports zero here because its independent snapshots may share physical extents with live files.
@@ -17902,7 +18570,10 @@ export interface components {
          * @enum {string}
          */
         ContributionInvocationScope: "den" | "project" | "session";
-        /** @enum {string} */
+        /**
+         * @description What a contributed command does when invoked.
+         * @enum {string}
+         */
         ContributionActionKind: "editor_action" | "workflow_start" | "mcp_tool" | "composer_prefill" | "navigate" | "external_link" | "native_ui" | "operation";
         /** @description Structured predicate tree over the closed fact vocabulary. Exactly one of all, any, not, or fact is set per node. */
         ContributionCondition: {
@@ -17958,6 +18629,11 @@ export interface components {
         ContributionInteraction: {
             steps: components["schemas"]["ContributionInteractionStep"][];
         };
+        /**
+         * @description Where a successful command result goes.
+         * @enum {string}
+         */
+        ContributionResultTreatment: "output" | "discard" | "effect" | "receipt";
         ContributionCommand: {
             id: string;
             provider: string;
@@ -17979,8 +18655,7 @@ export interface components {
             enablement?: components["schemas"]["ContributionCondition"];
             input?: components["schemas"]["ContributionInputField"][];
             interaction?: components["schemas"]["ContributionInteraction"];
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionMenu: {
             id: string;
@@ -18014,12 +18689,19 @@ export interface components {
             active?: string;
             candidates: string[];
         };
+        /**
+         * @description The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+         * @enum {string}
+         */
+        EditorActionPreset: "inspect_file" | "edit_file" | "edit_sibling" | "fix_finding";
         ContributionEditorAction: {
             id: string;
             title: string;
             target_kind: string;
             target_required?: boolean;
-            preset: string;
+            preset: components["schemas"]["EditorActionPreset"];
+            /** @description True when the preset's boundary lets the action write; a read-only action answers in prose. */
+            writes: boolean;
         };
         /** @description One compiled syntax scope. Colors are literal; the three flags are the complete typography surface of a theme. */
         ContributionSyntaxStyle: {
@@ -18134,8 +18816,7 @@ export interface components {
             output?: components["schemas"]["ContributionInputField"][];
             action_kind: components["schemas"]["ContributionActionKind"];
             action_ref?: string;
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionNote: {
             code: string;
@@ -18248,6 +18929,11 @@ export interface components {
             provider: string;
             results: components["schemas"]["ContributionSearchResult"][];
         };
+        /**
+         * @description How an installed extension pack came to be present.
+         * @enum {string}
+         */
+        ExtensionInstallationScope: "stock" | "device" | "transitive";
         /** @enum {string} */
         ExtensionPackKind: "stock" | "git" | "path";
         /** @enum {string} */
@@ -18267,8 +18953,7 @@ export interface components {
             extension_api: string;
             /** @enum {string} */
             installation_state: "stock" | "release" | "pinned" | "development";
-            /** @enum {string} */
-            installation_scope: "stock" | "device" | "transitive";
+            installation_scope: components["schemas"]["ExtensionInstallationScope"];
             /** @description Direct dependency package ids mapped to requested SemVer constraints */
             dependencies: {
                 [key: string]: string;
@@ -18457,14 +19142,18 @@ export interface components {
             };
             expected_revision: string;
         };
+        /**
+         * @description How an update changes one installed package.
+         * @enum {string}
+         */
+        ExtensionPackageChangeKind: "added" | "removed" | "upgraded" | "downgraded" | "revised" | "unchanged";
         ExtensionPackageChange: {
             pack_id: string;
             current_version?: string;
             candidate_version?: string;
             current_revision?: string;
             candidate_revision?: string;
-            /** @enum {string} */
-            kind: "added" | "removed" | "upgraded" | "downgraded" | "revised" | "unchanged";
+            kind: components["schemas"]["ExtensionPackageChangeKind"];
         };
         ExtensionPackUpdateStatus: {
             pack_id: string;
@@ -18654,8 +19343,7 @@ export interface components {
             expected_after_sha256?: string;
             /** Format: uuid */
             worktree_id?: string;
-            /** @enum {string} */
-            stage?: "working" | "staged" | "unstaged";
+            stage?: components["schemas"]["CommitComparisonStage"];
         };
         BlobComparisonSource: {
             /**
@@ -18722,6 +19410,8 @@ export interface components {
             /** @description Null means the file is absent; an empty string is a present empty file. */
             after: string | null;
         };
+        /** @enum {string} */
+        SourceRetainedComparison: "before" | "current";
         RetainedComparisonSource: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18730,8 +19420,7 @@ export interface components {
             kind: "retained";
             /** Format: uuid */
             view_id: string;
-            /** @enum {string} */
-            comparison: "before" | "current";
+            comparison: components["schemas"]["SourceRetainedComparison"];
             /**
              * Format: uuid
              * @description The recorded outside file ID. Use without root_id or path.
@@ -18744,13 +19433,14 @@ export interface components {
             path?: string;
         };
         SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
+        /** @enum {string} */
+        SourceComparisonDisplayMode: "changes" | "split" | "full" | "before" | "after";
         SourceComparisonFold: {
             start: number;
             end: number;
         };
         SourceComparisonIntent: {
-            /** @enum {string} */
-            mode: "changes" | "split" | "full" | "before" | "after";
+            mode: components["schemas"]["SourceComparisonDisplayMode"];
             expanded?: components["schemas"]["SourceComparisonFold"][];
         };
         SourceComparisonViewCreate: {
@@ -18770,14 +19460,23 @@ export interface components {
             intent: components["schemas"]["SourceComparisonIntent"];
         };
         SourceViewCreate: components["schemas"]["SourceTreeViewCreate"] | components["schemas"]["SourceComparisonViewCreate"];
+        /**
+         * @description Preparation state of one source tree or comparison view.
+         * @enum {string}
+         */
+        SourceViewState: "preparing" | "ready" | "failed";
         SourceViewExtent: {
             /** Format: int64 */
             rows: number;
             complete: boolean;
         };
+        /**
+         * @description Closed failure classification for a source view that could not be prepared or retained.
+         * @enum {string}
+         */
+        SourceViewFailureCode: "unavailable" | "resource_limit" | "preparation_failed" | "expired" | "confinement_unavailable";
         SourceViewFailure: {
-            /** @enum {string} */
-            code: "unavailable" | "resource_limit" | "preparation_failed" | "expired";
+            code: components["schemas"]["SourceViewFailureCode"];
             message: string;
         };
         SourceTreeView: {
@@ -18791,8 +19490,7 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
-            /** @enum {string} */
-            state: "preparing" | "ready" | "failed";
+            state: components["schemas"]["SourceViewState"];
             extent: components["schemas"]["SourceViewExtent"];
             /** Format: date-time */
             expires_at: string;
@@ -18813,7 +19511,7 @@ export interface components {
             path: string;
             sha256: string;
             lines: number;
-            availability: string;
+            availability: components["schemas"]["SourceContentAvailability"];
         };
         SourceReaderChangeArea: {
             /** @description One-based insertion point or first changed line in the after document. */
@@ -18856,8 +19554,7 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
-            /** @enum {string} */
-            state: "preparing" | "ready" | "failed";
+            state: components["schemas"]["SourceViewState"];
             extent: components["schemas"]["SourceViewExtent"];
             /** Format: date-time */
             expires_at: string;
@@ -19080,11 +19777,12 @@ export interface components {
         SourceComparisonAnchor: {
             row: number;
         };
+        /** @enum {string} */
+        SourceReaderRowKind: "equal" | "insert" | "delete" | "gap";
         SourceReaderRow: {
             index: number;
             end: number;
-            /** @enum {string} */
-            kind: "equal" | "insert" | "delete" | "gap";
+            kind: components["schemas"]["SourceReaderRowKind"];
             text: string;
             peer?: components["schemas"]["SourceReaderRow"];
             /** @description UTF-16 offset within the original line for a bounded fragment. */
@@ -19128,6 +19826,8 @@ export interface components {
             rows: components["schemas"]["SourceReaderRow"][];
         };
         SourceViewFrame: components["schemas"]["SourceTreeFrame"] | components["schemas"]["SourceComparisonFrame"];
+        /** @enum {string} */
+        SourceComparisonLineSide: "before" | "after";
         SourceTreeLocation: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -19209,6 +19909,16 @@ export interface components {
             id: string;
             view: components["schemas"]["SourceView"];
         };
+        /**
+         * @description Projected state of the standing watch that owns a watch run (WatchState.person_owned plus deleted).
+         * @enum {string}
+         */
+        WatchRunWatchState: "enabled" | "paused" | "disabled" | "completed" | "deleted";
+        /**
+         * @description State a standing watch update may request.
+         * @enum {string}
+         */
+        StandingWatchUpdateState: "enabled";
         /** @enum {string} */
         EventScopeKind: "device" | "project" | "session";
         /** @description Closed, attributable delivery scope for an event. */
@@ -19748,11 +20458,15 @@ export interface components {
              */
             topic: "chat_vault";
         };
+        /**
+         * @description Which kind of source view an event describes.
+         * @enum {string}
+         */
+        SourceViewKind: "tree" | "comparison";
         SourceViewEvent: {
             /** Format: uuid */
             view_id: string;
-            /** @enum {string} */
-            kind: "tree" | "comparison";
+            kind: components["schemas"]["SourceViewKind"];
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
@@ -20621,6 +21335,51 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getWorkerJobWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Worker job in the session family. */
+                worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's worker workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerWorkspaceDescriptor"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace facts are temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSessionMessages: {
         parameters: {
             query?: {
@@ -20971,7 +21730,7 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
-            /** @description Prompt or project attachment storage is unavailable */
+            /** @description Prompt or project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21048,6 +21807,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -21081,7 +21849,9 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -21113,6 +21883,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -21146,7 +21918,9 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -21182,6 +21956,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -21613,6 +22396,9 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -21643,8 +22429,11 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -24161,6 +24950,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24435,6 +25233,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24522,6 +25329,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24566,6 +25382,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24615,6 +25440,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24667,6 +25501,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24719,6 +25562,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24846,6 +25698,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24895,6 +25756,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24939,6 +25809,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24996,6 +25875,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25048,6 +25936,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25108,7 +26005,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Required subsystem or process confinement is unavailable (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25163,7 +26068,7 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
-            /** @description Project attachment storage is unavailable */
+            /** @description Project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -25223,6 +26128,7 @@ export interface operations {
                     "image/svg+xml": string;
                     "image/bmp": string;
                     "image/x-icon": string;
+                    "image/vnd.microsoft.icon": string;
                     "image/avif": string;
                 };
             };
@@ -26067,13 +26973,15 @@ export interface operations {
     };
     listProjectSourceSymbols: {
         parameters: {
-            query: {
+            query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
-                /** @description Root-relative path */
-                path: string;
+                /** @description Recorded file ID. Required for outside files. Use without path or root_id. */
+                file_id?: string;
+                /** @description Attached-root-relative path. Required when file_id is omitted. */
+                path?: string;
                 /** @description Pin the read to one attached root */
                 root_id?: string;
             };
@@ -26688,7 +27596,7 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
-            /** @description File briefings are stopping with the engine (file_briefing_unavailable) */
+            /** @description File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -26754,7 +27662,7 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
-            /** @description File briefings are stopping with the engine (file_briefing_unavailable) */
+            /** @description File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -27340,7 +28248,7 @@ export interface operations {
                 /** @description Commit path mode. Explicit registered checkout incarnation to compare instead of the project checkout. */
                 worktree_id?: string;
                 /** @description Commit path mode. Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged). */
-                stage?: "working" | "staged" | "unstaged";
+                stage?: components["schemas"]["CommitComparisonStage"];
                 /** @description Recorded scope mode, or commit path mode. Commit comparisons require root_id and path. */
                 baseline?: string;
                 /** @description Presentation scope only. Retains an open view's returned unread boundary even if another view acknowledges changes. */
@@ -28423,7 +29331,7 @@ export interface operations {
                 project_id: components["parameters"]["ProjectIDQuery"];
                 /** @description Coordinator session that owns the worker. */
                 session_id: string;
-                /** @description Worker name or round job id on the session roster. */
+                /** @description Round job ID, worker record ID, or child session ID on the session roster, in lookup order. */
                 worker: string;
                 /** @description Exclusive message sequence cursor for older messages. */
                 before?: number;
@@ -28543,7 +29451,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["Error"] & {
+                        details?: components["schemas"]["SearchQueryInvalidDetails"];
+                    };
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -29427,7 +30337,15 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description MCP provider is unreachable (mcp_provider_unreachable) or required process confinement is unavailable (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -29699,6 +30617,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderKindListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listModelRuleWarnings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skipped device model rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRuleWarningListResponse"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -30665,7 +31605,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Settings limits */
+            /** @description Effective settings limits */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30696,7 +31636,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated settings limits */
+            /** @description Effective settings limits after the update */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -32407,7 +33347,15 @@ export interface operations {
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32455,7 +33403,15 @@ export interface operations {
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32493,7 +33449,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32530,7 +33494,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -33709,7 +34681,7 @@ export interface operations {
                 /** @description One-based source line; comparison views only. */
                 line?: number;
                 /** @description Required with line. */
-                side?: "before" | "after";
+                side?: components["schemas"]["SourceComparisonLineSide"];
             };
             header?: never;
             path: {
@@ -33867,7 +34839,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    listProjectWatches: {
+    getProjectWatchSnapshot: {
         parameters: {
             query?: {
                 owner?: "agent" | "person" | "all";
@@ -33880,13 +34852,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project watches and daily spend ceiling summary */
+            /** @description Project watches, standing run history, event position and daily spend estimate */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectWatchListResponse"];
+                    "application/json": components["schemas"]["ProjectWatchSnapshot"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -33965,7 +34937,9 @@ export interface operations {
     };
     deleteStandingWatch: {
         parameters: {
-            query?: never;
+            query: {
+                revision: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
@@ -34116,9 +35090,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingWatchRevisionRequest"];
+            };
+        };
         responses: {
-            /** @description Created and dispatched standing-watch run */
+            /** @description Recorded standing-watch run with its current admission status */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -34132,6 +35110,8 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
@@ -34341,6 +35321,8 @@ export interface operations {
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
 export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationCoverage = components["schemas"]["InvestigationCoverage"];
+export type InvestigationGap = components["schemas"]["InvestigationGap"];
 export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
 export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
 export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
@@ -34378,6 +35360,9 @@ export type ReadOutlineResponse = components["schemas"]["ReadOutlineResponse"];
 export type Error = components["schemas"]["Error"];
 export type NoticeCopy = components["schemas"]["NoticeCopy"];
 export type WakeState = components["schemas"]["WakeState"];
+export type WatchConditionKind = components["schemas"]["WatchConditionKind"];
+export type WatchGateKind = components["schemas"]["WatchGateKind"];
+export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type WakeReason = components["schemas"]["WakeReason"];
 export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
 export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
@@ -34396,6 +35381,7 @@ export type LLMTokenCounts = components["schemas"]["LLMTokenCounts"];
 export type CoordinatorLoopProgress = components["schemas"]["CoordinatorLoopProgress"];
 export type LLMCallEvent = components["schemas"]["LLMCallEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
+export type JobLiveness = components["schemas"]["JobLiveness"];
 export type BackgroundProcessTerminationReason = components["schemas"]["BackgroundProcessTerminationReason"];
 export type BackgroundProcessActivity = components["schemas"]["BackgroundProcessActivity"];
 export type BackgroundProcessEvent = components["schemas"]["BackgroundProcessEvent"];
@@ -34445,6 +35431,8 @@ export type LogDigestFieldStat = components["schemas"]["LogDigestFieldStat"];
 export type LogDigestTimeSpan = components["schemas"]["LogDigestTimeSpan"];
 export type LogFormat = components["schemas"]["LogFormat"];
 export type LLMCallStatus = components["schemas"]["LLMCallStatus"];
+export type LLMCallWaitPhase = components["schemas"]["LLMCallWaitPhase"];
+export type LLMCallTerminalCause = components["schemas"]["LLMCallTerminalCause"];
 export type LLMRetryReason = components["schemas"]["LLMRetryReason"];
 export type MessageChangeOp = components["schemas"]["MessageChangeOp"];
 export type AgentPool = components["schemas"]["AgentPool"];
@@ -34549,6 +35537,7 @@ export type SearchIssueReason = components["schemas"]["SearchIssueReason"];
 export type SearchIssue = components["schemas"]["SearchIssue"];
 export type SearchInterpretation = components["schemas"]["SearchInterpretation"];
 export type SearchScopeMode = components["schemas"]["SearchScopeMode"];
+export type SearchParseErrorKind = components["schemas"]["SearchParseErrorKind"];
 export type SearchExportFormat = components["schemas"]["SearchExportFormat"];
 export type SearchExportRequest = components["schemas"]["SearchExportRequest"];
 export type ScanIgnoredFinding = components["schemas"]["ScanIgnoredFinding"];
@@ -34585,7 +35574,14 @@ export type Message = components["schemas"]["Message"];
 export type MessageKind = components["schemas"]["MessageKind"];
 export type MessageRole = components["schemas"]["MessageRole"];
 export type MessageLiveStatus = components["schemas"]["MessageLiveStatus"];
+export type ActionResultOutcome = components["schemas"]["ActionResultOutcome"];
 export type DraftStatus = components["schemas"]["DraftStatus"];
+export type CommandProgramState = components["schemas"]["CommandProgramState"];
+export type CommandProgramProgressState = components["schemas"]["CommandProgramProgressState"];
+export type CommandProgressReceiptState = components["schemas"]["CommandProgressReceiptState"];
+export type CommandExecutionState = components["schemas"]["CommandExecutionState"];
+export type CommandActivityState = components["schemas"]["CommandActivityState"];
+export type CommandActivityPhase = components["schemas"]["CommandActivityPhase"];
 export type DraftVersion = components["schemas"]["DraftVersion"];
 export type DraftVersionsResponse = components["schemas"]["DraftVersionsResponse"];
 export type PromptRequest = components["schemas"]["PromptRequest"];
@@ -34646,6 +35642,10 @@ export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetec
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
 export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type DatabaseCoverage = components["schemas"]["DatabaseCoverage"];
+export type DatabaseGap = components["schemas"]["DatabaseGap"];
+export type DatabaseGapReason = components["schemas"]["DatabaseGapReason"];
+export type DatabaseGapScope = components["schemas"]["DatabaseGapScope"];
 export type SessionDatabase = components["schemas"]["SessionDatabase"];
 export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
 export type DatabasePlan = components["schemas"]["DatabasePlan"];
@@ -34854,6 +35854,7 @@ export type WorkflowScope = components["schemas"]["WorkflowScope"];
 export type WorkflowSummary = components["schemas"]["WorkflowSummary"];
 export type WorkflowTemplateParameter = components["schemas"]["WorkflowTemplateParameter"];
 export type WorkflowTemplateSummary = components["schemas"]["WorkflowTemplateSummary"];
+export type DefaultWorkflowId = components["schemas"]["DefaultWorkflowId"];
 export type WatchCalendarSchedule = components["schemas"]["WatchCalendarSchedule"];
 export type WatchCondition = components["schemas"]["WatchCondition"];
 export type WatchGate = components["schemas"]["WatchGate"];
@@ -34866,7 +35867,7 @@ export type AgentWatch = components["schemas"]["AgentWatch"];
 export type WatchRun = components["schemas"]["WatchRun"];
 export type StandingWatch = components["schemas"]["StandingWatch"];
 export type ProjectWatch = components["schemas"]["ProjectWatch"];
-export type ProjectWatchListResponse = components["schemas"]["ProjectWatchListResponse"];
+export type ProjectWatchSnapshot = components["schemas"]["ProjectWatchSnapshot"];
 export type AgentWatchListResponse = components["schemas"]["AgentWatchListResponse"];
 export type WatchRunListResponse = components["schemas"]["WatchRunListResponse"];
 export type CreateStandingWatchRequest = components["schemas"]["CreateStandingWatchRequest"];
@@ -34923,12 +35924,16 @@ export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOu
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
+export type CredentialIndexingStepReason = components["schemas"]["CredentialIndexingStepReason"];
 export type CredentialIndexingProgress = components["schemas"]["CredentialIndexingProgress"];
+export type ActivityCallRole = components["schemas"]["ActivityCallRole"];
+export type ActivityLocalPhase = components["schemas"]["ActivityLocalPhase"];
 export type MessageOrigin = components["schemas"]["MessageOrigin"];
 export type ContentAuthority = components["schemas"]["ContentAuthority"];
 export type ContentTrustTier = components["schemas"]["ContentTrustTier"];
 export type MessageReferenceKind = components["schemas"]["MessageReferenceKind"];
 export type MessageContentPart = components["schemas"]["MessageContentPart"];
+export type VerificationDecision = components["schemas"]["VerificationDecision"];
 export type ProgressVerification = components["schemas"]["ProgressVerification"];
 export type ProgressState = components["schemas"]["ProgressState"];
 export type ProgressCompleteMeta = components["schemas"]["ProgressCompleteMeta"];
@@ -34937,6 +35942,7 @@ export type ProgressChange = components["schemas"]["ProgressChange"];
 export type ProgressUpdateSummary = components["schemas"]["ProgressUpdateSummary"];
 export type ProgressUpdateMeta = components["schemas"]["ProgressUpdateMeta"];
 export type FeedbackResponseType = components["schemas"]["FeedbackResponseType"];
+export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
 export type WorkflowFeedbackMeta = components["schemas"]["WorkflowFeedbackMeta"];
 export type WorkflowExplainFullPass = components["schemas"]["WorkflowExplainFullPass"];
 export type WorkflowExplainTopology = components["schemas"]["WorkflowExplainTopology"];
@@ -34955,31 +35961,52 @@ export type CompletionReportRating = components["schemas"]["CompletionReportRati
 export type CompletionReportSetAside = components["schemas"]["CompletionReportSetAside"];
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
+export type CompletionReportRequestedCheck = components["schemas"]["CompletionReportRequestedCheck"];
+export type VerificationRunDisposition = components["schemas"]["VerificationRunDisposition"];
+export type VerificationExecutionState = components["schemas"]["VerificationExecutionState"];
+export type VerificationObservedVerdict = components["schemas"]["VerificationObservedVerdict"];
+export type VerificationSourceMatch = components["schemas"]["VerificationSourceMatch"];
+export type VerificationCoverage = components["schemas"]["VerificationCoverage"];
+export type CompletionReportVerificationAttempt = components["schemas"]["CompletionReportVerificationAttempt"];
+export type CompletionReportVerificationSummary = components["schemas"]["CompletionReportVerificationSummary"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
+export type IndexWarmingTrigger = components["schemas"]["IndexWarmingTrigger"];
+export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
+export type IndexWarmingSkipKind = components["schemas"]["IndexWarmingSkipKind"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
+export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
+export type InvocationReversibility = components["schemas"]["InvocationReversibility"];
+export type InvocationEvidencePolicy = components["schemas"]["InvocationEvidencePolicy"];
+export type InvocationRecoveryPolicy = components["schemas"]["InvocationRecoveryPolicy"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
 export type InvocationFailure = components["schemas"]["InvocationFailure"];
 export type InvocationIsolation = components["schemas"]["InvocationIsolation"];
+export type SourceVerdict = components["schemas"]["SourceVerdict"];
 export type InvocationReceipt = components["schemas"]["InvocationReceipt"];
 export type ToolResultOutcome = components["schemas"]["ToolResultOutcome"];
 export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
 export type ToolFeedback = components["schemas"]["ToolFeedback"];
 export type ToolResultUiVisibility = components["schemas"]["ToolResultUiVisibility"];
 export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
+export type WorkerInstructOutcome = components["schemas"]["WorkerInstructOutcome"];
+export type WorkerInstructReceipt = components["schemas"]["WorkerInstructReceipt"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
+export type CoverageDisposition = components["schemas"]["CoverageDisposition"];
 export type CitationGroundingCitedEvidence = components["schemas"]["CitationGroundingCitedEvidence"];
 export type CoverageAssessment = components["schemas"]["CoverageAssessment"];
 export type CoverageReview = components["schemas"]["CoverageReview"];
 export type CitationVerification = components["schemas"]["CitationVerification"];
+export type CompletionLegStatus = components["schemas"]["CompletionLegStatus"];
 export type WorkerCompletionFinding = components["schemas"]["WorkerCompletionFinding"];
 export type WorkerEvidenceObligation = components["schemas"]["WorkerEvidenceObligation"];
 export type WorkerCompletionReport = components["schemas"]["WorkerCompletionReport"];
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
+export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
 export type FileEditPreview = components["schemas"]["FileEditPreview"];
@@ -34991,6 +36018,7 @@ export type CheckpointDecisionMeta = components["schemas"]["CheckpointDecisionMe
 export type SkillActivation = components["schemas"]["SkillActivation"];
 export type ToolProcessHandle = components["schemas"]["ToolProcessHandle"];
 export type VerdictOutcome = components["schemas"]["VerdictOutcome"];
+export type LoopbackHolderKind = components["schemas"]["LoopbackHolderKind"];
 export type LoopbackListenerHolder = components["schemas"]["LoopbackListenerHolder"];
 export type LoopbackPublishedContainer = components["schemas"]["LoopbackPublishedContainer"];
 export type LoopbackListenerFact = components["schemas"]["LoopbackListenerFact"];
@@ -35010,6 +36038,8 @@ export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];
 export type WorkflowRequestState = components["schemas"]["WorkflowRequestState"];
 export type CoordinatorBatchPhase = components["schemas"]["CoordinatorBatchPhase"];
+export type AdvanceWhenGateMet = components["schemas"]["AdvanceWhenGateMet"];
+export type WorkerDependencyState = components["schemas"]["WorkerDependencyState"];
 export type WorkerDependency = components["schemas"]["WorkerDependency"];
 export type WorkerContextUsage = components["schemas"]["WorkerContextUsage"];
 export type WorkspaceProvisionStrategy = components["schemas"]["WorkspaceProvisionStrategy"];
@@ -35017,6 +36047,8 @@ export type WorkspaceNotClonableReason = components["schemas"]["WorkspaceNotClon
 export type WorkspacePreparation = components["schemas"]["WorkspacePreparation"];
 export type TaskScopeMode = components["schemas"]["TaskScopeMode"];
 export type TaskScope = components["schemas"]["TaskScope"];
+export type ChangedPathGroup = components["schemas"]["ChangedPathGroup"];
+export type ChangedPathSummary = components["schemas"]["ChangedPathSummary"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
@@ -35024,9 +36056,12 @@ export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
+export type ApprovalTargetKind = components["schemas"]["ApprovalTargetKind"];
+export type PackageIdentityStatus = components["schemas"]["PackageIdentityStatus"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];
+export type ApprovalSecretSurface = components["schemas"]["ApprovalSecretSurface"];
 export type ApprovalSecretDestinationKind = components["schemas"]["ApprovalSecretDestinationKind"];
 export type ApprovalSecretRecipient = components["schemas"]["ApprovalSecretRecipient"];
 export type ApprovalSecretOriginKind = components["schemas"]["ApprovalSecretOriginKind"];
@@ -35086,9 +36121,12 @@ export type RewindSessionRequest = components["schemas"]["RewindSessionRequest"]
 export type RewindSessionResponse = components["schemas"]["RewindSessionResponse"];
 export type BackgroundProcessListResponse = components["schemas"]["BackgroundProcessListResponse"];
 export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
+export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
+export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
+export type QueueMutateOp = components["schemas"]["QueueMutateOp"];
 export type CheckpointListResponse = components["schemas"]["CheckpointListResponse"];
 export type PresenceAuthenticator = components["schemas"]["PresenceAuthenticator"];
 export type PresenceProof = components["schemas"]["PresenceProof"];
@@ -35105,12 +36143,14 @@ export type ExtensionSuggestionStatus = components["schemas"]["ExtensionSuggesti
 export type ExtensionSuggestion = components["schemas"]["ExtensionSuggestion"];
 export type ExtensionSuggestionsResponse = components["schemas"]["ExtensionSuggestionsResponse"];
 export type FolderDetect = components["schemas"]["FolderDetect"];
+export type ProjectRemovalCheckState = components["schemas"]["ProjectRemovalCheckState"];
 export type ProjectRemovalCheck = components["schemas"]["ProjectRemovalCheck"];
 export type ProjectRemovalReason = components["schemas"]["ProjectRemovalReason"];
 export type ProjectRemovalExtension = components["schemas"]["ProjectRemovalExtension"];
 export type ProjectRemovalAssessment = components["schemas"]["ProjectRemovalAssessment"];
 export type ProjectRemovalRequest = components["schemas"]["ProjectRemovalRequest"];
 export type ProjectRemovalProgress = components["schemas"]["ProjectRemovalProgress"];
+export type ManagedFilesState = components["schemas"]["ManagedFilesState"];
 export type ProjectRemovalResult = components["schemas"]["ProjectRemovalResult"];
 export type AgentContextInstruction = components["schemas"]["AgentContextInstruction"];
 export type AgentContextSkill = components["schemas"]["AgentContextSkill"];
@@ -35119,6 +36159,8 @@ export type ManagedSecretList = components["schemas"]["ManagedSecretList"];
 export type CreateManagedSecretRequest = components["schemas"]["CreateManagedSecretRequest"];
 export type UpdateManagedSecretRequest = components["schemas"]["UpdateManagedSecretRequest"];
 export type ReplaceManagedSecretValueRequest = components["schemas"]["ReplaceManagedSecretValueRequest"];
+export type ManagedSecretDelivery = components["schemas"]["ManagedSecretDelivery"];
+export type ManagedSecretUseOutcome = components["schemas"]["ManagedSecretUseOutcome"];
 export type ManagedSecretUseRecipient = components["schemas"]["ManagedSecretUseRecipient"];
 export type ManagedSecretUse = components["schemas"]["ManagedSecretUse"];
 export type ManagedSecretUseList = components["schemas"]["ManagedSecretUseList"];
@@ -35128,6 +36170,8 @@ export type CompleteManagedSecretRevealRequest = components["schemas"]["Complete
 export type ManagedSecretRevealResponse = components["schemas"]["ManagedSecretRevealResponse"];
 export type PromoteProjectRequest = components["schemas"]["PromoteProjectRequest"];
 export type UpdateProjectRootRequest = components["schemas"]["UpdateProjectRootRequest"];
+export type SourceOperationState = components["schemas"]["SourceOperationState"];
+export type SourceOperationPhase = components["schemas"]["SourceOperationPhase"];
 export type ProjectSourceEntryCreatedResponse = components["schemas"]["ProjectSourceEntryCreatedResponse"];
 export type ProjectSourceLifecycleResponse = components["schemas"]["ProjectSourceLifecycleResponse"];
 export type SourceHistoryMutationResponse = components["schemas"]["SourceHistoryMutationResponse"];
@@ -35135,6 +36179,8 @@ export type SourceOperationResult = components["schemas"]["SourceOperationResult
 export type SourceOperationStatus = components["schemas"]["SourceOperationStatus"];
 export type SourceOperationList = components["schemas"]["SourceOperationList"];
 export type SourceEncoding = components["schemas"]["SourceEncoding"];
+export type SourceVersionState = components["schemas"]["SourceVersionState"];
+export type SourceContentAvailability = components["schemas"]["SourceContentAvailability"];
 export type SecretSpanState = components["schemas"]["SecretSpanState"];
 export type SecretSpan = components["schemas"]["SecretSpan"];
 export type SecretScreen = components["schemas"]["SecretScreen"];
@@ -35175,6 +36221,7 @@ export type EditorPresenceRange = components["schemas"]["EditorPresenceRange"];
 export type EditorParticipant = components["schemas"]["EditorParticipant"];
 export type SecretScreenStatus = components["schemas"]["SecretScreenStatus"];
 export type EditorDocument = components["schemas"]["EditorDocument"];
+export type SecretIgnoreStatus = components["schemas"]["SecretIgnoreStatus"];
 export type SecretIgnoreRule = components["schemas"]["SecretIgnoreRule"];
 export type SecretIgnoreList = components["schemas"]["SecretIgnoreList"];
 export type SecretIgnoreEntry = components["schemas"]["SecretIgnoreEntry"];
@@ -35255,7 +36302,10 @@ export type SourceWalkFile = components["schemas"]["SourceWalkFile"];
 export type SourceCommandWindowState = components["schemas"]["SourceCommandWindowState"];
 export type SourceWindowFolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
 export type SourceCommandWindow = components["schemas"]["SourceCommandWindow"];
+export type SourceStepBriefingScopeKind = components["schemas"]["SourceStepBriefingScopeKind"];
+export type BriefingAttemptStatus = components["schemas"]["BriefingAttemptStatus"];
 export type SourceWalkResponse = components["schemas"]["SourceWalkResponse"];
+export type SourceCaptureState = components["schemas"]["SourceCaptureState"];
 export type SourceFileVersion = components["schemas"]["SourceFileVersion"];
 export type SourceFileCommit = components["schemas"]["SourceFileCommit"];
 export type SourceGitHistoryState = components["schemas"]["SourceGitHistoryState"];
@@ -35264,6 +36314,8 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type FileBriefingSectionKind = components["schemas"]["FileBriefingSectionKind"];
+export type BriefingTextForm = components["schemas"]["BriefingTextForm"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
 export type SourcePresentationCompletion = components["schemas"]["SourcePresentationCompletion"];
@@ -35276,6 +36328,7 @@ export type ScanRuntimePolicy = components["schemas"]["ScanRuntimePolicy"];
 export type ScanTargetKind = components["schemas"]["ScanTargetKind"];
 export type ScanExecutionManifest = components["schemas"]["ScanExecutionManifest"];
 export type ScanProgress = components["schemas"]["ScanProgress"];
+export type ScanGuidanceSeverity = components["schemas"]["ScanGuidanceSeverity"];
 export type SecurityFindingCallTrace = components["schemas"]["SecurityFindingCallTrace"];
 export type SecurityFindingDataflow = components["schemas"]["SecurityFindingDataflow"];
 export type ScanWarningSummary = components["schemas"]["ScanWarningSummary"];
@@ -35295,6 +36348,7 @@ export type FindingIgnoreEntry = components["schemas"]["FindingIgnoreEntry"];
 export type FindingExportFormat = components["schemas"]["FindingExportFormat"];
 export type FindingExportRequest = components["schemas"]["FindingExportRequest"];
 export type SourcePinGitHead = components["schemas"]["SourcePinGitHead"];
+export type CommitComparisonStage = components["schemas"]["CommitComparisonStage"];
 export type SourceAttributedText = components["schemas"]["SourceAttributedText"];
 export type SourceComparisonAttribution = components["schemas"]["SourceComparisonAttribution"];
 export type SourceComparisonSide = components["schemas"]["SourceComparisonSide"];
@@ -35317,6 +36371,7 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];
@@ -35324,7 +36379,9 @@ export type CacheSavings = components["schemas"]["CacheSavings"];
 export type CostEstimateCoverage = components["schemas"]["CostEstimateCoverage"];
 export type CostPricingProvenance = components["schemas"]["CostPricingProvenance"];
 export type SearchBudget = components["schemas"]["SearchBudget"];
+export type SearchHitKind = components["schemas"]["SearchHitKind"];
 export type SearchInterpretedFilter = components["schemas"]["SearchInterpretedFilter"];
+export type SearchQueryInvalidDetails = components["schemas"]["SearchQueryInvalidDetails"];
 export type SearchReplacePreviewRequest = components["schemas"]["SearchReplacePreviewRequest"];
 export type SearchReplacePreviewState = components["schemas"]["SearchReplacePreviewState"];
 export type SearchReplaceHunkContext = components["schemas"]["SearchReplaceHunkContext"];
@@ -35333,6 +36390,7 @@ export type SearchReplaceFilePreview = components["schemas"]["SearchReplaceFileP
 export type SearchReplacePreviewResponse = components["schemas"]["SearchReplacePreviewResponse"];
 export type SearchReplaceApplyFile = components["schemas"]["SearchReplaceApplyFile"];
 export type SearchReplaceApplyRequest = components["schemas"]["SearchReplaceApplyRequest"];
+export type SearchReplaceSkipReason = components["schemas"]["SearchReplaceSkipReason"];
 export type SearchReplaceFileOutcome = components["schemas"]["SearchReplaceFileOutcome"];
 export type SearchReplaceApplyResponse = components["schemas"]["SearchReplaceApplyResponse"];
 export type AttentionClass = components["schemas"]["AttentionClass"];
@@ -35345,6 +36403,7 @@ export type McpToolListResponse = components["schemas"]["McpToolListResponse"];
 export type ProviderEndpointStyle = components["schemas"]["ProviderEndpointStyle"];
 export type ProviderConnectionTest = components["schemas"]["ProviderConnectionTest"];
 export type ProviderFeatures = components["schemas"]["ProviderFeatures"];
+export type ThinkingCapabilityState = components["schemas"]["ThinkingCapabilityState"];
 export type ThinkingBudgetRange = components["schemas"]["ThinkingBudgetRange"];
 export type ThinkingCapabilities = components["schemas"]["ThinkingCapabilities"];
 export type ProviderCapabilityEvidence = components["schemas"]["ProviderCapabilityEvidence"];
@@ -35352,19 +36411,28 @@ export type ProviderModelCapabilities = components["schemas"]["ProviderModelCapa
 export type ModelRoleEligibility = components["schemas"]["ModelRoleEligibility"];
 export type ModelRoleEligibilitySet = components["schemas"]["ModelRoleEligibilitySet"];
 export type ProviderUsageQuota = components["schemas"]["ProviderUsageQuota"];
+export type LocalRuntimeState = components["schemas"]["LocalRuntimeState"];
+export type LocalModelSelectionState = components["schemas"]["LocalModelSelectionState"];
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
+export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];
 export type ProviderKindListResponse = components["schemas"]["ProviderKindListResponse"];
+export type ModelRuleTable = components["schemas"]["ModelRuleTable"];
+export type ModelRuleWarningReason = components["schemas"]["ModelRuleWarningReason"];
+export type ModelRuleWarning = components["schemas"]["ModelRuleWarning"];
+export type ModelRuleWarningListResponse = components["schemas"]["ModelRuleWarningListResponse"];
 export type LocalModelSelectionRequest = components["schemas"]["LocalModelSelectionRequest"];
 export type LocalGenerationRepairResult = components["schemas"]["LocalGenerationRepairResult"];
 export type WebResearchProviderRole = components["schemas"]["WebResearchProviderRole"];
+export type WebResearchCredentialSource = components["schemas"]["WebResearchCredentialSource"];
 export type WebResearchCredentialRejection = components["schemas"]["WebResearchCredentialRejection"];
 export type WebResearchIndexHealth = components["schemas"]["WebResearchIndexHealth"];
 export type WebResearchWarmActivity = components["schemas"]["WebResearchWarmActivity"];
 export type WebResearchIndexStatus = components["schemas"]["WebResearchIndexStatus"];
+export type ThinkingMode = components["schemas"]["ThinkingMode"];
 export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
@@ -35376,7 +36444,9 @@ export type ApprovalGrantRevokeResult = components["schemas"]["ApprovalGrantRevo
 export type RevokeApprovalGrantsResponse = components["schemas"]["RevokeApprovalGrantsResponse"];
 export type ApprovalRecentAskRow = components["schemas"]["ApprovalRecentAskRow"];
 export type ApprovalRecentAsksResponse = components["schemas"]["ApprovalRecentAsksResponse"];
+export type DetectionPackRejectCode = components["schemas"]["DetectionPackRejectCode"];
 export type DetectionPackRejectedRow = components["schemas"]["DetectionPackRejectedRow"];
+export type ProjectSettingsRejectCode = components["schemas"]["ProjectSettingsRejectCode"];
 export type ProjectSettingsRejectedRow = components["schemas"]["ProjectSettingsRejectedRow"];
 export type FileSummariesSettingsResponse = components["schemas"]["FileSummariesSettingsResponse"];
 export type UpdateFileSummariesSettingsRequest = components["schemas"]["UpdateFileSummariesSettingsRequest"];
@@ -35391,6 +36461,7 @@ export type LocalDataStatus = components["schemas"]["LocalDataStatus"];
 export type HistoryRetentionRule = components["schemas"]["HistoryRetentionRule"];
 export type HistoryRetentionPolicy = components["schemas"]["HistoryRetentionPolicy"];
 export type HistoryClassUsage = components["schemas"]["HistoryClassUsage"];
+export type HistoryStorageLaneId = components["schemas"]["HistoryStorageLaneId"];
 export type HistoryStorageLane = components["schemas"]["HistoryStorageLane"];
 export type HistoryProtection = components["schemas"]["HistoryProtection"];
 export type HistoryStorageStatus = components["schemas"]["HistoryStorageStatus"];
@@ -35413,10 +36484,12 @@ export type ContributionChoiceSource = components["schemas"]["ContributionChoice
 export type ContributionInteractionPredicate = components["schemas"]["ContributionInteractionPredicate"];
 export type ContributionInteractionStep = components["schemas"]["ContributionInteractionStep"];
 export type ContributionInteraction = components["schemas"]["ContributionInteraction"];
+export type ContributionResultTreatment = components["schemas"]["ContributionResultTreatment"];
 export type ContributionCommand = components["schemas"]["ContributionCommand"];
 export type ContributionMenu = components["schemas"]["ContributionMenu"];
 export type ContributionKeybinding = components["schemas"]["ContributionKeybinding"];
 export type ContributionBindingDefault = components["schemas"]["ContributionBindingDefault"];
+export type EditorActionPreset = components["schemas"]["EditorActionPreset"];
 export type ContributionEditorAction = components["schemas"]["ContributionEditorAction"];
 export type ContributionSyntaxStyle = components["schemas"]["ContributionSyntaxStyle"];
 export type ContributionIconNode = components["schemas"]["ContributionIconNode"];
@@ -35440,6 +36513,7 @@ export type ContributionChoiceResponse = components["schemas"]["ContributionChoi
 export type ContributionSearchRequest = components["schemas"]["ContributionSearchRequest"];
 export type ContributionSearchResult = components["schemas"]["ContributionSearchResult"];
 export type ContributionSearchResponse = components["schemas"]["ContributionSearchResponse"];
+export type ExtensionInstallationScope = components["schemas"]["ExtensionInstallationScope"];
 export type ExtensionPackKind = components["schemas"]["ExtensionPackKind"];
 export type ExtensionBlockedReason = components["schemas"]["ExtensionBlockedReason"];
 export type ExtensionPackSummary = components["schemas"]["ExtensionPackSummary"];
@@ -35462,6 +36536,7 @@ export type ExtensionInstallRequest = components["schemas"]["ExtensionInstallReq
 export type ExtensionInstallResponse = components["schemas"]["ExtensionInstallResponse"];
 export type UpdateExtensionPackRequest = components["schemas"]["UpdateExtensionPackRequest"];
 export type ExtensionConfigurationRequest = components["schemas"]["ExtensionConfigurationRequest"];
+export type ExtensionPackageChangeKind = components["schemas"]["ExtensionPackageChangeKind"];
 export type ExtensionPackageChange = components["schemas"]["ExtensionPackageChange"];
 export type ExtensionPackUpdateStatus = components["schemas"]["ExtensionPackUpdateStatus"];
 export type ExtensionRevisionRequest = components["schemas"]["ExtensionRevisionRequest"];
@@ -35489,13 +36564,17 @@ export type GitChangeComparisonSource = components["schemas"]["GitChangeComparis
 export type GitRangeComparisonSource = components["schemas"]["GitRangeComparisonSource"];
 export type ChatComparisonSource = components["schemas"]["ChatComparisonSource"];
 export type TextComparisonSource = components["schemas"]["TextComparisonSource"];
+export type SourceRetainedComparison = components["schemas"]["SourceRetainedComparison"];
 export type RetainedComparisonSource = components["schemas"]["RetainedComparisonSource"];
 export type SourceComparisonSelector = components["schemas"]["SourceComparisonSelector"];
+export type SourceComparisonDisplayMode = components["schemas"]["SourceComparisonDisplayMode"];
 export type SourceComparisonFold = components["schemas"]["SourceComparisonFold"];
 export type SourceComparisonIntent = components["schemas"]["SourceComparisonIntent"];
 export type SourceComparisonViewCreate = components["schemas"]["SourceComparisonViewCreate"];
 export type SourceViewCreate = components["schemas"]["SourceViewCreate"];
+export type SourceViewState = components["schemas"]["SourceViewState"];
 export type SourceViewExtent = components["schemas"]["SourceViewExtent"];
+export type SourceViewFailureCode = components["schemas"]["SourceViewFailureCode"];
 export type SourceViewFailure = components["schemas"]["SourceViewFailure"];
 export type SourceTreeView = components["schemas"]["SourceTreeView"];
 export type SourceReaderSide = components["schemas"]["SourceReaderSide"];
@@ -35526,11 +36605,13 @@ export type SourceTreeRow = components["schemas"]["SourceTreeRow"];
 export type SourceTreeAncestor = components["schemas"]["SourceTreeAncestor"];
 export type SourceTreeFrame = components["schemas"]["SourceTreeFrame"];
 export type SourceComparisonAnchor = components["schemas"]["SourceComparisonAnchor"];
+export type SourceReaderRowKind = components["schemas"]["SourceReaderRowKind"];
 export type SourceReaderRow = components["schemas"]["SourceReaderRow"];
 export type SourceReaderToken = components["schemas"]["SourceReaderToken"];
 export type SourceReaderSpan = components["schemas"]["SourceReaderSpan"];
 export type SourceComparisonFrame = components["schemas"]["SourceComparisonFrame"];
 export type SourceViewFrame = components["schemas"]["SourceViewFrame"];
+export type SourceComparisonLineSide = components["schemas"]["SourceComparisonLineSide"];
 export type SourceTreeLocation = components["schemas"]["SourceTreeLocation"];
 export type SourceComparisonLocation = components["schemas"]["SourceComparisonLocation"];
 export type SourceViewLocation = components["schemas"]["SourceViewLocation"];
@@ -35541,6 +36622,8 @@ export type SourceComparisonSearchPage = components["schemas"]["SourceComparison
 export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"];
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
+export type WatchRunWatchState = components["schemas"]["WatchRunWatchState"];
+export type StandingWatchUpdateState = components["schemas"]["StandingWatchUpdateState"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];
@@ -35592,6 +36675,7 @@ export type EventEnvelopePreflight = components["schemas"]["EventEnvelopePreflig
 export type EventEnvelopeTurnClock = components["schemas"]["EventEnvelopeTurnClock"];
 export type EventEnvelopeTurnLoad = components["schemas"]["EventEnvelopeTurnLoad"];
 export type EventEnvelopeChatVault = components["schemas"]["EventEnvelopeChatVault"];
+export type SourceViewKind = components["schemas"]["SourceViewKind"];
 export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
 export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];

@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -115,7 +116,7 @@ func TestEngineOrderingFirstMatchWins(t *testing.T) {
 		ToolName:       "plan_from_blueprint",
 	}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
-	if out.Allowed || out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("evaluate = %+v", out)
 	}
 }

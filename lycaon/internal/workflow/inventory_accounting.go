@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -31,13 +32,35 @@ type InventoryAccounting struct {
 	Verdicts        *workflowreview.Verdicts
 }
 
-type inventoryAccountRow struct {
+// InventoryAccountRow is one group's accounting status in a workflow run.
+type InventoryAccountRow struct {
 	ID             string `json:"id"`
 	Status         string `json:"status"`
 	Selected       bool   `json:"selected"`
 	Locationless   bool   `json:"locationless"`
 	Candidate      bool   `json:"candidate"`
 	MixedLocations bool   `json:"mixed_locations"`
+}
+
+// InventoryAccountingResult is the accounting view of a run's whole inventory.
+type InventoryAccountingResult struct {
+	ScanIDs                []string                `json:"scan_ids"`
+	InventoryRevision      string                  `json:"inventory_revision"`
+	WorkflowRevision       int64                   `json:"workflow_revision"`
+	TotalGroups            int                     `json:"total_groups"`
+	CandidateState         string                  `json:"candidate_state"`
+	CandidateGroups        int                     `json:"candidate_groups"`
+	MixedLocationGroups    int                     `json:"mixed_location_groups"`
+	AcceptedClaimGroups    int                     `json:"accepted_claim_groups"`
+	AcceptedSetAsideGroups int                     `json:"accepted_set_aside_groups"`
+	UnaccountedGroups      int                     `json:"unaccounted_groups"`
+	SelectedGroups         int                     `json:"selected_groups"`
+	LocationlessGroups     int                     `json:"locationless_groups"`
+	Groups                 []InventoryAccountRow   `json:"groups"`
+	Offset                 int                     `json:"offset"`
+	NextOffset             *int                    `json:"next_offset,omitempty"`
+	Truncated              bool                    `json:"truncated,omitempty"`
+	PageContract           tooloutput.PageContract `json:"page_contract"`
 }
 
 // QueryWorkflowInventory projects accounting from accepted run evidence. A
@@ -47,7 +70,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		switch key {
 		case "scan_ids", "view", "inventory_revision", "selector", "offset", "limit", "project_dir":
 		default:
-			return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": key, "reason": "accounting_requires_complete_inventory"}}
 		}
 	}
 	run, err := m.Runs.ActiveBySession(ctx, sessionID)
@@ -55,7 +78,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if run == nil {
-		return "", &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictUnavailableCode, Data: map[string]any{"reason": "no_active_workflow_run"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanQueryAccountingInactive, Data: map[string]any{"reason": "no_active_workflow_run"}}
 	}
 	unlock := m.Vars.Lock(run.ID)
 	defer unlock()
@@ -75,7 +98,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if !inventory.Settled {
-		return "", &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictScansPendingCode}
+		return "", &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending}
 	}
 	var ids []string
 	for _, scan := range inventory.Scans {
@@ -96,14 +119,14 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 	slices.Sort(requested)
 	requested = slices.Compact(requested)
 	if !slices.Equal(ids, requested) {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "scan_ids", "reason": "run_bound_scan_set_required"}}
 	}
 	revision, err := scanfindings.InventoryRevision(inventory.Scans)
 	if err != nil {
 		return "", err
 	}
 	if expected, _ := args["inventory_revision"].(string); expected != "" && expected != revision {
-		return "", &toolrejection.ToolReject{Code: "SCAN_INVENTORY_STALE", Data: map[string]any{"inventory_revision": revision}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanInventoryStale, Data: map[string]any{"inventory_revision": revision}}
 	}
 	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
 	if err != nil {
@@ -129,42 +152,71 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 			}
 		}
 	}
-	rows := make([]inventoryAccountRow, 0, len(inventory.Groups))
+	rows := accountRows(inventory.Groups, account, candidate, selector)
 	selected, locationless, mixed := 0, 0, 0
-	for _, g := range inventory.Groups {
-		status := "unaccounted"
-		if account.Linked[g.ID] {
-			status = "accepted_claim"
-		} else if _, ok := account.SetAsideBy[g.ID]; ok {
-			status = "accepted_set_aside"
-		}
-		matches := selector.HasSelector() && selector.Selects(g)
-		if matches {
+	for _, row := range rows {
+		if row.Selected {
 			selected++
 		}
-		if len(g.Paths) == 0 {
+		if row.Locationless {
 			locationless++
 		}
-		partial := selectorPartlyMatches(selector, g)
-		if partial {
+		if row.MixedLocations {
 			mixed++
 		}
-		_, candidateAside := candidate.SetAsideBy[g.ID]
-		rows = append(rows, inventoryAccountRow{g.ID, status, matches, len(g.Paths) == 0, candidate.Linked[g.ID] || candidateAside, partial})
 	}
 	offset := max(0, inventoryInt(args, "offset", 0))
 	offset = min(offset, len(rows))
 	end := min(offset+min(max(1, inventoryInt(args, "limit", 50)), 100), len(rows))
-	out := map[string]any{"scan_ids": ids, "inventory_revision": revision, "workflow_revision": run.Revision, "total_groups": len(rows), "candidate_state": candidateState, "candidate_groups": candidate.LinkedCount() + candidate.SetAsideCount(), "mixed_location_groups": mixed, "accepted_claim_groups": account.LinkedCount(), "accepted_set_aside_groups": account.SetAsideCount(), "unaccounted_groups": len(account.Unaccounted()), "selected_groups": selected, "locationless_groups": locationless, "groups": rows[offset:end], "offset": offset, "page_contract": tooloutput.PageContract{Collection: "groups", Revision: revision}}
+	out := InventoryAccountingResult{
+		ScanIDs:                ids,
+		InventoryRevision:      revision,
+		WorkflowRevision:       run.Revision,
+		TotalGroups:            len(rows),
+		CandidateState:         candidateState,
+		CandidateGroups:        candidate.LinkedCount() + candidate.SetAsideCount(),
+		MixedLocationGroups:    mixed,
+		AcceptedClaimGroups:    account.LinkedCount(),
+		AcceptedSetAsideGroups: account.SetAsideCount(),
+		UnaccountedGroups:      len(account.Unaccounted()),
+		SelectedGroups:         selected,
+		LocationlessGroups:     locationless,
+		Groups:                 rows[offset:end],
+		Offset:                 offset,
+		PageContract:           tooloutput.PageContract{Collection: "groups", Revision: revision},
+	}
 	if end < len(rows) {
-		out["next_offset"] = end
-		out["truncated"] = true
+		next := end
+		out.NextOffset = &next
+		out.Truncated = true
 	}
 	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", fmt.Errorf("encode inventory accounting: %w", err)
 	}
 	return string(raw), nil
+}
+
+func accountRows(groups []scanfindings.InventoryGroup, account, candidate scanfindings.InventoryAccount, selector scanfindings.SetAside) []InventoryAccountRow {
+	rows := make([]InventoryAccountRow, 0, len(groups))
+	for _, g := range groups {
+		status := "unaccounted"
+		if account.Linked[g.ID] {
+			status = "accepted_claim"
+		} else if _, ok := account.SetAsideBy[g.ID]; ok {
+			status = "accepted_set_aside"
+		}
+		_, candidateAside := candidate.SetAsideBy[g.ID]
+		rows = append(rows, InventoryAccountRow{
+			ID:             g.ID,
+			Status:         status,
+			Selected:       selector.Covers(g),
+			Locationless:   len(g.Paths) == 0,
+			Candidate:      candidate.Linked[g.ID] || candidateAside,
+			MixedLocations: selectorPartlyMatches(selector, g),
+		})
+	}
+	return rows
 }
 
 func inventoryInt(args map[string]any, key string, fallback int) int {
@@ -262,7 +314,7 @@ func (m *InventoryAccounting) candidateAccount(ctx context.Context, run *api.Wor
 }
 
 func selectorPartlyMatches(selector scanfindings.SetAside, group scanfindings.InventoryGroup) bool {
-	if !selector.HasSelector() || selector.Selects(group) {
+	if !selector.HasSelector() || selector.Covers(group) {
 		return false
 	}
 	for _, path := range group.Paths {

@@ -6,7 +6,7 @@ import time
 from ..installed_cases.app import process_identity
 from ..installed_cases.desktop_ui import owned_process
 from ..installed_cases.records import CaseFailed, CaseUnavailable
-from .protocol import focus, process_identity as validate_process_identity
+from .protocol import Focus, focus, process_identity as validate_process_identity
 
 
 class _FocusUnavailable(CaseUnavailable):
@@ -141,5 +141,5 @@ class EntryFocus:
                 'entry_focused': True, 'container_identity': frame_identity, 'container_active': bool(active)}}
             raise refusal
         self._stable_identities()
-        return focus({'launch': self.launch, 'entry': self.entry, 'frame': frame_identity,
-                      'entry_focused': True, 'frame_active': True, 'frame_visible': True})
+        return focus(Focus(launch=self.launch, entry=self.entry, frame=frame_identity,
+                           entry_focused=True, frame_active=True, frame_visible=True))

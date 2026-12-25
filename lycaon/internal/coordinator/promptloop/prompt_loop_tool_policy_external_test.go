@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
@@ -58,8 +59,8 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		Rules: richDenyRules{out: &rules.RuleOutcome{
 			Allowed:           false,
-			Code:              "SPEC_POSTURE_DELEGATION_FORBIDDEN",
-			RejectCode:        "SPEC_POSTURE_DELEGATION_FORBIDDEN",
+			Code:              policycode.SpecPostureDelegationForbidden,
+			RejectCode:        policycode.SpecPostureDelegationForbidden,
 			PhaseRequired:     "1",
 			PhaseRequiredName: "Research depth (stub plan file)",
 			MinRequired:       "complete the plan workflow before delegation tools",
@@ -147,7 +148,7 @@ func TestLoopDoomLoopRejectKeepsCallResultPair(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
+		return guidance.NewRefusal(policycode.DoomLoopRepeat, block), nil
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
 	_, err = loop.Run(ctx, promptloop.PromptRunInput{
@@ -178,11 +179,11 @@ func TestLoopDoomLoopRejectKeepsCallResultPair(t *testing.T) {
 
 func TestLoopTruncatesLargeToolResult(t *testing.T) {
 	limits := settings.DefaultSessionLimits()
-	limits.MaxToolResultBytes = 20
+	limits.MaxToolResultBytes = 512
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	reg := toolstest.NewRegistry()
 	_ = reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return strings.Repeat("x", 100), nil
+		return strings.Repeat("x", 2000), nil
 	})
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{Pattern: ".*", ToolCalls: []llm.MockToolCall{{ID: "tc1", Name: "command", Args: map[string]any{"command": "cat x"}}}},
@@ -218,8 +219,8 @@ func TestLoopTruncatesLargeToolResult(t *testing.T) {
 			continue
 		}
 		foundToolResult = true
-		if !strings.Contains(msg.Content, "truncated") && len(msg.Content) > 20 {
-			t.Fatalf("tool result not truncated: len=%d content=%q", len(msg.Content), msg.Content)
+		if !strings.Contains(msg.Content, "truncated") || len(msg.Content) > limits.MaxToolResultBytes {
+			t.Fatalf("tool result not truncated within cap %d: len=%d content=%q", limits.MaxToolResultBytes, len(msg.Content), msg.Content)
 		}
 	}
 	if !foundToolResult {

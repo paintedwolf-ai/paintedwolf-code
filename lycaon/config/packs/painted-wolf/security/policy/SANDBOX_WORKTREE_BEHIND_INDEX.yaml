@@ -3,9 +3,8 @@ id: SANDBOX_WORKTREE_BEHIND_INDEX
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.worktree_conflict_paths, paintedwolf.worktree_leftover_paths, paintedwolf.worktree_stale_paths]
 when: >-
   paintedwolf.confine_applied && (size(paintedwolf.worktree_stale_paths) > 0 || size(paintedwolf.worktree_leftover_paths) > 0 || size(paintedwolf.worktree_conflict_paths) > 0)
@@ -13,6 +12,7 @@ effect: warn
 on_error: fail_open
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: Git index changed for agent-policy files the sandbox kept in the worktree
 what: '`{{ tool }}` changed the Git index for agent-policy files the sandbox kept unchanged in the worktree.'
 cause: The worktree still holds the earlier content of {% if paintedwolf.worktree_stale_paths %}{{ paintedwolf.worktree_stale_paths }}{% endif %}{% if paintedwolf.worktree_leftover_paths %} {{ paintedwolf.worktree_leftover_paths }} (no longer in the index){% endif %}{% if paintedwolf.worktree_conflict_paths %} {{ paintedwolf.worktree_conflict_paths }} (unmerged, without conflict markers){% endif %}. Git can exit 0 when it cannot update a file.

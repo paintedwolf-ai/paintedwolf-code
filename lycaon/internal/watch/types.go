@@ -7,6 +7,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const (
@@ -15,10 +16,12 @@ const (
 
 	MaxLiveExplicitWatches = 8
 	MaxTotalExplicitSlots  = 32
-	MaxAlternatives        = 8
-	MaxInlineMatchBytes    = 2048
-	MaxBatchBytes          = 4096
-	MaxBufferedMatches     = 32
+	// MaxWaitHandles caps the handles one watch_match or process_done
+	// condition names; it is a tool argument limit, not a wire bound.
+	MaxWaitHandles      = 8
+	MaxInlineMatchBytes = 2048
+	MaxBatchBytes       = 4096
+	MaxBufferedMatches  = 32
 
 	DefaultLifetime = 7 * 24 * time.Hour
 	MinLifetime     = time.Minute
@@ -27,31 +30,12 @@ const (
 	DefaultHourlyWakeBudget = 12
 )
 
-type OwnerKind string
-
-const (
-	OwnerSession OwnerKind = "session"
-	OwnerJob     OwnerKind = "job"
-	OwnerPerson  OwnerKind = "person"
-)
-
 type DeliveryMode string
 
 const (
 	DeliveryCollect DeliveryMode = "collect"
 	DeliveryWake    DeliveryMode = "wake"
 	DeliveryRun     DeliveryMode = "run"
-)
-
-type State string
-
-const (
-	StateLive      State = "live"
-	StateTerminal  State = "terminal"
-	StateEnabled   State = "enabled"
-	StatePaused    State = "paused"
-	StateDisabled  State = "disabled"
-	StateCompleted State = "completed"
 )
 
 type TerminalOutcome string
@@ -65,15 +49,6 @@ const (
 	OutcomeDismissed  TerminalOutcome = "dismissed"
 )
 
-type DestinationKind string
-
-const (
-	DestinationRequest      DestinationKind = "request"
-	DestinationLease        DestinationKind = "lease"
-	DestinationFinalReceipt DestinationKind = "final_receipt"
-	DestinationAmbientWake  DestinationKind = "ambient_wake"
-)
-
 // Owner identifies who owns a watch registration.
 type Owner struct {
 	Kind          OwnerKind `json:"kind"`
@@ -83,30 +58,55 @@ type Owner struct {
 	OwnerPersonID string    `json:"owner_person_id,omitempty"`
 }
 
+// ScopeOwner is the owner for work running in a session, or in the worker
+// job a non-empty workerJobID names: a worker job's identity is its job ID.
+func ScopeOwner(projectID, sessionID, workerJobID string) Owner {
+	o := Owner{Kind: OwnerSession, ProjectID: projectID, SessionID: sessionID, WorkerJobID: workerJobID}
+	if strings.TrimSpace(workerJobID) != "" {
+		o.Kind = OwnerJob
+	}
+	return o.Normalized()
+}
+
+// Normalized trims the identifiers; the kind is declared by the writer.
 func (o Owner) Normalized() Owner {
 	o.ProjectID = strings.TrimSpace(o.ProjectID)
 	o.SessionID = strings.TrimSpace(o.SessionID)
 	o.WorkerJobID = strings.TrimSpace(o.WorkerJobID)
 	o.OwnerPersonID = strings.TrimSpace(o.OwnerPersonID)
-	switch {
-	case o.Kind == OwnerPerson || (o.OwnerPersonID != "" && o.SessionID == ""):
-		o.Kind = OwnerPerson
-	case o.WorkerJobID != "":
-		o.Kind = OwnerJob
-	default:
-		o.Kind = OwnerSession
-	}
 	return o
 }
 
+// Validate refuses an unknown kind and identifiers that do not belong to it.
+func (o Owner) Validate() error {
+	var ok bool
+	switch o.Kind {
+	case OwnerSession:
+		ok = o.SessionID != "" && o.WorkerJobID == "" && o.OwnerPersonID == ""
+	case OwnerJob:
+		ok = o.SessionID != "" && o.WorkerJobID != "" && o.OwnerPersonID == ""
+	case OwnerPerson:
+		ok = o.SessionID == "" && o.WorkerJobID == ""
+	default:
+		return fmt.Errorf("unknown watch owner kind %q", o.Kind)
+	}
+	if !ok {
+		return fmt.Errorf("watch owner identifiers do not match kind %q", o.Kind)
+	}
+	return nil
+}
+
 func (o Owner) Destination() string {
-	if o.Kind == OwnerPerson {
+	switch o.Kind {
+	case OwnerPerson:
 		return "run"
-	}
-	if strings.TrimSpace(o.WorkerJobID) != "" {
+	case OwnerJob:
 		return "job"
+	case OwnerSession:
+		return "session"
+	default:
+		return ""
 	}
-	return "session"
 }
 
 // WatchRootGrant captures one authorized root mapping frozen at registration.
@@ -116,6 +116,7 @@ type WatchRootGrant struct {
 	Path          string `json:"path"`
 	BranchID      string `json:"branch_id,omitempty"`
 	PrivateBranch bool   `json:"private_branch,omitempty"`
+	SourcePath    string `json:"source_path,omitempty"`
 }
 
 // Authority captures workspace and capability scope frozen at registration.
@@ -174,6 +175,7 @@ type RegisterReceipt struct {
 
 // OverflowSummary preserves aggregate match counts and state transitions across compaction.
 type OverflowSummary struct {
+	WatchID        string   `json:"watch_id"`
 	CompactedCount int      `json:"compacted_count"`
 	FirstSeq       int      `json:"first_seq"`
 	LastSeq        int      `json:"last_seq"`
@@ -217,20 +219,24 @@ type Lifecycle struct {
 	Revision       int
 }
 
-// CapacityError reports an owner at the explicit watch limit.
+// CapacityError reports an exhausted owner or sampler reservation.
 type CapacityError struct {
+	SamplerLimit       int
 	LiveCount          int
 	SlotCount          int
 	ReclaimableHandles []string
 }
 
 func (e *CapacityError) Error() string {
+	if e.SamplerLimit > 0 {
+		return fmt.Sprintf("At most %d probes can run. Pause or cancel another sampled watch, or remove a sampled condition.", e.SamplerLimit)
+	}
 	return fmt.Sprintf("watch capacity reached (live=%d, slots=%d)", e.LiveCount, e.SlotCount)
 }
 
 // ValidationError identifies a rejected watch request code and invalid field.
 type ValidationError struct {
-	Code    string
+	Code    policycode.Code
 	Field   string
 	Fields  []string
 	Message string

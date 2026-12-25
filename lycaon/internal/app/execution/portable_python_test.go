@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -18,13 +17,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -43,15 +43,8 @@ import (
 //  3. Installed-session HTTP policy (the native HTTP authority) permits
 //     an authorized outbound POST and refuses a denied outbound POST with 0 hits.
 func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
-	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
-	if engineRoot == "" || !fileExists(filepath.Join(engineRoot, "portable-python", "image", "image-manifest.json")) {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatal("installed discovery qualification requires a staged Portable Python image")
-		}
-		t.Skip("a staged Portable Python image is required for installed discovery")
-	}
+	stageExecutionPythonImage(t)
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
-	t.Setenv(portablepython.EnvImageDir, "")
 	t.Setenv(pythonruntime.EnvEngineDir, "")
 
 	discovered, err := portablepython.DiscoverImageDir()
@@ -88,10 +81,23 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("expected *pythonevidence.HostSecretScreener in app composition, got %T", svc.SecretScreener())
 	}
 
+	wsDir := t.TempDir()
+	wsSource := tools.InvocationSource{
+		ActiveRootID: "ws",
+		Roots: []projectroot.RootRef{{
+			ID:        "ws",
+			Label:     "ws",
+			Variable:  "ws",
+			Path:      wsDir,
+			IsPrimary: true,
+		}},
+	}
+
 	// 1. Basic print(1) through the normal registered session tool.
 	raw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
 		"code": "print(1)",
 	}, tools.ToolContext{
+		Source: wsSource,
 		Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-1",
 			Agent:      "implement",
@@ -109,8 +115,12 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", resp.EvidenceSummary)
 	}
 
-	checkInstalledRetainedStdout(t, rt, svc)
+	checkInstalledRetainedStdout(t, rt, svc, wsSource)
+	checkInstalledSessionOutboundHTTP(t, rt, svc, wsSource)
+}
 
+func checkInstalledSessionOutboundHTTP(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
+	t.Helper()
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
 	// the installed session through the native HTTP authority.
 	var gotPostBody string
@@ -158,7 +168,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`,
 		"args": []any{allowedSrv.URL + "/submit"},
 	}, tools.ToolContext{
-		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
+		Source: wsSource,
+		Local:  fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-ok",
@@ -177,12 +188,13 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("allowed server observed hits=%d body=%q", allowedHits.Load(), gotPostBody)
 	}
 
-	// 3b. Refused outbound POST stops with COMMAND_EFFECT_NOT_ALLOWED and 0 hits.
+	// 3b. Refused outbound POST stops with HTTP_REQUEST_HOST_DENIED and 0 hits.
 	denyRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`,
 		"args": []any{deniedSrv.URL + "/blocked"},
 	}, tools.ToolContext{
-		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
+		Source: wsSource,
+		Local:  fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-deny",
@@ -191,7 +203,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	testutil.FailErr(t, "execute refused outbound POST from installed session", err)
 	var denyResp portablepython.ToolResponse
 	testutil.FailErr(t, "decode refused POST response", json.Unmarshal([]byte(denyRaw), &denyResp))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
 	if deniedHits.Load() != 0 {
@@ -199,12 +211,13 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 }
 
-func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service) {
+func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
 	t.Helper()
 	// 2. Verify overflow stdout is persisted via the real disk-backed blobstore RetainedStreamPort.
 	bigRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `print("B" * 80000)`,
 	}, tools.ToolContext{
+		Source: wsSource,
 		Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-1",
 			Agent:      "implement",
@@ -234,7 +247,7 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 
 func pythonTestMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build Python evidence matcher", err)
 	return m
 }

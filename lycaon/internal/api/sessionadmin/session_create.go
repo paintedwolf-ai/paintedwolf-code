@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -16,7 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,7 +57,7 @@ func (s *Lifecycle) HandleCreateSession(w http.ResponseWriter, r *http.Request) 
 	case req.Posture == "":
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "posture is required")
 		return
-	case !validSessionPosture(req.Posture):
+	case !sessionposture.Valid(req.Posture):
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "invalid session posture")
 		return
 	case (req.ProviderID == "") != (req.Model == ""):
@@ -105,25 +108,55 @@ func (s *Lifecycle) CreateReservedSession(ctx context.Context, req wire.CreateSe
 	return sess, nil
 }
 
+// RemoveUnfinishedLaunches deletes the empty chats of blueprint launches that an
+// engine stop kept from answering. The person launches again and gets the only
+// chat. It runs before the engine takes requests: a live launch looks the same.
+func (s *Lifecycle) RemoveUnfinishedLaunches(ctx context.Context) error {
+	ids, err := s.Workflows.Blueprints.Scaffold.UnfinishedBlueprintLaunches(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if deleteErr := s.SessionStore.Delete(ctx, id); deleteErr != nil && !errors.Is(deleteErr, sessionstore.ErrSessionNotFound) {
+			err = errors.Join(err, deleteErr)
+		}
+	}
+	return err
+}
+
 // ResumePreparingSessions restarts preparation that an engine stop interrupted.
+// Each chat settles on its own: one that cannot resume records its failure and
+// leaves the others to theirs.
 func (s *Lifecycle) ResumePreparingSessions(ctx context.Context) error {
 	ids, err := s.SessionStore.ListPreparingSessionIDs(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		sess, err := s.SessionStore.Get(ctx, id)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		req := wire.CreateSessionRequest{
-			ProjectID: sess.ProjectID, WorkspaceRootID: sess.WorkspaceRootID, Posture: sess.Posture,
-			ProviderID: sess.ProviderID, Model: sess.Model,
+		if err := s.resumePreparingSession(ctx, id); err != nil && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+			s.settlePreparation(ctx, id, err)
 		}
-		s.recordTaskStart(ctx, sess)
-		s.SessionView.HydrateSessionWorkspace(ctx, sess)
-		s.scheduleCreatedSession(ctx, req, sess)
 	}
+	return nil
+}
+
+func (s *Lifecycle) resumePreparingSession(ctx context.Context, id string) error {
+	sess, err := s.SessionStore.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if starts := s.taskStarts(); starts != nil {
+		if err := starts.EnsureSessionStart(ctx, sess.ProjectID, sess.ID); err != nil {
+			return err
+		}
+	}
+	s.scheduleCreatedSession(ctx, wire.CreateSessionRequest{
+		ProjectID: sess.ProjectID, WorkspaceRootID: sess.WorkspaceRootID, Posture: sess.Posture,
+		ProviderID: sess.ProviderID, Model: sess.Model,
+	}, sess)
 	return nil
 }
 
@@ -148,29 +181,34 @@ func (s *Lifecycle) createPreparingSession(ctx context.Context, req wire.CreateS
 		}
 		req.WorkspaceRootID = rootID
 	}
-	var sess *wire.Session
 	if reservation == nil {
-		sess, err = s.SessionStore.CreateWithStatus(ctx, req, projectID, wire.SessionStatusPreparing)
-	} else {
-		sess, err = s.SessionStore.CreateReserved(ctx, reservation.ID, req, projectID, wire.SessionStatusPreparing, reservation.Commit)
+		reservation = &SessionReservation{ID: uuid.NewString()}
 	}
-	if err != nil {
-		return nil, err
-	}
-	s.recordTaskStart(ctx, sess)
-	s.SessionView.HydrateSessionWorkspace(ctx, sess)
-	return sess, nil
+	return s.createSession(ctx, req, projectID, wire.SessionStatusPreparing, *reservation)
 }
 
-// recordTaskStart records the boundary task review compares against before any
-// turn can change the workspace.
-func (s *Lifecycle) recordTaskStart(ctx context.Context, sess *wire.Session) {
-	if s.sourceWorkspace.SourceLedger == nil {
-		return
+// createSession stores a chat together with the boundary task review compares
+// against, so neither exists without the other.
+func (s *Lifecycle) createSession(ctx context.Context, req wire.CreateSessionRequest, projectID string, status wire.SessionStatus, reservation SessionReservation) (*wire.Session, error) {
+	return s.SessionStore.CreateReserved(ctx, reservation.ID, req, projectID, status, func(ctx context.Context, tx *sql.Tx) error {
+		if reservation.Commit != nil {
+			if err := reservation.Commit(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if starts := s.taskStarts(); starts != nil {
+			return starts.RecordSessionStart(ctx, tx, projectID, reservation.ID)
+		}
+		return nil
+	})
+}
+
+// taskStarts is nil on a host without source history.
+func (s *Lifecycle) taskStarts() *sourceledger.Checkpoints {
+	if s.sourceWorkspace == nil || s.sourceWorkspace.SourceLedger == nil {
+		return nil
 	}
-	if err := s.sourceWorkspace.SourceLedger.Checkpoints.EnsureSessionCheckpoint(ctx, sess.ProjectID, sess.ID, "Task start"); err != nil {
-		slog.WarnContext(ctx, "create task review checkpoint", "project_id", sess.ProjectID, "session_id", sess.ID, "err", err)
-	}
+	return s.sourceWorkspace.SourceLedger.Checkpoints
 }
 
 func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.CreateSessionRequest, sess *wire.Session) {
@@ -204,19 +242,7 @@ func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.Creat
 			err = s.AttachAmbientOnSessionCreate(ctx, req, sess.ID)
 		}
 		perf.Mark("ambient_attach")
-		status := wire.SessionStatusIdle
-		if err != nil {
-			status = wire.SessionStatusError
-			slog.ErrorContext(ctx, "prepare session", "session_id", sess.ID, "err", err)
-		}
-		var hostError *wire.SessionHostError
-		if err != nil {
-			notice := wire.NewSessionHostError(wire.NoticeCodeSessionPreparationFailed)
-			hostError = &notice
-		}
-		updateErr := s.SessionStore.SetSessionStatusEvent(ctx, sess.ID, status, hostError)
-		if updateErr != nil {
-			slog.ErrorContext(ctx, "finish session preparation", "session_id", sess.ID, "err", updateErr)
+		if !s.settlePreparation(ctx, sess.ID, err) {
 			return
 		}
 		perf.Mark("persist_publish")
@@ -226,12 +252,30 @@ func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.Creat
 	})
 }
 
-// materializeSession prepares a session synchronously for blueprint launch,
+// settlePreparation ends a chat's preparation as ready, or as failed with the
+// notice a person sees. It reports whether the outcome was stored.
+func (s *Lifecycle) settlePreparation(ctx context.Context, sessionID string, failure error) bool {
+	status := wire.SessionStatusIdle
+	var hostError *wire.SessionHostError
+	if failure != nil {
+		slog.ErrorContext(ctx, "prepare session", "session_id", sessionID, "err", failure)
+		status = wire.SessionStatusError
+		notice := wire.NewSessionHostError(wire.NoticeCodeSessionPreparationFailed)
+		hostError = &notice
+	}
+	if err := s.SessionStore.SetSessionStatusEvent(ctx, sessionID, status, hostError); err != nil {
+		slog.ErrorContext(ctx, "finish session preparation", "session_id", sessionID, "err", err)
+		return false
+	}
+	return true
+}
+
+// MaterializeSession prepares a session synchronously for blueprint launch,
 // which attaches the blueprint's own workflow rather than the ambient one.
 func (s *Lifecycle) MaterializeSession(
 	ctx context.Context,
 	req wire.CreateSessionRequest,
-) (_ *wire.Session, retErr error) {
+) (*wire.Session, error) {
 	projectID := strings.TrimSpace(req.ProjectID)
 	p, err := s.Projects.Get(ctx, projectID)
 	if err != nil {
@@ -260,25 +304,10 @@ func (s *Lifecycle) MaterializeSession(
 		projectview.PublishTouch(s.Projects, s.Events, ctx, projectID)
 	}
 
-	sess, err := s.SessionStore.Create(ctx, req, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if retErr != nil {
-			s.DiscardMaterializedSession(ctx, sess.ID)
-		}
-	}()
-	s.SessionView.HydrateSessionWorkspace(ctx, sess)
-	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
-		if err := s.SessionStore.UpdateSession(ctx, sess.ID, func(st *wire.Session) {
-			st.WorkspacePath = path
-			st.WorkspaceRootID = strings.TrimSpace(sess.WorkspaceRootID)
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return sess, nil
+	id := uuid.NewString()
+	return s.createSession(ctx, req, projectID, wire.SessionStatusIdle, SessionReservation{ID: id, Commit: func(ctx context.Context, tx *sql.Tx) error {
+		return s.Workflows.Blueprints.Scaffold.BeginBlueprintLaunch(ctx, tx, id)
+	}})
 }
 
 func (s *Lifecycle) DiscardMaterializedSession(ctx context.Context, sessionID string) {
@@ -326,17 +355,5 @@ func (s *Lifecycle) WriteSessionCreationError(w http.ResponseWriter, r *http.Req
 		return
 	default:
 		s.responses.InternalError(w, r, err)
-	}
-}
-
-func validSessionPosture(mode wire.SessionPosture) bool {
-	switch mode {
-	case wire.SessionPostureSpec,
-		wire.SessionPostureVet,
-		wire.SessionPostureOrchestrate,
-		wire.SessionPostureBuild:
-		return true
-	default:
-		return false
 	}
 }

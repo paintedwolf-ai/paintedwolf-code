@@ -112,7 +112,10 @@ func (e *Executor) PrepareProgramEnvelope(
 		frame.lifetime.facts.parent.SessionID,
 		tc,
 	)
-	schema := e.Metadata.argsSchemaFor(ctx, child.Identity.SessionID, "update_progress")
+	schema, reject := e.Metadata.bindInvocationSchema(ctx, "update_progress", &child)
+	if reject != nil {
+		return nil, reject
+	}
 	if schema == nil {
 		return nil, fmt.Errorf("progress owner schema unavailable")
 	}

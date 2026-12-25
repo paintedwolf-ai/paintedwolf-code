@@ -81,16 +81,14 @@ func validateRules(reg *conditions.ConditionRegistry, idx int, cfg *rules.RulesC
 }
 
 // PredicateLoadErrors preserves field diagnostics across manifest loaders.
-func PredicateLoadErrors(err error, prefix string) []api.ComposeValidationError {
+func PredicateLoadErrors(err error, path string) []api.ComposeValidationError {
 	var issues workflowdef.PredicateErrors
 	if !errors.As(err, &issues) {
 		return nil
 	}
 	out := append([]api.ComposeValidationError(nil), issues...)
-	if prefix != "" {
-		for i := range out {
-			out[i].Field = prefix + ": " + out[i].Field
-		}
+	for i := range out {
+		out[i] = workflowdiag.InFile(path, out[i])
 	}
 	return out
 }

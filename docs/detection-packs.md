@@ -39,7 +39,7 @@ This is why evadability alone is not a reason to narrow a rule, and why a pack c
 
 ## Packs that are floor inputs
 
-`key-material` and `credential-stores` are the named exceptions. They are the single answer to "what is key material" and "what is a credential store", and the filesystem boundary reads their `TargetFile` literals directly (`detectionpack.BundledKeyMaterialPaths`, `detectionpack.BundledCredentialStorePaths`). Any pack may match on `TargetFile`; only these two define those catalogs. The catalog lives in pack YAML because a protected-path list is data a person should be able to read and extend.
+`key-material` and `credential-stores` are the named exceptions. They are the single answer to "what is key material" and "what is a credential store", and the filesystem boundary reads their `TargetFile` literals directly (`detectionpack.BundledKeyMaterialPaths`, `detectionpack.BundledCredentialStorePaths`). Key-material rules tagged `lycaon.credential_store.os` declare the OS credential stores governed by a credential-store grant, and `lycaon.credential_store.os_readable` marks readable store directories (`detectionpack.BundledOSCredentialStores`). Any pack may match on `TargetFile`; only these two define those catalogs. The catalog lives in pack YAML because a protected-path list is data a person should be able to read and extend.
 
 Their paths are a write floor, not a matcher: a path they name is refused for writing unless an approval names that exact path, and no folder grant covers it ([`hard_deny_writes.go`](../lycaon/internal/confine/hard_deny_writes.go), [`credential_subject.go`](../lycaon/internal/confine/credential_subject.go)).
 
@@ -63,7 +63,7 @@ The host emits one event per process in a composed command, derived from the sam
 
 Before evaluation the host derives whether an effect is `local` (every resolved destination is inside the applied boundary), `remote` (a concrete destination is outside it), or `unproven` (the host cannot establish the destination). Rules may filter proven-local actions to reduce noise.
 
-**`unproven` is not silence.** Unresolved paths, shell expansions, variables, and ambiguous destinations stay unproven and keep asking. A program's name is never a destination: a wrapper that resolves its endpoint internally leaves the host nothing to observe, so it stays unproven; one whose endpoint is declared on the command line or in the action environment is local on the strength of that endpoint. Reach is resolved per process stage, so a contained `rm` cannot lend its local fact to a neighboring process.
+**`unproven` is not silence.** Unresolved paths, shell expansions, variables, and ambiguous destinations stay unproven and keep asking. Explicit endpoint sources (`explicit_endpoints` in bundled `detection-action-semantics.yaml`) cannot be widened by device overlays. A program's name is never a destination: a wrapper that resolves its endpoint internally leaves the host nothing to observe, so it stays unproven; one whose endpoint is declared on the command line or in the action environment is local on the strength of that endpoint. Reach is resolved per process stage, so a contained `rm` cannot lend its local fact to a neighboring process.
 
 ## Severity and posture
 

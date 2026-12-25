@@ -10,6 +10,7 @@ import { recordWorkspaceOpen, traceWorkspaceOpening } from "../../shell/workspac
 import { isResolved } from "../../store/load-state.ts";
 import { useSurfaceReveal } from "../../ui/surface-reveal.ts";
 import { launchSurfaceKey } from "../../ui/resident-surfaces.ts";
+import { MESSAGE_ROLE, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type WorkspacePresentationDependencies =
   Pick<ShellScope, "shell" | "appStore" | "projects" | "recents" | "projectSessions" | "stageScope" | "nav">;
@@ -131,10 +132,10 @@ export function createShellWorkspacePresentation({ shell, appStore, projects, re
     if (appStore.state.chatHydrationLock != null || appStore.state.transcriptSessionId !== chat.sessionId) {
       return false;
     }
-    if (appStore.state.currentSession?.id === chat.sessionId && appStore.state.currentSession.status === "error") {
+    if (appStore.state.currentSession?.id === chat.sessionId && appStore.state.currentSession.status === SESSION_STATUS.ERROR) {
       return true;
     }
-    return appStore.state.messages.some((message) => message.role === "user");
+    return appStore.state.messages.some((message) => message.role === MESSAGE_ROLE.USER);
   };
 
   return {

@@ -4,7 +4,7 @@
   "kind": "runtime_service",
   "workstream": "approval-intent-lifecycle",
   "disposition": "retain",
-  "reason": "Approval assembly, suppression, pending joins, waiting, and dismissal form one ordered review protocol. HITL owns persisted intent and authority installation. Retain this protocol without an adapter that hides approval dependencies.",
+  "reason": "Approval assembly, suppression, waiting, and dismissal form one ordered review protocol; joining an open card and its pending bookkeeping live with the per-chat repeat and quiet bookkeeping in executor_repeat_approval.go. HITL owns persisted intent and authority installation. Retain this protocol without an adapter that hides approval dependencies.",
   "reviewed_commit": "4b74660224521ef8e48d2ac91fdbc7f8d57c6dea",
   "ceiling": 341,
   "boundaries": {

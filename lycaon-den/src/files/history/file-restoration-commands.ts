@@ -27,6 +27,11 @@ type RestorationDependencies = Pick<FilesScope, "projectId" | "client" | "source
 export function createFileRestoration({ projectId, client, sourceSessionId, activeBuffer,
   versionHistoryForBuffer, restoringVersion, setRestoringVersion, setSaveError,
   returnToCurrent, reloadBuffer, refreshScopeMarks }: RestorationDependencies) {
+  const notifyUndo = (label: string, undo: FileUndo | undefined) => {
+    if (!undo) return;
+    showFileUndoToast({ projectId: projectId(), label, undo: [undo] });
+  };
+
   const runFileRevert = async (rootId: string, path: string) => {
     const c = client();
     if (!c) return;
@@ -50,11 +55,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
       return;
     }
-    showFileUndoToast({
-      projectId: projectId(),
-      label: res.label,
-      undo: [res.undo],
-    });
+    notifyUndo(res.label, res.undo);
     void refreshScopeMarks();
   };
 
@@ -67,11 +68,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       setSaveError(result.conflict ? "Disk changed — reload before restoring a version." : result.error);
       return;
     }
-    showFileUndoToast({
-      projectId: projectId(),
-      label: result.label,
-      undo: [result.undo],
-    });
+    notifyUndo(result.label, result.undo);
     returnToCurrent(buffer.key);
     reloadBuffer(buffer.key);
     void refreshScopeMarks();
@@ -205,11 +202,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
       return;
     }
-    showFileUndoToast({
-      projectId: projectId(),
-      label: res.label,
-      undo: [res.undo],
-    });
+    notifyUndo(res.label, res.undo);
     void refreshScopeMarks();
   };
 

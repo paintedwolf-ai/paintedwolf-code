@@ -20,36 +20,6 @@ export function prepareMarkdownSource(text: string): string {
   return out;
 }
 
-function decodeXmlText(raw: string): string {
-  return raw
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-}
-
-function tagText(xml: string, tag: string): string {
-  const re = new RegExp(
-    `<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`,
-    "i",
-  );
-  const match = re.exec(xml);
-  return match?.[1] ? decodeXmlText(match[1].trim()) : "";
-}
-
-/** Extract display prose from worker completion envelopes. */
-function workerCompletionMarkdownBody(content: string): string | null {
-  const trimmed = content.trim();
-  if (!trimmed.startsWith("<")) return null;
-  const taskMatch = /<task\b[^>]*>([\s\S]*?)<\/task>/i.exec(trimmed);
-  if (!taskMatch) return null;
-  const inner = taskMatch[1] ?? "";
-  const summary = tagText(inner, "summary");
-  const body = tagText(inner, "task_result") || summary;
-  return body || null;
-}
-
 type WorkerCompletionReport = {
   leg_status: WorkerLegStatus;
   files_modified: string[];
@@ -160,12 +130,10 @@ function workerCompletionReportMarkdown(content: string): string | null {
   return parts.join("\n\n");
 }
 
-/** Completion envelopes supply display prose for worker summaries. */
+/** A worker's finish report renders as sections; other text renders as written. */
 export function workerTranscriptMarkdownSource(content: string): string {
   const trimmed = content.trim();
   if (!trimmed) return "";
-  const envelope = workerCompletionMarkdownBody(trimmed);
-  if (envelope) return envelope;
   const report = workerCompletionReportMarkdown(trimmed);
   if (report) return report;
   return trimmed;

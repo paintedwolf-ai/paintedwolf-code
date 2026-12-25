@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,7 +27,7 @@ func (l *toolInvocations) appendToolProcedures(
 	// The block follows the offered schemas, so it closes the standing tier.
 	index := providerwire.SystemPreambleEnd(messages)
 	procedures := api.Message{
-		ID:   "host-tool-procedures",
+		ID:   modelcall.StandingToolProceduresMessageID,
 		Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		ContextPinned: true,

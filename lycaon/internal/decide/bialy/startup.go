@@ -31,7 +31,7 @@ func (r *Resources) acquire(ctx context.Context) (*startupGrant, error) {
 	if r == nil {
 		return nil, nil
 	}
-	if r.WorkspaceBytes > 0 && (r.PhysicalDevice.Kind != "apple_silicon" || r.WorkspaceBytes >= r.DeviceBytes) {
+	if r.WorkspaceBytes > 0 && (!r.PhysicalDevice.Kind.HostMemory() || r.WorkspaceBytes >= r.DeviceBytes) {
 		return nil, errors.New("decide: invalid shared workspace grant")
 	}
 	if r.MaxRows < 1 || r.MaxRows > 32 {
@@ -44,7 +44,7 @@ func (r *Resources) acquire(ctx context.Context) (*startupGrant, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.PhysicalDevice.Kind == "apple_silicon" && !r.UnifiedMemory {
+	if r.PhysicalDevice.Kind.HostMemory() && !r.UnifiedMemory {
 		return nil, errors.New("decide: Apple silicon requires shared memory accounting")
 	}
 	grant := &startupGrant{device: device, generation: processSequence.Add(1)}

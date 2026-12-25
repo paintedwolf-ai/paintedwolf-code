@@ -30,5 +30,5 @@ func InlineAdvisory(anchor string, effect oarcore.Effect) bool {
 	if anchor == AnchorWorkerFinalize {
 		return true
 	}
-	return effect == oarcore.EffectWarn && (anchor == AnchorToolPost || anchor == AnchorCredentialAssignment)
+	return effect == oarcore.EffectWarn && (anchor == AnchorToolPost || anchor == AnchorCredentialAssignment || anchor == AnchorReferencePublication)
 }

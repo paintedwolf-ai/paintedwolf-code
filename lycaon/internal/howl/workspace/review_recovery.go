@@ -23,9 +23,9 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 	}
 	defer d.deciding.Delete(id)
 	defer r.Close()
-	item, err := r.get(ctx, id)
-	if err != nil || item.Digest != digest {
-		return Review{}, ErrUnavailable
+	item, err := r.reviewed(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
 	}
 	from := item.State
 	switch from {
@@ -39,13 +39,13 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 	item.State, item.Reason = "failed", "no_publication"
 	if len(item.JournalIDs) > 0 {
 		if len(item.JournalIDs) != len(item.Bases) {
-			return Review{}, ErrUnavailable
+			return Review{}, corrupt("invalid publication references")
 		}
 		commits, unresolved := 0, false
 		seen := map[string]bool{}
 		for _, journal := range item.JournalIDs {
 			if journal == "" || seen[journal] {
-				return Review{}, ErrUnavailable
+				return Review{}, corrupt("invalid publication references")
 			}
 			seen[journal] = true
 			yes, settled := observe(ctx, journal)

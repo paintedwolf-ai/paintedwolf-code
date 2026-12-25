@@ -3,12 +3,13 @@ package tools
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestSyntaxOverrideIsExplicitAndInvocationScoped(t *testing.T) {
@@ -25,7 +26,7 @@ func TestSyntaxOverrideIsExplicitAndInvocationScoped(t *testing.T) {
 	for _, reason := range []any{nil, true, "", " \n\t", strings.Repeat("x", 1025), strings.Repeat(" ", 1024) + "x"} {
 		_, err := WithSyntaxOverride(context.Background(), map[string]any{"syntax_override_reason": reason})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("invalid reason %T accepted: %v", reason, err)
 		}
 	}
@@ -37,10 +38,10 @@ func TestSyntaxOverrideReportsReasonAndPaths(t *testing.T) {
 		Effects: InvocationEffects{Out: &ToolInvocationOut{}},
 	}
 	ReportSyntaxOverride(ctx, tc, "a.swift", "b.swift")
-	if !tc.Effects.Out.Facts.HasCode(SyntaxCheckOverriddenCode) {
+	if !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatal("successful override was not recorded")
 	}
-	details := tc.Effects.Out.Facts.FeedbackFor(SyntaxCheckOverriddenCode).Details
+	details := tc.Effects.Out.Facts.FeedbackFor(policycode.SyntaxCheckOverridden).Details
 	if details["syntax_override_reason"] != "compiler accepts this source" || details["path"] != "a.swift" {
 		t.Fatalf("override facts incomplete: %+v", details)
 	}

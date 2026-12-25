@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+from functools import cache
 from pathlib import Path
 import re
 
 from release_semver import parse
+from linux_release.support_matrix import package_families, release_systems, validate_release_targets
 
 ORIGIN = "https://downloads.paintedwolf.dev"
 LEGACY_PLATFORMS = Path(__file__).resolve().parents[2] / "packaging/distribution-legacy-platforms.json"
@@ -51,40 +53,49 @@ def parse_platforms(raw: bytes) -> dict[str, dict]:
     return result
 
 
+@cache
+def supported_platforms():
+    """Select the trusted controller's catalog independently of the release being inspected."""
+    platforms = load_platforms(LEGACY_PLATFORMS.with_name("release-platforms.json"))
+    validate_release_targets(platforms)
+    return platforms
+
+
 def validate_release_catalog(raw: bytes) -> dict[str, dict]:
     """Validate shipping inputs while keeping package publication separate from updates."""
     platforms = parse_platforms(raw)
     fields = {'artifact_arch', 'goarch', 'goos', 'package_extensions', 'publication',
               'runner', 'updater_extension', 'updater_key'}
-    identities = {
-        'darwin-aarch64': ('darwin', 'arm64', 'aarch64'),
-        'linux-x86_64': ('linux', 'amd64', 'x86_64'),
-        'linux-aarch64': ('linux', 'arm64', 'aarch64'),
-        'windows-x86_64': ('windows', 'amd64', 'x86_64'),
-    }
-    if set(platforms) != set(identities):
+    supported = supported_platforms()
+    if platforms.keys() != supported.keys():
         raise ValueError('release platform set differs from the supported adapters')
-    linux = {'linux-aarch64', 'linux-x86_64'}
+    publications = {}
     for key, row in platforms.items():
         if (set(row) != fields or not isinstance(row['runner'], str) or not row['runner']
-                or (row['goos'], row['goarch'], row['artifact_arch']) != identities[key]):
+                or any(row[field] != supported[key][field] for field in ('goos', 'goarch', 'artifact_arch'))):
             raise ValueError('release platform execution fields are invalid')
-        if row['goos'] == 'linux':
-            if row['package_extensions'] != ['deb', 'rpm', 'pkg.tar.zst'] or row['updater_extension'] is not None:
+        policy = release_systems()[row['goos']]
+        public = row['publication'] == 'public'
+        if policy['publication'] == 'together':
+            publications.setdefault(row['goos'], set()).add(public)
+        elif public != (policy['publication'] == 'required'):
+            raise ValueError('platform publication differs from its declared support')
+        if policy['updater'] == 'package_manager':
+            if set(row['package_extensions']) != {r['package_extension'] for r in package_families().values()} or row['updater_extension'] is not None:
                 raise ValueError('native Linux requires every package form and no automatic updater')
         elif row['publication'] == 'public' and row['updater_extension'] is None:
             raise ValueError('public non-Linux platform requires its automatic updater')
-    public = {key for key, row in platforms.items() if row['publication'] == 'public'}
-    if public not in ({'darwin-aarch64'}, {'darwin-aarch64', *linux}):
-        raise ValueError('release must retain macOS and publish both Linux architectures together')
+    if any(len(published) != 1 for published in publications.values()):
+        raise ValueError('release must publish each declared platform group together')
     return platforms
 
 
 def detached_signatures(row: dict) -> list[str]:
     """Linux packages other than RPM carry a detached OpenPGP signature; RPM embeds its own."""
-    if row.get("goos") != "linux":
+    if release_systems()[row["goos"]]["updater"] != "package_manager":
         return []
-    return [extension for extension in row["package_extensions"] if extension != "rpm"]
+    detached = {rule["package_extension"] for rule in package_families().values() if rule["package_signature"] == "detached"}
+    return [extension for extension in row["package_extensions"] if extension in detached]
 
 
 def public_updaters(platforms: dict[str, dict]) -> dict[str, dict]:

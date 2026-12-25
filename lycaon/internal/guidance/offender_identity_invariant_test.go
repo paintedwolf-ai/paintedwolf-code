@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // TestOffenderIdentityInjectiveInvariant proves GB10 I4 (first case GB05-F2):
@@ -128,7 +129,7 @@ func TestOffenderIdentityInjectiveInvariant(t *testing.T) {
 	for _, f := range forms {
 		offender := guidance.FormatResolutionOffender(f.res, f.finding)
 		key := guidance.GroundingOffenderKey(
-			guidance.InvestCitationUnverifiableCode,
+			policycode.InvestCitationUnverifiable.String(),
 			guidance.OffenderHintData([]string{offender}),
 		)
 		if !strings.Contains(key, f.wantSubject) {

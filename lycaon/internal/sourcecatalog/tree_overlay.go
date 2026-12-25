@@ -178,26 +178,24 @@ func (o *TreeOverlay) Children(ctx context.Context, dir string) (*pagedview.Rang
 	return index, err
 }
 
+// overlayReleaseStatements drain every table of treeOverlaySchema and
+// rangeSchema owned by one projection, in batches and in release order.
+var overlayReleaseStatements = []struct{ table, statement string }{
+	{"tree_overlay_nodes", "DELETE FROM tree_overlay_nodes WHERE projection=? AND path IN (SELECT path FROM tree_overlay_nodes WHERE projection=? LIMIT 1000)"},
+	{"range_pages", "DELETE FROM range_pages WHERE scope=? AND id IN (SELECT id FROM range_pages WHERE scope=? LIMIT 1000)"},
+	{"range_roots", "DELETE FROM range_roots WHERE scope=? AND name IN (SELECT name FROM range_roots WHERE scope=? LIMIT 1000)"},
+}
+
 func (o *TreeOverlay) Release(ctx context.Context) error {
-	for _, table := range []string{"tree_overlay_nodes", "range_pages", "range_roots"} {
-		if err := o.deleteBatches(ctx, table); err != nil {
+	for _, release := range overlayReleaseStatements {
+		if err := o.deleteBatches(ctx, release.statement); err != nil {
 			return err
 		}
 	}
 	return o.rows.Release(ctx)
 }
-func (o *TreeOverlay) deleteBatches(ctx context.Context, table string) error {
-	var statement string
-	switch table {
-	case "tree_overlay_nodes":
-		statement = "DELETE FROM tree_overlay_nodes WHERE projection=? AND path IN (SELECT path FROM tree_overlay_nodes WHERE projection=? LIMIT 1000)"
-	case "range_pages":
-		statement = "DELETE FROM range_pages WHERE scope=? AND id IN (SELECT id FROM range_pages WHERE scope=? LIMIT 1000)"
-	case "range_roots":
-		statement = "DELETE FROM range_roots WHERE scope=? AND name IN (SELECT name FROM range_roots WHERE scope=? LIMIT 1000)"
-	default:
-		return pagedview.ErrRange
-	}
+
+func (o *TreeOverlay) deleteBatches(ctx context.Context, statement string) error {
 	for {
 		unwrite, err := o.rows.store.writer.Write(ctx, o.rows.store.writable)
 		if err != nil {

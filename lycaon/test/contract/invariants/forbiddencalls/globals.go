@@ -112,7 +112,7 @@ var retention = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/scopedstore")},
 	Exempt:  retentionAnswers,
 	Check: func(r *invariants.Run) {
-		dirs := []string{"internal/session", "internal/llm", "internal/coordinator/assembly", "internal/tools/native",
+		dirs := []string{"internal/session", "internal/llm", "internal/coordinator/assembly", "internal/coordinator/promptloop", "internal/tools/native",
 			"internal/settings", "internal/secretharvest"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			check := func(name string, typ ast.Expr, pos token.Pos) {
@@ -124,23 +124,24 @@ var retention = []invariants.Invariant{{
 				}
 				r.ReportAt(pos, "%s#%s is keyed by runtime identity and declares no retention bound", f.Rel, name)
 			}
+			for _, decl := range f.Syntax().Decls {
+				gd, ok := decl.(*ast.GenDecl)
+				if !ok || gd.Tok != token.VAR {
+					continue
+				}
+				for _, spec := range gd.Specs {
+					if vs := spec.(*ast.ValueSpec); vs.Type != nil {
+						for _, name := range vs.Names {
+							check(name.Name, vs.Type, name.Pos())
+						}
+					}
+				}
+			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.StructType:
+				if node, ok := n.(*ast.StructType); ok {
 					for _, field := range node.Fields.List {
 						for _, name := range field.Names {
 							check(name.Name, field.Type, name.Pos())
-						}
-					}
-				case *ast.GenDecl:
-					if node.Tok != token.VAR {
-						return true
-					}
-					for _, spec := range node.Specs {
-						if vs := spec.(*ast.ValueSpec); vs.Type != nil {
-							for _, name := range vs.Names {
-								check(name.Name, vs.Type, name.Pos())
-							}
 						}
 					}
 				}

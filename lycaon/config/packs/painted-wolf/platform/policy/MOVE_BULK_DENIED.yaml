@@ -3,7 +3,7 @@ id: MOVE_BULK_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bulk_denied, paintedwolf.max_pairs, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.requested]
+requires_facts: [paintedwolf.max_pairs, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.requested]
 when: paintedwolf.operation == "move" && paintedwolf.rejection_code == "MOVE_BULK_DENIED"
 effect: block
 x-paintedwolf-category: recoverable

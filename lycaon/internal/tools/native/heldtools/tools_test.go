@@ -3,15 +3,16 @@ package heldtools
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -86,7 +87,7 @@ func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 		registry := heldcall.New(nil, nil)
 		handle := holdCall(t, registry, func(context.Context) heldcall.Settled {
 			time.Sleep(20 * time.Millisecond)
-			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode("SURVEY_GLOB_INVALID")
+			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid)
 			return heldcall.Settled{Content: "Rejected: SURVEY_GLOB_INVALID", Outcome: api.ToolResultOutcomeRejected, Facts: facts}
 		})
 		payload, err := run(t, &ResultTool{Registry: registry}, map[string]any{"handle": handle, "wait_ms": 2000})
@@ -110,7 +111,7 @@ func TestUnknownHandleRejectsWithAStructuredCode(t *testing.T) {
 	}{"held_result": &ResultTool{Registry: registry}, "held_stop": &StopTool{Registry: registry}} {
 		_, err := run(t, tool, map[string]any{"handle": "held-9"})
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "HELD_CALL_NOT_FOUND" || reject.Data["handle"] != "held-9" {
+		if reject == nil || reject.Code != policycode.HeldCallNotFound || reject.Data["handle"] != "held-9" {
 			t.Fatalf("%s error = %v", name, err)
 		}
 	}

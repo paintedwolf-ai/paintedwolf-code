@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,6 +48,19 @@ func (l *HostWakePolicy) coordinatorBatchState(ctx context.Context, sessionID st
 		return batch.State{Phase: batch.PhasePreDispatch, Seq: 0}
 	}
 	return batch.Read(vars)
+}
+func (l *HostWakePolicy) coordinatorBatchStateStrict(ctx context.Context, sessionID string) (batch.State, error) {
+	if l == nil {
+		return batch.State{Phase: batch.PhasePreDispatch, Seq: 0}, nil
+	}
+	run, vars, err := l.Facts.activeRunAndVarsStrict(ctx, sessionID)
+	if err != nil {
+		return batch.State{}, err
+	}
+	if run == nil || vars == nil {
+		return batch.State{Phase: batch.PhasePreDispatch, Seq: 0}, nil
+	}
+	return batch.Read(vars), nil
 }
 func (l *HostWakePolicy) dropStaleBatchWake(ctx context.Context, sessionID string, live batch.State) {
 	deps := l.loopDeps()
@@ -112,9 +126,13 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if phaseAdvancedWake(in) {
 		return reason, true
 	}
-	// Post-turn drain reuses the existing terminal fact.
+	// Post-turn drain without a live completing job reuses the existing terminal fact.
+	// An owed worker completion with a live job ID must not be swallowed by a racing closeout draft.
 	if in.PostTurnDrain && in.Wake == anchor.WorkerTaskFinished {
-		return reason, true
+		if strings.TrimSpace(in.CompletingJobID) == "" || reason == api.WakeReasonLookupFailed ||
+			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed || l.workflowRunFinished(ctx, in.SessionID) {
+			return reason, true
+		}
 	}
 	if in.Wake == anchor.WaitTimerFired {
 		return "", false
@@ -122,7 +140,14 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if strings.TrimSpace(in.CompletingJobID) == "" && in.Wake != anchor.WorkerTaskFinished {
 		return "", false
 	}
-	if l.Cycles.workerCycleIdle(ctx, in.SessionID, in.CompletingJobID) {
+	if reason == api.WakeReasonLookupFailed {
+		return api.WakeReasonLookupFailed, true
+	}
+	proj, _, readErr := l.Cycles.WholeSetWait(ctx, in.SessionID, in.CompletingJobID)
+	if readErr != nil || !proj.Known {
+		return api.WakeReasonLookupFailed, true
+	}
+	if proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
 		return "", false
 	}
 	return api.WakeReasonTurnRearm, true

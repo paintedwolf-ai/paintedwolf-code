@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
@@ -16,9 +17,9 @@ func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
 		remotePackage bool
 		code          string
 	}{
-		{"allowed then denied", true, false, isolation.CodeBoundaryRefused},
-		{"allowed then package denied", true, true, isolation.CodeRemotePackageDestinationDenied},
-		{"registry denied then package denied", false, true, isolation.CodeRemotePackageDestinationDenied},
+		{"allowed then denied", true, false, policycode.SandboxBoundaryRefused.String()},
+		{"allowed then package denied", true, true, policycode.RemotePackageExecutionDestinationDenied.String()},
+		{"registry denied then package denied", false, true, policycode.RemotePackageExecutionDestinationDenied.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			broker := newTestBroker()
@@ -53,7 +54,7 @@ func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
 			}
 			stamped := StampRefusal("command", command.SessionID,
 				Boundary{Applied: true, Network: NetworkProxyOnly}, context)
-			if !slices.Equal(stamped.GuidanceCodes, []string{tc.code}) || stamped.Observation.Destination != "blocked.test:8443" {
+			if !slices.Equal(policycode.Strings(stamped.GuidanceCodes), []string{tc.code}) || stamped.Observation.Destination != "blocked.test:8443" {
 				t.Fatalf("retained refusal = %+v, want %s for blocked.test:8443", stamped, tc.code)
 			}
 		})

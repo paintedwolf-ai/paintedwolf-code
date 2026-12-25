@@ -32,10 +32,10 @@ func TestTrainingContractWritesTheContractOnce(t *testing.T) {
 
 func TestTrainingBundleRequiresEveryInput(t *testing.T) {
 	for _, args := range [][]string{
-		{"training-bundle", "--capture", "c", "--session", "s", "--out", "o"},
+		{"training-bundle", "--ledger", "c", "--session", "s", "--out", "o"},
 		{"training-bundle", "--captures", "c", "--session", "s", "--out", "o"},
-		{"training-bundle", "--capture", "c", "--captures", "c", "--out", "o"},
-		{"training-bundle", "--capture", "c", "--captures", "c", "--session", "s"},
+		{"training-bundle", "--ledger", "c", "--captures", "c", "--out", "o"},
+		{"training-bundle", "--ledger", "c", "--captures", "c", "--session", "s"},
 		{"training-bundle", "--undefined"},
 	} {
 		if err := runEval(args); err == nil {
@@ -43,8 +43,8 @@ func TestTrainingBundleRequiresEveryInput(t *testing.T) {
 		}
 	}
 	missing := t.TempDir()
-	if err := runEval([]string{"training-bundle", "--capture", missing, "--captures", missing, "--session", "s", "--out", filepath.Join(missing, "b")}); err == nil {
-		t.Fatal("a bundle was written from a capture with no store")
+	if err := runEval([]string{"training-bundle", "--ledger", filepath.Join(missing, "store.db"), "--captures", missing, "--session", "s", "--out", filepath.Join(missing, "b")}); err == nil {
+		t.Fatal("a bundle was written from an absent ledger")
 	}
 }
 
@@ -69,7 +69,7 @@ func TestTrainingBundleWritesTheManifest(t *testing.T) {
 	testutil.FailErr(t, "checkpoint capture", err)
 	out := filepath.Join(t.TempDir(), "bundle")
 	testutil.FailErr(t, "write bundle", runEval([]string{
-		"training-bundle", "--capture", capture, "--captures", filepath.Join(t.TempDir(), "none"),
+		"training-bundle", "--ledger", filepath.Join(capture, "store.db"), "--captures", filepath.Join(t.TempDir(), "none"),
 		"--session", "root", "--out", out,
 	}))
 	raw, err := os.ReadFile(filepath.Join(out, "manifest.json"))

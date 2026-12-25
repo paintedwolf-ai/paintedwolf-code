@@ -15,6 +15,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ToolArgsParseOutcome classifies raw tool-call argument text at the decoder boundary.
+const (
+	ToolArgsOutcomeObject      = "object"
+	ToolArgsOutcomeEmptyObject = "empty_object"
+	ToolArgsOutcomeAbsent      = "absent"
+	ToolArgsOutcomeNull        = "null"
+	ToolArgsOutcomeTruncated   = "truncated"
+	ToolArgsOutcomeMalformed   = "malformed"
+	ToolArgsOutcomePartial     = "partial"
+)
+
 // LLMDebugEnabled reports whether outbound provider payloads are mirrored to a capture file.
 func LLMDebugEnabled() bool {
 	return debugpaths.Enabled(debugpaths.KindLLM)
@@ -183,6 +194,7 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 	if log == nil {
 		return
 	}
+	redactedMessages := RedactMessagesForCapture(messages)
 	entry := llmCaptureEntry{
 		CallID:            debug.CallID,
 		ReasoningRecovery: debug.ReasoningRecovery,
@@ -207,7 +219,6 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 		DurationMs:        timing.DurationMs,
 		TTFTMs:            timing.TTFTMs,
 		Error:             RedactCaptureText(strings.TrimSpace(errMsg)),
-		Messages:          dedupeMessageBodies(RedactMessagesForCapture(messages)),
 	}
 	if len(toolMetas) > 0 {
 		entry.ToolNames, entry.Tools = redactToolCaptures(toolMetas)
@@ -233,9 +244,13 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 		redactedCompletion.ReasoningTail = RedactCaptureText(redactedCompletion.ReasoningTail)
 		entry.Completion = &redactedCompletion
 	}
-	log.write(entry)
-	// The manifest reads its task from redacted history.
-	recordSessionManifest(entry, entry.Messages)
+	log.writeWithBodyRefs(func(refs *stagedBodyRefs) any {
+		built := entry
+		built.Messages = dedupeMessageBodies(redactedMessages, refs)
+		return built
+	})
+	// The manifest reads its task from redacted history before reference substitution.
+	recordSessionManifest(entry, redactedMessages)
 }
 
 // redactToolCaptures screens credentials in tool descriptions and defaults.
@@ -409,8 +424,8 @@ func applyToolCallDiagnostic(out *LLMCompletionToolCall, tc api.ToolCall, requir
 			}
 		}
 	}
-	unusualParse := hasDiag && diag.ParseOutcome != "" && diag.ParseOutcome != "object"
-	if unusualParse && diag.ParseOutcome == "empty_object" && len(required) == 0 && !tc.ArgsMalformed && !tc.ArgsTruncated {
+	unusualParse := hasDiag && diag.ParseOutcome != "" && diag.ParseOutcome != ToolArgsOutcomeObject
+	if unusualParse && diag.ParseOutcome == ToolArgsOutcomeEmptyObject && len(required) == 0 && !tc.ArgsMalformed && !tc.ArgsTruncated {
 		unusualParse = false
 	}
 	if !tc.ArgsMalformed && !tc.ArgsTruncated && !unusualParse && !missingRequired {

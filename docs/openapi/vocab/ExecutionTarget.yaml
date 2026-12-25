@@ -1,0 +1,9 @@
+# ExecutionTarget — where a worker job runs.
+name: ExecutionTarget
+description: Where a worker job runs.
+go_const_prefix: ExecutionTarget
+values:
+  - id: local
+    comment: runs the job in this host's worker executor.
+  - id: runner
+    comment: routes the job to a registered remote runner.

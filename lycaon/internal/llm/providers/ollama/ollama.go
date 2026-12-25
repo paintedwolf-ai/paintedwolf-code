@@ -56,7 +56,7 @@ func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 		nativeBase:        discovery.OllamaNativeBase(baseURL),
 		apiKey:            apiKey,
 		streamClient:      providerhttp.NewStreamingClient(profile.StreamResponseHeaderTimeout),
-		completeClient:    providerhttp.NewStreamingClient(profile.CompleteResponseHeaderTimeout),
+		completeClient:    providerhttp.NewCompleteClient(profile.CompleteResponseHeaderTimeout),
 		Catalog:           modelcall.NewCatalog("ollama", models),
 		profile:           profile,
 		capCache:          make(map[string]int),
@@ -73,6 +73,7 @@ func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provid
 // WithPromptCache sets the provider's prompt-cache policy.
 func (p *Provider) WithPromptCache(policy providerprofile.PromptCachePolicy) *Provider {
 	p.profile.PromptCache = policy
+	p.profile.ModelIDNamespace = policy.ModelIDNamespace
 	return p
 }
 
@@ -115,24 +116,29 @@ func (p *Provider) resolveControls(req modelcall.CompletionRequest, model string
 		}
 	}
 	entry, _ := p.ModelEntry(model)
-	think := p.resolveThink(req, model)
+	return p.resolveControlsWith(providerprofile.ActiveCatalogRules(), req, model, temperature, entry)
+}
+
+func (p *Provider) resolveControlsWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string, temperature *float64, entry modelinfo.Entry) (*float64, int) {
+	think := p.resolveThinkWith(rules, req, model)
 	reducedReq := req
 	reducedReq.ReasoningRecovery = true
 	reducedReq.AttemptBudget = nil
-	reduced := p.resolveThink(reducedReq, model)
+	reduced := p.resolveThinkWith(rules, reducedReq, model)
 	level := modelcall.ResolveThinkLevel(req, entry.ReasoningEffort, req.ReduceReasoning())
-	numPredict = modelcall.CompletionTokenLimit(req, entry.MaxTokens, 0, level, think != nil && think != false)
+	numPredict := modelcall.CompletionTokenLimit(req, entry.MaxTokens, 0, level, think != nil && think != false)
 	req.RecordBudget(numPredict, think, reduced)
-	mt := modelcall.ResolveModelThinking(p.profile, entry, model)
+	mt := modelcall.ResolveModelThinkingWith(rules, p.profile, entry, model)
 	if req.AttemptBudget != nil && mt.AlwaysOn && mt.Style == modelinfo.ThinkStyleBooleanThink {
 		req.AttemptBudget.CanReduceReasoning = false
 	}
 	return temperature, numPredict
 }
 
-// resolveThink maps the shared thinking policy onto the native control.
+// resolveThinkWith maps the shared thinking policy onto the native control
+// against one pinned catalog-rules generation.
 // Nil omits the control; false disables it; strings preserve named levels.
-func (p *Provider) resolveThink(req modelcall.CompletionRequest, model string) any {
+func (p *Provider) resolveThinkWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string) any {
 	if override := req.ThinkingOverride; override != nil {
 		if override.Enabled != nil {
 			return *override.Enabled
@@ -143,7 +149,7 @@ func (p *Provider) resolveThink(req modelcall.CompletionRequest, model string) a
 	if !ok {
 		entry = modelinfo.Entry{}
 	}
-	mt := modelcall.ResolveModelThinking(p.profile, entry, model)
+	mt := modelcall.ResolveModelThinkingWith(rules, p.profile, entry, model)
 	if mt.Style == modelinfo.ThinkStyleNone {
 		return nil
 	}
@@ -195,7 +201,11 @@ type ollamaSizing struct {
 // Prepare validates context fit, assembles the native payload, and prefers the
 // context of a runner already loaded for the model.
 func (p *Provider) Prepare(ctx context.Context, req modelcall.CompletionRequest, stream bool) (Request, int, error) {
-	body, sizing, err := p.assemble(ctx, req, stream)
+	return p.prepareWithProvenance(ctx, &req, stream)
+}
+
+func (p *Provider) prepareWithProvenance(ctx context.Context, req *modelcall.CompletionRequest, stream bool) (Request, int, error) {
+	body, sizing, err := p.assembleWithProvenance(ctx, req, stream)
 	if err != nil {
 		return Request{}, sizing.promptTokens, err
 	}
@@ -230,13 +240,26 @@ func (p *Provider) RenderRequest(ctx context.Context, req modelcall.CompletionRe
 // assemble builds the native payload and validates context fit. It contacts
 // the server only when the model declares no context window.
 func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest, stream bool) (Request, ollamaSizing, error) {
-	model := p.ResolveModel(req)
+	return p.assembleWithProvenance(ctx, &req, stream)
+}
+
+func (p *Provider) assembleWithProvenance(ctx context.Context, req *modelcall.CompletionRequest, stream bool) (Request, ollamaSizing, error) {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	temperature, numPredict := p.resolveControls(req, model)
-	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model})
-	callableTools := ollamaCallableTools(req)
+	rules := req.EffectiveCatalogRules()
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	var temperature *float64
+	if entry.Temperature != nil {
+		t := *entry.Temperature
+		temperature = &t
+	}
+	temperature, numPredict := p.resolveControlsWith(rules, projReq, model, temperature, entry)
+	messages, wireEntries := projectMessagesWithOrigins(preparedMsgs, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model, ModelIDNamespace: p.profile.ModelIDNamespace, Rules: rules})
+	attachWireProvenanceFromOrigins(req, preparedMsgs, wireEntries)
+	callableTools := ollamaCallableTools(projReq)
 	promptTokens := estimatePromptTokens(messages, callableTools)
 	projectedPromptTokens := p.projectPromptTokens(model, promptTokens)
 	maxContext := p.ContextLimit(ctx, model)
@@ -272,7 +295,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 		Messages:  messages,
 		Tools:     callableTools,
 		Stream:    stream,
-		KeepAlive: providerwire.ProjectPromptCache(req, p.profile.PromptCache, modelinfo.ModelCapabilities{}).KeepAlive,
+		KeepAlive: providerwire.ProjectPromptCacheWith(rules, projReq, p.profile.PromptCache, modelinfo.ModelCapabilities{}).KeepAlive,
 		Options: ollamaOptions{
 			NumCtx:      numCtx,
 			NumPredict:  numPredict,
@@ -280,7 +303,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 		},
 		Format: modelcall.ResponseFormatToOllama(req.ResponseFormat),
 	}
-	body.Think = p.resolveThink(req, model)
+	body.Think = p.resolveThinkWith(rules, projReq, model)
 	return body, sizing, nil
 }
 
@@ -301,7 +324,7 @@ func (p *Provider) post(ctx context.Context, client *http.Client, payload Reques
 	if client == nil {
 		client = providerhttp.RequestClient()
 	}
-	return client.Do(req)
+	return providerwire.RecordHTTPAttempt(modelcall.AttemptCaptureFromContext(ctx), req, client.Do)
 }
 
 func (p *Provider) postWithHTTPRetry(ctx context.Context, client *http.Client, payload Request) (*http.Response, error) {
@@ -321,7 +344,7 @@ func (p *Provider) postWithHTTPRetry(ctx context.Context, client *http.Client, p
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	payload, promptEst, err := p.Prepare(ctx, req, false)
+	payload, promptEst, err := p.prepareWithProvenance(ctx, &req, false)
 	if err != nil {
 		return nil, err
 	}
@@ -330,8 +353,9 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		if err != nil {
 			return nil, err
 		}
-		req.ControlCapture.Record(body)
+		req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOllama, body)
 	}
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.postWithHTTPRetry(ctx, p.completeClient, payload)
 	if err != nil {
 		return nil, err
@@ -367,7 +391,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	payload, promptEst, err := p.Prepare(ctx, req, true)
+	payload, promptEst, err := p.prepareWithProvenance(ctx, &req, true)
 	if err != nil {
 		return nil, err
 	}
@@ -376,8 +400,9 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		if err != nil {
 			return nil, err
 		}
-		req.ControlCapture.Record(body)
+		req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOllama, body)
 	}
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.postWithHTTPRetry(ctx, p.streamClient, payload) //nolint:bodyclose // The forwarding goroutine owns the response body.
 	if err != nil {
 		return nil, err

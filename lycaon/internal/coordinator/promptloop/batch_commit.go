@@ -30,7 +30,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, out.handleEligible, st); err != nil {
+	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.outputBanner, st); err != nil {
 		return history, err
 	}
 	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
@@ -50,7 +50,9 @@ func (l *toolBatch) enrichToolRow(
 	toolName string,
 	args map[string]any,
 	stored *api.Message,
+	transient **api.Message,
 	handleEligible bool,
+	outputBanner string,
 	st *promptLoopTurnState,
 ) error {
 	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible); err != nil {
@@ -58,6 +60,14 @@ func (l *toolBatch) enrichToolRow(
 	}
 	st.stateDeliveryCoverage(stored)
 	l.compactToolWireOnCommit(ctx, sess, toolName, stored)
+	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, outputBanner); err != nil {
+		return err
+	}
+	if transient != nil && *transient != nil {
+		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, outputBanner); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -149,7 +159,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
 	commit.st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, out.handleEligible, commit.st); err != nil {
+	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.outputBanner, commit.st); err != nil {
 		return err
 	}
 	rows, transients := []api.Message{stored}, []*api.Message{transient}

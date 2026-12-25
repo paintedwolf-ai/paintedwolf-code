@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -88,7 +89,7 @@ func (b *extractBudget) byteLimit() int64 {
 
 func (b *extractBudget) checkEntry() error {
 	if b.entries >= b.entryLimit() {
-		return &toolrejection.ToolReject{Code: "EXTRACT_ENTRY_LIMIT", Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.ExtractEntryLimit, Data: map[string]any{
 			"max_entries": b.entryLimit(), "entries": b.entries,
 		}}
 	}
@@ -160,7 +161,7 @@ func resolveArchiveFormat(archivePath, explicitFormat string) (archiveFormatEntr
 			}
 		}
 		return archiveFormatEntry{}, &toolrejection.ToolReject{
-			Code: "EXTRACT_FORMAT_UNSUPPORTED",
+			Code: policycode.ExtractFormatUnsupported,
 			Data: map[string]any{
 				"path":                   cleanPath,
 				"format":                 explicitFormat,
@@ -187,7 +188,7 @@ func resolveArchiveFormat(archivePath, explicitFormat string) (archiveFormatEntr
 	}
 	offending := offendingArchiveSuffix(cleanPath)
 	return archiveFormatEntry{}, &toolrejection.ToolReject{
-		Code: "EXTRACT_FORMAT_UNSUPPORTED",
+		Code: policycode.ExtractFormatUnsupported,
 		Data: map[string]any{
 			"path":                   cleanPath,
 			"extension":              offending,
@@ -227,7 +228,7 @@ func safeArchiveEntryName(name string) (string, error) {
 
 func extractZipSlip(name string) error {
 	return &toolrejection.ToolReject{
-		Code: "EXTRACT_ZIP_SLIP",
+		Code: policycode.ExtractZipSlip,
 		Data: map[string]any{"entry": name},
 	}
 }
@@ -354,7 +355,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return extractZipSlip(name)
 	}
 	if isLink {
-		return &toolrejection.ToolReject{Code: "EXTRACT_ZIP_SLIP", Data: map[string]any{"entry": name, "reason": "archive links are not extracted"}}
+		return &toolrejection.ToolReject{Code: policycode.ExtractZipSlip, Data: map[string]any{"entry": name, "reason": "archive links are not extracted"}}
 	}
 	if err := budget.checkEntry(); err != nil {
 		return err
@@ -400,7 +401,7 @@ func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budg
 				return nil
 			}
 			return &toolrejection.ToolReject{
-				Code: "EXTRACT_SIZE_EXCEEDED",
+				Code: policycode.ExtractSizeExceeded,
 				Data: map[string]any{
 					"max_uncompressed_bytes": budget.byteLimit(),
 					"bytes":                  budget.bytes + staged.Bytes,

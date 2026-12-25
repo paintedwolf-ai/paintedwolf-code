@@ -5,53 +5,111 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // MatchInput describes one producer observation to record against a watch.
 type MatchInput struct {
-	SourceKind   string
-	OccurrenceID string
-	Outcome      string
-	Evidence     map[string]any
-	RetainedRef  string
-	Restricted   bool
+	Alternative           int
+	SourceKind            string
+	OccurrenceID          string
+	Outcome               awaitstore.Outcome
+	Evidence              map[string]any
+	RetainedRef           string
+	Restricted            bool
+	ClaimPresentation     bool
+	ParentGenerationGuard *awaitstore.ParentGenerationGuard
+}
+
+// matchInput records full completion evidence on either side of watch
+// registration. A previously admitted receipt instead carries a reference.
+func (f ProcessCompletionFact) matchInput(handle, occurrence string) MatchInput {
+	return MatchInput{
+		SourceKind:   ConditionProcessDone,
+		OccurrenceID: occurrence,
+		Outcome:      f.Outcome,
+		Evidence: map[string]any{
+			"kind":    ConditionProcessDone,
+			"handle":  handle,
+			"outcome": string(f.Outcome),
+			"code":    f.Code,
+			"report":  f.Report,
+		},
+	}
 }
 
 // RecordedMatch is a persisted match row.
 type RecordedMatch struct {
-	MatchID       string          `json:"match_id"`
-	WatchID       string          `json:"watch_id"`
-	Handle        string          `json:"handle,omitempty"`
-	Seq           int             `json:"seq"`
-	SourceKind    string          `json:"source_kind"`
-	OccurrenceID  string          `json:"occurrence_id"`
-	Outcome       string          `json:"outcome"`
-	Evidence      json.RawMessage `json:"evidence"`
-	RetainedRef   string          `json:"retained_ref,omitempty"`
-	Restricted    bool            `json:"restricted,omitempty"`
-	ReceiptHandle string          `json:"receipt_handle,omitempty"`
+	MatchID            string          `json:"match_id"`
+	WatchID            string          `json:"watch_id"`
+	Handle             string          `json:"handle,omitempty"`
+	Seq                int             `json:"seq"`
+	SourceKind         string          `json:"source_kind"`
+	OccurrenceID       string          `json:"occurrence_id"`
+	Outcome            string          `json:"outcome"`
+	Evidence           json.RawMessage `json:"evidence"`
+	RetainedRef        string          `json:"retained_ref,omitempty"`
+	Restricted         bool            `json:"restricted,omitempty"`
+	ReceiptHandle      string          `json:"receipt_handle,omitempty"`
+	SharedPresentation bool            `json:"shared_presentation,omitempty"`
 }
 
 // RecordMatch commits a match, advances optional cursors, compacts overflow and settles selected waits.
 func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInput, cursorUpdates map[string]string) (RecordedMatch, bool, error) {
+	return recordObservation(ctx, s, watchID, input, cursorUpdates, nil)
+}
+
+func recordObservation(ctx context.Context, s *Store, watchID string, input MatchInput, cursorUpdates map[string]string, presentation *PresentationDecision) (RecordedMatch, bool, error) {
 	if !s.Configured() {
 		return RecordedMatch{}, false, fmt.Errorf("watch store is not configured")
 	}
-	now := s.clock.Now()
+	// Worktree validation can invoke git. Keep it outside the writer transaction.
+	watchID = strings.TrimSpace(watchID)
+	checked, err := loadRegistrationByIDTx(ctx, s.db, watchID)
+	if err != nil {
+		return RecordedMatch{}, false, err
+	}
+	allowed, _, authorityErr := checkWatchAuthority(s, ctx, checked)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	preReg, err := loadRegistrationByIDTx(ctx, tx, strings.TrimSpace(watchID))
+	preReg, err := loadRegistrationByIDTx(ctx, tx, watchID)
 	if err != nil {
 		return RecordedMatch{}, false, err
+	}
+	now := s.clock.Now()
+	if expiredAgent(preReg, now) {
+		return RecordedMatch{}, false, commitExpiry(ctx, s, tx, preReg, now)
+	}
+	if (preReg.Lifecycle.State != StateLive && input.SourceKind != "process_output") || !acceptsObservation(preReg, cursorUpdates) {
+		return RecordedMatch{}, false, nil
+	}
+	if preReg.Owner != checked.Owner || !reflect.DeepEqual(preReg.Authority, checked.Authority) || !reflect.DeepEqual(preReg.Conditions, checked.Conditions) {
+		return RecordedMatch{}, false, fmt.Errorf("watch changed during authority validation")
+	}
+	if authorityErr != nil {
+		return RecordedMatch{}, false, authorityErr
+	}
+	if allowed && preReg.Owner.Kind == OwnerJob {
+		retired, err := workerRetired(ctx, tx, preReg.Owner.SessionID, preReg.Owner.WorkerJobID)
+		if err != nil {
+			return RecordedMatch{}, false, err
+		}
+		allowed = !retired
+	}
+	if !allowed {
+		_ = tx.Rollback()
+		return RecordedMatch{}, false, s.MarkSourceLost(ctx, watchID)
 	}
 	if isTreeStopping(s, preReg.Owner.SessionID) {
 		return RecordedMatch{}, false, nil
@@ -59,13 +117,39 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
 		return RecordedMatch{}, false, err
 	}
+	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
+		return RecordedMatch{}, false, err
+	}
 
+	if input.SourceKind == "process_output" {
+		if done, err := coalesceOutputTx(ctx, s, tx, preReg, &input, now); done || err != nil || preReg.Lifecycle.State != StateLive {
+			return RecordedMatch{}, false, err
+		}
+	}
+	if presentation != nil {
+		decision, err := claimPresentationTx(ctx, tx, now, preReg.Owner, input.OccurrenceID, ClaimWatchEvidence, false, "")
+		if err != nil {
+			return RecordedMatch{}, false, err
+		}
+		*presentation = decision
+		if decision.AlreadyAdmitted {
+			input.RetainedRef = decision.ExistingReceiptID
+		} else if !decision.Granted {
+			return RecordedMatch{}, false, nil
+		}
+	}
 	recorded, inserted, err := insertMatchTx(ctx, tx, strings.TrimSpace(watchID), input, cursorUpdates, now)
 	if err != nil || !inserted {
 		if err != nil {
 			return RecordedMatch{}, false, err
 		}
 		return RecordedMatch{}, false, nil
+	}
+	alreadyAdmitted := presentation != nil && presentation.AlreadyAdmitted
+	if alreadyAdmitted {
+		if _, err := tx.ExecContext(ctx, "UPDATE watch_matches SET reservation_state='delivered', delivery_id=NULLIF(?,'') WHERE match_id=?", presentation.ExistingReceiptID, recorded.MatchID); err != nil {
+			return RecordedMatch{}, false, err
+		}
 	}
 	wokeLeases, err := settleSelectedLeasesForWatchTx(ctx, s, tx, recorded.WatchID, now)
 	if err != nil {
@@ -75,8 +159,15 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
+	if alreadyAdmitted {
+		if err := releaseTerminalSlotTx(ctx, tx, &reg, now.UTC().Format(time.RFC3339Nano)); err != nil {
+			return RecordedMatch{}, false, err
+		}
+	}
 	if reg.Owner.Kind != OwnerPerson {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision)
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
+			return RecordedMatch{}, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return RecordedMatch{}, false, err
@@ -89,8 +180,8 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 		s.heap.Remove(KindWaitDeadline, woke.lease.ID)
 		notifyLeaseWake(s, ctx, woke.lease, woke.winner)
 	}
-	if len(wokeLeases) == 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
-		_, _ = s.TriggerAmbientWake(ctx, reg.Owner.SessionID)
+	if !alreadyAdmitted && len(wokeLeases) == 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
+		s.OfferAmbientWake(reg.Owner.SessionID)
 	}
 	return recorded, true, nil
 }
@@ -126,53 +217,23 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 	if occ == "" {
 		occ = "process_done:" + handle
 	}
-	outcome := strings.TrimSpace(fact.Outcome)
+	outcome := fact.Outcome
 	if outcome == "" {
-		outcome = "satisfied"
+		return ProcessPresentationOutcome{}, fmt.Errorf("process completion for %s has no outcome", handle)
 	}
 	var res ProcessPresentationOutcome
 	for _, reg := range targets {
-		decision, err := ClaimPresentation(ctx, s, reg.Owner, occ, ClaimWatchEvidence, false, "")
+		var decision PresentationDecision
+		match, ok, err := recordObservation(ctx, s, reg.WatchID, fact.matchInput(handle, occ), map[string]string{"process_done:" + handle: occ}, &decision)
 		if err != nil {
 			return res, err
 		}
-		if decision.TransferredKick {
-			res.TransferredKick = true
-		}
 		if decision.AlreadyAdmitted {
-			_, _ = recordAlreadyAdmittedMatch(s, ctx, reg.WatchID, MatchInput{
-				SourceKind:   ConditionProcessDone,
-				OccurrenceID: occ,
-				Outcome:      outcome,
-				RetainedRef:  decision.ExistingReceiptID,
-				Evidence: map[string]any{
-					"kind":             ConditionProcessDone,
-					"handle":           handle,
-					"outcome":          outcome,
-					"code":             fact.Code,
-					"admitted_receipt": decision.ExistingReceiptID,
-				},
-			}, map[string]string{"process_done:" + handle: occ}, decision.ExistingReceiptID)
 			res.Claimed = true
 			continue
 		}
-		if !decision.Granted {
-			continue
-		}
-		match, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-			SourceKind:   ConditionProcessDone,
-			OccurrenceID: occ,
-			Outcome:      outcome,
-			Evidence: map[string]any{
-				"kind":    ConditionProcessDone,
-				"handle":  handle,
-				"outcome": outcome,
-				"code":    fact.Code,
-				"report":  fact.Report,
-			},
-		}, map[string]string{"process_done:" + handle: occ})
-		if err != nil {
-			return res, err
+		if ok && decision.TransferredKick {
+			res.TransferredKick = true
 		}
 		if ok {
 			res.Matches = append(res.Matches, match)
@@ -180,37 +241,6 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 		}
 	}
 	return res, nil
-}
-
-func recordAlreadyAdmittedMatch(s *Store, ctx context.Context, watchID string, input MatchInput, cursorUpdates map[string]string, existingReceipt string) (bool, error) {
-	now := s.clock.Now()
-	nowStr := now.UTC().Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	recorded, inserted, err := insertMatchTx(ctx, tx, watchID, input, cursorUpdates, now)
-	if err != nil || !inserted {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
-		strings.TrimSpace(existingReceipt), recorded.MatchID); err != nil {
-		return false, err
-	}
-	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
-	if err == nil {
-		_ = releaseCompletedOneShotSlotTx(ctx, tx, &reg, nowStr)
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	if reg.Lifecycle.State == StateTerminal {
-		retireWatchRuntime(s, reg.WatchID)
-	}
-	return true, nil
 }
 
 func matchingProcessWatches(s *Store, ctx context.Context, sessionID, handle string) ([]Registration, error) {
@@ -256,6 +286,9 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 	if reg.Lifecycle.State != StateLive {
 		return RecordedMatch{}, false, nil
 	}
+	if expiredAgent(reg, now) {
+		return RecordedMatch{}, false, transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now)
+	}
 	occ := strings.TrimSpace(input.OccurrenceID)
 	if occ == "" {
 		return RecordedMatch{}, false, fmt.Errorf("source occurrence id is required")
@@ -281,15 +314,15 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 	if input.Restricted {
 		restrictedInt = 1
 	}
-	outcome := strings.TrimSpace(input.Outcome)
+	outcome := input.Outcome
 	if outcome == "" {
-		outcome = "matched"
+		outcome = awaitstore.OutcomeMatched
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_matches (
 		match_id, watch_id, seq, source_kind, source_occurrence_id, outcome,
 		evidence_json, retained_ref, restricted, reservation_state, created_at
 	) VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, 'pending', ?)`,
-		matchID, watchID, seq, strings.TrimSpace(input.SourceKind), occ, outcome,
+		matchID, watchID, seq, strings.TrimSpace(input.SourceKind), occ, string(outcome),
 		string(evidenceBytes), retainedRef, restrictedInt, nowStr,
 	); err != nil {
 		return RecordedMatch{}, false, err
@@ -331,7 +364,7 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 		Seq:          seq,
 		SourceKind:   strings.TrimSpace(input.SourceKind),
 		OccurrenceID: occ,
-		Outcome:      outcome,
+		Outcome:      string(outcome),
 		Evidence:     evidenceBytes,
 		RetainedRef:  retainedRef,
 		Restricted:   input.Restricted,
@@ -411,7 +444,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 		return nil
 	}
 	evictCount := len(pending) - MaxBufferedMatches
-	summary := OverflowSummary{}
+	summary := OverflowSummary{WatchID: reg.WatchID}
 	if reg.Lifecycle.Overflow != nil {
 		summary = *reg.Lifecycle.Overflow
 	}
@@ -433,7 +466,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 			seenOutcomes[ev.outcome] = true
 			summary.Outcomes = append(summary.Outcomes, ev.outcome)
 		}
-		if isFailureOutcome(ev.outcome) {
+		if awaitstore.Outcome(ev.outcome).Failed() {
 			summary.HadFailure = true
 		} else if summary.HadFailure {
 			summary.HadRecovery = true
@@ -443,7 +476,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 		}
 	}
 	for i := evictCount; i < len(pending); i++ {
-		if summary.HadFailure && !isFailureOutcome(pending[i].outcome) {
+		if summary.HadFailure && !awaitstore.Outcome(pending[i].outcome).Failed() {
 			summary.HadRecovery = true
 		}
 	}
@@ -457,23 +490,13 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 	return err
 }
 
-func isFailureOutcome(outcome string) bool {
-	switch strings.ToLower(strings.TrimSpace(outcome)) {
-	case "failed", "error", "refused", "fenced", "source_lost":
-		return true
-	default:
-		return false
-	}
-}
-
-func loadRegistrationByIDTx(ctx context.Context, tx *sql.Tx, watchID string) (Registration, error) {
+func loadRegistrationByIDTx(ctx context.Context, tx db.DBTX, watchID string) (Registration, error) {
 	return scanRegistration(tx.QueryRowContext(ctx,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id = ?`, watchID))
 }
 
 func countPendingMatchesTx(ctx context.Context, tx *sql.Tx, watchID string) (int, error) {
 	var n int
-	err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM watch_matches WHERE watch_id = ? AND reservation_state = 'pending'`, watchID).Scan(&n)
+	err := tx.QueryRowContext(ctx, countPendingMatchesSQL, watchID).Scan(&n)
 	return n, err
 }

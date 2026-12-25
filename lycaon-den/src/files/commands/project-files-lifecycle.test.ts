@@ -143,6 +143,30 @@ describe("deleteSourcePath", () => {
       suggestedAction: undefined,
     });
   });
+
+  it("omits code instead of fabricating internal_error when API error lacks a code", async () => {
+    const c = clientMock();
+    c.deleteProjectSource.mockRejectedValue(
+      new LycaonApiError("Trash unavailable", 500, undefined as never, { retryable: false }),
+    );
+    const result = await deleteSourcePath(
+      c,
+      PROJECT,
+      { operationId: "delete-operation", rootId: "r1", path: "gone.ts", recursive: false, isDir: false },
+      {
+        guardDirtyUnderPath: async () => "proceed",
+        confirmChange: vi.fn(),
+        rootLabelFor: () => "repo",
+      },
+    );
+    expect(result).toEqual({
+      ok: false,
+      message: "Trash unavailable",
+      retryable: false,
+      suggestedAction: undefined,
+    });
+    expect("code" in result).toBe(false);
+  });
 });
 
 

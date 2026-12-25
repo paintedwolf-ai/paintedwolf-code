@@ -68,6 +68,9 @@ const (
 	SearchIssueReasonSymbolPending SearchIssueReason = "symbol_pending"
 	// SearchIssueReasonSymbolBudget: a terminal declaration resource bound.
 	SearchIssueReasonSymbolBudget SearchIssueReason = "symbol_budget"
+	// SearchIssueReasonWatchUnproven: a resumed multi-page scan continued
+	// without complete ordered watch coverage, so earlier pages may have changed.
+	SearchIssueReasonWatchUnproven SearchIssueReason = "watch_unproven"
 )
 
 type SearchExportFormat string

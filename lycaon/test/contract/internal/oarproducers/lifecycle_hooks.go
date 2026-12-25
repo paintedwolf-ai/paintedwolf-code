@@ -2,21 +2,24 @@ package oarproducers
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
-	"github.com/lycaon/lycaon/internal/grounding"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,12 +43,12 @@ func (h *Harness) recordRefusal(out *[]FiredOutcome, anchor, evLabel string, cel
 	fix := strings.TrimSpace(ref.Copy["fix"])
 	actCopy := joinActionCopy(fix, ref.Copy["instead"])
 	calls := extractRefusalNextCalls(ref)
-	rule := h.ruleByAnchorAndCode(anchor, ref.Code())
+	rule := h.ruleByAnchorAndCode(anchor, ref.Code().String())
 	resolved, hasResolved := h.takeObservedNextSteps(rule)
 	if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
 		*out = append(*out, FiredOutcome{
 			Anchor:           anchor,
-			RuleID:           ref.Code(),
+			RuleID:           ref.Code().String(),
 			EventLabel:       evLabel,
 			Cell:             cell,
 			FixCopy:          fix,
@@ -69,12 +72,12 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 		fix := strings.TrimSpace(adv.Copy["fix"])
 		actCopy := joinActionCopy(fix, adv.Copy["instead"])
 		calls := extractDecisionNextCalls(adv)
-		rule := h.ruleByAnchorAndCode(anchor, adv.Code)
+		rule := h.ruleByAnchorAndCode(anchor, adv.Code.String())
 		resolved, hasResolved := h.takeObservedNextSteps(rule)
 		if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
 			*out = append(*out, FiredOutcome{
 				Anchor:           anchor,
-				RuleID:           adv.Code,
+				RuleID:           adv.Code.String(),
 				EventLabel:       evLabel,
 				Cell:             cell,
 				FixCopy:          fix,
@@ -94,7 +97,7 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if idx > 8 && !cell.IsBoundary && cell.Role != "worker" && idx%5 != 0 {
+		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
 		}
 		tool := "recall"
@@ -106,7 +109,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		cctx := cell.Context(ctx, sessID)
 
 		// Negative escalation at total=1.
-		baseRef := guidance.NewRefusal("TOOL_ARGS_INVALID", "invalid args")
+		baseRef := guidance.NewRefusal(policycode.ToolArgsInvalid, "invalid args")
 		_ = h.Policy.EscalateRepeatedCode(cctx, sessID, tool, baseRef, 1)
 		h.EvalCount++
 		// Positive escalation at total=3.
@@ -128,7 +131,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[plain]", cell, refNoH, len(cell.Auth.Offered) > 0)
 		// Deferred-unactivated branch on repeat; only a coordinator turn has
 		// deferred tools to count (policyfacts.DeferredUnactivatedCount).
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		_, blkDef, _ := h.Policy.Block(cctx, oar.AnchorToolRejected, cell.Session(sessID), tool, nil, func(gc *oar.GuardContext) error {
@@ -153,6 +156,7 @@ func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCel
 		oar.AnchorCoordinatorPreInvoke:     h.runCoordinatorPreInvokeHook,
 		oar.AnchorContentOutput:            h.runContentOutputHook,
 		oar.AnchorToolPost:                 h.runToolPostHook,
+		oar.AnchorReferencePublication:     h.runPublicationHook,
 		oar.AnchorCredentialAssignment:     h.runCredentialAssignmentHook,
 		oar.AnchorCoordinatorCloseoutCheck: h.runCoordinatorCloseoutHook,
 		oar.AnchorWorkerReportCheck:        h.runWorkerReportHook,
@@ -199,7 +203,7 @@ func (h *Harness) runSessionPreInvokeHook(ctx context.Context, cells []AuthCell)
 func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("coord-pre-%d", idx)
@@ -307,7 +311,7 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 	}
 	cleanObs := oar.ContentObservation{Segments: []oar.ContentSegment{{Content: "Done.", Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted"}}}
 	for idx, cell := range cells {
-		if idx > 8 && !cell.IsBoundary && cell.Role != "worker" && idx%5 != 0 {
+		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
 		}
 		sessID := fmt.Sprintf("content-%d", idx)
@@ -391,13 +395,13 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		if hasCmd || cell.IsBoundary {
-			for _, code := range []string{toolrejection.GitNoRepositoryOnWriteLegCode, toolrejection.HTTPRequestWebPageCode, toolrejection.SourceAnalysisUnavailableCode} {
+			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
-					Codes: []string{code}, Feedback: []api.ToolFeedback{{Code: code, Details: map[string]any{"url": "https://example.com"}}},
+					Codes: []policycode.Code{code}, Feedback: []api.ToolFeedback{{Code: code.String(), Details: map[string]any{"url": "https://example.com"}}},
 				})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code, cell, hasCmd)
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code.String(), cell, hasCmd)
 			}
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})
@@ -409,6 +413,55 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.EvalCount++
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
+		}
+		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
+			_ = h.takeAdvisories()
+			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary: &pythonruntime.OutsidePathSummary{
+					Attempts: 2,
+					Samples: []pythonruntime.OutsidePathSample{{
+						Path:   "/etc/hosts",
+						PathID: sha256.Sum256([]byte("/etc/hosts")),
+					}},
+				},
+				FolderVars: []string{"repo"},
+			})
+			if slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
+				_, _ = h.Policy.AfterTool(cctx, sess, "python", map[string]any{"code": "open('/etc/hosts')"}, "ok", 1, outsideFacts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python"))
+			} else {
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "python3 -c \"open('/etc/hosts')\""}, "ok", 1, outsideFacts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/command_python_outside_paths", cell, hasCmd)
+			}
+		}
+	}
+	return out
+}
+
+const defaultReferenceStream = "stdout"
+
+// PublicationFacts supplies a published stream to the production post-tool hook.
+func PublicationFacts(stream string) guidance.ToolResultFacts {
+	return guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: stream, Count: 1}}})
+}
+
+func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
+	var out []FiredOutcome
+	for idx, cell := range cells {
+		sessID := fmt.Sprintf("publication-%d", idx)
+		h.bindSession(sessID, cell)
+		for _, tool := range []string{"python", "command"} {
+			offered := slices.Contains(cell.Auth.Offered, tool)
+			if !offered && !cell.IsBoundary {
+				continue
+			}
+			_ = h.takeAdvisories()
+			h.resetExercisedEdges()
+			_, _ = h.Policy.AfterTool(cell.Context(ctx, sessID), cell.Session(sessID), tool, nil, "ok", 1, PublicationFacts(defaultReferenceStream))
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorReferencePublication, oar.AnchorReferencePublication+"/"+tool, cell, offered)
 		}
 	}
 	return out
@@ -449,7 +502,7 @@ func (h *Harness) runCredentialAssignmentHook(ctx context.Context, cells []AuthC
 func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("closeout-%d", idx)
@@ -468,22 +521,44 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 			fn   func(*oar.GuardContext) error
 		}{
 			{"criteria_unmet_all", func(gc *oar.GuardContext) error {
-				gc.Published["paintedwolf.grounding_verdict"] = "COORDINATOR_CRITERIA_UNMET"
-				gc.ObservationData = map[string]any{"closeout_unstarted": true, "workflow_work_id": "w1", "worker": "impl-1", "overlay_id": "res-1", "closeout_criteria_unmet": true, "closeout_changes_pending": true, "closeout_changes_shelved": true, "closeout_changes_rejected": true}
+				gc.PutRejectData("COORDINATOR_CRITERIA_UNMET", map[string]any{
+					"grounding_verdict":         "COORDINATOR_CRITERIA_UNMET",
+					"closeout_unstarted":        true,
+					"workflow_work_id":          "w1",
+					"worker":                    "impl-1",
+					"overlay_id":                "res-1",
+					"closeout_criteria_unmet":   true,
+					"closeout_changes_pending":  true,
+					"closeout_changes_shelved":  true,
+					"closeout_changes_rejected": true,
+				})
 				return nil
 			}},
 			{"criteria_unmet_empty", func(gc *oar.GuardContext) error {
-				gc.Published["paintedwolf.grounding_verdict"] = "COORDINATOR_CRITERIA_UNMET"
-				gc.ObservationData = map[string]any{"closeout_unstarted": false, "workflow_work_id": "", "closeout_criteria_unmet": false, "closeout_changes_pending": false, "closeout_changes_shelved": false, "closeout_changes_rejected": false}
+				gc.PutRejectData("COORDINATOR_CRITERIA_UNMET", map[string]any{
+					"grounding_verdict":         "COORDINATOR_CRITERIA_UNMET",
+					"closeout_unstarted":        false,
+					"workflow_work_id":          "",
+					"closeout_criteria_unmet":   false,
+					"closeout_changes_pending":  false,
+					"closeout_changes_shelved":  false,
+					"closeout_changes_rejected": false,
+				})
 				return nil
 			}},
 			{"ungrounded_claim", func(gc *oar.GuardContext) error {
-				gc.Published["paintedwolf.grounding_verdict"] = "COORDINATOR_UNGROUNDED_CLAIM"
+				gc.PutRejectData("COORDINATOR_UNGROUNDED_CLAIM", map[string]any{
+					"grounding_verdict": "COORDINATOR_UNGROUNDED_CLAIM",
+				})
 				return nil
 			}},
 			{"citation_unverifiable", func(gc *oar.GuardContext) error {
 				gc.Grounding.CitationUnverifiable = true
-				gc.ObservationData = map[string]any{"path": "README.md"}
+				gc.ObservationData = map[string]any{"citation_file": `"$app/README.md"`}
+				return nil
+			}},
+			{"citation_unverifiable_no_file", func(gc *oar.GuardContext) error {
+				gc.Grounding.CitationUnverifiable = true
 				return nil
 			}},
 			{"pending_overlays", func(gc *oar.GuardContext) error {
@@ -497,7 +572,7 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 				return nil
 			}},
 			{"progress_open", func(gc *oar.GuardContext) error {
-				gc.Workers.WorkersIdle, gc.Progress.ProgressOpenItems, gc.Workflow.BatchReadyIgnoringProgress = true, 2, true
+				gc.Workers.WorkersIdle, gc.Progress.ProgressOpenItems = true, 2
 				return nil
 			}},
 			{"review_verdict_missing", func(gc *oar.GuardContext) error {
@@ -518,17 +593,17 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 	var out []FiredOutcome
 	var parentCoordReach = cells[0].Reach
 	for _, c := range cells {
-		if c.Role == "coordinator" && slices.Contains(c.Auth.Offered, "instruct_worker") && slices.Contains(c.Auth.Offered, "task") {
+		if c.Role == oar.SessionRoleCoordinator && slices.Contains(c.Auth.Offered, "instruct_worker") && slices.Contains(c.Auth.Offered, "task") {
 			parentCoordReach = c.Reach
 			break
 		}
 	}
 	for idx, cell := range cells {
-		if cell.Role != "worker" && !cell.IsBoundary {
+		if cell.Role != oar.SessionRoleWorker && !cell.IsBoundary {
 			continue
 		}
 		wCell := cell
-		wCell.Role = "worker"
+		wCell.Role = oar.SessionRoleWorker
 		sessID := fmt.Sprintf("worker-rep-%d", idx)
 		h.bindSession(sessID, wCell)
 		sess := wCell.Session(sessID)
@@ -583,7 +658,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 		for _, wc := range workerChecks {
 			_ = h.takeAdvisories()
 			ref, _, _ := h.Policy.Block(cctx, oar.AnchorWorkerReportCheck, sess, "complete_leg", nil, func(gc *oar.GuardContext) error {
-				gc.Session.Role = "worker"
+				gc.ObserveWorkerSessionRole()
 				gc.Grounding.WorkerSummaryPresent = true
 				return wc.fn(gc)
 			})
@@ -598,7 +673,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("mid-%d", idx)
@@ -613,7 +688,13 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			_ = h.takeAdvisories()
 		}
-		for _, obsCode := range []string{"mid_turn_note_ungrounded", "mid_turn_note_wait_fallback"} {
+		for _, obsCode := range []string{
+			"mid_turn_note_ungrounded",
+			"mid_turn_note_wait_fallback",
+			"mid_turn_note_repair_invalid",
+			"mid_turn_note_repair_stale",
+			"mid_turn_note_repair_published",
+		} {
 			_ = h.takeAdvisories()
 			gc := oar.NewGuardContext()
 			gc.Rejection.RejectObservation = obsCode
@@ -629,7 +710,7 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("post-turn-%d", idx)
@@ -662,7 +743,7 @@ func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCe
 			ID:        "a1",
 			Role:      api.MessageRoleAssistant,
 			Content:   "Completed.",
-			Grounding: &api.CitationGrounding{Traced: false, HintCode: grounding.AmbientUngroundedCompletionCode},
+			Grounding: &api.CitationGrounding{Traced: false, HintCode: policycode.AmbientUngroundedCompletion.String()},
 		}})
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()

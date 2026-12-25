@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
@@ -65,31 +66,23 @@ func sortedForms[V any](forms map[string]V) []string {
 	return names
 }
 
-// Every form Git accepts says whether it reads the working tree, and nothing
-// is classified that Git does not accept: a new form cannot arrive unclassified.
+// Every form Git accepts is runnable here, and a mutating form whose every
+// declared effect reads changes neither tree nor session, so it never saves
+// drafts.
 func TestEveryGitFormSaysWhetherItReadsTheTree(t *testing.T) {
-	accepted := map[string]bool{}
-	for name := range readForms {
-		accepted[name] = true
-	}
-	for name := range mutateForms {
-		accepted[name] = true
-	}
-	for _, name := range sortedForms(accepted) {
-		if _, classified := treeForms[name]; !classified {
-			t.Errorf("%s is not classified in treeForms", name)
-		}
+	owners, err := NewOwners(&blobFeedbackBackend{})
+	testutil.FailErr(t, "NewOwners failed", err)
+	for _, name := range sortedForms(owners.specs) {
 		if _, runnable := formInvocations[name]; !runnable {
 			t.Errorf("%s has no invocation in formInvocations", name)
 		}
 	}
-	for _, name := range sortedForms(treeForms) {
-		if !accepted[name] {
-			t.Errorf("treeForms classifies %s, which is not a form", name)
+	for name := range mutateForms {
+		spec := owners.specs[name]
+		if !spec.ReadsOnly() {
+			continue
 		}
-	}
-	for name := range bisectReads {
-		if treeForms[name] {
+		if reads := spec.ReadsWorktree; reads == nil || *reads {
 			t.Errorf("%s changes neither tree nor session and must not save drafts", name)
 		}
 	}

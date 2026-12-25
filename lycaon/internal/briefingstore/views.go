@@ -51,7 +51,7 @@ type AttemptView struct {
 	ID              string
 	Trigger         string
 	Class           string
-	Status          string
+	Status          AttemptStatus
 	StartedAt       time.Time
 	ErrorCode       string
 	Error           string
@@ -90,7 +90,7 @@ func targetFromRow(row db.BriefingTargets) (Target, error) {
 	target := Target{
 		ProfileID: row.ProfileID, TargetKey: row.TargetKey, TargetKind: briefing.TargetKind(row.TargetKind), TargetJSON: row.TargetJson,
 		ScopeFingerprint: row.ScopeFingerprint, RecordID: row.RecordID.String, Epoch: row.CacheEpoch, Revision: row.Revision,
-		Attempt: AttemptView{ID: row.AttemptID, Trigger: row.AttemptTrigger, Class: row.InvocationClass, Status: row.AttemptStatus,
+		Attempt: AttemptView{ID: row.AttemptID, Trigger: row.AttemptTrigger, Class: row.InvocationClass, Status: AttemptStatus(row.AttemptStatus),
 			ErrorCode: row.ErrorCode, Error: row.ErrorMessage, Regenerate: briefing.RegenerateOutcome(row.RegenerateOutcome)},
 	}
 	var sections []targetSection
@@ -98,7 +98,7 @@ func targetFromRow(row db.BriefingTargets) (Target, error) {
 		return Target{}, err
 	}
 	for _, section := range sections {
-		if row.AttemptStatus == "failed" && section.Failure != nil {
+		if AttemptStatus(row.AttemptStatus) == AttemptFailed && section.Failure != nil {
 			target.Attempt.SectionFailures = append(target.Attempt.SectionFailures, *section.Failure)
 		}
 		target.Sections = append(target.Sections, TargetSection{SectionHash: briefing.SectionHash{SectionID: section.SectionID, ManifestHash: section.ManifestHash}, Resolved: section.Resolved})

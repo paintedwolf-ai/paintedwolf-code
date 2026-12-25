@@ -11,7 +11,7 @@ import (
 
 func agentFixtureDirectory(t *testing.T) string {
 	t.Helper()
-	directory, err := os.MkdirTemp(os.TempDir(), "pwa-") //nolint:usetesting // Unix socket paths must fit sockaddr_un.
+	directory, err := os.MkdirTemp("/tmp", "pwa-") //nolint:usetesting // TMPDIR can exceed sockaddr_un on macOS.
 	if err != nil {
 		t.Fatalf("create socket fixture directory: %v", err)
 	}

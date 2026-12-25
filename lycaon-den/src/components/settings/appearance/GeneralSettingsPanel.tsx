@@ -32,7 +32,6 @@ import {
   workspaceOrientationPref,
 } from "../../../shell/workspace-layout.ts";
 import { syncLayoutFromSnapshot } from "../../../layout/layout-preferences.ts";
-import { CONTEXT_NAV_CATALOG } from "../../../../shared/app-state-types.ts";
 import { isContextNavItemId } from "../../../settings/editor/context-nav-prefs.ts";
 import { stageLabelFor } from "../../stage/stage-registry.tsx";
 import {
@@ -89,6 +88,7 @@ import {
 } from "../../../settings/settings-nav-model.ts";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
+import { CONTEXT_NAV_CATALOG } from "../../../../shared/shell-vocabulary.generated.ts";
 
 type Props = {
   initialTab?: GeneralSettingsTab;

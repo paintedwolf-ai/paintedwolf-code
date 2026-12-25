@@ -15,7 +15,7 @@ func checkpointQuietOptions(action ProposedAction, req CheckpointRequest) []Appr
 			skipQuiet[key] = struct{}{}
 		}
 	}
-	return QuietOptions(action, req.Decision, req.SecretScreen, func(key string) bool {
+	return QuietOptions(action, req.Decision, PayloadAs[*SecretScreen](req.Payload), func(key string) bool {
 		_, ok := skipQuiet[key]
 		return ok
 	})
@@ -31,7 +31,7 @@ func QuietOptions(action ProposedAction, decision *gate.Decision, secret *Secret
 		return nil
 	}
 	var subjects []QuietSubject
-	for _, subj := range QuietSubjectsFromDecision(decision, secret, GrantKey(action)) {
+	for _, subj := range QuietSubjectsFromDecision(decision, secret, GrantKey(action).String()) {
 		if alreadyQuiet != nil && alreadyQuiet(subj.Key) {
 			continue
 		}

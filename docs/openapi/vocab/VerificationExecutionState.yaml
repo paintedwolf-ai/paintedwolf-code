@@ -1,0 +1,12 @@
+name: VerificationExecutionState
+description: How far a verification attempt ran.
+go_const_prefix: VerificationExecutionState
+values:
+  - id: unstarted
+    comment: "was refused before it ran."
+  - id: running
+    comment: "is admitted and has not settled."
+  - id: executed
+    comment: "ran to a terminal outcome."
+  - id: unknown
+    comment: "settled without a record of having run."

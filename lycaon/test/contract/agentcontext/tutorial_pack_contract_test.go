@@ -83,6 +83,7 @@ func TestTutorialPackRuleLoadsAndConforms(t *testing.T) {
 		filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
 
 	schemaDir := filepath.Join(root, "schemas")
+	contractcheck.FailErr(t, "install engine declaration", oar.InstallEngineDeclarationBundled(schemaDir))
 	loader, err := oar.NewLoader(schemaDir)
 	contractcheck.FailErr(t, "oar loader", err)
 	rs, err := loader.LoadDir(extpacks.OnDisk(filepath.Join(packRoot, "policy")))
@@ -97,7 +98,7 @@ func TestTutorialPackRuleLoadsAndConforms(t *testing.T) {
 
 	// Both directions: the rule fires inside the workflow's posture and stays
 	// quiet outside it. This pair is what the tutorial tells the reader to run.
-	cr, err := oar.NewConformanceRunner(schemaDir)
+	cr, err := oar.NewHostConformanceRunner(schemaDir, oar.InstalledEngineDeclaration())
 	contractcheck.FailErr(t, "conformance runner", err)
 	fixtures, err := oar.LoadFixturesDir(filepath.Join(packRoot, "conformance"))
 	contractcheck.FailErr(t, "load fixtures", err)

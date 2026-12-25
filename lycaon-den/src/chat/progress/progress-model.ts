@@ -1,3 +1,4 @@
+import { isProgressStateTerminal } from "../../api/vocab-groups.generated.ts";
 import type {
   CoordinatorBatchPhase,
   Message,
@@ -8,6 +9,12 @@ import type {
   ProgressStep,
   ProgressUpdateSummary,
 } from "../../api/types.ts";
+import {
+  COORDINATOR_BATCH_PHASE,
+  MESSAGE_KIND,
+  PROGRESS_CHANGE_KIND,
+  PROGRESS_STATE,
+} from "../../api/vocab.generated.ts";
 
 type ProgressHistoryEntry = {
   key: string;
@@ -39,7 +46,7 @@ export function progressUpdateSummaryLabel(
 
 function progressChangeLabel(change: ProgressChange): string {
   const prev = change.prev_label?.trim();
-  if (change.kind === "updated" && prev) {
+  if (change.kind === PROGRESS_CHANGE_KIND.UPDATED && prev) {
     return `${prev} → ${change.label}`;
   }
   return change.label;
@@ -48,7 +55,7 @@ function progressChangeLabel(change: ProgressChange): string {
 function progressChangeDisplayState(
   change: ProgressChange,
 ): ProgressState {
-  if (change.kind === "removed") return "na";
+  if (change.kind === PROGRESS_CHANGE_KIND.REMOVED) return "na";
   return change.state;
 }
 
@@ -63,19 +70,19 @@ function progressChangesToSteps(
 }
 
 /** A progress row in the transcript: the plan as authored, a later change, or the finished plan. */
-export type ProgressSnapshotKind = "created" | "updated" | "completed";
+export const PROGRESS_SNAPSHOT_META = {
+  created: { title: "Progress", testId: "progress-strip-created" },
+  updated: { title: "Updated", testId: "progress-strip-delta" },
+  completed: { title: "Done", testId: "progress-strip-completed" },
+} as const;
+
+export type ProgressSnapshotKind = keyof typeof PROGRESS_SNAPSHOT_META;
 
 type ProgressSnapshotSource = {
   kind: ProgressSnapshotKind;
   steps?: readonly ProgressStep[];
   changes?: readonly ProgressChange[];
   summary?: ProgressUpdateSummary;
-};
-
-export const PROGRESS_SNAPSHOT_TITLES: Record<ProgressSnapshotKind, string> = {
-  created: "Progress",
-  updated: "Updated",
-  completed: "Done",
 };
 
 /** The counts of an update too large to list: its summary arrives with no rows. */
@@ -116,7 +123,7 @@ export function progressUpdateStanding(source: ProgressSnapshotSource): string |
 
 /** The one line a finished plan rests as. */
 export function progressCompletedLabel(steps: readonly ProgressStep[]): string {
-  const done = steps.filter((step) => step.state === "done").length;
+  const done = steps.filter((step) => step.state === PROGRESS_STATE.DONE).length;
   const noun = steps.length === 1 ? "step" : "steps";
   if (done !== steps.length) return `${done} of ${steps.length} ${noun} done`;
   return steps.length === 1 ? "1 step done" : `All ${steps.length} steps done`;
@@ -153,8 +160,8 @@ export function progressHistoryFromMessages(
 ): ProgressHistoryEntry[] {
   const updates = messages
     .filter((message) =>
-      message.kind === "progress_update" ||
-      message.kind === "progress_complete"
+      message.kind === MESSAGE_KIND.PROGRESS_UPDATE ||
+      message.kind === MESSAGE_KIND.PROGRESS_COMPLETE
     )
     .slice()
     .sort((a, b) => {
@@ -166,7 +173,7 @@ export function progressHistoryFromMessages(
 
   const entries: ProgressHistoryEntry[] = [];
   for (const msg of updates) {
-    if (msg.kind === "progress_complete") {
+    if (msg.kind === MESSAGE_KIND.PROGRESS_COMPLETE) {
       if (msg.progress_complete) entries.push(...progressCompleteEntries(msg, msg.progress_complete));
       continue;
     }
@@ -205,7 +212,7 @@ export function progressHistoryFromMessages(
 
 /** Terminal rows move from live progress into the transcript. */
 export function isTerminalProgressStep(state: string): boolean {
-  return state === "done" || state === "na";
+  return isProgressStateTerminal(state);
 }
 
 export function liveProgressItems(steps: readonly ProgressStep[]): ProgressStep[] {
@@ -230,7 +237,7 @@ function latestProgressCompleteMessage(
 ): ProgressCompleteMeta | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.kind === "progress_complete" && m.progress_complete) return m.progress_complete;
+    if (m.kind === MESSAGE_KIND.PROGRESS_COMPLETE && m.progress_complete) return m.progress_complete;
   }
   return undefined;
 }
@@ -252,6 +259,6 @@ export type VisibleBatchPhase = Exclude<CoordinatorBatchPhase, "closed">;
 export function visibleBatchPhase(
   phase: CoordinatorBatchPhase | undefined,
 ): VisibleBatchPhase | undefined {
-  if (!phase || phase === "closed") return undefined;
+  if (!phase || phase === COORDINATOR_BATCH_PHASE.CLOSED) return undefined;
   return phase;
 }

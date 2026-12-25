@@ -1,7 +1,10 @@
 package hostcontracts
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -129,5 +134,130 @@ func TestHandleCancelProjectPromotion(t *testing.T) {
 	got := project.ToAPI(projAfter)
 	if !got.IsDraft || got.Promotion != nil || len(got.Roots) != 1 || got.Roots[0].Kind != string(project.RootKindDraft) {
 		t.Fatalf("canceled project = %#v", got)
+	}
+}
+
+func queuePromotion(t *testing.T, srv *hostapi.Server, reg project.Registry) (p *project.Project, destination string) {
+	t.Helper()
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte(p.ID), 0o600))
+	destination = t.TempDir()
+	_, err = srv.Admin.Project.Promotion.PromotionEngine().Create(t.Context(), p.ID, destination, false)
+	testutil.FailErr(t, "queue promotion", err)
+	return p, destination
+}
+
+func readProject(t *testing.T, srv *hostapi.Server, id string) wire.Project {
+	t.Helper()
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+id, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("get project status = %d body = %s", w.Code, w.Body.String())
+	}
+	var got wire.Project
+	testutil.FailErr(t, "unmarshal project", json.Unmarshal(w.Body.Bytes(), &got))
+	return got
+}
+
+func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	var store db.Handle
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
+		store = deps.Core.Store.DB()
+	})
+	promotion := srv.Admin.Project.Promotion
+	requireSaved := func(id string) {
+		t.Helper()
+		if got := readProject(t, srv, id); got.IsDraft || got.Promotion != nil {
+			t.Fatalf("project %s is not saved: %#v", id, got.Promotion)
+		}
+	}
+
+	gateBusy, _ := queuePromotion(t, srv, reg)
+	sessionBusy, _ := queuePromotion(t, srv, reg)
+	stopped, occupied := queuePromotion(t, srv, reg)
+	healthy, _ := queuePromotion(t, srv, reg)
+
+	testutil.FailErr(t, "hold mutation gate", promotion.MutationGate.BeginMutation(gateBusy.ID))
+	session, err := promotion.Sessions.Chats.CreateForProject(ctx, sessionBusy.ID, wire.SessionPostureBuild)
+	testutil.FailErr(t, "create session", err)
+	setStatus := func(status string) {
+		t.Helper()
+		_, err := store.ExecContext(ctx, `UPDATE sessions SET status = ? WHERE id = ?`, status, session.ID)
+		testutil.FailErr(t, "set session status", err)
+	}
+	setStatus("busy")
+	theirs := filepath.Join(occupied, "theirs.txt")
+	testutil.FailErr(t, "occupy destination", os.WriteFile(theirs, []byte("theirs"), 0o600))
+
+	testutil.FailErr(t, "recover promotions", promotion.RecoverPromotions(ctx))
+	requireSaved(healthy.ID)
+	for id, want := range map[string]wire.ProjectPromotion{
+		gateBusy.ID:    {Phase: string(project.PromotionQueued)},
+		sessionBusy.ID: {Phase: string(project.PromotionQueued)},
+		stopped.ID:     {Phase: string(project.PromotionStaged), RecoveryCode: string(project.PromotionRecoveryDestinationNotEmpty)},
+	} {
+		got := readProject(t, srv, id)
+		if !got.IsDraft || got.Promotion == nil || got.Promotion.Phase != want.Phase || got.Promotion.RecoveryCode != want.RecoveryCode {
+			t.Fatalf("held promotion = %#v want phase %q code %q", got.Promotion, want.Phase, want.RecoveryCode)
+		}
+	}
+
+	promotion.MutationGate.EndMutation(gateBusy.ID)
+	setStatus("idle")
+	testutil.FailErr(t, "empty destination", os.Remove(theirs))
+	for _, held := range []*project.Project{gateBusy, sessionBusy, stopped} {
+		promotion.TryRunPromotion(ctx, held.ID)
+		requireSaved(held.ID)
+	}
+}
+
+type failingCommitRegistry struct {
+	project.Registry
+	projectID string
+}
+
+func (r failingCommitRegistry) CommitPromotion(ctx context.Context, projectID string) (*project.Project, error) {
+	if projectID == r.projectID {
+		return nil, sql.ErrConnDone
+	}
+	return r.Registry.CommitPromotion(ctx, projectID)
+}
+
+func TestPromotionRecoveryReturnsAStoreFailureAfterTheOtherProjects(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	failing, _ := queuePromotion(t, srv, reg)
+	healthy, _ := queuePromotion(t, srv, reg)
+	promotion := srv.Admin.Project.Promotion
+	promotion.Registry = failingCommitRegistry{Registry: promotion.Registry, projectID: failing.ID}
+
+	if err := promotion.RecoverPromotions(t.Context()); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("recovery error = %v want the store failure", err)
+	}
+	if got := readProject(t, srv, healthy.ID); got.IsDraft || got.Promotion != nil {
+		t.Fatalf("the other project is not saved: %#v", got.Promotion)
+	}
+}
+
+func TestProjectReportsFilesAtItsOldDraftPlaceWhileTheyAreThere(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, _ := queuePromotion(t, srv, reg)
+	old := p.Roots[0].Path
+	testutil.FailErr(t, "recover promotions", srv.Admin.Project.Promotion.RecoverPromotions(t.Context()))
+	if got := readProject(t, srv, p.ID).LeftoverDraftPath; got != "" {
+		t.Fatalf("leftover draft path = %q want none", got)
+	}
+	testutil.FailErr(t, "create folder", os.Mkdir(old, 0o700))
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(old, "theirs.txt"), []byte("theirs"), 0o600))
+	if got := readProject(t, srv, p.ID).LeftoverDraftPath; !project.SamePath(got, old) {
+		t.Fatalf("leftover draft path = %q want %q", got, old)
+	}
+	testutil.FailErr(t, "remove folder", os.RemoveAll(old))
+	if got := readProject(t, srv, p.ID).LeftoverDraftPath; got != "" {
+		t.Fatalf("leftover draft path = %q after the folder went", got)
 	}
 }

@@ -18,7 +18,7 @@ let
   });
 in
 runCommand "painted-wolf-code-closure-notices-${application.version}" {
-  nativeBuildInputs = [ python3 ];
+  nativeBuildInputs = [ (python3.withPackages (p: [ p.license-expression ])) ];
   closure = closureInfo { rootPaths = [ application ]; };
 } ''
   python3 ${source}/scripts/linux_release/nix_closure_notices.py \

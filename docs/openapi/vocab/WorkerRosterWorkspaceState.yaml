@@ -1,0 +1,11 @@
+# WorkerRosterWorkspaceState — derived workspace state of a worker on the board/roster.
+name: WorkerRosterWorkspaceState
+description: Derived workspace state for this worker.
+go_const_prefix: WorkerRosterWorkspaceState
+values:
+  - id: shared
+  - id: retained
+  - id: preparing
+  - id: refreshed
+  - id: reset
+  - id: recovering

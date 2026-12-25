@@ -53,3 +53,5 @@ func TestWriteRecordsModelAuthoredCredentialValues(t *testing.T) {
 }
 
 func (*authoredRecorder) ForgetProject(context.Context, string) error { return nil }
+
+func (*authoredRecorder) RetryCoverage(string) {}

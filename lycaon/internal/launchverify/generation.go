@@ -221,7 +221,7 @@ func (g generationLayout) loadGeneration(sha string) (resolvedGeneration, error)
 		if _, _, ok := expected(manifest, role); !ok {
 			return resolvedGeneration{}, fmt.Errorf("generation manifest lacks %s", role)
 		}
-		info, err := root.Lstat(roleRelativePath(role))
+		info, err := root.Lstat(RoleRelativePath(role))
 		if err != nil {
 			return resolvedGeneration{}, err
 		}

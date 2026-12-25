@@ -1,4 +1,5 @@
 /** Speaks an announcement through the host where live regions do not reach the screen reader. */
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 
 export type AnnouncementPoliteness = "polite" | "assertive";
@@ -10,7 +11,7 @@ export type AnnouncementPoliteness = "polite" | "assertive";
  * themselves silent.
  */
 export function hostSpeaksAnnouncements(): boolean {
-  return isTauriRuntime() && tauriPlatform() === "linux";
+  return isTauriRuntime() && tauriPlatform() === TAURI_PLATFORM.LINUX;
 }
 
 export async function announceThroughHost(

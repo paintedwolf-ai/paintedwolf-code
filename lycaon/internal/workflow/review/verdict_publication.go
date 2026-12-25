@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
@@ -35,6 +36,14 @@ func (m *Verdicts) publishVerdictEvidence(ctx context.Context, op runstate.Verdi
 		}
 		if err := m.persistReviewLoopEvidence(ctx, input.SessionID, run, *phase.ReviewLoop, op.Phase, input.Verdict, cited, input.CitedURLs, op.EvidenceRecordID, op.CreatedAt, outcome.EvidenceAttempt); err != nil {
 			return err
+		}
+		if len(outcome.AcceptedWorkerJobs) > 0 {
+			if m.OnVerdictWorkersAccounted == nil {
+				return fmt.Errorf("verdict worker accounting hook unavailable for %d accepted worker jobs", len(outcome.AcceptedWorkerJobs))
+			}
+			if err := m.OnVerdictWorkersAccounted(ctx, input.SessionID, op.ToolCallID, outcome.AcceptedWorkerJobs); err != nil {
+				return err
+			}
 		}
 	}
 	return m.Records.MarkVerdictEvidencePublished(ctx, op.ToolCallID)

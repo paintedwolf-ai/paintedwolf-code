@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,11 +34,11 @@ func TestNormalizeAskUserSecretVariableValidation(t *testing.T) {
 			t.Parallel()
 			_, err := normalizeAskUserRequest(UserInputRequest{
 				Prompt:       "Provide credential",
-				ResponseType: workflowdef.FeedbackResponseSecret,
+				ResponseType: api.FeedbackResponseSecret,
 				Secret:       &workflowdef.SecretInputSpec{Name: "API Key", Variable: tc.variable},
 			})
 			var reject *AskUserReject
-			if !errors.As(err, &reject) || reject.Code != "SECRET_VARIABLE_INVALID" {
+			if !errors.As(err, &reject) || reject.Code != policycode.SecretVariableInvalid {
 				t.Fatalf("err = %v, want SECRET_VARIABLE_INVALID", err)
 			}
 			if reject.Data["field"] != "secret.variable" {
@@ -56,7 +57,7 @@ func TestAskUserRequestSecretVariableCheck(t *testing.T) {
 
 	req := UserInputRequest{
 		Prompt:       "Provide API key",
-		ResponseType: workflowdef.FeedbackResponseSecret,
+		ResponseType: api.FeedbackResponseSecret,
 		Secret:       &workflowdef.SecretInputSpec{Name: "API Key", Variable: "MY_API_KEY"},
 	}
 
@@ -70,7 +71,7 @@ func TestAskUserRequestSecretVariableCheck(t *testing.T) {
 		}
 		_, err := asks.RequestUserInput(t.Context(), "ask-var-chat", req)
 		var reject *AskUserReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_VARIABLE_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretVariableInvalid {
 			t.Fatalf("err = %v, want SECRET_VARIABLE_INVALID", err)
 		}
 		if reject.Data["secret_variable_holder"] != "Existing Key" {

@@ -14,15 +14,9 @@ type BoundOperation struct {
 }
 
 func BindOperation(definition OperationDefinition, invocation OperationInvocation, command, mode string, child *CommandEffects) (BoundOperation, error) {
-	if err := definition.ValidateNativeCommands(); err != nil {
+	facts, err := programChildFacts(definition, invocation)
+	if err != nil {
 		return BoundOperation{}, err
-	}
-	if err := invocation.Validate(); err != nil {
-		return BoundOperation{}, err
-	}
-	facts := definition.ReadOnlyFacts()
-	if invocation.Kind != ProgramChildInvocation || invocation.CatalogDigest != facts.CatalogDigest {
-		return BoundOperation{}, fmt.Errorf("native binding requires matching program child catalog")
 	}
 	for _, spec := range facts.Commands {
 		if spec.Name != command {
@@ -34,20 +28,81 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 				if err != nil {
 					return BoundOperation{}, err
 				}
-				if child != nil {
-					if *child == 0 || *child & ^CommandEffects(15) != 0 {
-						return BoundOperation{}, fmt.Errorf("valid composed effect set required")
-					}
-					effects |= *child
-					if effects & ^commandEffectBit(CommandReadOnly) != 0 {
-						effects &^= commandEffectBit(CommandReadOnly)
-					}
+				effects, err = composeChildEffects(effects, child)
+				if err != nil {
+					return BoundOperation{}, err
 				}
 				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects}, nil
 			}
 		}
 	}
 	return BoundOperation{}, fmt.Errorf("native binding requires exact declared command and effect mode")
+}
+
+// HelpEffectMode is the effect mode the host records for a command's catalog
+// help. No command declares it.
+const HelpEffectMode = "help"
+
+// BindHelp binds a request for command's catalog help. Printing help reaches
+// none of the command's declared modes, so it is read-only for every command;
+// child carries the effects of the stage's own redirections.
+func BindHelp(definition OperationDefinition, invocation OperationInvocation, command string, child *CommandEffects) (BoundOperation, error) {
+	bound, err := BindRefusedStage(definition, invocation, command)
+	if err != nil {
+		return BoundOperation{}, err
+	}
+	bound.mode = HelpEffectMode
+	bound.effects, err = composeChildEffects(commandEffectBit(CommandReadOnly), child)
+	if err != nil {
+		return BoundOperation{}, err
+	}
+	return bound, nil
+}
+
+// composeChildEffects adds a child's effects to its stage's own. Read-only
+// holds only while neither has another effect.
+func composeChildEffects(effects CommandEffects, child *CommandEffects) (CommandEffects, error) {
+	if child == nil {
+		return effects, nil
+	}
+	if *child == 0 || *child & ^CommandEffects(15) != 0 {
+		return 0, fmt.Errorf("valid composed effect set required")
+	}
+	effects |= *child
+	if effects & ^commandEffectBit(CommandReadOnly) != 0 {
+		effects &^= commandEffectBit(CommandReadOnly)
+	}
+	return effects, nil
+}
+
+// BindRefusedStage attributes a reached stage the host refused before its
+// owner selected one of the command's effect modes. It names no mode and
+// carries no effects, so the refusal is located without classing the stage.
+func BindRefusedStage(definition OperationDefinition, invocation OperationInvocation, command string) (BoundOperation, error) {
+	facts, err := programChildFacts(definition, invocation)
+	if err != nil {
+		return BoundOperation{}, err
+	}
+	for _, spec := range facts.Commands {
+		if spec.Name == command {
+			return BoundOperation{definition: definition, invocation: invocation, command: command}, nil
+		}
+	}
+	return BoundOperation{}, fmt.Errorf("native binding requires exact declared command")
+}
+
+func programChildFacts(definition OperationDefinition, invocation OperationInvocation) (OperationFacts, error) {
+	if err := definition.ValidateNativeCommands(); err != nil {
+		return OperationFacts{}, err
+	}
+	if err := invocation.Validate(); err != nil {
+		return OperationFacts{}, err
+	}
+	facts := definition.ReadOnlyFacts()
+	if invocation.Kind != ProgramChildInvocation || invocation.CatalogDigest != facts.CatalogDigest {
+		return OperationFacts{}, fmt.Errorf("native binding requires matching program child catalog")
+	}
+	return facts, nil
 }
 
 func (b BoundOperation) Definition() OperationDefinition { return b.definition }
@@ -102,8 +157,13 @@ func BindPublication(definition OperationDefinition, invocation OperationInvocat
 		return BoundOperation{}, fmt.Errorf("publication kind required")
 	}
 	effects, _ := NewCommandEffects(CommandMutation)
-	return BoundOperation{definition: definition, invocation: invocation, command: command, mode: "publication", effects: effects, publication: kind}, nil
+	return BoundOperation{definition: definition, invocation: invocation, command: command, mode: PublicationEffectMode, effects: effects, publication: kind}, nil
 }
+
+// PublicationEffectMode is the effect mode the host records for a bound
+// publication; no catalog form declares it.
+const PublicationEffectMode = "publication"
+
 func (b BoundOperation) Publication() PublicationKind { return b.publication }
 
 // OutputRedirectOperator reports whether operator publishes to a file. A

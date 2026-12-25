@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,7 +24,7 @@ func CheckOperationProgress(definition toolcontract.OperationDefinition, invocat
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code:     "PROGRESS_MISSING",
+		Code:     policycode.ProgressMissing,
 		OwnerRef: facts.Contract.Owner,
 		Data: map[string]any{
 			"tool":              facts.Identity,
@@ -70,7 +71,7 @@ func CheckReachedMutationProgress(ctx context.Context, provider ProgramProgressF
 	}
 	facts := definition.Facts()
 	return &toolrejection.ToolReject{
-		Code:     "PROGRESS_MISSING",
+		Code:     policycode.ProgressMissing,
 		OwnerRef: facts.Contract.Owner,
 		Data: map[string]any{
 			"tool":              facts.Identity,
@@ -116,7 +117,7 @@ func checkProgressReconciliation(definition toolcontract.OperationDefinition, in
 		}
 	}
 	return &toolrejection.ToolReject{
-		Code: "PROGRESS_RECONCILIATION_REQUIRED",
+		Code: policycode.ProgressReconciliationRequired,
 		Data: map[string]any{
 			"tool":                facts.Identity,
 			"pending":             state.OpenSteps,

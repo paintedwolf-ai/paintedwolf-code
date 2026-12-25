@@ -46,15 +46,18 @@ func (f FolderBinding) Matches(row map[string]any, profile string, standing bool
 type DatabaseCandidate struct {
 	FolderBinding
 	Operand        string
+	Records        string
 	RootGeneration int64
 	Writable       bool
 }
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
-// Operand is already quoted for the command runtime. Index marks the
-// one row that carries the discovery command.
+// Operand and Records, the chat's records database, are already quoted for
+// the command runtime. Index marks the one row that carries the discovery
+// command.
 type DatabaseClaim struct {
 	Operand         string
+	Records         string
 	Index, Writable bool
 }
 
@@ -83,7 +86,7 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query) &&
+	visible := reader.Valid() && reader.CanReachProgram(toolcontract.SessionDatabaseCommand()) && reader.Effects().Allows(query) &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
 	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
 	out := make([]map[string]any, len(rows))
@@ -95,19 +98,40 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		out[i] = row
 		c, ok := row["database_candidate"].(DatabaseCandidate)
 		folder, _ := row["python_folder_candidate"].(FolderBinding)
+		unread := row[databasesUnread] == true
 		ClearDatabaseClaims(row)
 		if python && folder.Matches(row, reader.ProfileID(), standing) {
 			row["python_folder"] = strconv.Quote(folder.Variable)
 			python = false
 		}
+		if unread && visible && first && row["requires_exact_approval"] != true {
+			row[databasesUnread], first = true, false
+			continue
+		}
 		if !visible || !ok || !c.Matches(row, reader.ProfileID(), standing) ||
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
 			continue
 		}
-		row["database"] = DatabaseClaim{Operand: c.Operand, Index: first, Writable: writable && c.Writable}
+		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
 		first = false
 	}
 	return out
+}
+
+// RecordsOperand is the reader's quoted operand for records.db, or empty when
+// its request can open no database.
+func RecordsOperand(reader Reader) string {
+	facts, err := Vars(reader, nil)
+	if err != nil {
+		return ""
+	}
+	rows, _ := facts["workspace_roots"].([]map[string]any)
+	for _, row := range rows {
+		if claim, ok := row["database"].(DatabaseClaim); ok && claim.Records != "" {
+			return claim.Records
+		}
+	}
+	return ""
 }
 
 func clearDatabaseIdentity(row map[string]any) {
@@ -166,9 +190,21 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	}
 }
 
+// databasesUnread marks rows whose databases the host failed to read. One
+// projected row carries it, since the failure concerns all of them.
+const databasesUnread = "databases_unread"
+
+// MarkDatabasesUnread records that a failed read, and not an answer, left the
+// rows without their databases.
+func MarkDatabasesUnread(rows []map[string]any) {
+	for _, row := range rows {
+		row[databasesUnread] = true
+	}
+}
+
 // databaseRowKeys are the workspace row keys that carry database inputs or
 // rendered claims. Each is recomputed for its recipient at delivery.
-var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"}
+var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database", databasesUnread}
 
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.

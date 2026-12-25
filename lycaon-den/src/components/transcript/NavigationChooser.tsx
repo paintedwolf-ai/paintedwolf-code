@@ -8,6 +8,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
+import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 const statusCopy: Record<NavigationReference["status"], string> = {
   pending: "Looking for this file…",
@@ -69,7 +70,7 @@ export function NavigationChooser(props: {
       </Scrollport>
     </Show>
     <div class="flex flex-wrap justify-end gap-den-3 border-t border-den-border p-den-3">
-      <Show when={props.reference?.status !== "ambiguous"}><DenButton variant="secondary" compact disabled={props.busy} onClick={() => props.onRetry()}>Retry lookup</DenButton></Show>
+      <Show when={props.reference?.status !== NAVIGATION_STATUS.AMBIGUOUS}><DenButton variant="secondary" compact disabled={props.busy} onClick={() => props.onRetry()}>Retry lookup</DenButton></Show>
       <DenButton variant="ghost" compact onClick={props.onDismiss}>Close</DenButton>
     </div>
   </AnchoredSurface>;

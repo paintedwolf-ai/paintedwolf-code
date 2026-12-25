@@ -12,7 +12,7 @@ import (
 
 const advanceProjectPromotion = `-- name: AdvanceProjectPromotion :execrows
 UPDATE project_promotions
-SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, last_error = ?, updated_at = ?
+SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
 WHERE project_id = ? AND phase = ?
 `
 
@@ -20,7 +20,7 @@ type AdvanceProjectPromotionParams struct {
 	Phase          string `json:"phase"`
 	SourceSha256   string `json:"source_sha256"`
 	ManifestSha256 string `json:"manifest_sha256"`
-	LastError      string `json:"last_error"`
+	RecoveryCode   string `json:"recovery_code"`
 	UpdatedAt      string `json:"updated_at"`
 	ProjectID      string `json:"project_id"`
 	Phase_2        string `json:"phase_2"`
@@ -31,7 +31,7 @@ func (q *Queries) AdvanceProjectPromotion(ctx context.Context, arg AdvanceProjec
 		arg.Phase,
 		arg.SourceSha256,
 		arg.ManifestSha256,
-		arg.LastError,
+		arg.RecoveryCode,
 		arg.UpdatedAt,
 		arg.ProjectID,
 		arg.Phase_2,
@@ -86,8 +86,16 @@ SELECT (
     SELECT COUNT(*) FROM worker_jobs
     WHERE worker_jobs.project_id = ?1
       AND (
-        status IN ('pending', 'running', 'waiting', 'held')
-        OR (status = 'complete' AND merge_status = 'pending')
+        status NOT IN (
+            -- codegen:WorkerStatus.terminal:start
+            'complete', 'failed', 'canceled'
+            -- codegen:WorkerStatus.terminal:end
+        )
+        OR (status = 'complete' AND merge_status IN (
+            -- codegen:WorkerMergeStatus.in_flight:start
+            'pending', 'applying', 'rebasing'
+            -- codegen:WorkerMergeStatus.in_flight:end
+        ))
       )
 ) AS count
 `
@@ -110,8 +118,16 @@ SELECT (
     WHERE worker_jobs.project_id = ?1
       AND worker_jobs.workspace_root_id = ?2
       AND (
-        status IN ('pending', 'running', 'waiting', 'held')
-        OR (status = 'complete' AND merge_status = 'pending')
+        status NOT IN (
+            -- codegen:WorkerStatus.terminal:start
+            'complete', 'failed', 'canceled'
+            -- codegen:WorkerStatus.terminal:end
+        )
+        OR (status = 'complete' AND merge_status IN (
+            -- codegen:WorkerMergeStatus.in_flight:start
+            'pending', 'applying', 'rebasing'
+            -- codegen:WorkerMergeStatus.in_flight:end
+        ))
       )
 ) AS count
 `
@@ -159,9 +175,9 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) er
 const createProjectPromotion = `-- name: CreateProjectPromotion :exec
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
-    reservation_path, init_git, phase, source_sha256, manifest_sha256, last_error,
-    created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', '', ?, ?)
+    reservation_path, init_git, phase, source_sha256, manifest_sha256,
+    created_at, updated_at, draft_identity, draft_moved, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '')
 `
 
 type CreateProjectPromotionParams struct {
@@ -329,8 +345,8 @@ func (q *Queries) GetProjectOutsideRootID(ctx context.Context, projectID string)
 
 const getProjectPromotion = `-- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
-       reservation_path, init_git, phase, source_sha256, manifest_sha256, last_error,
-       created_at, updated_at
+       reservation_path, init_git, phase, source_sha256, manifest_sha256,
+       created_at, updated_at, draft_identity, draft_moved, recovery_code
 FROM project_promotions
 WHERE project_id = ?
 `
@@ -349,9 +365,11 @@ func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (Pr
 		&i.Phase,
 		&i.SourceSha256,
 		&i.ManifestSha256,
-		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DraftIdentity,
+		&i.DraftMoved,
+		&i.RecoveryCode,
 	)
 	return i, err
 }
@@ -597,8 +615,8 @@ func (q *Queries) ListProjectOutsideRoots(ctx context.Context) ([]ListProjectOut
 
 const listProjectPromotions = `-- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
-       reservation_path, init_git, phase, source_sha256, manifest_sha256, last_error,
-       created_at, updated_at
+       reservation_path, init_git, phase, source_sha256, manifest_sha256,
+       created_at, updated_at, draft_identity, draft_moved, recovery_code
 FROM project_promotions
 ORDER BY created_at
 `
@@ -623,9 +641,11 @@ func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotion
 			&i.Phase,
 			&i.SourceSha256,
 			&i.ManifestSha256,
-			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DraftIdentity,
+			&i.DraftMoved,
+			&i.RecoveryCode,
 		); err != nil {
 			return nil, err
 		}
@@ -762,6 +782,25 @@ func (q *Queries) ListProjects(ctx context.Context) ([]ListProjectsRow, error) {
 	return items, nil
 }
 
+const markProjectPromotionDraftMoved = `-- name: MarkProjectPromotionDraftMoved :execrows
+UPDATE project_promotions
+SET draft_moved = 1, updated_at = ?
+WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0
+`
+
+type MarkProjectPromotionDraftMovedParams struct {
+	UpdatedAt string `json:"updated_at"`
+	ProjectID string `json:"project_id"`
+}
+
+func (q *Queries) MarkProjectPromotionDraftMoved(ctx context.Context, arg MarkProjectPromotionDraftMovedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markProjectPromotionDraftMoved, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markProjectStorageTierCold = `-- name: MarkProjectStorageTierCold :exec
 UPDATE projects SET storage_tier = 'cold' WHERE id = ?
 `
@@ -845,6 +884,26 @@ func (q *Queries) ReassignSessionsWorkspaceRoot(ctx context.Context, arg Reassig
 		arg.WorkspaceRootID_2,
 	)
 	return err
+}
+
+const recordProjectPromotionDraftIdentity = `-- name: RecordProjectPromotionDraftIdentity :execrows
+UPDATE project_promotions
+SET draft_identity = ?, updated_at = ?
+WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0
+`
+
+type RecordProjectPromotionDraftIdentityParams struct {
+	DraftIdentity string `json:"draft_identity"`
+	UpdatedAt     string `json:"updated_at"`
+	ProjectID     string `json:"project_id"`
+}
+
+func (q *Queries) RecordProjectPromotionDraftIdentity(ctx context.Context, arg RecordProjectPromotionDraftIdentityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordProjectPromotionDraftIdentity, arg.DraftIdentity, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setProjectCover = `-- name: SetProjectCover :exec

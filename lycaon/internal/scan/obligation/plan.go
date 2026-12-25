@@ -2,6 +2,7 @@
 package obligation
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,11 +31,21 @@ type Plan struct {
 	CreatedAt            time.Time
 }
 
-// Empty reports whether no durable landed-change record should be written.
+// Empty reports whether no durable landed-change record should be written:
+// every field, including any added later, is unset.
 func (p Plan) Empty() bool {
-	return p.ID == "" && p.ScanID == "" && p.AssessmentID == "" && p.WorkerJobID == "" && p.CanonicalPath == "" &&
-		p.SessionID == "" && p.DelegationID == "" && p.WorkflowRunID == "" && p.ScannerID == "" &&
-		len(p.ChangedPaths) == 0 && len(p.DeletedPaths) == 0 && !p.PathScoped &&
-		p.ExecutionManifest == (api.ScanExecutionManifest{}) && p.ExecutionFingerprint == "" && p.FingerprintScheme == "" &&
-		!p.Required && p.InitialFailure == "" && p.InitialFailureCode == "" && p.CreatedAt.IsZero()
+	v := reflect.ValueOf(p)
+	for i := range v.NumField() {
+		field := v.Field(i)
+		if field.Kind() == reflect.Slice {
+			if field.Len() != 0 {
+				return false
+			}
+			continue
+		}
+		if !field.IsZero() {
+			return false
+		}
+	}
+	return true
 }

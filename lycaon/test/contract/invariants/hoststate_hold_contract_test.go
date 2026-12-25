@@ -1,7 +1,6 @@
 package invariants_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -28,92 +27,105 @@ func TestHostStateAuthorityTestsHoldMemos(t *testing.T) {
 	for name, tc := range map[string]struct {
 		overrides map[string]string
 		want      invariantstest.Outcome
-		wantPos   string
+		wantFile  string
+		wantLine  int
 	}{
 		"clean caller-owned hold": {want: invariantstest.Passes},
 		"missing hold alongside parallel held sibling": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestParallelHolder(t *testing.T) {\n\tt.Parallel()\n\tt.Cleanup(hoststate.HoldAuthorityMemos())\n\t_ = hoststate.FreezeTurnAuthority()\n}\n\nfunc TestMissingHold(t *testing.T) {\n\tt.Parallel()\n\t_ = hoststate.FreezeWorkerAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:15:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 15,
 		},
 		"missing hold reached through unheld helper with aliased import": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\ths \"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc unheldHelper() {\n\t_ = hs.WorkerStates()\n}\n\nfunc TestCallsUnheldHelper(t *testing.T) {\n\tunheldHelper()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:13:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 13,
 		},
 		"discarded release does not satisfy hold": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestDiscardedRelease(t *testing.T) {\n\t_ = hoststate.HoldAuthorityMemos()\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"accessor called before hold acquisition": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestAccessorBeforeHold(t *testing.T) {\n\t_ = hoststate.FreezeTurnAuthority()\n\tt.Cleanup(hoststate.HoldAuthorityMemos())\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"accessor called after explicit release": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestAccessorAfterRelease(t *testing.T) {\n\trelease := hoststate.HoldAuthorityMemos()\n\t_ = hoststate.FreezeTurnAuthority()\n\trelease()\n\t_ = hoststate.FreezeWorkerAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"hold in sibling subtest closure does not cover another subtest": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestSiblingClosureHold(t *testing.T) {\n\tt.Run(\"held\", func(t *testing.T) {\n\t\tt.Cleanup(hoststate.HoldAuthorityMemos())\n\t\t_ = hoststate.FreezeTurnAuthority()\n\t})\n\tt.Run(\"unheld\", func(t *testing.T) {\n\t\t_ = hoststate.FreezeWorkerAuthority()\n\t})\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"blank-assigned error sentinel does not exempt test": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestBlankSentinel(t *testing.T) {\n\t_ = hoststate.ErrAuthorityMemosNotHeld\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"TestMain defer before os.Exit is rejected": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestMain(m *testing.M) {\n\tdefer hoststate.HoldAuthorityMemos()()\n\tos.Exit(m.Run())\n}\n\nfunc TestUsesBrokenTestMain(t *testing.T) {\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:15:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 15,
 		},
 		"misleading same-name Cleanup receiver is rejected": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\ntype fakeCleaner struct{}\n\nfunc (fakeCleaner) Cleanup(fn func()) { fn() }\n\nfunc TestMisleadingCleanup(t *testing.T) {\n\tvar fake fakeCleaner\n\tfake.Cleanup(hoststate.HoldAuthorityMemos())\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:13:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 13,
 		},
 		"defer release followed by early explicit release before accessor": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestDeferThenEarlyRelease(t *testing.T) {\n\trelease := hoststate.HoldAuthorityMemos()\n\tdefer release()\n\trelease()\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"TestMain uninvoked closure calling m.Run is rejected": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\nfunc TestMain(m *testing.M) {\n\trelease := hoststate.HoldAuthorityMemos()\n\t_ = func() int { return m.Run() }\n\trelease()\n\tos.Exit(m.Run())\n}\n\nfunc TestUsesClosureTestMain(t *testing.T) {\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:17:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 17,
 		},
 		"TestMain non-m receiver Run call is rejected": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/lycaon/lycaon/test/contract/internal/hoststate\"\n)\n\ntype fakeRunner struct{}\n\nfunc (fakeRunner) Run() int { return 0 }\n\nfunc TestMain(m *testing.M) {\n\tvar other fakeRunner\n\trelease := hoststate.HoldAuthorityMemos()\n\t_ = other.Run()\n\trelease()\n\tos.Exit(m.Run())\n}\n\nfunc TestUsesFakeRunTestMain(t *testing.T) {\n\t_ = hoststate.FreezeTurnAuthority()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:22:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 22,
 		},
 		"valid caller-owned hold calling unheld helper": {
 			overrides: map[string]string{
@@ -138,8 +150,8 @@ func TestHostStateAuthorityTestsHoldMemos(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(hoststateHoldTree, tc.overrides)), holdRule)
 			invariantstest.Expect(t, res, tc.want, 1)
-			if tc.wantPos != "" && !strings.HasPrefix(res.Violations[0], tc.wantPos) {
-				t.Fatalf("violation = %q, want prefix %q", res.Violations[0], tc.wantPos)
+			if tc.wantFile != "" {
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -40,10 +41,23 @@ func ensureLiveRoot(t *testing.T, dir string) {
 	defer unbind()
 	repochange.EnsureRoot(t.Context(), dir)
 	testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), nil, 0o644))
-	testutil.WaitFor(t, "the watch reports its barrier write", func() bool {
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for !seen.Load() {
 		repochange.ResetDebouncerForTest(t.Context())
-		return seen.Load()
-	})
+		if seen.Load() {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("ensureLiveRoot: watch did not report barrier %q for %q within 15s (coverage=%+v)", watchBarrier, root, repochange.Coverage(dir))
+		case <-t.Context().Done():
+			t.Fatalf("ensureLiveRoot: test ended before watch barrier %q arrived: %v", watchBarrier, t.Context().Err())
+		}
+	}
 }
 
 func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
@@ -56,14 +70,12 @@ func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
 	root := canonicalTestDir(t, dir)
 
 	var n atomic.Int32
-	var src repochange.Source
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
 		if ev.ProjectDir != root {
 			return
 		}
-		if ev.Kind == repochange.WorktreeChanged && ev.Source == repochange.SourceWatcher && slices.Contains(ev.Paths, "watched.txt") {
+		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Sources(), repochange.SourceWatcher) && slices.Contains(ev.Paths, "watched.txt") {
 			n.Add(1)
-			src = ev.Source
 		}
 	}))
 
@@ -73,9 +85,6 @@ func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
 		repochange.ResetDebouncerForTest(t.Context())
 		return n.Load() > 0
 	})
-	if src != repochange.SourceWatcher {
-		t.Fatalf("source=%q", src)
-	}
 }
 
 func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
@@ -91,7 +100,7 @@ func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
 		if ev.ProjectDir != root {
 			return
 		}
-		if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher {
+		if ev.Kind != repochange.WorktreeChanged || !slices.Contains(ev.Sources(), repochange.SourceWatcher) {
 			return
 		}
 		mu.Lock()

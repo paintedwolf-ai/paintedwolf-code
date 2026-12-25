@@ -26,7 +26,9 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -76,6 +78,9 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ChangedFiles tracks observed completed file effect paths in effect order,
+	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
+	ChangedFiles ChangedFilesState
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -84,6 +89,8 @@ type ToolInvocationOut struct {
 	Facts guidance.ToolResultFacts
 	// Dispatch is a producer-stated worker enqueue outcome.
 	Dispatch *api.WorkerDispatch
+	// Instruction is what an instruct_worker call did.
+	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
@@ -115,6 +122,8 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
+	// RecordDeliveries is what the call's record reads earned as evidence.
+	RecordDeliveries RecordDeliveries
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -192,8 +201,11 @@ type InvocationIdentity struct {
 	ToolCallID string
 	Agent      string
 	// UserTurn attributes writes to a user-turn ordinal.
-	UserTurn         int
-	WorkerJobID      string
+	UserTurn    int
+	WorkerJobID string
+	// WorkerRecordID names the worker across its rounds; WorkerJobID names one round.
+	WorkerRecordID   string
+	WorkerLegID      string
 	ParentSessionID  string
 	RootSessionID    string
 	HandoffSessionID string
@@ -203,6 +215,73 @@ type InvocationIdentity struct {
 // SourceDeliveryTag is a delivery's handle and the coverage its tag states.
 type SourceDeliveryTag struct {
 	Handle, Coverage string
+}
+
+// RecordDeliveries is what a call's record reads earned as evidence.
+type RecordDeliveries struct {
+	// Uncredited lists evidence relations read without earning credit.
+	Uncredited []UncreditedRecordRead
+	// Emitted lists the record pins sqlite3 emitted, before later pipeline
+	// stages, screening or redirection.
+	Emitted []EmittedRecordPin
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and its typed citation_uncredited_reason value.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	RecordID     string
+	DirectQuery  string
+	RootID       string
+}
+
+// RecordSink classifies the immediate stdout destination of a sqlite3 stage.
+type RecordSink string
+
+const (
+	RecordSinkUnknown    RecordSink = ""
+	RecordSinkStdout     RecordSink = "stdout"
+	RecordSinkRedirected RecordSink = "redirected"
+	RecordSinkPiped      RecordSink = "piped"
+)
+
+type recordSinkContextKey struct{}
+
+type recordSinkContextValue struct {
+	sink RecordSink
+	pipe any
+}
+
+// WithRecordSink attaches a stage's stdout sink classification and pipe token to ctx.
+func WithRecordSink(ctx context.Context, sink RecordSink, pipe any) context.Context {
+	if ctx == nil || (sink == RecordSinkUnknown && pipe == nil) {
+		return ctx
+	}
+	return context.WithValue(ctx, recordSinkContextKey{}, recordSinkContextValue{sink: sink, pipe: pipe})
+}
+
+// RecordSinkFromContext returns the stage's stdout sink classification and pipe token, if any.
+func RecordSinkFromContext(ctx context.Context) (RecordSink, any) {
+	if ctx == nil {
+		return RecordSinkUnknown, nil
+	}
+	val, _ := ctx.Value(recordSinkContextKey{}).(recordSinkContextValue)
+	return val.sink, val.pipe
+}
+
+// EmittedRecordPin records a record:<relation>/<identity> pin emitted by
+// sqlite3 before downstream pipeline stages, screening, or redirection.
+type EmittedRecordPin struct {
+	SourceID     string
+	Relation     string
+	EvidenceKind string
+	RecordID     string
+	DirectQuery  string
+	RootID       string
+	Sink         RecordSink
+	Pipe         any
 }
 
 // InvocationSource carries the source workspace and mutation services.
@@ -260,6 +339,19 @@ type InvocationSource struct {
 	RepoTopLevel []string
 }
 
+// TurnWorkerRoster freezes the scoped worker round ordinals observed when a
+// model turn was compiled, distinguishing an unreadable roster, an absent
+// worker, a known roundless worker (ordinal 0), and a known round.
+type TurnWorkerRoster struct {
+	// Known is true when the host successfully read the scoped worker roster.
+	Known bool
+	// Unreadable is true when reading the scoped worker roster failed.
+	Unreadable bool
+	// Rounds maps each non-closed observed worker name to its latest round
+	// ordinal (0 when the worker had no rounds yet).
+	Rounds map[string]int64
+}
+
 // InvocationTurn carries the compiled model turn.
 type InvocationTurn struct {
 	ToolAccess    sandbox.ToolAccess
@@ -270,10 +362,14 @@ type InvocationTurn struct {
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
 	// TurnOfferedToolSchemas freezes argument shapes from the model request.
-	TurnOfferedToolSchemas map[string]map[string]any
+	TurnOfferedToolSchemas  map[string]map[string]any
+	TurnOfferedToolBindings map[string]string
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// TurnWorkerRoster freezes the scoped worker observation captured when the
+	// model turn was compiled, for invocation-time round revalidation.
+	TurnWorkerRoster TurnWorkerRoster
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid
@@ -289,6 +385,14 @@ type InvocationTurn struct {
 	DirectWorkReturns bool
 }
 
+// ExplicitWriteTarget records a validated write destination declared for one
+// invocation so outside observation can track explicit targets without
+// broadening authority or leaking across invocations.
+type ExplicitWriteTarget struct {
+	Path      string
+	ExactFile bool
+}
+
 // InvocationFiles carries reviewed file authority.
 type InvocationFiles struct {
 	// ResolveProtectedAttachment checks a specifically named file against the current attachments.
@@ -299,6 +403,13 @@ type InvocationFiles struct {
 	PreparedFileAccess []pathgrant.Path
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
+	// StandingWriteRoots holds write roots inherited from prior-call standing
+	// grants or reviewed parents; they remain in GrantedWriteRoots for sandbox
+	// authority but never select a folder for observation without an explicit
+	// current-action target.
+	StandingWriteRoots []string
+	// ExplicitWriteTargets holds invocation-scoped validated write destinations.
+	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
@@ -318,6 +429,16 @@ type InvocationFiles struct {
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
 	Databases *workspace.Frame `json:"-"`
+	// DatabaseFault is why Databases is nil although this caller may have
+	// databases. Nil means that it has none.
+	DatabaseFault error `json:"-"`
+	// BindRecords attaches record readers and worker lineage when an invocation
+	// opens a managed database, after its worker identity and roots are final.
+	BindRecords   func(context.Context, *ToolContext) error `json:"-"`
+	RecordReaders *recordrelations.Readers                  `json:"-"`
+	// RootRecordReaders returns the readers of one root's database, by logical
+	// root and roots generation.
+	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -344,15 +465,28 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// BoundPython preserves host-bound Python cwd and script targets across the
+	// approval pause so execution revalidates the exact reviewed identity.
+	BoundPython any `json:"-"`
+	// RecordsApprovalGate evaluates per-kind records approval rules (deny/ask).
+	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
+	// RecordsAdmitAsk raises one interactive approval card for the requested record kinds.
+	RecordsAdmitAsk func(context.Context, []recordrelations.Kind, []recordrelations.Name) error `json:"-"`
+	// SandboxID is the authoritative sandbox isolation identity for records topology filtering.
+	// It stays empty unless bound by the actual isolation owner (never populated from runner ID).
+	SandboxID string `json:"-"`
+	// ReviewAssignments pins authoritative review assignment IDs for a reviewer worker.
+	ReviewAssignments map[string]bool `json:"-"`
+	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
+	// child session ID (empty when no child session is bound).
+	ChildWorkerSessions map[string]string `json:"-"`
 }
 
 // InvocationSocket carries socket permits.
 type InvocationSocket struct {
 	// SocketGrants are host-authorized AF_UNIX literals for this invocation (set by executor preflight).
 	SocketGrants []confine.SocketGrant
-	// SocketScopes and SocketGrantStates share indexes.
-	SocketScopes      []string
-	SocketGrantStates []string
+	SocketScopes map[string]confine.SocketScope
 	// DurableSocketGrants are project/device exact AF_UNIX overlays stamped at preflight.
 	DurableSocketGrants []confine.SocketGrant
 	// AuthorizedSocketDigests are digests already covered by chat overlay or current-call permit.
@@ -453,7 +587,7 @@ type InvocationEffects struct {
 	// DatabaseLimits collects files that this program's completed database
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
-	DatabaseLimits *DatabaseLimits
+	DatabaseLimits *workspace.StatementLimits
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
@@ -527,6 +661,7 @@ const ToolSourceMCP = "mcp"
 
 // ToolMeta describes a tool for listing and JSON Schema args.
 type ToolMeta struct {
+	pathArguments      []string
 	Name               string
 	Description        string
 	DescriptionEffects map[string]string `json:"-"`
@@ -558,8 +693,45 @@ func (m ToolMeta) IsMCP() bool {
 	return strings.HasPrefix(strings.TrimSpace(m.Name), "mcp_")
 }
 
+// BindingIdentity distinguishes providers behind the same tool name.
+func (m ToolMeta) BindingIdentity() (string, bool) {
+	if !m.IsMCP() {
+		return "", true
+	}
+	id := strings.TrimSpace(m.SourceID)
+	if id == "" {
+		return "", false
+	}
+	return ToolSourceMCP + ":" + id, true
+}
+
+// BindingDenial keeps a replacement provider from inheriting an offered call.
+func (turn InvocationTurn) BindingDenial(meta ToolMeta) policycode.Code {
+	if turn.TurnOfferedToolNames == nil && turn.TurnOfferedToolBindings == nil {
+		return policycode.Code{}
+	}
+	id, ok := turn.TurnOfferedToolBindings[meta.Name]
+	current, known := meta.BindingIdentity()
+	if ok && known && id == current {
+		return policycode.Code{}
+	}
+	return policycode.ToolNotOffered
+}
+
+func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolReject {
+	code := turn.BindingDenial(meta)
+	if code.IsZero() {
+		return nil
+	}
+	return &toolrejection.ToolReject{
+		Code: code, FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
+		Data: map[string]any{"tool": meta.Name, "surface": turn.TurnSurfaceID, "tool_loadable": false},
+	}
+}
+
 // Invocation is the immutable action envelope passed to a subsystem owner.
 type Invocation struct {
+	PathArguments   []string
 	NativeReview    *hitl.NativeActionReview
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
@@ -606,7 +778,7 @@ func (c ToolContext) SetDisplaySubject(subject string) {
 // Built via SetExternalAccessBuilder to avoid an authzcontext import cycle.
 type ExternalAccessBuildInput struct {
 	Endpoints            []ExternalAccessEndpointFact
-	Sockets              []ExternalAccessSocketFact
+	Sockets              []authzledger.CapabilitySocket
 	DeclaredDestinations []string
 	Direct               bool
 	FullBypass           bool
@@ -619,13 +791,6 @@ type ExternalAccessEndpointFact struct {
 	Transport string
 	Allowed   bool
 	Attempts  int
-}
-
-// ExternalAccessSocketFact is one applied local-service socket.
-type ExternalAccessSocketFact struct {
-	ApprovedPath string
-	ResolvedPath string
-	Scope        string
 }
 
 var ExternalAccessBuilder func(ExternalAccessBuildInput) *api.ExternalAccess
@@ -657,22 +822,7 @@ func CaptureExternalAccess(tctx ToolContext, hosts []confine.EgressHost, directA
 			Attempts:  h.Attempts,
 		})
 	}
-	for _, g := range tctx.Socket.SocketGrants {
-		scope := "current_action"
-		if tctx.Socket.SocketCapabilityRuntime != nil {
-			for _, chat := range tctx.Socket.SocketCapabilityRuntime.AppliedGrants(tctx.ChatSessionID()) {
-				if chat.ApprovedPath == g.ApprovedPath && chat.ResolvedPath == g.ResolvedPath {
-					scope = "chat"
-					break
-				}
-			}
-		}
-		in.Sockets = append(in.Sockets, ExternalAccessSocketFact{
-			ApprovedPath: g.ApprovedPath,
-			ResolvedPath: g.ResolvedPath,
-			Scope:        scope,
-		})
-	}
+	in.Sockets = appliedSockets(tctx, tctx.Socket.SocketGrants)
 	if len(in.Endpoints) == 0 && len(in.Sockets) == 0 && !in.Direct && !in.FullBypass {
 		return
 	}

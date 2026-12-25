@@ -2,11 +2,13 @@ package postturn
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (m *Service) WorkflowExit(
@@ -39,11 +41,7 @@ func (m *Service) WorkflowExit(
 }
 
 func turnDefersWorkflowPhaseExit(turnTools []string) bool {
-	for _, tool := range turnTools {
-		switch strings.TrimSpace(tool) {
-		case "ask_user", "workflow_advance", "workflow_transition", "submit_verdict":
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(turnTools, func(tool string) bool {
+		return toolcontract.IsClass(tool, toolcontract.ClassDefersPhaseExit)
+	})
 }

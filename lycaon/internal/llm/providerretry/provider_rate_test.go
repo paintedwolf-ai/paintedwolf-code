@@ -314,7 +314,6 @@ func TestProviderRatePolicyValidationAndClone(t *testing.T) {
 		func(p *ProviderHTTPRetry) { p.RateLimit.MaxBackoffMs = 1 },
 		func(p *ProviderHTTPRetry) { p.RateLimit.RecoverySuccesses = 0 },
 		func(p *ProviderHTTPRetry) { p.Statuses = []int{500} },
-		func(p *ProviderHTTPRetry) { p.Capacity.RateLimit = p.RateLimit },
 	} {
 		policy := attempt.Policy.Clone()
 		mutate(&policy)

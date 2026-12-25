@@ -130,7 +130,7 @@ func (s *BlueprintRoutes) HandleGetBlueprint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if out != nil {
-		out.CompatibleWorkflows = s.compatibleWorkflowsFor(r.Context(), out.ProjectID, out.Path)
+		out.CompatibleWorkflows = s.compatibleWorkflowsFor(r.Context(), out.ProjectID, out.Path).IDs
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
@@ -208,20 +208,19 @@ func (s *BlueprintRoutes) attachCompatibleWorkflows(ctx context.Context, project
 	if len(rows) == 0 {
 		return
 	}
-	compatCache := map[string][]string{}
+	manifests := s.projectBlueprintManifests(ctx, projectID)
 	for i := range rows {
-		path := rows[i].Path
-		if cached, ok := compatCache[path]; ok {
-			rows[i].CompatibleWorkflows = cached
-			continue
-		}
-		ids := s.compatibleWorkflowsFor(ctx, projectID, path)
-		compatCache[path] = ids
-		rows[i].CompatibleWorkflows = ids
+		compat := workflowblueprints.CompatibleWorkflows(rows[i].Path, manifests)
+		rows[i].CompatibleWorkflows = compat.IDs
+		rows[i].Label = compat.Label
 	}
 }
 
-func (s *BlueprintRoutes) compatibleWorkflowsFor(ctx context.Context, projectID, path string) []string {
+func (s *BlueprintRoutes) compatibleWorkflowsFor(ctx context.Context, projectID, path string) workflowblueprints.Compatibility {
+	return workflowblueprints.CompatibleWorkflows(path, s.projectBlueprintManifests(ctx, projectID))
+}
+
+func (s *BlueprintRoutes) projectBlueprintManifests(ctx context.Context, projectID string) []workflowdef.Manifest {
 	projectDir := ""
 	if p, err := s.Projects.Get(ctx, projectID); err == nil {
 		projectDir = project.PrimaryRootPath(p)
@@ -230,7 +229,7 @@ func (s *BlueprintRoutes) compatibleWorkflowsFor(ctx context.Context, projectID,
 	if err != nil {
 		return nil
 	}
-	return workflowblueprints.CompatibleWorkflowIDs(path, manifests)
+	return manifests
 }
 
 func (s *BlueprintRoutes) blueprintCatalogManifests(ctx context.Context, projectDir string) ([]workflowdef.Manifest, error) {

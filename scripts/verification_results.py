@@ -6,6 +6,10 @@ import sys
 
 from verification_state import write_json
 
+# Go emits elapsed work for executed tests. A skipped test also closes a result.
+GO_EXECUTED_ACTIONS = ("pass", "fail")
+GO_TERMINAL_ACTIONS = (*GO_EXECUTED_ACTIONS, "skip")
+
 
 def package_results(raw, process_code, digest_code):
     packages = {}
@@ -17,7 +21,7 @@ def package_results(raw, process_code, digest_code):
         if not isinstance(event, dict):
             continue
         package = event.get("Package")
-        if isinstance(package, str) and package and not event.get("Test") and event.get("Action") in ("pass", "fail", "skip"):
+        if isinstance(package, str) and package and not event.get("Test") and event.get("Action") in GO_TERMINAL_ACTIONS:
             packages[package] = event["Action"]
     # Only normal test exits establish package outcomes.
     valid = bool(packages) and process_code in {0, 1} and digest_code in {0, 1}

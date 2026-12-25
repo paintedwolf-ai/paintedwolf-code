@@ -1,5 +1,6 @@
 import type { Message } from "../../../api/types.ts";
 import type { DisplayTranscriptItem } from "../projection/transcript-item-model.ts";
+import { MESSAGE_KIND, MESSAGE_LIVE_STATUS } from "../../../api/vocab.generated.ts";
 
 /**
  * The opening user message of each settled turn, keyed by the turn's terminal assistant row.
@@ -21,15 +22,15 @@ export function reviewTurnsByAssistant(
   const closeTurn = (hasLaterUser: boolean) => {
     if (!terminal || !opening) return;
     const wire = messageById.get(terminal);
-    if (wire?.kind === "agent_note" || wire?.status === "streaming") return;
+    if (wire?.kind === MESSAGE_KIND.AGENT_NOTE || wire?.status === MESSAGE_LIVE_STATUS.STREAMING) return;
     // A committed report remains reviewable when later session activity starts.
-    if (!hasLaterUser && visibleTurnActive && wire?.kind !== "completion_report") return;
+    if (!hasLaterUser && visibleTurnActive && wire?.kind !== MESSAGE_KIND.COMPLETION_REPORT) return;
     turns.set(terminal, opening);
   };
 
   for (const item of items) {
     if (item.kind === "user") {
-      if (messageById.get(item.key)?.kind === "user_continuation") continue;
+      if (messageById.get(item.key)?.kind === MESSAGE_KIND.USER_CONTINUATION) continue;
       closeTurn(true);
       opening = item.key;
       terminal = null;

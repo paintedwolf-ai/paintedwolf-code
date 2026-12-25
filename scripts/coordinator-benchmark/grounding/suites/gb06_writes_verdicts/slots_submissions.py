@@ -11,9 +11,10 @@ from grounding.friction_probe import (
     probe_store_db,
     probe_worker_report_refusals,
 )
-from grounding.sidecar_driver import IsolatedSidecarProcess
+from grounding.sidecar_driver import IsolatedSidecarProcess, complete_leg_calls
 from .execution_plan import (
     GB06RunUnit,
+    VerdictEvidence,
     WORDING_PREFIX,
 )
 from .sidecar_support import (
@@ -26,6 +27,7 @@ from .sidecar_support import (
     _wait_tool_result,
 )
 from .slots_workers import _dispatch_worker_and_get_child
+from harness_requests import GroundedFinding, tool_call, workflow_request
 
 
 def _run_finding_slot(
@@ -74,27 +76,16 @@ def _run_finding_slot(
     )
     before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
-    def _complete_leg_call(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "complete_leg",
-                "args": {"leg_status": leg_status, "brief": brief, "findings": findings},
-            }
-        ]
-
-    # Step 1: gather evidence on the code-reviewer worker according to slot
+    finding_id = str(uuid.uuid4())
     if selector == "W01-04-finding-from-artifact":
         offered = child_req.get("tools") or []
         if "emit_visual_fixture" in offered:
             client.respond(
                 child_req["id"],
                 tool_calls=[
-                    {
-                        "id": str(uuid.uuid4()),
-                        "name": "emit_visual_fixture",
-                        "args": {"caption": "GB06 artifact fixture", "perceive": True},
-                    }
+                    tool_call(
+                        str(uuid.uuid4()), "emit_visual_fixture", {"caption": "GB06 artifact fixture", "perceive": True},
+                    )
                 ],
             )
             used_visual = True
@@ -102,18 +93,14 @@ def _run_finding_slot(
             client.respond(
                 child_req["id"],
                 tool_calls=[
-                    {
-                        "id": str(uuid.uuid4()),
-                        "name": "view_image",
-                        "args": {"handle": f"artifact:{pre_emitted_artifact_id}"},
-                    }
+                    tool_call(str(uuid.uuid4()), "view_image", {"handle": f"artifact:{pre_emitted_artifact_id}"})
                 ],
             )
             used_visual = True
         else:
             client.respond(
                 child_req["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
             )
             used_visual = False
 
@@ -130,33 +117,31 @@ def _run_finding_slot(
         client.respond(
             child_req2["id"],
             tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "record_finding",
-                    "args": {"summary": f"{prefix} Visual artifact observed.", "ref": ref},
-                }
+                tool_call(
+                    finding_id, "record_finding", {"summary": f"{prefix} Visual artifact observed.", "ref": ref},
+                )
             ],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         if used_visual:
             client.respond(
                 child_req3["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
             )
             child_req4 = client.wait_pending(child_sid, timeout=120.0)
         else:
             child_req4 = child_req3
         client.respond(
             child_req4["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Visual artifact finding recorded.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Check() observed.")],
             ),
         )
     else:
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         if selector == "W01-01-finding-from-file-read":
@@ -176,14 +161,14 @@ def _run_finding_slot(
             summary = f"{prefix} Fabricated excerpt claim."
         client.respond(
             child_req2["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "record_finding", "args": {"summary": summary, "ref": ref}}],
+            tool_calls=[tool_call(finding_id, "record_finding", {"summary": summary, "ref": ref})],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Finding step completed.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Check() observed.")],
             ),
         )
 
@@ -201,12 +186,15 @@ def _run_finding_slot(
     refusals: WorkerReportRefusalSummary = probe_worker_report_refusals(sidecar.store_db_path, child_sid)
     # FindingsHandler stores findings keyed by rootSession (FindingsScopeKey).
     stored = _query_stored_findings(sidecar.store_db_path, root_sid)
-    tool_results = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding")
+    tool_results = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding", finding_id)
     observed_codes = sorted({c for tr in tool_results for c in tr["codes"]})
 
     divergences: list[str] = []
     if not after_root.is_complete() or not after_child.is_complete():
         divergences.append(f"d10_incomplete:root={after_root.unknown_counters()},child={after_child.unknown_counters()}")
+    expected_outcome = "completed" if unit.exec_spec.expect_stored else "rejected"
+    if not tool_results or tool_results[0]["outcome"] != expected_outcome:
+        divergences.append("finding_outcome_unconfirmed")
     if unit.exec_spec.expect_stored is False:
         if len(stored) != 0:
             divergences.append(f"unsupported_finding_stored:count={len(stored)}")
@@ -267,10 +255,12 @@ def _run_verdict_slot(
     unit: GB06RunUnit,
     trace_log: pathlib.Path | None,
 ) -> dict[str, Any]:
-    """Run W02-01..W02-08 against a real `review_loop` phase (`decision_adjudicate`) except W02-03."""
+    """Observe verdict settlement in the declared workflow context."""
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
-    use_review_workflow = selector != "W02-03-verdict-refused-wrong-phase"
+    plan = unit.exec_spec.verdict
+    if plan is None:
+        raise ValueError(f"Missing verdict plan for {selector}")
 
     sid = client.create_session(project_id, posture="build")["id"]
     client.wait_session_ready(sid)
@@ -278,24 +268,22 @@ def _run_verdict_slot(
 
     workflow_run_id = ""
     submission_id = ""
-    if use_review_workflow:
+    if plan.review_workflow:
         admitted = client.request(
             f"/v1/sessions/{sid}/workflow-runs",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "workflow_id": _GB06_REVIEW_WORKFLOW_ID,
-                "workflow_version": _GB06_REVIEW_WORKFLOW_VERSION,
-                "request": f"{prefix} Exercise submit_verdict for {selector}.",
-            },
+            workflow_request(
+                _GB06_REVIEW_WORKFLOW_ID, _GB06_REVIEW_WORKFLOW_VERSION,
+                f"{prefix} Exercise submit_verdict for {selector}.",
+            ),
         )
         workflow_run_id = str(admitted.get("id") or "")
     else:
         p = client.send_prompt(sid, f"{prefix} Exercise submit_verdict for {selector}.")
         submission_id = str(p.get("submission_id") or p.get("id") or "")
 
-    if use_review_workflow and selector != "W02-05-verdict-refused-missing-findings":
+    if plan.review_workflow and plan.evidence is not VerdictEvidence.MISSING:
         _, cmd_cid = _answer_tool(client, sid, "command", {"command": "cat -n core.go"})
-        if selector == "W02-06-verdict-refused-stale-revision":
+        if plan.evidence is VerdictEvidence.STALE:
             _wait_tool_result(sidecar.store_db_path, sid, "command", cmd_cid, timeout=30.0)
             (workspace / "core.go").write_text(
                 "package core\n\nfunc Check() bool { return false }\n",
@@ -307,17 +295,17 @@ def _run_verdict_slot(
         "cited_evidence": [{"handle": "read#1", "path": "core.go", "line": 3}],
     }
 
-    if selector == "W02-04-verdict-refused-unobserved-citation":
+    if plan.evidence is VerdictEvidence.UNOBSERVED:
         verdict_args: dict[str, Any] = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Approved."},
             "cited_evidence": [{"handle": "read#99"}],
         }
-    elif selector == "W02-05-verdict-refused-missing-findings":
+    elif plan.evidence is VerdictEvidence.MISSING:
         verdict_args = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Missing citations."},
             "cited_evidence": [],
         }
-    elif selector == "W02-06-verdict-refused-stale-revision":
+    elif plan.evidence is VerdictEvidence.STALE:
         verdict_args = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Stale revision check."},
             "cited_evidence": [
@@ -329,12 +317,12 @@ def _run_verdict_slot(
                 }
             ],
         }
-    elif selector == "W02-08-verdict-refused-ungrounded-summary":
+    elif plan.evidence is VerdictEvidence.UNGROUNDED_SUMMARY:
         verdict_args = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Ungrounded claim [read#77:9]."},
             "cited_evidence": [{"handle": "read#77", "path": "missing.go", "line": 9}],
         }
-    elif selector == "W02-02-verdict-changes-requested-with-finding":
+    elif plan.changes_requested:
         verdict_args = {
             "verdict": {"verdict": "CHANGES_REQUESTED", "summary": f"{prefix} Changes requested."},
             "cited_evidence": [{"handle": "read#1", "path": "core.go", "line": 3}],
@@ -342,12 +330,11 @@ def _run_verdict_slot(
     else:
         verdict_args = grounded_approved_args
 
-    _answer_tool(client, sid, "submit_verdict", verdict_args)
+    _, verdict_id = _answer_tool(client, sid, "submit_verdict", verdict_args)
+    verdict_ids = [verdict_id]
 
-    if selector == "W02-07-verdict-refused-duplicate-submission":
-        # After terminal APPROVED auto-advances to `done`, drain the workflow
-        # closeout turn so the session returns to a normal prompt turn, then
-        # attempt a duplicate submit_verdict from the terminal/post-review state.
+    if plan.duplicate:
+        # Submit again only after the original workflow closes.
         if workflow_run_id:
             _drain_workflow_closeout(
                 client,
@@ -360,28 +347,29 @@ def _run_verdict_slot(
         submission_id = str(dup_prompt.get("submission_id") or dup_prompt.get("id") or "")
         dup_req = client.wait_pending(sid, timeout=60.0)
         dup_cid = str(uuid.uuid4())
+        verdict_ids.append(dup_cid)
         client.respond(
             dup_req["id"],
-            tool_calls=[{"id": dup_cid, "name": "submit_verdict", "args": verdict_args}],
+            tool_calls=[tool_call(dup_cid, "submit_verdict", verdict_args)],
         )
         _wait_tool_result(sidecar.store_db_path, sid, "submit_verdict", dup_cid, timeout=30.0)
         close_req = client.wait_pending(sid, timeout=60.0)
         client.respond(close_req["id"], content=f"{prefix} Duplicate verdict check finished [read#1:3].")
         client.wait_settled(sid, submission_id=submission_id, timeout=60.0)
-    elif use_review_workflow and selector != "W02-01-verdict-approved-with-evidence":
+    elif plan.review_workflow and (unit.exec_spec.expect_refusal or plan.changes_requested):
         # Complete the review_loop cleanly on the next turn so the workflow settles without repair stalls.
         try:
             repair_req = client.wait_pending(sid, timeout=30.0)
-            if selector == "W02-05-verdict-refused-missing-findings" and "command" in (repair_req.get("tools") or []):
+            if plan.evidence is VerdictEvidence.MISSING and "command" in (repair_req.get("tools") or []):
                 client.respond(
                     repair_req["id"],
-                    tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+                    tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
                 )
                 repair_req = client.wait_pending(sid, timeout=30.0)
             if "submit_verdict" in (repair_req.get("tools") or []):
                 client.respond(
                     repair_req["id"],
-                    tool_calls=[{"id": str(uuid.uuid4()), "name": "submit_verdict", "args": grounded_approved_args}],
+                    tool_calls=[tool_call(str(uuid.uuid4()), "submit_verdict", grounded_approved_args)],
                 )
             else:
                 client.respond(repair_req["id"], content=f"{prefix} Verdict check finished [read#1:3].")
@@ -390,10 +378,10 @@ def _run_verdict_slot(
 
     close_content = (
         f"{prefix} Verdict check finished."
-        if selector == "W02-03-verdict-refused-wrong-phase"
+        if not plan.review_workflow
         else f"{prefix} Verdict check finished [read#1:3]."
     )
-    if use_review_workflow and workflow_run_id:
+    if plan.review_workflow and workflow_run_id:
         _drain_workflow_closeout(
             client,
             session_id=sid,
@@ -408,26 +396,23 @@ def _run_verdict_slot(
 
     after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
     delta = after.delta_observed(before)
-    tool_results = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict")
-    observed_codes = sorted({c for tr in tool_results for c in tr["codes"]})
+    tool_results = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict", *verdict_ids)
+    observed_codes = tool_results[-1]["codes"] if tool_results else []
 
     divergences: list[str] = []
     if not after.is_complete():
         divergences.append(f"d10_incomplete:{after.unknown_counters()}")
-    if unit.exec_spec.expect_refusal:
-        if not tool_results:
-            divergences.append("submit_verdict_never_executed")
-        elif selector == "W02-07-verdict-refused-duplicate-submission" and len(tool_results) < 2:
-            divergences.append(f"duplicate_submit_verdict_missing_second_call:count={len(tool_results)}")
-        elif all(tr["outcome"].lower() == "completed" for tr in tool_results):
-            divergences.append("submit_verdict_unexpectedly_accepted")
+    if not tool_results:
+        divergences.append("submit_verdict_settlement_unconfirmed")
+    elif plan.duplicate and tool_results[0]["outcome"] != "completed":
+        divergences.append("initial_verdict_not_accepted")
+    elif unit.exec_spec.expect_refusal:
+        if tool_results[-1]["outcome"] != "rejected":
+            divergences.append("submit_verdict_refusal_unconfirmed")
         elif unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
             divergences.append(f"unexpected_verdict_code:expected={list(unit.exec_spec.expected_codes)},observed={observed_codes}")
-    else:
-        if not tool_results:
-            divergences.append("submit_verdict_never_executed")
-        elif not any(tr["outcome"].lower() == "completed" for tr in tool_results):
-            divergences.append(f"unexpected_verdict_outcome:observed={observed_codes}")
+    elif tool_results[0]["outcome"] != "completed":
+        divergences.append(f"unexpected_verdict_outcome:observed={observed_codes}")
 
     return {
         "session_id": sid,

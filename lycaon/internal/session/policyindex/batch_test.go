@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -62,7 +63,7 @@ func TestPolicyScopeLimitIsExplicitAndNarrowWorkRecovers(t *testing.T) {
 	}
 	err = check(t.Context(), targets)
 	var rejection *toolrejection.ToolReject
-	if !errors.As(err, &rejection) || rejection.Code != "POLICY_CONTEXT_CHANGED" || rejection.Data["reason"] != "scope_limit" {
+	if !errors.As(err, &rejection) || rejection.Code != policycode.PolicyContextChanged || rejection.Data["reason"] != "scope_limit" {
 		t.Fatalf("large policy working set did not explain its limit: %v", err)
 	}
 	delivery, err = m.ResolveCurrent(t.Context(), sess, nil)

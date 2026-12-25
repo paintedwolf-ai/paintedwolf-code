@@ -7,13 +7,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const sourceEvidenceUnmetBeforeCloseoutCode = "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"
 
 // SourceEvidence enforces only explicit workflow checks. assessment is the current
 // draft's `[verify:]`; a blocked one is the honest way out.
@@ -46,7 +45,7 @@ func (m *Service) SourceEvidence(
 		gc.Progress.VerifyRequired = true
 		gc.Progress.VerifierPass = false
 		revision, _ := m.Verification.Revision(ctx, m.Verification.SourceEvidenceRoot(ctx, sess))
-		gc.PutRejectData(sourceEvidenceUnmetBeforeCloseoutCode, map[string]any{
+		gc.PutRejectData(policycode.SourceEvidenceUnmetBeforeCloseout.String(), map[string]any{
 			"source_revision": revision,
 			"cap":             sessionverification.MaxAttemptsPerRun,
 		})

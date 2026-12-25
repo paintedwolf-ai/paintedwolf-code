@@ -13,6 +13,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import { subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { createActivitySpanAccordion, ActivitySpanAccordionProvider } from "../../chat/tool/activity-span-accordion.ts";
+import { createPacedValue } from "../../ui/paced-value.ts";
 import { activitySpanSummary } from "../../chat/tool/activity-span-summary.ts";
 import { activitySpanEntryKey, type ActivitySpanEntry } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { bindFindRevealHost } from "../../find/use-findable-view.ts";
@@ -235,6 +236,14 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
     });
   });
 
+  const running = createPacedValue(() => summary().status === "running", {
+    identity: () => JSON.stringify([props.sessionId, props.entryKey]),
+    immediate: () => summary().status === "error",
+    minIntervalMs: 500,
+    fadeOutMs: 120,
+    fadeFrom: Boolean,
+  });
+
   const singletonToolKey = () => {
     const entry = entries()[0];
     return count() === 1 && entry?.kind === "tool" ? entry.part.id : null;
@@ -263,6 +272,7 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
       data-tool={props.label}
       data-count={count()}
       data-status={summary().status}
+      data-running-cue={running.value() ? (running.out() ? "leaving" : "visible") : undefined}
       data-tool-call-ids={props.toolCallIds || undefined}
     >
       <TranscriptDisclosureToggle
@@ -290,8 +300,8 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
               {props.sequence}
             </span>
           </Show>
-          <Show when={summary().status === "running"}>
-            <span class="den-activity-span-running">Running</span>
+          <Show when={running.value()}>
+            <span class="den-activity-span-running" aria-hidden="true">Running</span>
           </Show>
           <span class={asSection() ? "den-disclosure-chevron" : "den-tool-chicklet-caret"} aria-hidden="true" />
           <Show when={!asSection() && props.sequence !== undefined}>

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProgramFeedbackAdmission charges retained feedback before SQL strings or JSON
@@ -120,11 +121,11 @@ func (r *SQLRecorder) readProgramFeedback(ctx context.Context, session, program,
 		}
 		out.Execution.StatusCode = optionalStatus(status)
 	}
-	out.Projection, err = projectProgram(ctx, tx, session, program, maximum)
+	out.Projection, err = projectProgram(ctx, tx, session, program, maximum, false)
 	if err != nil {
 		return nil, err
 	}
-	if !aggregate && execution == "" && (out.Projection.Program.State != "rejected" || out.Projection.Program.ProgressState != "rejected" || out.Projection.Program.StopCode == "") {
+	if !aggregate && execution == "" && (out.Projection.Program.State != api.CommandProgramStateRejected || out.Projection.Program.ProgressState != api.CommandProgramProgressStateRejected || out.Projection.Program.StopCode == "") {
 		return nil, fmt.Errorf("program feedback without execution requires rejected progress envelope")
 	}
 	if err := ctx.Err(); err != nil {

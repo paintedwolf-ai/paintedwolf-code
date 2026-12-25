@@ -3,7 +3,7 @@ id: JQ_INPUT_TOO_LARGE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.max_bytes, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.bytes, paintedwolf.max_bytes, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.operation == "jq" && paintedwolf.rejection_code == "JQ_INPUT_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable

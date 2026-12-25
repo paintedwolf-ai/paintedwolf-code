@@ -94,7 +94,7 @@ var term = Signal{Name: "TERM", Number: 15}
 // nativeInner has no process to signal; it ends only through its context.
 func nativeInner(ctx context.Context, _ *SignalRelay) (toolcontract.ProducerResult, error) {
 	<-ctx.Done()
-	return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+	return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 }
 
 func TestRunTimeoutInterruptsANativeCommandOnExpiry(t *testing.T) {
@@ -126,7 +126,7 @@ func TestRunTimeoutExpiryBeforeLaunchIsATimeout(t *testing.T) {
 		if ctx.Err() == nil {
 			t.Error("the launch ran before the deadline ended it")
 		}
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("launch stopped before the process started")
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("launch stopped before the process started")
 	})
 	clock.fireNext(t, time.Second)
 	close(launch)

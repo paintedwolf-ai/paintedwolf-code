@@ -80,6 +80,8 @@ func (q *QuietRounds) working(ctx context.Context, task *api.WorkerTask) bool {
 	case api.WorkerStatusRunning:
 		child := strings.TrimSpace(task.ChildSessionID)
 		return child == "" || q.AwaitingApproval == nil || !q.AwaitingApproval(ctx, child)
+	case api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		return false
 	default:
 		return false
 	}

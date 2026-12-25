@@ -254,14 +254,14 @@ type PackageIdentity struct {
 	Name                string
 	Version             string
 	AgeDays             *int
-	Status              string
+	Status              api.PackageIdentityStatus
 	SourceRepository    string
 	VerifiedAttestation bool
 }
 
 // Facts contains reports from completed boundary checks.
 type Facts struct {
-	ProcessAccess             string
+	ProcessAccess             ProcessAccess
 	ExecutionCapabilityLeased bool
 	// AgentPolicyPaths are resolved agent-policy files a prepared write changes.
 	AgentPolicyPaths []string

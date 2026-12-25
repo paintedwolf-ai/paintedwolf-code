@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
@@ -30,7 +30,7 @@ func TestCoverageAdmissionRejectsStaleReviewWithoutSpendingRound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coverage fixture: %v", err)
 	}
-	if out.Valid || out.Terminal || out.CoverageIssue == nil || out.CoverageIssue.Code != runstate.ReviewContextChangedCode {
+	if out.Valid || out.Terminal || out.CoverageIssue == nil || out.CoverageIssue.Code != policycode.SubmitVerdictReviewContextChanged {
 		t.Fatalf("stale coverage advanced: %+v", out)
 	}
 	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
@@ -69,8 +69,8 @@ func TestCoverageAdmissionWaitsForBoundScansAsARejection(t *testing.T) {
 	testutil.FailErr(t, "start coverage run", err)
 	out, err := mgr.Verdicts.RecordReviewLoopVerdict(t.Context(), "sess-1", map[string]string{"verdict": "SELECTED", "coverage": `{"revision":"any","assessments":[]}`}, nil, nil)
 	testutil.FailErr(t, "verdict against pending scans", err)
-	if out.Valid || out.Terminal || out.CoverageIssue == nil || out.CoverageIssue.Code != workflowreview.SubmitVerdictScansPendingCode {
-		t.Fatalf("pending scans did not reject as %s: %+v", workflowreview.SubmitVerdictScansPendingCode, out)
+	if out.Valid || out.Terminal || out.CoverageIssue == nil || out.CoverageIssue.Code != policycode.SubmitVerdictScansPending {
+		t.Fatalf("pending scans did not reject as %s: %+v", policycode.SubmitVerdictScansPending, out)
 	}
 	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 	testutil.FailErr(t, "scaffold vars", err)
@@ -150,7 +150,7 @@ func TestCoverageAdmissionJudgesReviewersAgainstTheirAssignment(t *testing.T) {
 	verdict, _ = judgeVerdict()
 	reject, err = mgr.Coverage.ValidateReview(t.Context(), run, *judge.ReviewLoop, verdict)
 	testutil.FailErr(t, "judge reviewer sealed at the raw facts", err)
-	if reject == nil || reject.Code != workflowreview.ReviewRequiredCode {
+	if reject == nil || reject.Code != policycode.SubmitVerdictReviewRequired {
 		t.Fatalf("reviewer assessment sealed outside its assignment was admitted: %+v", reject)
 	}
 }

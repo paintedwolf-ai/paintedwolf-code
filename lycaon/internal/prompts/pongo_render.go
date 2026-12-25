@@ -18,7 +18,11 @@ func (e *FileTemplateEngine) executeTemplate(ctx context.Context, ref string, da
 	if err != nil {
 		return "", wrapPongoError(ref, err)
 	}
-	out, err := pongoplain.Execute(ctx, tpl, withAgentSkillMembershipVars(data))
+	vars, err := applyAgentSkillMembershipVars(e.layers.Catalog, data)
+	if err != nil {
+		return "", wrapPongoError(ref, err)
+	}
+	out, err := pongoplain.Execute(ctx, tpl.template, vars)
 	if err != nil {
 		return "", wrapPongoError(ref, err)
 	}

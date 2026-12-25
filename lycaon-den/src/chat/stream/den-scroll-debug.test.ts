@@ -132,4 +132,19 @@ describe("den-scroll-debug", () => {
     expect(beacon).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("delivers structured records to a registered debug hook", () => {
+    vi.stubEnv("VITE_DEN_SCROLL_DEBUG", "2");
+    const records: unknown[] = [];
+    const target = globalThis as { __denScrollDebugHook?: (record: unknown) => void };
+    target.__denScrollDebugHook = (record) => records.push(record);
+    try {
+      denScrollDebugLog("scroll", "extent-hold", { from: 120, to: 0 });
+      expect(records).toEqual([
+        { channel: "scroll", event: "extent-hold", detail: { from: 120, to: 0 } },
+      ]);
+    } finally {
+      delete target.__denScrollDebugHook;
+    }
+  });
 });

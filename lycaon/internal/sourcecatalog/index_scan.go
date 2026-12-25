@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -168,12 +169,22 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		beforeAdmit()
 	}
 	w.store.scheduleDiagnostic(ctx, status)
-	if status.Complete && !w.store.root.OnDemand &&
-		w.store.stores.defaultDeclarationExtractor() != nil &&
-		w.store.stores.isRootAttached(ctx, w.store.root.watchRoot()) {
-		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
+	if status.Complete && !w.store.root.OnDemand && w.store.stores.defaultDeclarationExtractor() != nil {
+		w.warmAttached(ctx)
 	}
 	return nil
+}
+
+// warmAttached reads declarations ahead of demand for a root a project
+// attaches. When that cannot be told, the first reader reads them instead.
+func (w *indexWalk) warmAttached(ctx context.Context) {
+	attached, err := repochange.RootAttached(ctx, w.store.root.watchRoot())
+	if err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "Declarations not read ahead: attachment unknown", "root", w.store.root.ID, "error", err)
+	}
+	if err == nil && attached {
+		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
+	}
 }
 
 // releaseForObservation frees the writer without settling searches before file discovery.
@@ -439,7 +450,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 			return err
 		}
 	}
-	for _, table := range []string{"frontier", "faults", "charges"} {
+	for _, table := range walkBookkeepingTables {
 		for {
 			if err := nextMetadataEntry(ctx); err != nil {
 				return err

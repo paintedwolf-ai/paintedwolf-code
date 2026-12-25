@@ -22,7 +22,14 @@ func TestEverySurfaceNamesItsReceiver(t *testing.T) {
 		if got == "" {
 			t.Errorf("%s has no destination kind", surface)
 		}
-		if expected, ok := want[surface]; ok && got != expected {
+		for _, kind := range want {
+			r := Recipient{ID: "receiver", Label: "Reviewed", Surface: surface, Kind: kind}
+			canonical, err := CanonicalRecipients([]Recipient{r})
+			if (err == nil) != (kind == want[surface]) || (err == nil && !RecipientCovered(canonical, r.ID, string(surface))) {
+				t.Errorf("surface %q and kind %q yielded %+v, %v", surface, kind, canonical, err)
+			}
+		}
+		if expected, ok := want[surface]; !ok || got != expected {
 			t.Errorf("%s receiver = %q, want %q", surface, got, expected)
 		}
 	}

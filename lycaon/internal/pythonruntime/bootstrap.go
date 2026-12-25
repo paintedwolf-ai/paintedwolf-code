@@ -7,17 +7,12 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/limits"
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
-	// DefaultGuestWorkspaceMount is the default WASI mount point for the
-	// mediated workspace adapter.
-	DefaultGuestWorkspaceMount = "/workspace"
 	// DefaultGuestPackagesMount is the immutable bundled packages mount point.
 	DefaultGuestPackagesMount = "/packages"
-	// DefaultGuestScratchMount is the program-private writable temporary mount.
-	DefaultGuestScratchMount = "/tmp"
 )
 
 var scratchNames = [...]string{"TMPDIR", "TEMP", "TMP"}
@@ -36,18 +31,19 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	DatabaseNamespace string
-	Mode              ExecutionMode
-	Code              string
-	Script            string
-	Module            string
-	CLI               string
-	ConsoleEntry      string
-	CWD               string
-	Args              []string
-	PackagesMount     string
-	ScratchMount      string
-	HTTPBridgePath    string
+	Mode           ExecutionMode
+	Code           string
+	Script         string
+	Module         string
+	CLI            string
+	ConsoleEntry   string
+	CWD            string
+	Args           []string
+	PackagesMount  string
+	ScratchMount   string
+	ActivatePath   string
+	HTTPBridgePath string
+	DatabaseNames  string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -65,62 +61,62 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		DatabaseNamespace: cfg.DatabaseNamespace,
-		Mode:              cfg.Mode,
-		Code:              cfg.Code,
-		Script:            cfg.Script,
-		Module:            cfg.Module,
-		CLI:               cfg.CLI,
-		ConsoleEntry:      cfg.ConsoleEntry,
-		CWD:               cfg.CWD,
-		Args:              cfg.Args,
-		HTTPBridgePath:    cfg.HTTPBridgePath,
+		DatabaseNames:  cfg.DatabaseNames,
+		Mode:           cfg.Mode,
+		Code:           cfg.Code,
+		Script:         cfg.Script,
+		Module:         cfg.Module,
+		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
+		CWD:            cfg.CWD,
+		Args:           cfg.Args,
+		HTTPBridgePath: cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
 	}
 
 	cwd := inv.CWD
-	if strings.TrimSpace(cwd) == "" {
-		cwd = DefaultGuestWorkspaceMount
-	}
 	pkgMount := cfg.PackagesMount
 	if strings.TrimSpace(pkgMount) == "" {
 		pkgMount = DefaultGuestPackagesMount
 	}
 	scratch := cfg.ScratchMount
-	if strings.TrimSpace(scratch) == "" {
-		scratch = DefaultGuestScratchMount
+	activatePath := cfg.ActivatePath
+	if strings.TrimSpace(activatePath) == "" {
+		activatePath = GuestActivatePath
 	}
 
 	payload := struct {
-		MaxBodyBytes      int      `json:"max_body_bytes"`
-		Mode              string   `json:"mode"`
-		Code              string   `json:"code"`
-		Script            string   `json:"script"`
-		Module            string   `json:"module"`
-		CLI               string   `json:"cli"`
-		ConsoleEntry      string   `json:"console_entry,omitempty"`
-		CWD               string   `json:"cwd"`
-		Args              []string `json:"args"`
-		PackagesMount     string   `json:"packages_mount"`
-		ScratchMount      string   `json:"scratch_mount"`
-		DatabaseNamespace string   `json:"database_namespace,omitempty"`
-		HTTPBridgePath    string   `json:"http_bridge_path,omitempty"`
+		MaxBodyBytes   int      `json:"max_body_bytes"`
+		Mode           string   `json:"mode"`
+		Code           string   `json:"code"`
+		Script         string   `json:"script"`
+		Module         string   `json:"module"`
+		CLI            string   `json:"cli"`
+		ConsoleEntry   string   `json:"console_entry,omitempty"`
+		CWD            string   `json:"cwd"`
+		Args           []string `json:"args"`
+		PackagesMount  string   `json:"packages_mount"`
+		ScratchMount   string   `json:"scratch_mount"`
+		DatabaseNames  string   `json:"database_names,omitempty"`
+		ActivatePath   string   `json:"activate_path,omitempty"`
+		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
-		MaxBodyBytes:      limits.HTTPRequestBodyBytes,
-		Mode:              string(cfg.Mode),
-		Code:              cfg.Code,
-		Script:            cfg.Script,
-		Module:            cfg.Module,
-		CLI:               cfg.CLI,
-		ConsoleEntry:      cfg.ConsoleEntry,
-		CWD:               cwd,
-		Args:              cfg.Args,
-		PackagesMount:     pkgMount,
-		ScratchMount:      scratch,
-		DatabaseNamespace: inv.DatabaseNamespace,
-		HTTPBridgePath:    inv.HTTPBridgePath,
+		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
+		Mode:           string(cfg.Mode),
+		Code:           cfg.Code,
+		Script:         cfg.Script,
+		Module:         cfg.Module,
+		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
+		CWD:            cwd,
+		Args:           cfg.Args,
+		PackagesMount:  pkgMount,
+		ScratchMount:   scratch,
+		DatabaseNames:  inv.DatabaseNames,
+		ActivatePath:   activatePath,
+		HTTPBridgePath: inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
@@ -130,8 +126,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	bootstrap := fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName)
-	return bootstrap, nil
+	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), toolcontract.SecretReferenceTokenPattern.String(), strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys
@@ -390,12 +385,172 @@ def _pw_install_interruptible_sleep():
 
     time.sleep = _pw_sleep
 
+def _pw_install_database_paths(names_pattern):
+    # Route managed namespace directory listings through the host bridge and
+    # stop direct file operations on those operands with a typed host stop.
+    import builtins, io, json, re, stat as _stat
+    device = "/.pw_workspace/query"
+    raw_open = builtins.open
+    address = re.compile(rf"[@$](?:({names_pattern})/?|((?:{names_pattern})/.+))", re.DOTALL)
+    variable = re.compile(names_pattern)
+
+    class _Variables(dict):
+        def __missing__(self, key):
+            if variable.fullmatch(os.fsdecode(key)):
+                return b"@" + os.fsencode(key)
+            raise KeyError(key)
+
+    # The variable reads as its address. If the host could not read which name
+    # the databases have, each form of it does.
+    if names_pattern.isidentifier():
+        os.environ[names_pattern] = "@" + names_pattern
+    else:
+        os.environ._data = _Variables(os.environ._data)
+
+    def managed(path):
+        try:
+            name = os.fsdecode(os.fspath(path))
+        except TypeError:
+            return None
+        found = address.fullmatch(name)
+        return "@" + (found[1] or found[2]) if found else None
+
+    def request(**fields):
+        payload = json.dumps(fields).encode()
+        with raw_open(device, "r+b", buffering=0) as channel:
+            channel.write(payload)
+            channel.seek(0)
+            return json.loads(channel.read().decode())
+
+    def refuse(target, operation):
+        err = request(action="protected", root=target, operation=operation).get("error")
+        if err:
+            raise OSError(err)
+        raise PermissionError(1, "PYTHON_DATABASE_PROTECTED", target)
+
+    def names(target):
+        reply = request(action="list", root=target)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        listed = reply.get("names")
+        if not isinstance(listed, list):
+            raise OSError("workspace list unavailable")
+        return list(listed)
+
+    def entry(target):
+        reply = request(action="stat", root=target)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        return reply.get("kind") or None
+
+    class _Entry:
+        def __init__(self, folder, name):
+            self.name, self.path = name, os.path.join(folder, name)
+
+        def is_dir(self, *, follow_symlinks=True):
+            return False
+
+        def is_file(self, *, follow_symlinks=True):
+            return True
+
+        def is_symlink(self):
+            return False
+
+        def is_junction(self):
+            return False
+
+        def inode(self):
+            return 0
+
+        def stat(self, *, follow_symlinks=True):
+            return os.stat(self.path)
+
+        def __fspath__(self):
+            return self.path
+
+    class _Listing:
+        def __init__(self, target, folder):
+            self._items = iter([_Entry(folder, n) for n in names(target)])
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self._items)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+        def close(self):
+            self._items = iter(())
+
+    def wrap(original, operation, *params):
+        def call(*args, **kwargs):
+            for i, kw in params:
+                val = args[i] if i < len(args) else kwargs.get(kw)
+                if val is not None:
+                    target = managed(val)
+                    if target is not None:
+                        refuse(target, operation)
+            return original(*args, **kwargs)
+        return call
+
+    raw_listdir, raw_scandir, raw_stat, raw_lstat = os.listdir, os.scandir, os.stat, os.lstat
+
+    def listdir(path="."):
+        target = managed(path)
+        if target is None:
+            return raw_listdir(path)
+        if entry(target) != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        return names(target)
+
+    def scandir(path="."):
+        target = managed(path)
+        if target is None:
+            return raw_scandir(path)
+        if entry(target) != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        return _Listing(target, os.fsdecode(os.fspath(path)))
+
+    def stat_of(original):
+        def call(*args, **kwargs):
+            val = args[0] if args else kwargs.get("path")
+            target = managed(val) if val is not None else None
+            if target is None:
+                return original(*args, **kwargs)
+            kind = entry(target)
+            if kind is None:
+                raise FileNotFoundError(2, "No such file or directory", val)
+            mode = (_stat.S_IFDIR | 0o500) if kind == "dir" else (_stat.S_IFREG | 0o400)
+            return os.stat_result((mode, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        return call
+
+    os.listdir, os.scandir = listdir, scandir
+    os.stat, os.lstat = stat_of(raw_stat), stat_of(raw_lstat)
+    builtins.open = io.open = wrap(raw_open, "open", (0, "file"))
+    os.open = wrap(os.open, "open", (0, "path"))
+    os.remove = wrap(os.remove, "remove", (0, "path"))
+    os.unlink = wrap(os.unlink, "remove", (0, "path"))
+    os.rmdir = wrap(os.rmdir, "remove", (0, "path"))
+    os.rename = wrap(os.rename, "rename", (0, "src"), (1, "dst"))
+    os.replace = wrap(os.replace, "rename", (0, "src"), (1, "dst"))
+    os.link = wrap(os.link, "link", (0, "src"), (1, "dst"))
+    os.symlink = wrap(os.symlink, "link", (0, "src"), (1, "dst"))
+    os.chmod = wrap(os.chmod, "chmod", (0, "path"))
+    os.mkdir = wrap(os.mkdir, "mkdir", (0, "path"))
+
 def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
-    if cfg.get("database_namespace"):
-        os.environ[cfg["database_namespace"]] = "@" + cfg["database_namespace"]
+    if cfg.get("database_names"):
+        _pw_install_database_paths(cfg["database_names"])
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch
@@ -403,36 +558,17 @@ def _pw_bootstrap():
     sys.dont_write_bytecode = True
 
     cwd = cfg["cwd"]
-    os.chdir(cwd)
-
     mode = cfg["mode"]
     args = list(cfg["args"])
     pkg_mount = cfg["packages_mount"]
 
-    base_path = [p for p in sys.path if p and p != ""]
+    base_path = [
+        p for p in sys.path
+        if p and (p == pkg_mount or p == "/usr/local/lib" or p.startswith("/usr/local/lib/"))
+    ]
     if pkg_mount and pkg_mount not in base_path:
         base_path.append(pkg_mount)
-
-    if mode == "script":
-        script_path = cfg["script"]
-        script_dir = os.path.dirname(os.path.abspath(script_path))
-        sys.path[:] = [script_dir] + base_path
-        sys.argv = [script_path] + args
-    elif mode in ("module", "cli"):
-        if mode == "cli":
-            sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
-        else:
-            sys.path[:] = [cwd] + base_path
-        mod_name = cfg["module"] if mode == "module" else cfg["cli"]
-        if mod_name == "pytest":
-            args = _pw_pytest_args(args)
-        sys.argv = [mod_name] + args
-    elif mode == "stdin":
-        sys.path[:] = [cwd] + base_path
-        sys.argv = ["-"] + args
-    else:
-        sys.path[:] = [cwd] + base_path
-        sys.argv = ["-c"] + args
+    sys.path[:] = list(base_path)
 
     if cfg.get("http_bridge_path"):
         _pw_install_http_bridge(cfg["http_bridge_path"], cfg["max_body_bytes"])
@@ -440,6 +576,51 @@ def _pw_bootstrap():
     _pw_install_interruptible_sleep()
 
     import types as _pw_types
+    _cli_entry = None
+    if mode == "cli":
+        import importlib, inspect
+        sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
+        mod_name, attr = cfg["console_entry"].split(":")
+        module = importlib.import_module(mod_name)
+        origin = os.path.realpath(module.__file__)
+        if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
+            raise ImportError("console script module is outside bundled packages")
+        entry = module
+        for part in attr.split("."):
+            entry = getattr(entry, part)
+        owner = inspect.getmodule(entry)
+        owner_file = getattr(owner, "__file__", None)
+        if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
+            raise ImportError("console script callable is outside bundled packages")
+        _cli_entry = entry
+
+    activate_path = cfg.get("activate_path")
+    if activate_path:
+        with open(activate_path, "rb") as _act:
+            _act.read()
+
+    if cwd:
+        os.chdir(cwd)
+
+    cwd_entry = [cwd] if cwd else []
+    if mode == "script":
+        script_path = cfg["script"]
+        script_dir = os.path.dirname(os.path.abspath(script_path))
+        sys.path[:] = [script_dir] + base_path
+        sys.argv = [script_path] + args
+    elif mode in ("module", "cli"):
+        sys.path[:] = cwd_entry + base_path
+        mod_name = cfg["module"] if mode == "module" else cfg["cli"]
+        if mod_name == "pytest":
+            args = _pw_pytest_args(args)
+        sys.argv = [mod_name] + args
+    elif mode == "stdin":
+        sys.path[:] = cwd_entry + base_path
+        sys.argv = ["-"] + args
+    else:
+        sys.path[:] = cwd_entry + base_path
+        sys.argv = ["-c"] + args
+
     try:
         if mode == "code":
             _main = _pw_types.ModuleType("__main__")
@@ -469,22 +650,7 @@ def _pw_bootstrap():
         elif mode == "module":
             runpy.run_module(cfg["module"], run_name="__main__", alter_sys=True)
         elif mode == "cli":
-            import importlib, inspect
-            mod_name, attr = cfg["console_entry"].split(":")
-            module = importlib.import_module(mod_name)
-            origin = os.path.realpath(module.__file__)
-            if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
-                raise ImportError("console script module is outside bundled packages")
-            entry = module
-            for part in attr.split("."):
-                entry = getattr(entry, part)
-            owner = inspect.getmodule(entry)
-            owner_file = getattr(owner, "__file__", None)
-            if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
-                raise ImportError("console script callable is outside bundled packages")
-            # Resolve and verify the bundled entry before making project imports available.
-            sys.path[:] = [cwd] + base_path
-            raise SystemExit(entry())
+            raise SystemExit(_cli_entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:
             raise

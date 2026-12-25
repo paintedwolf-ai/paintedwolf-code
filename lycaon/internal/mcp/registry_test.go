@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -114,7 +115,7 @@ func TestMCPCircuitBreakerIgnoresToolReportedErrors(t *testing.T) {
 			t.Fatalf("call %d: expected tool-reported error to surface", i)
 		}
 		tr := toolrejection.AsToolReject(err)
-		if tr == nil || tr.Code != "MCP_TOOL_ERROR" {
+		if tr == nil || tr.Code != policycode.McpToolError {
 			t.Fatalf("call %d: err = %v want ToolReject MCP_TOOL_ERROR (breaker must not be open)", i, err)
 		}
 	}
@@ -133,7 +134,7 @@ func TestMockCallIsErrorBecomesToolReject(t *testing.T) {
 	}
 	_, err := reg.Calls.CallTool(context.Background(), mcp.CallScope{}, "svca", "do", nil)
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "MCP_TOOL_ERROR" {
+	if tr == nil || tr.Code != policycode.McpToolError {
 		t.Fatalf("err = %v want MCP_TOOL_ERROR", err)
 	}
 }
@@ -182,7 +183,7 @@ func TestMCPPeerDiagnosticIsBoundedWithoutLosingOriginal(t *testing.T) {
 	testutil.FailErr(t, "enable provider", reg.Administration.SetProviderEnabled(t.Context(), mcp.CallScope{}, "svca", true, ""))
 	_, err := reg.Calls.CallTool(t.Context(), mcp.CallScope{}, "svca", "do", nil)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "MCP_TOOL_ERROR" {
+	if reject == nil || reject.Code != policycode.McpToolError {
 		t.Fatalf("peer failure misclassified: %v", err)
 	}
 	detail, ok := reject.Data["detail"].(string)

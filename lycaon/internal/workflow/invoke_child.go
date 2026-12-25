@@ -64,7 +64,7 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	if err != nil {
 		return nil, err
 	}
-	if child != nil && !runstate.IsTerminal(child.Status) {
+	if child != nil && !child.Status.IsTerminal() {
 		if child.WorkflowID == workflowID && child.WorkflowVersion == version {
 			return child, nil
 		}
@@ -287,7 +287,7 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 			if err != nil {
 				return err
 			}
-			if runstate.IsTerminal(parent.Status) {
+			if parent.Status.IsTerminal() {
 				return nil
 			}
 			if _, err := m.Phases.TryAutoAdvance(ctx, parentID); err != nil {
@@ -310,7 +310,7 @@ func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 		if childErr != nil {
 			return childErr
 		}
-		if child == nil || !runstate.IsTerminal(child.Status) {
+		if child == nil || !child.Status.IsTerminal() {
 			continue
 		}
 		if handleErr := m.ReconcileTerminalRun(ctx, child); handleErr != nil {

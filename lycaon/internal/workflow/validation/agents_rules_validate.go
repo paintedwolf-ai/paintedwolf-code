@@ -58,21 +58,35 @@ func ValidateRulesPaths(moduleRoot, projectDir string, rules []string) []api.Com
 }
 
 func rulePathExists(moduleRoot, projectDir, rel string) bool {
-	relSlash := filepath.ToSlash(strings.TrimSpace(rel))
-	if embedRel, ok := moduleConfigPathToEmbed(relSlash); ok && config.Has(embedRel) {
+	diskRel, ok := ProjectRelativePath(rel)
+	if !ok {
+		return false
+	}
+	if embedRel, ok := moduleConfigPathToEmbed(filepath.ToSlash(diskRel)); ok && config.Has(embedRel) {
 		return true
 	}
-	diskRel := filepath.FromSlash(relSlash)
-	candidates := []string{filepath.Join(moduleRoot, diskRel)}
-	if strings.TrimSpace(projectDir) != "" {
-		candidates = append(candidates, filepath.Join(projectDir, settingsoverlay.DirName(), filepath.Base(diskRel)))
-		candidates = append(candidates, filepath.Join(projectDir, diskRel))
+	type rootRel struct {
+		root string
+		rel  string
 	}
-	for _, p := range candidates {
-		if strings.TrimSpace(p) == "" || p == diskRel {
+	candidates := []rootRel{{root: strings.TrimSpace(moduleRoot), rel: diskRel}}
+	if proj := strings.TrimSpace(projectDir); proj != "" {
+		candidates = append(candidates,
+			rootRel{root: proj, rel: filepath.Join(settingsoverlay.DirName(), filepath.Base(diskRel))},
+			rootRel{root: proj, rel: diskRel},
+		)
+	}
+	for _, c := range candidates {
+		if c.root == "" || !filepath.IsLocal(c.rel) || c.rel == "." {
 			continue
 		}
-		if _, err := os.Stat(p); err == nil {
+		held, err := os.OpenRoot(c.root)
+		if err != nil {
+			continue
+		}
+		info, statErr := held.Lstat(c.rel)
+		_ = held.Close()
+		if statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
 			return true
 		}
 	}

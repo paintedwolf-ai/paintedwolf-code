@@ -21,7 +21,7 @@ withheld; the error is reported to the coordinator as a structured reject.
 // vocabulary still settles completed with no code.
 func TestRefusalVocabularyInAResultBodyIsACompletedResult(t *testing.T) {
 	t.Parallel()
-	tr := guidance.ComposeToolResult(refusalVocabularyProse, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(refusalVocabularyProse, guidance.ToolResultFacts{})
 	if tr == nil {
 		t.Fatal("expected a tool result")
 	}

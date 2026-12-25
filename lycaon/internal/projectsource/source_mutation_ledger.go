@@ -28,28 +28,28 @@ func (p sourceMutationPlan) ledgerInput(operationID string) sourceledger.RecordI
 	case SourceEntryLink:
 		in.EntryKind = sourceledger.EntryKindLink
 	}
-	if p.NativeTrash != nil && (p.Kind == "delete" || p.Kind == "restore") {
-		in.NativeRecovery = &sourceledger.NativeRecoveryBinding{Key: p.NativeTrash.RecoveryKey, Restore: p.Kind == "restore"}
-	} else if p.EntryRecoveryKey != "" && (p.Kind == "delete" || p.Kind == "restore") {
-		in.NativeRecovery = &sourceledger.NativeRecoveryBinding{Key: p.EntryRecoveryKey, Restore: p.Kind == "restore"}
+	traits := p.Kind.traits()
+	if p.NativeTrash != nil && traits.recovery {
+		in.NativeRecovery = &sourceledger.NativeRecoveryBinding{Key: p.NativeTrash.RecoveryKey, Restore: p.Kind == sourcePlanRestore}
+	} else if p.EntryRecoveryKey != "" && traits.recovery {
+		in.NativeRecovery = &sourceledger.NativeRecoveryBinding{Key: p.EntryRecoveryKey, Restore: p.Kind == sourcePlanRestore}
 	}
-	switch p.Kind {
-	case "write":
-		in.Op, in.Before, in.After, in.BeforeSHA256, in.AfterSHA256 = api.SourceChangeOpWrite, p.Before, p.After, p.BaseSHA256, p.AfterSHA
+	in.Op = traits.op
+	switch traits.op {
+	case api.SourceChangeOpWrite:
+		in.Before, in.After, in.BeforeSHA256, in.AfterSHA256 = p.Before, p.After, p.BaseSHA256, p.AfterSHA
 		in.BeforeSize, in.AfterSize = int64(len(p.Before)), int64(len(p.After))
-	case "create", "copy", "restore":
-		in.Op = api.SourceChangeOpCreate
+	case api.SourceChangeOpCreate:
 		in.After, in.AfterSHA256, in.AfterSize = p.After, p.AfterSHA, p.AfterSize
-		if p.Kind == "create" && p.EntryKind == SourceEntryFile && p.AfterSHA == "" {
+		if p.Kind == sourcePlanCreate && p.EntryKind == SourceEntryFile && p.AfterSHA == "" {
 			in.After, in.AfterSHA256 = []byte{}, textfile.SHA256(nil)
 		}
-	case "rename":
-		in.Op, in.FromPath, in.FromRootPath = api.SourceChangeOpRename, p.FromPath, p.RootPath
+	case api.SourceChangeOpRename:
+		in.FromPath, in.FromRootPath = p.FromPath, p.RootPath
 		in.Before, in.After = p.Before, p.After
 		in.BeforeSHA256, in.AfterSHA256 = p.BaseSHA256, p.AfterSHA
 		in.BeforeSize, in.AfterSize = p.BeforeSize, p.AfterSize
-	case "delete":
-		in.Op = api.SourceChangeOpDelete
+	case api.SourceChangeOpDelete:
 		in.Before, in.BeforeSHA256, in.BeforeSize = p.Before, p.BaseSHA256, p.BeforeSize
 	}
 	return in
@@ -59,7 +59,7 @@ func (p sourceMutationPlan) ledgerInputs(operationID string) []sourceledger.Reco
 	if p.AgentEffect != nil {
 		return []sourceledger.RecordInput{p.AgentEffect.Record}
 	}
-	if p.Kind != "batch_write" {
+	if p.Kind != sourcePlanBatchWrite {
 		return []sourceledger.RecordInput{p.ledgerInput(operationID)}
 	}
 	inputs := make([]sourceledger.RecordInput, 0, len(p.Writes))
@@ -84,7 +84,7 @@ func (p sourceMutationPlan) sourceChanges() []sourcefeed.Change {
 		}
 		return []sourcefeed.Change{change}
 	}
-	if p.Kind == "batch_write" {
+	if p.Kind == sourcePlanBatchWrite {
 		changes := make([]sourcefeed.Change, 0, len(p.Writes))
 		for _, write := range p.Writes {
 			if write.Changed {
@@ -110,19 +110,16 @@ func (p sourceMutationPlan) sourceChanges() []sourcefeed.Change {
 		isDir := p.EntryKind == SourceEntryFolder
 		change.IsDir = &isDir
 	}
-	switch p.Kind {
-	case "write":
-		change.Op, change.AfterSHA256 = api.SourceChangeOpWrite, p.AfterSHA
-	case "create", "restore":
-		change.Op = api.SourceChangeOpCreate
-	case "copy":
-		change.Op = api.SourceChangeOpCreate
-	case "rename":
-		change.Op, change.FromPath = api.SourceChangeOpRename, p.FromPath
+	change.Op = p.Kind.traits().op
+	switch change.Op {
+	case api.SourceChangeOpWrite:
+		change.AfterSHA256 = p.AfterSHA
+	case api.SourceChangeOpRename:
+		change.FromPath = p.FromPath
 		change.AbsPath, change.FromAbsPath = p.ToAbs, p.FromAbs
 		change.AfterMode, change.HasAfterMode = p.BeforeMode, p.BeforeMode != 0
-	case "delete":
-		change.Op = api.SourceChangeOpDelete
+	case api.SourceChangeOpCreate, api.SourceChangeOpDelete:
+		// The base change already describes creation and deletion.
 	}
 	return []sourcefeed.Change{change}
 }

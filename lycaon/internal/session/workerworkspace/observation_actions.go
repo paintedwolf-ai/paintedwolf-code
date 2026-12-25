@@ -180,8 +180,6 @@ func (o *WorkspaceObservationOps) BindVerificationReceipt(
 		if checkpointID != "" {
 			st.CheckpointID = checkpointID
 		}
-		st.LatestBinding = binding
-		st.HasBinding = true
 		if checkID != "" {
 			st.Bindings[checkID] = binding
 		}

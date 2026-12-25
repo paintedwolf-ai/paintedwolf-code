@@ -3,6 +3,7 @@ package contract
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -89,7 +90,9 @@ func newHookProducerHarness(t *testing.T) *hookProducerHarness {
 	t.Helper()
 	rs, pipeline, renderer, bp := effectiveOARBlockPlane(t)
 	declPath := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	decl, err := oar.LoadEngineDeclaration(declPath)
+	rawDecl, err := os.ReadFile(declPath)
+	contractcheck.FailErr(t, "read OAR engine declaration", err)
+	decl, err := oar.ParseEngineDeclaration(rawDecl)
 	contractcheck.FailErr(t, "load OAR engine declaration", err)
 
 	inspector, err := secretmint.LoadBundled()
@@ -163,12 +166,7 @@ func representativeHostStateCells(t *testing.T, h *hookProducerHarness) []roleCe
 	workerStates, err := hoststate.WorkerStates(t.Context())
 	contractcheck.FailErr(t, "WorkerStates", err)
 
-	postures := []api.SessionPosture{
-		api.SessionPostureSpec,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-		api.SessionPostureVet,
-	}
+	postures := api.AllSessionPostureValues()
 	modes := []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk}
 
 	var cells []roleCell

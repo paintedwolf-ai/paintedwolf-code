@@ -8,6 +8,7 @@ import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { TablePager } from "../list/TablePager.tsx";
 import { paginateSlice } from "../../list/pagination.ts";
+import { SCAN_COVERAGE_STATUS } from "../../api/vocab.generated.ts";
 
 const labels: Record<ScanWarningKind, string> = {
   rule_parse_error: "Rules could not be loaded",
@@ -68,9 +69,9 @@ export function ScanLimitations(props: {
             <h3>Analysis issues</h3>
             <DenButton variant="ghost" compact aria-label="Close analysis issues" data-testid="scans-issues-close" onClick={() => close(true)}>Close</DenButton>
           </div>
-          <p>{props.scan.coverage_status === "unavailable"
+          <p>{props.scan.coverage_status === SCAN_COVERAGE_STATUS.UNAVAILABLE
             ? "Analysis coverage is unavailable for this run. Any available findings remain in the results."
-            : props.scan.coverage_status === "bounded"
+            : props.scan.coverage_status === SCAN_COVERAGE_STATUS.BOUNDED
               ? "Some directories were too large for the source budget and were not analyzed. Results cover every file within the budget."
               : "Some code could not be fully analyzed. Results cover the code the scanner could analyze."}</p>
           <ul class="den-scans-limitations-summary">

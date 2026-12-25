@@ -13,7 +13,7 @@ import time
 
 import rows
 from corpus import Corpus
-from replay_eval import Engine
+from replay_eval import Engine, decide_request
 
 
 def replay(examples, engine, instructions, truth):
@@ -26,8 +26,7 @@ def replay(examples, engine, instructions, truth):
             abstained += 1
             continue
         try:
-            result = engine.call({"method": "decide", "head": "retention", "state": row["state"],
-                                  "questions": {"retention": question}})
+            result = engine.call(decide_request(row["state"], {"retention": question}, head="retention"))
         except RuntimeError:
             abstained += 1
             continue

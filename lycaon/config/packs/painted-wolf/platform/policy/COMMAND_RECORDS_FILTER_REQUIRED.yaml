@@ -1,0 +1,52 @@
+spec_version: "1.0"
+id: COMMAND_RECORDS_FILTER_REQUIRED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_relation, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_example, paintedwolf.records_required, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_RECORDS_FILTER_REQUIRED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Record read needs a value
+what: >-
+  {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run.
+cause: >-
+  The host reads {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}this relation{% endif %} only for a value the query names with an equality, or as an argument in parentheses after the relation name.
+why: >-
+  This statement made no change.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
+fix: >-
+  Name {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}the required value{% endif %} in the query.{% if paintedwolf.database_relation %}{% if paintedwolf.records_example %} This query has the right shape: {{ paintedwolf.records_example }}{% endif %}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume_line %}{% if paintedwolf.database_lost_rows %}{% if paintedwolf.database_commits %}Everything {% if paintedwolf.database_resume_saved %}through{% else %}before{% endif %} {{ paintedwolf.database_resume_text }} on line {{ paintedwolf.database_resume_line }} is saved. The temporary tables are gone with this run, and filling them again would give other rows. Read the saved data before writing what is still missing. {% else %}Nothing was saved. Run the whole script again. {% endif %}{% else %}{% if paintedwolf.database_resume_saved %}Everything through {{ paintedwolf.database_resume_text }} on line {{ paintedwolf.database_resume_line }} is saved. Continue with the statement after it. {% else %}Continue from {{ paintedwolf.database_resume_text }} on line {{ paintedwolf.database_resume_line }}, the first statement whose effect is not saved. {% endif %}{% if paintedwolf.database_resume_repeat %}Skip the {{ paintedwolf.database_resume_repeat }} earlier copies of it on that line. {% endif %}{% if paintedwolf.database_lost_attachments %}Attach its databases again first. {% endif %}{% if paintedwolf.database_lost_temporary %}Create and fill its temporary tables again first. {% endif %}{% if paintedwolf.database_lost_parameters %}Set its parameters again first. {% endif %}{% if paintedwolf.database_lost_functions %}These functions lose their value in a new run. From that statement on, write the value instead of the call until a statement changes it: {{ paintedwolf.database_lost_functions }}. {% endif %}{% endif %}{% endif %}{{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: missing-filter
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT * FROM source_diff`'
+      database_relation: source_diff
+      records_required: path
+      records_example: "SELECT r.* FROM (SELECT path AS v0, parent_version_id AS v1, version_id AS v2 FROM source_changes WHERE path IS NOT NULL AND parent_version_id IS NOT NULL AND version_id IS NOT NULL ORDER BY seq DESC LIMIT 1) AS s0 CROSS JOIN source_diff AS r WHERE r.path = s0.v0 AND r.base_version_id = s0.v1 AND r.head_version_id = s0.v2 LIMIT 20"
+      database_discovery: '"$db/app.db"'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: missing-argument
+    vars:
+      tool: command
+      database_line: 2
+      database_text: '`SELECT * FROM observation_lines`'
+      database_commits: 1
+      database_relation: scan_comparison
+      records_required: new_scan_id
+      records_example: "SELECT r.* FROM (SELECT scan_id AS v0 FROM scan_runs WHERE scan_id IS NOT NULL ORDER BY started_at DESC LIMIT 1) AS s0 CROSS JOIN scan_comparison AS r WHERE r.new_scan_id = s0.v0 LIMIT 20"
+      database_discovery: '"$db/app.db"'
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0
+  - id: facts-empty
+    vars:
+      tool: command

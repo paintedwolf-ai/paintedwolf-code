@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -19,7 +20,7 @@ func TestRecoveryContractSurvivesChildContextsAndMetadata(t *testing.T) {
 		ctx := tools.WithRecoveryContract(t.Context(), "command", toolcontract.Contract{Capabilities: capabilities})
 		ctx = tools.WithRecoveryContract(ctx, "read", toolcontract.Contract{})
 		err := bp.RejectObservation(ctx, "command", "fixture", map[string]any{}, &toolrejection.ToolReject{
-			Code: "SANDBOX_CAPABILITY_REQUEST_INVALID", Data: map[string]any{
+			Code: policycode.SandboxCapabilityRequestInvalid, Data: map[string]any{
 				"tool": "http_request", "capability_request_fields": []string{"host_execution"},
 				"supports_local_listen": true,
 			},

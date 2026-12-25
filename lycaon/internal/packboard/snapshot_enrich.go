@@ -2,8 +2,8 @@ package packboard
 
 import (
 	"context"
+	"log/slog"
 
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,16 +87,16 @@ func EnrichSnapshotOverlay(
 }
 
 // ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.
-func ChangedSummariesFromSnapshot(snap api.BoardSnapshot) map[string]workercompletion.ChangedPathSummary {
+func ChangedSummariesFromSnapshot(snap api.BoardSnapshot) map[string]api.ChangedPathSummary {
 	if snap.Workers == nil {
 		return nil
 	}
-	raw, _ := (*snap.Workers)["changed_summaries"].(map[string]workercompletion.ChangedPathSummary)
+	raw, _ := (*snap.Workers)["changed_summaries"].(map[string]api.ChangedPathSummary)
 	return raw
 }
 
 // EnrichSnapshotChangedSummaries attaches stored changed-path summaries for board rendering.
-func EnrichSnapshotChangedSummaries(snap *api.BoardSnapshot, lookup func(jobID string) (*workercompletion.ChangedPathSummary, bool)) {
+func EnrichSnapshotChangedSummaries(snap *api.BoardSnapshot, lookup func(jobID string) (*api.ChangedPathSummary, bool)) {
 	if snap == nil || lookup == nil {
 		return
 	}
@@ -104,7 +104,7 @@ func EnrichSnapshotChangedSummaries(snap *api.BoardSnapshot, lookup func(jobID s
 	if len(workers) == 0 {
 		return
 	}
-	summaries := make(map[string]workercompletion.ChangedPathSummary)
+	summaries := make(map[string]api.ChangedPathSummary)
 	for _, w := range workers {
 		if w.LatestJobID == "" {
 			continue
@@ -122,14 +122,20 @@ func EnrichSnapshotChangedSummaries(snap *api.BoardSnapshot, lookup func(jobID s
 	(*snap.Workers)["changed_summaries"] = summaries
 }
 
-// EnrichSnapshotReservationsForSession loads active handoff reservations onto a board snapshot.
+// EnrichSnapshotReservationsForSession loads active handoff reservations onto a
+// board snapshot, or notes there that they could not be read.
 func EnrichSnapshotReservationsForSession(
+	ctx context.Context,
 	sessionID string,
 	snap *api.BoardSnapshot,
-	listFn func(string) []api.BoardReservationEntry,
+	listFn func(context.Context, string) ([]api.BoardReservationEntry, error),
 ) {
 	if snap == nil || listFn == nil {
 		return
 	}
-	EnrichSnapshotReservations(snap, listFn(sessionID))
+	rows, err := listFn(ctx, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "board: path reservations unread", "session_id", sessionID, "error", err)
+	}
+	EnrichSnapshotReservations(snap, rows, err != nil)
 }

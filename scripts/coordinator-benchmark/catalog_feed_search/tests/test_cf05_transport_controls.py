@@ -158,7 +158,7 @@ class TestCF05SidecarTransport(unittest.TestCase):
 
     def test_launcher_records_binary_and_disposable_profile_and_cleans_startup_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve(strict=True)
             binary = root / "engine"
             binary.write_bytes(b"isolated engine")
             product = root / "product"

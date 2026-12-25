@@ -4,9 +4,9 @@ import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import type { NoticeIndex } from "../../notices/notice-store.ts";
 import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import type { ProjectRoot } from "../../api/types.ts";
+import type { ProjectPromotion, ProjectRoot } from "../../api/types.ts";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
-import type { ChatListSort, ContextNavItemId } from "../../../shared/app-state-types.ts";
+import type { ChatListSort } from "../../../shared/app-state-types.ts";
 import type { ProjectSummary } from "../../project/project-summary.ts";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-settings-overlay-copy.ts";
 import type {
@@ -18,6 +18,7 @@ import { FocusedSessionList } from "./FocusedSessionList.tsx";
 import { ProjectContextZone } from "./ProjectContextZone.tsx";
 import { ProjectFolderZone } from "./ProjectFolderZone.tsx";
 import { ProjectSwitcherButton } from "./ProjectSwitcherButton.tsx";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type ActiveChat = { projectId: string; sessionId: string | null };
 
@@ -76,9 +77,9 @@ type Props = {
   onOpenConfiguration: () => void;
   configActive: boolean;
   isDraft?: boolean;
-  promotePending?: boolean;
-  promotionPhase?: string;
-  promotionError?: string;
+  promotion?: ProjectPromotion | null;
+  leftoverDraftPath?: string;
+  onShowLeftover?: (path: string) => void;
   onSaveDraft?: () => void;
   onRetryPromotion?: () => void;
   onCancelPromotion?: () => void;
@@ -165,9 +166,9 @@ export function FocusedProjectNav(props: Props) {
                   roots={props.roots}
                   projectId={projectId}
                   isDraft={props.isDraft}
-                  promotePending={props.promotePending}
-                  promotionPhase={props.promotionPhase}
-                  promotionError={props.promotionError}
+                  promotion={props.promotion}
+                  leftoverDraftPath={props.leftoverDraftPath}
+                  onShowLeftover={props.onShowLeftover}
                   onSaveDraft={() => props.onSaveDraft?.()}
                   onRetryPromotion={() => props.onRetryPromotion?.()}
                   onCancelPromotion={() => props.onCancelPromotion?.()}

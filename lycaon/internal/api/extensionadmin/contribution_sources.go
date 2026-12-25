@@ -85,6 +85,9 @@ func (s *Contributions) HandleContributionChoices(w http.ResponseWriter, r *http
 	defer cancel()
 	output, err := s.MCPCalls.CallTool(callContext, mcp.ProjectScope(p.ID, project.PrimaryRootPath(p), project.RootPaths(p)), requirement.ProviderID, step.Source.Tool, args)
 	if err != nil {
+		if s.responses.ConfinementError(w, r, err) {
+			return
+		}
 		s.responses.Logger.WarnContext(r.Context(), "contribution choice source failed", "err", err)
 		s.responses.Fail(w, wire.ApiErrorCodeChoiceSourceFailed, "the choice provider failed")
 		return
@@ -138,6 +141,9 @@ func (s *Contributions) HandleContributionSearch(w http.ResponseWriter, r *http.
 	defer cancel()
 	output, err := s.MCPCalls.CallTool(callContext, mcp.ProjectScope(p.ID, project.PrimaryRootPath(p), project.RootPaths(p)), requirement.ProviderID, source.Tool, map[string]any{"query": query, "limit": source.Query.MaxResults})
 	if err != nil {
+		if s.responses.ConfinementError(w, r, err) {
+			return
+		}
 		s.responses.Logger.WarnContext(r.Context(), "contribution search source failed", "err", err)
 		s.responses.Fail(w, wire.ApiErrorCodeContributionSearchFailed, "the search provider failed")
 		return

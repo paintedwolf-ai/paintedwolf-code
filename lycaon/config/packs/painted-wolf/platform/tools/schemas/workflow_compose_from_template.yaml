@@ -1,4 +1,5 @@
 description: Compose from a bundled template. Returns effective_summary; read prepended coordinator_brief before proposing with state_start.
+path_arguments: []
 schema:
   type: object
   properties:

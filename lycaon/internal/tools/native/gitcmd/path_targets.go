@@ -5,17 +5,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gitargv"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // gitPathTargets follows the already parsed Git subcommand and pathspec
 // boundary. Refs, remote names and messages never become file authority.
-func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
+func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcontract.OperationMode, writes bool, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	_, mutating := mutateForms[argv.Command]
-	if argv.Command == "git clean" && mode == "dry-run" || argv.Command == "git stash" && mode == "show" {
-		mutating = false
-	}
 	// Keep the original field through -C normalization so a reserved
 	// name cannot become an ordinary absolute path beneath the checkout.
 	directory := paths.Cwd().Abs
@@ -24,10 +21,11 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string,
 		if !target.Unresolved && !projectpaths.DeviceOperand(field, write) {
 			return
 		}
+		// A database address keeps its own spelling so its refusal names
+		// the entry, not a path beneath the checkout.
 		if projectpaths.DatabaseAddress(paths, field.Value) {
 			target.Unresolved = true
-		}
-		if !filepath.IsAbs(field.Value) {
+		} else if !filepath.IsAbs(field.Value) {
 			target.Path = filepath.Join(directory, field.Value)
 		}
 		targets = append(targets, target)
@@ -40,29 +38,23 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string,
 			directory = filepath.Join(directory, next.Value)
 		}
 	}
-	if len(parsed.dirs) > 0 && mutating {
+	if len(parsed.dirs) > 0 && writes {
 		addOperand(commandprogram.Field{Value: directory}, true)
 	}
 	operands := argv.Operands()
 	afterDash := operands[len(operands)-len(parsed.afterDash):]
+	if mode.WritesPathspec {
+		for _, path := range afterDash {
+			addOperand(path, true)
+		}
+	}
+	if index := mode.WritesOperand; index != nil && len(operands) > *index {
+		addOperand(operands[*index], true)
+	}
 	switch argv.Command {
 	case "git clean", "git restore", "git rm", "git mv":
 		for _, path := range operands {
-			addOperand(path, true)
-		}
-	case "git checkout":
-		if mode == "paths" {
-			for _, path := range afterDash {
-				addOperand(path, true)
-			}
-		}
-	case "git worktree":
-		if len(operands) > 1 && (operands[0].Value == "add" || operands[0].Value == "remove") {
-			addOperand(operands[1], true)
-		}
-	case "git init":
-		if len(operands) == 1 {
-			addOperand(operands[0], true)
+			addOperand(path, writes)
 		}
 	case "git clone":
 		if len(operands) > 0 {
@@ -72,9 +64,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string,
 				addOperand(path, false)
 			}
 		}
-		if len(operands) > 1 {
-			addOperand(operands[1], true)
-		} else if len(operands) == 1 {
+		if len(operands) == 1 {
 			path := operands[0]
 			path.Value = defaultCloneDirName(path.Value)
 			addOperand(path, true)

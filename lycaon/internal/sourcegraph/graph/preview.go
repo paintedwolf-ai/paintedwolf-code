@@ -58,12 +58,12 @@ func selectNodes(a *analysis) *selection {
 		}
 	}
 	for _, r := range a.rows["calls"] {
-		q.calls[r[5].(string)] = q.defs[r[7].(string)]
-		q.refs[r[5].(string)] = q.nodes[r[7].(string)]
+		q.calls[r[callSite].(string)] = q.defs[r[callCalleeID].(string)]
+		q.refs[r[callSite].(string)] = q.nodes[r[callCalleeID].(string)]
 	}
 	for _, r := range a.rows["refs"] {
-		if target, ok := r[2].(string); ok {
-			q.refs[r[0].(string)] = q.nodes[target]
+		if target, ok := r[refTarget].(string); ok {
+			q.refs[r[refID].(string)] = q.nodes[target]
 		}
 	}
 	return q
@@ -92,7 +92,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	if s.partial {
-		return refusal("incomplete_inventory")
+		return refusal(relation.IncompleteInventory)
 	}
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
@@ -113,11 +113,11 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	var scoped location
 	if !before.live.editable() {
 		if in.Rename == nil {
-			return refusal("incomplete_source")
+			return refusal(relation.IncompleteSource)
 		}
 		target := q.defs[in.Rename.DefinitionID]
 		if !q.privateTarget(before.live, target) {
-			return refusal("incomplete_source")
+			return refusal(relation.IncompleteSource)
 		}
 		scoped = target.location()
 	}
@@ -158,10 +158,10 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		d := checked.docs[scoped.path]
 		target := d.definitions[scoped.index]
 		if target.name != in.Rename.NewName || !checked.privateTarget(after.live, target) {
-			return refusal("incomplete_recheck")
+			return refusal(relation.IncompleteRecheck)
 		}
 	} else if !after.live.editable() {
-		return refusal("incomplete_recheck")
+		return refusal(relation.IncompleteRecheck)
 	}
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
@@ -180,8 +180,8 @@ func (a *analysis) editable() bool {
 	if len(a.omissions) > 0 || len(a.rows["unresolved_calls"]) > 0 {
 		return false
 	}
-	for _, r := range a.rows["coverage"] {
-		if r[2] != int64(1) {
+	for _, c := range a.counts {
+		if c.partial {
 			return false
 		}
 	}

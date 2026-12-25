@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
@@ -217,7 +217,7 @@ func TestVerificationAttemptBudgetSurvivesConcurrentEdits(t *testing.T) {
 	mgr, sess, history, _ := verifyGateHarness(t, "project-check")
 	for range sessionverification.MaxAttemptsPerRun {
 		recordCommand(t, mgr, sess, "project-check", 1)
-		repochange.Advance(sess.WorkspacePath)
+		repochangetest.Touch(t, sess.WorkspacePath)
 	}
 	passed, repair, exhausted := mgr.Verification.GateState(context.Background(), sess, history)
 	if passed || repair || !exhausted {
@@ -235,7 +235,7 @@ func TestBeforeFinishReadsVerificationFromTheDraft(t *testing.T) {
 		draft := guidance.ParseCloseoutDraft(markdown, citationmd.Options{})
 		reject, blocked := mgr.Coordinator.Guards.BeforeFinish(t.Context(), sess, history, markdown, draft, "implement_investigate", true, nil, true)
 		if reject != nil {
-			return reject.Code(), blocked
+			return reject.Code().String(), blocked
 		}
 		return "", blocked
 	}

@@ -21,6 +21,16 @@ const (
 	ChangedEntryKindSymlink   ChangedEntryKind = "symlink"
 )
 
+// ParseChangedEntryKind refuses any value outside the declared kinds.
+func ParseChangedEntryKind(raw string) (ChangedEntryKind, error) {
+	switch kind := ChangedEntryKind(raw); kind {
+	case ChangedEntryKindFile, ChangedEntryKindDirectory, ChangedEntryKindSymlink:
+		return kind, nil
+	default:
+		return "", fmt.Errorf("unknown changed entry kind %q", raw)
+	}
+}
+
 // ChangedEntry is one manifest entry reaching changed-path summarization.
 type ChangedEntry struct {
 	Path    string
@@ -35,52 +45,13 @@ const (
 	MaxChangedPathSummaryBytes = 4096
 )
 
-// ChangedPathSummary is the bounded form of a changed-entry list.
-type ChangedPathSummary struct {
-	Files              int                `json:"files"`
-	Deleted            int                `json:"deleted"`
-	Directories        int                `json:"directories"`
-	Groups             []ChangedPathGroup `json:"groups,omitempty"`
-	GroupsOmitted      int                `json:"groups_omitted,omitempty"`
-	GroupsOmittedFiles int                `json:"groups_omitted_files,omitempty"`
-	Sample             []string           `json:"sample,omitempty"`
-	Omitted            int                `json:"omitted,omitempty"`
-	PathsRef           string             `json:"paths_ref,omitempty"`
-}
-
-// ChangedPathGroup summarizes changed files under one top-level path segment.
-type ChangedPathGroup struct {
-	Segment string `json:"segment"`
-	Files   int    `json:"files"`
-	InScope int    `json:"in_scope"`
-}
-
-// Empty reports whether the summary carries no changed entries or manifest reference.
-func (s ChangedPathSummary) Empty() bool {
-	return s.Files == 0 && s.Deleted == 0 && s.Directories == 0 &&
-		len(s.Groups) == 0 && s.GroupsOmitted == 0 && s.GroupsOmittedFiles == 0 &&
-		len(s.Sample) == 0 && s.Omitted == 0 && s.PathsRef == ""
-}
-
-// Clone returns a deep copy of s.
-func (s ChangedPathSummary) Clone() *ChangedPathSummary {
-	cp := s
-	if len(s.Groups) > 0 {
-		cp.Groups = append([]ChangedPathGroup(nil), s.Groups...)
-	}
-	if len(s.Sample) > 0 {
-		cp.Sample = append([]string(nil), s.Sample...)
-	}
-	return &cp
-}
-
 // WithPathsRef attaches pathsRef and re-fits sample and groups if needed so the
 // serialized ChangedPathSummary stays within MaxChangedPathSummaryBytes while
 // preserving I3 exact accounting.
-func (s ChangedPathSummary) WithPathsRef(pathsRef string) ChangedPathSummary {
+func WithPathsRef(s api.ChangedPathSummary, pathsRef string) api.ChangedPathSummary {
 	cp := *s.Clone()
 	cp.PathsRef = pathsRef
-	fits := func(c ChangedPathSummary) bool {
+	fits := func(c api.ChangedPathSummary) bool {
 		raw, err := json.Marshal(c)
 		return err == nil && len(raw) <= MaxChangedPathSummaryBytes
 	}
@@ -100,46 +71,37 @@ func (s ChangedPathSummary) WithPathsRef(pathsRef string) ChangedPathSummary {
 	return cp
 }
 
-// ChangedEntriesFromPaths converts legacy path-only lists into file entries.
-func ChangedEntriesFromPaths(paths []string) []ChangedEntry {
-	if len(paths) == 0 {
-		return nil
-	}
-	out := make([]ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		out = append(out, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-	}
-	return out
-}
-
 // SummarizeChangedEntries computes the bounded summary of changed manifest entries.
-// It is a pure function of entries (path, kind, deletion) and the job's suggested paths.
-func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) ChangedPathSummary {
-	return summarizeEntries(entries, suggested, 0, "")
+// It is a pure function of entries (path, kind, deletion) and the job's suggested
+// paths, and refuses an entry of unknown kind.
+func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) (api.ChangedPathSummary, error) {
+	return SummarizeChangedEntriesUnder(entries, suggested, "")
 }
 
 // SummarizeChangedEntriesUnder computes the bounded summary of changed manifest entries,
 // grouping files beneath folderPrefix by their next path segment.
-func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, folderPrefix string) ChangedPathSummary {
-	return summarizeEntries(entries, suggested, 0, folderPrefix)
-}
-
-// SummarizePartialChangedPaths summarizes a truncated path list alongside the
-// count of paths omitted before summarization. It preserves the known total,
-// accounts for unknown omitted files under GroupsOmitted/GroupsOmittedFiles so
-// I3 holds strictly, and fits groups and sample within MaxChangedPathSummaryBytes.
-func SummarizePartialChangedPaths(shown []string, omitted int) ChangedPathSummary {
-	if omitted < 0 {
-		omitted = 0
+func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, folderPrefix string) (api.ChangedPathSummary, error) {
+	cleaned, err := cleanChangedEntries(entries)
+	if err != nil {
+		return api.ChangedPathSummary{}, err
 	}
-	return summarizeEntries(ChangedEntriesFromPaths(shown), nil, omitted, "")
+	return summarizeEntries(cleaned, suggested, folderPrefix), nil
 }
 
-func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmittedFiles int, folderPrefix string) ChangedPathSummary {
+// summarizeChangedPaths summarizes path-only observations, which are files.
+func summarizeChangedPaths(paths []string) api.ChangedPathSummary {
+	entries := make([]ChangedEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+	}
+	cleaned, _ := cleanChangedEntries(entries)
+	return summarizeEntries(cleaned, nil, "")
+}
+
+func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
 	folderPrefix = cleanChangedPath(folderPrefix)
-	cleaned := cleanChangedEntries(entries)
-	if len(cleaned) == 0 && unknownOmittedFiles == 0 {
-		return ChangedPathSummary{}
+	if len(cleaned) == 0 {
+		return api.ChangedPathSummary{}
 	}
 
 	// Mark every proper ancestor directory that has at least one changed descendant.
@@ -169,8 +131,8 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 		}
 		kept = append(kept, e)
 	}
-	if len(kept) == 0 && unknownOmittedFiles == 0 {
-		return ChangedPathSummary{}
+	if len(kept) == 0 {
+		return api.ChangedPathSummary{}
 	}
 
 	inScopeFlags := make([]bool, len(kept))
@@ -184,7 +146,7 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 	groupBySeg := make(map[string]*groupAcc)
 	var groupList []*groupAcc
 
-	files := unknownOmittedFiles
+	files := 0
 	deleted := 0
 	directories := 0
 
@@ -220,16 +182,12 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 		return groupList[i].firstIdx < groupList[j].firstIdx
 	})
 
-	unknownGroups := 0
-	if unknownOmittedFiles > 0 {
-		unknownGroups = 1
-	}
 	totalKept := files + directories
-	summary := ChangedPathSummary{
+	summary := api.ChangedPathSummary{
 		Files:              files,
 		Deleted:            deleted,
 		Directories:        directories,
-		GroupsOmitted:      len(groupList) + unknownGroups,
+		GroupsOmitted:      len(groupList),
 		GroupsOmittedFiles: files,
 		Omitted:            totalKept,
 	}
@@ -240,19 +198,19 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 		if len(summary.Groups) >= MaxChangedPathGroups {
 			break
 		}
-		g := ChangedPathGroup{
+		g := api.ChangedPathGroup{
 			Segment: acc.segment,
 			Files:   acc.files,
 			InScope: acc.inScope,
 		}
-		candGroups := slices.Concat(summary.Groups, []ChangedPathGroup{g})
+		candGroups := slices.Concat(summary.Groups, []api.ChangedPathGroup{g})
 		rawGroups, err := json.Marshal(candGroups)
 		if err != nil || len(rawGroups) > groupBudget {
 			break
 		}
 		cand := summary
 		cand.Groups = candGroups
-		cand.GroupsOmitted = (len(groupList) - len(candGroups)) + unknownGroups
+		cand.GroupsOmitted = len(groupList) - len(candGroups)
 		cand.GroupsOmittedFiles -= g.Files
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > MaxChangedPathSummaryBytes {
@@ -300,9 +258,9 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 	return summary
 }
 
-func cleanChangedEntries(entries []ChangedEntry) []ChangedEntry {
+func cleanChangedEntries(entries []ChangedEntry) ([]ChangedEntry, error) {
 	if len(entries) == 0 {
-		return nil
+		return nil, nil
 	}
 	seen := make(map[string]struct{}, len(entries))
 	out := make([]ChangedEntry, 0, len(entries))
@@ -315,9 +273,9 @@ func cleanChangedEntries(entries []ChangedEntry) []ChangedEntry {
 			continue
 		}
 		seen[p] = struct{}{}
-		kind := e.Kind
-		if kind == "" {
-			kind = ChangedEntryKindFile
+		kind, err := ParseChangedEntryKind(string(e.Kind))
+		if err != nil {
+			return nil, fmt.Errorf("changed path %q: %w", p, err)
 		}
 		out = append(out, ChangedEntry{
 			Path:    p,
@@ -325,7 +283,7 @@ func cleanChangedEntries(entries []ChangedEntry) []ChangedEntry {
 			Deleted: e.Deleted,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func cleanChangedPath(raw string) string {
@@ -373,12 +331,14 @@ func matchesSuggested(p string, suggested []string) bool {
 
 // BuildWorkerCompletionProofWithEntries compiles host proof from child history
 // and manifest entries, computing and storing the changed-path summary once.
+// An entry of unknown kind leaves the proof dirty without a summary and returns
+// the refusal.
 func BuildWorkerCompletionProofWithEntries(
 	childMessages []api.Message,
 	entries []ChangedEntry,
 	suggested []string,
 	currentRevision SourceRevision,
-) WorkerCompletionProof {
+) (WorkerCompletionProof, error) {
 	var paths []string
 	if len(entries) > 0 {
 		paths = make([]string, 0, len(entries))
@@ -388,35 +348,33 @@ func BuildWorkerCompletionProofWithEntries(
 			}
 		}
 	}
-	proof := BuildWorkerCompletionProof(childMessages, paths, currentRevision)
+	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
+	proof.ChangedPaths = paths
 	if len(entries) > 0 {
-		summary := SummarizeChangedEntries(entries, suggested)
+		summary, err := SummarizeChangedEntries(entries, suggested)
+		if err != nil {
+			proof.WorkspaceDirty = true
+			return proof, err
+		}
 		if !summary.Empty() {
 			proof.Changed = &summary
 			proof.WorkspaceDirty = true
 		}
 	}
-	return proof
+	return proof, nil
 }
 
-// EffectiveChangedSummary returns the stored changed-path summary, falling back
-// to a summary of ChangedPaths when only legacy path strings were populated.
-func (p WorkerCompletionProof) EffectiveChangedSummary() *ChangedPathSummary {
+// EffectiveChangedSummary returns a copy of the stored changed-path summary,
+// or nil when none is recorded.
+func (p WorkerCompletionProof) EffectiveChangedSummary() *api.ChangedPathSummary {
 	if p.Changed != nil && !p.Changed.Empty() {
 		return p.Changed.Clone()
 	}
-	if len(p.ChangedPaths) == 0 {
-		return nil
-	}
-	summary := SummarizeChangedEntries(ChangedEntriesFromPaths(p.ChangedPaths), nil)
-	if summary.Empty() {
-		return nil
-	}
-	return &summary
+	return nil
 }
 
 // FormatChangedPathSummaryLines renders totals, groups, and sample lines for the host digest.
-func FormatChangedPathSummaryLines(s ChangedPathSummary) []string {
+func FormatChangedPathSummaryLines(s api.ChangedPathSummary) []string {
 	if s.Empty() {
 		return nil
 	}
@@ -446,7 +404,7 @@ func FormatChangedPathSummaryLines(s ChangedPathSummary) []string {
 }
 
 // FormatChangedPathSummaryInline renders a single-line bounded summary for board orientation.
-func FormatChangedPathSummaryInline(s ChangedPathSummary) string {
+func FormatChangedPathSummaryInline(s api.ChangedPathSummary) string {
 	if s.Empty() {
 		return ""
 	}

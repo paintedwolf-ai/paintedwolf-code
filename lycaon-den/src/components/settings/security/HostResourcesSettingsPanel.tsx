@@ -33,6 +33,7 @@ import { SettingsListPanel } from "../SettingsListPanel.tsx";
 import { SettingsListRow } from "../SettingsListRow.tsx";
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
 import { overlayRel } from "../../../platform/files/overlay-dir.ts";
+import { HOST_RESOURCE_HOST_SUPPORT, HOST_RESOURCE_STATUS } from "../../../api/vocab.generated.ts";
 
 type Props = { client: LycaonClient; embedded?: boolean };
 
@@ -71,9 +72,9 @@ const PROMPT_LABEL = {
 } as const;
 
 function statusSummary(resource: HostResource): string {
-  if (resource.host_support === "not_applicable") return "Not applicable on this platform";
-  if (resource.host_support === "unsupported") return "Host boundary does not support this route";
-  if (resource.status === "available" && resource.connections.length > 0) {
+  if (resource.host_support === HOST_RESOURCE_HOST_SUPPORT.NOT_APPLICABLE) return "Not applicable on this platform";
+  if (resource.host_support === HOST_RESOURCE_HOST_SUPPORT.UNSUPPORTED) return "Host boundary does not support this route";
+  if (resource.status === HOST_RESOURCE_STATUS.AVAILABLE && resource.connections.length > 0) {
     return resource.connections
       .map((item) => item.transport ? TRANSPORT_LABEL[item.transport] : CONNECTION_LABEL[item.mode])
       .join(" · ");
@@ -155,7 +156,7 @@ export function HostResourcesSettingsPanel(props: Props) {
   });
   const availableCount = createMemo(
     () => resources().filter(
-      (item) => item.status === "available" && item.host_support === "supported",
+      (item) => item.status === HOST_RESOURCE_STATUS.AVAILABLE && item.host_support === HOST_RESOURCE_HOST_SUPPORT.SUPPORTED,
     ).length,
   );
 
@@ -237,7 +238,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                 <SettingsListGroup
                   label={group.category}
                   meta={`${group.entries.filter(
-                    (item) => item.status === "available" && item.host_support === "supported",
+                    (item) => item.status === HOST_RESOURCE_STATUS.AVAILABLE && item.host_support === HOST_RESOURCE_HOST_SUPPORT.SUPPORTED,
                   ).length} of ${group.entries.length}`}
                 >
                   <For each={group.entries}>
@@ -246,7 +247,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                         testId={`resource-row-${resource.id}`}
                         selected={resource.id === selectedId()}
                         variant={
-                          resource.status === "unknown" || resource.host_support === "unsupported"
+                          resource.status === HOST_RESOURCE_STATUS.UNKNOWN || resource.host_support === HOST_RESOURCE_HOST_SUPPORT.UNSUPPORTED
                             ? "warning"
                             : "default"
                         }

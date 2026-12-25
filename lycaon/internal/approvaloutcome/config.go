@@ -2,22 +2,21 @@
 package approvaloutcome
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Stable outcome codes identify catalog entries.
-const (
-	CodeApprovalDenied   = "approval_denied"
-	CodeApprovalExpired  = "approval_expired"
-	CodeApprovalCanceled = "approval_canceled"
-)
-
-// requiredCodes must carry rendered copy.
-var requiredCodes = []string{CodeApprovalDenied, CodeApprovalExpired, CodeApprovalCanceled}
+// RequiredCodes returns the stock outcomes an overlay must retain.
+// Extra overlay entries are not host decisions.
+func RequiredCodes() []string {
+	return policycode.Strings(policycode.ApprovalOutcomes())
+}
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {
@@ -26,8 +25,10 @@ type Config struct {
 
 // Entry is one outcome row keyed by a stable code.
 type Entry struct {
-	Message   string          `yaml:"message"`
-	Scenarios []ScenarioEntry `yaml:"scenarios"`
+	// UIVisibility is how Den shows a tool result carrying the outcome.
+	UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
+	Message      string                     `yaml:"message"`
+	Scenarios    []ScenarioEntry            `yaml:"scenarios"`
 }
 
 // ScenarioEntry is a contract-test fixture for rendered outcome copy.
@@ -54,21 +55,36 @@ func Load() (*Config, error) {
 
 // Validate checks catalog structure and render scenarios.
 func Validate(cfg *Config) error {
-	if cfg == nil {
-		return fmt.Errorf("approval outcome config is nil")
+	if err := ValidateRows(context.Background(), cfg); err != nil {
+		return err
 	}
-	for _, code := range requiredCodes {
+	for _, code := range RequiredCodes() {
 		if _, ok := cfg.Outcomes[code]; !ok {
 			return fmt.Errorf("approval_outcomes: required code %q missing", code)
 		}
 	}
+	return nil
+}
+
+// ValidateRows checks the catalog independently of generated membership.
+// The generator reads the embedded rows before runtime overlays are applied.
+func ValidateRows(ctx context.Context, cfg *Config) error {
+	if cfg == nil || len(cfg.Outcomes) == 0 {
+		return fmt.Errorf("approval outcomes are required")
+	}
 	codes := make([]string, 0, len(cfg.Outcomes))
 	for code := range cfg.Outcomes {
+		if code == "" || strings.TrimSpace(code) != code {
+			return fmt.Errorf("invalid approval outcome identifier %q", code)
+		}
 		codes = append(codes, code)
 	}
 	sort.Strings(codes)
 	for _, code := range codes {
 		entry := cfg.Outcomes[code]
+		if entry.UIVisibility != api.ToolResultUiVisibilityNormal && entry.UIVisibility != api.ToolResultUiVisibilityBenign {
+			return fmt.Errorf("approval_outcomes.%q: ui_visibility %q is not a tool result visibility", code, entry.UIVisibility)
+		}
 		if strings.TrimSpace(entry.Message) == "" {
 			return fmt.Errorf("approval_outcomes.%q: message is required", code)
 		}
@@ -82,7 +98,7 @@ func Validate(cfg *Config) error {
 			if strings.TrimSpace(sc.ID) == "" {
 				return fmt.Errorf("approval_outcomes.%q: scenario id required", code)
 			}
-			if _, err := renderTemplateChecked(entry.Message, sc.Vars); err != nil {
+			if _, err := renderTemplateChecked(ctx, entry.Message, sc.Vars); err != nil {
 				return fmt.Errorf("approval_outcomes.%q: scenario %q pongo render: %w", code, sc.ID, err)
 			}
 		}

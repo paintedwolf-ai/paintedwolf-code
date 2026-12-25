@@ -76,7 +76,7 @@ func scanPending(deps CoreDeps, ec EvalContext) (bool, error) {
 	if err != nil || scan == nil {
 		return false, err
 	}
-	return scan.Status == api.CodeScanStatusPending || scan.Status == api.CodeScanStatusRunning, nil
+	return scan.Status.IsActive(), nil
 }
 
 func scanStale(deps CoreDeps, ec EvalContext) (bool, error) {
@@ -190,7 +190,7 @@ func scanHasBlockingError(scan *api.CodeScan) bool {
 		return false
 	}
 	for _, g := range scan.Guidance {
-		if strings.EqualFold(strings.TrimSpace(g.Severity), "error") {
+		if g.Severity == api.ScanGuidanceSeverityError {
 			return true
 		}
 	}

@@ -1,153 +1,159 @@
 # Ship entries define provider kinds. Local files define live instances.
 # Models are discovered unless an instance supplies overrides.
-# Thinking rules are ordered; the first match wins.
+# Thinking rules match exact model IDs first, else the longest declared prefix.
 model_thinking:
-  - match: ["glm-5.3-flash", "glm-5p3-flash", "glm-flash-latest"]
+  - prefixes: ["glm-5.3-flash", "glm-5p3-flash", "glm-flash-latest"]
     style: effort_levels
     always_on: true
     # Send supported efforts explicitly; medium rounds down to low.
     effort_levels: {low: low, medium: low, high: high}
     controls: {state: supported, efforts: [low, high, max], default_effort: max}
-  - match: ["kimi-k2p7-code", "kimi-k2.7-code"]
+  - prefixes: ["kimi-k2p7-code", "kimi-k2.7-code"]
     style: thinking_type
     always_on: true
     controls: {state: supported, can_enable: true}
-  - match: ["kimi-k2-instruct"]
+  - prefixes: ["kimi-k2-instruct"]
     style: none
-  - match: ["kimi"]
+  - prefixes: ["kimi"]
     style: thinking_type
     controls: {state: supported, can_enable: true, can_disable: true}
-  - match: ["gpt-oss"]
+  - prefixes: ["gpt-oss"]
     style: effort_levels
     always_on: true
     controls: {state: supported, efforts: [low, medium, high], default_effort: medium}
-  - match: ["muse-glimmer", "muse-spark"]
+  - prefixes: ["muse-glimmer", "muse-spark"]
     style: effort_levels
     controls: {state: supported, efforts: [low, medium, high], can_disable: true, default_effort: medium}
-  - match: ["mistral-large-4", "mistral-large-2610"]
+  - prefixes: ["mistral-large-4", "mistral-large-2610"]
     style: effort_levels
     controls: {state: supported, efforts: [low, medium, high], can_disable: true, default_effort: medium}
-  - match: ["claude-mythos-preview"]
+  - prefixes: ["claude-mythos-preview"]
     style: adaptive
     continuation_policy: require_fields
     always_on: true
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, max], default_effort: high}
-  - match: ["claude-fable", "claude-mythos"]
+  - prefixes: ["claude-fable", "claude-mythos"]
     style: adaptive
     continuation_policy: require_fields
     always_on: true
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: high}
-  - match: ["claude-sonnet-5"]
+  - prefixes: ["claude-sonnet-5-5", "claude-sonnet-5.5"]
+    style: adaptive
+    continuation_policy: require_fields
+    always_on: true
+    default_on: true
+    controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: high}
+  - prefixes: ["claude-sonnet-5"]
     style: adaptive
     continuation_policy: require_fields
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], can_disable: true, default_effort: high}
-  - match: ["claude-opus-5-5", "claude-opus-5.5"]
+  - prefixes: ["claude-opus-5-5", "claude-opus-5.5"]
     style: adaptive
     continuation_policy: require_fields
     always_on: true
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: medium}
-  - match: ["claude-opus-4-7", "claude-opus-4.7", "claude-opus-4-8", "claude-opus-4.8", "claude-opus-5"]
+  - prefixes: ["claude-opus-4-7", "claude-opus-4.7", "claude-opus-4-8", "claude-opus-4.8", "claude-opus-5"]
     style: adaptive
     continuation_policy: require_fields
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], can_disable: true, default_effort: high}
-  - match: ["claude-opus-4-6", "claude-opus-4.6", "claude-sonnet-4-6", "claude-sonnet-4.6"]
+  - prefixes: ["claude-opus-4-6", "claude-opus-4.6", "claude-sonnet-4-6", "claude-sonnet-4.6"]
     style: adaptive
     continuation_policy: require_fields
     controls: {state: supported, efforts: [low, medium, high, max], can_disable: true, default_effort: high}
-  - match: ["claude-sonnet-4", "claude-opus-4", "claude-haiku-4-5", "claude-haiku-4.5", "claude-3-7"]
+  - prefixes: ["claude-sonnet-4", "claude-opus-4", "claude-haiku-4-5", "claude-haiku-4.5", "claude-3-7"]
     style: budget_tokens
     continuation_policy: require_fields
     controls: {state: supported, can_disable: true, budget: {min: 1024}}
-  - match: ["claude"]
+  - prefixes: ["claude"]
     style: budget_tokens
     continuation_policy: require_fields
   # Every model's content channel is read for <think> tags; a rule declares
   # reasoning_markers only for a family whose template uses other tags.
-  - match: ["deepseek-r1", "deepseek-reasoner"]
+  - prefixes: ["deepseek-r1", "deepseek-reasoner"]
     style: none
     always_on: true
-  - match: ["qwen3-235b-a22b-thinking", "qwen3-30b-a3b-thinking", "qwq"]
+  - prefixes: ["qwen3-235b-a22b-thinking", "qwen3-30b-a3b-thinking", "qwq"]
     style: none
     always_on: true
-  - match: ["qwen3"]
+  - prefixes: ["qwen3"]
     style: boolean_think
     controls: {state: supported, can_enable: true, can_disable: true}
   # Native control declarations, not a universal effort ladder.
   # https://developers.openai.com/api/docs/models/gpt-6-astra
-  - match: ["gpt-6-astra"]
+  - prefixes: ["gpt-6-astra"]
     style: effort_levels
     always_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: medium}
-  - match: ["gpt-5.6-sol"]
+  - prefixes: ["gpt-5.6-sol"]
     style: effort_levels
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], can_disable: true, default_effort: medium}
-  - match: ["gpt-5.5-pro"]
+  - prefixes: ["gpt-5.5-pro"]
     style: effort_levels
-  - match: ["gpt-5.5"]
+  - prefixes: ["gpt-5.5"]
     style: effort_levels
     controls: {state: supported, efforts: [low, medium, high, xhigh], can_disable: true, default_effort: medium}
   # https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thinking
-  - match: ["gemini-2.5-flash-lite"]
+  - prefixes: ["gemini-2.5-flash-lite"]
     style: budget_tokens
     controls: {state: supported, efforts: [low, medium, high], can_disable: true, budget: {min: 512, max: 24576}}
-  - match: ["gemini-2.5-flash"]
+  - prefixes: ["gemini-2.5-flash"]
     style: budget_tokens
     controls: {state: supported, efforts: [low, medium, high], can_disable: true, budget: {min: 1, max: 24576}}
-  - match: ["gemini-2.5-pro"]
+  - prefixes: ["gemini-2.5-pro"]
     style: budget_tokens
     always_on: true
     controls: {state: supported, efforts: [low, medium, high], budget: {min: 128, max: 32768}}
-  - match: ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.1-pro"]
+  - prefixes: ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.1-pro"]
     style: effort_levels
     always_on: true
     controls: {state: supported, efforts: [low, medium, high]}
-  - match: ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image"]
+  - prefixes: ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image"]
     style: effort_levels
     always_on: true
     effort_levels: {low: minimal, medium: high, high: high}
     controls: {state: supported, efforts: [minimal, high]}
-  - match: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3-flash"]
+  - prefixes: ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3-flash"]
     style: effort_levels
     always_on: true
     controls: {state: supported, efforts: [minimal, low, medium, high]}
-  - match: ["gemini-3-pro-image"]
+  - prefixes: ["gemini-3-pro-image"]
     style: effort_levels
     always_on: true
     effort_levels: {low: high, medium: high, high: high}
     controls: {state: supported, efforts: [high]}
-  - match: ["gemini-3-pro"]
+  - prefixes: ["gemini-3-pro"]
     style: effort_levels
     always_on: true
     effort_levels: {low: low, medium: high, high: high}
     controls: {state: supported, efforts: [low, high]}
-  - match: ["gemini"]
+  - prefixes: ["gemini"]
     style: effort_levels
 
-# Cutoff rules are ordered; the first match wins.
+# Cutoff rules match exact model IDs first, else the longest declared prefix.
 model_cutoff: []
 
-# Hold and cooldown after a provider slot stops serving. A slot closes on an
-# overload, on silence, and on an unreachable host: all three mean the next
-# request to that slot is not worth sending yet.
+# Capacity retry schedule and per-slot cooldown. All providers share the host
+# capacity retry window and backoff; per-provider profiles declare only the
+# status codes and wait headers their protocol uses.
 provider_capacity:
-  hold:
-    max_holds: 2
-    wait_ms: [20000, 20000]
-    max_wait_ms: 45000
+  retry:
+    window_ms: 300000
+    initial_backoff_ms: 2000
+    max_backoff_ms: 60000
   cooldown:
     overloaded_ms: 30000
     # Silence costs the whole response-header bound before we learn anything,
     # so the slot rests longer than it does after a 503.
     silent_ms: 60000
 
-# Prompt-cache policy. Each provider kind names a profile, and the ordered
-# model_prompt_cache rules refine it per model family: the first rule that
-# names the profile and matches the model wins, and its fields replace the
-# profile's. mode is how the provider keeps a prefix. lifetime is what an
+# Prompt-cache policy. Each provider kind names a profile, and
+# model_prompt_cache rules refine it per model family: an exact model ID wins,
+# otherwise the longest matching prefix for the profile wins, and its fields
+# replace the profile's. mode is how the provider keeps a prefix. lifetime is what an
 # explicit-breakpoint request asks for on the standing prefix and on history;
 # each hit refreshes it. cold_after is how long an idle prefix probably
 # survives when the request sets no lifetime, from the provider's documents or
@@ -160,9 +166,17 @@ prompt_cache_profiles:
   # The standing prefix changes only when the host re-decides it, so it takes
   # the 1h lifetime and survives a person's pause; writes cost 2x rather than
   # 1.25x. History grows on every call and takes 5m.
+  # A request takes "up to 4 cache breakpoints"; lookup "checks at most 20
+  # positions for each breakpoint, counting the breakpoint itself as the
+  # first". The minimum cacheable prefix is per model, in the rules below.
   anthropic:
     mode: explicit_breakpoints
     lifetime: {standing: 1h, history: 5m}
+    bridge: &claude_bridge
+      max_slots: 4
+      lookback: 20
+      collapse_tool_runs: true
+      min_prefix_tokens: unpublished
   # Converse caches implicitly, best effort; the rules below give checkpoints
   # to the model families that take them.
   bedrock:
@@ -220,34 +234,62 @@ prompt_cache_profiles:
     mode: local_kv
 
 model_prompt_cache:
+  # Minimum cacheable prompt length per Claude model, from
+  # https://platform.claude.com/docs/en/build-with-claude/prompt-caching.
+  # A family substring sits after every more specific id it contains. Claude
+  # Sonnet 4.5, Sonnet 4, Opus 4 and the 3.x models are no longer listed there;
+  # they keep the minimums that page gave while it listed them.
+  - profiles: [anthropic]
+    prefixes: ["claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    min_prefix_tokens: 512
+  - profiles: [anthropic]
+    prefixes: ["claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5"]
+    min_prefix_tokens: 4096
+  - profiles: [anthropic]
+    prefixes: ["claude-opus-4-7", "claude-mythos-preview", "claude-3-5-haiku", "claude-3-haiku"]
+    min_prefix_tokens: 2048
+  - profiles: [anthropic]
+    prefixes:
+      - claude-opus-4-8
+      - claude-sonnet-5
+      - claude-sonnet-4-6
+      - claude-sonnet-4-5
+      - claude-opus-4-1
+      - claude-opus-4-0
+      - claude-opus-4-2025
+      - claude-sonnet-4-0
+      - claude-sonnet-4-2025
+      - claude-3-7-sonnet
+      - claude-3-5-sonnet
+      - claude-3-opus
+    min_prefix_tokens: 1024
   # OpenAI's explicit-breakpoint line, from gpt-5.6; entries stay at least 30
   # minutes after their last use.
   - profiles: [openai]
-    match: ["gpt-5.6", "gpt-5.7", "gpt-5.8", "gpt-5.9", "gpt-6", "gpt-7"]
+    prefixes: ["gpt-5.6", "gpt-5.7", "gpt-5.8", "gpt-5.9", "gpt-6", "gpt-7"]
     marker: prompt_cache_breakpoint
     cold_after: 30m
   # Extended retention keeps entries "around 30 minutes", up to 24 hours.
   - profiles: [openai, azure]
-    match: ["gpt-4.1", "gpt-5.1", "gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5", "gpt-5-codex", "gpt-5-chat"]
-    exact: ["gpt-5"]
+    prefixes: ["gpt-4.1", "gpt-5.1", "gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5", "gpt-5-codex", "gpt-5-chat"]
+    models: ["gpt-5"]
     retention: 24h
     cold_after: 30m
   # OpenRouter ids are vendor/model; the vendor decides the marker spelling.
   - profiles: [openrouter]
-    match: ["openai/gpt-5.6", "openai/gpt-5.7", "openai/gpt-5.8", "openai/gpt-5.9", "openai/gpt-6", "openai/gpt-7"]
+    prefixes: ["openai/gpt-5.6", "openai/gpt-5.7", "openai/gpt-5.8", "openai/gpt-5.9", "openai/gpt-6", "openai/gpt-7"]
     marker: prompt_cache_breakpoint
   - profiles: [openrouter]
-    match: ["anthropic/"]
+    prefixes: ["anthropic/"]
     marker: cache_control
-    request_marker: true
     cold_after: 5m
   - profiles: [openrouter]
-    match: ["google/gemini", "qwen/"]
+    prefixes: ["google/gemini", "qwen/"]
     marker: cache_control
   # https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
   # Claude releases before 3.5 Sonnet v2 reject cache checkpoints.
   - profiles: [bedrock]
-    match:
+    prefixes:
       - anthropic.claude-instant
       - anthropic.claude-v2
       - anthropic.claude-3-haiku
@@ -258,21 +300,60 @@ model_prompt_cache:
     mode: automatic_prefix
   # These take checkpoints with the 5m lifetime only.
   - profiles: [bedrock]
-    match: ["anthropic.claude-3-7-sonnet", "anthropic.claude-3-5-sonnet-20241022"]
+    prefixes: ["anthropic.claude-3-7-sonnet", "anthropic.claude-3-5-sonnet-20241022"]
     mode: explicit_breakpoints
     lifetime: {standing: 5m, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 1024
+  # Bedrock's supported-models table gives the minimum tokens per checkpoint;
+  # Opus 4.7 needs more on Bedrock than on the Claude API. Sonnet 4.5, Sonnet
+  # 4 and Opus 4 and 4.1 are no longer in that table and keep the Claude API
+  # minimums.
   - profiles: [bedrock]
-    match: ["anthropic.claude-"]
+    prefixes: ["anthropic.claude-fable-5", "anthropic.claude-mythos-5", "anthropic.claude-opus-5", "anthropic.claude-sonnet-5-5", "anthropic.claude-haiku-5-5"]
     mode: explicit_breakpoints
     lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 512
+  - profiles: [bedrock]
+    prefixes: ["anthropic.claude-opus-4-7", "anthropic.claude-opus-4-6", "anthropic.claude-opus-4-5", "anthropic.claude-haiku-4-5"]
+    mode: explicit_breakpoints
+    lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 4096
+  - profiles: [bedrock]
+    prefixes:
+      - anthropic.claude-opus-4-8
+      - anthropic.claude-sonnet-5
+      - anthropic.claude-sonnet-4-6
+      - anthropic.claude-sonnet-4-5
+      - anthropic.claude-opus-4-1
+      - anthropic.claude-opus-4-2025
+      - anthropic.claude-sonnet-4-2025
+    mode: explicit_breakpoints
+    lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 1024
+  - profiles: [bedrock]
+    prefixes: ["anthropic.claude-"]
+    mode: explicit_breakpoints
+    lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
   # Nova caches only at explicit checkpoints, fixes their lifetime itself, and
   # rejects a checkpoint that names one; Converse does not cache Nova prefixes
   # on its own. Probed 2026-09-30: a bare cachePoint wrote and then read the
-  # prefix on Nova 2 Lite, and a ttl of 5m was refused.
+  # prefix on Nova 2 Lite, and a ttl of 5m was refused. Bedrock's table gives
+  # 4 checkpoints, a 1K-token minimum and "a maximum of 20K tokens for prompt
+  # caching".
   - profiles: [bedrock]
-    match: ["amazon.nova-"]
+    prefixes: ["amazon.nova-"]
     mode: explicit_breakpoints
     cold_after: 5m
+    bridge:
+      max_slots: 4
+      lookback: 0
+      min_prefix_tokens: 1000
+      max_prefix_tokens: 20000
 
 # Retry profiles are service-class policy. Every hosted profile retries the
 # bounded transient set; a provider selects a longer schedule or extra statuses
@@ -329,9 +410,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [Retry-After, retry-after-ms]
   hosted-gateway:
@@ -344,9 +422,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [x-ratelimit-reset, Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [x-ratelimit-reset, Retry-After, retry-after-ms]
   hosted-adaptive-model:
@@ -362,9 +437,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [x-ratelimit-reset, Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [Retry-After]
   hosted-patient:
@@ -377,9 +449,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [Retry-After, retry-after-ms]
   hosted-anthropic:
@@ -392,9 +461,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503, 529]
         wait_headers: [Retry-After]
   hosted-request-timeout:
@@ -407,9 +473,6 @@ http_retry_profiles:
       statuses: [429, 408, 500, 502, 504]
       wait_headers: [retry-after-ms, Retry-After]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [retry-after-ms, Retry-After]
   local-runtime:
@@ -422,9 +485,6 @@ http_retry_profiles:
       statuses: [429]
       wait_headers: [Retry-After]
       capacity:
-        max_retries: 1
-        max_wait_ms: 5000
-        backoff_ms: [2000]
         statuses: [503]
         wait_headers: [Retry-After]
       # Retry startup failures and terminal responses with no usable output;
@@ -444,8 +504,8 @@ http_retry_profiles:
       statuses: [429]
       wait_headers: [Retry-After]
       capacity:
-        max_retries: 0
         statuses: [503]
+        wait_headers: [Retry-After]
 
 providers:
   - id: openai

@@ -2,16 +2,18 @@ package toolpresentation
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CommandResultProjectsStreams reports whether the provider replaces the result envelope with stream text.
 func CommandResultProjectsStreams(tool string) bool {
-	return tool == "command"
+	return tool == toolcontract.ToolCommand
 }
 
 // DecodeCommandResult decodes the outcome bound to a host program receipt.
@@ -30,12 +32,10 @@ func DecodeCommandResult(content string, receipt *api.CommandProgramReceipt) (Co
 	if receipt.StatusCode != nil && *receipt.StatusCode != *state.Status {
 		return CommandResult{}, "", false
 	}
-	switch state.State {
-	case "running", "completed", "rejected", "failed", "interrupted":
-		return state, suffix, true
-	default:
+	if !slices.Contains(api.AllCommandProgramStateValues(), state.State) {
 		return CommandResult{}, "", false
 	}
+	return state, suffix, true
 }
 
 // Streams returns the stdout and stderr displayed in the provider request.
@@ -58,7 +58,7 @@ type CommandResult struct {
 }
 
 type commandResultMetadata struct {
-	State                    string                         `json:"state"`
+	State                    api.CommandProgramState        `json:"state"`
 	Status                   *int                           `json:"status"`
 	Outputs                  []commandStreamMetadata        `json:"outputs,omitempty"`
 	OutputLimit              *api.CommandProgramOutputLimit `json:"output_limit,omitempty"`
@@ -66,6 +66,11 @@ type commandResultMetadata struct {
 	OmittedNonzeroExecutions int                            `json:"omitted_nonzero_executions,omitempty"`
 	CompletedEffects         int                            `json:"completed_effects,omitempty"`
 	UncertainEffects         int                            `json:"uncertain_effects,omitempty"`
+	ChangedFiles             []string                       `json:"changed_files,omitempty"`
+	OmittedChangedFiles      int                            `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath         string                         `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated    bool                           `json:"changed_files_truncated,omitempty"`
+	UnlistedEffects          []string                       `json:"unlisted_effects,omitempty"`
 	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
 	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
 }
@@ -111,7 +116,7 @@ func (p *CommandResult) projectRefusal(messageID string, receipt *api.CommandPro
 		return "", true
 	}
 	if refusal.Code == "" || (receipt.StopCode != "" && refusal.Code != receipt.StopCode) ||
-		(receipt.StopCode == "" && receipt.State != "running") {
+		(receipt.StopCode == "" && receipt.State != api.CommandProgramStateRunning) {
 		return "", false
 	}
 	metadata := &commandRefusalMetadata{Code: refusal.Code, DeliveryFailure: refusal.DeliveryFailure}

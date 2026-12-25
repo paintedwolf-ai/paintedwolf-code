@@ -35,7 +35,7 @@ func TestIsolatedFrameRefusesPrefixAdmissionBeforeDispatchFork(t *testing.T) {
 				defer release()
 			}
 			var refusal *toolcontract.ProgramMemoryLimitError
-			if !errors.As(err, &refusal) || refusal.Account != "state" || child != nil || release != nil {
+			if !errors.As(err, &refusal) || refusal.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState) || child != nil || release != nil {
 				t.Fatalf("prefix %s admitted a frame: child=%v release=%t err=%v", tc.name, child, release != nil, err)
 			}
 			if fixture.log.forks != 0 || memory.InUse().State != 0 {

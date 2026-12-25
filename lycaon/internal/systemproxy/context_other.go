@@ -9,5 +9,5 @@ func CurrentContext(ctx context.Context) (Configuration, error) {
 	if err := ctx.Err(); err != nil {
 		return Configuration{}, err
 	}
-	return Current()
+	return current()
 }

@@ -43,7 +43,7 @@ func TestWatcherOverflowResyncsAndKeepsTheStream(t *testing.T) {
 	defer unbind()
 	before := CurrentEpoch(root)
 	finished := make(chan struct{})
-	go func() { w.loop(t.Context()); close(finished) }()
+	go func() { w.loop(t.Context(), nil); close(finished) }()
 	defer func() { close(w.done); <-finished }()
 	platform.errors <- fsnotify.ErrEventOverflow
 	testutil.WaitFor(t, "the watcher resyncs once", func() bool { return resyncs.Load() == 1 })

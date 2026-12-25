@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -27,14 +28,11 @@ func TestToolResultsRequireSuccessfulStructuredDispatchForEnqueueFeedback(t *tes
 		{"different operation", "read", true, &api.WorkerDispatch{WorkerID: "worker-1"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := &tools.ToolInvocationOut{Dispatch: tc.dispatch, Facts: guidance.ToolResultFacts{}.WithCode("PRODUCER_FACT")}
+			out := &tools.ToolInvocationOut{Dispatch: tc.dispatch, Facts: guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)}
 			output := "worker-1 was queued"
 			got := results.AfterTool(t.Context(), session, tc.tool, map[string]any{"agent_type": "implementer"}, output, tc.succeeded, out)
-			if got != output || !out.Facts.HasCode("PRODUCER_FACT") {
+			if got != output || !out.Facts.HasCode(policycode.ToolOutputTruncated) {
 				t.Fatalf("producer result changed: %q %+v", got, out.Facts)
-			}
-			if out.Facts.HasCode("BANNER_TASK_QUEUED") {
-				t.Fatalf("retired enqueue banner raised: %+v", out.Facts)
 			}
 			if !tc.wantQueued {
 				if out.Completion != nil {
@@ -51,7 +49,7 @@ func TestToolResultsRequireSuccessfulStructuredDispatchForEnqueueFeedback(t *tes
 }
 
 func TestToolResultsWithoutSessionOrRuntimePreserveProducerFacts(t *testing.T) {
-	facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode("PRODUCER_REFUSAL")
+	facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.ToolArgsInvalid)
 	for _, tc := range []struct {
 		results *ToolResults
 		session *api.Session
@@ -68,7 +66,7 @@ func TestToolResultsWithoutSessionOrRuntimePreserveProducerFacts(t *testing.T) {
 
 func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *testing.T) {
 	results := &ToolResults{Policy: &policyfacts.Service{}, Enricher: &guidance.ToolOutputEnricher{}}
-	facts := guidance.ToolResultFacts{}.WithCode("PRODUCER_FACT")
+	facts := guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	completion := &api.ToolCompletion{Operation: "command", State: "parked", ResourceKind: "wait", ResourceID: "lease-1"}
 	output, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
 	if output != "waiting for program" || !reflect.DeepEqual(got, facts) {

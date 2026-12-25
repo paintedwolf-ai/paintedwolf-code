@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +15,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
@@ -64,18 +67,30 @@ type Manifest struct {
 	BlueprintPath string `json:"blueprint_path,omitempty"`
 }
 
+// References publishes, reads and drops checkpoint manifests and their
+// content references.
+type References interface {
+	PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
+	ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error)
+	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
+	DropCheckpoint(ctx context.Context, session, anchor string) error
+}
+
 // Store keeps pre-images outside the project tree.
 type Store struct {
-	stateRoot     string
-	root          string
-	projectDir    string
-	references    store.CheckpointRepository
-	objects       *sourceblob.Store
-	pendingObject store.CheckpointObject
+	stateRoot         string
+	root              string
+	projectDir        string
+	references        References
+	objects           *sourceblob.Store
+	pendingObject     checkpointrefs.Object
+	maxCaptureBytes   int64
+	beforeCaptureOpen func()
+	beforeCaptureRead func()
 }
 
 // New binds checkpoints to project and engine state roots.
-func New(stateRoot, projectDir string, references store.CheckpointRepository) *Store {
+func New(stateRoot, projectDir string, references References) *Store {
 	stateRoot = strings.TrimSpace(stateRoot)
 	projectDir = strings.TrimSpace(projectDir)
 	if stateRoot == "" || projectDir == "" || references == nil {
@@ -256,12 +271,12 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 	if err != nil {
 		return err
 	}
-	objects := make([]store.CheckpointObject, 0, len(man.Paths))
+	objects := make([]checkpointrefs.Object, 0, len(man.Paths))
 	for path, entry := range man.Paths {
 		if entry.Op != OpSnapshot {
 			continue
 		}
-		object := store.CheckpointObject{Path: path, SHA256: entry.SHA256, Size: entry.Size, Mode: int64(entry.Mode)}
+		object := checkpointrefs.Object{Path: path, SHA256: entry.SHA256, Size: entry.Size, Mode: int64(entry.Mode)}
 		if s.pendingObject.SHA256 == entry.SHA256 {
 			object.Rel = s.pendingObject.Rel
 			object.StoredSize = s.pendingObject.StoredSize
@@ -273,47 +288,93 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 	return s.references.PutCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
+func (s *Store) captureLimit() int64 {
+	if s != nil && s.maxCaptureBytes > 0 {
+		return s.maxCaptureBytes
+	}
+	return sourceblob.MaxRevisionContentBytes
+}
+
 // capturePath snapshots readable regular files within the byte cap.
 func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
-	abs := filepath.Join(s.projectDir, filepath.FromSlash(rel))
-	info, statErr := os.Lstat(abs)
-	if os.IsNotExist(statErr) {
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
+		return PathEntry{}, true, nil
+	}
+	root, openRootErr := os.OpenRoot(s.projectDir)
+	if errors.Is(openRootErr, os.ErrNotExist) {
+		return PathEntry{Op: OpAbsent}, false, nil
+	}
+	if openRootErr != nil {
+		return PathEntry{}, true, nil
+	}
+	defer func() { _ = root.Close() }()
+
+	linfo, statErr := root.Lstat(cleanRel)
+	if errors.Is(statErr, os.ErrNotExist) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if statErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // uncapturable path is skipped, not an error
-	}
-	if info.IsDir() || !info.Mode().IsRegular() {
 		return PathEntry{}, true, nil
 	}
-	if info.Size() > sourceblob.MaxRevisionContentBytes {
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
 		return PathEntry{}, true, nil
 	}
-	data, readErr := os.ReadFile(abs)
+	limit := s.captureLimit()
+	if linfo.Size() < 0 || linfo.Size() > limit {
+		return PathEntry{}, true, nil
+	}
+	if s.beforeCaptureOpen != nil {
+		s.beforeCaptureOpen()
+	}
+	f, openErr := root.Open(cleanRel)
+	if errors.Is(openErr, os.ErrNotExist) {
+		return PathEntry{Op: OpAbsent}, false, nil
+	}
+	if openErr != nil {
+		return PathEntry{}, true, nil
+	}
+	defer func() { _ = f.Close() }()
+
+	finfo, fstatErr := f.Stat()
+	if fstatErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return PathEntry{}, true, nil
+	}
+	checkedSize := finfo.Size()
+	if checkedSize < 0 || checkedSize > limit {
+		return PathEntry{}, true, nil
+	}
+	if s.beforeCaptureRead != nil {
+		s.beforeCaptureRead()
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, checkedSize+1))
 	if readErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
+		return PathEntry{}, true, nil
+	}
+	if int64(len(data)) != checkedSize {
+		return PathEntry{}, true, nil
 	}
 	digest := sourceblob.ContentSHA(data)
 	objectRel, storedSize, oids, err := s.objects.Put(ctx, digest, data)
 	if err != nil {
 		return PathEntry{}, false, err
 	}
-	s.pendingObject = store.CheckpointObject{SHA256: digest, Rel: objectRel, StoredSize: storedSize, GitSHA1: oids.SHA1, GitSHA256: oids.SHA256}
+	s.pendingObject = checkpointrefs.Object{SHA256: digest, Rel: objectRel, StoredSize: storedSize, GitSHA1: oids.SHA1, GitSHA256: oids.SHA256}
 	return PathEntry{
 		Op:     OpSnapshot,
 		SHA256: digest,
-		Size:   info.Size(),
-		Mode:   uint32(info.Mode().Perm()),
+		Size:   checkedSize,
+		Mode:   uint32(finfo.Mode().Perm()),
 	}, false, nil
 }
 
 // Load reads a sealed manifest.
 func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*Manifest, error) {
 	if s == nil {
-		return nil, store.ErrCheckpointMissing
+		return nil, checkpointrefs.ErrMissing
 	}
 	if _, ok := s.anchorDir(sessionID, anchorMessageID); !ok {
-		return nil, store.ErrCheckpointMissing
+		return nil, checkpointrefs.ErrMissing
 	}
 	raw, err := s.references.ReadCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), sessionID, anchorMessageID)
 	if err != nil {
@@ -385,16 +446,38 @@ func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 	return bloblifecycle.RemoveTree(s.stateRoot, dir)
 }
 
-// RemoveProjectCheckpoints deletes all checkpoint data for one source root.
-func RemoveProjectCheckpoints(stateRoot, projectDir string) error {
-	if strings.TrimSpace(stateRoot) == "" || strings.TrimSpace(projectDir) == "" {
+// RootKeys names what the checkpoints of a root were saved under: the key of its
+// path as stored, whose letters may differ from the name on disk. While the
+// folder behind a link is away that key names the link, so the folder's own key
+// comes with it. It is false when the path cannot be resolved. Checkpoints saved
+// before a folder moved are not found after the move.
+func RootKeys(projectDir string) ([]string, bool) {
+	keys := []string{enginepaths.ProjectKey(projectDir)}
+	folder, resolved := fspath.CanonicalPathOrMissing(projectDir)
+	if !resolved {
+		return keys, false
+	}
+	if key := enginepaths.ProjectKey(folder); key != keys[0] {
+		keys = append(keys, key)
+	}
+	return keys, true
+}
+
+// RemoveRootCheckpoints deletes the checkpoint files saved under keys.
+func RemoveRootCheckpoints(stateRoot string, keys []string) error {
+	if strings.TrimSpace(stateRoot) == "" {
 		return nil
 	}
-	return bloblifecycle.RemoveTree(stateRoot, enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), filepath.Clean(projectDir)))
+	var errs []error
+	for _, key := range keys {
+		errs = append(errs, bloblifecycle.RemoveTree(stateRoot, filepath.Join(enginepaths.SessionCheckpointsRootUnder(stateRoot), key)))
+	}
+	return errors.Join(errs...)
 }
 
 // ReconcileRoots removes checkpoint trees for source roots that are
-// no longer attached to any durable project.
+// no longer attached to any durable project. While a root cannot be resolved,
+// any tree may be its own, and all stay.
 func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
 	if strings.TrimSpace(stateRoot) == "" {
 		return 0, fmt.Errorf("checkpoint reconciliation requires state root")
@@ -409,8 +492,16 @@ func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
 	}
 	live := make(map[string]struct{}, len(liveProjectDirs))
 	for _, dir := range liveProjectDirs {
-		if strings.TrimSpace(dir) != "" {
-			live[enginepaths.ProjectKey(dir)] = struct{}{}
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		keys, resolved := RootKeys(dir)
+		if !resolved {
+			slog.Warn("orphan checkpoints kept: a project root cannot be resolved", "path", dir)
+			return 0, nil
+		}
+		for _, key := range keys {
+			live[key] = struct{}{}
 		}
 	}
 	var removed int

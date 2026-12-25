@@ -11,7 +11,7 @@ import (
 
 func TestToolResultCarriesItsImageBlock(t *testing.T) {
 	png := tinyPNG(t)
-	_, out := ProjectMessages([]api.Message{
+	_, out := ProjectMessagesWith(nil, []api.Message{
 		{Role: api.MessageRoleUser, Content: "check"},
 		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-1", Name: "capture_page"}}},
 		{Role: api.MessageRoleTool, Content: "captured", ToolResult: &api.ToolResult{

@@ -28,6 +28,7 @@ import { revealChicklet } from "../../chat/transcript/presentation/transcript-re
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { SourcePathLink } from "../source/SourcePathLink.tsx";
 import { SourceUrlLink } from "../source/SourceUrlLink.tsx";
+import { CITATION_GROUNDING_CHECK_STATUS, CITATION_VERDICT } from "../../api/vocab.generated.ts";
 
 export type CitationExploreContext = {
   sessionId?: string;
@@ -94,10 +95,10 @@ function CitationRow(props: {
   return (
     <li
       class={["den-citation-grounding-citation", {
-        "den-citation-grounding-citation--matched": item().verdict === "matched",
-        "den-citation-grounding-citation--traced": item().verdict === "traced",
+        "den-citation-grounding-citation--matched": item().verdict === CITATION_VERDICT.MATCHED,
+        "den-citation-grounding-citation--traced": item().verdict === CITATION_VERDICT.TRACED,
         "den-citation-grounding-citation--unverifiable":
-          item().verdict === "unverifiable",
+          item().verdict === CITATION_VERDICT.UNVERIFIABLE,
       }]}
       data-testid="citation-grounding-citation"
       data-verdict={item().verdict ?? ""}
@@ -302,9 +303,9 @@ function CheckRow(props: {
   return (
     <li
       class={["den-citation-grounding-check", {
-        "den-citation-grounding-check--passed": props.check.status === "passed",
-        "den-citation-grounding-check--failed": props.check.status === "failed",
-        "den-citation-grounding-check--advisory": props.check.status === "advisory",
+        "den-citation-grounding-check--passed": props.check.status === CITATION_GROUNDING_CHECK_STATUS.PASSED,
+        "den-citation-grounding-check--failed": props.check.status === CITATION_GROUNDING_CHECK_STATUS.FAILED,
+        "den-citation-grounding-check--advisory": props.check.status === CITATION_GROUNDING_CHECK_STATUS.ADVISORY,
       }]}
       data-testid="citation-grounding-check"
       data-check-id={props.check.id}
@@ -312,7 +313,7 @@ function CheckRow(props: {
     >
       <div class="den-citation-grounding-check-head">
         <span class="den-citation-grounding-check-mark" aria-hidden="true">
-          <Show when={props.check.status !== "failed"} fallback="✕">
+          <Show when={props.check.status !== CITATION_GROUNDING_CHECK_STATUS.FAILED} fallback="✕">
             {GROUNDING_PROVENANCE_MARK}
           </Show>
         </span>
@@ -331,8 +332,8 @@ function CheckRow(props: {
       <Show when={props.check.failed.length > 0}>
         <ul
           class={["den-citation-grounding-tokens", {
-            "den-citation-grounding-tokens--failed": props.check.status === "failed",
-            "den-citation-grounding-tokens--review": props.check.status === "advisory",
+            "den-citation-grounding-tokens--failed": props.check.status === CITATION_GROUNDING_CHECK_STATUS.FAILED,
+            "den-citation-grounding-tokens--review": props.check.status === CITATION_GROUNDING_CHECK_STATUS.ADVISORY,
           }]}
         >
           <For each={props.check.failed}>{(token) => <li>{token}</li>}</For>

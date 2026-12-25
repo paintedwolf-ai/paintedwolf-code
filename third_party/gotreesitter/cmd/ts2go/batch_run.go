@@ -100,7 +100,10 @@ func RunBatchManifest(manifestPath, outDir, pkg string, compact bool) error {
 			blobName := fileBase + ".bin"
 			blobPath := filepath.Join(blobDir, blobName)
 
-			lang := BuildLanguage(grammar)
+			lang, err := BuildLanguage(grammar)
+			if err != nil {
+				return fmt.Errorf("%s: build language: %w", entry.Name, err)
+			}
 			if err := applyCertifiedConflictPolicyProfiles(source, grammar, lang); err != nil {
 				return fmt.Errorf("%s: certified conflict policy: %w", entry.Name, err)
 			}

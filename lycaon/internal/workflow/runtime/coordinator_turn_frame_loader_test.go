@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/workflow"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -94,6 +96,39 @@ phases:
 	_ = result
 	loader := &workflowruntime.CoordinatorFrames{Runs: wfMgr.Store.Runs, Resolver: &wfMgr.Resolver, Snapshots: wfMgr.Snapshots, Policy: wfMgr.Policy, Obligations: wfMgr.Obligations, SessionStore: sessionWF}
 	return loader, sess, wfMgr, sessionWF
+}
+
+type storedDefinition struct {
+	runstate.RunsRepository
+	text string
+}
+
+func (s storedDefinition) RunManifest(context.Context, string) (string, error) { return s.text, nil }
+
+// A run whose workflow cannot be read any more is refused by name.
+func TestCoordinatorTurnFrameNamesARunThatCannotContinue(t *testing.T) {
+	loader, sess, manager, _ := setupCoordinatorTurnFrameLoader(t)
+	run, err := manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read active run", err)
+	other, err := workflowdef.EncodeRunManifest(workflowdef.Manifest{ID: "other", Version: "9.0.0"})
+	testutil.FailErr(t, "encode another workflow", err)
+	for name, resolver := range map[string]workflowcatalog.Resolver{
+		"not in the catalog":       {Overlay: workflowdef.NewRegistry(nil)},
+		"undecodable definition":   {Runs: storedDefinition{text: "{"}},
+		"another run's definition": {Runs: storedDefinition{text: other}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			loader.Resolver = &resolver
+			frame, err := loader.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+			if !runstate.RunCannotContinue(err) {
+				t.Fatalf("frame error = %v, want a run that cannot continue", err)
+			}
+			got := frame.RunContext
+			if got.RunID != run.ID || got.WorkflowID != run.WorkflowID || got.CurrentPhase != run.CurrentPhase || got.RunStatus != string(run.Status) {
+				t.Fatalf("run context = %+v, want run %+v", got, run)
+			}
+		})
+	}
 }
 
 func TestBuildCoordinatorTurnFrameActiveRunAndBrief(t *testing.T) {
@@ -357,5 +392,78 @@ func TestPolicySourceMissingBlueprintRetainsRepairFacts(t *testing.T) {
 	testutil.FailErr(t, "evaluate missing blueprint repair", err)
 	if !evaluator.evaluated {
 		t.Fatal("repair skipped ordinary policy evaluation")
+	}
+}
+
+// A run saved while waiting carries no record of its approving phase; the
+// pinned manifest's declaration on the current phase settles it, for archived
+// versions as for current ones.
+func TestPolicySnapshotReadsApprovalFromThePinnedPhase(t *testing.T) {
+	_, sess, runs, _ := setupCoordinatorTurnFrameLoader(t)
+	run, _, err := runs.Store.Runs.ActiveStateBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read workflow state", err)
+	registry, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load bundled workflows", err)
+	declared := 0
+	for key, manifest := range registry.All() {
+		for _, id := range manifest.Phases {
+			def, _ := manifest.PhaseByID(id)
+			at := *run
+			at.ID, at.WorkflowID, at.WorkflowVersion, at.CurrentPhase = "pinned-"+key, manifest.ID, manifest.Version, id
+			runs.Policy.Runs = &policyReadStore{RunsRepository: runs.Store.Runs, run: &at, vars: map[string]any{"human_approval": map[string]any{"active": true}}}
+			state, err := runs.Policy.PolicySnapshot(t.Context(), sess.ID)
+			testutil.FailErr(t, "capture policy state for "+key, err)
+			if state.PhaseHumanApproval != (def.HumanApproval != nil) {
+				t.Fatalf("%s phase %q: PhaseHumanApproval = %v", key, id, state.PhaseHumanApproval)
+			}
+			if def.HumanApproval != nil {
+				declared++
+			}
+		}
+	}
+	if declared == 0 {
+		t.Fatal("no bundled workflow declares a human_approval phase")
+	}
+}
+
+// Every catalogued version of a workflow, sealed ones included, reports the
+// plan progress its workflow id declares, and an undeclared workflow none.
+func TestPolicySnapshotPlanProgressFollowsTheWorkflowIDAcrossVersions(t *testing.T) {
+	_, sess, runs, _ := setupCoordinatorTurnFrameLoader(t)
+	run, _, err := runs.Store.Runs.ActiveStateBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read workflow state", err)
+	registry, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load bundled workflows", err)
+	const plan = "---\nresearch_depth: none\n---\n## Goal\n\nx\n"
+	progressByID := map[string]guidance.PlanProgress{}
+	versions := map[string]int{}
+	undeclared := 0
+	for key, manifest := range registry.All() {
+		at := *run
+		at.ID, at.WorkflowID, at.WorkflowVersion, at.CurrentPhase = "pinned-"+key, manifest.ID, manifest.Version, manifest.Phases[0]
+		runs.Policy.Runs = &policyReadStore{RunsRepository: runs.Store.Runs, run: &at, vars: map[string]any{}}
+		state, err := runs.Policy.PolicySnapshot(t.Context(), sess.ID)
+		testutil.FailErr(t, "capture policy state for "+key, err)
+		if len(state.PlanMilestones) == 0 {
+			undeclared++
+			continue
+		}
+		progress, err := guidance.ComputePlanProgress(t.Context(), state.PlanMilestones, plan, state.PlanMilestones.SkippedPhases(state.Vars), guidance.DispatchFromVars(state.Vars))
+		testutil.FailErr(t, "compute plan progress for "+key, err)
+		if want, seen := progressByID[manifest.ID]; seen && !reflect.DeepEqual(progress, want) {
+			t.Fatalf("%s progress differs from another version: %+v vs %+v", key, progress, want)
+		}
+		progressByID[manifest.ID] = progress
+		versions[manifest.ID]++
+	}
+	multiVersion := false
+	for id, n := range versions {
+		if progressByID[id].ProgressChecklist == "" {
+			t.Fatalf("%s declares milestones but reports no checklist", id)
+		}
+		multiVersion = multiVersion || n > 1
+	}
+	if !multiVersion || undeclared == 0 {
+		t.Fatalf("population lacks a multi-version declared workflow (%v) or an undeclared one (%d)", versions, undeclared)
 	}
 }

@@ -32,7 +32,7 @@ func readObservation(res bgprocess.PTYReadResult) observation {
 func closeObservation(res bgprocess.PTYCloseResult) observation {
 	return observation{
 		Boundary: res.Boundary, Report: res.Report, Network: res.Network,
-		Refusals: res.Refusals,
+		Refusals: res.Refusals, Running: res.Running,
 	}
 }
 

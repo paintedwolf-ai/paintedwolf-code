@@ -1,10 +1,12 @@
 import type { Message, VisualArtifactSource } from "../../api/types.ts";
+import { ATTACHMENT_KIND, MESSAGE_ORIGIN, MESSAGE_ROLE, VISUAL_ARTIFACT_SOURCE } from "../../api/vocab.generated.ts";
 import { isDenTranscriptMessage } from "../transcript/projection/message-transcript.ts";
+import { isMessageRoleConversational } from "../../api/vocab-groups.generated.ts";
 
 /** Transcript projection face. */
 export type ArtifactFace = "producer" | "present";
 
-/** Mime, caption, source, and pixel size from a tool_result.visual that named this id. */
+/** Producer metadata for one visual. */
 export type VisualArtifactMeta = {
   mime: string;
   caption: string;
@@ -21,7 +23,8 @@ export type CanonicalArtifactPlacement = {
   entryKey: string;
   kind: ArtifactFace;
   caption: string;
-  source: VisualArtifactSource;
+  /** Absent when no loaded result names this visual's producer. */
+  source?: VisualArtifactSource;
   mime: string;
 };
 
@@ -74,7 +77,7 @@ function recordVisualMeta(
     id?: string;
     mime?: string;
     caption?: string;
-    source?: VisualArtifactSource;
+    source: VisualArtifactSource;
     width?: number;
     height?: number;
   },
@@ -84,7 +87,7 @@ function recordVisualMeta(
   metas.set(id, {
     mime: visual.mime?.trim() ?? "",
     caption: visual.caption?.trim() ?? "",
-    source: visual.source ?? "render",
+    source: visual.source,
     width: visual.width,
     height: visual.height,
   });
@@ -111,14 +114,23 @@ export function buildCanonicalArtifactPlacement(
     sites.set(key, { ...placement, artifactId: id });
   };
 
-  for (const msg of messages) {
+  const collectMetadata = (msg: Message) => {
     const visual = msg.tool_result?.visual;
     if (visual) recordVisualMeta(metas, visual);
-  }
-  for (const msg of options?.metaMessages ?? []) {
-    const visual = msg.tool_result?.visual;
-    if (visual) recordVisualMeta(metas, visual);
-  }
+    if (msg.role !== MESSAGE_ROLE.USER) return;
+    // Uploaded images carry their producer facts on the attachment part.
+    for (const part of msg.content_parts ?? []) {
+      if (part.origin !== MESSAGE_ORIGIN.ATTACHMENT || part.attachment_kind !== ATTACHMENT_KIND.IMAGE) continue;
+      if (!part.artifact_id || !part.media_type?.trim()) continue;
+      recordVisualMeta(metas, {
+        id: part.artifact_id,
+        mime: part.media_type,
+        source: VISUAL_ARTIFACT_SOURCE.USER,
+      });
+    }
+  };
+  messages.forEach(collectMetadata);
+  options?.metaMessages?.forEach(collectMetadata);
 
   for (const msg of sortMessagesByOrd(messages)) {
     const visual = msg.tool_result?.visual;
@@ -136,7 +148,7 @@ export function buildCanonicalArtifactPlacement(
         mime: meta?.mime ?? visual.mime?.trim() ?? "",
       });
     }
-    if (msg.role !== "user" && msg.role !== "assistant") continue;
+    if (!isMessageRoleConversational(msg.role)) continue;
     for (const raw of msg.artifact_ids ?? []) {
       const id = raw.trim();
       if (!id) continue;
@@ -147,7 +159,7 @@ export function buildCanonicalArtifactPlacement(
         entryKey: visualPresentEntryKey(msg.id, id),
         kind: "present",
         caption: meta?.caption ?? "",
-        source: meta?.source ?? "render",
+        ...(meta ? { source: meta.source } : {}),
         mime: meta?.mime ?? "",
       });
     }

@@ -1,5 +1,6 @@
 import { formatSourceBytes } from "../../components/source/editor/source-editor-model.ts";
 import type { SourceComparison } from "../../api/types.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 
 type SourceContentAvailability = NonNullable<
   SourceComparison["after"]
@@ -23,10 +24,10 @@ export type ContentNotice = {
 
 export function sourceContentNotice(side: ContentSide): ContentNotice | null {
   switch (side.availability) {
-    case "available":
-    case "absent":
+    case SOURCE_CONTENT_AVAILABILITY.AVAILABLE:
+    case SOURCE_CONTENT_AVAILABILITY.ABSENT:
       return null;
-    case "not_captured":
+    case SOURCE_CONTENT_AVAILABILITY.NOT_CAPTURED:
       if (side.reason === "content_too_large") {
         return {
           tone: "info",
@@ -36,13 +37,13 @@ export function sourceContentNotice(side: ContentSide): ContentNotice | null {
         };
       }
       return { tone: "info", message: "Content was not captured for this version." };
-    case "binary":
+    case SOURCE_CONTENT_AVAILABILITY.BINARY:
       return { tone: "info", message: "This version is binary and can’t be shown as text." };
-    case "directory":
+    case SOURCE_CONTENT_AVAILABILITY.DIRECTORY:
       return { tone: "info", message: "This version is a directory." };
-    case "unresolved":
+    case SOURCE_CONTENT_AVAILABILITY.UNRESOLVED:
       return { tone: "error", message: "Content for this version is unresolved." };
-    case "unavailable":
+    case SOURCE_CONTENT_AVAILABILITY.UNAVAILABLE:
       return { tone: "error", message: "Content for this version is unavailable." };
   }
   return { tone: "error", message: "Content for this version is unavailable." };

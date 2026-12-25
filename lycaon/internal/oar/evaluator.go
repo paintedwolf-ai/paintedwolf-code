@@ -17,7 +17,7 @@ func selectorMatches(sel Selector, values map[string]any) bool {
 type selectorFacts struct {
 	context  *GuardContext
 	values   map[string]any
-	computed int
+	computed uint64
 }
 
 func (s *selectorFacts) match(r *Rule) (bool, error) {
@@ -27,15 +27,17 @@ func (s *selectorFacts) match(r *Rule) (bool, error) {
 	if len(r.Selector) == 0 {
 		return true, nil
 	}
-	computed := 0
+	var computed uint64
 	if s.context != nil {
-		s.context.lazy.mu.Lock()
-		computed = len(s.context.lazy.computed)
-		s.context.lazy.mu.Unlock()
+		computed = s.context.lazyVersion()
 	}
 	// A completed provider can publish several facts, including after an error.
 	if s.values == nil || s.computed != computed {
-		s.values = activation(s.context)
+		vals, err := ProjectActivation(s.context)
+		if err != nil {
+			return false, err
+		}
+		s.values = vals
 		s.computed = computed
 	}
 	if r.document != nil {

@@ -5,7 +5,8 @@ import type {
   WorkflowRun,
   WorkflowSummary,
 } from "../../api/types.ts";
-import { isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeStaleReview } from "../../api/vocab-groups.generated.ts";
 import { refreshWorkflowState } from "../../chat/workflow/workflow-actions.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { boundBlueprintRelPath } from "../../blueprint/blueprint-path.ts";
@@ -24,17 +25,6 @@ import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 import { fileBufferKey } from "../../files/components/project-files-model.ts";
 import { setFilesTreeCollapsed } from "../../files/tree/files-tree-window-state.ts";
 import { transcriptViewportForSession } from "../../chat/stream/transcript-viewport.tsx";
-
-/** Refusals that mean the reviewed run, blueprint, or choice moved under the reviewer. */
-const STALE_REVIEW_CODES = [
-  "workflow_revision_conflict",
-  "workflow_run_not_active",
-  "blueprint_content_conflict",
-  "human_approval_not_ready",
-  "invalid_workflow_transition",
-  "choice_transition_not_armed",
-  "choice_transition_pending_input",
-] as const;
 
 type LycaonClient = NonNullable<ReturnType<typeof getLycaonClient>>;
 
@@ -159,7 +149,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     err: unknown,
     copy: string,
   ): Promise<never> => {
-    if (isApiErrorCode(err, STALE_REVIEW_CODES)) {
+    if (err instanceof LycaonApiError && isApiErrorCodeStaleReview(err.code)) {
       await refreshWorkflowState(
         deps.appStore,
         deps.clientOrThrow(),

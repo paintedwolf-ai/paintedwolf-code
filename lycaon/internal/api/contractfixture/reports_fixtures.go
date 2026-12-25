@@ -91,9 +91,11 @@ func NewReportTestHarness(t *testing.T, opts ...TestDeps) *ReportTestHarness {
 	}
 	deps = RequiredTestDeps(t, deps)
 
+	srv := hostapi.NewServer(deps, nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
 	return &ReportTestHarness{
 		SqlDB: sqlDB,
-		Srv:   hostapi.NewServer(deps, nil, hostapi.TestAPIToken), Deps: deps, Store: store, RunStore: runStore, WfMgr: wfMgr,
+		Srv:   srv, Deps: deps, Store: store, RunStore: runStore, WfMgr: wfMgr,
 		ScanStore: scanStore, Project: p, HostDir: hostDir, WorkDir: workDir,
 	}
 }
@@ -133,9 +135,11 @@ func (h *ReportTestHarness) SeedSessionReport(t *testing.T, sessionID, msgID str
 	}))
 }
 
-func (h *ReportTestHarness) RestartWithVisualStore(visuals visual.Store) {
+func (h *ReportTestHarness) RestartWithVisualStore(t *testing.T, visuals visual.Store) {
+	t.Helper()
 	h.Deps.Source.VisualStore = visuals
 	h.Srv = hostapi.NewServer(h.Deps, nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, h.Srv)
 }
 
 func (h *ReportTestHarness) SeedSecuritySurveyRun(t *testing.T, runID string) *wire.WorkflowRun {

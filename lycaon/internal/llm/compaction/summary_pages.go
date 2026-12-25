@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // SummaryBudget resolves the utility model independently of the receiver.
@@ -34,51 +36,68 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 }
 
 // summarizePrefix accounts for every source even when synthesis is unavailable.
-func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, error) {
+// The returned prefixGapState records the lowest unread gap Ord (0 when sources
+// covers every outstanding row) and any verified-empty/excluded prefix scanned.
+func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, prefixGapState, error) {
 	summary := priorSummary(info.PriorContinuation)
-	sources, segments, sourceErr := continuationSegments(prefix, c.cfg.SummaryMessageTokens)
-	if sourceErr != nil {
-		return summary, sources, sourceErr
+	scan, err := prepareSynthesisPrefix(ctx, info, prefix, c.cfg)
+	if err != nil {
+		return summary, nil, scan.gap, err
 	}
-	if len(segments) == 0 {
-		return summary, sources, nil
+	sources, rows, sourceErr := prepareContinuationSources(scan.prefix)
+	combinedSources := func() []messageview.ContinuationSource {
+		if len(scan.terminal) == 0 {
+			return sources
+		}
+		return append(append([]messageview.ContinuationSource(nil), scan.terminal...), sources...)
+	}
+	if sourceErr != nil {
+		return summary, combinedSources(), scan.gap, sourceErr
+	}
+	if len(rows) == 0 {
+		return summary, combinedSources(), scan.gap, nil
 	}
 	if c.summary == nil {
-		return summary, sources, fmt.Errorf("summarizer unavailable")
+		return summary, combinedSources(), scan.gap, fmt.Errorf("summarizer unavailable")
 	}
 	system, err := guidance.RenderCompactionSystemPrompt(ctx, guidance.CompactionSessionSummarySystemRef)
 	if err != nil {
-		return summary, sources, err
+		return summary, combinedSources(), scan.gap, err
 	}
 	budget := c.summaryBudget(ctx)
-	calls, position := 0, 0
-	remaining := map[string]int{}
-	for _, segment := range segments {
-		remaining[segment.ID]++
-	}
-	for position < len(segments) && calls < c.cfg.ChunkMaxPerPass {
+	calls := 0
+	cursor := summaryPageCursor{partNumber: 1}
+	evictedRow := make([]bool, len(sources))
+	for cursor.rowIndex < len(rows) && calls < c.cfg.ChunkMaxPerPass {
 		info.PriorContinuation = &messageview.Continuation{Summary: summaryRecord(summary)}
 		inputBudget := budget.Input
 		accepted := false
 		for attempt := 0; attempt < 2 && calls < c.cfg.ChunkMaxPerPass; attempt++ {
-			input, buildErr := BuildCompactionInput(ctx, info, segments[position:], inputBudget, c.cfg.SummaryMessageTokens)
+			page, buildErr := buildCompactionPage(ctx, info, rows, cursor, inputBudget, c.cfg.SummaryMessageTokens)
 			if buildErr != nil {
 				err = buildErr
 				break
 			}
 			if beforeCall != nil {
 				if err := beforeCall(ctx); err != nil {
-					return compactionSummary{}, nil, err
+					return compactionSummary{}, nil, scan.gap, err
 				}
 			}
 			calls++
 			callCtx := WithSummaryFormat(ctx)
-			raw, callErr := c.summary.Summarize(callCtx, system, input.Text, budget.Output)
+			kind := modelcall.ProducerCompactionInitial
+			if attempt > 0 {
+				kind = modelcall.ProducerCompactionRetry
+			} else if existing := modelcall.SessionProducerKindFromContext(ctx); existing != "" {
+				kind = existing
+			}
+			callCtx = modelcall.WithSessionProducerKind(callCtx, kind)
+			raw, callErr := c.summary.Summarize(callCtx, system, page.Text, budget.Output)
 			if ctx.Err() != nil {
-				return summary, sources, ctx.Err()
+				return summary, combinedSources(), scan.gap, ctx.Err()
 			}
 			if callErr != nil && !retryCompactionProviderError(callErr) {
-				return summary, sources, callErr
+				return summary, combinedSources(), scan.gap, callErr
 			}
 			var next compactionSummary
 			if callErr == nil {
@@ -92,10 +111,19 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 				inputBudget = min(inputBudget/2, c.cfg.SummaryRetryInputTokens)
 				continue
 			}
-			next.SourceContext = sourceref.ForResponse(input.Messages, raw)
+			pageID := max(uint64(1), summary.NextSummaryPageID)
+			summary.NextSummaryPageID = pageID + 1
+			ordRange := pageOrdRange(page.Parts)
+			next = stampSummaryPage(next, ordRange, pageID)
+			next.SourceContext = sourceref.ForResponseWithAreas(page.Messages, raw, info.SessionAreas, info.AreasForSession)
 			summary = appendSummaryPage(summary, next)
-			acceptSummarySegments(sources, remaining, segments[position:position+input.Consumed])
-			position += input.Consumed
+			recordAcceptedPageParts(sources, page.Parts, pageID, evictedRow)
+			for i, lost := range reconcileSourceDispositions(sources, summary) {
+				if lost {
+					evictedRow[i] = true
+				}
+			}
+			cursor = page.NextCursor
 			accepted, err = true, nil
 			break
 		}
@@ -103,74 +131,104 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			break
 		}
 	}
-	if position < len(segments) && err == nil {
+	if cursor.rowIndex < len(rows) && err == nil {
 		err = fmt.Errorf("summary work budget exhausted; remaining sources are referenced")
 	}
-	return summary, sources, err
+	return summary, combinedSources(), scan.gap, err
 }
 
-func acceptSummarySegments(sources []messageview.ContinuationSource, remaining map[string]int, accepted []ContextMessage) {
-	for _, segment := range accepted {
-		remaining[segment.ID]--
-		disposition := "partial_summary_and_reference"
-		if remaining[segment.ID] == 0 {
-			disposition = "summary_and_reference"
+func pageOrdRange(parts []summaryPagePart) summaryOrdRange {
+	if len(parts) == 0 {
+		return summaryOrdRange{}
+	}
+	ordRange := summaryOrdRange{startOrd: parts[0].Ord, endOrd: parts[0].Ord}
+	for _, part := range parts[1:] {
+		ordRange.startOrd = min(ordRange.startOrd, part.Ord)
+		ordRange.endOrd = max(ordRange.endOrd, part.Ord)
+	}
+	return ordRange
+}
+
+func recordAcceptedPageParts(sources []messageview.ContinuationSource, parts []summaryPagePart, pageID uint64, evictedRow []bool) {
+	for _, part := range parts {
+		if part.RowIndex < 0 || part.RowIndex >= len(sources) {
+			continue
 		}
-		for i := range sources {
-			if sources[i].MessageID == segment.ID {
-				sources[i].Disposition = disposition
-			}
+		src := &sources[part.RowIndex]
+		if !slices.Contains(src.SummaryPages, pageID) {
+			src.SummaryPages = append(src.SummaryPages, pageID)
+		}
+		if !part.More && !evictedRow[part.RowIndex] {
+			src.SummaryComplete = true
 		}
 	}
 }
 
-func continuationSegments(rows []ContextMessage, tokens int) ([]messageview.ContinuationSource, []ContextMessage, error) {
+func prepareContinuationSources(prefix []ContextMessage) ([]messageview.ContinuationSource, []summarySourceRow, error) {
 	var sources []messageview.ContinuationSource
-	var segments []ContextMessage
+	var rows []summarySourceRow
 	var sourceErr error
-	commands := recordedCommandText(rows)
-	width := max(1, tokens*tokenest.DefaultDivisor)
-	for _, row := range rows {
+	commands := recordedCommandText(prefix)
+	for _, row := range prefix {
 		if row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
 			continue
 		}
-		content, err := sourceData(row)
+		prepared, err := newSummarySourceRow(row)
 		sourceErr = errors.Join(sourceErr, err)
 		tool := row.ToolName
 		if tool == "" && len(row.ToolCalls) == 1 {
 			tool = row.ToolCalls[0].Name
 		}
-		source := messageview.ContinuationSource{MessageID: row.ID, Ord: row.Ord,
-			Tool: tool, Handles: append([]string(nil), row.EvidenceHandles...),
-			Disposition: "reference", Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
-		if row.ToolName == "command" {
+		source := messageview.ContinuationSource{
+			MessageID:   row.ID,
+			Ord:         row.Ord,
+			Tool:        tool,
+			Handles:     append([]string(nil), row.EvidenceHandles...),
+			Disposition: messageview.ContinuationSourceReference,
+			Tokens:      tokenest.EstimateDefault(prepared.payload),
+			Execution:   row.Execution,
+			Conclusion:  row.CompletionOpening,
+		}
+		if toolcontract.IsClass(row.ToolName, toolcontract.ClassProgramExecution) {
 			source.Command = commands[row.ToolCallID]
 		}
 		sources = append(sources, source)
-		runes := []rune(content)
-		for start := 0; start < len(runes); start += width {
-			segment := row
-			segment.Content, err = summaryFragment(row, string(runes[start:min(start+width, len(runes))]), start/width+1, (len(runes)+width-1)/width)
-			sourceErr = errors.Join(sourceErr, err)
-			segment.ContentParts = nil
-			segment.ToolCalls = nil
-			segment.ToolName = tool
-			segment.Authority = api.ContentAuthorityNone
-			segments = append(segments, segment)
+		rows = append(rows, prepared)
+	}
+	return sources, rows, sourceErr
+}
+
+func nextSummaryPageID(record *messageview.Continuation) uint64 {
+	next := uint64(1)
+	if record == nil {
+		return next
+	}
+	next = max(next, record.NextSummaryPageID)
+	for _, list := range [][]messageview.ContinuationSummaryItem{record.Summary.Facts, record.Summary.Completed, record.Summary.Reacquire} {
+		for _, item := range list {
+			next = max(next, item.PageID+1)
 		}
 	}
-	return sources, segments, sourceErr
+	for _, src := range record.Sources {
+		for _, id := range src.SummaryPages {
+			next = max(next, id+1)
+		}
+	}
+	return next
 }
 
 func priorSummary(record *messageview.Continuation) compactionSummary {
 	if record == nil {
-		return compactionSummary{}
+		return compactionSummary{NextSummaryPageID: 1}
 	}
-	return compactionSummary{Facts: record.Summary.Facts, Completed: record.Summary.Completed,
-		Pending: record.Summary.Pending, Reacquire: record.Summary.Reacquire, Constraints: record.Summary.Constraints}
+	return compactionSummary{
+		NextSummaryPageID: nextSummaryPageID(record),
+		Facts:             record.Summary.Facts,
+		Completed:         record.Summary.Completed,
+		Reacquire:         record.Summary.Reacquire,
+	}
 }
 
 func summaryRecord(summary compactionSummary) messageview.ContinuationSummary {
-	return messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
-		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}
+	return messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed, Reacquire: summary.Reacquire}
 }

@@ -32,6 +32,7 @@ from grounding.suites.gb03_evidence.catalog import (
     V02_GENERATED_SPEC,
 )
 from .sidecar_support import (
+    _divergence,
     _RunnerContext,
     _cmd_turn as _cmd_turn,
     _decompress_zstd_fallback as _decompress_zstd_fallback,
@@ -319,12 +320,12 @@ def run_gb03_full_sidecar(
                     "passed": False,
                     "error": f"{type(exc).__name__}: {exc}",
                 }
-                div = {
-                    "selector": item.selector,
-                    "family_id": item.family_id,
-                    "kind": "runner_exception",
-                    "detail": f"{type(exc).__name__}: {exc}",
-                }
+                div = _divergence(
+                    selector=item.selector,
+                    family_id=item.family_id,
+                    kind="runner_exception",
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
             slots_report.append(rep)
             if div is not None:
                 divergences.append(div)

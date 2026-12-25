@@ -8,13 +8,14 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -29,8 +30,7 @@ type socketCapabilityPreflightResult struct {
 	ApprovalSatisfied       bool
 	ReviewedAction          hitl.ProposedAction
 	ReviewedApproval        *hitl.ApprovalResult
-	SocketScopes            []string
-	SocketGrantStates       []string
+	SocketScopes            map[string]confine.SocketScope
 }
 
 // SetSocketCapabilityRuntime wires AF_UNIX chat grants and current-call permits.
@@ -74,7 +74,7 @@ func (e *Capabilities) preflightSocketCapability(
 	// Held sessions cannot outlive one-action direct-IP review.
 	if capReq.DirectIP != nil && !contract.Supports(toolcontract.CapabilityDirectIP) {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeDirectIPRequestInvalid,
+			Code: policycode.SandboxDirectIpRequestInvalid,
 			Data: map[string]any{
 				"reason":                     "a held session cannot hold one-action direct network authority",
 				"successor":                  "command",
@@ -93,8 +93,9 @@ func (e *Capabilities) preflightSocketCapability(
 	if e.socketAdapter != nil {
 		adapter = *e.socketAdapter
 	}
-	if contract.SocketArg != "" && adapter.Native != socketref.RetainedObject {
-		return nil, e.refuseUnsupportedNativeSocket(ctx, tool, args, tc, socketPaths, adapter.Native)
+	if reject := capabilityrequest.ValidateNativeSocketSupport(contract, socketPaths, adapter); reject != nil {
+		e.recordUnsupportedNativeSockets(ctx, tc, tool, socketPaths)
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
 	}
 	chatSession := tc.ChatSessionID()
 	chatGrants := []confine.SocketGrant{}
@@ -147,7 +148,7 @@ func (e *Capabilities) preflightSocketCapability(
 	}
 	confReq := hitl.ActionConfineRequest(confInputs)
 	action := socketCapabilityProposedAction(tool, args, tc, chatSession, merged, confReq)
-	actionDigest := hitl.GrantKey(action)
+	actionDigest := hitl.GrantKey(action).String()
 	if actionDigest == "" {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}
@@ -156,9 +157,8 @@ func (e *Capabilities) preflightSocketCapability(
 		authorized = e.socketRuntime.AuthorizedGrants(chatSession, tc.PermitIdentity(), actionDigest, requested)
 	}
 	authorized = mergeAuthorizedWithOverlay(authorized, requested, overlay)
-	observation := socketObservationFields(merged, requested, chatGrants, durableGrants, authorized)
-	action.Sockets.SocketScopes = append([]string(nil), observation.scopes...)
-	action.Sockets.SocketGrantStates = append([]string(nil), observation.states...)
+	scopes := socketReviewScopes(requested, chatGrants, durableGrants, authorized)
+	action.Sockets.SocketScopes = maps.Clone(scopes)
 	chatByPair := capabilitygrants.SocketGrantPairSet(overlay)
 	authSource := ""
 	if len(authorized) > 0 {
@@ -188,7 +188,7 @@ func (e *Capabilities) preflightSocketCapability(
 	if len(missing) > 0 {
 		source, approval, err := e.authorizeMissingSocketGrants(
 			ctx, tool, args, tc, capReq, action, actionDigest, missing, chatByPair,
-			merged, durableGrants, observation,
+			merged, durableGrants, scopes,
 		)
 		if err != nil {
 			return nil, err
@@ -204,7 +204,7 @@ func (e *Capabilities) preflightSocketCapability(
 	for _, grant := range requested {
 		if !capabilitygrants.GrantAuthorized(grant, authorized) {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-				Code: isolation.CodeSocketPathChanged,
+				Code: policycode.SandboxSocketPathChanged,
 				Data: map[string]any{"reason": "approval did not install current-call socket authority"},
 			})
 		}
@@ -218,8 +218,7 @@ func (e *Capabilities) preflightSocketCapability(
 		ApprovalSatisfied:       approvalSatisfied || authSource == authzledger.AuthorizationSourceNeverAsk,
 		ReviewedAction:          action,
 		ReviewedApproval:        reviewedApproval,
-		SocketScopes:            observation.scopes,
-		SocketGrantStates:       observation.states,
+		SocketScopes:            scopes,
 	}, nil
 }
 
@@ -258,7 +257,7 @@ func socketCapabilityProposedAction(
 			NativeInputs:  tc.Invocation.NativeInputs,
 			Tool:          tool,
 			Args:          args,
-			Files:         filesForAction(tool, args, nativePathTargets(tool, args, tc)),
+			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
 			ActionID:      tc.EffectActionID(),
 		},
@@ -303,7 +302,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 	chatByPair map[string]struct{},
 	merged []confine.SocketGrant,
 	durableGrants []confine.SocketGrant,
-	observation socketObservation,
+	scopes map[string]confine.SocketScope,
 ) (authSource string, reviewedApproval *hitl.ApprovalResult, err error) {
 	approval, evalErr := e.Approvals.evaluatePreSpawn(ctx, action)
 	if evalErr != nil {
@@ -319,8 +318,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 		predicted.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), durableGrants...)
 		predicted.Socket.AuthorizedSocketDigests = capabilitygrants.SocketGrantDigests(merged)
 		predicted.Socket.SocketActionDigest = actionDigest
-		predicted.Socket.SocketScopes = append([]string(nil), observation.scopes...)
-		predicted.Socket.SocketGrantStates = append([]string(nil), observation.states...)
+		predicted.Socket.SocketScopes = maps.Clone(scopes)
 		review := e.buildDirectIPApprovalReview(ctx, tool, args, predicted, capReq.DirectIP.DeclaredDestinations)
 		if e.directIPRuntime == nil || !e.directIPRuntime.Authorized(tc.PermitIdentity(), review.Lease.ActionDigest) {
 			if !e.directIPLeaseAuthorizes(review.Action, predicted, review.Lease) {
@@ -344,48 +342,24 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 	return authSource, approval, nil
 }
 
-type socketObservation struct {
-	scopes []string
-	states []string
-}
-
-func socketObservationFields(
-	grants, requested, chat, durable, authorized []confine.SocketGrant,
-) socketObservation {
-	requestedPairs := capabilitygrants.SocketGrantPairSet(requested)
-	chatPairs := capabilitygrants.SocketGrantPairSet(chat)
-	durablePairs := capabilitygrants.SocketGrantPairSet(durable)
-	authorizedPairs := capabilitygrants.SocketGrantPairSet(authorized)
-	result := socketObservation{}
-	for _, grant := range grants {
-		key := capabilitygrants.SocketGrantPairKey(grant)
-		var scope string
-		state := "existing"
-		switch {
-		case hasSocketPair(durablePairs, key):
-			scope = "durable"
-		case hasSocketPair(chatPairs, key):
-			scope = "chat"
-		case hasSocketPair(requestedPairs, key) && hasSocketPair(authorizedPairs, key):
-			scope = "current_action"
-		case hasSocketPair(requestedPairs, key):
-			scope, state = "requested", "new"
-		default:
-			continue
+func socketReviewScopes(requested, chat, durable, authorized []confine.SocketGrant) map[string]confine.SocketScope {
+	overlays := capabilitygrants.SocketOverlays(chat, durable)
+	current := capabilitygrants.SocketGrantPairSet(authorized)
+	scopes := make(map[string]confine.SocketScope, len(requested))
+	for _, g := range requested {
+		key := capabilitygrants.SocketGrantPairKey(g)
+		if scope, ok := overlays[key]; ok {
+			scopes[key] = scope
+		} else if _, ok := current[key]; ok {
+			scopes[key] = confine.SocketScopeCurrentAction
+		} else {
+			scopes[key] = confine.SocketScopeRequested
 		}
-		result.scopes = append(result.scopes, scope)
-		result.states = append(result.states, state)
 	}
-	return result
+	return scopes
 }
 
-func hasSocketPair(pairs map[string]struct{}, key string) bool {
-	_, ok := pairs[key]
-	return ok
-}
-
-// Native consumers require retained-object realization before requesting approval.
-func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, socketPaths []string, enforcement socketref.Enforcement) error {
+func (e *Capabilities) recordUnsupportedNativeSockets(ctx context.Context, tc tools.ToolContext, tool string, socketPaths []string) {
 	denied := make([]confine.SocketGrant, 0, len(socketPaths))
 	for _, path := range socketPaths {
 		denied = append(denied, confine.SocketGrant{ApprovedPath: path})
@@ -394,5 +368,4 @@ func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool s
 	for _, grant := range denied {
 		e.recordCapabilityDecision(ctx, tc, tool, grant, false, authzledger.AuthorizationSourcePolicy)
 	}
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(enforcement), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
 }

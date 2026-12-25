@@ -175,8 +175,14 @@ mod tests {
     #[test]
     fn window_capabilities_grant_the_drawn_chrome_operations() {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for capability in ["capabilities/default.json", "capabilities/items.json"] {
-            let text = std::fs::read_to_string(manifest.join(capability)).expect("capability file");
+        for capability_path in ["capabilities/default.json", "capabilities/items.json"] {
+            let text =
+                std::fs::read_to_string(manifest.join(capability_path)).expect("capability file");
+            let capability: serde_json::Value =
+                serde_json::from_str(&text).expect("parse capability JSON");
+            let permissions = capability["permissions"]
+                .as_array()
+                .expect("permissions array");
             for permission in [
                 "core:window:allow-minimize",
                 "core:window:allow-toggle-maximize",
@@ -186,10 +192,11 @@ mod tests {
                 "allow-linux-titlebar-action",
                 "allow-linux-window-frame",
             ] {
-                assert!(
-                    text.contains(&format!("\"{permission}\"")),
-                    "{capability} lacks {permission}"
-                );
+                let granted = permissions.iter().any(|entry| {
+                    entry.as_str() == Some(permission)
+                        || entry["identifier"].as_str() == Some(permission)
+                });
+                assert!(granted, "{capability_path} lacks {permission}");
             }
         }
     }

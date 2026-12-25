@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/project"
@@ -21,7 +22,7 @@ type commitWorkingState struct {
 
 func readWorkingCommit(p *project.Project, rootID, rootAbs, path string) commitWorkingState {
 	state := commitWorkingState{}
-	side := sourceledger.ComparisonSide{RootID: rootID, Path: path, State: "unresolved", Availability: sourceledger.ContentUnavailable}
+	side := sourceledger.ComparisonSide{RootID: rootID, Path: path, State: wire.SourceVersionStateUnresolved, Availability: wire.SourceContentAvailabilityUnavailable}
 	if !filepath.IsLocal(path) || path == "." {
 		side.Reason = "path_unavailable"
 		state.Side = side
@@ -35,7 +36,7 @@ func readWorkingCommit(p *project.Project, rootID, rootAbs, path string) commitW
 	}
 	info, err := os.Lstat(abs)
 	if errors.Is(err, os.ErrNotExist) {
-		side.State, side.Availability = "absent", sourceledger.ContentAbsent
+		side.State, side.Availability = wire.SourceVersionStateAbsent, wire.SourceContentAvailabilityAbsent
 		state.Side = side
 		return state
 	}
@@ -58,9 +59,9 @@ func readWorkingCommit(p *project.Project, rootID, rootAbs, path string) commitW
 	if !observation.OverLimit {
 		state.OIDs = sourceblob.ContentGitOIDs(observation.Revision.Bytes)
 	}
-	side.State, side.SHA256, side.SizeBytes = "content", observation.Revision.SHA256, observation.SizeBytes
+	side.State, side.SHA256, side.SizeBytes = wire.SourceVersionStateContent, observation.Revision.SHA256, observation.SizeBytes
 	if observation.OverLimit {
-		side.Availability, side.Reason = sourceledger.ContentNotCaptured, "content_too_large"
+		side.Availability, side.Reason = wire.SourceContentAvailabilityNotCaptured, "content_too_large"
 		state.Side = side
 		return state
 	}
@@ -71,11 +72,11 @@ func readWorkingCommit(p *project.Project, rootID, rootAbs, path string) commitW
 		return state
 	}
 	if content.Binary {
-		side.Availability, side.Reason = sourceledger.ContentBinary, "binary_content"
+		side.Availability, side.Reason = wire.SourceContentAvailabilityBinary, "binary_content"
 		state.Side = side
 		return state
 	}
-	side.Availability, side.Content = sourceledger.ContentAvailable, content.Content
+	side.Availability, side.Content = wire.SourceContentAvailabilityAvailable, content.Content
 	state.Side = side
 	return state
 }
@@ -95,8 +96,8 @@ func (s *Review) writeCommitPathComparison(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	stage := q.Get("stage")
-	if stage != "" && stage != "working" && stage != "staged" && stage != "unstaged" {
+	stage := wire.CommitComparisonStage(q.Get("stage"))
+	if stage != "" && !slices.Contains(wire.AllCommitComparisonStageValues(), stage) {
 		s.responses.InvalidQueryParam(w, "stage", "must be working, staged, or unstaged")
 		return
 	}

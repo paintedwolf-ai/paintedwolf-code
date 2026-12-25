@@ -3,7 +3,9 @@ package anchorcatalog
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,18 +20,42 @@ type Dedup struct {
 	OmitInformWhen []string `yaml:"omit_inform_when"`
 }
 
+// LoopWake is a declared effect of an anchor on the coordinator loop.
+type LoopWake string
+
+const (
+	// LoopWakeInform means an inform on the anchor always wakes the loop.
+	LoopWakeInform LoopWake = "inform"
+	// LoopWakeNudge means a nudge on the anchor always wakes the loop when it
+	// settles a worker job.
+	LoopWakeNudge LoopWake = "nudge"
+	// LoopWakeBreaksSleep means the anchor ends a host-driven sleep.
+	LoopWakeBreaksSleep LoopWake = "breaks_sleep"
+	// LoopWakeRunningWorker means the anchor concerns a worker job that is
+	// still running: it is actionable before the job settles and resumes a
+	// wait on that job without satisfying it.
+	LoopWakeRunningWorker LoopWake = "running_worker"
+)
+
+// LoopWakes returns every declared loop-wake effect.
+func LoopWakes() []LoopWake {
+	return []LoopWake{LoopWakeInform, LoopWakeNudge, LoopWakeBreaksSleep, LoopWakeRunningWorker}
+}
+
 // Catalog is the parsed anchors/catalog.yaml.
 type Catalog struct {
-	IDs      map[string]bool
-	Dedup    map[string]Dedup
-	Surfaces map[string]string
+	IDs       map[string]bool
+	Dedup     map[string]Dedup
+	Surfaces  map[string]string
+	LoopWakes map[string]map[LoopWake]bool
 }
 
 type fileDoc struct {
 	Anchors []struct {
-		ID      string `yaml:"id"`
-		Surface string `yaml:"surface"`
-		Dedup   *Dedup `yaml:"dedup"`
+		ID       string     `yaml:"id"`
+		Surface  string     `yaml:"surface"`
+		Dedup    *Dedup     `yaml:"dedup"`
+		LoopWake []LoopWake `yaml:"loop_wake"`
 	} `yaml:"anchors"`
 }
 
@@ -55,9 +81,10 @@ func parse(raw []byte) (*Catalog, error) {
 		return nil, fmt.Errorf("parse anchor catalog: %w", err)
 	}
 	out := &Catalog{
-		IDs:      make(map[string]bool, len(doc.Anchors)),
-		Dedup:    make(map[string]Dedup),
-		Surfaces: make(map[string]string, len(doc.Anchors)),
+		IDs:       make(map[string]bool, len(doc.Anchors)),
+		Dedup:     make(map[string]Dedup),
+		Surfaces:  make(map[string]string, len(doc.Anchors)),
+		LoopWakes: make(map[string]map[LoopWake]bool),
 	}
 	for _, a := range doc.Anchors {
 		id := strings.TrimSpace(a.ID)
@@ -66,6 +93,15 @@ func parse(raw []byte) (*Catalog, error) {
 		}
 		out.IDs[id] = true
 		out.Surfaces[id] = strings.TrimSpace(a.Surface)
+		for _, wake := range a.LoopWake {
+			if !slices.Contains(LoopWakes(), wake) {
+				return nil, fmt.Errorf("anchor catalog: %s: unknown loop_wake %q", id, wake)
+			}
+			if out.LoopWakes[id] == nil {
+				out.LoopWakes[id] = map[LoopWake]bool{}
+			}
+			out.LoopWakes[id][wake] = true
+		}
 		if a.Dedup != nil {
 			out.Dedup[id] = Dedup{
 				Key:            strings.TrimSpace(a.Dedup.Key),
@@ -103,8 +139,12 @@ func Install(cat *Catalog) {
 	for id, surface := range cat.Surfaces {
 		surfaces[id] = surface
 	}
+	loopWakes := make(map[string]map[LoopWake]bool, len(cat.LoopWakes))
+	for id, wakes := range cat.LoopWakes {
+		loopWakes[id] = maps.Clone(wakes)
+	}
 	mu.Lock()
-	installed = &Catalog{IDs: ids, Dedup: dedup, Surfaces: surfaces}
+	installed = &Catalog{IDs: ids, Dedup: dedup, Surfaces: surfaces, LoopWakes: loopWakes}
 	mu.Unlock()
 }
 
@@ -188,4 +228,11 @@ func SurfaceFor(id string) string {
 		return ""
 	}
 	return installed.Surfaces[strings.TrimSpace(id)]
+}
+
+// HasLoopWake reports whether the installed catalog declares wake on id.
+func HasLoopWake(id string, wake LoopWake) bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return installed != nil && installed.LoopWakes[strings.TrimSpace(id)][wake]
 }

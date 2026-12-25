@@ -135,7 +135,7 @@ func (g *summarizeGatherer) Gather(ctx context.Context, req summarize.Request) (
 	res.MatchingFilesObserved = g.patterns.patternFilesTotal
 	res.CursorFound = g.patterns.patternCursorFound
 	res.NextCursorPath = g.patterns.patternNextPath
-	res.CatalogState = string(g.trees.treeState)
+	res.CatalogState = g.trees.treeState
 	res.CatalogRefreshing = g.trees.treeRefreshing
 	if res.Subtree != nil && res.Subtree.LoadChildren != nil && req.CursorPosition != "" {
 		res.CursorFound = true

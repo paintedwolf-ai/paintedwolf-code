@@ -27,7 +27,7 @@ func TestSeedExistingDoesNotResurrectClosedRootWatcher(t *testing.T) {
 	var mu sync.Mutex
 	var survivingChanges []string
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == surviving && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
+		if event.ProjectDir == surviving && event.Kind == WorktreeChanged && slices.Contains(event.Sources(), SourceWatcher) {
 			mu.Lock()
 			survivingChanges = append(survivingChanges, event.Paths...)
 			mu.Unlock()
@@ -93,7 +93,7 @@ func TestWatcherTransitionsToFaultedOnRootOutageAndRecoversOnRebind(t *testing.T
 	var paths []string
 	var resyncs atomic.Int32
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
+		if event.ProjectDir != root || event.Kind != WorktreeChanged || !slices.Contains(event.Sources(), SourceWatcher) {
 			return
 		}
 		mu.Lock()
@@ -164,7 +164,7 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == root && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
+		if event.ProjectDir == root && event.Kind == WorktreeChanged && slices.Contains(event.Sources(), SourceWatcher) {
 			mu.Lock()
 			paths = append(paths, event.Paths...)
 			mu.Unlock()
@@ -214,7 +214,10 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 	testutil.WaitFor(t, "remounted mountpoint coverage complete", func() bool {
 		cov := reg.Coverage(root)
-		return cov.Watching && !cov.Faulted && cov.Complete
+		if cov.Faulted {
+			t.Fatalf("remounted mountpoint watcher faulted unexpectedly: %+v", cov)
+		}
+		return cov.Watching && cov.Complete
 	})
 
 	mu.Lock()
@@ -386,9 +389,9 @@ func TestWatcherRegistryChurnLeavesNoRetainedRetirementState(t *testing.T) {
 	}
 	reg.mu.Lock()
 	activeDirs := len(reg.byDir)
-	activeFences := len(reg.replacing)
+	activeFences := len(reg.fences)
 	reg.mu.Unlock()
 	if activeDirs != 0 || activeFences != 0 {
-		t.Fatalf("retained registry state after churn: byDir=%d replacing=%d, want 0/0", activeDirs, activeFences)
+		t.Fatalf("retained registry state after churn: byDir=%d fences=%d, want 0/0", activeDirs, activeFences)
 	}
 }

@@ -1,14 +1,9 @@
 package workeradmission
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	TaskScopeWriteRequiredCode   = "TASK_SCOPE_WRITE_REQUIRED"
-	TaskScopeProfileReadOnlyCode = "TASK_SCOPE_PROFILE_READ_ONLY"
-	RepoEmptyReadOnlyWorkerCode  = "REPO_EMPTY_READ_ONLY_WORKER"
 )
 
 // ParallelTaskCaps holds total and read/write in-flight limits for task().
@@ -39,10 +34,10 @@ func ValidateTaskScopeForProfile(mutationCapable, known bool, scope api.TaskScop
 	}
 	write := scope.Normalized().IsWrite()
 	if mutationCapable && !write {
-		return TaskScopeWriteRequiredCode
+		return policycode.TaskScopeWriteRequired.String()
 	}
 	if !mutationCapable && write {
-		return TaskScopeProfileReadOnlyCode
+		return policycode.TaskScopeProfileReadOnly.String()
 	}
 	return ""
 }

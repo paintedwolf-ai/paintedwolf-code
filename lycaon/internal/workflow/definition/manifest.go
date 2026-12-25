@@ -32,6 +32,7 @@ type Manifest struct {
 	RequiresRepo       *bool
 	InitialPosture     string
 	CoordinatorProfile string
+	BlueprintLabel     string
 	SurfaceProfile     string
 	Phases             []string
 	PhaseDefs          []PhaseDef
@@ -271,7 +272,7 @@ func presetSummaries(presets []ManifestPreset) []api.WorkflowPresetSummary {
 
 func (m Manifest) FirstPhase() string {
 	if len(m.Phases) == 0 {
-		return "stub"
+		return ""
 	}
 	return m.Phases[0]
 }

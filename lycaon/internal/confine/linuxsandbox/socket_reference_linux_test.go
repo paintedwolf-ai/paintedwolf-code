@@ -46,8 +46,7 @@ func TestSupervisorSocketReferenceSurvivesRetirementAndDescriptorReuse(t *testin
 					close(resume)
 				}
 			}()
-			network.beforeSocketConnect = func() { close(paused); <-resume }
-			s := &supervisor{network: network, socketRefs: refs}
+			s := &supervisor{network: network, socketRefs: refs, beforeSocketConnect: func() { close(paused); <-resume }}
 			client, err := unix.Socket(unix.AF_UNIX, kind|unix.SOCK_CLOEXEC, 0)
 			testutil.FailErr(t, "create connecting socket", err)
 			defer unix.Close(client)

@@ -48,5 +48,6 @@ func NewComposeTestServer(t *testing.T) (*api.Server, wire.Session, *workflowcom
 		Store: store, Projects: projReg}, Workflow: api.WorkflowDependencies{
 		WorkflowCatalog:  workflowcatalog.Resolver{SessionStore: sessionStore},
 		WorkflowComposer: composer}}), nil, api.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
 	return srv, *sess, composer
 }

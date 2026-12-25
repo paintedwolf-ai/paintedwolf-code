@@ -69,6 +69,12 @@ func (m *Projection) Build() promptloop.ProjectionDeps {
 		}
 		return m.Transcript.Update(ctx, sessionID, messageID, msg)
 	}
+	deps.PromoteMessageIfCurrent = func(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error {
+		if m == nil {
+			return fmt.Errorf("session store not configured")
+		}
+		return m.Transcript.PromoteIfCurrent(ctx, sessionID, messageID, msg, guard)
+	}
 
 	deps.AdmitModelResponse = m.TurnStore.AdmitModelResponse
 	deps.SettledModelOutputIteration = m.TurnStore.SettledModelOutputIteration

@@ -40,13 +40,20 @@ var utilityLane = []invariants.Invariant{{
 			})
 		}
 		checkAdmittedTurnOrder(r)
+		const llmPkg = "github.com/lycaon/lycaon/internal/llm"
+		laneTargets := []invariants.Identity{
+			{Pkg: llmPkg, Recv: "RegistrySummarizer", Name: "beginLaneCall"},
+			{Pkg: llmPkg, Recv: "RegistrySummarizer", Name: "endLaneCall"},
+		}
 		for _, name := range []string{"RegistrySummarizer.completeUtility", "RegistrySummarizer.streamLite"} {
 			decl := r.Declaration(llmDir, name)
 			fn := decl.Node.(*ast.FuncDecl)
 			calls := map[string]bool{}
-			decl.File.Calls(fn.Body, func(call *ast.CallExpr, _, _ string) {
-				calls[invariants.CalleeName(call)] = true
-			})
+			r.RefsTo(decl.File, fn.Body, func(ref invariants.Reference) {
+				if ref.Use == invariants.RefCall {
+					calls[ref.Object.Name] = true
+				}
+			}, laneTargets...)
 			for _, required := range []string{"beginLaneCall", "endLaneCall"} {
 				if !calls[required] {
 					r.ReportAt(fn.Pos(), "%s must call %s", name, required)
@@ -70,7 +77,7 @@ func checkAdmittedTurnOrder(r *invariants.Run) {
 	fn := decl.Node.(*ast.FuncDecl)
 	steps := []string{"Begin", "WithSession", "WithLane", "executePromptRun"}
 	positions := map[string]token.Pos{}
-	decl.File.Calls(fn.Body, func(call *ast.CallExpr, _, _ string) {
+	invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
 		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 		if !ok || !slices.Contains(steps, sel.Sel.Name) {
 			return

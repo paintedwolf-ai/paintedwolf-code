@@ -3,6 +3,7 @@ package toolrejection
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -12,7 +13,7 @@ func TestCoordinatorReadOutsideScopeIsRejectedForAnyTool(t *testing.T) {
 	err := &sandbox.ScopeError{Path: "../elsewhere/notes.txt", Profile: toolcontract.CoordinatorProfileID, Kind: sandbox.ScopeRead}
 	for _, tool := range []string{"command", "summarize"} {
 		reject := ScopeObservation(toolcontract.CoordinatorProfileID, "", tool, "", err)
-		if reject == nil || reject.Code != "COORDINATOR_READ_OUTSIDE_SCOPE" || reject.Data["path"] != err.Path {
+		if reject == nil || reject.Code != policycode.CoordinatorReadOutsideScope || reject.Data["path"] != err.Path {
 			t.Fatalf("%s: reject = %+v, want COORDINATOR_READ_OUTSIDE_SCOPE for %s", tool, reject, err.Path)
 		}
 	}
@@ -23,7 +24,7 @@ func TestCoordinatorReadOutsideScopeIsRejectedForAnyTool(t *testing.T) {
 
 func TestHTTPBodyRefusalRequiresValidatorProvenance(t *testing.T) {
 	const reason = "ordinary argument failure"
-	generic := &ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": reason}}
+	generic := &ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"reason": reason}}
 	if facts, ok := generic.HTTPFacts(); !ok || facts.BodyReason != "" {
 		t.Fatal("generic argument validation acquired trusted body text")
 	}

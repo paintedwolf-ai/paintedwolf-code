@@ -52,13 +52,14 @@ WHERE m.session_id = sqlc.arg(session_id) AND m.role = 'assistant' AND m.ord < s
 ORDER BY m.ord DESC
 LIMIT 1;
 
--- Matches api.IsUserIntentMessage through idx_messages_user_turn.
+-- The UserIntentMessage predicate, so idx_messages_user_turn serves it.
 -- name: BriefingUserIntentBefore :one
 SELECT id, ord, CAST(substr(content, 1, CAST(sqlc.arg(intent_bytes) AS INTEGER)) AS TEXT) AS intent
 FROM messages
-WHERE session_id = sqlc.arg(session_id) AND role = 'user' AND visibility <> 'internal'
-  AND kind <> 'workflow_boundary' AND kind <> 'user_continuation'
-  AND workflow_boundary_json IS NULL AND compaction_checkpoint = 0
+WHERE session_id = sqlc.arg(session_id) AND
+  -- codegen:UserIntentMessage:start
+  role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
+  -- codegen:UserIntentMessage:end
   AND ord < sqlc.arg(before_ord)
 ORDER BY ord DESC
 LIMIT 1;

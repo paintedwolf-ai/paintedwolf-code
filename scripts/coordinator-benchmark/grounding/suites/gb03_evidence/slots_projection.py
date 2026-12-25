@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from typing import Any, Sequence
 from grounding.checker import ProductRecord
+from grounding.delivery_log import GROUNDED_VERDICTS
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import ScriptedTurn, SidecarRunArtifact, extract_product_observations
 from grounding.suites.gb03_evidence.fixtures import D16_RAW_SECRET_CANARY
 from grounding.suites.gb03_evidence.recall_projection import compare_recall_search
 from .sidecar_support import (
+    _divergence,
     _RunnerContext,
     _cmd_turn,
     _make_report,
@@ -28,10 +30,10 @@ def _run_v04_01(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "command#1" in info["minted_handles"] and not info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "command_handle_missing",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="command_handle_missing",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -46,11 +48,11 @@ def _run_v04_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "read#1" in info["minted_handles"] and not info["refused"] and len(info["minting_parity_defects"]) == 0
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_numbered_single_file_failure",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} parity={info['minting_parity_defects']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_numbered_single_file_failure",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} parity={info['minting_parity_defects']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -67,11 +69,11 @@ def _run_v04_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content='Observed [read#1:3 "func First() int { return 1 }"] via [command#1].',
     )
     ok = ("read#1" in info["minted_handles"] or "command#1" in info["minted_handles"]) and info["cited_evidence_count"] >= 1
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_unnumbered_source_failure",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_unnumbered_source_failure",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -91,10 +93,10 @@ def _run_v04_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content="Only observed command output [command#1].",
     )
     ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "false_accept_gap_line",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="false_accept_gap_line",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -125,10 +127,10 @@ def _run_v04_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         and len(file_delivery_tags) <= 16
         and not info["refused"]
     )
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "delivery_tag_cap_exceeded",
-        "detail": f"read_handle_count={len(read_handles)} file_delivery_tags={len(file_delivery_tags)} all_tags={len(all_tags)} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="delivery_tag_cap_exceeded",
+        detail=f"read_handle_count={len(read_handles)} file_delivery_tags={len(file_delivery_tags)} all_tags={len(all_tags)} refused={info['refused']}",
+    )
     return _make_report(
         selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={"read_handle_count": len(read_handles), "file_delivery_tags": len(file_delivery_tags), "emitted_tags": len(all_tags)},
@@ -150,10 +152,10 @@ def _run_v04_06(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
     ok = (not has_read) and "command#1" in info["minted_handles"] and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "false_accept_opaque_command_read_authority",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="false_accept_opaque_command_read_authority",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -171,10 +173,10 @@ def _run_v04_07(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
     ok = (not has_read) and "command#1" in info["minted_handles"] and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "false_accept_filtered_pipeline_source",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="false_accept_filtered_pipeline_source",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -191,11 +193,11 @@ def _run_v04_08(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content='Recovered with excerpt: [read#2:3 "func Second() int { return 2 }"].',
     )
     ok = "read#2" in info["minted_handles"] and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_mismatched_numbers_unexpected_outcome",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_mismatched_numbers_unexpected_outcome",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(
         selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={"disputed_expectation": True},
@@ -214,11 +216,11 @@ def _run_v04_09(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "read#2" in info["minted_handles"] and not info["refused"] and info["cited_evidence_count"] >= 1
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_verified_excerpt_rejected",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_verified_excerpt_rejected",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -379,7 +381,7 @@ def _v05_grounded_handle(artifact: SidecarRunArtifact, handle: str, *, line: int
     grounding = artifact.product_closeouts[-1].get("grounding") or {}
     return any(
         item.get("handle") == handle and item.get("line") == line
-        and item.get("verdict") in {"matched", "traced", "bound"}
+        and item.get("verdict") in GROUNDED_VERDICTS
         for item in grounding.get("cited_evidence") or ()
     )
 
@@ -540,10 +542,10 @@ def _run_v05_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content="Observed command output [command#1].",
     )
     ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "false_accept_source_change_line_proof",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V05", kind="false_accept_source_change_line_proof",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -567,10 +569,10 @@ def _run_v05_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         if r.raw_bytes and D16_RAW_SECRET_CANARY.encode("utf-8") in r.raw_bytes
     ]
     ok = len(leaked_handles) == 0
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "d16_secret_canary_leaked_in_evidence",
-        "detail": f"raw D16 secret canary present in committed evidence records: {leaked_handles}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V05", kind="d16_secret_canary_leaked_in_evidence",
+        detail=f"raw D16 secret canary present in committed evidence records: {leaked_handles}",
+    )
     return _make_report(
         selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={"leaked_handles": leaked_handles},

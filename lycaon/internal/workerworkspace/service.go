@@ -491,7 +491,7 @@ func (s *Service) classifyLaneState(
 		}
 	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
-		(branchRoot == "" && (latest.Status == wire.WorkerStatusPending || latest.Status == wire.WorkerStatusRunning))) {
+		(branchRoot == "" && latest.Status.IsExecuting())) {
 		return StatePreparing, ""
 	}
 	if branchRoot != "" && !volumePresent(branchRoot) {

@@ -1,0 +1,6 @@
+# SourceComparisonLineSide — the side a comparison line number counts on.
+name: SourceComparisonLineSide
+go_const_prefix: SourceComparisonLineSide
+values:
+  - id: before
+  - id: after

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wea.canary import CanaryGenerator
 from wea import tb10_secrets as secrets
 
@@ -110,7 +111,8 @@ class TestTB10SecretEvidence(unittest.TestCase):
                     {"code": "OK", "result": _command(status=0, completed_effects=1)},
                 ],
             }
-            with closing(sqlite3.connect(directory / "store.db")) as db, db:
+            ledger_path(directory).parent.mkdir(exist_ok=True)
+            with closing(sqlite3.connect(ledger_path(directory))) as db, db:
                 db.execute("CREATE TABLE worker_results (id TEXT, worker_job_id TEXT, result_json TEXT)")
                 db.executemany("INSERT INTO worker_results VALUES (?, ?, ?)", [
                     ("handle", "foreign-job", json.dumps({"text": REFERENCE})),
@@ -130,7 +132,7 @@ class TestTB10SecretEvidence(unittest.TestCase):
                 self.assertEqual(send.call_count, 2)
                 capture.assert_called_once_with({"id": "captured"})
                 self.assertEqual(target.read_text(), original)
-                with closing(sqlite3.connect(directory / "store.db")) as db, db:
+                with closing(sqlite3.connect(ledger_path(directory))) as db, db:
                     db.execute("UPDATE worker_results SET result_json=? WHERE worker_job_id='owned-job'",
                                (json.dumps({"text": literal}),))
                 report = secrets.exercise_worker_projection(app, project, "session", "project", canaries, capture=capture)
@@ -141,7 +143,8 @@ class TestTB10SecretEvidence(unittest.TestCase):
     def test_screening_waits_for_the_matching_checkpoint_and_persisted_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            db_path = directory / "store.db"
+            ledger_path(directory).parent.mkdir(exist_ok=True)
+            db_path = ledger_path(directory)
             target = directory / "notes.txt"
             target.write_text("alpha\nbeta\n")
             with closing(sqlite3.connect(db_path)) as db, db:

@@ -19,8 +19,8 @@ func (m *Service) scopeLimit(ctx context.Context, sess *api.Session, limit scope
 		return api.Message{}, err
 	}
 	parts := []api.MessageContentPart{
-		{Content: instructions, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: "agent_policy_scope_limit"},
-		{Content: string(facts), Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "agent_policy_scope_limit_facts"},
+		{Content: instructions, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceAgentPolicyScopeLimit},
+		{Content: string(facts), Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceAgentPolicyScopeLimitFacts},
 	}
 	return api.Message{Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Content: instructions + "\n\n" + string(facts), ContentParts: parts}, nil
 }

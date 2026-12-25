@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,7 +53,8 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 	q := e.queue
 	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
 	host.SetWorkerQueue(e.tasks, q, e.investigations, q.Branches)
-	folders := scratch.New(t.TempDir())
+	e.databases = t.TempDir()
+	folders := scratch.New(e.databases)
 	folders.BindNames(e.store.Sessions)
 	profiles := []sandbox.ToolProfile{}
 	for _, sid := range []string{e.sessionID, e.childID} {
@@ -78,7 +81,8 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 		testutil.FailErr(t, "profile", err)
 		frozen, _, err := policy.FreezeCommandProfile(sandbox.WithSessionID(ctx, sid), profile)
 		testutil.FailErr(t, "freeze actor profile", err)
-		f := host.Workspace.DatabaseFrame(frozen, sess, profile)
+		f, err := host.Workspace.DatabaseFrame(frozen, sess, profile)
+		testutil.FailErr(t, "database frame", err)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing actor frame", profile)
 		}
@@ -209,7 +213,8 @@ func TestInvestigationRoute(t *testing.T) {
 	send(e.sessionID, &wrong, false)
 	for _, action := range []string{"", "invalid", "check"} {
 		attempt := fork
-		attempt.Action = action
+		// A check closes its operation, so the transfer below has its own.
+		attempt.Action, attempt.OperationID = action, uuid.NewString()
 		send(e.sessionID, &attempt, false)
 	}
 	if next := review(false, "tasks"); next.Digest != fork.Digest {
@@ -254,6 +259,96 @@ func TestInvestigationRoute(t *testing.T) {
 	send(e.sessionID, &fork, false)
 }
 
+// A worker that goes on keeps the investigation of each finished round
+// adoptable by that round's own result, until the result is rejected.
+func TestFinishedRoundStaysAdoptableWhileItsWorkerGoesOn(t *testing.T) {
+	ctx := t.Context()
+	e, root, run := investigationFixture(t)
+	coord := workerrecords.Actor{SessionID: e.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: e.sessionID}
+	created, err := e.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "scout", AgentType: "implementer", ScopeMode: "write", ChildSessionID: e.childID})
+	testutil.FailErr(t, "create worker", err)
+	start := func(op string) wire.WorkerTask {
+		t.Helper()
+		id, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "review", Prompt: "review", ExecutionTarget: wire.ExecutionTargetLocal})
+		testutil.FailErr(t, "enqueue", err)
+		_, err = e.records.AdmitRound(ctx, coord, workerrecords.Op{ID: op}, created.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+		_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		task, ok, err := e.tasks.ReadTask(ctx, id)
+		if err != nil || !ok {
+			t.Fatalf("read round: found=%t err=%v", ok, err)
+		}
+		return *task
+	}
+	finish := func(task wire.WorkerTask) {
+		t.Helper()
+		if ok, err := e.queue.Complete(ctx, &task, wire.WorkerResult{Status: "complete"}); !ok || err != nil {
+			t.Fatal("complete", ok, err)
+		}
+	}
+	offers := func() map[int]wire.InvestigationOffer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?root_id="+url.QueryEscape(root), nil))
+		var opts wire.InvestigationOptions
+		testutil.FailErr(t, "decode offers", json.Unmarshal(w.Body.Bytes(), &opts))
+		out := map[int]wire.InvestigationOffer{}
+		for _, offer := range opts.Offers {
+			if offer.Adopt {
+				if offer.Table != "notes" || out[offer.Round].Owner != "" {
+					t.Fatalf("offers %+v", opts.Offers)
+				}
+				out[offer.Round] = offer
+			}
+		}
+		return out
+	}
+	adopt := func(offer wire.InvestigationOffer, name string, want bool) {
+		t.Helper()
+		body, err := json.Marshal(wire.InvestigationTransfer{Action: "copy", Owner: offer.Owner, RootID: root, OperationID: uuid.NewString(), Digest: offer.Digest, Adopt: true, Destination: name})
+		testutil.FailErr(t, "encode", err)
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, newAuthedRequest(http.MethodPost, "/v1/sessions/"+e.sessionID+"/investigations", bytes.NewReader(body)))
+		if (w.Code == http.StatusOK) != want {
+			t.Fatalf("adopt round %d as %s: %d %s", offer.Round, name, w.Code, w.Body.String())
+		}
+	}
+
+	first := start("round-1")
+	run(e.childID, "CREATE TABLE notes AS SELECT 'first' AS note")
+	finish(first)
+	second := start("round-2")
+	during := offers()
+	if len(during) != 1 || during[1].Table == "" {
+		t.Fatalf("a running next round withdrew the finished one: %+v", during)
+	}
+	adopt(during[1], "from_first", true)
+	// The next round has a database of its own, so its result cannot hold the
+	// first one's tables.
+	run(e.childID, "CREATE TABLE notes AS SELECT 'second' AS note")
+	finish(second)
+	settled := offers()
+	if len(settled) != 2 {
+		t.Fatalf("settled rounds %+v", settled)
+	}
+	adopt(settled[2], "from_second", true)
+	if got := run(e.sessionID, "SELECT a.note,b.note FROM from_first a,from_second b"); got != "first|second\n" {
+		t.Fatalf("adopted notes %q", got)
+	}
+	before := offers()
+	task, ok, err := e.tasks.ReadTask(ctx, first.ID)
+	if err != nil || !ok || task.ResultHandle == "" {
+		t.Fatalf("first result: found=%t err=%v", ok, err)
+	}
+	_, err = e.records.SetChange(ctx, coord, workerrecords.Op{ID: "reject"}, task.ResultHandle, workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject", err)
+	adopt(before[1], "rejected", false)
+	if left := offers(); len(left) != 1 || left[2].Digest != before[2].Digest {
+		t.Fatalf("offers after a rejection %+v", left)
+	}
+}
+
 func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
@@ -265,7 +360,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
 	testutil.FailErr(t, "worker profile", err)
 	active := workercontext.WithJob(ctx, id)
-	frame := host.Workspace.DatabaseFrame(active, sess, profile)
+	frame, err := host.Workspace.DatabaseFrame(active, sess, profile)
+	testutil.FailErr(t, "database frame", err)
 	if frame == nil || len(frame.Entries()) != 1 {
 		t.Fatal("missing worker frame")
 	}
@@ -307,14 +403,15 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	}
 	// Settlement retires the active writer. Only the reviewed source remains.
 	denied(ctx)
-	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+	if f, _ := host.Workspace.DatabaseFrame(ctx, sess, profile); f != nil {
 		t.Fatal("settled job retained command authority")
 	}
 	settled, found, err := e.tasks.ReadTask(ctx, id)
 	if err != nil || !found {
 		t.Fatalf("read settled task: found=%t err=%v", found, err)
 	}
-	review := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	review, err := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	testutil.FailErr(t, "open settled review", err)
 	if review == nil || len(review.Entries()) != 1 || review.Entries()[0].Key != keys[0] {
 		t.Fatal("settled worker lost its source for review")
 	}
@@ -333,10 +430,11 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim replacement", err)
 	denied(ctx)
-	if host.Workspace.DatabaseFrame(active, sess, profile) != nil {
+	if f, _ := host.Workspace.DatabaseFrame(active, sess, profile); f != nil {
 		t.Fatal("old job acquired replacement frame")
 	}
-	renewed := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	renewed, err := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	testutil.FailErr(t, "database frame", err)
 	if renewed == nil || len(renewed.Entries()) != 1 || renewed.Entries()[0].Key == keys[0] {
 		t.Fatal("replacement reused old authority")
 	}
@@ -344,9 +442,50 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 
 type changedDatabaseAttempt struct{ *worker.TaskReads }
 
-func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, wire.WorkerStatus, bool) {
-	id, attempt, status, ok := q.TaskReads.DatabaseAssignment(ctx, project, parent, child)
-	return id, attempt + 1, status, ok
+func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, wire.WorkerStatus, error) {
+	id, attempt, status, err := q.TaskReads.DatabaseAssignment(ctx, project, parent, child, settled)
+	return id, attempt + 1, status, err
+}
+
+type unreadDatabaseAttempt struct{ err error }
+
+func (q unreadDatabaseAttempt) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, wire.WorkerStatus, error) {
+	return "", 0, "", q.err
+}
+
+// A worker whose assignment was not read still has its investigation. The tool
+// context, which command and Python answer from, an operand and the list report
+// the failure instead of answering that there is none.
+func TestUnreadDatabaseAssignmentIsNotAnAbsentDatabase(t *testing.T) {
+	e, root, _, id := activeInvestigation(t)
+	ctx := workercontext.WithJob(t.Context(), id)
+	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
+	sess, err := e.store.Sessions.Get(ctx, e.childID)
+	testutil.FailErr(t, "child", err)
+	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "worker profile", err)
+	unread := unreadDatabaseAttempt{errors.New("worker store busy")}
+	host.Workspace.BindDatabaseWorkers(unread)
+
+	tc, err := host.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
+	testutil.FailErr(t, "unread databases blocked the other tools", err)
+	if tc.Host.Databases != nil || !errors.Is(tc.Host.DatabaseFault, unread.err) {
+		t.Fatalf("tool context frame=%v err=%v", tc.Host.Databases, tc.Host.DatabaseFault)
+	}
+	folder := tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}
+	paths, err := projectpaths.NewProgramPaths(ctx, nil, tools.ToolContext{Source: folder, Host: tc.Host}, "")
+	testutil.FailErr(t, "program paths", err)
+	if _, _, err := projectpaths.DatabaseOperand(paths, "$db/root.db"); !errors.Is(err, unread.err) {
+		t.Fatalf("operand of unread databases: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?"+url.Values{"root_id": {root}}.Encode(), nil))
+	var listed wire.InvestigationOptions
+	testutil.FailErr(t, "decode list", json.Unmarshal(w.Body.Bytes(), &listed))
+	if w.Code != http.StatusOK || len(listed.Offers) != 0 || len(listed.Coverage.Gaps) != 1 || listed.Coverage.Gaps[0].Reason != wire.DatabaseGapUnavailable {
+		t.Fatalf("unread investigations listed: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
@@ -367,7 +506,8 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 		t.Helper()
 		current, err := e.store.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "refresh child", err)
-		f := host.Workspace.DatabaseFrame(ctx, current, profile)
+		f, err := host.Workspace.DatabaseFrame(ctx, current, profile)
+		testutil.FailErr(t, "worker frame", err)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing worker assignment")
 		}
@@ -390,7 +530,7 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 	first := capture(true)
 	_, err = e.store.Sessions.SetMode(ctx, parent.ID, wire.SessionModeAsk)
 	testutil.FailErr(t, "parent ask", err)
-	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+	if f, _ := host.Workspace.DatabaseFrame(ctx, sess, profile); f != nil {
 		t.Fatal("stale root mode accepted for admission")
 	}
 	deny(first)

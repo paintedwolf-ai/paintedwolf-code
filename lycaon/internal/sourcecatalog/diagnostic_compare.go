@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func subtreePrefixBounds(subtree string) (string, string) {
@@ -161,7 +163,7 @@ func readBoundedDiagnosticCatalogSnapshot(
 	// Derive scoped coverage counts from the bounded sample (no global table scan).
 	coverage.FailedDirectories = len(faults)
 	for _, reason := range refusedDirs {
-		if reason != "" && reason != "lazy" {
+		if reason != "" && sandbox.BoundaryReason(reason) != sandbox.BoundaryLazy {
 			coverage.BoundedDirectories++
 		}
 	}

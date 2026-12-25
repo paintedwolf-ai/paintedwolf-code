@@ -61,7 +61,7 @@ func admittedUnder(ctx context.Context, root Root, scope *sourcescope.Scope, rel
 	opts.OnBoundary = func(b sandbox.SurveyBoundary) {
 		boundaries = append(boundaries, Boundary{
 			RootPath: root.Path, Path: joinRel(relDir, b.Rel),
-			Reason: string(b.Reason), Detail: b.Detail, Entries: b.Entries,
+			Reason: b.Reason, Detail: b.Detail, Entries: b.Entries,
 		})
 	}
 	err := sandbox.SurveyWalk(ctx, walkRoot, opts, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {

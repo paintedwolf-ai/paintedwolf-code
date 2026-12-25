@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -154,13 +156,29 @@ func TestOnlyTheCoordinatorPlansFromABlueprint(t *testing.T) {
 	testutil.FailErr(t, "register", workerplan.RegisterPlanFromBlueprintTool(reg, env.svc))
 	args := map[string]any{"blueprint_path": featurePlan}
 
-	_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: env.coord.SessionID, Agent: "implementer"},
-	})
-	wantReject(t, err, "coordinator_only")
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "tool profiles", err)
+	coordinatorProfile := ""
+	for _, profile := range append([]sandbox.ToolProfile{{ID: ""}}, profiles...) {
+		if agentdef.ToolProfileServesRole(profile.ID, agentdef.TopologyRoleCoordinator) {
+			coordinatorProfile = profile.ID
+			_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: env.coord.SessionID, Agent: profile.ID},
+			})
+			wantReject(t, err, "coordinator_only")
+			continue
+		}
+		_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: profile.ID},
+		})
+		wantReject(t, err, "coordinator_only")
+	}
+	if coordinatorProfile == "" {
+		t.Fatal("no tool profile serves the coordinator role")
+	}
 
 	raw, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "call-1"},
+		Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: coordinatorProfile, ToolCallID: "call-1"},
 	})
 	testutil.FailErr(t, "coordinator call", err)
 	var seeded workerplan.SeedResult

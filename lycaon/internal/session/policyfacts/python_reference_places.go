@@ -9,11 +9,25 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // Limit the published labels to the same scale as the 16 source delivery tags.
 const maxPythonReferencePlaces = 16
+
+type pythonPublication struct {
+	places  []map[string]any
+	display string
+	total   int
+}
+
+func (p pythonPublication) observe(gc *oar.GuardContext) {
+	gc.PutRejectData(policycode.SecretReferenceNotResolved.String(), map[string]any{"secret_unresolved_places": p.places, "secret_unresolved_places_total": p.total, "secret_unresolved_places_omitted": p.total - len(p.places)})
+	gc.ObservationData["secret_unresolved_places_display"] = p.display
+}
 
 // projectPythonReferencePlaces emits one structured count per stream or path,
 // plus the separately quoted text for the advisory.
@@ -25,7 +39,7 @@ func projectPythonReferencePlaces(observations []guidance.PythonReferencePlaces)
 	streams, files := map[string]int{}, map[filePlace]int{}
 	for _, obs := range observations {
 		for _, place := range obs.Places {
-			if place.Kind == "file" {
+			if place.Kind == pythonruntime.ReferencePlaceFile {
 				files[filePlace{place.Path, place.PathID}] += place.Count
 			} else {
 				streams[place.Kind] += place.Count
@@ -34,7 +48,7 @@ func projectPythonReferencePlaces(observations []guidance.PythonReferencePlaces)
 	}
 	var records []map[string]any
 	var labels []string
-	for _, kind := range []string{"stdout", "stderr"} {
+	for _, kind := range pythonruntime.ReferencePlaceStreams() {
 		if count := streams[kind]; count > 0 {
 			records = append(records, map[string]any{"kind": kind, "count": count})
 			labels = append(labels, fmt.Sprintf("%s (%d)", kind, count))

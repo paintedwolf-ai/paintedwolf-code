@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -26,15 +27,15 @@ const (
 )
 
 // routeFailures maps the failure names a route may answer with to browser network errors.
-var routeFailures = map[string]proto.NetworkErrorReason{
-	"failed":                proto.NetworkErrorReasonFailed,
-	"aborted":               proto.NetworkErrorReasonAborted,
-	"timed_out":             proto.NetworkErrorReasonTimedOut,
-	"connection_refused":    proto.NetworkErrorReasonConnectionRefused,
-	"connection_reset":      proto.NetworkErrorReasonConnectionReset,
-	"name_not_resolved":     proto.NetworkErrorReasonNameNotResolved,
-	"internet_disconnected": proto.NetworkErrorReasonInternetDisconnected,
-	"blocked":               proto.NetworkErrorReasonBlockedByClient,
+var routeFailures = map[BrowserRouteFailure]proto.NetworkErrorReason{
+	routeFailureFailed:               proto.NetworkErrorReasonFailed,
+	routeFailureAborted:              proto.NetworkErrorReasonAborted,
+	routeFailureTimedOut:             proto.NetworkErrorReasonTimedOut,
+	routeFailureConnectionRefused:    proto.NetworkErrorReasonConnectionRefused,
+	routeFailureConnectionReset:      proto.NetworkErrorReasonConnectionReset,
+	routeFailureNameNotResolved:      proto.NetworkErrorReasonNameNotResolved,
+	routeFailureInternetDisconnected: proto.NetworkErrorReasonInternetDisconnected,
+	routeFailureBlocked:              proto.NetworkErrorReasonBlockedByClient,
 }
 
 // RouteRule answers matching page requests without the network. A rule with no status,
@@ -63,7 +64,7 @@ func (r RouteRule) answers() bool {
 // ValidateRoutes checks a route table before it reaches a page.
 func ValidateRoutes(rules []RouteRule) error {
 	if len(rules) > MaxRoutes {
-		return browserengine.Reject("CAPTURE_ROUTE_INVALID", map[string]any{"reason": "too_many_routes", "count": len(rules), "max": MaxRoutes})
+		return browserengine.Reject(policycode.CaptureRouteInvalid, map[string]any{"reason": "too_many_routes", "count": len(rules), "max": MaxRoutes})
 	}
 	total := 0
 	for i, r := range rules {
@@ -72,7 +73,7 @@ func ValidateRoutes(rules []RouteRule) error {
 			for j := 0; j+1 < len(extra); j += 2 {
 				data[fmt.Sprint(extra[j])] = extra[j+1]
 			}
-			return browserengine.Reject("CAPTURE_ROUTE_INVALID", data)
+			return browserengine.Reject(policycode.CaptureRouteInvalid, data)
 		}
 		if strings.TrimSpace(r.URL) == "" {
 			return invalid("missing_url")
@@ -84,7 +85,7 @@ func ValidateRoutes(rules []RouteRule) error {
 			return invalid("bad_status", "status", r.Status)
 		}
 		if r.Fail != "" {
-			if _, ok := routeFailures[r.Fail]; !ok {
+			if _, ok := routeFailures[BrowserRouteFailure(r.Fail)]; !ok {
 				return invalid("unknown_failure", "fail", r.Fail)
 			}
 			if r.Status != 0 || r.Body != "" || r.BodyPath != "" {
@@ -107,7 +108,7 @@ func ValidateRoutes(rules []RouteRule) error {
 		total += size
 	}
 	if total > MaxRouteBodiesBytes {
-		return browserengine.Reject("CAPTURE_ROUTE_INVALID", map[string]any{"reason": "bodies_too_large", "bytes": total, "max_bytes": MaxRouteBodiesBytes})
+		return browserengine.Reject(policycode.CaptureRouteInvalid, map[string]any{"reason": "bodies_too_large", "bytes": total, "max_bytes": MaxRouteBodiesBytes})
 	}
 	return nil
 }
@@ -197,7 +198,7 @@ func routeAnswer(rule RouteRule, index int) fetchAnswer {
 		return answer
 	}
 	if rule.Fail != "" {
-		answer.fail = routeFailures[rule.Fail]
+		answer.fail = routeFailures[BrowserRouteFailure(rule.Fail)]
 		return answer
 	}
 	answer.status = rule.Status

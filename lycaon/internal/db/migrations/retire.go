@@ -31,6 +31,10 @@ var retirements = map[string][]Retirement{
 		delegationRetirement,
 		sourceWorktreeRetirement,
 		sessionProgressContentRetirement,
+		promotionErrorTextRetirement,
+		sessionEntryResourceRetirement,
+	},
+	"session-entry-slots": {
 		sessionEntryResourceRetirement,
 	},
 }

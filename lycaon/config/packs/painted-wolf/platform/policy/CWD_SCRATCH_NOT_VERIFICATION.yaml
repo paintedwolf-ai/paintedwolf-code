@@ -3,10 +3,8 @@ id: CWD_SCRATCH_NOT_VERIFICATION
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
-    - terminal_open
+  x-paintedwolf-tools:
+    - {class: command_surface}
 requires_facts: [paintedwolf.cwd, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CWD_SCRATCH_NOT_VERIFICATION"
 effect: block

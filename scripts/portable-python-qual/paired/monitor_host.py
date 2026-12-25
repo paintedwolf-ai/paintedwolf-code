@@ -25,6 +25,7 @@ COMPETING_PATTERNS = [
     r"\bportable_command\b",
     r"\blycaon-dev\b",
     r"\bpaintedwolf-test-runs\b",
+    r"\bpw-r-\d+\b",
     r"\bpaintedwolf-source-snapshots\b",
     r"\bpytest\b",
     r"\bwasm-opt\b",

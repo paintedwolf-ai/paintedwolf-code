@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/ingestion"
 )
 
 // toolSummary produces a developer-readable one-line summary of a tool call paired
@@ -77,8 +79,10 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 
 func normalizeToolName(name string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
-	n = strings.TrimPrefix(n, "mcp_lycaon_")
-	n = strings.TrimPrefix(n, "mcp_")
+	if ingestion.IsMCPToolName(n) {
+		n = strings.TrimPrefix(n, ingestion.MCPToolPrefix+"lycaon_")
+		n = strings.TrimPrefix(n, ingestion.MCPToolPrefix)
+	}
 	return n
 }
 

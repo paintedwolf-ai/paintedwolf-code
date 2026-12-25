@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -225,7 +224,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		}
 	}
 	for _, outcome := range isolation.Outcomes() {
-		v.codes[outcome.Code] = true
+		v.codes[outcome.Code.String()] = true
 	}
 	if agents, err := agentdef.LoadEffectiveWithCatalog(eff); err == nil {
 		for _, a := range agents {
@@ -319,7 +318,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		}
 	}
 	for _, lit := range []string{
-		string(recall.ResolutionScopeEmpty), string(verification.SourceChanged),
+		string(recall.ResolutionScopeEmpty), string(api.VerificationSourceMatchDifferentSource),
 		runstate.ReviewBlockedReason, string(api.WorkerSummaryStatusNeedsDecision),
 		string(api.BackgroundProcessTerminationReasonStoppedByUser),
 		"visual_artifact_ids", "superseded_by", "obligations", "scan", "scan_ids", "per_scan",

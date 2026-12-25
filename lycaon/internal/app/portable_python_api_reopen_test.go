@@ -18,11 +18,12 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -127,7 +128,7 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	denyResp := runPythonToolHTTPTest(t, app1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
 	}, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-deny"))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}
 
@@ -250,7 +251,7 @@ func verifyAuthorizedPythonAPI(
 	testutil.FailErr(t, "decode deny program receipt page", json.Unmarshal(body, &denyPage))
 	sawRefusal := false
 	for _, act := range denyPage.Activities {
-		if act.Group == "refusal" && act.Label == string(pythonruntime.StopEffectNotAllowed) {
+		if act.Group == "refusal" && act.Label == policycode.CommandEffectNotAllowed.String() {
 			sawRefusal = true
 		}
 	}
@@ -318,10 +319,7 @@ func useStagedPythonImageInTestApp(t *testing.T) {
 	t.Helper()
 	engineRoot := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
 	if engineRoot == "" || !isRegularFile(filepath.Join(engineRoot, "portable-python", "image", "image-manifest.json")) {
-		image := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-		if image == "" {
-			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
-		}
+		image := bundledpython.ImageDir(t)
 		engineRoot = t.TempDir()
 		installedImage := filepath.Join(engineRoot, "portable-python", "image")
 		// Image verification walks the installed directory without following symlinks.

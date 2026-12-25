@@ -55,7 +55,7 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 		}
 		return nil
 	}))
-	if _, err := original.Capture(ctx, inventory, scope); !errors.Is(err, workspace.ErrUnavailable) {
+	if _, err := original.Capture(ctx, inventory, scope); err == nil || errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("retired capture: %v", err)
 	}
 	if err := frame.Guard(ctx, []string{key}, func() error { t.Fatal("retired frame published"); return nil }); err == nil {
@@ -95,7 +95,7 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 		t.Fatal("shutdown retained or reacquired views")
 	}
 	for _, d := range dirs {
-		if _, err := d.Capture(ctx, inventory, scope); !errors.Is(err, workspace.ErrUnavailable) {
+		if _, err := d.Capture(ctx, inventory, scope); err == nil || errors.Is(err, workspace.ErrUnavailable) {
 			t.Fatalf("capture after shutdown: %v", err)
 		}
 	}
@@ -111,6 +111,7 @@ type databaseAuthorityStore struct {
 	root      api.Session
 	authority store.RootAuthority
 	err       error
+	jobErr    error
 }
 
 func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session, error) {
@@ -122,8 +123,8 @@ func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session
 func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
 	return s.authority, s.err
 }
-func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool) {
-	return "job", 1, api.WorkerStatusRunning, true
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "job", 1, api.WorkerStatusRunning, s.jobErr
 }
 
 func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
@@ -135,8 +136,8 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		t.Helper()
 		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
-		got, ok := service.databaseAssignment(t.Context(), &worker)
-		if !ok || got.owner != source.root.ID || got.mode != source.root.Mode {
+		got, err := service.databaseAssignment(t.Context(), &worker, "")
+		if err != nil || got.owner != source.root.ID || got.mode != source.root.Mode {
 			t.Fatalf("lost verified owner %+v", got)
 		}
 		return got
@@ -152,22 +153,33 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 	if first.mode == last.mode {
 		t.Fatal("root Ask ceiling did not change")
 	}
-	for _, change := range []func(*databaseAuthorityStore){
-		func(s *databaseAuthorityStore) { s.err = store.ErrSessionModeUnavailable },
-		func(s *databaseAuthorityStore) { s.authority.Mode = "" },
-		func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" },
-		func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" },
-		func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" },
-		func(s *databaseAuthorityStore) { s.root.ProjectID = "other" },
-		func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" },
-		func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk },
+	unavailable := store.ErrSessionModeUnavailable
+	for _, test := range []struct {
+		change func(*databaseAuthorityStore)
+		want   error
+	}{
+		{func(s *databaseAuthorityStore) { s.err = unavailable }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.Mode = "" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" }, unavailable},
+		{func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" }, workspace.ErrStale},
+		{func(s *databaseAuthorityStore) { s.root.ProjectID = "other" }, workspace.ErrStale},
+		{func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" }, workspace.ErrStale},
+		{func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk }, workspace.ErrStale},
 	} {
 		invalid := *source
-		change(&invalid)
+		test.change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
-		if _, ok := s.databaseAssignment(t.Context(), &worker); ok {
-			t.Fatal("inconsistent or unavailable root admitted")
+		if _, err := s.databaseAssignment(t.Context(), &worker, ""); !errors.Is(err, test.want) {
+			t.Fatalf("assignment answered %v, want error %v", err, test.want)
 		}
+	}
+	unread := *source
+	unread.jobErr = errors.New("worker store busy")
+	s := New(&unread)
+	s.BindDatabaseWorkers(&unread)
+	if _, err := s.databaseAssignment(t.Context(), &worker, ""); !errors.Is(err, unread.jobErr) {
+		t.Fatal("unread assignment reported as missing", err)
 	}
 }

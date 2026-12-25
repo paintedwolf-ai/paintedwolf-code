@@ -45,7 +45,7 @@ func TestOptionsWorkflowEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 	if run.CurrentPhase != "fan_out" {

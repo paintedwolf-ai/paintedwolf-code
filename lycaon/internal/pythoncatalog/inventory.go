@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -206,73 +207,82 @@ func sortedDistributions(dists []DistributionRecord) []DistributionRecord {
 	return out
 }
 
-// RenderPackageHelp renders compact on-demand package discovery and help from manifest.
+// RenderPackageHelp renders the full inventory: every public package, font,
+// console script and standard-library capability in manifest.
 func RenderPackageHelp(manifest ImageManifest) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Portable Python %s (%s / %s)\n", manifest.Interpreter.Version, manifest.Interpreter.Name, manifest.Target)
-	fmt.Fprintf(&b, "Image: %s\n\n", manifest.ImageID)
-
-	b.WriteString("Public packages (fixed immutable image):\n")
+	fonts := make([]map[string]any, 0, len(manifest.BundledFonts))
+	for _, f := range manifest.BundledFonts {
+		fonts = append(fonts, map[string]any{"family": f.Family, "style": f.Style, "path": f.GuestPath, "license": f.License})
+	}
+	packages := make([]map[string]any, 0, len(manifest.Distributions))
 	for _, d := range manifest.PublicDistributions() {
-		imports := strings.Join(d.Imports, ", ")
-		fmt.Fprintf(&b, "- %s %s (import %s)", d.Name, d.Version, imports)
-		if d.Backend != "" {
-			fmt.Fprintf(&b, " [backend: %s]", d.Backend)
+		facts := packageFacts(manifest, d)
+		facts["backend"] = d.Backend
+		if facts["task"] == "" {
+			facts["task"] = strings.Join(d.Features, ", ")
 		}
-		if task := TaskSummaryForDistribution(d.NormalizedName); task != "" {
-			fmt.Fprintf(&b, " — %s", task)
-		} else if len(d.Features) > 0 {
-			fmt.Fprintf(&b, " — %s", strings.Join(d.Features, ", "))
-		}
-		b.WriteByte('\n')
+		packages = append(packages, facts)
 	}
-
-	if len(manifest.BundledFonts) > 0 {
-		b.WriteString("\nBundled Unicode fonts (for PDF layout):\n")
-		for _, f := range manifest.BundledFonts {
-			fmt.Fprintf(&b, "- %s %s: %s (%s)\n", f.Family, f.Style, f.GuestPath, f.License)
-		}
-	}
-
-	scripts := manifest.AdvertisedConsoleScripts()
-	if len(scripts) > 0 {
-		b.WriteString("\nManaged console scripts:\n")
-		for _, s := range scripts {
-			fmt.Fprintf(&b, "- %s\n", s)
-		}
-	}
-
-	if len(manifest.StdlibCapabilities) > 0 {
-		b.WriteString("\nStandard-library capabilities:\n")
-		fmt.Fprintf(&b, "- %s\n", strings.Join(manifest.StdlibCapabilities, ", "))
-	}
-
-	b.WriteString("\nDiscovery and project-environment routes:\n")
-	b.WriteString("- Read-only inventory: python -m pip list | list --format=json | show NAME | freeze\n")
-	b.WriteString("- Task and import help: python -m portablepython.help QUERY\n")
-	fmt.Fprintf(&b, "- Packages cannot be added to this image; use `%s` or an explicit project interpreter path for system or project environments.\n", ExternalPythonRoute)
-	return b.String()
+	return mustHelpText().guidance.Pages.Inventory.render(map[string]any{
+		"version":        manifest.Interpreter.Version,
+		"interpreter":    manifest.Interpreter.Name,
+		"target":         manifest.Target,
+		"image_id":       manifest.ImageID,
+		"packages":       packages,
+		"fonts":          fonts,
+		"scripts":        manifest.AdvertisedConsoleScripts(),
+		"stdlib":         strings.Join(manifest.StdlibCapabilities, ", "),
+		"external_route": ExternalPythonRoute,
+	})
 }
 
-// RenderCompactDiscoverySummary renders the default short task-index discovery summary
-// highlighting non-obvious offline capabilities without enumerating every package.
-// Explicit inventory requests use RenderPackageHelp or `python -m pip list`.
+func packageFacts(manifest ImageManifest, d DistributionRecord) map[string]any {
+	return map[string]any{
+		"name":    d.Name,
+		"version": d.Version,
+		"imports": strings.Join(d.Imports, ", "),
+		"task":    mustHelpText().guidance.taskSummary(manifest, d.NormalizedName),
+	}
+}
+
+// RenderCompactDiscoverySummary renders the short task index that help prints
+// when no query is given. RenderPackageHelp lists everything.
 func RenderCompactDiscoverySummary(manifest ImageManifest) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Portable Python %s (%s / %s) — %d public packages\n", manifest.Interpreter.Version, manifest.Interpreter.Name, manifest.Target, len(manifest.PublicDistributions()))
-	b.WriteString("Notable offline capabilities:\n")
-	b.WriteString("- Offline Office & PDF creation: Word (.docx), PowerPoint (.pptx), Excel (.xlsx), Unicode PDF reports (ReportLab Canvas/Platypus for coordinates/flowing reports, fpdf2 for simple layouts + bundled DejaVu fonts), and PDF reading/merging/verification (pypdf).\n")
-	b.WriteString("- Standalone SVG charts & images: offline SVG charts (pygal), workbook charts (openpyxl), and PNG/JPEG processing (Pillow).\n")
-	b.WriteString("- Legacy XLS & structured data: binary Excel .xls reading (xlrd), Java .properties (jproperties), SPDX licenses (license_expression), npm/Maven/RubyGems version ranges (univers), GraphQL validation (graphql), and CSS parsing (tinycss2).\n")
-	b.WriteString("- Calendar files & timezones: ICS files with TZID/recurrence (icalendar), IANA timezones (zoneinfo + tzdata; pytz compat), and cron schedules (croniter).\n")
-	b.WriteString("- Text, diffs, tokens & repo helpers: mojibake repair (ftfy), offline HS256 JWT (jwt), gitignore matching (pathspec), graph cycles (networkx), unified diffs (unidiff), SQL splitting (sqlparse), and strict YAML duplicate-key checks (ruamel.yaml).\n")
-	b.WriteString("- Saved-evidence troubleshooting: saved command output (jc), offline pcap/pcapng timelines (dpkt), DNS wire/zone decoding (dns), PEM/DER cert inspection (asn1crypto), log pattern comparison (drain3), typed log parsing (parse), and cross-arch ELF inspection (elftools).\n")
-	b.WriteString("- Numeric & tabular analysis: vectorized numerical arrays (numpy) and typed DataFrame CSV joins/group-by (pandas).\n")
-	b.WriteString("On-demand queries:\n")
-	b.WriteString("- Targeted help: query by task or import (e.g. \"jwt\", \"repair text\", \"read .xls\", \"saved captures\", \"diagnostic output\", \"log comparison\", \"har\", \"rotated logs\", \"elf\").\n")
-	b.WriteString("- Full inventory: python -m pip list | list --format=json | show NAME | freeze.\n")
-	fmt.Fprintf(&b, "- Project environments: `%s`.\n", ExternalPythonRoute)
-	return b.String()
+	guidance := mustHelpText().guidance
+	var highlights []map[string]any
+	for _, group := range guidance.Highlights {
+		var packages []map[string]any
+		for _, name := range group.Distributions {
+			if d, ok := manifest.FindDistribution(name); ok && len(d.Imports) > 0 {
+				packages = append(packages, map[string]any{"import": d.Imports[0], "task": guidance.taskSummary(manifest, name)})
+			}
+		}
+		if len(packages) > 0 {
+			highlights = append(highlights, map[string]any{"title": group.Title, "packages": packages})
+		}
+	}
+	var queries []string
+	for _, query := range guidance.ExampleQueries {
+		if _, matched := RenderPackageExamples(manifest, query); matched > 0 {
+			queries = append(queries, strconv.Quote(query))
+		}
+	}
+	var families []string
+	for _, f := range manifest.BundledFonts {
+		if !slices.Contains(families, f.Family) {
+			families = append(families, f.Family)
+		}
+	}
+	return guidance.Pages.Summary.render(map[string]any{
+		"version":        manifest.Interpreter.Version,
+		"interpreter":    manifest.Interpreter.Name,
+		"target":         manifest.Target,
+		"package_count":  len(manifest.PublicDistributions()),
+		"highlights":     highlights,
+		"font_families":  strings.Join(families, ", "),
+		"queries":        strings.Join(queries, ", "),
+		"external_route": ExternalPythonRoute,
+	})
 }
 
 // RenderTargetedHelp renders only the installed distributions and curated examples
@@ -284,37 +294,30 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 		return RenderCompactDiscoverySummary(manifest)
 	}
 	var matchedDists []DistributionRecord
+	var packages []map[string]any
 	for _, d := range manifest.PublicDistributions() {
-		if distributionMatchesQuery(d, q) {
+		if distributionMatchesQuery(manifest, d, q) {
 			matchedDists = append(matchedDists, d)
+			packages = append(packages, packageFacts(manifest, d))
 		}
 	}
 	examples, matchedExamples := RenderPackageExamples(manifest, q)
-	hasExamples := matchedExamples > 0
-
-	if len(matchedDists) == 0 && !hasExamples {
-		return "No matching Portable Python package or example. Run `python -m pip list` for the full inventory.\n"
+	pages := mustHelpText().guidance.Pages
+	if len(matchedDists) == 0 && matchedExamples == 0 {
+		return pages.NoMatch.render(nil)
 	}
 
 	var b strings.Builder
 	if len(matchedDists) > 0 {
-		b.WriteString("Matching packages:\n")
-		for _, d := range matchedDists {
-			fmt.Fprintf(&b, "- %s %s (import %s)", d.Name, d.Version, strings.Join(d.Imports, ", "))
-			if task := TaskSummaryForDistribution(d.NormalizedName); task != "" {
-				fmt.Fprintf(&b, " — %s", task)
-			}
-			b.WriteByte('\n')
-		}
+		b.WriteString(pages.Packages.render(map[string]any{"packages": packages}))
 	}
-	if q == "requests" && len(matchedDists) > 0 {
-		b.WriteString("With stream=True, response bytes arrive decoded as the server sends them. timeout= bounds each wait for more bytes. The whole response can take longer. Read a generator or file into bytes before sending it as an upload body.\n")
+	if help, ok := guidanceForQuery(matchedDists, q); ok {
+		b.WriteString(help.Text)
 		if managedRequestHelp {
-			b.WriteString(managedRequestExample)
-			b.WriteString("References resolve in header values, auth=, JSON string values, form values and text bodies with a text/* content type. Use requests.post(url, data=ref, headers={\"Content-Type\":\"text/plain\"}). References in the URL, Host header, params=, files= and raw bytes refuse the request. Printing or writing a reference reports its location and preserves the reference.\n")
+			b.WriteString(help.ManagedRequestGuidance)
 		}
 	}
-	if hasExamples {
+	if matchedExamples > 0 {
 		if b.Len() > 0 {
 			b.WriteByte('\n')
 		}
@@ -323,10 +326,23 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 	return b.String()
 }
 
-func distributionMatchesQuery(d DistributionRecord, q string) bool {
+// guidanceForQuery returns the declared guidance of the matched distribution
+// the query names by distribution or import name.
+func guidanceForQuery(matched []DistributionRecord, q string) (distributionHelp, bool) {
+	guidance := mustHelpText().guidance.Guidance
+	for _, d := range matched {
+		help, ok := guidance[d.NormalizedName]
+		if ok && (q == d.NormalizedName || slices.Contains(d.Imports, q)) {
+			return help, true
+		}
+	}
+	return distributionHelp{}, false
+}
+
+func distributionMatchesQuery(manifest ImageManifest, d DistributionRecord, q string) bool {
 	if strings.Contains(strings.ToLower(d.Name), q) ||
 		strings.Contains(strings.ToLower(d.NormalizedName), q) ||
-		strings.Contains(strings.ToLower(TaskSummaryForDistribution(d.NormalizedName)), q) {
+		strings.Contains(strings.ToLower(mustHelpText().guidance.taskSummary(manifest, d.NormalizedName)), q) {
 		return true
 	}
 	for _, imp := range d.Imports {

@@ -3,8 +3,8 @@ id: HELD_CALL_DUPLICATE_RUNNING
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.handle, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["find", "grep", "wc", "list_dir", "summarize", "survey_repo", "diff", "git_status", "git_diff", "git_log", "git_show", "git_blame", "git_compare", "git_branches", "git_ref", "git_stash_list"] && paintedwolf.rejection_code == "HELD_CALL_DUPLICATE_RUNNING"
+requires_facts: [paintedwolf.handle, paintedwolf.next_steps, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "HELD_CALL_DUPLICATE_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:held_call

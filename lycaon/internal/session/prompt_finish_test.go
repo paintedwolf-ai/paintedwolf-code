@@ -132,8 +132,10 @@ func TestFinishPromptExecutionKeepsUserTurnBusyAcrossHostContinuation(t *testing
 
 	finishExecution()
 	testutil.FailErr(t, "drain queued wake", mgr.Runner.Settlement.Drain(ctx, sess.ID))
-	if disposition := awaitIdleDisposition(t, eventCh); disposition != api.SessionIdleDispositionCompleted {
-		t.Fatalf("terminal disposition = %q want completed", disposition)
+	loop.Turns.WaitForAsyncTurns(ctx)
+	idle := sessionIdleEvents(t, eventCh)
+	if len(idle) != 1 || idle[0].ID != sess.ID || idle[0].IdleDisposition != api.SessionIdleDispositionCompleted {
+		t.Fatalf("terminal events = %+v, want one completed idle for %s", idle, sess.ID)
 	}
 	settled, err := st.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "read settled session after queued wake drain", err)
@@ -144,19 +146,30 @@ func TestFinishPromptExecutionKeepsUserTurnBusyAcrossHostContinuation(t *testing
 
 func assertNoSessionIdleEvent(t *testing.T, eventCh <-chan api.EventEnvelope) {
 	t.Helper()
+	if idle := sessionIdleEvents(t, eventCh); len(idle) != 0 {
+		t.Fatalf("intermediate continuation published terminal session events: %+v", idle)
+	}
+}
+
+func sessionIdleEvents(t *testing.T, eventCh <-chan api.EventEnvelope) []api.SessionEvent {
+	t.Helper()
+	var idle []api.SessionEvent
 	for {
 		select {
-		case envelope := <-eventCh:
+		case envelope, ok := <-eventCh:
+			if !ok {
+				t.Fatal("session event stream closed")
+			}
 			if envelope.Topic != api.EventTopicSession {
 				continue
 			}
 			var event api.SessionEvent
 			testutil.FailErr(t, "decode session event", json.Unmarshal(envelope.Data, &event))
 			if event.Status == api.SessionStatusIdle {
-				t.Fatalf("intermediate continuation published terminal session event: %+v", event)
+				idle = append(idle, event)
 			}
 		default:
-			return
+			return idle
 		}
 	}
 }
@@ -178,6 +191,7 @@ func TestFinishPromptExecutionKeepsUserTurnBusyWhileWaitIsArmed(t *testing.T) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone},
 		[]string{"command-1"},
 		loopwake.SleepMoverHost,
+		loopwake.SleepHoldExplicitWait,
 	)
 	loop.Waits.MarkWaitCalled(sess.ID)
 	mgr.Runner.Settlement.Begin(sess.ID, "")

@@ -71,11 +71,11 @@ func (s *SourceVersions) Restore(
 		strings.TrimSpace(req.FileID) == "" || req.Version.FileID != strings.TrimSpace(req.FileID) {
 		return nil, sourceledger.ErrHistoryNotFound
 	}
-	if req.Version.State != string(api.SourceTipStateContent) &&
-		req.Version.State != string(api.SourceTipStateAbsent) {
+	if req.Version.State != api.SourceVersionStateContent &&
+		req.Version.State != api.SourceVersionStateAbsent {
 		return nil, sourceledger.ErrVersionUnavailable
 	}
-	if req.Version.State == string(api.SourceTipStateContent) &&
+	if req.Version.State == api.SourceVersionStateContent &&
 		(req.Version.SHA256 == "" || textfile.SHA256(req.Version.Content) != req.Version.SHA256) {
 		return nil, sourceledger.ErrVersionUnavailable
 	}
@@ -182,7 +182,7 @@ func (s *SourceVersions) captureRestoreBaseVersion(
 		if head.RootID != plan.RootID || head.Path != plan.Path {
 			return "", ErrSourceWriteConflict
 		}
-		if head.State != string(api.SourceTipStateAbsent) {
+		if head.State != api.SourceVersionStateAbsent {
 			if err := s.recorder.Record(ctx, sourceledger.RecordInput{
 				RecordLocation: sourceledger.RecordLocation{RootID: plan.RootID, Path: plan.Path, EntryKind: sourceledger.EntryKindFile},
 				ProjectID:      p.SourceID(), FileID: req.FileID,
@@ -207,11 +207,11 @@ func (s *SourceVersions) captureRestoreBaseVersion(
 	if err == nil && (head.RootID != plan.RootID || head.Path != plan.Path) {
 		return "", ErrSourceWriteConflict
 	}
-	if err == nil && head.State == string(api.SourceTipStateContent) && head.SHA256 == plan.BaseSHA256 {
+	if err == nil && head.State == api.SourceVersionStateContent && head.SHA256 == plan.BaseSHA256 {
 		return head.VersionID, nil
 	}
 	beforeSHA := ""
-	if err == nil && head.State == string(api.SourceTipStateContent) {
+	if err == nil && head.State == api.SourceVersionStateContent {
 		beforeSHA = head.SHA256
 	}
 	if err := s.recorder.Record(ctx, sourceledger.RecordInput{
@@ -256,7 +256,7 @@ func prepareRestoreOverAbsent(
 		EntryKind:                 SourceEntryFile,
 		CreateParents:             true,
 	}
-	if req.Version.State == string(api.SourceTipStateAbsent) {
+	if req.Version.State == api.SourceVersionStateAbsent {
 		plan.Kind = "write"
 		return plan, nil
 	}
@@ -292,7 +292,7 @@ func prepareRestoreOverContent(
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, ErrSourceWriteConflict
 	}
-	if req.Version.State == string(api.SourceTipStateAbsent) {
+	if req.Version.State == api.SourceVersionStateAbsent {
 		treeSHA, _, fingerprintErr := sourceTreeFingerprint(ctx, abs, memory)
 		if fingerprintErr != nil {
 			return nil, fingerprintErr

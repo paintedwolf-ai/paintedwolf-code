@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -36,9 +37,9 @@ type ReceiptReader interface {
 // Diagnostic fields from pythonruntime.TerminalStop (such as Redirects or
 // ControlledHeader) are excluded.
 type ReceiptStop struct {
-	Code   pythonruntime.StopCode `json:"code"`
-	Reason string                 `json:"reason,omitempty"`
-	At     *time.Time             `json:"at,omitempty"`
+	Code   policycode.Code `json:"code"`
+	Reason string          `json:"reason,omitempty"`
+	At     *time.Time      `json:"at,omitempty"`
 }
 
 // PythonReceipt is the single bounded, screened durable receipt persisted at
@@ -117,7 +118,7 @@ type ReceiptConflict struct {
 	Target           pythonruntime.CanonicalTarget `json:"target"`
 	ExpectedRevision string                        `json:"expected_revision"`
 	ActualRevision   string                        `json:"actual_revision"`
-	StopCode         pythonruntime.StopCode        `json:"stop_code"`
+	StopCode         policycode.Code               `json:"stop_code"`
 }
 
 // ReceiptFailedAttempt records one settlement attempt that did not commit a
@@ -138,7 +139,7 @@ type ReceiptRefusal struct {
 	Operation   string                        `json:"operation"`
 	Target      pythonruntime.CanonicalTarget `json:"target"`
 	Decision    pythonruntime.DecisionKind    `json:"decision"`
-	StopCode    pythonruntime.StopCode        `json:"stop_code,omitempty"`
+	StopCode    policycode.Code               `json:"stop_code,omitzero"`
 	Reason      string                        `json:"reason,omitempty"`
 }
 
@@ -306,7 +307,7 @@ func buildReceiptPublications(pubs []pythondocuments.PublicationRecord, scr Secr
 				Target:           screenCanonicalTarget(scr, pub.Conflict.Target),
 				ExpectedRevision: expectedRev,
 				ActualRevision:   actualRev,
-				StopCode:         pythonruntime.StopRevisionConflict,
+				StopCode:         policycode.CommandRevisionConflict,
 			})
 		case PublicationLanded(pub):
 			if len(changes) >= MaxReceiptEntries {

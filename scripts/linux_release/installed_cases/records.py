@@ -4,8 +4,33 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import TypedDict
 
-from ..installed_evidence import IDENTIFIER, source
+from ..installed_evidence import IDENTIFIER, STATUSES, CaseResult, source
+
+
+class Journal(TypedDict):
+    format_version: int
+    source_commit: str
+    artifact: dict
+    capability: str
+    case: str
+    status: str
+    observations: dict
+
+
+class Installation(TypedDict):
+    format_version: int
+    status: str
+    source_commit: str
+    artifact_id: str
+    evidence: list[dict]
+    observations: dict
+
+
+class FirstLaunch(Installation):
+    execution_nonce: str
+
 
 class CaseUnavailable(ValueError):
     """A required native interaction cannot run in the selected guest state."""
@@ -15,7 +40,28 @@ class CaseFailed(ValueError):
     """A captured installed product or interaction failed its required contract."""
 
 
-STATUSES = {"passed", "failed", "unverified"}
+def launch_observation(health, revision, pid):
+    return {'health_status': health.get('status'), 'store_revision': revision, 'engine_pid': pid}
+
+
+def node_observation(pid, role, name):
+    return {"pid": pid, "role": role, "name": name}
+
+
+def clipboard_unavailable(reason, xclip_bin, xdotool_bin):
+    return {"reason": reason, "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)}
+
+
+def failure_observations(error: Exception, *, include_details: bool = False) -> dict:
+    details = getattr(error, "observations", {}) or {}
+    return {
+        **(details if include_details else {}),
+        "error_type": type(error).__name__,
+        "reason": str(error),
+        "failure_observations": details,
+    }
+
+
 MAX_STREAMS = 16
 MAX_STREAM_BYTES = 8 << 20
 MAX_CASE_BYTES = 32 << 20
@@ -24,7 +70,7 @@ MAX_OBSERVATION_BYTES = 1 << 20
 
 def retain(binding: dict, capability: str, case: str, evidence_root: Path, status: str,
            observations: dict, streams: dict[str, bytes] | None = None) -> dict:
-    if status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
+    if status == "skipped" or status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
         raise ValueError("installed case has an invalid identity or outcome")
     source(binding["source_commit"])
     if not isinstance(observations, dict):
@@ -34,9 +80,8 @@ def retain(binding: dict, capability: str, case: str, evidence_root: Path, statu
             or len(raw) > MAX_STREAM_BYTES for name, raw in streams.items())
             or sum(map(len, streams.values())) > MAX_CASE_BYTES):
         raise ValueError("installed case evidence stream exceeds its contract")
-    document = {"format_version": 1, "source_commit": binding["source_commit"],
-                "artifact": binding["artifact"], "capability": capability,
-                "case": case, "status": status, "observations": observations}
+    document = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
+                       capability=capability, case=case, status=status, observations=observations)
     document_raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
     if len(document_raw) > MAX_OBSERVATION_BYTES or len(document_raw) + sum(map(len, streams.values())) > MAX_CASE_BYTES:
         raise ValueError("installed case observations exceed the aggregate evidence contract")
@@ -54,4 +99,4 @@ def retain(binding: dict, capability: str, case: str, evidence_root: Path, statu
         stream.write(document_raw)
     records.append({"path": path.relative_to(evidence_root).as_posix(),
                     "sha256": hashlib.sha256(document_raw).hexdigest()})
-    return {"id": case, "status": status, "evidence": records}
+    return CaseResult(id=case, status=status, evidence=records)

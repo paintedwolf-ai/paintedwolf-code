@@ -79,12 +79,12 @@ func (s *Targets) StartAttempt(ctx context.Context, request briefing.Request, ep
 				ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey,
 				TargetKind: string(request.TargetKind), TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
 				SectionsJson: sections, CacheEpoch: epoch, AttemptID: id, AttemptTrigger: request.Trigger(),
-				InvocationClass: invocationClass(request), AttemptStatus: "pending", AttemptStartedAt: db.NullString(now),
+				InvocationClass: invocationClass(request), AttemptStatus: string(AttemptPending), AttemptStartedAt: db.NullString(now),
 				RegenerateOutcome: regenerateOutcome(request, briefing.Started), CreatedAt: now, UpdatedAt: now,
 			})
 		case err != nil:
 			return err
-		case current.AttemptStatus == "pending":
+		case AttemptStatus(current.AttemptStatus) == AttemptPending:
 			attempt = briefing.Attempt{ID: current.AttemptID, Joined: true, Epoch: epoch, Revision: current.Revision}
 			return nil
 		case !request.Manual && s.cooling(current, hashes):
@@ -114,7 +114,7 @@ func (s *Targets) StartAttempt(ctx context.Context, request briefing.Request, ep
 // cooling reports a generation failure for the same sections within the
 // cooldown; changed material asks again at once.
 func (s *Targets) cooling(current db.BriefingTargets, hashes []briefing.SectionHash) bool {
-	if current.AttemptStatus != "failed" || current.ErrorCode != briefing.CodeGenerationFailed {
+	if AttemptStatus(current.AttemptStatus) != AttemptFailed || current.ErrorCode != briefing.CodeGenerationFailed {
 		return false
 	}
 	failedAt, err := db.ParseTime(current.UpdatedAt)
@@ -176,9 +176,9 @@ func (s *Targets) CompleteAttempt(ctx context.Context, request briefing.Request,
 func (s *Targets) FailAttempt(ctx context.Context, request briefing.Request, attemptID string, failure briefing.Failure) (briefing.Settled, error) {
 	var settled briefing.Settled
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		status := "failed"
+		status := AttemptFailed
 		if failure.Code == briefing.CodeCancelled {
-			status = "cancelled"
+			status = AttemptCancelled
 		}
 		current, err := q.GetBriefingTarget(ctx, db.GetBriefingTargetParams{ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -187,18 +187,18 @@ func (s *Targets) FailAttempt(ctx context.Context, request briefing.Request, att
 		if err != nil {
 			return err
 		}
-		if current.AttemptID != attemptID || current.AttemptStatus != "pending" {
+		if current.AttemptID != attemptID || AttemptStatus(current.AttemptStatus) != AttemptPending {
 			return nil
 		}
 		sections := current.SectionsJson
-		if status == "failed" && len(failure.Sections) > 0 {
+		if status == AttemptFailed && len(failure.Sections) > 0 {
 			sections, err = attachSectionFailures(sections, failure.Sections)
 			if err != nil {
 				return err
 			}
 		}
 		revision, err := q.FailBriefingTargetAttempt(ctx, db.FailBriefingTargetAttemptParams{
-			AttemptStatus: status, ErrorCode: failure.Code, ErrorMessage: failure.Message, UpdatedAt: s.stamp(), SectionsJson: sections,
+			AttemptStatus: string(status), ErrorCode: failure.Code, ErrorMessage: failure.Message, UpdatedAt: s.stamp(), SectionsJson: sections,
 			ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey, AttemptID: attemptID,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -248,7 +248,7 @@ func (s *Targets) Resolve(ctx context.Context, request briefing.Request, epoch i
 			return q.InsertBriefingTarget(ctx, db.InsertBriefingTargetParams{
 				ProjectID: request.ProjectID, ProfileID: request.ProfileID, TargetKey: request.TargetKey,
 				TargetKind: string(request.TargetKind), TargetJson: targetJSON(request), ScopeFingerprint: request.ScopeFingerprint,
-				SectionsJson: sections, RecordID: db.NullString(recordID), CacheEpoch: epoch, AttemptStatus: "idle",
+				SectionsJson: sections, RecordID: db.NullString(recordID), CacheEpoch: epoch, AttemptStatus: string(AttemptIdle),
 				RegenerateOutcome: outcome, CreatedAt: now, UpdatedAt: now,
 			})
 		}

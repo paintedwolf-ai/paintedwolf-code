@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -342,7 +343,7 @@ func runCloseoutScopeLockfileScenario(t *testing.T) {
 
 	draft := guidance.ParseCloseoutDraft("Walkthrough in [read#99:1].", guidance.DraftParseOptions(evidence.CitationRoots{}, ev.Ledger))
 	retainedReport, retainedGrounding := guidance.AssembleRetainedCloseout(
-		evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, guidance.SynthHandleNotInLegsCode, 1,
+		evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, policycode.SynthHandleNotInLegs.String(), 1,
 	)
 	assertCloseoutScoped(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curOnlyPaths, emptyURLs)
 	assertCloseoutHostAttached(t, "retained_fallback", retainedGrounding, retainedReport, curOnlyHandles, curRecords)
@@ -397,7 +398,7 @@ func runCloseoutScopeGeneratedTrial(t *testing.T, trial int) {
 	// 3. Retained closeout fallback with an unresolved citation: attaches only current turn.
 	draft := guidance.ParseCloseoutDraft("Fallback answer [read#9999:1].", guidance.DraftParseOptions(evidence.CitationRoots{}, ev.Ledger))
 	retReport, retGrounding := guidance.AssembleRetainedCloseout(
-		evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, guidance.SynthHandleNotInLegsCode, 1,
+		evidence.CitationRoots{}, "implement_synthesis", ev, draft, nil, policycode.SynthHandleNotInLegs.String(), 1,
 	)
 	assertCloseoutScoped(t, "AssembleRetainedCloseout", retGrounding, retReport, curHandles, curPaths, curURLs)
 	assertCloseoutHostAttached(t, "AssembleRetainedCloseout", retGrounding, retReport, tc.currentHandles, tc.recordByHandle)

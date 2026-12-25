@@ -635,14 +635,15 @@ func TestPY14_StagedPackageGraderAndNegativeControls(t *testing.T) {
 		t.Fatalf("staged package grader failed to reject missing required resource %q", requiredResources[0])
 	}
 
-	// Negative control C (wrong-origin control): plant a shadowing module in /workspace/
-	// and verify the guest resolves it from /workspace/ and the origin grader REJECTS it!
+	// Negative control C (wrong-origin control): plant a shadowing module in the workspace
+	// and verify the guest resolves it from the workspace and the origin grader REJECTS it!
 	shadowWS := t.TempDir()
 	shadowFile := filepath.Join(shadowWS, "yaml.py")
 	contractcheck.FailErr(t, "write workspace shadowing yaml.py", os.WriteFile(shadowFile, []byte("SHADOWED = True\n"), 0o644))
 	shadowOrigins := probeGuestImportOrigins(t, svc, shadowWS, "py14-wrong-origin-shadow", []string{"yaml"})
-	if !strings.HasPrefix(shadowOrigins["yaml"].File, "/workspace/") {
-		t.Fatalf("expected shadowing yaml.py to resolve under /workspace/, got %+v", shadowOrigins["yaml"])
+	wantShadowPrefix := filepath.ToSlash(shadowWS) + "/"
+	if !strings.HasPrefix(shadowOrigins["yaml"].File, wantShadowPrefix) {
+		t.Fatalf("expected shadowing yaml.py to resolve under %s, got %+v", wantShadowPrefix, shadowOrigins["yaml"])
 	}
 	wrongOriginMap := make(map[string]py14GuestImportOrigin, len(origins))
 	for k, v := range origins {
@@ -652,7 +653,7 @@ func TestPY14_StagedPackageGraderAndNegativeControls(t *testing.T) {
 	wrongOriginObs := obs
 	wrongOriginObs.ImportedOrigins = wrongOriginMap
 	if err := gradePY14StagedPackageCatalog(pin, wrongOriginObs); err == nil {
-		t.Fatalf("staged package grader failed to reject /workspace/ shadowed import origin %+v", shadowOrigins["yaml"])
+		t.Fatalf("staged package grader failed to reject workspace shadowed import origin %+v", shadowOrigins["yaml"])
 	}
 }
 

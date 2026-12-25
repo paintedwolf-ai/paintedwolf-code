@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -70,7 +71,7 @@ func TestNativeGuestReviewedHostOverride(t *testing.T) {
 				if second.Load() != 1 || !resp.CleanCompletion || strings.TrimSpace(resp.Stdout) != "arrived" {
 					t.Fatalf("allowed route: hits=%d stop=%v", second.Load(), resp.Stop)
 				}
-			} else if second.Load() != 0 || resp.Stop == nil || resp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+			} else if second.Load() != 0 || resp.Stop == nil || resp.Stop.Code != policycode.HttpRequestHostDenied {
 				t.Fatalf("denied route: hits=%d stop=%v", second.Load(), resp.Stop)
 			} else {
 				records := resp.AdmissionEvidence.HTTPRecords()

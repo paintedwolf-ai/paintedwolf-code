@@ -9,19 +9,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func hasWorkerWakeObligation(state surface.ImplementSessionState) bool {
+	return len(state.PendingOverlayIDs) > 0 || state.WorkersAsking > 0
+}
+
 // HostWakeActionableFromHistory reports whether a host wake has new work for the LLM.
 func HostWakeActionableFromHistory(
 	history []api.Message,
 	state surface.ImplementSessionState,
 ) bool {
-	if state.BatchPhase == batch.PhaseClosed {
+	if state.WorkerReadUnknown || state.BatchPhase == batch.PhaseClosed {
 		return false
 	}
-	if len(state.PendingOverlayIDs) > 0 {
-		return true
-	}
-	// needs_decision stays actionable while sibling workers are in flight.
-	if historyHasNeedsDecision(history) {
+	if hasWorkerWakeObligation(state) {
 		return true
 	}
 	if state.WorkersInFlight != 0 {
@@ -33,19 +33,6 @@ func HostWakeActionableFromHistory(
 		return false
 	}
 	return true
-}
-
-func historyHasNeedsDecision(history []api.Message) bool {
-	for i := len(history) - 1; i >= 0; i-- {
-		ws := history[i].WorkerSummary
-		if ws == nil {
-			continue
-		}
-		if ws.Status == api.WorkerSummaryStatusNeedsDecision {
-			return true
-		}
-	}
-	return false
 }
 
 // intentHasSettledCloseout reports a committed report or prose answer in the current
@@ -61,11 +48,11 @@ func intentHasSettledCloseout(history []api.Message) bool {
 		m := history[i]
 		if m.Role == api.MessageRoleAssistant && m.Visibility == api.MessageVisibilityTranscript {
 			switch {
+			case m.DraftStatus == api.DraftStatusStep:
+				// A later tool step reopens the intent.
+				lastCloseout = -1
 			case isCloseoutAnswer(m):
 				lastCloseout = i
-			case len(m.ToolCalls) > 0:
-				// A later tool step, such as ask_user, reopens the intent.
-				lastCloseout = -1
 			}
 		}
 		if m.WorkerSummary != nil {
@@ -76,11 +63,7 @@ func intentHasSettledCloseout(history []api.Message) bool {
 }
 
 // isCloseoutAnswer reports a completion report or a committed prose draft.
-// Retried tool steps also commit as drafts; their tool calls await results.
 func isCloseoutAnswer(m api.Message) bool {
-	if len(m.ToolCalls) > 0 {
-		return false
-	}
 	return m.Kind == api.MessageKindCompletionReport ||
 		(m.Kind == api.MessageKindDraft && m.DraftStatus == api.DraftStatusCommitted)
 }
@@ -135,9 +118,15 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		state := surface.ImplementSessionState{}
 		if deps.GetSession != nil && deps.ImplementSessionState != nil {
 			sess, sessErr := deps.GetSession(ctx, in.SessionID)
-			if sessErr == nil && sess != nil {
+			if sessErr != nil {
+				return api.WakeReasonLookupFailed
+			}
+			if sess != nil {
 				state = deps.ImplementSessionState(ctx, sess)
 			}
+		}
+		if state.WorkerReadUnknown {
+			return api.WakeReasonLookupFailed
 		}
 		if !HostWakeActionableFromHistory(msgs, state) {
 			return api.WakeReasonNonActionable
@@ -153,7 +142,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			return ""
 		}
 		// Without a running workflow, only pending promotion or a worker decision is actionable.
-		if len(state.PendingOverlayIDs) > 0 || historyHasNeedsDecision(msgs) {
+		if hasWorkerWakeObligation(state) {
 			return ""
 		}
 		return api.WakeReasonNonActionable

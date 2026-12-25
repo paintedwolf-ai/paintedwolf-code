@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	wire "github.com/lycaon/lycaon/pkg/api"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 )
 
 // LoadGenerateTasks reads tasks from JSON lines.
@@ -33,9 +33,7 @@ func LoadGenerateTasks(path string) ([]GenerateTask, error) {
 		if strings.TrimSpace(task.ID) == "" || strings.TrimSpace(task.Prompt) == "" || seen[task.ID] {
 			return nil, fmt.Errorf("%s:%d: a task needs a unique id and a prompt", path, line)
 		}
-		switch task.Posture {
-		case "", wire.SessionPostureBuild, wire.SessionPostureVet, wire.SessionPostureSpec, wire.SessionPostureOrchestrate:
-		default:
+		if task.Posture != "" && !sessionposture.Valid(task.Posture) {
 			return nil, fmt.Errorf("%s:%d: unknown posture %q", path, line, task.Posture)
 		}
 		if err := task.validateWorkflow(); err != nil {

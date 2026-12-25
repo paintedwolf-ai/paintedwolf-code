@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// BoolVar reads a top-level var as a bool, accepting bool/string/number forms.
+// BoolVar reads a typed boolean top-level var. Absent or non-boolean values return false.
 func BoolVar(vars map[string]any, key string) bool {
 	if vars == nil {
 		return false
@@ -14,14 +14,8 @@ func BoolVar(vars map[string]any, key string) bool {
 	if !ok {
 		return false
 	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return t != "" && t != "false" && t != "0"
-	default:
-		return v != nil
-	}
+	b, ok := v.(bool)
+	return ok && b
 }
 
 func stringVar(vars map[string]any, key string) string {
@@ -254,14 +248,8 @@ func DotPathTruthy(vars map[string]any, path string) bool {
 	if !ok {
 		return false
 	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return t != "" && t != "false" && t != "0"
-	default:
-		return v != nil
-	}
+	b, ok := v.(bool)
+	return ok && b
 }
 
 func scalarEquals(got any, want string) bool {

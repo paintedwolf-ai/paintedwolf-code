@@ -5,37 +5,33 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type executionObservations struct {
-	ModelChecklist string                                `json:"model_authored_checklist,omitempty"`
-	SourceChecks   *verification.SourceCheckObservations `json:"source_checks"`
-}
-
 type SourceVerification interface {
-	SourceObservations(context.Context, *api.Session, []api.Message) *verification.SourceCheckObservations
+	AssemblyVerificationSummary(context.Context, *api.Session, []api.Message) *api.CompletionReportVerificationSummary
 }
 
 func (m *Service) SetSourceVerification(source SourceVerification) { m.sourceVerification = source }
 
-func (m *Service) executionObservations(ctx context.Context, sessionID string) string {
+func (m *Service) executionObservations(ctx context.Context, sessionID string) (*modelcall.CloseoutObservations, string) {
 	if m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil {
-		return ""
+		return nil, ""
 	}
 	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
-		return ""
+		return nil, ""
 	}
-	var checks *verification.SourceCheckObservations
+	var summary *api.CompletionReportVerificationSummary
 	if m.sourceVerification != nil {
 		sess, err := m.sessionStore.Get(ctx, sessionID)
 		if err == nil && sess != nil {
-			checks = m.sourceVerification.SourceObservations(ctx, sess, messages)
+			summary = m.sourceVerification.AssemblyVerificationSummary(ctx, sess, messages)
 		}
 	}
 	var snapshot *progress.Snapshot
@@ -45,20 +41,20 @@ func (m *Service) executionObservations(ctx context.Context, sessionID string) s
 			snapshot = &loaded
 		}
 	}
-	return executionObservationJSON(messages, checks, snapshot)
+	return executionObservationPayload(messages, summary, snapshot)
 }
 
 // Checklist rows remain model-authored and cannot establish source freshness.
-func executionObservationJSON(messages []api.Message, checks *verification.SourceCheckObservations, snapshot *progress.Snapshot) string {
-	if checks == nil {
-		return ""
+func executionObservationPayload(messages []api.Message, summary *api.CompletionReportVerificationSummary, snapshot *progress.Snapshot) (*modelcall.CloseoutObservations, string) {
+	if summary == nil {
+		return nil, ""
 	}
-	out := executionObservations{SourceChecks: checks}
+	out := &modelcall.CloseoutObservations{VerificationSummary: summary}
 	updatedInTurn := false
 	var fallbackRows []progress.Row
 	for _, message := range messages[api.UserIntentBoundary(messages):] {
 		result := message.ToolResult
-		if result == nil || result.Tool != "update_progress" || string(result.Outcome) != "completed" {
+		if result == nil || result.Tool != toolcontract.ToolUpdateProgress || result.Outcome != api.ToolResultOutcomeCompleted {
 			continue
 		}
 		updatedInTurn = true
@@ -77,9 +73,9 @@ func executionObservationJSON(messages []api.Message, checks *verification.Sourc
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
-		return ""
+		return nil, ""
 	}
-	return string(raw)
+	return out, string(raw)
 }
 
 func extractToolResultRows(output string) []progress.Row {

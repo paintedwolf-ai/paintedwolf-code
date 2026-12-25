@@ -17,6 +17,7 @@ import { type FileBuffer } from "../documents/files-buffer-state.ts";
 import { diffsBufferKey } from "../components/project-files-model.ts";
 import { resolvedLensView, scopeEffectFor } from "../tree/scope-resolution.ts";
 import { diffsAddressKey, diffsPageCopy } from "../review/diffs-address.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 
 type WorkspaceReview = {
   scope: Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "filesWorkspaceId" | "rootLabelFor" |
@@ -61,10 +62,10 @@ export function createFilesWorkspaceReview(options: WorkspaceReview) {
     if (versionForBuffer(buffer) || buffer.deleted) return true;
     if (filesBufferHasCurrentFile(buffer)) return false;
     const history = versionHistoryForBuffer(buffer);
-    if (history.status === "ready" && history.current?.state === "absent") return true;
+    if (history.status === "ready" && history.current?.state === SOURCE_TIP_STATE.ABSENT) return true;
     void scopeContentVersion();
     const change = scopeEffectFor(scope.projectId(), buffer.rootId, buffer.path);
-    return !isWorkerFileBuffer(buffer) && Boolean(change?.commit) && change?.tip.state === "absent";
+    return !isWorkerFileBuffer(buffer) && Boolean(change?.commit) && change?.tip.state === SOURCE_TIP_STATE.ABSENT;
   };
   const activeFileSummarySelection = createMemo(() => {
     const buffer = displayedBuffer();

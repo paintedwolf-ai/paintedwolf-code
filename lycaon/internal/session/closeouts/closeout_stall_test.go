@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func draftOf(markdown string) guidance.CloseoutDraft {
@@ -17,18 +18,18 @@ func TestCloseoutStallSeedsAndPersists(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	ctx := context.Background()
 
-	attempt, prev := mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestCitationsRequiredCode, guidance.InvestCitationsRequiredCode, draftOf("The workflow system routes …"), nil)
+	attempt, prev := mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestCitationsRequired.String(), policycode.InvestCitationsRequired.String(), draftOf("The workflow system routes …"), nil)
 	if got := mgr.CloseoutStallState(ctx, sess.ID); !got.CitationRepair || !got.Draft.HasAnswer() {
 		t.Fatalf("citation repair did not retain answer: %+v", got)
 	}
 	if attempt != 1 || prev != "" {
 		t.Fatalf("first reject attempt=%d prev=%q, want 1/empty", attempt, prev)
 	}
-	attempt, prev = mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestCitationsRequiredCode, guidance.InvestCitationsRequiredCode, guidance.CloseoutDraft{}, nil)
+	attempt, prev = mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestCitationsRequired.String(), policycode.InvestCitationsRequired.String(), guidance.CloseoutDraft{}, nil)
 	if attempt != 2 {
 		t.Fatalf("second reject attempt=%d, want 2 (survives across runs)", attempt)
 	}
-	if prev != guidance.InvestCitationsRequiredCode {
+	if prev != policycode.InvestCitationsRequired.String() {
 		t.Fatalf("second reject prevKey=%q, want the first offender key", prev)
 	}
 
@@ -39,7 +40,7 @@ func TestCloseoutStallSeedsAndPersists(t *testing.T) {
 	if retained.Draft.Synthesis != "The workflow system routes …" {
 		t.Fatalf("drafted synthesis not retained: %q", retained.Draft.Synthesis)
 	}
-	if len(retained.ForcedBy) != 1 || retained.ForcedBy[0] != guidance.InvestCitationsRequiredCode {
+	if len(retained.ForcedBy) != 1 || retained.ForcedBy[0] != policycode.InvestCitationsRequired.String() {
 		t.Fatalf("forcedBy=%v, want the single citation code", retained.ForcedBy)
 	}
 }
@@ -48,8 +49,8 @@ func TestCloseoutWorkRetiresDraftWithoutReplenishingBudgets(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	ctx := t.Context()
 	mgr.RecordGroundingFriction(ctx, sess.ID)
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestHandleNotObservedCode, "old", draftOf("old conclusion"), nil)
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.ReportClaimUnreportedCode, "document", draftOf("old conclusion"), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestHandleNotObserved.String(), "old", draftOf("old conclusion"), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportClaimUnreported.String(), "document", draftOf("old conclusion"), nil)
 	promptBefore, cycleBefore := closeoutState(mgr, sess.ID, sess.ID)
 	for i := 0; i < 7; i++ {
 		mgr.ResumeWork(ctx, sess.ID)
@@ -62,7 +63,7 @@ func TestCloseoutWorkRetiresDraftWithoutReplenishingBudgets(t *testing.T) {
 			t.Fatalf("tool turn %d replenished repair budgets: %+v", i, got)
 		}
 	}
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestHandleNotObservedCode, "new", draftOf("fresh conclusion"), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestHandleNotObserved.String(), "new", draftOf("fresh conclusion"), nil)
 	if got := mgr.CloseoutStallState(ctx, sess.ID); !got.Active || got.Draft.Synthesis != "fresh conclusion" || got.Attempt != 2 {
 		t.Fatalf("fresh conclusion did not replace retired draft: %+v", got)
 	}
@@ -72,13 +73,13 @@ func TestCloseoutStallClearedOnCommitAndCycle(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	ctx := context.Background()
 
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestCitationsRequiredCode, guidance.InvestCitationsRequiredCode, draftOf("draft"), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestCitationsRequired.String(), policycode.InvestCitationsRequired.String(), draftOf("draft"), nil)
 	mgr.ClearCloseoutStall(ctx, sess.ID)
 	if mgr.CloseoutStallState(ctx, sess.ID).Active {
 		t.Fatal("ClearCloseoutStall left the record active")
 	}
 
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestCitationsRequiredCode, guidance.InvestCitationsRequiredCode, draftOf("draft"), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestCitationsRequired.String(), policycode.InvestCitationsRequired.String(), draftOf("draft"), nil)
 	mgr.BeginIntent(ctx, sess.ID)
 	if mgr.CloseoutStallState(ctx, sess.ID).Active {
 		t.Fatal("cycle boundary did not drop the stall record")
@@ -92,8 +93,8 @@ func TestCloseoutStallKeepsDocumentRepairApart(t *testing.T) {
 	ctx := context.Background()
 	unread := []jsonshape.Issue{{Path: "findings[0].ask", Pattern: "findings[].ask", Parent: "findings[]", Name: "ask", Kind: jsonshape.Unknown}}
 
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.ReportFenceUnreadableCode, "k1", draftOf("Body."), unread)
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestCitationsRequiredCode, "k2", guidance.CloseoutDraft{}, nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportFenceUnreadable.String(), "k1", draftOf("Body."), unread)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestCitationsRequired.String(), "k2", guidance.CloseoutDraft{}, nil)
 	retained := mgr.CloseoutStallState(ctx, sess.ID)
 	if retained.Attempt != 1 || retained.DocumentAttempt != 1 {
 		t.Fatalf("attempts = %d citation, %d document; want 1 each", retained.Attempt, retained.DocumentAttempt)
@@ -101,7 +102,7 @@ func TestCloseoutStallKeepsDocumentRepairApart(t *testing.T) {
 	if len(retained.Unread) != 0 {
 		t.Fatalf("unread = %+v, want the latest refusal's (none)", retained.Unread)
 	}
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.ReportFenceUnreadableCode, "k3", guidance.CloseoutDraft{}, unread)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportFenceUnreadable.String(), "k3", guidance.CloseoutDraft{}, unread)
 	if got := mgr.CloseoutStallState(ctx, sess.ID); got.DocumentAttempt != 2 || len(got.Unread) != 1 {
 		t.Fatalf("state = %+v, want the second document refusal and its unread member", got)
 	}
@@ -113,7 +114,7 @@ func TestCloseoutStallReplacesBodyAfterPresentationRepair(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	ctx := context.Background()
 	opts := citationmd.Options{}
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.PresentImageUnobservedCode, "k1", guidance.ParseCloseoutDraft("![x](https://placeholder.example/1.png)\n\nBody.", opts), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.PresentImageUnobserved.String(), "k1", guidance.ParseCloseoutDraft("![x](https://placeholder.example/1.png)\n\nBody.", opts), nil)
 	retained := mgr.CloseoutStallState(ctx, sess.ID)
 	if !retained.BodyRepair || retained.Attempt != 1 {
 		t.Fatalf("state after a presentation refusal = %+v, want a body repair on the citation budget", retained)
@@ -122,7 +123,7 @@ func TestCloseoutStallReplacesBodyAfterPresentationRepair(t *testing.T) {
 	if len(repaired.RepairDefects) != 0 || repaired.Draft.Synthesis != "Body, described." {
 		t.Fatalf("the retry must replace the body: %+v", repaired)
 	}
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.InvestHandleNotObservedCode, "k2", repaired.Draft, nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestHandleNotObserved.String(), "k2", repaired.Draft, nil)
 	retained = mgr.CloseoutStallState(ctx, sess.ID)
 	if retained.BodyRepair || retained.Draft.Synthesis != "Body, described." {
 		t.Fatalf("state after the repaired body = %+v, want it pinned for citation repair", retained)

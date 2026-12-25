@@ -6,7 +6,7 @@ import type {
   SettingsPricingSource,
 } from "../../api/types.ts";
 
-export type StatusBadgeTone = "ok" | "stale" | "error" | "offline";
+export type StatusBadgeTone = PricingSourceStatus | "unknown";
 
 export type StatusBadge = {
   label: string;
@@ -42,15 +42,17 @@ export function withPendingPricing(
   };
 }
 
-const STATUS_BADGES: Record<PricingSourceStatus, StatusBadge> = {
+const STATUS_BADGES = {
   ok: { label: "OK", tone: "ok" },
   stale: { label: "Stale", tone: "stale" },
   error: { label: "Error", tone: "error" },
   offline: { label: "Offline", tone: "offline" },
-};
+} as const satisfies Record<PricingSourceStatus, StatusBadge>;
+
+const UNKNOWN_BADGE: StatusBadge = { label: "Unknown", tone: "unknown" };
 
 export function statusBadge(meta: PricingSourceMeta): StatusBadge {
-  return STATUS_BADGES[meta.status] ?? STATUS_BADGES.offline;
+  return Object.hasOwn(STATUS_BADGES, meta.status) ? STATUS_BADGES[meta.status] : UNKNOWN_BADGE;
 }
 
 /** Prefer updated_at, else fetched_at, else “never”. */

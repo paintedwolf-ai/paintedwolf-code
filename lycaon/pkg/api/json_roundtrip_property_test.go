@@ -53,12 +53,7 @@ func TestMessageRoundTripProperty(t *testing.T) {
 }
 
 func drawSessionPosture(t *rapid.T) wire.SessionPosture {
-	return rapid.SampledFrom([]wire.SessionPosture{
-		wire.SessionPostureSpec,
-		wire.SessionPostureBuild,
-		wire.SessionPostureOrchestrate,
-		wire.SessionPostureVet,
-	}).Draw(t, "posture")
+	return rapid.SampledFrom(wire.AllSessionPostureValues()).Draw(t, "posture")
 }
 
 func drawSessionStatus(t *rapid.T) wire.SessionStatus {

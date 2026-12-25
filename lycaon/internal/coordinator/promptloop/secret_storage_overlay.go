@@ -56,8 +56,13 @@ func (l *turnProjection) projectToolResultForStorage(ctx context.Context, conten
 
 // transientMessageFromStored preserves durable host metadata while restoring
 // only the raw text needed by the next provider-bound secret decision.
+// A delivery-rejected stored row (such as TOOL_RESULT_TOO_LARGE) is never
+// resurrected with raw bytes.
 func transientMessageFromStored(stored api.Message, raw *api.Message) api.Message {
 	if raw == nil {
+		return stored
+	}
+	if stored.ToolResult != nil && stored.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 		return stored
 	}
 	out := stored

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -52,8 +53,7 @@ func (r kernelReadiness) Read(p []byte) (int, error) {
 
 func newPY13Service(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
-	requireStrict := os.Getenv("PW_REQUIRE_PY13") == "1" || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
-	if requireStrict {
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 		if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 			t.Fatalf("%s must be UNSET during PY13 qualification", portablepython.EnvImageDir)
 		}
@@ -74,10 +74,7 @@ func newPY13Service(t *testing.T, receiptDir string) *portablepython.Service {
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if requireStrict {
-			t.Fatalf("failed to initialize PY13 Portable Python service: %v", err)
-		}
-		t.Skipf("no staged Portable Python service available (set LYCAON_ENGINE_ROOT): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 
@@ -211,11 +208,11 @@ import pandas as pd
 imp_ms = (time.monotonic() - t0) * 1000.0
 
 orders = pd.read_csv(
-    "/workspace/orders.csv",
+    "orders.csv",
     dtype={"order_id": str, "sku_id": str, "qty": "Int64"},
 )
 lookup = pd.read_csv(
-    "/workspace/lookup.csv",
+    "lookup.csv",
     dtype={"sku_id": str, "category": str, "unit_price": float},
 )
 
@@ -255,11 +252,11 @@ pd_rows = [
 # Independent csv + sqlite3 oracle
 con = sqlite3.connect(":memory:")
 con.execute("CREATE TABLE orders (order_id TEXT, sku_id TEXT, qty INTEGER)")
-with open("/workspace/orders.csv", newline="", encoding="utf-8") as fh:
+with open("orders.csv", newline="", encoding="utf-8") as fh:
     for r in csv.DictReader(fh):
         con.execute("INSERT INTO orders VALUES (?, ?, ?)", (r["order_id"], r["sku_id"], int(r["qty"]) if r["qty"] else None))
 con.execute("CREATE TABLE lookup (sku_id TEXT PRIMARY KEY, category TEXT, unit_price REAL)")
-with open("/workspace/lookup.csv", newline="", encoding="utf-8") as fh:
+with open("lookup.csv", newline="", encoding="utf-8") as fh:
     for r in csv.DictReader(fh):
         con.execute("INSERT INTO lookup VALUES (?, ?, ?)", (r["sku_id"], r["category"], float(r["unit_price"])))
 
@@ -284,7 +281,7 @@ sql_rows = [
     """).fetchall()
 ]
 
-with open("/workspace/expected_summary.json", encoding="utf-8") as fh:
+with open("expected_summary.json", encoding="utf-8") as fh:
     expected = json.load(fh)
 
 assert pd_rows == expected, (pd_rows, expected)
@@ -292,15 +289,15 @@ assert pd_rows == sql_rows, (pd_rows, sql_rows)
 
 # Write and reopen through normal workspace view
 import os
-os.makedirs("/workspace/out", exist_ok=True)
-grouped.to_csv("/workspace/out/summary.csv", index=False)
-merged[["order_id", "sku_id", "qty", "category"]].to_csv("/workspace/out/joined.csv", index=False)
+os.makedirs("out", exist_ok=True)
+grouped.to_csv("out/summary.csv", index=False)
+merged[["order_id", "sku_id", "qty", "category"]].to_csv("out/joined.csv", index=False)
 
-reopened_joined = pd.read_csv("/workspace/out/joined.csv", dtype={"order_id": str, "sku_id": str, "qty": "Int64"})
+reopened_joined = pd.read_csv("out/joined.csv", dtype={"order_id": str, "sku_id": str, "qty": "Int64"})
 assert reopened_joined["order_id"].tolist() == ["0001", "0002", "0003", "0004", "0005", "0006", "0007"]
 assert reopened_joined["sku_id"].tolist() == ["0010", "0010", "0020", "0099", "0020", "0030", "0030"]
 
-reopened_summary = pd.read_csv("/workspace/out/summary.csv")
+reopened_summary = pd.read_csv("out/summary.csv")
 assert len(reopened_summary) == 4
 
 print(json.dumps({"pandas_version": pd.__version__, "import_ms": round(imp_ms, 2), "rows": len(pd_rows)}))
@@ -392,7 +389,7 @@ while True:
 		if respCancel.CleanCompletion {
 			t.Fatalf("expected non-clean stop on kernel cancel, got CleanCompletion=true")
 		}
-		if respCancel.Stop == nil || respCancel.Stop.Code != "PYTHON_CANCELLED" {
+		if respCancel.Stop == nil || respCancel.Stop.Code != policycode.PythonCancelled {
 			t.Fatalf("expected stop code=PYTHON_CANCELLED, got %+v", respCancel.Stop)
 		}
 		summary.KernelCancelMS = float64(elapsedCancel.Milliseconds())
@@ -416,7 +413,7 @@ while True:
 		if respFuel.CleanCompletion {
 			t.Fatalf("expected fuel exhaustion stop, got CleanCompletion=true")
 		}
-		if respFuel.Stop == nil || respFuel.Stop.Code != "PYTHON_WORK_LIMIT_EXCEEDED" {
+		if respFuel.Stop == nil || respFuel.Stop.Code != policycode.PythonWorkLimitExceeded {
 			t.Fatalf("expected stop code=PYTHON_WORK_LIMIT_EXCEEDED, got %+v", respFuel.Stop)
 		}
 		summary.KernelFuelExhausted = true

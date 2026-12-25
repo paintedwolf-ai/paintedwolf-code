@@ -5,19 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
-)
-
-var (
-	ErrUnavailable = errors.New("database unavailable or no longer authorized")
-	ErrStale       = errors.New("database binding changed")
-	ErrBusy        = errors.New("root promotion in progress")
 )
 
 // Scope must be supplied by the session owner, never command text. Actor identifies
@@ -57,11 +50,32 @@ type Registry interface {
 	WithInventory(context.Context, func(Inventory) error) error
 }
 
+// RecordsName is the reserved entry that holds session records. It is not a
+// root: it has no backing storage and every frame includes it.
+const RecordsName = "records.db"
+
+// PreviewPrefix is the reserved filename prefix for preview databases.
+const PreviewPrefix = "preview-"
+
+// ReservedOperand reports whether a normalized database filename collides with
+// the reserved records entry or preview-* namespace.
+func ReservedOperand(name string) bool {
+	lower := strings.ToLower(name)
+	if lower == RecordsName {
+		return true
+	}
+	return strings.HasPrefix(lower, PreviewPrefix) && strings.HasSuffix(lower, ".db")
+}
+
 // Entry is an authorized name at one map generation. Key alone confers no access.
 type Entry struct {
 	Key, Name, Label string
 	root             Root
+	records          bool
 }
+
+// Records reports the reserved records entry, which has no root.
+func (e Entry) Records() bool { return e.records }
 
 type Area struct {
 	registry  Registry
@@ -91,17 +105,18 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 			}
 			defer release()
 		}
+		// The inventory already fixed the caller's authority, so the ledger
+		// can only fail to record or read the names.
 		list, err := a.ledger.resolve(ctx, inv)
-
 		if err != nil {
-			return err
+			return Unreadable(err)
 		}
 		if inv.Reserve != nil {
 			if err := inv.Reserve(list.namespace); err != nil {
-				return err
+				return Unreadable(err)
 			}
 		}
-		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, namespace: list.namespace}
+		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, records: list.records, namespace: list.namespace}
 		if a.directory != nil {
 			a.directory.writes.refresh(frame)
 		}
@@ -111,7 +126,7 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 		return nil, err
 	}
 	if frame == nil {
-		return nil, ErrUnavailable
+		return nil, unreadable("registry returned no inventory")
 	}
 	return frame, nil
 }
@@ -122,16 +137,22 @@ type Frame struct {
 	epoch      int64
 	namespace  string
 	entries    []Entry
+	records    Entry
 }
 
 func (f *Frame) Namespace() string { return f.namespace }
 func (f *Frame) Epoch() int64      { return f.epoch }
-func (f *Frame) Entries() []Entry  { return append([]Entry(nil), f.entries...) }
+
+// Entries lists root entries only. The records entry is reached by name.
+func (f *Frame) Entries() []Entry { return append([]Entry(nil), f.entries...) }
 func (f *Frame) Lookup(name string) (Entry, error) {
+	if strings.EqualFold(f.records.Name, name) {
+		return f.records, nil
+	}
 	for _, e := range f.entries {
 		if Name(e.Name).Matches(name) {
 			if e.root.Frozen {
-				return Entry{}, ErrBusy
+				return Entry{}, ErrMoving
 			}
 			return e, nil
 		}
@@ -158,22 +179,31 @@ func (f *Frame) Guard(ctx context.Context, keys []string, publish func() error) 
 		return f.guard(ctx, inv, keys, publish)
 	})
 }
-func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish func() error) error {
+
+// Authorize checks only the caller's authority over one entry, never its
+// storage. ErrMoving keeps the entry visible while its root moves. After
+// ErrStale only a new capture shows whether the entry is still visible.
+func (f *Frame) Authorize(ctx context.Context, key string) error {
+	return f.area.registry.WithInventory(ctx, func(inv Inventory) error {
+		return f.authorize(ctx, inv, []string{key})
+	})
+}
+func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if inv.Scope != f.area.scope || inv.Generation < f.epoch || (inv.Namespace != "" && inv.Namespace != f.namespace) || inv.occupied(f.namespace) {
+	if inv.Scope != f.area.scope {
 		return ErrUnavailable
 	}
 	current := make(map[string]Root, len(inv.Roots))
 	for _, r := range inv.Roots {
 		if _, ok := current[r.ID]; ok {
-			return ErrUnavailable
+			return unreadable("duplicate root in inventory")
 		}
 		current[r.ID] = r
 	}
-	selected := make(map[string]Entry, len(f.entries))
-	for _, e := range f.entries {
+	selected := make(map[string]Entry, len(f.entries)+1)
+	for _, e := range append([]Entry{f.records}, f.entries...) {
 		selected[e.Key] = e
 	}
 	for _, k := range keys {
@@ -181,16 +211,28 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 		if !ok {
 			return ErrUnavailable
 		}
+		if e.records {
+			continue
+		}
 		r, ok := current[e.root.ID]
 		if !ok || !r.Visible {
-			return ErrUnavailable
+			return ErrStale
+		}
+		if inv.Generation < f.epoch || inv.Namespace != "" && inv.Namespace != f.namespace || inv.occupied(f.namespace) {
+			return ErrStale
 		}
 		if r.Frozen || e.root.Frozen {
-			return ErrBusy
+			return ErrMoving
 		}
 		if r != e.root {
 			return ErrStale
 		}
+	}
+	return nil
+}
+func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish func() error) error {
+	if err := f.authorize(ctx, inv, keys); err != nil {
+		return err
 	}
 	if d := f.area.directory; d != nil {
 		release, err := d.pin(ctx, false)
@@ -231,7 +273,7 @@ func opaque(parts ...string) string {
 // Encode portable ASCII names without depending on platform case or normalization.
 func basename(label, key string) (string, error) {
 	if !utf8.ValidString(label) || label == "" {
-		return "", ErrUnavailable
+		return "", unreadable("invalid root label")
 	}
 	first, _, _ := strings.Cut(label, ".")
 	upper := strings.ToUpper(strings.TrimRight(first, " "))
@@ -251,4 +293,25 @@ func basename(label, key string) (string, error) {
 		}
 	}
 	return b.String() + ".db", nil
+}
+
+// safeRootBase strips a trailing .db for reserved-namespace comparison and
+// moves colliding preview-* stems outside the preview-* namespace so collision
+// suffixes never remain inside preview-*.db.
+func safeRootBase(encoded string) (stem string, forcedSuffix bool) {
+	raw := strings.TrimSuffix(encoded, ".db")
+	if strings.HasSuffix(strings.ToLower(raw), ".db") {
+		trimmed := raw[:len(raw)-len(".db")]
+		if ReservedOperand(trimmed + ".db") {
+			raw = trimmed
+		}
+	}
+	lower := strings.ToLower(raw)
+	if lower == strings.TrimSuffix(RecordsName, ".db") {
+		return raw, true
+	}
+	if strings.HasPrefix(lower, PreviewPrefix) {
+		return "root-" + raw, true
+	}
+	return raw, false
 }

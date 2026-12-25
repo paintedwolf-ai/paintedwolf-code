@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var activityStates = []string{"running", "waiting", "completed", "refused", "failed", "interrupted", "unknown"}
+var activityStates = api.AllCommandActivityStateValues()
 
 func randomActivity(r *rand.Rand, id string) api.CommandActivity {
 	activity := api.CommandActivity{ID: id, Label: []string{"", "Run command", "Find files"}[r.IntN(3)], Subject: "subject", State: activityStates[r.IntN(len(activityStates))]}

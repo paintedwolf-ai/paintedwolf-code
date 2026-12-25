@@ -1,185 +1,316 @@
+import * as ts from "typescript";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
+import {
+  createSessionSwitchGeneration,
+  runCreateSession,
+  runResumeSession,
+  type SessionSwitchDeps,
+} from "../../chat/session/session-switch.ts";
+import {
+  calleeName,
+  collectIdentifiers,
+  findCallExpressions,
+  findFunction,
+  findJsxElements,
+  findJsxSubtreesWithAttr,
+  findPropertyAssignments,
+  getJsxAttribute,
+  isBinaryComparison,
+  jsxAttrExpression,
+  unwrapArrowBodyExpression,
+  visit,
+} from "../test/ast-helpers.ts";
 import {
   denSrc,
-  shellSource,
+  denTypeScriptFile,
+  shellCorpus,
   type InvariantEntry,
 } from "./common.ts";
 
-function sliceRunResumeSession(src: string): string {
-  return src.slice(
-    src.indexOf("export async function runResumeSession"),
-    src.indexOf("export async function runCreateSession"),
-  );
+function makeSwitchDeps(events: string[]): SessionSwitchDeps {
+  return {
+    returnToHome: vi.fn(() => events.push("returnToHome")),
+    clearChatForSessionSwitch: vi.fn(() => events.push("clearChatForSessionSwitch")),
+    beginSessionResumeSwitch: vi.fn(() => events.push("beginSessionResumeSwitch")),
+    completeChatSessionHydration: vi.fn(() => events.push("completeChatSessionHydration")),
+    resetChat: vi.fn(() => events.push("resetChat")),
+    reportError: vi.fn(() => events.push("reportError")),
+    openSession: vi.fn(() => events.push("openSession")),
+    snapshotSessionChat: vi.fn(() => events.push("snapshotSessionChat")),
+    restoreCachedSessionChat: vi.fn(() => {
+      events.push("restoreCachedSessionChat");
+      return false;
+    }),
+    prepareProject: vi.fn(async () => {
+      events.push("prepareProject");
+    }),
+  };
 }
 
-function sliceRunCreateSession(src: string): string {
-  return src.slice(src.indexOf("export async function runCreateSession"));
-}
-
-function assertNav04(): void {
+async function assertNav04(): Promise<void> {
   const shellStore = readSourceText(join(denSrc, "store/shell-store.ts"));
   expect(shellStore).toMatch(/export type SwitchKind/);
   const src = readSourceText(join(denSrc, "chat/session/session-switch.ts"));
   expect(src).not.toMatch(/export type SwitchKind\s*=/);
-  const resume = sliceRunResumeSession(src);
-  expect(resume).toMatch(/params\.kind/);
-  const crossStart = resume.indexOf('if (params.kind === "cross-project")');
-  expect(crossStart).toBeGreaterThan(-1);
-  const crossEnd = resume.indexOf("} else {", crossStart);
-  const cross = resume.slice(crossStart, crossEnd);
-  expect(cross.indexOf("clearChatForSessionSwitch")).toBeLessThan(
-    cross.indexOf("await params.deps.prepareProject"),
-  );
+
+  const events: string[] = [];
+  const deps = makeSwitchDeps(events);
+  await runResumeSession({
+    generation: createSessionSwitchGeneration(),
+    scope: { projectId: "proj-b", sessionId: "sess-b" },
+    kind: "cross-project",
+    deps,
+    hasClient: true,
+    hydrate: async () => {
+      events.push("hydrate");
+    },
+  });
+  const clearIdx = events.indexOf("clearChatForSessionSwitch");
+  const prepareIdx = events.indexOf("prepareProject");
+  expect(clearIdx).toBeGreaterThan(-1);
+  expect(prepareIdx).toBeGreaterThan(clearIdx);
 }
 
-function assertNav05(): void {
-  const src = readSourceText(join(denSrc, "chat/session/session-switch.ts"));
-  const resume = sliceRunResumeSession(src);
-  const crossStart = resume.indexOf('if (params.kind === "cross-project")');
-  const crossEnd = resume.indexOf("} else {", crossStart);
-  const cross = resume.slice(crossStart, crossEnd);
-  expect(cross).not.toMatch(/beginSessionResumeSwitch/);
-  expect(cross).not.toMatch(/restoreCachedSessionChat/);
-  const same = resume.slice(crossEnd);
-  expect(same).toMatch(/restoreCachedSessionChat/);
+async function assertNav05(): Promise<void> {
+  const crossEvents: string[] = [];
+  const crossDeps = makeSwitchDeps(crossEvents);
+  await runResumeSession({
+    generation: createSessionSwitchGeneration(),
+    scope: { projectId: "proj-b", sessionId: "sess-b" },
+    kind: "cross-project",
+    deps: crossDeps,
+    hasClient: true,
+    hydrate: async () => {},
+  });
+  expect(crossDeps.beginSessionResumeSwitch).not.toHaveBeenCalled();
+  expect(crossDeps.restoreCachedSessionChat).not.toHaveBeenCalled();
+
+  const sameEvents: string[] = [];
+  const sameDeps = makeSwitchDeps(sameEvents);
+  await runResumeSession({
+    generation: createSessionSwitchGeneration(),
+    scope: { projectId: "proj-a", sessionId: "sess-a2" },
+    kind: "same-project",
+    deps: sameDeps,
+    hasClient: true,
+    hydrate: async () => {},
+  });
+  expect(sameDeps.restoreCachedSessionChat).toHaveBeenCalled();
 }
 
 function assertNav06(): void {
-  const shell = shellSource();
-  expect(shell).toMatch(/deriveStageScope/);
-  expect(shell).toMatch(/readyChat/);
-  expect(shell).toMatch(/showChatTabRail/);
-  expect(shell).toMatch(/useResidentStack/);
-  expect(shell).toMatch(/ResidentSurface/);
-  expect(shell).toMatch(/holdPresentedChat/);
-  expect(shell).toMatch(/restoreCachedSessionChat/);
-  const navigation = readSourceText(join(denSrc, "components/shell/session-navigation.ts"));
-  expect(navigation).toMatch(/prepareProjectScope/);
-  expect(readSourceText(join(denSrc, "platform/connection/app-boot.ts"))).toMatch(/prepareProjectScope/);
-  expect(readSourceText(join(denSrc, "chat/session/prepare-project.ts"))).toMatch(
-    /if \(alreadyLive\) return/,
-  );
-  expect(navigation).toMatch(
-    /keepStage = opts\?\.keepStage \?\? options\.conversationInLayout\(\)/,
-  );
-  expect(shell).toMatch(/chatStack/);
-  expect(shell).toMatch(/stageStack/);
-  expect(shell).toMatch(/ChatTabChromeProvider/);
-  expect(shell).toMatch(/const ChatStageBody/);
-  expect(shell).toMatch(/export function ChatWorkspace/);
-  expect(shell).toMatch(/export function WorkspaceStage/);
-  expect(shell).toMatch(/<ChatView[\s\S]*projects=\{props\.projects\}/);
-  const chatViewIdx = shell.indexOf("<ChatView");
-  expect(chatViewIdx).toBeGreaterThan(-1);
-  const beforeChatView = shell.slice(Math.max(0, chatViewIdx - 400), chatViewIdx);
-  expect(beforeChatView).not.toMatch(/activeChat\(\)/);
+  const files = shellCorpus();
+  const shellIds = new Set<string>();
+  for (const file of files) {
+    for (const id of collectIdentifiers(file.ast)) shellIds.add(id);
+  }
+  for (const symbol of [
+    "deriveStageScope",
+    "readyChat",
+    "showChatTabRail",
+    "useResidentStack",
+    "ResidentSurface",
+    "holdPresentedChat",
+    "restoreCachedSessionChat",
+    "chatStack",
+    "stageStack",
+    "ChatTabChromeProvider",
+    "ChatStageBody",
+    "ChatWorkspace",
+    "WorkspaceStage",
+  ]) {
+    expect(shellIds.has(symbol), `shell missing ${symbol}`).toBe(true);
+  }
+
+  expect(
+    findCallExpressions(denTypeScriptFile("components/shell/session-navigation.ts").ast, "prepareProjectScope")
+      .length,
+  ).toBeGreaterThan(0);
+  expect(
+    findCallExpressions(denTypeScriptFile("platform/connection/app-boot.ts").ast, "prepareProjectScope")
+      .length,
+  ).toBeGreaterThan(0);
+
+  const chatWorkspaceFile = denTypeScriptFile("components/shell/ChatWorkspace.tsx");
+  const chatViews = findJsxElements(chatWorkspaceFile.ast, "ChatView");
+  expect(chatViews.length).toBeGreaterThan(0);
+  for (const chatView of chatViews) {
+    const projectsExpr = jsxAttrExpression(getJsxAttribute(chatView, "projects"));
+    expect(projectsExpr ? calleeName(projectsExpr) : null).toBe("props.projects");
+    let parent: ts.Node | undefined = chatView.parent;
+    while (parent) {
+      if (ts.isJsxOpeningLikeElement(parent) && parent.tagName.getText() === "Show") {
+        const whenExpr = jsxAttrExpression(getJsxAttribute(parent, "when"));
+        expect(whenExpr ? findCallExpressions(whenExpr, "activeChat") : []).toHaveLength(0);
+      }
+      parent = parent.parent;
+    }
+  }
+
   // Each chat layer reads its own key's presence in the chat stack.
-  const columns = readSourceText(join(denSrc, "components/shell/ShellColumns.tsx"));
-  expect(columns).toMatch(/props\.children\(chat, \(\) => props\.stack\.presence\(key\)\)/);
-  expect(shell).toMatch(/<ShellChatColumn[\s\S]*stack=\{chatStack\}/);
-  expect(shell).toMatch(
-    /<ChatWorkspace[\s\S]*pending=\{\(\) => presence\(\) === "pending"\}/,
-  );
-  expect(shell).toMatch(/surfaceActive=\{\(\) => presence\(\) !== "idle"\}/);
-  expect(shell).toMatch(
-    /const chatColDual = \(\) => chatStack\.pending\(\) != null/,
-  );
-  expect(shell).not.toMatch(/const chatColDual = \(\) =>\s*splitLive\(\) &&/);
-  expect(shell).toMatch(/"den-stage-boot": layer\.pending\(\) === true/);
-  const stageColumnStart = columns.indexOf('aria-label="Stage"');
-  const chatColumnStart = columns.indexOf("export function ShellChatColumn");
-  expect(stageColumnStart).toBeGreaterThan(-1);
-  expect(chatColumnStart).toBeGreaterThan(stageColumnStart);
-  expect(columns.slice(stageColumnStart, chatColumnStart)).not.toMatch(/ChatStage/);
+  const columnsFile = denTypeScriptFile("components/shell/ShellColumns.tsx");
+  expect(findCallExpressions(columnsFile.ast, "props.stack.presence").length).toBeGreaterThan(0);
+  expect(
+    files
+      .flatMap((file) => findJsxElements(file.ast, "ShellChatColumn"))
+      .some((el) => {
+        const stackExpr = jsxAttrExpression(getJsxAttribute(el, "stack"));
+        return stackExpr !== undefined && ts.isIdentifier(stackExpr) && stackExpr.text === "chatStack";
+      }),
+  ).toBe(true);
+
+  const chatWorkspaceElements = files.flatMap((file) => findJsxElements(file.ast, "ChatWorkspace"));
+  expect(chatWorkspaceElements.length).toBeGreaterThan(0);
+  const hasPresenceBoundWorkspace = chatWorkspaceElements.some((el) => {
+    const pendingBody = unwrapArrowBodyExpression(jsxAttrExpression(getJsxAttribute(el, "pending")));
+    const pendingLhs = isBinaryComparison(pendingBody, ts.SyntaxKind.EqualsEqualsEqualsToken, "pending");
+    const activeBody = unwrapArrowBodyExpression(
+      jsxAttrExpression(getJsxAttribute(el, "surfaceActive")),
+    );
+    const activeLhs = isBinaryComparison(activeBody, ts.SyntaxKind.ExclamationEqualsEqualsToken, "idle");
+    return (
+      pendingLhs !== null &&
+      ts.isCallExpression(pendingLhs) &&
+      calleeName(pendingLhs.expression) === "presence" &&
+      activeLhs !== null &&
+      ts.isCallExpression(activeLhs) &&
+      calleeName(activeLhs.expression) === "presence"
+    );
+  });
+  expect(hasPresenceBoundWorkspace).toBe(true);
+
+  const chatColDualFn = files
+    .map((file) => findFunction(file.ast, "chatColDual"))
+    .find((fn) => fn !== undefined);
+  expect(chatColDualFn).toBeDefined();
+  expect(findCallExpressions(chatColDualFn!, "chatStack.pending").length).toBeGreaterThan(0);
+  expect(findCallExpressions(chatColDualFn!, "splitLive")).toHaveLength(0);
+
+  const stageTrees = findJsxSubtreesWithAttr(columnsFile.ast, "aria-label", "Stage");
+  expect(stageTrees.length).toBeGreaterThan(0);
+  for (const stageTree of stageTrees) {
+    expect(findJsxElements(stageTree, "ChatStage")).toHaveLength(0);
+  }
 }
 
-function assertNav07(): void {
-  const src = readSourceText(join(denSrc, "chat/session/session-switch.ts"));
-  const create = sliceRunCreateSession(src);
-  // Complete hydration before deferred enrichment.
-  const completeIdx = create.indexOf("completeChatSessionHydration");
-  const enrichIdx = create.indexOf("const enrich = params.enrich");
-  expect(completeIdx).toBeGreaterThan(-1);
-  expect(enrichIdx).toBeGreaterThan(-1);
-  expect(completeIdx).toBeLessThan(enrichIdx);
-  expect(create.slice(0, completeIdx)).not.toMatch(/await params\.enrich/);
-  expect(create).not.toMatch(/await params\.hydrate/);
-  expect(create).toMatch(/deferSessionFollowup[\s\S]*await enrich/);
+async function assertNav07(): Promise<void> {
+  const events: string[] = [];
+  const deps = makeSwitchDeps(events);
+  let resolveEnrich!: () => void;
+  const enrichPending = new Promise<void>((resolve) => {
+    resolveEnrich = resolve;
+  });
+
+  const result = await runCreateSession({
+    generation: createSessionSwitchGeneration(),
+    projectId: "proj-a",
+    deps,
+    hasClient: true,
+    create: async () => {
+      events.push("create");
+      return { projectId: "proj-a", sessionId: "sess-new" };
+    },
+    enrich: async () => {
+      events.push("enrich:start");
+      await enrichPending;
+      events.push("enrich:done");
+    },
+  });
+
+  expect(result).not.toBeNull();
+  expect(deps.completeChatSessionHydration).toHaveBeenCalledTimes(1);
+  expect(events).not.toContain("enrich:done");
+
+  resolveEnrich();
+  await result!.enrichment;
+  expect(events.indexOf("completeChatSessionHydration")).toBeLessThan(
+    events.indexOf("enrich:done"),
+  );
 }
 
 function assertNav08(): void {
-  const lifecycle = readSourceText(join(denSrc, "chat/session/session-lifecycle.ts"));
-  const enrichStart = lifecycle.indexOf("export async function enrichCreatedSession");
-  expect(enrichStart).toBeGreaterThan(-1);
-  const enrichNext = lifecycle.indexOf("\nexport ", enrichStart + 1);
-  const enrichFn = lifecycle.slice(
-    enrichStart,
-    enrichNext === -1 ? undefined : enrichNext,
-  );
-  expect(enrichFn).not.toMatch(/resumeProjectEventsAfter/);
+  const lifecycleAst = denTypeScriptFile("chat/session/session-lifecycle.ts").ast;
+  const enrichFn = findFunction(lifecycleAst, "enrichCreatedSession");
+  expect(enrichFn).toBeDefined();
+  expect(findCallExpressions(enrichFn!, "resumeProjectEventsAfter")).toHaveLength(0);
 
   // Session navigation builds the create flow from session-creation.ts.
-  const navigation = readSourceText(join(denSrc, "components/shell/session-navigation.ts"));
-  expect(navigation).toMatch(/const startEmptySession = createSessionCreation\(/);
-  const creation = readSourceText(join(denSrc, "components/shell/session-creation.ts"));
-  const createStart = creation.indexOf("runCreateSession({");
-  expect(createStart).toBeGreaterThan(-1);
-  const createEnrich = creation.slice(createStart);
-  expect(createEnrich.indexOf("enrich:")).toBeGreaterThan(-1);
-  const enrichCall = createEnrich.slice(
-    createEnrich.indexOf("enrich:"),
-    createEnrich.indexOf("afterEnrich:"),
-  );
-  expect(enrichCall).toMatch(/enrichCreatedSession/);
-  expect(enrichCall).not.toMatch(/resumeChatSession/);
+  const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
+  expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
 
-  const boot = readSourceText(join(denSrc, "platform/connection/app-boot.ts"));
-  expect(boot).toMatch(/enrichCreatedSession/);
-  const bootCreate = boot.slice(boot.indexOf("runCreateSession({"));
-  const bootEnrich = bootCreate.slice(
-    bootCreate.indexOf("enrich:"),
-    bootCreate.indexOf("onOpened:"),
-  );
-  expect(bootEnrich).toMatch(/enrichCreatedSession/);
-  expect(bootEnrich).not.toMatch(/resumeChatSession/);
+  for (const rel of ["components/shell/session-creation.ts", "platform/connection/app-boot.ts"]) {
+    const ast = denTypeScriptFile(rel).ast;
+    const createCalls = findCallExpressions(ast, "runCreateSession");
+    expect(createCalls.length, `${rel}: expected runCreateSession call`).toBeGreaterThan(0);
+    const enrichProps = createCalls.flatMap((call) => findPropertyAssignments(call, "enrich"));
+    expect(enrichProps.length, `${rel}: expected enrich option`).toBeGreaterThan(0);
+    for (const prop of enrichProps) {
+      expect(findCallExpressions(prop.initializer, "enrichCreatedSession").length).toBeGreaterThan(0);
+      expect(findCallExpressions(prop.initializer, "resumeChatSession")).toHaveLength(0);
+    }
+  }
 }
 
 function assertNav09(): void {
-  const navigation = readSourceText(join(denSrc, "components/shell/session-navigation.ts"));
-  expect(navigation).toMatch(/const startEmptySession = createSessionCreation\(/);
-  const creation = readSourceText(join(denSrc, "components/shell/session-creation.ts"));
-  const start = creation.slice(
-    creation.indexOf("const startEmptySession"),
-    creation.indexOf("return startEmptySession;"),
-  );
-  const fence = start.indexOf("shellSessionSwitchGeneration.next()");
-  const connect = start.indexOf("connectAppBackend");
-  const createProject = start.indexOf("activeClient.createProject");
-  const currentCheck = start.indexOf(
-    "if (!creationIsCurrent()) return",
-    createProject,
-  );
-  const upsert = start.indexOf("options.projects.upsert", createProject);
-  expect(fence).toBeGreaterThan(-1);
-  expect(fence).toBeLessThan(connect);
-  expect(createProject).toBeGreaterThan(-1);
-  expect(currentCheck).toBeGreaterThan(createProject);
-  expect(currentCheck).toBeLessThan(upsert);
+  const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
+  expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
+
+  const creationAst = denTypeScriptFile("components/shell/session-creation.ts").ast;
+  const startFn = findFunction(creationAst, "startEmptySession");
+  expect(startFn).toBeDefined();
+
+  const fenceCalls = findCallExpressions(startFn!, "shellSessionSwitchGeneration.next");
+  const connectCalls = findCallExpressions(startFn!, "connectAppBackend");
+  const createProjectCalls = findCallExpressions(startFn!, "activeClient.createProject");
+  const upsertCalls = findCallExpressions(startFn!, "options.projects.upsert");
+
+  expect(fenceCalls.length).toBeGreaterThan(0);
+  expect(connectCalls.length).toBeGreaterThan(0);
+  expect(createProjectCalls.length).toBeGreaterThan(0);
+  expect(upsertCalls.length).toBeGreaterThan(0);
+
+  expect(fenceCalls[0]!.getStart()).toBeLessThan(connectCalls[0]!.getStart());
+
+  const createPos = createProjectCalls[0]!.getStart();
+  const upsertPos = upsertCalls.find((call) => call.getStart() > createPos)?.getStart();
+  expect(upsertPos).toBeDefined();
+
+  let hasCurrentGuardBetween = false;
+  visit(startFn!, (node) => {
+    if (!ts.isIfStatement(node)) return;
+    const pos = node.getStart();
+    if (pos <= createPos || pos >= upsertPos!) return;
+    if (findCallExpressions(node.expression, "creationIsCurrent").length > 0) {
+      let returnsEarly = false;
+      visit(node.thenStatement, (child) => {
+        if (ts.isReturnStatement(child)) returnsEarly = true;
+      });
+      if (returnsEarly) hasCurrentGuardBetween = true;
+    }
+  });
+  expect(hasCurrentGuardBetween).toBe(true);
 }
 
 function assertNav10(): void {
-  const shell = shellSource();
-  const navStart = shell.indexOf("<FocusedProjectNav");
-  expect(navStart).toBeGreaterThan(-1);
-  const nav = shell.slice(navStart, shell.indexOf("onNewChat=", navStart));
-  expect(nav).toContain("activeChat={activeChat()}");
-  const peerStart = shell.indexOf("const focusedPeerSubject");
-  expect(peerStart).toBeGreaterThan(-1);
-  const peer = shell.slice(peerStart, shell.indexOf("resolvePeerOpenSubject(", peerStart));
-  expect(peer).toContain("const chat = activeChat();");
-  expect(peer).not.toMatch(/presentedChat\(\)/);
+  const files = shellCorpus();
+  const navElements = files.flatMap((file) => findJsxElements(file.ast, "FocusedProjectNav"));
+  expect(navElements.length).toBeGreaterThan(0);
+  for (const navEl of navElements) {
+    const activeChatAttr = jsxAttrExpression(getJsxAttribute(navEl, "activeChat"));
+    expect(
+      activeChatAttr !== undefined &&
+        ts.isCallExpression(activeChatAttr) &&
+        calleeName(activeChatAttr.expression) === "activeChat",
+    ).toBe(true);
+  }
+
+  const peerWindowsAst = denTypeScriptFile("components/shell/shell-peer-windows.ts").ast;
+  const peerFn = findFunction(peerWindowsAst, "focusedPeerSubject");
+  expect(peerFn).toBeDefined();
+  expect(findCallExpressions(peerFn!, "activeChat").length).toBeGreaterThan(0);
+  expect(findCallExpressions(peerFn!, "presentedChat")).toHaveLength(0);
 }
 
 export const NAV_INVARIANTS: InvariantEntry[] = [
@@ -187,15 +318,15 @@ export const NAV_INVARIANTS: InvariantEntry[] = [
     id: "INV-NAV-01",
     class: "forbidden",
     pattern: "setActiveProject",
-    roots: join(denSrc, "src"),
-    note: "Switch-intent API only — beginStageSwitch / commitStageScope",
+    roots: denSrc,
+    note: "Switch-intent API only — beginStageSwitch / commitStageScope (also enforced by ESLint)",
   },
   {
     id: "INV-NAV-02",
     class: "forbidden",
     pattern: "let activeProjectId",
-    roots: join(denSrc, "src/platform/connection/app-connection.ts"),
-    note: "The app connection is the active-project authority",
+    roots: join(denSrc, "platform/connection/app-connection.ts"),
+    note: "The app connection is the active-project authority (also enforced by ESLint)",
   },
   {
     id: "INV-NAV-03",

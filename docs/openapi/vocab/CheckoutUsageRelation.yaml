@@ -1,0 +1,8 @@
+# CheckoutUsageRelation: stored in source_worktree_usage_receipts.relation.
+name: CheckoutUsageRelation
+go_package: lycaon/internal/tools
+go_const_prefix: CheckoutUsage
+description: Distinguishes checkout creation from later activity inside an existing checkout.
+values:
+  - id: created
+  - id: used

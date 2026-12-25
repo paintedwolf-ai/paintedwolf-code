@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -50,7 +51,7 @@ func TestDriveFixturesResolveRouteBodiesAcrossRoots(t *testing.T) {
 		"route action": resolveDriveFixtures(t.Context(), tctx, nil, action("@missing/body.json")),
 	} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "CAPTURE_ROUTE_INVALID" || reject.Data["reason"] != "body_path_outside_workspace" {
+		if !errors.As(err, &reject) || reject.Code != policycode.CaptureRouteInvalid || reject.Data["reason"] != "body_path_outside_workspace" {
 			t.Fatalf("%s with an unknown label = %v, want CAPTURE_ROUTE_INVALID outside the workspace", what, err)
 		}
 	}

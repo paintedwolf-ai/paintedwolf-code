@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,6 +17,10 @@ type DatabaseView func(context.Context, *Project) (DatabaseRootView, error)
 // projection. The next capture or guard must resolve that authority anew.
 type DatabaseRootView func(Root) (authority string, visible, readonly bool)
 
+// errNameHistory reports a session whose saved database names cannot be
+// restored. Its databases still exist.
+var errNameHistory = errors.New("session database names are blocked")
+
 type databaseRegistry struct {
 	registry *SQLRegistry
 	scope    workspace.Scope
@@ -26,85 +31,122 @@ func (r *SQLRegistry) DatabaseRegistry(scope workspace.Scope, view DatabaseView)
 	return &databaseRegistry{registry: r, scope: scope, view: view}
 }
 
-func (r *SQLRegistry) advanceDatabaseEpochLocked(rootID string) {
-	if r.databaseEpochs == nil {
-		r.databaseEpochs = make(map[string]uint64)
-	}
-	r.databaseEpochs[rootID]++
-}
-
 func afterLabel(p *Project, id string) string {
 	root, _ := rootByID(p.Roots, id)
 	return root.Label
 }
 
-func (r *SQLRegistry) databaseLabelsLocked(id string) []string {
-	var labels []string
-	for _, ns := range r.databaseNamespaces[id] {
-		labels = append(labels, ns)
+// project reads the caller's project. Only its absence is an answer.
+func (d *databaseRegistry) project(ctx context.Context) (*Project, error) {
+	p, err := d.registry.Get(ctx, d.scope.Project)
+	if errors.Is(err, ErrNotFound) {
+		return nil, workspace.ErrUnavailable
 	}
-	return labels
+	return p, workspace.Unreadable(err)
 }
 
-// WithInventory shares the registry's actual attachment mutation lock. No
-// admitted callback may wait for a user, open the graph, or write to a pipe.
+// observedRoot is what the caller may see of one folder.
+type observedRoot struct {
+	authority         string
+	visible, readonly bool
+}
+
+// WithInventory holds the project's folder lock through fn, so no folder change
+// overlaps it. fn must not wait for a user, open the graph, or write to a pipe.
 func (d *databaseRegistry) WithInventory(ctx context.Context, fn func(workspace.Inventory) error) error {
-	if d.registry == nil || d.view == nil {
-		return workspace.ErrUnavailable
-	}
-	r := d.registry
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
-	p, err := r.Get(ctx, d.scope.Project)
-	if err != nil {
-		return err
-	}
-	return d.withProject(ctx, p, fn)
+	return d.withInventories(ctx, []*databaseRegistry{d}, func(inv []workspace.Inventory) error { return fn(inv[0]) })
 }
 
-// WithPeer keeps attachment changes serialized across both actor projections.
-// Never nest independent WithInventory calls on the same mutation lock.
+// WithPeer projects two actors' views of one project under one hold of its lock.
 func (d *databaseRegistry) WithPeer(ctx context.Context, other workspace.Registry, fn func(workspace.Inventory, workspace.Inventory) error) error {
 	peer, ok := other.(*databaseRegistry)
-	if !ok || peer.registry != d.registry || peer.scope.Project != d.scope.Project || peer.scope.Session != d.scope.Session || peer.view == nil {
+	if !ok || peer.registry != d.registry || peer.scope.Project != d.scope.Project || peer.scope.Session != d.scope.Session {
 		return workspace.ErrUnavailable
 	}
-	r := d.registry
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
-	p, err := r.Get(ctx, d.scope.Project)
-	if err != nil {
-		return err
-	}
-	return d.withProject(ctx, p, func(a workspace.Inventory) error {
-		return peer.withProject(ctx, p, func(b workspace.Inventory) error { return fn(a, b) })
-	})
+	return d.withInventories(ctx, []*databaseRegistry{d, peer}, func(inv []workspace.Inventory) error { return fn(inv[0], inv[1]) })
 }
-func (d *databaseRegistry) withProject(ctx context.Context, p *Project, fn func(workspace.Inventory) error) error {
+
+// withInventories reads the store and the attached folders before taking the
+// lock. A folder change that commits meanwhile makes that reading old, so it is
+// read again; fn runs once, on a reading no change has overtaken.
+func (d *databaseRegistry) withInventories(ctx context.Context, actors []*databaseRegistry, fn func([]workspace.Inventory) error) error {
 	r := d.registry
-	inv := workspace.Inventory{Retired: r.retiredVariablesLocked(d.scope.Project), Scope: d.scope, Generation: int64(p.RootsGeneration)}
-	state := r.databaseHistory[d.scope.Session]
-	if state.Blocked || state.Project != "" && state.Project != p.ID {
-		return workspace.ErrUnavailable
-	}
-	inv.Namespace = r.databaseNamespaces[p.ID][d.scope.Session]
-	inv.Changes = state.Changes
-	view, err := d.view(ctx, p)
-	if err != nil {
-		return err
-	}
-	if view == nil {
-		return workspace.ErrUnavailable
-	}
-	for _, root := range p.Roots {
-		auth, visible, ro := view(root)
-		if auth == "" {
+	for _, actor := range actors {
+		if r == nil || actor.view == nil {
 			return workspace.ErrUnavailable
 		}
+	}
+	lock := r.folders.project(d.scope.Project)
+	for {
+		changes := lock.changes.Load()
+		p, err := d.project(ctx)
+		if err != nil {
+			return err
+		}
+		observed := make([][]observedRoot, len(actors))
+		for i, actor := range actors {
+			if observed[i], err = actor.observe(ctx, p); err != nil {
+				return err
+			}
+		}
+		current, err := func() (bool, error) {
+			lock.Lock()
+			defer lock.Unlock()
+			if lock.changes.Load() != changes {
+				return false, nil
+			}
+			inventories := make([]workspace.Inventory, len(actors))
+			for i, actor := range actors {
+				inv, err := actor.inventory(p, observed[i])
+				if err != nil {
+					return true, err
+				}
+				inventories[i] = inv
+			}
+			return true, fn(inventories)
+		}()
+		if current {
+			return err
+		}
+	}
+}
+
+func (d *databaseRegistry) observe(ctx context.Context, p *Project) ([]observedRoot, error) {
+	view, err := d.view(ctx, p)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
+	if view == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	out := make([]observedRoot, len(p.Roots))
+	for i, root := range p.Roots {
+		out[i].authority, out[i].visible, out[i].readonly = view(root)
+		if out[i].authority == "" {
+			return nil, workspace.ErrUnavailable
+		}
+	}
+	return out, nil
+}
+
+// inventory joins an observation with the names this process holds. The caller
+// holds the project's folder lock.
+func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (workspace.Inventory, error) {
+	r := d.registry
+	r.nameChats(p)
+	names := r.databases.session(p.ID, d.scope.Session)
+	if names.blocked {
+		return workspace.Inventory{}, workspace.Unreadable(errNameHistory)
+	}
+	inv := workspace.Inventory{
+		Retired: r.retiredVariables(p.ID), Scope: d.scope, Generation: int64(p.RootsGeneration),
+		Namespace: names.namespace, Changes: names.changes,
+	}
+	for i, root := range p.Roots {
 		inv.Roots = append(inv.Roots, workspace.Root{
 			ID: root.ID, Label: root.Label, Variable: root.Variable,
-			Authority: fmt.Sprintf("%d/%q/%q", r.databaseEpochs[root.ID], root.Path, auth),
-			Visible:   visible, ReadOnly: ro, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
+			Authority: fmt.Sprintf("%d/%q/%q", r.databases.epoch(root.ID), root.Path, observed[i].authority),
+			Visible:   observed[i].visible, ReadOnly: observed[i].readonly, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
 		})
 	}
 	inv.Reserve = func(name string) error {
@@ -113,60 +155,41 @@ func (d *databaseRegistry) withProject(ctx context.Context, p *Project, fn func(
 				return ErrReservedRootLabel
 			}
 		}
-		r.reserveDatabaseLocked(p.ID, d.scope.Session, name)
+		r.databases.reserve(p.ID, d.scope.Session, name)
 		return nil
 	}
-	return fn(inv)
+	return inv, nil
 }
 
-func (r *SQLRegistry) assignmentReservedLocked(id string) map[string]struct{} {
-	out := r.retiredVariablesLocked(id)
-	for _, name := range r.databaseNamespaces[id] {
-		if out == nil {
-			out = make(map[string]struct{})
-		}
-		out[name] = struct{}{}
-	}
-	return out
+// assignmentReserved lists the variables a new or renamed folder may not take.
+// The caller holds the project's folder lock.
+func (r *SQLRegistry) assignmentReserved(id string) map[string]struct{} {
+	return r.databases.reserved(id, r.retiredVariables(id))
 }
 
-func (r *SQLRegistry) reserveDatabaseLocked(id, session, name string) {
-	if r.databaseNamespaces == nil {
-		r.databaseNamespaces = make(map[string]map[string]string)
+// RestoreDatabaseSessions reloads the names chats use for their databases.
+func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
+	return r.databases.restoreSessions(ctx, r.db)
+}
+
+// nameChats names the restored chats that have no database name yet. A chat's
+// name may not repeat a folder's, and p is the last reading before any folder
+// changes, so no change can take a name a chat already uses. The caller holds
+// the project's folder lock.
+func (r *SQLRegistry) nameChats(p *Project) {
+	inv := workspace.Inventory{Retired: r.retiredVariables(p.ID)}
+	for _, root := range p.Roots {
+		inv.Roots = append(inv.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
 	}
-	if r.databaseNamespaces[id] == nil {
-		r.databaseNamespaces[id] = make(map[string]string)
-	}
-	r.databaseNamespaces[id][session] = name
+	r.databases.nameChats(p.ID, inv.AvailableNamespace())
 }
 
 func (r *SQLRegistry) RestoreDatabaseNamespace(id, session, name string) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
-	if state := r.databaseHistory[session]; state.Namespace != "" && state.Namespace != name {
-		state.Blocked = true
-		r.databaseHistory[session] = state
-		return
-	}
-	r.reserveDatabaseLocked(id, session, name)
+	defer r.folders.acquire(id).Unlock()
+	r.databases.restore(id, session, name)
 }
 
 func (r *SQLRegistry) ReleaseDatabaseNamespace(ctx context.Context, session string) error {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
-	if _, ok := r.databaseHistory[session]; ok {
-		key := historyPrefix + session
-		if _, err := r.db.ExecContext(ctx, `DELETE FROM store_meta WHERE key=? OR (key>=? AND key<?)`, key, key+"/", key+"0"); err != nil {
-			return err
-		}
-		delete(r.databaseHistory, session)
-
-	}
-	for id, names := range r.databaseNamespaces {
-		delete(names, session)
-		if len(names) == 0 {
-			delete(r.databaseNamespaces, id)
-		}
-	}
-	return nil
+	defer r.folders.acquireAll(r.databases.projects(session))()
+	return r.databases.release(ctx, r.db, session)
 }

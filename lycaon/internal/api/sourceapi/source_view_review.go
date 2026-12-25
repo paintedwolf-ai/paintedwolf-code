@@ -36,7 +36,7 @@ func (view *sourceView) changeTreeReview(scope *wire.SourceTreeReviewScope) {
 	view.reviewing.reviewGeneration = uuid.NewString()
 	view.projectionRevision = uuid.NewString()
 	view.reviewing.reviewDirty, view.reviewing.reviewPreparing = true, true
-	view.state = "preparing"
+	view.state = wire.SourceViewStatePreparing
 	view.failure = nil
 	if view.reviewing.reviewCancel != nil {
 		view.reviewing.reviewCancel()
@@ -122,7 +122,7 @@ func (s *Trees) prepareTreeReview(lifetime context.Context, view *sourceView) {
 			} else {
 				view.reviewing.reviewPreparing = false
 				view.failure = nil
-				view.state = "ready"
+				view.state = wire.SourceViewStateReady
 			}
 		}
 		view.mu.Unlock()

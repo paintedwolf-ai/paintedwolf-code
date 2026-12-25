@@ -8,17 +8,19 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // Resolved anchors a model path under an attached or approved root.
@@ -56,7 +58,7 @@ func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.Pat
 		mode = "write"
 	}
 	return &toolrejection.ToolReject{
-		Code: isolation.CodeControlPlaneDenied,
+		Code: policycode.SandboxControlPlaneDenied,
 		Data: map[string]any{"path": filepath.ToSlash(abs), "mode": mode},
 	}
 }
@@ -76,7 +78,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveReview checks staging scope without applying content-write policy or recording file edits.
+// ResolveReview resolves a path inside the attached roots that the caller may
+// both read and write. It records no edit.
 func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
@@ -113,13 +116,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 func ChildResolved(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
 	abs := filepath.Join(parent.Abs, rel)
 	scopeRel := projectroot.ScopeRel(parent.Root, abs)
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: QualifyAbs(tctx, parent.Root, abs),
-		ScopeRel:    scopeRel,
-		Root:        parent.Root,
-		External:    parent.External,
-	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, QualifyAbs(tctx, parent.Root, abs), scopeRel
+	return child
 }
 
 // IsSpecialMutationRel reports whether rel names repository metadata or recovery paths.
@@ -157,7 +156,7 @@ func repositoryMetadataClass(path string) (string, bool) {
 
 func gitInternalsWriteReject(path, class string) error {
 	return &toolrejection.ToolReject{
-		Code: "GIT_INTERNALS_WRITE_DENIED",
+		Code: policycode.GitInternalsWriteDenied,
 		Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path)), "class": class},
 	}
 }
@@ -338,25 +337,21 @@ func mapResolveErr(err error, modelPath string) error {
 // echoes err.Error(), whose payload can carry host absolute paths.
 func surveyPathEscapeReject(modelPath string) error {
 	return &toolrejection.ToolReject{
-		Code: "SURVEY_PATH_ESCAPE",
+		Code: policycode.SurveyPathEscape,
 		Data: map[string]any{"path": modelPath, "reason": "path escapes the attached folders"},
 	}
 }
 
 func noRootsReject() error {
-	return &toolrejection.ToolReject{Code: "PROJECT_HAS_NO_ROOTS", Data: map[string]any{}}
+	return &toolrejection.ToolReject{Code: policycode.ProjectHasNoRoots, Data: map[string]any{}}
 }
 
 func workerWriteWithoutBranchReject(path string) error {
-	return &toolrejection.ToolReject{Code: "WORKER_WRITE_WITHOUT_BRANCH", Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))}}
+	return &toolrejection.ToolReject{Code: policycode.WorkerWriteWithoutBranch, Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))}}
 }
 
-// ReadOnlyWriteDeniedCode refuses a write by an invocation that may not
-// change project files.
-const ReadOnlyWriteDeniedCode = "READ_ONLY_WRITE_DENIED"
-
 func readOnlyWriteReject(path string) error {
-	return &toolrejection.ToolReject{Code: ReadOnlyWriteDeniedCode, Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))}}
+	return &toolrejection.ToolReject{Code: policycode.ReadOnlyWriteDenied, Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))}}
 }
 
 // UnionDiscoveryRoots returns roots for a union walk when modelPath is a union sentinel.
@@ -441,7 +436,7 @@ func CommandCwd(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs
 	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tctx.Source.Roots, cwdClean); matched {
 		if expandErr != nil {
 			return "", "", &toolrejection.ToolReject{
-				Code: "CWD_OUT_OF_SCOPE",
+				Code: policycode.CwdOutOfScope,
 				Data: map[string]any{"cwd": cwdArg},
 			}
 		}
@@ -462,14 +457,14 @@ func CommandCwd(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs
 	resolved, root, resolveErr := projectroot.ResolveAbs(tctx.Source.Roots, tctx.Source.ActiveRootID, cwdClean)
 	if resolveErr != nil {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_OUT_OF_SCOPE",
+			Code: policycode.CwdOutOfScope,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
 	info, statErr := os.Stat(resolved)
 	if statErr != nil || !info.IsDir() {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_NOT_DIRECTORY",
+			Code: policycode.CwdNotDirectory,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
@@ -481,25 +476,25 @@ func CommandCwd(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs
 func commandCwdInScratch(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs, display string, err error) {
 	if tctx.Execution.VerificationCheck {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_SCRATCH_NOT_VERIFICATION",
+			Code: policycode.CwdScratchNotVerification,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
 	res, _, err := resolveSessionArea(ctx, nil, tctx, cwdArg, sandbox.PathOpRead)
 	if err != nil {
 		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && reject.Code == tools.SessionScratchUnavailableCode {
+		if errors.As(err, &reject) && reject.Code == policycode.SessionScratchUnavailable {
 			return "", "", reject
 		}
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_OUT_OF_SCOPE",
+			Code: policycode.CwdOutOfScope,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
 	info, statErr := os.Stat(res.Abs)
 	if statErr != nil || !info.IsDir() {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_NOT_DIRECTORY",
+			Code: policycode.CwdNotDirectory,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
@@ -518,9 +513,9 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		return Resolved{}, false, nil
 	}
 	if dir == "" {
-		code := tools.SessionScratchUnavailableCode
+		code := policycode.SessionScratchUnavailable
 		if area == projectroot.VirtualOutputLabel {
-			code = tools.SessionOutputUnavailableCode
+			code = policycode.SessionOutputUnavailable
 		}
 		return Resolved{}, false, &toolrejection.ToolReject{Code: code, Data: map[string]any{"path": modelPath}}
 	}
@@ -545,7 +540,9 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	} else {
 		display += "/" + scopeRel
 	}
-	if b != nil {
+	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	isVersionRead := toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/")
+	if b != nil && !isVersionRead {
 		if op == sandbox.PathOpRead {
 			err = b.AssertReadScope(ctx, dir, scopeRel, tctx.ProfileID())
 		} else {
@@ -555,7 +552,25 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, false, err
 		}
 	}
-	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	if isVersionRead {
+		// A version is authorized as the source file it holds, not as a file
+		// under @output/versions/, so project read rules apply to its real path.
+		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
+		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
+			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
+				return Resolved{}, true, vnr.ToolReject("read")
+			}
+			if errors.Is(mErr, os.ErrNotExist) {
+				// Reserve @output/versions/ against generic @output/ fallback so a
+				// newly ineligible reader never reads a previously materialized file.
+				return Resolved{}, true, &toolrejection.ToolReject{
+					Code: policycode.ReadPathNotFound,
+					Data: map[string]any{"path": display, "tool": "read"},
+				}
+			}
+			return Resolved{}, true, mErr
+		}
+	}
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
 		// Spill files keep the host-data identity their bare spelling uses.
 		rootID = hostDataRootID
@@ -580,24 +595,32 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 		}
 		return
 	}
-	for _, entry := range []struct{ area, dir string }{{projectroot.VirtualOutputLabel, tc.Host.SessionOutputDir}, {projectroot.VirtualScratchLabel, tc.Host.SessionScratchDir}} {
-		if rel, ok = sessionRelOfAbs(strings.TrimSpace(entry.dir), path); ok {
-			return entry.area, rel, entry.dir, true
-		}
+	// Operand whitespace is filename data.
+	if !filepath.IsAbs(path) {
+		return "", "", "", false
 	}
-	return "", "", "", false
+	areas := projectroot.SessionAreas{
+		Scratch: canonicalSessionDir(tc.Host.SessionScratchDir),
+		Output:  canonicalSessionDir(tc.Host.SessionOutputDir),
+	}
+	display, matched := areas.DisplayAbs(fspath.CanonicalPath(path), "@")
+	if !matched {
+		return "", "", "", false
+	}
+	area, rel, ok = projectroot.SessionAddress(display)
+	if !ok {
+		return "", "", "", false
+	}
+	if area == projectroot.VirtualOutputLabel {
+		return area, rel, tc.Host.SessionOutputDir, true
+	}
+	return area, rel, tc.Host.SessionScratchDir, true
 }
 
-// sessionRelOfAbs returns an absolute path's place inside the scratch folder,
-// comparing canonical forms so an alias of the folder still resolves there.
-func sessionRelOfAbs(dir, raw string) (string, bool) {
-	// Operand whitespace is filename data.
-	if dir == "" || !filepath.IsAbs(raw) {
-		return "", false
+func canonicalSessionDir(dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
 	}
-	rel, err := filepath.Rel(fspath.CanonicalPath(dir), fspath.CanonicalPath(raw))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
+	return fspath.CanonicalPath(trimmed)
 }

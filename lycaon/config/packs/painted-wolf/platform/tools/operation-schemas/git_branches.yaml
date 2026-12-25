@@ -1,5 +1,6 @@
 tags: [git, inspection]
 description: "List local branches JSON (`available`, `branches` with name/current)."
+path_arguments: []
 schema:
   type: object
   properties:

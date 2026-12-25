@@ -127,10 +127,18 @@ class InstalledProductTests(unittest.TestCase):
             with patch.object(Path, "lstat", return_value=info), patch.object(Path, "resolve", return_value=physical), patch.object(
                     Path, "stat", return_value=info), patch("os.getuid", return_value=1000):
                 self.assertEqual(products.require_owned_guest(binding, marker)["desktop"], "gnome")
+                native = dict(binding, install_root="/opt/painted-wolf-code", artifact={"identity": {"kind": "file"}})
+                selected = {"format_version": 1, "desktop": "gnome", "package": native["install_root"]}
+                for invalid in (None, "", " ", "/opt/other", binding["artifact"]["identity"]["store_path"]):
+                    physical.write_text(json.dumps(dict(selected, package=invalid)))
+                    with self.subTest(package=invalid), self.assertRaises(ValueError):
+                        products.require_owned_guest(native, marker)
+                physical.write_text(json.dumps(selected))
+                self.assertEqual(products.require_owned_guest(native, marker), selected)
             with patch.object(Path, "lstat", return_value=info), patch.object(Path, "resolve", return_value=physical), patch.object(
                     Path, "stat", return_value=info), patch("os.getuid", return_value=0):
                 with self.assertRaises(ValueError):
-                    products.require_owned_guest(binding, marker)
+                    products.require_owned_guest(native, marker)
 
     def test_resource_observer_resolves_in_root_symlink_and_refuses_escape(self):
         with tempfile.TemporaryDirectory() as directory:

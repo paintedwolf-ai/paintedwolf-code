@@ -1,0 +1,10 @@
+# BlueprintGrantCause: stored in blueprint_approvals.revoked_cause.
+name: BlueprintGrantCause
+go_package: lycaon/internal/db
+go_untyped: true
+go_const_prefix: BlueprintGrantCause
+description: Why a blueprint approval was revoked.
+values:
+  - id: content_changed
+  - id: session_deleted
+  - id: blueprint_deleted

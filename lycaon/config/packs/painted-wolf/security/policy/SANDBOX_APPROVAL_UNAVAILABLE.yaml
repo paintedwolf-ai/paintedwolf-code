@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_APPROVAL_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_approval
+x-paintedwolf-families: [isolation]
 message: capability approval was unavailable
 what: The requested capability was not approved, and no person declined it.
 cause: '{% if paintedwolf.approval_refused_automatically %}A host approval policy refused the request without asking a person.{% else %}{% if paintedwolf.approval_stopped_by_user %}The person stopped the run before deciding the request.{% else %}{% if paintedwolf.approval_stopped_by_host %}The session stopped before anyone decided the request.{% else %}{% if paintedwolf.approval_expired %}The request expired before anyone decided it.{% else %}{% if paintedwolf.rejection_reason %}{{ paintedwolf.rejection_reason }}{% else %}The host did not install the reviewed authority on this invocation.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'

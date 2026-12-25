@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - page_open
-requires_facts: [paintedwolf.max_pages, paintedwolf.next_steps, paintedwolf.page_live_ids, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.max_pages, paintedwolf.next_steps, paintedwolf.page_live_ids, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "PAGE_CAP_REACHED"
 effect: block
 x-paintedwolf-category: recoverable

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,7 +65,7 @@ func TestBindArm_AmbiguousStillRejects(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "grep#9", Excerpt: "return errNotFound"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval.Code = %q, want reject on ambiguous match", eval.Code)
 	}
 	if eval.BindAdvisoryCount != 0 {
@@ -78,7 +79,7 @@ func TestBindArm_ZeroCandidatesStillRejects(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "grep#9", Excerpt: "this text is nowhere in the ledger"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval.Code = %q, want reject on zero candidates", eval.Code)
 	}
 }
@@ -90,7 +91,7 @@ func TestBindArm_ExcerptNotInBodyNeverBinds(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "grep#9", Excerpt: "func DestroyBoard() {"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval.Code = %q, want reject when excerpt not verbatim in body", eval.Code)
 	}
 }
@@ -101,7 +102,7 @@ func TestBindArm_ShortExcerptNeverBinds(t *testing.T) {
 	eval := guidance.EvaluateWorkerCitations(evidence.CitationRoots{}, []guidance.WorkerFindingInput{
 		{Evidence: "grep#9", Excerpt: "func"},
 	}, nil, guidance.WorkerNarrativeInput{}, ev)
-	if eval.Code != guidance.WorkerEvidenceHandleUnknownCode {
+	if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 		t.Fatalf("eval.Code = %q, want reject on trivial excerpt", eval.Code)
 	}
 }

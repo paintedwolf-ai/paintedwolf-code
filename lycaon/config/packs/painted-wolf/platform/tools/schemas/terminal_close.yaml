@@ -1,5 +1,6 @@
 tags: [terminal]
 description: Tear down a held pty (graceful then kill). It returns lifecycle acknowledgement only; use terminal_read or terminal_snapshot before closing when output matters.
+path_arguments: []
 schema:
   type: object
   properties:

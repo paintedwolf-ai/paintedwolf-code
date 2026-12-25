@@ -36,12 +36,10 @@ func SummaryJSON(text string) (string, error) {
 		text = defaultSummary
 	}
 	value := struct {
-		Facts       []string `json:"facts"`
-		Completed   []string `json:"completed"`
-		Pending     []string `json:"pending"`
-		Reacquire   []string `json:"reacquire"`
-		Constraints []string `json:"constraints"`
-	}{Facts: []string{text}, Completed: []string{}, Pending: []string{}, Reacquire: []string{}, Constraints: []string{}}
+		Facts     []string `json:"facts"`
+		Completed []string `json:"completed"`
+		Reacquire []string `json:"reacquire"`
+	}{Facts: []string{text}, Completed: []string{}, Reacquire: []string{}}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return "", fmt.Errorf("encode continuation fixture: %w", err)

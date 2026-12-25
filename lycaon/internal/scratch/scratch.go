@@ -9,12 +9,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // ErrInvalidSessionID marks a session id that cannot name one folder.
@@ -57,8 +59,43 @@ func (f *Folders) Ensure(sessionID string) (Directories, error) {
 	return dirs, nil
 }
 
+// DirectoriesFor returns the canonical scratch and output paths for sessionID
+// without creating directories on disk.
+func (f *Folders) DirectoriesFor(ctx context.Context, sessionID string) (Directories, error) {
+	if f == nil || f.stateRoot == "" || f.stateRoot == "." {
+		return Directories{}, errors.New("session folders have no engine state root")
+	}
+	name, err := f.SessionName(ctx, sessionID)
+	if err != nil {
+		return Directories{}, err
+	}
+	id, err := f.sessionID(name)
+	if err != nil {
+		return Directories{}, err
+	}
+	root := fspath.CanonicalPath(f.stateRoot)
+	return Directories{
+		Scratch: enginepaths.SessionScratchUnder(root, id),
+		Output:  enginepaths.SessionOutputUnder(root, id),
+	}, nil
+}
+
+// SessionAreasFor returns the canonical scratch and output areas for sessionID
+// without creating directories on disk.
+func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projectroot.SessionAreas, error) {
+	dirs, err := f.DirectoriesFor(ctx, sessionID)
+	if err != nil {
+		return projectroot.SessionAreas{}, err
+	}
+	return projectroot.SessionAreas{Scratch: dirs.Scratch, Output: dirs.Output}, nil
+}
+
 // Remove deletes the folders of the given sessions. A missing folder is not an error.
 func (f *Folders) Remove(sessionIDs ...string) error {
+	return f.remove(workAreaParents, sessionIDs...)
+}
+
+func (f *Folders) remove(parents []string, sessionIDs ...string) error {
 	var errs []error
 	for _, session := range sessionIDs {
 		id, err := f.sessionID(session)
@@ -67,7 +104,7 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			continue
 		}
 		var finish func(bool) error
-		if f.releaseDatabase != nil {
+		if f.releaseDatabase != nil && slices.Contains(parents, enginepaths.SessionDatabaseDirName) {
 			finish, err = f.releaseDatabase(id)
 			if err != nil {
 				errs = append(errs, err)
@@ -75,7 +112,7 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			}
 		}
 		success := true
-		for _, parent := range workAreaParents {
+		for _, parent := range parents {
 			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
 			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
 			if err == nil {
@@ -99,11 +136,11 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 // the session is in use; release ends the claim.
 type Hold func(sessionID string) (release func(), ok bool)
 
-// Reclaim removes the folder of every session hold claims and keeps the
-// folders of sessions in use. It returns the ids it kept.
-func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
+// Reclaim removes one area of every session hold claims and keeps the area of
+// sessions in use. It returns the ids it kept.
+func (f *Folders) Reclaim(ctx context.Context, area Area, hold Hold) ([]string, error) {
 	names := map[string]bool{}
-	for _, parent := range workAreaParents {
+	for _, parent := range area.parents() {
 		root := filepath.Join(f.stateRoot, parent)
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -132,7 +169,7 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 			kept = append(kept, name)
 			continue
 		}
-		err := f.Remove(name)
+		err := f.remove(area.parents(), name)
 		release()
 		if err != nil {
 			errs = append(errs, err)
@@ -141,10 +178,10 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	return kept, errors.Join(errs...)
 }
 
-// Inventory reports whether any session work area holds a file and the bytes
+// Inventory reports whether an area of any session holds a file and the bytes
 // its files occupy. Empty folders are not content.
-func (f *Folders) Inventory(ctx context.Context) (present bool, bytes int64, err error) {
-	for _, parent := range workAreaParents {
+func (f *Folders) Inventory(ctx context.Context, area Area) (present bool, bytes int64, err error) {
+	for _, parent := range area.parents() {
 		root := filepath.Join(f.stateRoot, parent)
 		err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, fs.ErrNotExist) {

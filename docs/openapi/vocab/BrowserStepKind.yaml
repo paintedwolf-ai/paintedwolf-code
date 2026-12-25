@@ -1,0 +1,32 @@
+name: BrowserStepKind
+go_package: lycaon/internal/browser
+go_const_prefix: browserStep
+description: Browser input operation requested by a page step.
+go_untyped: true
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/capture_page.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/page_act.yaml
+groups:
+  capture: Step permitted in a capture without changing the route table.
+values:
+  - id: click
+    groups: [capture]
+  - id: hover
+    groups: [capture]
+  - id: drag
+    groups: [capture]
+  - id: scroll
+    groups: [capture]
+  - id: fill
+    groups: [capture]
+  - id: type
+    groups: [capture]
+  - id: select
+    groups: [capture]
+  - id: press
+    groups: [capture]
+  - id: route
+  - id: wait_for
+    groups: [capture]
+  - id: wait
+    groups: [capture]

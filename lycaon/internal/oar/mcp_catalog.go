@@ -2,7 +2,8 @@ package oar
 
 import (
 	"errors"
-	"strings"
+
+	"github.com/lycaon/lycaon/internal/ingestion"
 )
 
 // MCPCatalogView supplies provider and tool identity facts.
@@ -22,7 +23,7 @@ func ObserveMCPStructuralPre(gc *GuardContext, tool string, catalog MCPCatalogVi
 	}
 	gc.ClearMCPObservation()
 	gc.MCP.MCPCatalog = catalog
-	if !strings.HasPrefix(tool, "mcp_") {
+	if !ingestion.IsMCPToolName(tool) {
 		return
 	}
 	gc.MCP.MCPQualifiedTool = tool
@@ -47,7 +48,7 @@ func ObserveMCPStructuralPre(gc *GuardContext, tool string, catalog MCPCatalogVi
 // resultText is the CallTool body for lazy schema binding.
 func ObserveMCPStructuralPost(gc *GuardContext, tool string, catalog MCPCatalogView, callOK bool, errorCode, resultText string) {
 	ObserveMCPStructuralPre(gc, tool, catalog)
-	if gc == nil || !strings.HasPrefix(tool, "mcp_") {
+	if gc == nil || !ingestion.IsMCPToolName(tool) {
 		return
 	}
 	gc.MCP.MCPCallOK = callOK

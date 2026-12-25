@@ -9,7 +9,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from progress import save
+from progress import failure_receipt, save, setup_failure
 
 
 def retry_delay(value, fallback):
@@ -62,15 +62,14 @@ def configure(url, token, coordinator, worker, output):
         except ValueError:
             detail = raw
         transient = exc.code == 429 or 500 <= exc.code < 600
-        failure = {'kind':'harness' if transient else 'application',
-                   'code':'preparation_transport' if transient else 'model_policy_rejected', 'retryable':transient}
+        failure = (failure_receipt('harness', 'preparation_transport', retryable=True) if transient
+                   else failure_receipt('application', 'model_policy_rejected', retryable=False))
         if exc.code == 503 and isinstance(detail, dict) and detail.get('code') == 'provider_catalog_unavailable':
-            failure = {'kind':'provider', 'code':'provider_catalog_unavailable', 'retryable':True}
+            failure = failure_receipt('provider', 'provider_catalog_unavailable', retryable=True)
         save(output/'setup-failure.json', {'operation':operation, 'http_status':exc.code, 'failure':failure, 'response':detail})
         return False
     except (urllib.error.URLError, OSError) as exc:
-        save(output/'setup-failure.json', {'operation':operation, 'failure':{
-            'kind':'harness','code':'preparation_transport','retryable':True}, 'diagnostic':str(exc)})
+        save(output/'setup-failure.json', setup_failure(operation, 'preparation_transport', exc, retryable=True))
         return False
 
 

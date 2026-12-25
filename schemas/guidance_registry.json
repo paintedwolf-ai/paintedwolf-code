@@ -429,17 +429,32 @@
     "COMMAND_DATABASE_LIMITED_FILES": {
       "category": "informational",
       "emit": "guard:command_database_limited_files",
-      "summary": "sqlite3 statements left {{ paintedwolf.database_limited_files }} files out at the resource limit."
+      "summary": "Files that sqlite3 left out at the resource limit: {{ paintedwolf.database_limited_files }}."
+    },
+    "COMMAND_DATABASE_NAME_UNKNOWN": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "No session database in this view has that name."
+    },
+    "COMMAND_DATABASE_OPERAND_PROTECTED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_write %}Session databases cannot be written, moved or removed as files.{% else %}{% if paintedwolf.database_copy %}Session databases cannot be copied or archived as files.{% else %}{% if paintedwolf.database_metadata %}Session databases have no file metadata to show.{% else %}{% if paintedwolf.database_resolve %}Session database addresses do not resolve to host paths.{% else %}{% if paintedwolf.database_launch %}Only sqlite3 opens session databases; other programs cannot receive them.{% else %}Session databases cannot be read as files.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+    },
+    "COMMAND_DATABASE_PRIVATE_PATH": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The path is inside the host's private database storage."
     },
     "COMMAND_DATABASE_STATE_UNVERIFIED": {
       "category": "recoverable",
       "emit": "rule:command_database",
-      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}, and its saved state could not be confirmed."
+      "summary": "The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }}{% endif %}{% endif %}, and its saved state could not be confirmed."
     },
     "COMMAND_DATABASE_STOPPED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}."
+      "summary": "The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }}{% endif %}{% endif %}."
     },
     "COMMAND_DUPLICATE_RUNNING": {
       "branch_instruction": "Continue the existing command job",
@@ -526,12 +541,6 @@
       "emit": "guard:tool",
       "summary": "No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be polled or stopped."
     },
-    "COMMAND_OUTPUT_READ_UNAVAILABLE": {
-      "branch_instruction": "Preserve earlier results and retry the output read",
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "The host could not complete a verified output read for {{ paintedwolf.path }} in this chat."
-    },
     "COMMAND_OUTPUT_SCREEN_LIMIT": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
@@ -551,6 +560,31 @@
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
       "summary": "env.PWD ({{ paintedwolf.pwd }}) does not match the resolved working directory ({{ paintedwolf.cwd }}) for this {{ tool }} call."
+    },
+    "COMMAND_RECORDS_COPY_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused."
+    },
+    "COMMAND_RECORDS_FILTER_REQUIRED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run."
+    },
+    "COMMAND_RECORDS_NOT_AVAILABLE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run."
+    },
+    "COMMAND_RECORDS_READ_ONLY": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to change {% if paintedwolf.records_write_target %}{{ paintedwolf.records_write_target }} in {% endif %}host records and did not run."
+    },
+    "COMMAND_RECORDS_VERSION_UNREADABLE": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.records_version_lost %}The text of version {{ paintedwolf.records_version }} is not kept{% else %}Version {{ paintedwolf.records_version }} is not recorded{% if paintedwolf.path %} for {{ paintedwolf.path }}{% endif %} on your branch{% endif %}, so the statement did not run."
     },
     "COMMAND_REDIRECTION_UNSUPPORTED": {
       "branch_instruction": "{% if paintedwolf.can_command %}The offered command tool accepts Bash redirections in program text without capture.{% endif %}",
@@ -628,6 +662,7 @@
       "summary": "The user reviewed the proposed edit to `{{ paintedwolf.path }}` and rejected it at the edit-review checkpoint."
     },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
+      "category": "control-plane",
       "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
     },
     "COORDINATOR_BATCH_ALREADY_CLOSED": {
@@ -661,7 +696,7 @@
       "summary": "Repeated ungrounded completion claims — delegation required before continuing"
     },
     "COORDINATOR_HOST_TURN_REQUIRES_WAIT": {
-      "branch_instruction": "Actionable work → account, instruct, or dispatch; outstanding work → wait; settled work on a synthesis surface → user prose",
+      "branch_instruction": "Actionable work → account, instruct, or dispatch; active or parked rounds → wait; settled work on a synthesis surface → final answer",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "A host cycle turn ([host:loop-wake], or a turn the host opened to report a worker finished) ended with assistant prose and no tool calls"
@@ -697,6 +732,7 @@
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope"
     },
     "COORDINATOR_SPEND_WIND_DOWN": {
+      "category": "policy",
       "summary": "[host:coordinator-spend-soft-stop]\n\nThis running session has reached the user's spend ceiling. This is one bounded wind-down round with tools. It withholds starting workers, instructing workers, and answering worker decisions; workers at the ceiling were fenced with reason `limit`, and you can preview, promote, reject, or shelve the changes they kept. If the requested result is nearly complete, use only the essential tool calls needed to resolve those changes or finish verification already in flight; after those calls, the host will request one prose-only closeout. Otherwise, use no tools and give the best usable result now, clearly naming what remains. Prefer a smaller honest result over an unfinished stub, placeholder, skipped test, or abrupt silence."
     },
     "COORDINATOR_SYNTHESIS_WRAPUP_ONLY": {
@@ -727,7 +763,7 @@
       "branch_instruction": "Wait for an active slot in the requested scope and total concurrency limit, then instruct a waiting worker or start only the remaining work.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Starting another worker would exceed the session concurrency limit: {{ paintedwolf.active_count }}/{{ paintedwolf.max_workers }} total, {{ paintedwolf.active_read_count }}/{{ paintedwolf.max_read_workers }} read, and {{ paintedwolf.active_write_count }}/{{ paintedwolf.max_write_workers }} write workers are currently active."
+      "summary": "Starting another worker would exceed the session concurrency limit: {{ paintedwolf.active_worker_count }}/{{ paintedwolf.max_workers }} total, {{ paintedwolf.active_read_count }}/{{ paintedwolf.max_read_workers }} read, and {{ paintedwolf.active_write_count }}/{{ paintedwolf.max_write_workers }} write workers are currently active."
     },
     "COPY_BULK_DENIED": {
       "branch_instruction": "Reduce the pair count while retaining each source–destination assignment",
@@ -845,12 +881,6 @@
       "category": "recoverable",
       "emit": "guard:command",
       "summary": "Desktop screen capture command {{ paintedwolf.command }} is disallowed."
-    },
-    "DIFF_FILE_TOO_LARGE": {
-      "branch_instruction": "Branch on Code",
-      "category": "recoverable",
-      "emit": "guard:diff",
-      "summary": "diff path {{ paintedwolf.path }} exceeds max_path_bytes {{ paintedwolf.max_path_bytes }} (size {{ paintedwolf.size }})."
     },
     "DISALLOWED_AGENT": {
       "branch_instruction": "Use only workflow-allowed agent ids.",
@@ -1200,12 +1230,6 @@
       "emit": "guard:command_git_remote",
       "summary": "Painted Wolf Code could not mediate the SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} (exit {{ paintedwolf.git_transport_exit_code }})."
     },
-    "GREP_DEADLINE_EXCEEDED": {
-      "branch_instruction": "Branch on Code; partition the search scope and retry",
-      "category": "recoverable",
-      "emit": "guard:grep",
-      "summary": "Search exceeded its {{ paintedwolf.timeout_ms }}ms execution budget after {{ paintedwolf.files_searched }} files; coverage is incomplete."
-    },
     "GREP_MATCH_BUDGET": {
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
@@ -1407,6 +1431,12 @@
       "category": "recoverable",
       "emit": "guard:instruct_worker",
       "summary": "The worker's workspace needs recovery first."
+    },
+    "INSTRUCT_WORKER_STALE_ROUND": {
+      "branch_instruction": "Wait for a fresh roster before retrying.",
+      "category": "recoverable",
+      "emit": "guard:instruct_worker",
+      "summary": "The instruction was not sent."
     },
     "INSTRUCT_WORKER_WAITING": {
       "branch_instruction": "Branch on Code INSTRUCT_WORKER_WAITING; do not retry the same call",
@@ -1673,11 +1703,29 @@
       "emit": "guard:mid_turn_note",
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] The update used {{ paintedwolf.offender_count }} visual artifact id(s) as an image source: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
-    "MID_TURN_NOTE_UNGROUNDED": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED; continue from the tool results above without re-running completed tool calls or repeating the same text uncited",
+    "MID_TURN_NOTE_REPAIR_INVALID": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_INVALID; continue without repeating the repair header",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your text alongside the last tool calls cited nothing."
+      "summary": "Your [repair-note] correction was rejected; no note was published and no tools ran."
+    },
+    "MID_TURN_NOTE_REPAIR_PUBLISHED": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_PUBLISHED; continue from the recorded results",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "Your corrected mid-turn update has been published to the user."
+    },
+    "MID_TURN_NOTE_REPAIR_STALE": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_STALE; continue without repeating the stale repair header",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "Your [repair-note] token is not active for this turn; no note was published or overwritten."
+    },
+    "MID_TURN_NOTE_UNGROUNDED": {
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED;{% if paintedwolf.mid_turn_repair_token %} reply with [repair-note: {{ paintedwolf.mid_turn_repair_token }}] to publish the cited update, or{% endif %} continue from the recorded results",
+      "category": "recoverable",
+      "emit": "guard:mid_turn_note",
+      "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your update was withheld because it cited nothing."
     },
     "MID_TURN_NOTE_URL_ONLY_UNGROUND": {
       "branch_instruction": "Branch on Code MID_TURN_NOTE_URL_ONLY_UNGROUND; continue from the tool results above and observe the page before citing it",
@@ -1786,6 +1834,12 @@
       "category": "recoverable",
       "emit": "guard:edit",
       "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the file already has syntax errors and the proposed edit does not reduce them."
+    },
+    "OPERATION_ADDRESSED_SESSION_ONLY": {
+      "branch_instruction": "Branch on Code OPERATION_ADDRESSED_SESSION_ONLY; report the needed operation, do not retry here",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "This operation runs only in a session the user addresses directly, not in a worker."
     },
     "OPTIONAL_PROTECTED_READ_WITHHELD": {
       "category": "informational",
@@ -1934,10 +1988,12 @@
       "summary": "`{{ tool }}` cannot start workers while a question, workflow feedback request, or decision is still open."
     },
     "PLAN_FINAL_ITEM_COVERAGE": {
-      "summary": "After this last step, what part of the user’s request, if any, will still need work or verification?"
+      "category": "informational",
+      "summary": "Check remaining scope and evidence before closing the last item."
     },
     "PLAN_OUTCOME_COVERAGE": {
-      "summary": "Which planned outcomes does the evidence so far support?"
+      "category": "informational",
+      "summary": "Use the evidence to finish open work."
     },
     "POLICY_CONTEXT_CHANGED": {
       "branch_instruction": "Continue read-only investigation, then propose only the remaining effects after fresh guidance is delivered.",
@@ -2069,7 +2125,7 @@
       "branch_instruction": "Reconcile existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "You called **`update_progress`** on **`implement_synthesis`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
+      "summary": "You called **`update_progress`** on **`{{ paintedwolf.surface }}`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
     },
     "PROGRESS_TOO_MANY_ROWS": {
       "branch_instruction": "Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress",
@@ -2088,6 +2144,11 @@
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution was cancelled."
     },
+    "PYTHON_DATABASE_PROTECTED": {
+      "category": "recoverable",
+      "emit": "guard:python_runtime_stop",
+      "summary": "The Python run stopped when it used a session database as an ordinary file."
+    },
     "PYTHON_MEMORY_LIMIT_EXCEEDED": {
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
@@ -2097,6 +2158,11 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution stopped at its output limit."
+    },
+    "PYTHON_PATH_OUTSIDE_FOLDERS": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "{% if paintedwolf.python_outside_paths_display %}Refused paths include {{ paintedwolf.python_outside_paths_display }}.{% if paintedwolf.python_outside_withheld %} Some refused paths were too long to show.{% endif %}{% else %}{% if paintedwolf.python_outside_withheld %}The refused paths were too long to show.{% else %}Python did not record which paths it refused.{% endif %}{% endif %}"
     },
     "PYTHON_WORK_LIMIT_EXCEEDED": {
       "category": "recoverable",
@@ -2127,12 +2193,6 @@
       "emit": "guard:read",
       "summary": "{{ tool }} needs a file path; {{ paintedwolf.path }} is a directory."
     },
-    "READ_OFFSET_BEYOND_EOF": {
-      "branch_instruction": "Branch on Code; lower offset or read from the start",
-      "category": "recoverable",
-      "emit": "guard:read",
-      "summary": "read offset {{ paintedwolf.offset }} exceeds file length ({{ paintedwolf.total_lines }} lines) for {{ paintedwolf.path }}."
-    },
     "READ_ONLY_WRITE_DENIED": {
       "branch_instruction": "Report the change you would make",
       "category": "recoverable",
@@ -2140,10 +2200,10 @@
       "summary": "Writing **{{ paintedwolf.path }}** is not allowed: this work is read-only."
     },
     "READ_PATH_NOT_FOUND": {
-      "branch_instruction": "Correct the path from observed evidence, or report the missing input",
+      "branch_instruction": "{% if paintedwolf.version_not_retained %}List retained versions in source_changes for this path{% else %}Correct the path from observed evidence, or report the missing input{% endif %}",
       "category": "recoverable",
       "emit": "guard:read",
-      "summary": "{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders."
+      "summary": "{% if paintedwolf.version_not_retained %}{{ tool }} could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}.{% else %}{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.{% endif %}"
     },
     "READ_REVIEW_INVALID": {
       "branch_instruction": "Pass a valid view selector; ask the coordinator if no assignment is available.",
@@ -2642,29 +2702,35 @@
       "emit": "guard:sandbox_write_root",
       "summary": "{{ tool }} was not granted write access to {{ paintedwolf.path }}."
     },
+    "SCAN_ACCOUNTING_NOT_IN_WORKFLOW": {
+      "branch_instruction": "Use scan_accounting() only inside an active workflow run.",
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "scan_accounting() was queried outside an active workflow run."
+    },
     "SCAN_COMPARE_COVERAGE_INCOMPLETE": {
       "branch_instruction": "Preserve actual comparison coverage and unknown regions",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "The scans do not establish compatible authoritative coverage for comparison."
+      "summary": "{% if paintedwolf.database_kind %}The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison.{% else %}The scans do not establish compatible authoritative coverage for comparison.{% endif %}"
     },
     "SCAN_COMPARE_DEFINITION_MISMATCH": {
       "branch_instruction": "Branch on Code; do not interpret incompatible scanner definitions as a source diff",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "The two scans have different execution fingerprints."
+      "summary": "{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() have different execution fingerprints.{% else %}The two scans have different execution fingerprints.{% endif %}"
     },
     "SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH": {
       "branch_instruction": "Branch on Code; keep comparison within one fingerprint scheme",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "The two scans use different finding fingerprint schemes."
+      "summary": "{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() use different finding fingerprint schemes.{% else %}The two scans use different finding fingerprint schemes.{% endif %}"
     },
     "SCAN_COMPARE_NEW_NOT_FOUND": {
       "branch_instruction": "Resolve the intended new scan without inventing a running status",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "scan_compare could not resolve the requested new scan in this project."
+      "summary": "{% if paintedwolf.database_kind %}scan_comparison() could not resolve the requested new scan in this root database.{% else %}scan_compare could not resolve the requested new scan in this project.{% endif %}"
     },
     "SCAN_COMPARE_NOT_COMPLETE": {
       "branch_instruction": "Branch on Code; compare only complete scans",
@@ -2676,25 +2742,25 @@
       "branch_instruction": "Keep bound comparison ids; only unbound comparisons may choose a different baseline",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}scan_compare could not resolve the requested baseline in this project.{% endif %}"
+      "summary": "{% if paintedwolf.scan_baseline_missing %}No compatible previous completed baseline exists for this new scan.{% else %}{% if paintedwolf.database_kind %}scan_comparison() could not resolve the requested baseline in this root database.{% else %}scan_compare could not resolve the requested baseline in this project.{% endif %}{% endif %}"
     },
     "SCAN_COMPARE_PROJECT_MISMATCH": {
-      "branch_instruction": "Branch on Code; use scan ids from this session only",
+      "branch_instruction": "Branch on Code; {% if paintedwolf.database_kind %}use scan ids from this root database only{% else %}use scan ids from this session only{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "old_scan_id or new_scan_id is not keyed to the session folder."
+      "summary": "{% if paintedwolf.database_kind %}old_scan_id or new_scan_id does not belong to this root database.{% else %}old_scan_id or new_scan_id is not keyed to the session folder.{% endif %}"
     },
     "SCAN_COMPARE_SAME_SCAN": {
       "branch_instruction": "Branch on Code; supply two different complete scan ids",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "scan_compare received the same id for baseline and new scan."
+      "summary": "{% if paintedwolf.database_kind %}scan_comparison() received the same id for baseline and new scan.{% else %}scan_compare received the same id for baseline and new scan.{% endif %}"
     },
     "SCAN_COMPARE_SCANNER_MISMATCH": {
       "branch_instruction": "Branch on Code; select a same-scanner baseline",
       "category": "recoverable",
       "emit": "guard:scan_compare",
-      "summary": "The two scans were produced by different scanners."
+      "summary": "{% if paintedwolf.database_kind %}The two scans passed to scan_comparison() were produced by different scanners.{% else %}The two scans were produced by different scanners.{% endif %}"
     },
     "SCAN_INVENTORY_STALE": {
       "branch_instruction": "Preserve prior observations but recheck group membership against the current inventory.",
@@ -2710,16 +2776,16 @@
       "summary": "No scans matched this list request."
     },
     "SCAN_NOT_COMPLETE": {
-      "branch_instruction": "Branch on Code; drill down only on complete scans",
+      "branch_instruction": "Branch on Code; {% if paintedwolf.database_kind %}query findings only on complete scans{% else %}drill down only on complete scans{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; drill-down requires successful completion."
+      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; {% if paintedwolf.database_kind %}its findings can be read only once it has completed successfully.{% else %}drill-down requires successful completion.{% endif %}"
     },
     "SCAN_NOT_FOUND": {
-      "branch_instruction": "Preserve bound scan_ids; resolve unbound ids before drill-down.",
+      "branch_instruction": "Preserve bound scan_ids; {% if paintedwolf.database_kind %}resolve unbound ids from scan_runs before querying.{% else %}resolve unbound ids before drill-down.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "scan_id does not match a stored scan row for the session folder."
+      "summary": "{% if paintedwolf.database_kind %}scan_id does not match a stored scan row in this root database.{% else %}scan_id does not match a stored scan row for the session folder.{% endif %}"
     },
     "SCAN_PACK_CATEGORY_INVALID": {
       "branch_instruction": "Branch on Code; fix categories per tool schema — do not invent lint/types/container names",
@@ -2734,16 +2800,22 @@
       "summary": "scan_pack categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}."
     },
     "SCAN_PASS_NOT_FOUND": {
-      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; reuse the pack receipt's pass_id unchanged.",
+      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_kind %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt's pass_id unchanged.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "pass_id does not match a full pass the host recorded."
+      "summary": "{% if paintedwolf.database_kind %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}"
     },
     "SCAN_PROJECT_DIR_HOST": {
       "branch_instruction": "Omit project_dir — host binds scan tools to the session folder",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
       "summary": "Scan tool received project_dir {{ paintedwolf.supplied }} but scans are keyed to the session folder."
+    },
+    "SCAN_QUERY_ACCOUNTING_INACTIVE": {
+      "branch_instruction": "Do not start or replace a workflow merely to make the accounting view available.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "The accounting view of scan_query has no active workflow run to account for."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
@@ -2971,7 +3043,7 @@
       "branch_instruction": "Do not discard the source through another command without recovery approval.",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "Deleting {{ paintedwolf.path }} without recovery needs approval."
+      "summary": "Removing {{ paintedwolf.path }} without recovery needs approval."
     },
     "SOURCE_VERSION_BASE_MISMATCH": {
       "branch_instruction": "Branch on Code.",
@@ -3273,12 +3345,6 @@
       "emit": "guard:grep",
       "summary": "Invalid discovery glob: {{ paintedwolf.detail }}."
     },
-    "SURVEY_INVENTORY_WARMING": {
-      "branch_instruction": "Branch on Code; retry later or narrow the path",
-      "category": "recoverable",
-      "emit": "guard:grep",
-      "summary": "The source catalog has no complete generation yet; the wait for one ended at {{ paintedwolf.timeout_ms }}ms."
-    },
     "SURVEY_PATH_ESCAPE": {
       "branch_instruction": "Preserve the path boundary; do not respell the path or request pasted protected content",
       "category": "recoverable",
@@ -3443,7 +3509,7 @@
       "summary": "This tool cannot run during closeout"
     },
     "TOOL_NOT_OFFERED": {
-      "branch_instruction": "{% if paintedwolf.tool_retired_to_content %}Write the update as text and keep your other tool calls{% else %}Do not repeat `{{ tool }}`; use what this request offers or report the constraint{% endif %}",
+      "branch_instruction": "{% if paintedwolf.tool_retired_to_content %}Write the update as text and keep your other tool calls{% else %}{% if paintedwolf.tool_loadable %}Retry only with the offered schema.{% else %}Do not repeat `{{ tool }}`; use what this request offers or report the constraint{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}"
@@ -3606,7 +3672,7 @@
       "branch_instruction": "Do not open duplicate watches for the same dependency",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Cannot register another watch because the active or retained handle cap is full."
+      "summary": "The watch could not reserve all requested handles or probes."
     },
     "WATCH_CONDITION_INVALID": {
       "branch_instruction": "Do not guess field names or pass watch_match into watch",
@@ -3840,6 +3906,7 @@
       "summary": "This workflow phase uses host auto-advance when gates pass"
     },
     "WORKFLOW_COMPOSE_SUCCEEDED": {
+      "category": "expected_behavior",
       "summary": "Compose succeeded — paraphrase `coordinator_brief` from host context, then start the workflow run."
     },
     "WORKFLOW_DELEGATION_NOT_READY": {
@@ -3849,9 +3916,11 @@
       "summary": "The current workflow has not admitted this delegation."
     },
     "WORKFLOW_FEEDBACK_ANSWER_RECEIVED": {
+      "category": "expected_behavior",
       "summary": "User answered — read the answered question's tool result and continue. Prose is not the answer."
     },
     "WORKFLOW_FEEDBACK_CARD_PENDING": {
+      "category": "user-decision",
       "summary": "User feedback is pending — a host question card is already in the transcript. Read **pending_feedback** and wait for the card to resolve (host parks; do not re-ask in chat)."
     },
     "WORKFLOW_FEEDBACK_PENDING": {
@@ -3871,7 +3940,7 @@
       "category": "expected_behavior",
       "emit": "banner",
       "severity": "info",
-      "summary": "Workflow gate blocked at phase {{ paintedwolf.phase }}. {% if paintedwolf.blocked %}Unmet leaves: {{ paintedwolf.blocked }}.{% else %}Unmet leaves: {{ paintedwolf.failed_leaves }}.{% endif %} Inspect the returned gate and reason before choosing the required work."
+      "summary": "Workflow gate blocked at phase {{ paintedwolf.phase }}. {% if paintedwolf.blocked %}Unmet leaves: {{ paintedwolf.blocked }}.{% endif %} Inspect the returned gate and reason before choosing the required work."
     },
     "WORKFLOW_GATE_UNMET": {
       "branch_instruction": "Never claim phase done in prose when phase_gate_unmet or failed_leaves is set",
@@ -3900,9 +3969,11 @@
       "summary": "Tried to deliver the workflow's completion report while the durable run is still in phase `{{ paintedwolf.phase }}`."
     },
     "WORKFLOW_REVIEW_CAP_REACHED": {
+      "category": "policy",
       "summary": "At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then submit a terminal verdict with `submit_verdict`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules."
     },
     "WORKFLOW_REVIEW_ROUND_CONTINUES": {
+      "category": "expected_behavior",
       "summary": "The review phase remains open. Continue its work and record the next verdict with `submit_verdict`."
     },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {

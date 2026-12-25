@@ -7,13 +7,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func readCheckpointManifest(t *testing.T, stateRoot, projectDir, sessionID, anchorID string, refs sessionstore.CheckpointRepository) sessioncheckpoint.Manifest {
+func readCheckpointManifest(t *testing.T, stateRoot, projectDir, sessionID, anchorID string, refs sessioncheckpoint.References) sessioncheckpoint.Manifest {
 	t.Helper()
 	store := sessioncheckpoint.New(stateRoot, projectDir, refs)
 	if store == nil {
@@ -65,7 +64,7 @@ func TestPromptSealsARewindAnchorInAProductionBuild(t *testing.T) {
 		t.Fatalf("visible user messages = %d, want 2", len(anchors))
 	}
 	for _, anchorID := range anchors {
-		man := readCheckpointManifest(t, h.testDir, projectDir, sess.ID, anchorID, h.Store.Rewind)
+		man := readCheckpointManifest(t, h.testDir, projectDir, sess.ID, anchorID, h.Store.Checkpoints)
 		if man.AnchorMessageID != anchorID {
 			t.Fatalf("manifest anchor = %q, want %q", man.AnchorMessageID, anchorID)
 		}

@@ -1,0 +1,11 @@
+name: BrowserButton
+go_package: lycaon/internal/browser
+go_const_prefix: browserButton
+description: Pointer button requested by a browser step.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/capture_page.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/page_act.yaml
+values:
+  - id: left
+  - id: right
+  - id: middle

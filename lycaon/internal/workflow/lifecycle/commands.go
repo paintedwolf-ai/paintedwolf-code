@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -83,6 +84,20 @@ func (m *Commands) Exit(ctx context.Context, sessionID, runID string, expectedRe
 		return exited, err
 	}
 	return m.exitRun(ctx, sessionID, runID, expectedRevision, reason)
+}
+
+// EndUnusable ends a run whose stored definition can never be read again. The
+// request that found it goes on, so the session's turn is not stopped. A run
+// another request ended first is no error.
+func (m *Commands) EndUnusable(ctx context.Context, run *api.WorkflowRun) error {
+	_, err := m.exitRun(ctx, run.SessionID, run.ID, run.Revision, runstate.ExitReasonDefinitionUnusable)
+	if errors.Is(err, runstate.ErrRevisionConflict) {
+		current, readErr := m.Runs.Get(ctx, run.ID)
+		if readErr == nil && current != nil && current.Status.IsTerminal() {
+			return nil
+		}
+	}
+	return err
 }
 
 func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expectedRevision int64, reason string) (*api.WorkflowRun, error) {
@@ -181,7 +196,8 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 		return nil, err
 	}
 	if m.Cleanup.Workers != nil && workers.HoldPending {
-		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID); err != nil {
+		occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", run.ID, run.Revision)
+		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID, occurrenceID); err != nil {
 			slog.ErrorContext(ctx, "converge held workflow workers", "run_id", runID, "err", err)
 		}
 	}
@@ -209,7 +225,7 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	if run.Status == api.WorkflowRunStatusRunning {
 		return run, nil
 	}
-	if runstate.IsTerminal(run.Status) {
+	if run.Status.IsTerminal() {
 		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
 	}
 	if run.Status != api.WorkflowRunStatusPaused {
@@ -281,7 +297,7 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	if run.Status == api.WorkflowRunStatusFailed {
 		return run, nil
 	}
-	if runstate.IsTerminal(run.Status) {
+	if run.Status.IsTerminal() {
 		return nil, &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	}
 	if strings.TrimSpace(failure.Code) == "" || strings.TrimSpace(failure.Message) == "" {
@@ -346,6 +362,9 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 		Boundary bool   `json:"boundary"`
 	}{Reason: reason, Boundary: appendBoundary}
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "cancel", payload); err != nil || ok {
+		if err == nil {
+			m.Cleanup.Converge(ctx)
+		}
 		return replayed, err
 	}
 	run, err := m.Runs.Get(ctx, runID)
@@ -359,9 +378,11 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 		return nil, err
 	}
 	if run.Status == api.WorkflowRunStatusCanceled {
+		// The first cancel may still owe a part of its cleanup.
+		m.Cleanup.Converge(ctx)
 		return run, nil
 	}
-	if runstate.IsTerminal(run.Status) && run.Status != api.WorkflowRunStatusCanceled {
+	if run.Status.IsTerminal() && run.Status != api.WorkflowRunStatusCanceled {
 		return nil, &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	}
 	now := time.Now().UTC()

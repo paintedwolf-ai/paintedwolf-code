@@ -5,6 +5,8 @@ import { marked, type Token } from "marked";
 import { wrapInScrollportFrame } from "../../platform/scrolling/scrollport-frame-dom.ts";
 import { measureSync } from "../stream/den-main-thread-perf.ts";
 import { transformSanitizedMarkdown } from "./untrusted-markdown.ts";
+import { chatLocationsVersion } from "../../files/source/chat-locations.ts";
+import { outsideRootId } from "../../files/source/outside-namespace.ts";
 import {
   isProjectPathHref,
   renderMarkdownProjectPathLink,
@@ -23,9 +25,23 @@ import {
 let configured = false;
 let purifyConfigured = false;
 
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/gu;
 // XML and custom-element names remain visible prose, including unmatched closers.
 const CUSTOM_MARKUP_RE = /^<\/?[a-z][a-z\d]*[-_:][\w:.-]*(?=[\s/>]|$)/iu;
+
+// Strip source comments in one forward pass so emitted text stays literal.
+function stripHtmlComments(text: string): string {
+  let cursor = 0;
+  let out = "";
+  while (cursor < text.length) {
+    const start = text.indexOf("<!--", cursor);
+    if (start === -1) break;
+    const end = text.indexOf("-->", start + 4);
+    if (end === -1) break;
+    out += text.slice(cursor, start);
+    cursor = end + 3;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
 
 /** Block fetch-capable markup outside the image policy. */
 const SANITIZE_CONFIG = {
@@ -130,7 +146,7 @@ function ensureMarkedConfigured(): void {
       },
       html({ text }) {
         if (!renderHtmlLiterally && !CUSTOM_MARKUP_RE.test(text)) return false;
-        return escapeHtml(text.replace(HTML_COMMENT_RE, ""));
+        return escapeHtml(stripHtmlComments(text));
       },
     },
   });
@@ -175,8 +191,11 @@ export function renderMarkdownHtml(
   const requireValidatedProjectPaths =
     opts?.requireValidatedProjectPaths === true;
   const literalHtml = opts?.literalHtml === true;
+  const locationKey = projectId
+    ? `${outsideRootId(projectId) ?? ""}:${chatLocationsVersion(projectId)}`
+    : "";
   const cacheKey = typeof source === "string"
-    ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalHtml ? "l" : "-"}${inline ? "i" : "b"}\0${projectId ?? ""}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`
+    ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalHtml ? "l" : "-"}${inline ? "i" : "b"}\0${projectId ?? ""}\0${locationKey}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`
     : undefined;
   const cached = cacheKey === undefined ? undefined : markdownHtmlCache.get(cacheKey);
   if (cached !== undefined) return cached;

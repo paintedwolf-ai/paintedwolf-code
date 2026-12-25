@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -40,8 +41,22 @@ var keyMaterialTestFloor = []string{
 	"~/Library/Keychains/", "~/.password-store/", "~/.local/share/keyrings/",
 }
 
+// osCredentialStores is the key-material pack's declaration, installed with
+// the test floor the way boot installs it.
+var osCredentialStores confine.OSCredentialStores
+
+// testKeyMaterial is the key-material source every test starts from.
+func testKeyMaterial() confine.KeyMaterial {
+	return confine.KeyMaterial{Paths: keyMaterialTestFloor, OSStores: osCredentialStores}
+}
+
 func TestMain(m *testing.M) {
-	confine.SetKeyMaterialPathsSource(func() []string { return keyMaterialTestFloor })
+	stores, err := detectionpack.BundledOSCredentialStores()
+	if err != nil {
+		panic(err)
+	}
+	osCredentialStores = confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
+	confine.SetKeyMaterialSource(testKeyMaterial)
 	code := m.Run()
 	confine.StopRefusalWatch()
 	os.Exit(code)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -31,10 +31,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 // countingListener wraps a net.Listener and counts raw TCP accepts so denied
@@ -93,13 +96,13 @@ func stageExecutionPythonImage(t *testing.T) {
 	}
 	root := strings.TrimSpace(os.Getenv(configlayout.EnvEngineRoot))
 	if root == "" || !fileExists(filepath.Join(root, "portable-python", "image", "image-manifest.json")) {
-		image := strings.TrimSpace(os.Getenv(portablepython.EnvImageDir))
-		if image == "" {
-			t.Skip("neither staged LYCAON_ENGINE_ROOT nor PW_PORTABLE_PYTHON_IMAGE_DIR is set")
-		}
+		image := bundledpython.ImageDir(t)
 		root = t.TempDir()
 		installed := filepath.Join(root, "portable-python", "image")
 		testutil.FailErr(t, "copy staged Python image", os.CopyFS(installed, os.DirFS(image)))
+		if engine := strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)); engine != "" {
+			testutil.FailErr(t, "copy staged Python engine", os.CopyFS(pythonruntime.StagedEngineDir(root), os.DirFS(engine)))
+		}
 		t.Setenv(configlayout.EnvEngineRoot, root)
 	}
 	t.Setenv(portablepython.EnvImageDir, "")
@@ -161,7 +164,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		return fixture.Invoke(t, ctx, "command", map[string]any{"command": cmdSrc}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			tc.Identity.Agent = agent
 			tc.Turn.TurnSurfaceID = surface
-			tc.Turn.TurnOfferedToolNames = offered
+			toolstest.OfferNative(t, &tc.Turn, offered...)
 			tc.Host.SessionScratchDir = scratchDir
 			tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 			return rt.Host.Registry.Run(callCtx, "command", args, tc)
@@ -180,7 +183,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	// surface (`implement_investigate`) via `command` stops workspace write.
 	blockedWrite, err := runCmd("worker_readonly", "implement_investigate", []string{"command"}, "echo nope > blocked_via_cmd.txt")
 	testutil.FailErr(t, "run read-only command write", err)
-	if !strings.Contains(blockedWrite, string(pythonruntime.StopEffectNotAllowed)) {
+	if !strings.Contains(blockedWrite, policycode.CommandEffectNotAllowed.String()) {
 		t.Fatalf("read-only command write returned no effect refusal: %s", blockedWrite)
 	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked_via_cmd.txt")); !os.IsNotExist(statErr) {
@@ -230,7 +233,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 			time.Sleep(1 * time.Second)
 			polled, pollErr := fixture.Invoke(t, ctx, "command_output", map[string]any{"handle": parked.Handle}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "implement"
-				tc.Turn.TurnOfferedToolNames = []string{"command", "command_output"}
+				toolstest.OfferNative(t, &tc.Turn, "command", "command_output")
 				tc.Host.SessionScratchDir = scratchDir
 				return rt.Host.Registry.Run(callCtx, "command_output", args, tc)
 			})
@@ -333,7 +336,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 				out, err := fixture.Invoke(t, t.Context(), entry, args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 					tc.Identity.Agent = "worker_readonly"
 					tc.Turn.TurnSurfaceID = "implement_investigate"
-					tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+					toolstest.OfferNative(t, &tc.Turn, "command", "python")
 					tc.Host.SessionScratchDir = scratchDir
 					return rt.Host.Registry.Run(ctx, entry, args, tc)
 				})
@@ -356,7 +359,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
 				}
 			}
-			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
+			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, policycode.CommandEffectNotAllowed.String()) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
 			}
 			if _, err := os.Stat(filepath.Join(fixture.Dir, "blocked.txt")); !os.IsNotExist(err) {
@@ -369,7 +372,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			}
 			unscopedOut, err := fixture.Invoke(t, t.Context(), entry, unscopedArgs, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "implement"
-				tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+				toolstest.OfferNative(t, &tc.Turn, "command", "python")
 				tc.Host.SessionScratchDir = scratchDir
 				return rt.Host.Registry.Run(ctx, entry, args, tc)
 			})
@@ -435,7 +438,7 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
 	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}
 
@@ -561,7 +564,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		},
 	})
 	testutil.FailErr(t, "execute direct denied HTTPS", err)
-	if respDirectDeny.CleanCompletion || respDirectDeny.Stop == nil || respDirectDeny.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if respDirectDeny.CleanCompletion || respDirectDeny.Stop == nil || respDirectDeny.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("direct deny = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respDirectDeny)
 	}
 	if got := deniedLn.accepts.Load(); got != 0 {
@@ -595,7 +598,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		},
 	})
 	testutil.FailErr(t, "execute denied redirect HTTPS", err)
-	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
+	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != policycode.SandboxTryLoopbackConnect {
 		t.Fatalf("redirect deny = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respRedirDeny)
 	}
 	if got := redirTargetLn.accepts.Load(); got != 0 {
@@ -639,7 +642,7 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute direct cross-recipient credential request to B", err)
-	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
+	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != policycode.HttpRequestHostDenied || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
 		t.Fatalf("direct B leaked credential or connected: clean=%v stop=%v tcpAccepts=%d hits=%d", respDirectB.CleanCompletion, respDirectB.Stop, recBLn.accepts.Load(), recBHits.Load())
 	}
 
@@ -788,7 +791,7 @@ func TestInstalledPythonCoordinatorSurfaceEdit(t *testing.T) {
 	out, err := fixture.Invoke(t, t.Context(), "python", map[string]any{"code": "open('allowed.txt','w').write('edited')"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Identity.Agent = "coordinator"
 		tc.Turn.TurnSurfaceID = "implement_investigate"
-		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+		toolstest.OfferNative(t, &tc.Turn, "command", "python")
 		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 		return rt.Host.Registry.Run(ctx, "python", args, tc)
 	})

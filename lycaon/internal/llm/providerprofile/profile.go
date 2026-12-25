@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/discovery"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
 
@@ -44,6 +45,9 @@ type Profile struct {
 	// PromptCache is the provider's prompt-cache policy, attached from the
 	// provider catalog. Model rules refine it per request.
 	PromptCache PromptCachePolicy
+	// ModelIDNamespace is the provider kind's declared model ID prefix form,
+	// stripped before model rule lookup.
+	ModelIDNamespace providerkind.ModelIDNamespace
 	// ToolCallRejections declares errors the provider's tool-call parser
 	// reports after dropping a model's call, attached from the provider catalog.
 	ToolCallRejections ToolCallRejectionPolicy

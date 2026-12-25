@@ -6,11 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hostresources"
-
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
@@ -133,7 +132,7 @@ func renderCoordinatorTripartiteForRunContext(
 		history = coordinatorTurnHistory(history, userPrompt)
 		profile = surface.ResolveTurnProfile(runCtx, sess, history, implState)
 	}
-	transition := surface.ComputeModeTransition("", surface.ExecutionModeFamily(profile.SurfaceID), nil)
+	transition := surface.ComputeModeTransition("", surfacecatalog.ExecutionMode(profile.SurfaceID), nil)
 	vars := mergeCoordinatorPromptVarsForTripartite(t, profile, sess, history, implState, transition)
 	mergeWidestUnitBlocks(t, engine, profile.SurfaceID, vars)
 	var parts []string
@@ -202,7 +201,7 @@ func mergeWidestUnitBlocks(t *testing.T, engine prompts.PromptTemplateEngine, su
 	if vars["profile_command_network_egress"] == true {
 		held[toolcontract.ReachCommandNetworkEgress] = true
 	}
-	sel := promptunit.Selection{Host: promptunit.HostCoordinator, Mode: surface.ExecutionModeFamily(surfaceID), Held: held}
+	sel := promptunit.Selection{Host: promptunit.HostCoordinator, Mode: surfacecatalog.ExecutionMode(surfaceID), Held: held}
 	blocks, err := prompts.RenderUnitSlots(context.Background(), prompts.UnitRendererFor(engine), catalog, sel, vars)
 	contractcheck.FailErr(t, "render unit slots", err)
 	prompts.MergeUnitVars(vars, blocks)

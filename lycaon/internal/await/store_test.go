@@ -96,8 +96,12 @@ func TestNewAgentWaitSupersedesOlderUndeliveredWake(t *testing.T) {
 	if !won {
 		t.Fatal("older wait settlement lost")
 	}
-	if pending, err := store.PendingAgentResumes(t.Context()); err != nil || len(pending) != 1 {
+	pending, err := store.PendingAgentResumes(t.Context())
+	if err != nil || len(pending) != 1 {
 		t.Fatalf("pending before replacement = %+v err=%v", pending, err)
+	}
+	if pending[0].ProjectID != older.ProjectID {
+		t.Fatalf("pending project_id = %q, want %q", pending[0].ProjectID, older.ProjectID)
 	}
 
 	_ = armFixture(t, store, "replacement")

@@ -2,8 +2,10 @@ package messageview
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,7 +17,12 @@ func TranscriptMessage(msg api.Message) api.Message {
 // TranscriptMessageWithCallOrigin projects one message using the owning
 // assistant message's origin for tool-result action cards.
 func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrigin) api.Message {
-	out := projectFileEdits(RedactMessage(ProjectLegacyTruncation(msg)))
+	return projectMessage(msg, callOrigin, referencedBodies)
+}
+
+func projectMessage(msg api.Message, callOrigin api.MessageOrigin, bodies contentBodies) api.Message {
+	screened := RedactMessage(ProjectLegacyTruncation(msg))
+	out := projectFileEdits(screened)
 	if out.Role == api.MessageRoleAssistant && len(out.ToolCalls) > 0 {
 		out.Content = ""
 		out.ContentParts = nil
@@ -23,7 +30,11 @@ func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrig
 		out.NavigationRefs = nil
 		out.SourceContext = nil
 	}
-	return describeActions(projectContent(out), callOrigin)
+	view := describeActions(projectContent(out, bodies), callOrigin)
+	if bodies == wholeBodies {
+		return withFileEdits(view, screened)
+	}
+	return view
 }
 
 // describeActions attaches each action's card. It runs on every projection,
@@ -41,7 +52,7 @@ func describeActions(projected projectedContent, callOrigin api.MessageOrigin) a
 				call.Args = projected.callArgs[i]
 			}
 			var purposeMarks []api.RedactedSpan
-			if call.Name == "python" {
+			if toolcontract.IsClass(call.Name, toolcontract.ClassPythonExecution) {
 				purposeMarks = fieldMarks(msg.HostSecretRedaction, "tool_calls."+strconv.Itoa(i)+".args.purpose")
 			}
 			calls[i].Action = actioncard.ForCall(call, purposeMarks...)
@@ -68,7 +79,7 @@ func describeActions(projected projectedContent, callOrigin api.MessageOrigin) a
 	}
 	if result.ToolArgsRef == nil || result.Action == nil {
 		resultMarks := marks
-		if presenterResult.Tool == "python" {
+		if toolcontract.IsClass(presenterResult.Tool, toolcontract.ClassPythonExecution) {
 			resultMarks = fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.purpose")
 		}
 		result.Action = actioncard.ForResult(actioncard.ResultInput{
@@ -95,10 +106,43 @@ func fieldMarks(meta *api.HostSecretRedactionMeta, field string) []api.RedactedS
 	return out
 }
 
-// TranscriptMessagesWithOrigins projects a slice of messages, resolving each
-// tool result's call_origin from its owning assistant message in msgs or from
-// extraAssistantOrigins (keyed by assistant message ID) across page edges.
-func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin) []api.Message {
+// WorkerSummaryProjection carries the latest durable WorkerSummary and its
+// paired SourceContext for a worker job across transcript page boundaries.
+// Ord records the durable transcript ordinal of the summary row (0 when
+// unavailable in-memory) so older in-page summaries never overwrite a newer
+// durable projection.
+type WorkerSummaryProjection struct {
+	Summary       *api.WorkerSummaryMeta
+	SourceContext *api.SourceContext
+	Ord           int64
+}
+
+// TranscriptMessagesWithContext projects a slice of messages, resolving each
+// tool result's call_origin and worker completion summary across page edges.
+func TranscriptMessagesWithContext(
+	msgs []api.Message,
+	extraAssistantOrigins map[string]api.MessageOrigin,
+	extraWorkerSummaries map[string]WorkerSummaryProjection,
+) []api.Message {
+	return projectMessages(msgs, extraAssistantOrigins, extraWorkerSummaries, referencedBodies)
+}
+
+// WholeTranscriptMessagesWithContext is TranscriptMessagesWithContext for a copy
+// that leaves the host: tool arguments, results and file edits are carried in full.
+func WholeTranscriptMessagesWithContext(
+	msgs []api.Message,
+	extraAssistantOrigins map[string]api.MessageOrigin,
+	extraWorkerSummaries map[string]WorkerSummaryProjection,
+) []api.Message {
+	return projectMessages(msgs, extraAssistantOrigins, extraWorkerSummaries, wholeBodies)
+}
+
+func projectMessages(
+	msgs []api.Message,
+	extraAssistantOrigins map[string]api.MessageOrigin,
+	extraWorkerSummaries map[string]WorkerSummaryProjection,
+	bodies contentBodies,
+) []api.Message {
 	originByMsgID := make(map[string]api.MessageOrigin, len(extraAssistantOrigins))
 	for id, origin := range extraAssistantOrigins {
 		if id != "" && origin != "" {
@@ -106,7 +150,32 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 		}
 	}
 	originByCallID := make(map[string]api.MessageOrigin)
+	summaryByJobID := make(map[string]WorkerSummaryProjection, len(extraWorkerSummaries))
+	for jobID, proj := range extraWorkerSummaries {
+		jobID = strings.TrimSpace(jobID)
+		if jobID == "" || proj.Summary == nil {
+			continue
+		}
+		summaryByJobID[jobID] = proj
+	}
 	for _, msg := range msgs {
+		if msg.WorkerSummary != nil {
+			if jobID := strings.TrimSpace(msg.WorkerSummary.WorkerID); jobID != "" {
+				existing, hasExisting := summaryByJobID[jobID]
+				// Never let an older in-page summary overwrite a newer durable projection.
+				if !hasExisting || existing.Ord == 0 || msg.Ord >= existing.Ord {
+					srcCtx := msg.SourceContext
+					if srcCtx == nil {
+						srcCtx = msg.WorkerSummary.SourceContext
+					}
+					summaryByJobID[jobID] = WorkerSummaryProjection{
+						Summary:       msg.WorkerSummary,
+						SourceContext: srcCtx,
+						Ord:           msg.Ord,
+					}
+				}
+			}
+		}
 		if msg.Role != api.MessageRoleAssistant || msg.Origin == "" {
 			continue
 		}
@@ -128,8 +197,16 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 			} else if origin := originByMsgID[msg.ToolResult.AssistantMessageID]; origin != "" {
 				callOrigin = origin
 			}
+			if msg.WorkerSummary == nil && msg.ToolResult.Dispatch != nil {
+				if jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); jobID != "" {
+					if proj, ok := summaryByJobID[jobID]; ok && proj.Summary != nil {
+						msg.WorkerSummary = proj.Summary
+						msg.SourceContext = proj.SourceContext
+					}
+				}
+			}
 		}
-		out[i] = TranscriptMessageWithCallOrigin(msg, callOrigin)
+		out[i] = projectMessage(msg, callOrigin, bodies)
 	}
 	return out
 }
@@ -141,7 +218,7 @@ func ProjectLegacyTruncation(msg api.Message) api.Message {
 		return msg
 	}
 	for _, part := range msg.ContentParts {
-		if part.Source == "output_truncated" && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && part.TrustTier == api.ContentTrustTierTrusted {
+		if part.Source == api.ContentSourceOutputTruncated && part.Origin == api.MessageOriginHost && part.Authority.Effective() == api.ContentAuthorityNone && part.TrustTier.Effective() == api.ContentTrustTierTrusted {
 			msg.Content = api.UnconfirmedStepNotice
 			msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}}
 			return msg

@@ -40,8 +40,7 @@ func copyPY11Fixture(t *testing.T, wsDir, name string) {
 
 func newPY11Service(t *testing.T, receiptDir string) *portablepython.Service {
 	t.Helper()
-	requireStrict := os.Getenv("PW_REQUIRE_PY11") == "1" || os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
-	if requireStrict {
+	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
 		if strings.TrimSpace(os.Getenv(portablepython.EnvImageDir)) != "" {
 			t.Fatalf("%s must be UNSET during PY11 qualification", portablepython.EnvImageDir)
 		}
@@ -62,10 +61,7 @@ func newPY11Service(t *testing.T, receiptDir string) *portablepython.Service {
 	}
 	svc, err := portablepython.NewService(context.Background(), cfg)
 	if err != nil {
-		if requireStrict {
-			t.Fatalf("failed to initialize PY11 Portable Python service: %v", err)
-		}
-		t.Skipf("no staged Portable Python service available (set LYCAON_ENGINE_ROOT): %v", err)
+		missingService(t, err)
 	}
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 
@@ -579,6 +575,17 @@ rc = int(pytest.main([
     str(test_file),
 ]))
 assert rc == 0, f"pytest with explicit pytest_mock failed: rc={rc}"
+
+# 1b. Repeated dynamic module creates and imports after populated FileFinder misses
+import importlib
+for _idx, _mod_name in enumerate(("dyn_cache_mod_a", "dyn_cache_mod_b"), start=1):
+    try:
+        importlib.import_module(_mod_name)
+        raise AssertionError(f"unexpected pre-existing {_mod_name}")
+    except ModuleNotFoundError:
+        pass
+    Path(f"{_mod_name}.py").write_text(f"VAL = {_idx}\n", encoding="utf-8")
+    assert importlib.import_module(_mod_name).VAL == _idx
 
 # 2. freezegun freeze within context + restoration check
 before = datetime.now(timezone.utc)

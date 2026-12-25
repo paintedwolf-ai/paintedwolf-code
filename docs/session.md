@@ -74,6 +74,16 @@ The host journals the plan, applies it through the same effect boundary and vers
 
 Delete is one lifecycle transition, not a cascade: held processes are disposed before their parent disappears, and grants that rely on the session end in the same operation.
 
+### Creation and preparation
+
+A chat and its task start, the boundary its changes are reviewed against, commit in one transaction. If the first turn recorded no boundary of its own, the chat's changes are measured from the task start, never from a later turn, which would hide work. Preparation interrupted by an engine stop resumes for each chat separately and ends as ready or failed. A chat stored for a blueprint launch says so until the launch arms it with the blueprint or starts its workflow. If the engine stops in between, the empty chat is removed at the next start, because the person never saw it and launches again.
+
+### Reading and exporting
+
+A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. A run whose own stored definition this version cannot use ends when the person next writes, and the message is accepted. A run whose version is only missing from the catalog stays, because the version can return.
+
+An export reads the transcript from one snapshot. It carries messages, tool results, worker results and the file changes recorded with them in full, because the file has no later read to fetch them. JSON holds each changed file whole, before and after, even for a one-line change; Markdown shows only the diff. For changes past the recorded bound it states how many more files changed. JSON is the transcript as the API returns it; Markdown is the same conversation to read, without the internal rows the chat page hides.
+
 ### Order: activity, record changes, and pins
 
 `activity_at` advances only when the chat gains a visible message; `updated_at` records any change, so nothing orders by it, and reading or pinning never moves a chat. `pin_rank` is written only by pin commands, so a concurrent title write cannot reinstate a stale position (`PATCH /v1/sessions/{id}`).
@@ -86,7 +96,9 @@ The durable transcript is not the model prompt. Synchronous fitting reduces hist
 
 ### Prompt caching
 
-Cache identity follows stable machine inputs: a workflow revision, tool surface, or material context change invalidates the prefix; a cosmetic transcript change does not. Each provider declares how it expresses caching on the wire.
+[Prompt assembly](prompt-assembly.md#prompt-cache-tiers) defines the cache tiers, what invalidates them and how history cutoffs survive rewinds and restarts.
+
+During an active foreground host wait (a parked command, subagent or explicit `wait()` lease), Painted Wolf Code may send bounded prefix refreshes only while the lease remains active and the exact prefix, provider controls, lifetime horizon and spend cap still hold. Stopping, canceling, renewing or observing a cache miss ends the refresh sequence immediately, late responses never advance foreground state, and refreshes never mutate the transcript. Every session send—coordinator, workers, helpers, retries and refreshes—is captured and bounded against resolved usable capacity. Each provider declares how it expresses caching on the wire ([Providers](providers.md#prompt-cache-policy)).
 
 ---
 

@@ -44,12 +44,12 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			return err
 		}
 		if expectedGeneration != s.store.generations["main"] {
-			return errors.New("stale restore request")
+			return fail(Stale, "stale restore request")
 		}
 		if err := s.store.acquireWriter(ctx); err != nil {
 			return err
 		}
-		if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
 		if err := s.store.pin(ctx); err != nil {
@@ -70,7 +70,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 				return err
 			}
 			if s.store.policy.Reserved(name) || generation > expectedGeneration || generation < 1 {
-				return errors.New("invalid checkpoint")
+				return fail(Recovery, "invalid checkpoint")
 			}
 			deps, err := s.store.objects(ctx, "main", name)
 			if err != nil {
@@ -99,7 +99,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			return err
 		}
 		if len(w.Objects) == 0 {
-			return errors.New("no reversible checkpoint")
+			return fail(Missing, "no reversible checkpoint")
 		}
 		w.SQL = sqlText.String()
 		for _, name := range w.Objects {
@@ -125,7 +125,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			return err
 		}
 		if invalid {
-			return errors.New("inconsistent restored constraints")
+			return fail(Admission, "inconsistent restored constraints")
 		}
 		if err := s.store.clearCheckpoints(ctx, -1); err != nil {
 			return err
@@ -169,13 +169,13 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
-	plan, err := s.store.policy.Compile(s.store.c, text, toks)
+	plan, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 	if err != nil {
 		return err
 	}
 	for obj := range plan.Writes {
 		if obj.DB != "main" || obj.Name != admit.Fold(name) {
-			return errors.New("checkpoint would change dependent objects")
+			return fail(Admission, "checkpoint would change dependent objects")
 		}
 	}
 	if err := sqlconn.Authorize(s.store.c, plan.Check); err != nil {
@@ -201,7 +201,9 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
-	if n, err := r.RowsAffected(); err != nil || n != m.Rows {
+	if n, err := r.RowsAffected(); err != nil {
+		return err
+	} else if n != m.Rows {
 		return fail(Recovery, "incomplete restored table")
 	}
 	if m.Sequence.Valid {

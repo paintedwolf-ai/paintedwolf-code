@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -54,6 +55,7 @@ func TestPythonManagedMalformedLocation(t *testing.T) {
 func runManagedRedirectFixture(t *testing.T, location, value string, follow, crossOrigin bool) (string, string, string) {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "redirect", Name: "redirect fixture", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})
 	testutil.FailErr(t, "create redirect fixture", err)
 	ref := put.Metadata.Reference
@@ -93,7 +95,7 @@ print("screened-location")`
 		t.Fatal("unexpected redirect request count")
 	}
 	result := lastPythonResponse(t, run)
-	if follow && (result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_FAILED") {
+	if follow && (result.Stop == nil || result.Stop.Code != policycode.HttpRequestFailed) {
 		t.Fatal("protected location did not stop the run")
 	}
 	wantURL := ""

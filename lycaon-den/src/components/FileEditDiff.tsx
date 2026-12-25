@@ -46,7 +46,7 @@ export function FileEditDiff(props: Props) {
       const edit = shown(revision);
       if (edit.deleted) return undefined;
       const target = (revision === null ? steps().at(-1) : steps()[revision])?.navigationTarget;
-      if (target?.worktree_id) {
+      if (target?.worktree_id || target?.file_id) {
         return target.project_id === props.projectId ? target : null;
       }
       if (edit.root_id || !isAbsolutePath(edit.path)) return undefined;

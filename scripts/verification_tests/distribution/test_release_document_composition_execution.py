@@ -28,7 +28,7 @@ class ReleaseDocumentCompositionTests(unittest.TestCase):
                     {'updater_key': 'linux-x86_64', 'goos': 'linux', 'artifact_arch': 'x86_64',
                      'publication': 'public', 'package_extensions': ['deb'], 'updater_extension': None}]})}
         source_root = Path(__file__).resolve().parents[3]
-        for name in ('packaging/distribution-legacy-platforms.json', 'packaging/distribution-legacy-releases.json'):
+        for name in ('packaging/linux/support-matrix.json', 'packaging/distribution-legacy-platforms.json', 'packaging/distribution-legacy-releases.json'):
             data[name] = (source_root / name).read_text()
         for name, raw in data.items():
             path = self.checkout / name

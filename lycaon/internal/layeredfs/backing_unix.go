@@ -231,58 +231,6 @@ func readOneXattrFD(fd int, attr string) ([]byte, bool, error) {
 	return val[:vSize], true, nil
 }
 
-func listXattrSymlinkProcPath(procPath string) (map[string][]byte, error) {
-	size, err := unix.Llistxattr(procPath, nil)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if size <= 0 {
-		return nil, nil
-	}
-	buf := make([]byte, size)
-	size, err = unix.Llistxattr(procPath, buf)
-	if err != nil {
-		if isIgnorableXattrErr(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	out := make(map[string][]byte)
-	for _, raw := range bytes.Split(buf[:size], []byte{0}) {
-		if len(raw) == 0 {
-			continue
-		}
-		attr := string(raw)
-		vSize, gErr := unix.Lgetxattr(procPath, attr, nil)
-		if gErr != nil {
-			if isIgnorableXattrErr(gErr) {
-				continue
-			}
-			return nil, gErr
-		}
-		if vSize <= 0 {
-			out[attr] = []byte{}
-			continue
-		}
-		val := make([]byte, vSize)
-		vSize, gErr = unix.Lgetxattr(procPath, attr, val)
-		if gErr != nil {
-			if isIgnorableXattrErr(gErr) {
-				continue
-			}
-			return nil, gErr
-		}
-		out[attr] = val[:vSize]
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return out, nil
-}
-
 func isIgnorableXattrErr(err error) bool {
 	return errors.Is(err, unix.ENOTSUP) ||
 		errors.Is(err, unix.EOPNOTSUPP) ||
@@ -329,7 +277,7 @@ func statToLowerEntry(st unix.Stat_t) LowerEntry {
 		CtimeNsec: ctimeNsec,
 		UID:       st.Uid,
 		GID:       st.Gid,
-		Nlink:     uint32(st.Nlink), //nolint:gosec // Link counts the core serves fit in 32 bits.
+		Nlink:     statNlink(st),
 	}
 }
 

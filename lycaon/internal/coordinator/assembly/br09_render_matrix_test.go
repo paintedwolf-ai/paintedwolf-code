@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -88,7 +89,7 @@ func renderBR09Step1PromptDumps(t *testing.T, pe prompts.PromptTemplateEngine, p
 			RootCount:         1,
 			EffectiveAgents:   effective,
 			WebSearchEnabled:  true,
-			ExecutionMode:     surface.ExecutionModeFamily(surf),
+			ExecutionMode:     surfacecatalog.ExecutionMode(surf),
 			DirectWorkReturns: true,
 			SiblingsInFlight:  1,
 		}.withReader(reader))

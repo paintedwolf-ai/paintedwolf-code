@@ -114,12 +114,13 @@ type EngineReleaseArtifact struct {
 }
 
 // EngineSelectionReference records the authenticated release tag and producer
-// commit selected by scripts/select-portable-python-engine.sh.
+// commit selected by scripts/portable-python/select-engine.sh.
 type EngineSelectionReference struct {
-	Tag              string `yaml:"tag" json:"tag"`
-	ProducerCommit   string `yaml:"producer_commit" json:"producer_commit"`
-	DescriptorSHA256 string `yaml:"descriptor_sha256" json:"descriptor_sha256"`
-	EvidenceSHA256   string `yaml:"evidence_sha256,omitempty" json:"evidence_sha256,omitempty"`
+	LicenseFromSelector bool   `yaml:"license_from_selector,omitempty" json:"license_from_selector,omitempty"`
+	Tag                 string `yaml:"tag" json:"tag"`
+	ProducerCommit      string `yaml:"producer_commit" json:"producer_commit"`
+	DescriptorSHA256    string `yaml:"descriptor_sha256" json:"descriptor_sha256"`
+	EvidenceSHA256      string `yaml:"evidence_sha256,omitempty" json:"evidence_sha256,omitempty"`
 }
 
 // EngineArtifactManifest is the per-platform staged artifact-manifest.json
@@ -159,6 +160,19 @@ type EngineBuildIdentity struct {
 	ImportInventorySHA256 string `json:"import_inventory_sha256"`
 }
 
+// ReleaseLicense distinguishes a missing declaration in older descriptors from
+// an explicitly empty, null or repeated declaration.
+type ReleaseLicense string
+
+func (l *ReleaseLicense) UnmarshalJSON(data []byte) error {
+	var value string
+	if *l != "" || json.Unmarshal(data, &value) != nil || strings.TrimSpace(value) == "" {
+		return errors.New("release license must be a single nonempty string")
+	}
+	*l = ReleaseLicense(strings.TrimSpace(value))
+	return nil
+}
+
 // EngineReleaseDescriptor matches PY07's paintedwolf.native-python-engine-release/v1
 // JSON schema (manifest.fixture.json).
 type EngineReleaseDescriptor struct {
@@ -193,7 +207,7 @@ type EngineReleaseDescriptor struct {
 		ConcurrentInstancesSupported bool   `json:"concurrent_instances_supported"`
 	} `json:"limits"`
 	Artifacts      map[string]EngineReleaseDescriptorArtifact `json:"artifacts"`
-	License        string                                     `json:"license,omitempty"`
+	License        ReleaseLicense                             `json:"license,omitempty"`
 	EvidenceSHA256 string                                     `json:"evidence_sha256,omitempty"`
 	Revision       uint64                                     `json:"revision,omitempty"`
 }
@@ -341,6 +355,10 @@ func ValidateBundledEngineManifest(m *BundledEngineManifest) error {
 		if sc := strings.TrimSpace(art.SourceCommit); sc != "" && !isLowerHexLen(sc, 40) {
 			return fmt.Errorf("portable python engine artifact for %s source_commit must be a 40-char lowercase git SHA (got %q)", key, art.SourceCommit)
 		}
+	}
+	if m.Selection != nil && m.Selection.LicenseFromSelector &&
+		(strings.TrimSpace(m.Selection.Tag) == "" || m.Selection.ProducerCommit != e.BaseRevision) {
+		return errors.New("selector license requires the selected release tag and base revision")
 	}
 	if m.Selection != nil && strings.TrimSpace(m.Selection.Tag) != "" {
 		if !isLowerHexLen(m.Selection.ProducerCommit, 40) {

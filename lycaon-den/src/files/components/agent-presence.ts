@@ -9,6 +9,12 @@ import type {
   AgentTextRange,
   AgentWorkerDraft,
 } from "../../api/types.ts";
+import {
+  AGENT_ACTIVITY_KIND,
+  AGENT_INTENT_STATE,
+  AGENT_PRESENCE_EXTENT,
+  AGENT_WORKER_DRAFT_STATE,
+} from "../../api/vocab.generated.ts";
 import type { AgentActivityKinds } from "../../settings/editor/editor-prefs.ts";
 
 /** One chat, with the palette slot every surface paints it in. */
@@ -82,7 +88,7 @@ function shownAgentPresence(presence: AgentSessionPresence, kinds: AgentActivity
   return {
     ...presence,
     activities: presence.activities.filter((activity) =>
-      activity.kind === "reading" ? kinds.reads : kinds.changes),
+      activity.kind === AGENT_ACTIVITY_KIND.READING ? kinds.reads : kinds.changes),
     reads: kinds.reads ? presence.reads : [],
     intents: kinds.changes ? presence.intents : [],
     worker_drafts: kinds.changes ? presence.worker_drafts : [],
@@ -107,7 +113,7 @@ function orderedChats(
 /** Live file states in presentation priority order. */
 export type AgentFileState = "waiting" | "editing" | "landing" | "ready" | "reading" | "sandbox" | "reserved";
 
-const STATE_RANK: Record<AgentFileState, number> = {
+export const AGENT_FILE_STATE_RANK: Record<AgentFileState, number> = {
   waiting: 0,
   editing: 1,
   landing: 2,
@@ -157,30 +163,30 @@ const OPERATION_VERB: Record<AgentIntentOperation, string> = {
 
 function intentFact(intent: AgentIntent): string {
   const verb = OPERATION_VERB[intent.operation];
-  return intent.state === "awaiting_approval" ? `waiting for your approval to ${verb}` : `about to ${verb}`;
+  return intent.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? `waiting for your approval to ${verb}` : `about to ${verb}`;
 }
 
 function draftFact(draft: AgentWorkerDraft): string {
   switch (draft.state) {
-    case "reserved":
+    case AGENT_WORKER_DRAFT_STATE.RESERVED:
       return "reserved by a worker";
-    case "drafting":
+    case AGENT_WORKER_DRAFT_STATE.DRAFTING:
       return "drafting in a worker sandbox";
-    case "landing":
+    case AGENT_WORKER_DRAFT_STATE.LANDING:
       return "landing a worker draft";
-    case "ready": {
+    case AGENT_WORKER_DRAFT_STATE.READY: {
       const counts = draft.insertions != null && draft.deletions != null ? ` (+${draft.insertions} −${draft.deletions})` : "";
       return `worker draft ready to land${counts}`;
     }
   }
 }
 
-const DRAFT_STATE: Record<AgentWorkerDraft["state"], AgentFileState> = {
+export const AGENT_DRAFT_FILE_STATE = {
   reserved: "reserved",
   drafting: "sandbox",
   ready: "ready",
   landing: "landing",
-};
+} as const satisfies Record<AgentWorkerDraft["state"], Exclude<AgentFileState, "reading">>;
 
 type FileFact = { state: AgentFileState | null; label: string; lingers: boolean };
 
@@ -204,15 +210,15 @@ export function projectAgentFiles(
     const name = (fact: string) => `${chat.title}: ${fact}`;
     const intentKeys = new Set(presence.intents.map((intent) => agentFileKey(intent.root_id, intent.path)));
     for (const intent of presence.intents) {
-      const state = intent.state === "awaiting_approval" ? "waiting" : "editing";
+      const state = intent.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? "waiting" : "editing";
       add(intent.root_id, intent.path, chat, { state, label: name(intentFact(intent)), lingers: agentStateLingers(state) });
     }
     for (const activity of presence.activities) {
-      if (activity.kind === "editing" && intentKeys.has(agentFileKey(activity.root_id, activity.path))) continue;
+      if (activity.kind === AGENT_ACTIVITY_KIND.EDITING && intentKeys.has(agentFileKey(activity.root_id, activity.path))) continue;
       add(activity.root_id, activity.path, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
     }
     for (const draft of presence.worker_drafts) {
-      add(draft.root_id, draft.path, chat, { state: DRAFT_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
+      add(draft.root_id, draft.path, chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
     }
     const readFiles = new Map<string, { rootId: string; path: string; stale: boolean }>();
     for (const read of presence.reads) {
@@ -231,7 +237,7 @@ export function projectAgentFiles(
   const files = new Map<string, AgentFilePresence>();
   for (const [key, list] of facts) {
     list.sort((a, b) =>
-      (a.state ? STATE_RANK[a.state] : Number.POSITIVE_INFINITY) - (b.state ? STATE_RANK[b.state] : Number.POSITIVE_INFINITY)
+      (a.state ? AGENT_FILE_STATE_RANK[a.state] : Number.POSITIVE_INFINITY) - (b.state ? AGENT_FILE_STATE_RANK[b.state] : Number.POSITIVE_INFINITY)
       || a.order - b.order);
     const strongest = list[0]!.state ? list[0]! : null;
     const byOrder = [...list].sort((a, b) => a.order - b.order);
@@ -295,7 +301,7 @@ function changeMarks(
   ranges: readonly AgentTextRange[],
   label: string,
 ): AgentMark[] {
-  if (extent === "whole_file") {
+  if (extent === AGENT_PRESENCE_EXTENT.WHOLE_FILE) {
     return [{ ...base, key: `${base.key}:whole`, kind: "whole-pending", stale: false, label, caret: false }];
   }
   return ranges.map((range, index) => ({
@@ -329,7 +335,7 @@ export function agentDocumentMarks(
     const reads = presence.reads.filter(here).sort((a, b) => a.sequence - b.sequence);
     const readMarks: AgentMark[] = [];
     for (const read of reads) {
-      if (read.extent === "whole_file") {
+      if (read.extent === AGENT_PRESENCE_EXTENT.WHOLE_FILE) {
         readMarks.push({ key: `${read.id}:whole`, source: { kind: "read", item: read }, chat,
           kind: "whole", stale: read.stale, caret: false });
         continue;
@@ -339,7 +345,7 @@ export function agentDocumentMarks(
           key: `${read.id}:${index}`,
           source: { kind: "read", item: read },
           chat,
-          kind: read.extent === "matches" ? "match" : "read",
+          kind: read.extent === AGENT_PRESENCE_EXTENT.MATCHES ? "match" : "read",
           stale: read.stale,
           range,
           documentId: read.document_id,
@@ -361,7 +367,7 @@ export function agentDocumentMarks(
     }
     for (const draft of presence.worker_drafts.filter(here)) {
       const label = DRAFT_LABEL[draft.state];
-      if (!label || (draft.extent !== "whole_file" && draft.ranges.length === 0)) continue;
+      if (!label || (draft.extent !== AGENT_PRESENCE_EXTENT.WHOLE_FILE && draft.ranges.length === 0)) continue;
       marks.push(...changeMarks(
         { key: `${draft.worker_id}:draft`, chat, source: { kind: "draft", item: draft }, documentId: draft.document_id, epoch: draft.epoch },
         draft.extent,

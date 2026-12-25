@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -33,7 +34,7 @@ func TestEffectiveRenderPatchPreservesCommittedRevisionAndPresentation(t *testin
 	for _, tc := range []struct{ session, old, code string }{{"other", "old", "RENDER_HANDLE_NOT_FOUND"}, {"session", "missing", "RENDER_PATCH_NOT_FOUND"}} {
 		_, err := resolveEffectiveRender(renderViewArgs{Handle: "view", OldString: tc.old, NewString: "new"}, tc.session, store)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != tc.code {
+		if !errors.As(err, &reject) || reject.Code.String() != tc.code {
 			t.Fatalf("patch refusal=%v want=%s", err, tc.code)
 		}
 	}
@@ -42,7 +43,7 @@ func TestEffectiveRenderPatchPreservesCommittedRevisionAndPresentation(t *testin
 	}
 	_, err = resolveEffectiveRender(renderViewArgs{Handle: "ambiguous", OldString: "old", NewString: "new"}, "session", store)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "RENDER_PATCH_AMBIGUOUS" || reject.Data["match_count"] != "2" {
+	if !errors.As(err, &reject) || reject.Code != policycode.RenderPatchAmbiguous || reject.Data["match_count"] != "2" {
 		t.Fatalf("ambiguous refusal=%v", err)
 	}
 	current, _ = store.Get("session", "ambiguous")
@@ -64,7 +65,7 @@ func TestRenderAdmissionRejectsMissingSourceAndMIMEWithoutChangingSavedView(t *t
 	} {
 		_, err := resolveEffectiveRender(item.in, "session", store)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != item.code {
+		if !errors.As(err, &reject) || reject.Code.String() != item.code {
 			t.Fatalf("render admission=%v want=%s", err, item.code)
 		}
 		current, _ := store.Get("session", "view")

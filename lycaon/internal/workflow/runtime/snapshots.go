@@ -128,6 +128,7 @@ func (m *Snapshots) Project(
 		snap.PhaseOwesReport = workflowdef.PhaseHasGate(def, "topology_report_delivered")
 		snap.ReportDocumentEnabled = manifest.ReportEnabled() && snap.PhaseOwesReport
 		snap.CloseoutRetries = def.CloseoutRetries
+		snap.PhaseHumanApproval = def.HumanApproval != nil
 		if brief := manifest.ReportBrief(); snap.ReportDocumentEnabled && brief != nil {
 			snap.ReportRating = &inject.ReportRatingView{Question: brief.Question, Levels: strings.Join(brief.LevelLabels(), ", "), Dimensions: brief.DimensionIDs(), Questions: brief.PromptText()}
 		}
@@ -164,6 +165,7 @@ func (m *Snapshots) gateLeafApplicable(ctx context.Context, run *api.WorkflowRun
 	}
 	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
 	ec.Phase = def.ID
+	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
 	ec.BindTopologyStage = def.BindTopologyStage
 	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
 	applicable, err := m.Registry.Applicable(gate, ec)
@@ -186,6 +188,7 @@ func (m *Snapshots) gateLeafSatisfied(ctx context.Context, run *api.WorkflowRun,
 		}
 		ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
 		ec.Phase = def.ID
+		ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
 		ec.BindTopologyStage = def.BindTopologyStage
 		ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
 		ok, err := m.Registry.Evaluate(gate, ec)

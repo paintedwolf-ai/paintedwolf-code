@@ -19,6 +19,7 @@ import {
   type RunningCommandSummary,
 } from "../../session/confirm-chat-delete.ts";
 import { type createProjectsStore } from "../../store/projects-store.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export function extractRootBusyBackgroundProcesses(
   details: Record<string, unknown> | undefined,
@@ -255,7 +256,7 @@ export function createProjectLifecycle(options: {
         client.detachProjectRoot(projectId, rootId),
       );
     } catch (err) {
-      if (!(err instanceof LycaonApiError) || err.code !== "root_busy") throw err;
+      if (!(err instanceof LycaonApiError) || err.code !== API_ERROR_CODE.ROOT_BUSY) throw err;
       let busyError: LycaonApiError = err;
       for (;;) {
         if (!(await confirmForcedLifecycle("Remove folder", "Remove anyway", busyError, projectId))) {

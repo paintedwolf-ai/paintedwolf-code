@@ -1,6 +1,7 @@
 package confine_test
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -52,5 +53,41 @@ func TestRevalidateSocketGrantChanged(t *testing.T) {
 	_ = os.Remove(sockPath)
 	if err := confine.RevalidateSocketGrant(grant); err == nil {
 		t.Fatal("expected changed error after socket removal")
+	}
+}
+
+func TestResolveSocketRequestNegativeBoundaries(t *testing.T) {
+	dir := t.TempDir()
+
+	// Negative: relative / invalid syntax rejected with SocketResolveInvalid.
+	if _, err := confine.ResolveSocketRequest("relative.sock"); err == nil {
+		t.Fatal("ResolveSocketRequest accepted relative path")
+	} else {
+		var se *confine.SocketResolveError
+		if !errors.As(err, &se) || se.Code != confine.SocketResolveInvalid {
+			t.Fatalf("relative path err = %v, want SocketResolveInvalid", err)
+		}
+	}
+
+	// Negative: missing path rejected with SocketResolveNotFound.
+	if _, err := confine.ResolveSocketRequest(filepath.Join(dir, "absent.sock")); err == nil {
+		t.Fatal("ResolveSocketRequest accepted missing path")
+	} else {
+		var se *confine.SocketResolveError
+		if !errors.As(err, &se) || se.Code != confine.SocketResolveNotFound {
+			t.Fatalf("missing path err = %v, want SocketResolveNotFound", err)
+		}
+	}
+
+	// Negative: regular file rejected with SocketResolveNotSocket.
+	reg := filepath.Join(dir, "plain.txt")
+	testutil.FailErr(t, "write plain file", os.WriteFile(reg, []byte("not a socket"), 0o600))
+	if _, err := confine.ResolveSocketRequest(reg); err == nil {
+		t.Fatal("ResolveSocketRequest accepted regular file")
+	} else {
+		var se *confine.SocketResolveError
+		if !errors.As(err, &se) || se.Code != confine.SocketResolveNotSocket {
+			t.Fatalf("regular file err = %v, want SocketResolveNotSocket", err)
+		}
 	}
 }

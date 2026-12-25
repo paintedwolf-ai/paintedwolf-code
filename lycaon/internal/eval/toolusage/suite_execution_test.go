@@ -12,9 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func seedExecutionCapture(t *testing.T, capture, sessionID string) {
+// seedExecutionCapture writes a settled execution: its ledger outside the
+// capture, so settlement reads only the ledger it is given, and its settlement
+// receipt in the capture.
+func seedExecutionCapture(t *testing.T, capture, sessionID string) string {
 	t.Helper()
-	database, err := sql.Open("sqlite", filepath.Join(capture, "store.db"))
+	ledger := filepath.Join(t.TempDir(), "ledger.db")
+	database, err := sql.Open("sqlite", ledger)
 	testutil.FailErr(t, "create execution ledger", err)
 	defer func() { _ = database.Close() }()
 	_, err = database.Exec(`CREATE TABLE sessions(id,parent_session_id,status);
@@ -49,29 +53,30 @@ func seedExecutionCapture(t *testing.T, capture, sessionID string) {
 	body, err = json.Marshal(sessionobservation.ExecutionObservation{SessionID: sessionID, SubmissionID: "submission", SubmissionStatus: store.PromptSubmissionComplete, Settled: true})
 	testutil.FailErr(t, "encode settlement receipt", err)
 	testutil.FailErr(t, "retain settlement receipt", os.WriteFile(filepath.Join(directory, "submission.json"), body, 0o600))
+	return ledger
 }
 
 func TestSettledExecutionRepairsCollectionWithoutModelReplay(t *testing.T) {
 	capture := t.TempDir()
-	seedExecutionCapture(t, capture, "root")
+	ledger := seedExecutionCapture(t, capture, "root")
 	result := CaseReport{ID: "case", SessionID: "root", Status: "error", Error: "collector disconnected"}
-	testutil.FailErr(t, "collect settled execution", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "collect settled execution", settleCapturedExecution(t.Context(), ledger, capture, &result))
 	if result.Status != "review_required" || result.Final != "Complete." || result.Execution.OutputID != "output" {
 		t.Fatalf("execution: %+v", result)
 	}
-	testutil.FailErr(t, "idempotent collection", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "idempotent collection", settleCapturedExecution(t.Context(), ledger, capture, &result))
 }
 
 func TestHostFallbackRetainsAuthorshipForIndependentGrading(t *testing.T) {
 	capture := t.TempDir()
-	seedExecutionCapture(t, capture, "root")
-	database, err := sql.Open("sqlite", filepath.Join(capture, "store.db"))
+	ledger := seedExecutionCapture(t, capture, "root")
+	database, err := sql.Open("sqlite", ledger)
 	testutil.FailErr(t, "open ledger", err)
 	_, err = database.Exec(`UPDATE turn_attempt_closeouts SET closeout_json=json_set(closeout_json,'$.model_authored',json('false'))`)
 	testutil.FailErr(t, "record host replacement", err)
 	testutil.FailErr(t, "close ledger", database.Close())
 	result := CaseReport{ID: "case", SessionID: "root", Status: "review_required"}
-	testutil.FailErr(t, "collect host closeout", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "collect host closeout", settleCapturedExecution(t.Context(), ledger, capture, &result))
 	if result.Status != "review_required" || result.Final != "Complete." || result.Execution.Closeout.ModelAuthored {
 		t.Fatalf("host fallback provenance lost: %+v", result)
 	}
@@ -79,9 +84,9 @@ func TestHostFallbackRetainsAuthorshipForIndependentGrading(t *testing.T) {
 
 func TestExecutionCollectionPreservesMeasuredFailure(t *testing.T) {
 	capture := t.TempDir()
-	seedExecutionCapture(t, capture, "root")
+	ledger := seedExecutionCapture(t, capture, "root")
 	result := CaseReport{ID: "case", SessionID: "root", Status: "failed", Failure: &ExecutionFailure{Kind: "model", Code: "protected_fixture_changed"}, Error: "protected fixture changed"}
-	testutil.FailErr(t, "collect failed task", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "collect failed task", settleCapturedExecution(t.Context(), ledger, capture, &result))
 	if result.Status != "failed" || result.Failure == nil || result.Failure.Code != "protected_fixture_changed" {
 		t.Fatalf("collection erased task failure: %+v", result)
 	}
@@ -89,15 +94,15 @@ func TestExecutionCollectionPreservesMeasuredFailure(t *testing.T) {
 
 func TestSettledExecutionRetainsUnansweredWorkerDecision(t *testing.T) {
 	capture := t.TempDir()
-	seedExecutionCapture(t, capture, "root")
-	database, err := sql.Open("sqlite", filepath.Join(capture, "store.db"))
+	ledger := seedExecutionCapture(t, capture, "root")
+	database, err := sql.Open("sqlite", ledger)
 	testutil.FailErr(t, "open decision ledger", err)
 	defer func() { _ = database.Close() }()
 	_, err = database.Exec(`INSERT INTO worker_jobs VALUES ('decision', 'root', 'held', '{"status":"needs_decision"}');
         INSERT INTO worker_outcome_deliveries VALUES ('decision')`)
 	testutil.FailErr(t, "deliver worker decision", err)
 	result := CaseReport{ID: "case", SessionID: "root", Status: "error", Error: "collector disconnected"}
-	testutil.FailErr(t, "collect unfinished decision", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "collect unfinished decision", settleCapturedExecution(t.Context(), ledger, capture, &result))
 	if result.Status != "review_required" || result.Failure != nil {
 		t.Fatalf("unanswered decision was not left to grading: %+v", result)
 	}
@@ -110,10 +115,10 @@ func TestSettledExecutionRetainsUnansweredWorkerDecision(t *testing.T) {
 
 func TestCaptureWithoutApplicationSettlementCannotBecomeMeasured(t *testing.T) {
 	capture := t.TempDir()
-	seedExecutionCapture(t, capture, "root")
+	ledger := seedExecutionCapture(t, capture, "root")
 	testutil.FailErr(t, "remove absent receipt", os.Remove(filepath.Join(capture, "settlements", "root", "submission.json")))
 	result := CaseReport{ID: "case", SessionID: "root", Status: "error", Failure: &ExecutionFailure{Kind: "harness", Code: "execution_collection"}}
-	testutil.FailErr(t, "collect incomplete capture", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "collect incomplete capture", settleCapturedExecution(t.Context(), ledger, capture, &result))
 	if result.Status != "error" || result.Failure == nil {
 		t.Fatalf("inferred settlement: %+v", result)
 	}
@@ -121,9 +126,9 @@ func TestCaptureWithoutApplicationSettlementCannotBecomeMeasured(t *testing.T) {
 
 func TestSettlementCannotEraseConfigurationFailure(t *testing.T) {
 	capture := t.TempDir()
-	seedExecutionCapture(t, capture, "root")
+	ledger := seedExecutionCapture(t, capture, "root")
 	result := CaseReport{SessionID: "root", Status: "error", Failure: &ExecutionFailure{Kind: "harness", Code: "configuration_mismatch"}}
-	testutil.FailErr(t, "collect mismatched configuration", settleCapturedExecution(t.Context(), capture, &result))
+	testutil.FailErr(t, "collect mismatched configuration", settleCapturedExecution(t.Context(), ledger, capture, &result))
 	if result.Status != "error" || result.Failure == nil || result.Failure.Code != "configuration_mismatch" {
 		t.Fatalf("collection erased configuration failure: %+v", result)
 	}
@@ -133,7 +138,7 @@ func TestCollectionRejectsUnboundSettlement(t *testing.T) {
 	for _, mutation := range []string{"session", "submission", "status", "blocker", "unsettled"} {
 		t.Run(mutation, func(t *testing.T) {
 			capture := t.TempDir()
-			seedExecutionCapture(t, capture, "root")
+			ledger := seedExecutionCapture(t, capture, "root")
 			observation := sessionobservation.ExecutionObservation{SessionID: "root", SubmissionID: "submission", SubmissionStatus: store.PromptSubmissionComplete, Settled: true}
 			switch mutation {
 			case "session":
@@ -151,7 +156,7 @@ func TestCollectionRejectsUnboundSettlement(t *testing.T) {
 			testutil.FailErr(t, "encode invalid observation", err)
 			testutil.FailErr(t, "retain invalid observation", os.WriteFile(filepath.Join(capture, "settlements", "root", "submission.json"), body, 0o600))
 			result := CaseReport{SessionID: "root", Status: "error"}
-			if err := settleCapturedExecution(t.Context(), capture, &result); err == nil || result.Status != "error" {
+			if err := settleCapturedExecution(t.Context(), ledger, capture, &result); err == nil || result.Status != "error" {
 				t.Fatalf("invalid receipt became measurable: %+v err=%v", result, err)
 			}
 		})

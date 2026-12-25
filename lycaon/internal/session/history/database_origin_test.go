@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,7 +30,7 @@ func (h proposalHistory) ReadSourceTurn(_ context.Context, session string, n int
 func (h proposalHistory) GetMessage(_ context.Context, session, id string) (api.Message, error) {
 	message, ok := h.messages[id]
 	if session != "session" || !ok {
-		return api.Message{}, errors.New("missing")
+		return api.Message{}, store.ErrMessageNotFound
 	}
 	return message, nil
 }
@@ -67,10 +68,55 @@ func TestDatabaseCommandSourceTurn(t *testing.T) {
 			}}
 			from := relation.Origin{SessionID: "session", Agent: "coordinator", Turn: 1, MessageID: "reply", ToolCallID: "call"}
 			test.alter(transcript, &from)
-			service := Service{transcriptStore: transcript}
-			if got := service.DatabaseCommandAnchors(t.Context(), "session", "coordinator", from); (len(got) == 2 && got[0] == "opening" && got[1] == "next") != test.valid {
+			if got, err := DatabaseCommandAnchors(t.Context(), transcript, "session", "coordinator", from); err != nil || (len(got) == 2 && got[0] == "opening" && got[1] == "next") != test.valid {
 				t.Fatalf("review attribution %v", got)
 			}
 		})
+	}
+}
+
+// unreadableHistory fails the reads after the first few.
+type unreadableHistory struct {
+	proposalHistory
+	left *int
+}
+
+var errHistory = errors.New("transcript could not be read")
+
+func (h unreadableHistory) ReadSourceTurn(ctx context.Context, session string, n int) (messageview.SourceTurn, error) {
+	if *h.left--; *h.left < 0 {
+		return messageview.SourceTurn{}, errHistory
+	}
+	return h.proposalHistory.ReadSourceTurn(ctx, session, n)
+}
+
+func (h unreadableHistory) GetMessage(ctx context.Context, session, id string) (api.Message, error) {
+	if *h.left--; *h.left < 0 {
+		return api.Message{}, errHistory
+	}
+	return h.proposalHistory.GetMessage(ctx, session, id)
+}
+
+// Whichever read fails, the caller learns that the turn was not read, never
+// that it is gone.
+func TestDatabaseCommandAnchorsKeepAFailedRead(t *testing.T) {
+	transcript := proposalHistory{turns: map[int]string{1: "opening", 2: "next"}, messages: map[string]api.Message{
+		"opening": {ID: "opening", Ord: 1, Role: api.MessageRoleUser},
+		"reply":   {ID: "reply", Ord: 2, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call", Name: "command"}}},
+		"next":    {ID: "next", Ord: 4, Role: api.MessageRoleUser},
+	}}
+	from := relation.Origin{SessionID: "session", Agent: "coordinator", Turn: 1, MessageID: "reply", ToolCallID: "call"}
+	for reads := 0; ; reads++ {
+		left := reads
+		got, err := DatabaseCommandAnchors(t.Context(), unreadableHistory{transcript, &left}, "session", "coordinator", from)
+		if left >= 0 {
+			if err != nil || len(got) != 2 || reads == 0 {
+				t.Fatalf("complete read = %v, %v", got, err)
+			}
+			return
+		}
+		if !errors.Is(err, errHistory) || got != nil {
+			t.Fatalf("after %d reads: %v, %v", reads, got, err)
+		}
 	}
 }

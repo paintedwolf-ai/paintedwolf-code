@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ func (e *rowExporter) exportRequestUsage(ctx context.Context, r db.ListTurnRecei
 		return err
 	}
 	row := map[string]any{"schema": "pw-request-row/1", "receipt": r.ID, "session": r.SessionID, "root_session": root, "opening_message_id": r.OpeningMessageID.String,
-		"host": state.Host, "surface": r.SurfaceID, "project": r.ProjectName, "model": r.Model, "partial": r.TurnStatus != "complete",
+		"host": state.Host, "surface": r.SurfaceID, "project": r.ProjectName, "model": r.Model, "partial": store.TurnStatus(r.TurnStatus) != store.TurnStatusComplete,
 		"calls": 0, "tool_calls": 0, "recall_calls": 0, "repeated_calls": 0, "request_index": 0,
 		"retention": map[string]any{"recorded": false, "asked": false, "dropped": 0}}
 	index, calls, tools, recalls, repeats := 0, 0, 0, 0, 0

@@ -2,15 +2,9 @@ package completioncue
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"sync"
-)
-
-const (
-	// CodeOutcomeCoverage is the OAR hint code for mid-plan coverage checks.
-	CodeOutcomeCoverage = "PLAN_OUTCOME_COVERAGE"
-	// CodeFinalItemCoverage is the OAR hint code before the last open plan item.
-	CodeFinalItemCoverage = "PLAN_FINAL_ITEM_COVERAGE"
 )
 
 // DeliveredState tracks which cues have already fired for one user intent.
@@ -209,11 +203,11 @@ func (t *Tracker) SelectForDecision(ctx context.Context, in SelectInput) Decisio
 	switch {
 	case pendingCount == 1:
 		if !delivered.FinalItemDelivered {
-			binding.Code = CodeFinalItemCoverage
+			binding.Code = policycode.PlanFinalItemCoverage.String()
 		}
 	case pendingCount >= 2:
 		if !delivered.OutcomeDelivered && !delivered.FinalItemDelivered {
-			binding.Code = CodeOutcomeCoverage
+			binding.Code = policycode.PlanOutcomeCoverage.String()
 		}
 	}
 	return binding
@@ -305,12 +299,12 @@ func (t *Tracker) CommitDecision(ctx context.Context, binding DecisionBinding) e
 			win.deliveredDirty = true
 		}
 		switch binding.Code {
-		case CodeOutcomeCoverage:
+		case policycode.PlanOutcomeCoverage.String():
 			if !win.delivered.OutcomeDelivered {
 				win.delivered.OutcomeDelivered = true
 				win.deliveredDirty = true
 			}
-		case CodeFinalItemCoverage:
+		case policycode.PlanFinalItemCoverage.String():
 			if !win.delivered.FinalItemDelivered {
 				win.delivered.FinalItemDelivered = true
 				win.deliveredDirty = true

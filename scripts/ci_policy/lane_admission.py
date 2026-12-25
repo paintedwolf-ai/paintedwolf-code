@@ -6,7 +6,7 @@ import sys
 import verification_plan
 from ci_policy import hosted_plan
 from ci_policy.hosted_execution import ROOT, lane_commands, recipe_tags
-from ci_policy.impact import buildable
+from ci_policy.impact import buildable, ChangeScope
 
 # The system each hosted runner family builds for.
 RUNNER_SYSTEMS = {"macos": "darwin", "ubuntu": "linux"}
@@ -21,7 +21,7 @@ def change_scopes():
     """No change scope, as a run outside a pull request or merge group has, and a change to every tracked file,
     which selects the most each lane can run."""
     paths = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
-    return [None, {"base": None, "head": None, "full": False, "reasons": [], "paths": paths}]
+    return [None, ChangeScope(base=None, head=None, full=False, reasons=[], paths=paths)]
 
 
 def command_violations(command, goos):

@@ -461,15 +461,6 @@ var (
 	peerResolver   PeerResolver
 )
 
-// SetPeerResolver installs or clears the fallback loopback peer resolver used
-// under protected launch when the engine runs in a nested user namespace and
-// brokered descendants run in the initial user namespace.
-func SetPeerResolver(fn PeerResolver) {
-	peerResolverMu.Lock()
-	peerResolver = fn
-	peerResolverMu.Unlock()
-}
-
 // OfPeer returns the lineage owning the process on the far end of a loopback
 // connection, given the listener's own address and the client address.
 func OfPeer(local, remote netip.AddrPort) (*Lineage, bool) {

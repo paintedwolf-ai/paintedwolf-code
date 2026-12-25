@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // Synthetic access-token canary.
@@ -25,7 +26,7 @@ const wantAWSRule = "gitleaks:aws-access-token"
 
 func testSecretMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher secret-patterns", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("w", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)
@@ -86,7 +87,7 @@ func TestWebSearchScreenAsksAndDenies(t *testing.T) {
 		t.Fatal("expected SecretScreenDenied")
 	}
 	rej := secretScreenRejectFromErr(denied)
-	if rej.Code != "OUTBOUND_SECRET_DENIED" {
+	if rej.Code != policycode.OutboundSecretDenied {
 		t.Fatalf("code=%s", rej.Code)
 	}
 	shape, _ := rej.Data["shape"].(string)

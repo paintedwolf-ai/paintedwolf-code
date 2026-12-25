@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -49,7 +50,7 @@ func TestMCPCallToolScreenStdio(t *testing.T) {
 	testutil.FailErr(t, "NewRuntime", err)
 	reg.Tools.SetToolRegistry(tools.NewDefaultRegistry())
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher patterns", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("p", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)
@@ -73,7 +74,7 @@ func TestMCPCallToolScreenStdio(t *testing.T) {
 		"message": plantedAWS,
 	})
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != "OUTBOUND_SECRET_DENIED" {
+	if rej == nil || rej.Code != policycode.OutboundSecretDenied {
 		t.Fatalf("want OUTBOUND_SECRET_DENIED, got %v", err)
 	}
 	if lastRule != wantAWSRule {
@@ -91,7 +92,7 @@ func TestMCPCallToolScreenStdio(t *testing.T) {
 	if askCalls.Load() != 1 {
 		t.Fatalf("ask calls=%d", askCalls.Load())
 	}
-	raw := strings.Join([]string{rej.Code, rej.Error()}, " ")
+	raw := strings.Join([]string{rej.Code.String(), rej.Error()}, " ")
 	for k, v := range rej.Data {
 		raw += " " + k + "=" + stringify(v)
 	}

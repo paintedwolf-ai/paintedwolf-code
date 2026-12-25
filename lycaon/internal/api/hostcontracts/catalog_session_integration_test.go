@@ -47,6 +47,7 @@ phases:
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: projReg}, Workflow: hostapi.WorkflowDependencies{
 		WorkflowCatalog: workflowcatalog.Resolver{SessionStore: sessionStore}}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workflows?session_id="+sess.ID, nil)
 	w := httptest.NewRecorder()
@@ -80,6 +81,7 @@ func TestListWorkflowsSessionNotFound(t *testing.T) {
 	store := sessionFixture
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: store, Projects: project.NewSQLRegistry(sessionFixture.DB())}, Workflow: hostapi.WorkflowDependencies{WorkflowCatalog: workflowcatalog.Resolver{}}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workflows?session_id=missing-session", nil)
 	w := httptest.NewRecorder()

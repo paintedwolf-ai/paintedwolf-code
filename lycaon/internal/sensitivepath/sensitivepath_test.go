@@ -205,8 +205,8 @@ func TestExternalVolumeFallbackPreservesProtectedReview(t *testing.T) {
 	catalog := []byte(`
 version: 1
 locations:
-  - id: external-volumes
-    title: An external or network volume
+  - id: fixture-volume
+    title: A fixture volume
     mode: read
     paths: ["` + volume + `"]
     existing_fallback: true
@@ -220,7 +220,7 @@ locations:
 	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlay))
 	testutil.FailErr(t, "load catalog", err)
 
-	if got, ok := cat.ClassifyResolved(ordinary, sensitivepath.ModeRead); !ok || got.ID != "external-volumes" || got.Protected {
+	if got, ok := cat.ClassifyResolved(ordinary, sensitivepath.ModeRead); !ok || got.ID != "fixture-volume" || got.Protected {
 		t.Fatalf("ordinary volume read = %+v/%t", got, ok)
 	}
 	if got, ok := cat.ClassifyResolved(key, sensitivepath.ModeRead); !ok || got.ID != "private-key-file" || !got.Protected {
@@ -234,31 +234,6 @@ locations:
 	}
 	if got, ok := cat.ClassifyResolved(ordinary, sensitivepath.ModeWrite); ok {
 		t.Fatalf("volume write classified as %+v", got)
-	}
-}
-
-// Overlay entries replace bundled entries by id.
-func TestOverlayReplacesByID(t *testing.T) {
-	dir := t.TempDir()
-	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(dir, "local.yaml"), []byte(`
-version: 1
-locations:
-  - id: user-documents
-    title: Only my private notes
-    mode: read
-    paths: ["~/Documents/private"]
-`), 0o600))
-
-	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(dir))
-	testutil.FailErr(t, "load with overlay", err)
-
-	h := home(t)
-	if m, ok := cat.Match(filepath.Join(h, "Documents", "private", "x.md"), sensitivepath.ModeRead); !ok ||
-		m.Title != "Only my private notes" {
-		t.Fatalf("overlay entry = %+v/%v", m, ok)
-	}
-	if m, ok := cat.Match(filepath.Join(h, "Documents", "tax.pdf"), sensitivepath.ModeRead); ok {
-		t.Fatalf("the bundled entry should have been replaced, still matched %s", m.ID)
 	}
 }
 

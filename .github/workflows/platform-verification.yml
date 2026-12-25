@@ -103,6 +103,19 @@ jobs:
           ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
             -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestInstalledPythonOnlyProfileLoopbackReview|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
 
+      - name: Installed session database
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+        run: |
+          set -euo pipefail
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/installed-database.XXXXXX")
+          ./task test:digest -- ./test/smoke/installed -tags=integration -run '^TestInstalledSessionDatabase$' -count=1
+          jq -es 'any(.[]; .Test == "TestInstalledSessionDatabase" and .Action == "pass")' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
+
       - name: Portable Python managed secrets through the tool entries
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 30
@@ -117,7 +130,7 @@ jobs:
           plan=$(jq -ce '.go["test:wiring"].named_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
           export PW_ARTIFACT_ROOT
           PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
-          ./task test:digest -- ./test/wiring/commands ./internal/portablepython ./internal/toolhost ./internal/app/execution ./internal/pythonhttp --named-tests test:wiring/portable-python-managed-secrets -count=1
+          ./task test:digest -- --named-tests test:wiring/portable-python-managed-secrets -count=1
           jq -es --argjson plan "$plan" '
             [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
             ($plan.tests - $passed) as $missing |
@@ -136,7 +149,18 @@ jobs:
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
         run: |
           ./task test:digest -- ./internal/pythonruntime ./internal/portablepython \
-            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)' -count=1
+            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation|TestCommandPythonParityDuplicateScriptAndTempHandoff|TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange|TestManagedPytestAndMarkdownItFromSiblingAfterCD|TestStagedPythonScratchToProjectRealDocumentMove|TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp|TestHostSpelledMountsActivationAndTimesBothEngines)' -count=1
+
+      - name: Portable Python outside-path advisory
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          ./task test:digest -- ./internal/pythonruntime ./internal/portablepython ./internal/toolhost \
+            -run '^(TestRealEnginesOutsidePathObservations|TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage|TestDirectAndManagedPythonOutsidePathsReachInvocationFacts)$' -count=1
 
       - name: Portable Python performance and installed refusal controls
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
@@ -148,10 +172,10 @@ jobs:
           PW_PY10_PAIRED_BASELINE: '1'
           PW_PY10_PERF: '1'
           PW_PY10_REQUIRE_INSTALLED: '1'
-          PW_PY10_STALE_REFUSAL: '1'
+          PW_PY10_HOST_EXTENSION_REFUSAL: '1'
         run: |
           ./task test:digest -- ./internal/portablepython \
-            -run '^(TestPY06NativePerfWorkbookMatrix|TestPY10_(PairedBaseline|PerfAndSizeMatrix|StalePairAndHostExtensionRefusal))$' -count=1
+            -run '^(TestPY06NativePerfWorkbookMatrix|TestPY10_(PairedBaseline|PerfAndSizeMatrix|HostExtensionRefusal))$' -count=1
 
       - name: Provision the CPython 3.12 reference environment
         if: ${{ !cancelled() }}
@@ -306,13 +330,38 @@ jobs:
           -run '^(TestBrowserProcessCancellationSettlesBeforeReturning|TestBrowserProcessUsesOwnedNativeDoorInBothPostures|TestHeadlessLauncherPinsSubprocessPath|TestLaunchHeadlessUnderBrowserConfinement|TestProbeUsabilityUnderBrowserConfinement|TestPoolNewPageUnderBrowserConfinement|TestCaptureURLReachesHostLoopback|TestConfinedBrowserFloorReachesHostLoopback|TestConfinedBrowserCannotReadDeniedFiles|TestBrowserBoundaryRefusesWhenConfinementCannotBeBuilt|TestBrowserBoundaryAppliesBrowserConfinement|TestLaunchHeadlessRefusesUnsafeCacheDir)$'
           -count=1
 
-      # Every package holding a test that builds only on macOS. Linux lanes run
-      # the rest of each package.
+      - name: Stage the pinned Portable Python pair
+        id: portable-python
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          engine_root="$GITHUB_WORKSPACE/lycaon-den/src-tauri/engine-root"
+          bash scripts/portable-python/stage-bundled.sh --root "$engine_root"
+          echo "engine-root=$engine_root" >> "$GITHUB_OUTPUT"
+
+      - name: Installed session database
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          PW_QUAL_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+        run: |
+          set -euo pipefail
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/installed-database.XXXXXX")
+          ./task test:digest -- ./test/smoke/installed -tags=integration -run '^TestInstalledSessionDatabase$' -count=1
+          jq -es 'any(.[]; .Test == "TestInstalledSessionDatabase" and .Action == "pass")' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
+
+      # Every package holding a test that builds only on macOS, and packages whose
+      # tests read macOS process state. Linux lanes run the rest of each package.
       - name: macOS Go packages
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         env:
           SEATBELT_OUTCOME: ${{ steps.seatbelt.outcome }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root && format('{0}/portable-python/image', steps.portable-python.outputs.engine-root) }}
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root && format('{0}/portable-python/engine', steps.portable-python.outputs.engine-root) }}
         run: |
           skip='^$'
           if [[ "$SEATBELT_OUTCOME" == success ]]; then
@@ -336,6 +385,8 @@ jobs:
             ./internal/layeredfs/adapter/nfsdarwin \
             ./internal/layeredfs/claim \
             ./internal/lineage \
+            ./internal/osprocess \
+            ./internal/pythonnative \
             ./internal/repochange \
             ./internal/session/approvalstate \
             ./internal/socketref \
@@ -344,7 +395,13 @@ jobs:
             ./internal/toolhost \
             ./internal/tools/native/command \
             ./internal/workspace \
-            ./test/smoke
+            ./test/smoke \
+            ./test/smoke/internal/databasejourney
+
+      - name: macOS workspace path identity
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: ./task test:digest -- ./internal/session -run '^TestCapturePathIdentityPreservesDeviceID$' -count=1
 
       # Source-transport outages against the kernel's own NFS client, over a
       # loopback volume the tests mount and cut themselves.

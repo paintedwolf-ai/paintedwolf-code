@@ -11824,56 +11824,64 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "title": "Add a test",
       "target_kind": "selection",
       "target_required": true,
-      "preset": "edit_sibling"
+      "preset": "edit_sibling",
+      "writes": true
     },
     {
       "id": "painted-wolf/platform:action-document",
       "title": "Document selection",
       "target_kind": "selection",
       "target_required": true,
-      "preset": "edit_file"
+      "preset": "edit_file",
+      "writes": true
     },
     {
       "id": "painted-wolf/platform:action-explain",
       "title": "Explain selection",
       "target_kind": "selection",
       "target_required": true,
-      "preset": "inspect_file"
+      "preset": "inspect_file",
+      "writes": false
     },
     {
       "id": "painted-wolf/platform:action-fix-finding",
       "title": "Fix finding",
       "target_kind": "finding",
       "target_required": true,
-      "preset": "fix_finding"
+      "preset": "fix_finding",
+      "writes": true
     },
     {
       "id": "painted-wolf/platform:action-inline-edit",
       "title": "Inline edit",
       "target_kind": "instruction",
       "target_required": true,
-      "preset": "edit_file"
+      "preset": "edit_file",
+      "writes": true
     },
     {
       "id": "painted-wolf/platform:action-rename-symbol",
       "title": "Rename symbol",
       "target_kind": "symbol",
       "target_required": true,
-      "preset": "edit_file"
+      "preset": "edit_file",
+      "writes": true
     },
     {
       "id": "painted-wolf/platform:action-rewrite-structurally",
       "title": "Rewrite structurally",
       "target_kind": "selection",
       "target_required": true,
-      "preset": "edit_file"
+      "preset": "edit_file",
+      "writes": true
     },
     {
       "id": "painted-wolf/platform:action-summarize",
       "title": "Summarize selection",
       "target_kind": "selection",
       "target_required": true,
-      "preset": "inspect_file"
+      "preset": "inspect_file",
+      "writes": false
     }
   ],
   "themes": [

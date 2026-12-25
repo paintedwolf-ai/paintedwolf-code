@@ -183,6 +183,14 @@ describe("LycaonClient", () => {
     ]);
   });
 
+  it("asks for a worker job's workspace within the session family", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ workspace_key: "k" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient(connection);
+    await expect(client.getWorkerJobWorkspace("sess-uuid", "job-uuid")).resolves.toEqual({ workspace_key: "k" });
+    expect(String(at(fetchMock.mock.calls, 0)[0])).toContain("/v1/sessions/sess-uuid/workers/job-uuid/workspace");
+  });
+
   it("passes session_id query param on board reads", async () => {
     const fetchMock = vi
       .fn()

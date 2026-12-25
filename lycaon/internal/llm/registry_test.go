@@ -1,7 +1,9 @@
 package llm
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +39,7 @@ func TestRegistryKeyResolutionStoredOnly(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_API_KEY
     models:
@@ -199,6 +202,7 @@ func TestRegistryAnyConfigured(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_ANY_KEY
     models:
@@ -276,6 +280,7 @@ func TestRegistryListNeverIncludesSecrets(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_LIST_KEY
     models:
@@ -312,6 +317,7 @@ func TestRegistryListCacheIgnoresStaleRefreshAfterInvalidate(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_CACHE_KEY
     models:
@@ -389,6 +395,7 @@ func TestRegistryListCacheReadDuringCredentialRebuildDoesNotPinStaleList(t *test
 
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: ` + backend.URL + `
     api_key_env: TEST_LYCAON_REBUILD_KEY
     models:
@@ -529,14 +536,14 @@ func TestProviderCatalogFirstRunLocalEmpty(t *testing.T) {
 func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
 	shipYAML := `providers:
   - id: hosted
-    kind: hosted
+    kind: openai
     base_url: https://ship.example/v1
     api_key_env: HOSTED_KEY
     models: []
 ` + MinimalShipHTTPRetryYAML
 	localYAML := `providers:
   - id: hosted-1
-    kind: hosted
+    kind: openai
     label: Before
     base_url: https://local.example/v1
     api_key_env: HOSTED_KEY
@@ -545,7 +552,7 @@ func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
       max_retries: 2
       max_wait_ms: 2000
       backoff_ms: [10, 20]
-      statuses: [429, 503]
+      statuses: [429]
       wait_headers: [Retry-After]
 `
 	stageShipProviders(t, shipYAML)
@@ -555,7 +562,7 @@ func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
 	testutil.FailErr(t, "NewProviderCatalogAt", err)
 
 	err = catalog.Put(ProviderEntry{
-		ID: "hosted-1", Kind: "hosted", Label: "After",
+		ID: "hosted-1", Kind: "openai", Label: "After",
 		BaseURL: "https://local.example/v1", APIKeyEnv: "HOSTED_KEY", Models: []modelinfo.Entry{},
 	})
 	testutil.FailErr(t, "ProviderCatalog.Put", err)
@@ -577,14 +584,14 @@ func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
 func TestProviderCatalogPutRejectsKindChange(t *testing.T) {
 	shipYAML := `providers:
   - id: hosted
-    kind: hosted
+    kind: openai
     base_url: https://ship.example/v1
     api_key_env: HOSTED_KEY
     models: []
 ` + MinimalShipHTTPRetryYAML
 	localYAML := `providers:
   - id: hosted-1
-    kind: hosted
+    kind: openai
     base_url: https://local.example/v1
     api_key_env: HOSTED_KEY
     models: []
@@ -596,7 +603,7 @@ func TestProviderCatalogPutRejectsKindChange(t *testing.T) {
 	testutil.FailErr(t, "NewProviderCatalogAt", err)
 
 	err = catalog.Put(ProviderEntry{
-		ID: "hosted-1", Kind: "other", BaseURL: "https://other.example/v1",
+		ID: "hosted-1", Kind: "openai-compatible", BaseURL: "https://other.example/v1",
 		APIKeyEnv: "OTHER_KEY", Models: []modelinfo.Entry{},
 	})
 	if err == nil || !strings.Contains(err.Error(), "kind is immutable") {
@@ -604,7 +611,7 @@ func TestProviderCatalogPutRejectsKindChange(t *testing.T) {
 	}
 	testutil.FailErr(t, "ProviderCatalog.Reload", catalog.Reload())
 	entry, ok := catalog.Get("hosted-1")
-	if !ok || entry.Kind != "hosted" || entry.BaseURL != "https://local.example/v1" {
+	if !ok || entry.Kind != "openai" || entry.BaseURL != "https://local.example/v1" {
 		t.Fatalf("provider after rejected kind change = %+v, found %v", entry, ok)
 	}
 }
@@ -682,5 +689,111 @@ func TestRegistryListIncludesCatalogWhenSnapshotOmitsInstance(t *testing.T) {
 	}
 	if !found["fireworks-1"] || !found["ollama-1"] {
 		t.Fatalf("List = %#v, want both catalog instances", list)
+	}
+}
+
+// For every ship provider kind whose driver renders offline, RenderRequest
+// returns the body the registry dispatches to that route, prompt-cache
+// markers and keys included. A kind without an offline serializer refuses to
+// render. The recorder answers 400, after which a driver may send its own
+// fallback, so the first body each route receives is the one compared.
+func TestRenderedRequestIsTheDispatchedBody(t *testing.T) {
+	var mu sync.Mutex
+	var sent [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var probe struct {
+			Messages []json.RawMessage `json:"messages"`
+		}
+		if r.Method == http.MethodPost && json.Unmarshal(body, &probe) == nil && len(probe.Messages) > 0 {
+			mu.Lock()
+			sent = append(sent, body)
+			mu.Unlock()
+		}
+		http.Error(w, `{"error":{"message":"recorded"}}`, http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+
+	ship, err := LoadProviderConfig()
+	testutil.FailErr(t, "load ship providers", err)
+	const model = "anthropic/claude-test"
+	var entries []CatalogEntry
+	for _, p := range ship.Providers {
+		// Vertex derives its endpoint from ambient Google credentials, never
+		// from the catalog base URL, so it has no loopback route.
+		if p.Kind == "vertex" {
+			continue
+		}
+		base := srv.URL + "/" + p.Kind + "/v1"
+		if p.Kind == "cloudflare-workers-ai" {
+			base = srv.URL + "/accounts/parity/ai/v1" // The driver reads its account from the path.
+		}
+		entries = append(entries, CatalogEntry{
+			ID: p.Kind, Kind: p.Kind, BaseURL: base, RequiresAPIKey: true,
+			Models: []modelinfo.Entry{{ID: model, ContextLength: 200_000}},
+		})
+	}
+	if len(entries) < 10 {
+		t.Fatalf("ship catalog yields %d provider kinds", len(entries))
+	}
+	creds := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
+	for _, e := range entries {
+		testutil.FailErr(t, "store key", creds.Set(e.ID, "test-key"))
+	}
+	registry, err := fixtureRegistry(t, mustTestProviderCatalog(t, entries...), creds, nil)
+	testutil.FailErr(t, "new registry", err)
+	registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
+
+	req := modelcall.CompletionRequest{
+		Model: model,
+		Debug: modelcall.RequestDebug{SessionID: "render-parity-session"},
+		Messages: []api.Message{
+			{Role: api.MessageRoleSystem, Content: "host guidance"},
+			{Role: api.MessageRoleUser, Content: "read a.go"},
+			{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c1", Name: "read", Args: map[string]any{"path": "a.go"}}}},
+			{Role: api.MessageRoleTool, Content: "package a", ToolResult: &api.ToolResult{Content: "package a", Tool: "read", ToolCallID: "c1"}},
+			{Role: api.MessageRoleUser, Content: "summarize it"},
+		},
+	}
+	rendered := 0
+	for _, e := range entries {
+		entry, _ := registry.Catalog().Get(e.ID)
+		driver, err := newDriverForEntry(t.Context(), providerBuild{entry: entry})
+		testutil.FailErr(t, "build "+e.Kind, err)
+		_, body, renderErr := registry.RenderRequest(t.Context(), e.ID, model, req)
+		if _, renders := driver.(modelcall.RequestRenderer); !renders {
+			if renderErr == nil {
+				t.Errorf("%s has no offline serializer yet rendered", e.Kind)
+			}
+			continue
+		}
+		testutil.FailErr(t, "render "+e.Kind, renderErr)
+		mu.Lock()
+		sent = nil
+		mu.Unlock()
+		if ch, err := registry.StreamWithSelection(t.Context(), &ModelSelection{ProviderID: e.ID, Model: model}, req); err == nil {
+			for range ch {
+			}
+		}
+		mu.Lock()
+		dispatched := sent
+		mu.Unlock()
+		if len(dispatched) == 0 {
+			t.Errorf("%s dispatched no request body", e.Kind)
+			continue
+		}
+		if !bytes.Equal(body, dispatched[0]) {
+			at := 0
+			for at < len(body) && at < len(dispatched[0]) && body[at] == dispatched[0][at] {
+				at++
+			}
+			from := max(at-40, 0)
+			t.Errorf("%s rendered body differs from the dispatched body at byte %d:\nrendered:   %s\ndispatched: %s",
+				e.Kind, at, body[from:min(at+120, len(body))], dispatched[0][from:min(at+120, len(dispatched[0]))])
+		}
+		rendered++
+	}
+	if rendered == 0 {
+		t.Fatal("no ship provider kind renders offline")
 	}
 }

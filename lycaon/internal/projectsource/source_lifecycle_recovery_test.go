@@ -57,8 +57,8 @@ func TestSourceRestoreRefusesCorruptRecoveryBeforePublication(t *testing.T) {
 }
 
 func TestSourceCapturePreservesRecordedContentExpectation(t *testing.T) {
-	for _, kind := range []string{"create", "copy", "delete"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, kind := range []sourcePlanKind{sourcePlanCreate, sourcePlanCopy, sourcePlanDelete} {
+		t.Run(string(kind), func(t *testing.T) {
 			service, p, root, _ := sourceMutationFixture(t)
 			path := filepath.Join(root, "file")
 			testutil.FailErr(t, "seed concurrent contents", os.WriteFile(path, []byte("external edit"), 0o600))

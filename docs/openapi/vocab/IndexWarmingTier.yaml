@@ -1,0 +1,14 @@
+name: IndexWarmingTier
+description: Work attempted while warming the web index.
+go_const_prefix: IndexWarmingTier
+groups:
+  seeded: The warming operation requested publisher seeds.
+values:
+  - id: crawl
+    go: Crawl
+  - id: seed
+    go: Seed
+    groups: [seeded]
+  - id: crawl+seed
+    go: CrawlSeed
+    groups: [seeded]

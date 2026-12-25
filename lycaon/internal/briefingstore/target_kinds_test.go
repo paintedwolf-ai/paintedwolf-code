@@ -16,6 +16,7 @@ func TestBriefingTargetKindsMatchMigratedSchema(t *testing.T) {
 	var schema string
 	err := f.database.QueryRowContext(t.Context(), `SELECT sql FROM sqlite_schema WHERE name='briefing_targets' AND type='table'`).Scan(&schema)
 	testutil.FailErr(t, "read briefing target schema", err)
+	schema = regexp.MustCompile(`--[^\n]*`).ReplaceAllString(schema, "")
 	check := regexp.MustCompile(`(?i)CHECK\s*\(\s*target_kind\s+IN\s*\(([^)]*)\)\s*\)`).FindStringSubmatch(schema)
 	if len(check) != 2 {
 		t.Fatal("briefing_targets has no target_kind allowlist")

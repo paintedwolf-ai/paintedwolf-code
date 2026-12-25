@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -73,7 +74,7 @@ func (m *Service) Read(ctx context.Context, child *api.Session, job *api.WorkerT
 				if ctx.Err() != nil {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					failure = &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED", Class: "interrupted"}
+					failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted"}
 				} else {
 					status = api.InvocationStatusError
 					evidenceKind = "error"

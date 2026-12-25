@@ -19,6 +19,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path.cwd() / "scripts/coordinator-benchmark"))
 from grounding.sidecar_runtime import SidecarSessionClient, probe_free_port
 from scripted_provider import configure, local_endpoint, identities, reply
+from journey_cases import DenFeed, create_file, editor_add, promoted_under_write, read_queue, recovered, save_queue
 
 
 def operands(messages):
@@ -48,6 +49,7 @@ class Script:
         self.tool = "command"
         self.lock = Lock()
         self.remaining = 0
+        self.before_call = None
 
     def admit_exchange(self):
         with self.lock:
@@ -65,6 +67,12 @@ class Script:
             if call["function"]["name"] in offered:
                 self.operands = operands(request["messages"])
                 self.call = None
+                if self.before_call is not None:
+                    # Act while the turn is busy, before the call is delivered.
+                    try:
+                        self.before_call()
+                    except Exception as exc:
+                        self.failure = exc
                 delta = {"role": "assistant", "tool_calls": [call]}
                 reason = "tool_calls"
         else:
@@ -74,7 +82,10 @@ class Script:
                     self.content = str(msg.get("content"))
         return reply(request, delta, reason)
 
-    def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False):
+    def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False,
+                before_call=None, refusal=None):
+        self.before_call = before_call
+        self.failure = None
         self.args = dict(command=command) if tool == "command" else dict(code=command)
         self.tool = tool
         self.operands = set()
@@ -102,6 +113,8 @@ class Script:
             time.sleep(.15)
         with self.lock:
             require(self.remaining == 0, "missing provider exchange")
+        if self.failure is not None:
+            raise self.failure
         require(self.content is not None and state["status"] == "idle", f"undelivered call offered={self.call is None} status={state['status']}")
         with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
             terminal = db.execute("SELECT status FROM prompt_submissions WHERE session_id=? AND id=?",
@@ -139,6 +152,9 @@ class Script:
                     f"unexpected guest stdout {delivery.get('stdout')!r}")
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
+            # The settled refusal's code comes first in the host-stamped codes.
+            require(refusal is None or (result.get("codes") or [None])[0] == refusal,
+                    f"refusal codes={result.get('codes')} stop={receipt.get('stop_code')}")
         else:
             # A partial SQL query completes the tool invocation. Its process
             # status and diagnostics are what distinguish it from a true zero.
@@ -162,6 +178,108 @@ class Script:
         return submission["message_id"]
 
 
+class ManagedSidecar:
+    """Sidecar process directly owned and supervised by databasejourney.Run.
+
+    The Go runner spawns the sidecar under Setpgid, captures its kernel
+    incarnation before replying, and enforces cleanup on outer cancellation or
+    script exit. EOF or a negative response is always treated as an error.
+    """
+
+    def __init__(self, req_fd, resp_file, sidecar_id, pid):
+        self._req_fd = req_fd
+        self._resp_file = resp_file
+        self._id = sidecar_id
+        self.pid = pid
+        self.returncode = None
+        self.crashed = False
+
+    def _call(self, payload):
+        return _control_call(self._req_fd, self._resp_file, payload)
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        resp = self._call({"op": "status", "id": self._id})
+        if resp.get("exited"):
+            self.returncode = resp["exit_code"]
+        return self.returncode
+
+    def stop(self, *, timeout=25):
+        resp = self._call({"op": "stop", "id": self._id, "signal": "TERM", "timeout_ms": int(timeout * 1000)})
+        self.returncode = resp["exit_code"]
+        if resp.get("timed_out"):
+            raise subprocess.TimeoutExpired(cmd="sidecar", timeout=timeout)
+        return self.returncode
+
+    def crash(self):
+        require(self.poll() is None, f"sidecar already exited ({self.returncode})")
+        resp = self._call({"op": "stop", "id": self._id, "signal": "KILL"})
+        self.returncode = resp["exit_code"]
+        self.crashed = True
+        return self.returncode
+
+
+_CONTROL_RESP_FILES = {}
+
+
+def _control_fds():
+    req_fd = os.environ.get("PW_JOURNEY_CONTROL_REQ_FD")
+    resp_fd = os.environ.get("PW_JOURNEY_CONTROL_RESP_FD")
+    if not req_fd and not resp_fd:
+        return None
+    if not req_fd or not resp_fd:
+        raise RuntimeError("incomplete sidecar control environment")
+    req_num, resp_num = int(req_fd), int(resp_fd)
+    resp_file = _CONTROL_RESP_FILES.get(resp_num)
+    if resp_file is None:
+        resp_file = os.fdopen(resp_num, "rb", buffering=0)
+        _CONTROL_RESP_FILES[resp_num] = resp_file
+    return req_num, resp_file
+
+
+class ControlError(RuntimeError):
+    """Structured failure on the Go-owned sidecar control channel."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _control_call(req_fd, resp_file, payload):
+    raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
+    view = memoryview(raw)
+    while view:
+        written = os.write(req_fd, view)
+        if written <= 0:
+            raise ControlError("pipe_closed", "sidecar control request pipe closed")
+        view = view[written:]
+    line = resp_file.readline()
+    if not line:
+        raise ControlError("eof", f"sidecar control channel closed on {payload.get('op')}")
+    resp = json.loads(line.decode())
+    if not resp.get("ok"):
+        raise ControlError(resp.get("code") or "rejected",
+                           f"sidecar control {payload.get('op')} failed: {resp.get('error')}")
+    return resp
+
+
+def start_managed_sidecar(argv, *, cwd, env, log_path):
+    """Ask databasejourney.Run to spawn and own a sidecar process group."""
+    fds = _control_fds()
+    if fds is None:
+        raise RuntimeError("missing PW_JOURNEY_CONTROL_REQ_FD / PW_JOURNEY_CONTROL_RESP_FD")
+    req_fd, resp_file = fds
+    resp = _control_call(req_fd, resp_file, {
+        "op": "start",
+        "argv": [str(a) for a in argv],
+        "cwd": str(cwd),
+        "env": {str(k): str(v) for k, v in env.items()},
+        "log_path": str(log_path),
+    })
+    return ManagedSidecar(req_fd, resp_file, resp["id"], resp["pid"])
+
+
 @contextmanager
 def serve(root, executable, home, *, installed=False):
     home.mkdir(exist_ok=True)
@@ -180,13 +298,16 @@ def serve(root, executable, home, *, installed=False):
                    LYCAON_CONFIG_ROOT=str(Path.cwd() / "lycaon"))
     client = SidecarSessionClient("http://" + addr, token)
     client.store = home / "store.db"
-    with (home / "service.log").open("ab") as log:
-        proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
-                                cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log)
+    argv = [str(executable), "serve", "--db", str(home / "store.db")]
+    cwd = executable.parent if installed else home
+    log_path = home / "service.log"
+    if _control_fds() is not None:
+        proc = start_managed_sidecar(argv, cwd=cwd, env=env, log_path=log_path)
+        client.process = proc
         try:
             while True:
                 if proc.poll() is not None:
-                    tail = (home / "service.log").read_bytes()[-2048:].lower()
+                    tail = log_path.read_bytes()[-2048:].lower()
                     causes = ("identity", "credential", "vault", "keyring", "keychain", "denied", "sandbox",
                               "schema", "catalog", "gitengine", "configuration", "policy", "not found")
                     hints = [reason for reason in causes if reason.encode() in tail]
@@ -198,15 +319,59 @@ def serve(root, executable, home, *, installed=False):
                     time.sleep(.1)
             print("serving", executable.name, flush=True)
             yield client
+            if not proc.crashed:
+                require(proc.stop(timeout=25) == 0, f"sidecar stopped with status {proc.returncode}")
         finally:
             if proc.poll() is None:
-                proc.terminate()
+                proc.stop(timeout=25)
+    else:
+        with log_path.open("ab") as log:
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=log, stderr=log,
+                                    start_new_session=True)
+            client.process = proc
             try:
-                proc.wait(timeout=25)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                raise
+                while True:
+                    if proc.poll() is not None:
+                        tail = log_path.read_bytes()[-2048:].lower()
+                        causes = ("identity", "credential", "vault", "keyring", "keychain", "denied", "sandbox",
+                                  "schema", "catalog", "gitengine", "configuration", "policy", "not found")
+                        hints = [reason for reason in causes if reason.encode() in tail]
+                        raise AssertionError(f"sidecar exited at startup ({proc.returncode}, {hints})")
+                    try:
+                        client.health()
+                        break
+                    except URLError:
+                        time.sleep(.1)
+                print("serving", executable.name, flush=True)
+                yield client
+            finally:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                try:
+                    proc.wait(timeout=25)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
+                    raise
+
+
+def failed_start(root, exe):
+    """A sidecar that cannot start reports the same status as the program itself."""
+    if _control_fds() is None:
+        return
+    argv = [str(exe), "serve", "--no-such-option"]
+    env = {"HOME": str(root), "PATH": str(root)}
+    direct = subprocess.run(argv, cwd=root, env=env, capture_output=True).returncode
+    proc = start_managed_sidecar(argv, cwd=root, env=env, log_path=root / "failed-start.log")
+    while proc.poll() is None:
+        time.sleep(.05)
+    require(direct != 0 and proc.returncode == direct, f"failed start reported {proc.returncode}, exited {direct}")
 
 
 def images(home):
@@ -215,6 +380,7 @@ def images(home):
 
 
 def exercise(root, exe, *, installed=False, previous=None):
+    failed_start(root, exe)
     home = root / "isolated"
     script = Script()
     script.id = None
@@ -250,13 +416,17 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             client.request(session_url, {"mode": "agent"}, method="PATCH")
             url = "/v1/projects/" + project["id"]
             source = dict(path="origin.go", root_id=root_id)
-            client.request(url + "/source", dict(**source, kind="file", operation_id=str(uuid4())))
+            create_file(client, url, source)
             initial = "package example\nfunc Before() {}\n"
             def edit(before, after):
                 client.request(url + "/source", dict(**source, operation_id=str(uuid4()), encoding="utf-8",
                                base_sha256=sha256(before.encode()).hexdigest(), content=after), method="PUT")
             edit("", initial)
-            script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE notes(note TEXT); INSERT INTO notes VALUES('kept'); CREATE VIEW live AS SELECT name FROM definitions WHERE kind='function'; SELECT note||':'||name FROM notes, live;" """, "kept:Before")
+            draft = Path(project["roots"][0]["path"])
+            den = DenFeed(client, project["id"])
+            initial = editor_add(script, client, den, session, url, root_id, draft / "origin.go", initial)
+            script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE notes(note TEXT); INSERT INTO notes VALUES('kept'); CREATE VIEW live AS SELECT name FROM definitions WHERE kind='function' AND name!='Added'; SELECT note||':'||name FROM notes, live;" """, "kept:Before")
+            save_queue(script, client, session)
             conflict = root / "Collision"
             conflict.mkdir()
             guard = conflict / "owned.txt"
@@ -272,8 +442,9 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
                     and client.request(databases)["entries"] == [saved], "failed promotion changed source or notes")
             moved = root / "Promoted"
             moved.mkdir()
-            client.request(url + "/promotion", {"root_path": str(moved)})
-            require(not client.request(url)["is_draft"], "incomplete promotion")
+            promotion = promoted_under_write(script, client, den, session, url, databases, root_id, moved, draft)
+        with serve(root, exe, home, installed=installed) as client:
+            recovered(script, client, session, url, databases, root_id, moved, draft, promotion)
             edit(initial, initial.replace("Before", "After"))
         if previous is not None:
             saved_images = images(home)
@@ -319,7 +490,10 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             require(images(home) == persisted, "fresh Ask changed existing images")
             require(persisted, "private storage absent")
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT note||':'||name FROM notes, live;" """, "kept:After")
-            require("$db/Promoted.db" in script.operands, "missing promoted context")
+            require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
+            # Notes persist; the view follows the edit: Before retired, After unqueued.
+            read_queue(script, client, session, "Promoted.db",
+                       "Added:check-added:1,Before:check-before:0", "After")
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT note FROM notes;" """, None)
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "INSERT INTO notes VALUES ('blocked');" """, None)
             if installed:

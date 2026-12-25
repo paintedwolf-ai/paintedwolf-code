@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -95,8 +96,10 @@ func (*approvingWriteRootGate) AuthorizeRead(_ context.Context, _ command.Sandbo
 	return command.SandboxReadPathResult{Authorized: true}, nil
 }
 
-func (*approvingWriteRootGate) SessionReadPaths(context.Context, string, string) []string  { return nil }
-func (*approvingWriteRootGate) SessionWriteRoots(context.Context, string, string) []string { return nil }
+func (*approvingWriteRootGate) SessionReadPaths(context.Context, string, string) []string { return nil }
+func (*approvingWriteRootGate) SessionWriteRoots(context.Context, string, string) []string {
+	return nil
+}
 
 func (g *approvingWriteRootGate) count() int {
 	g.mu.Lock()
@@ -220,18 +223,23 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 				}
 				defer os.Remove(alias)
 				prior := launches()
-				for _, probe := range []struct{ name, script string }{{"read", "cat '%s'"}, {"bounded-read", "head -c 12 '%s'"}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'"}, {"write", "printf damaged > '%s'"}} {
+				// Any operation that reaches private storage through a link is
+				// refused as a private path. A link that leaves the root escapes first.
+				for _, probe := range []struct {
+					name, script string
+					code         policycode.Code
+				}{{"read", "cat '%s'", policycode.CommandDatabasePrivatePath}, {"bounded-read", "head -c 12 '%s'", policycode.CommandDatabasePrivatePath}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'", policycode.CommandDatabasePrivatePath}, {"write", "printf damaged > '%s'", policycode.CommandDatabasePrivatePath}} {
 					raw, err := f.Call(t, ctx, fmt.Sprintf(probe.script, operand))
 					var out command.ProgramOutcome
 					if err != nil {
 						reject := toolrejection.AsToolReject(err)
-						if reject == nil || (reject.Code != "SURVEY_PATH_ESCAPE" && reject.Code != "COMMAND_OPERAND_INVALID") {
+						if reject == nil || (reject.Code != policycode.SurveyPathEscape && reject.Code != probe.code) {
 							t.Fatalf("%s unrelated refusal %T %v", probe.name, err, err)
 						}
 					} else {
 						testutil.FailErr(t, "settlement", json.Unmarshal([]byte(raw), &out))
 						t.Logf("%s status=%d stop=%s children=%d", probe.name, out.Status, out.StopCode, out.ExecutedChildren)
-						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || out.StopCode != "COMMAND_OPERAND_INVALID" && out.StopCode != "SURVEY_PATH_ESCAPE" {
+						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || out.StopCode != probe.code.String() && out.StopCode != policycode.SurveyPathEscape.String() {
 							t.Errorf("%s unexpected outcome status=%d stop=%s", probe.name, out.Status, out.StopCode)
 						}
 					}

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -35,7 +36,7 @@ var compiledAlternativeSpecs = sync.OnceValues(func() (map[string]toolcontract.C
 // operation-specific read-only alternative to native child-effect refusals.
 func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, effect NativeEffect, tc tools.ToolContext, err error) {
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || (rejected.Code != "COMMAND_EFFECT_NOT_ALLOWED" && rejected.Code != "COMMAND_OPERATION_NOT_ALLOWED") {
+	if rejected == nil || (rejected.Code != policycode.CommandEffectNotAllowed && rejected.Code != policycode.CommandOperationNotAllowed) {
 		return
 	}
 	if rejected.Data == nil {
@@ -49,7 +50,7 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 		sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 		if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
 			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-			rejected.Data["mode_denied"] = true
+			rejected.Data[commandsurface.RejectModeDenied] = true
 		}
 	}
 	if tc.Identity.ParentSessionID != "" {
@@ -205,195 +206,63 @@ func withinDir(root, target string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// candidateReadOnlyForm builds the read-only form the bound mode's catalog
+// alternative declares: the stage argv with options dropped or one added, or
+// a replacement command over the bound operands or the single target path.
 func candidateReadOnlyForm(bound toolcontract.BoundOperation, effect NativeEffect) (argv []string, nextAction string) {
-	cmd := bound.Command()
-	boundMode := bound.Mode()
-	stageArgv := effect.Stage.Argv
-	switch cmd {
-	case "find":
-		if boundMode != "-delete" || len(stageArgv) < 2 {
-			return nil, ""
-		}
-		filtered := make([]string, 0, len(stageArgv))
-		for _, w := range stageArgv {
-			if w == "-delete" {
-				continue
-			}
-			filtered = append(filtered, w)
-		}
-		if len(filtered) == len(stageArgv) {
-			return nil, ""
-		}
-		return filtered, "list_delete_targets"
-
-	case "sed":
-		if boundMode != "-i" || effect.Argv == nil || len(effect.Argv.PathTargets) == 0 {
-			return nil, ""
-		}
-		stripped, ok := stripInPlaceFlag("sed", stageArgv)
-		if !ok {
-			return nil, ""
-		}
-		return stripped, "preview_stream"
-
-	case "yq":
-		if boundMode != "-i" || effect.Argv == nil || len(effect.Argv.PathTargets) == 0 {
-			return nil, ""
-		}
-		stripped, ok := stripInPlaceFlag("yq", stageArgv)
-		if !ok {
-			return nil, ""
-		}
-		return stripped, "preview_query"
-
-	case "code-rewrite":
-		if boundMode != "mutation" || len(stageArgv) < 2 || slices.Contains(stageArgv, "--dry-run") {
-			return nil, ""
-		}
-		return append(slices.Clone(stageArgv), "--dry-run"), "dry_run_preview"
-
-	case "patch":
-		if boundMode != "mutation" || len(stageArgv) < 2 || slices.Contains(stageArgv, "--dry-run") {
-			return nil, ""
-		}
-		return append(slices.Clone(stageArgv), "--dry-run"), "dry_run_preview"
-
-	case "git rm", "git mv":
-		if boundMode != "mutation" || len(stageArgv) < 3 || slices.Contains(stageArgv, "-n") || slices.Contains(stageArgv, "--dry-run") {
-			return nil, ""
-		}
-		return insertAfterCommandPrefix(cmd, stageArgv, "--dry-run"), "dry_run_preview"
-
-	case "git apply":
-		if boundMode != "mutation" || len(stageArgv) < 3 || slices.Contains(stageArgv, "--check") {
-			return nil, ""
-		}
-		return insertAfterCommandPrefix("git apply", stageArgv, "--check"), "check_patch"
-
-	case "rm", "rmdir":
-		if effect.Argv == nil || len(effect.Argv.Operands) == 0 {
-			return nil, ""
-		}
-		args := []string{"ls", "-ld"}
-		needDash := false
-		for _, op := range effect.Argv.Operands {
-			if strings.HasPrefix(op, "-") {
-				needDash = true
-				break
-			}
-		}
-		if needDash {
-			args = append(args, "--")
-		}
-		args = append(args, effect.Argv.Operands...)
-		return args, "list_delete_targets"
-
-	case "edit", "replace-lines", "jq-edit":
-		path := extractSingleTargetPath(effect)
-		if path == "" {
-			return nil, ""
-		}
-		args := []string{"cat", "-n"}
-		if strings.HasPrefix(path, "-") {
-			args = append(args, "--")
-		}
-		args = append(args, path)
-		return args, "inspect_target"
-	}
-	return nil, ""
-}
-
-func stripInPlaceFlag(command string, argv []string) ([]string, bool) {
 	specs, err := compiledAlternativeSpecs()
 	if err != nil {
-		return nil, false
+		return nil, ""
 	}
-	spec, ok := specs[command]
-	if !ok || len(argv) < 2 {
-		return nil, false
+	spec, ok := specs[bound.Command()]
+	if !ok {
+		return nil, ""
 	}
-	out := make([]string, 0, len(argv))
-	out = append(out, argv[0])
-	removed := false
-	endOfOptions := false
-	for i := 1; i < len(argv); i++ {
-		w := argv[i]
-		if endOfOptions {
-			out = append(out, w)
-			continue
-		}
-		if w == "--" {
-			endOfOptions = true
-			out = append(out, w)
-			continue
-		}
-		if command == "sed" {
-			if w == "-i" || w == "-I" || w == "--in-place" {
-				removed = true
-				if i+1 < len(argv) && argv[i+1] == "" {
-					i++
-				}
-				continue
-			}
-			if strings.HasPrefix(w, "-i") || strings.HasPrefix(w, "-I") || strings.HasPrefix(w, "--in-place=") {
-				removed = true
-				continue
-			}
-		}
-		if command == "yq" {
-			if w == "-i" || w == "--inplace" {
-				removed = true
-				continue
-			}
-		}
-		out = append(out, w)
+	requirement, ok := spec.Effect(bound.Mode())
+	if !ok || requirement.Alternative == nil {
+		return nil, ""
 	}
-	if !removed {
-		return nil, false
+	alt := requirement.Alternative
+	if alt.RequiresPathTargets && (effect.Argv == nil || len(effect.Argv.PathTargets) == 0) {
+		return nil, ""
 	}
-	fields := make(commandprogram.Fields, len(out))
-	for i, w := range out {
-		fields[i] = commandprogram.Field{Value: w}
+	stageArgv := effect.Stage.Argv
+	switch {
+	case len(alt.DropOptions) > 0:
+		argv, ok = commandprogram.DropOptions(spec, stageArgv, alt.DropOptions)
+	case alt.AddOption != "":
+		argv, ok = commandprogram.AddOption(spec, stageArgv, alt.AddOption)
+	case len(alt.Command) > 0:
+		argv = replacementCommand(alt, effect)
 	}
-	bound, err := (commandprogram.CatalogBinder{}).Bind(spec, fields)
-	if err != nil {
-		return nil, false
+	if !ok || len(argv) == 0 {
+		return nil, ""
 	}
-	if _, stillInPlace := bound.Last("-i"); stillInPlace {
-		return nil, false
-	}
-	if _, stillInPlace := bound.Last("-I"); stillInPlace {
-		return nil, false
-	}
-	return out, true
+	return argv, alt.NextAction
 }
 
-func insertAfterCommandPrefix(command string, argv []string, flag string) []string {
-	parts := strings.Split(command, " ")
-	idx := 1
-	if parts[0] == "git" && len(parts) > 1 {
-		for idx < len(argv) {
-			word := argv[idx]
-			switch {
-			case word == "-C" || word == "-c":
-				idx += 2
-				continue
-			case strings.HasPrefix(word, "-C") || strings.HasPrefix(word, "-c") || word == "--no-pager":
-				idx++
-				continue
-			}
-			break
+// replacementCommand runs the declared command over the bound operands or the
+// single target path, ending options before any dash-led operand.
+func replacementCommand(alt *toolcontract.EffectAlternative, effect NativeEffect) []string {
+	var operands []string
+	switch alt.Operands {
+	case toolcontract.AlternativeOperandsBound:
+		if effect.Argv != nil {
+			operands = effect.Argv.Operands
 		}
-		idx += len(parts) - 1
+	case toolcontract.AlternativeOperandsTargetPath:
+		if path := extractSingleTargetPath(effect); path != "" {
+			operands = []string{path}
+		}
 	}
-	if idx > len(argv) {
-		idx = len(argv)
+	if len(operands) == 0 {
+		return nil
 	}
-	out := make([]string, 0, len(argv)+1)
-	out = append(out, argv[:idx]...)
-	out = append(out, flag)
-	out = append(out, argv[idx:]...)
-	return out
+	args := slices.Clone(alt.Command)
+	if slices.ContainsFunc(operands, func(op string) bool { return strings.HasPrefix(op, "-") }) {
+		args = append(args, "--")
+	}
+	return append(args, operands...)
 }
 
 func extractSingleTargetPath(effect NativeEffect) string {

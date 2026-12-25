@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS
+from grounding.slot_selectors import FIXED_FAMILIES, WORDING_VARIANTS, slot_counts
 
 
 GB05_FAMILY_IDS: tuple[str, ...] = ("S01", "S02", "S03", "S04", "S05", "S06", "S07")
@@ -161,10 +161,4 @@ def validate_gb05_catalog() -> dict[str, int]:
             )
         total_sidecar += sc
         total_inproc += ip
-    base = total_sidecar + total_inproc
-    return {
-        "sidecar_slots": total_sidecar,
-        "in_process_slots": total_inproc,
-        "base_slots": base,
-        "d5_tripled_per_platform": base * len(WORDING_VARIANTS),
-    }
+    return slot_counts(total_sidecar, total_inproc)

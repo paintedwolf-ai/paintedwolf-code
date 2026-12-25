@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -72,10 +73,11 @@ func (l *dispatchLog) find(t *testing.T, operation string) dispatchCall {
 	return dispatchCall{}
 }
 
-type codedError struct{ code string }
+type codedError struct{ code policycode.Code }
 
-func (e *codedError) Error() string            { return e.code }
-func (e *codedError) MachineErrorCode() string { return e.code }
+func (e *codedError) Error() string               { return e.code.String() }
+func (e *codedError) MachineErrorCode() string    { return e.code.String() }
+func (e *codedError) PolicyCode() policycode.Code { return e.code }
 
 // fakeDispatch is one directory frame of a fixture owner set. Its utilities
 // move real bytes through the supplied streams.
@@ -104,7 +106,7 @@ func (d *fakeDispatch) Invoke(ctx context.Context, request OperationRequest, str
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	if err := request.Validate(); err != nil {
@@ -126,7 +128,7 @@ func (d *fakeDispatch) Invoke(ctx context.Context, request OperationRequest, str
 func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env []string, streams Streams, call *dispatchCall) (toolcontract.ProducerResult, error) {
 	write := func(text string) (toolcontract.ProducerResult, error) {
 		if _, err := io.WriteString(streams.Output, text); err != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 		return completed(0), nil
 	}
@@ -171,7 +173,7 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 				content, ok := d.log.files[field.Value]
 				d.log.mu.Unlock()
 				if !ok {
-					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("no such file")
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("no such file")
 				}
 				out.WriteString(content)
 			}
@@ -225,19 +227,19 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 				matched = append(matched, line)
 			}
 		}
-		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.EffectNone}
 		if len(matched) > 0 {
 			result.Status = 0
 			if _, err := io.WriteString(streams.Output, strings.Join(matched, "")); err != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 			}
 		}
 		return result, nil
 	case "sleep":
 		<-ctx.Done()
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 	case "rm":
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "TOOL_NOT_OFFERED", EffectCertainty: toolcontract.NoEffect}, &codedError{"TOOL_NOT_OFFERED"}
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ToolNotOffered, EffectCertainty: toolcontract.EffectNone}, &codedError{policycode.ToolNotOffered}
 	}
 	return toolcontract.ProducerResult{}, fmt.Errorf("fixture has no %s owner", argv[0])
 }
@@ -252,7 +254,7 @@ func (d *fakeDispatch) Launch(ctx context.Context, request OperationRequest, str
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	if err := request.Validate(); err != nil {
@@ -284,7 +286,7 @@ func (d *fakeDispatch) Launch(ctx context.Context, request OperationRequest, str
 			}
 		}
 	}
-	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("not found")
+	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("not found")
 }
 
 type fakePublication struct {
@@ -305,7 +307,7 @@ func (p *fakePublication) Open(_ context.Context, destination OutputDestination)
 	case "denied":
 		return nil, errors.New("permission denied")
 	case "refused":
-		return nil, &codedError{"COMMAND_PATH_REFUSED"}
+		return nil, &codedError{policycode.WritePathDenied}
 	}
 	return &fakeStaged{owner: p, target: destination.Target.Value, append: strings.HasSuffix(destination.Redirect.Operator, ">>")}, nil
 }
@@ -431,7 +433,7 @@ func (d *fakeDispatch) InvokeEvaluator(ctx context.Context, request OperationReq
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	return body(ctx, streams)

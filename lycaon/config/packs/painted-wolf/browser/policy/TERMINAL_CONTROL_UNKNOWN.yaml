@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - terminal_send
-requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unknown_target]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "TERMINAL_CONTROL_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable

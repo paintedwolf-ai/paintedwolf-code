@@ -10,7 +10,26 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
+// Only the current worker attempt may contribute cached proof.
+func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
+	obs := live.ObservedWorker
+	if obs == nil {
+		return m
+	}
+	if obs.Attempt == 0 || obs.Attempt != m.workerAttempt || live.DecisionPending != (len(m.workerDecisionRequest) > 0) {
+		m.workerDigest = ""
+		m.completedAt = nil
+	}
+	m.workerDecisionRequest = nil
+	if live.DecisionPending {
+		worker, _ := live.CompletedResult["worker"].(string)
+		WithWorkerDecisionRequest(obs.Decision, worker)(&m)
+	}
+	return m
+}
+
 func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
+	meta = meta.forObservation(live)
 	data := map[string]any{}
 	if live.WorkflowID != "" {
 		data["workflow_id"] = live.WorkflowID
@@ -73,17 +92,7 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 		data["failed_leaves"] = append([]string(nil), live.FailedLeaves...)
 	}
 	if len(live.GateObligations) > 0 {
-		rows := make([]map[string]any, len(live.GateObligations))
-		for i, o := range live.GateObligations {
-			rows[i] = map[string]any{
-				"id":       o.ID,
-				"purpose":  o.Purpose,
-				"satisfy":  append([]string(nil), o.Satisfy...),
-				"missing":  append([]string(nil), o.Missing...),
-				"required": append([]string(nil), o.Required...),
-			}
-		}
-		data["gate_obligations"] = rows
+		data["gate_obligations"] = prompts.GateObligationRows(live.GateObligations)
 	}
 	if meta.scanID != "" {
 		data["scan_id"] = meta.scanID
@@ -107,6 +116,15 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	}
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
+	}
+	if live.CanResumeWait {
+		data["can_resume_wait"] = true
+	}
+	if live.SuppressGroupAction {
+		data["suppress_group_action"] = true
+	}
+	if live.splitPartsDelim != "" {
+		data["split_parts"] = live.splitPartsDelim
 	}
 	return data
 }
@@ -157,7 +175,7 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, live.Reader); err != nil {
 		return "", fmt.Errorf("kick policy vars: %w", err)
 	}
-	k.refreshRootRows(ctx, sessionID, strings.TrimSpace(kickID), live.Reader, data)
+	k.refreshRootRows(ctx, sessionID, meta, live.Reader, data)
 	return cfg.engine.RenderKick(ctx, live.Reader, strings.TrimSpace(kickID), data)
 }
 

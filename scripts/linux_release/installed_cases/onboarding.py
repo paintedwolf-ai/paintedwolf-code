@@ -8,7 +8,7 @@ import re
 import time
 
 from .app import process_identity
-from .desktop_ui import accessibility_bus, owned_process, load_api
+from .desktop_ui import INVENTORY_ERROR_DOMAINS, accessibility_bus, owned_process, load_api
 from .records import CaseUnavailable
 
 _password = None
@@ -276,7 +276,7 @@ def onboard(app):
                     raise
                 except Exception as error:
                     facts = native_error(error)
-                    if facts.get('domain') in {'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'} and type(facts.get('code')) is int:
+                    if facts.get('domain') in INVENTORY_ERROR_DOMAINS and type(facts.get('code')) is int:
                         app.observations['native_accessibility_last_retry'] = facts
                         key = 'native_accessibility_inventory_retries'
                         app.observations[key] = app.observations.get(key, 0) + 1

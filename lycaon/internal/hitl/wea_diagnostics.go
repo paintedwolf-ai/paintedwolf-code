@@ -47,12 +47,12 @@ func observeApprovalResolutionWEA(sessionID, checkpointID string, plan *Approval
 			continue
 		}
 		g := delta.Grant
-		scope := strings.TrimSpace(string(g.Scope))
+		scope := cmddiag.WEAGrantScope(strings.TrimSpace(string(g.Scope)))
 		if scope == "" {
-			scope = "exact_action"
+			scope = cmddiag.WEAGrantExactAction
 		}
 		grantSess := strings.TrimSpace(g.ChatSessionID)
-		if grantSess == "" && (scope == "chat" || scope == "exact_action") {
+		if grantSess == "" && (scope == cmddiag.WEAGrantChat || scope == cmddiag.WEAGrantExactAction) {
 			grantSess = sess
 		}
 		grants = append(grants, cmddiag.WEAGrantFact{
@@ -60,7 +60,7 @@ func observeApprovalResolutionWEA(sessionID, checkpointID string, plan *Approval
 			SessionID:    grantSess,
 			ProjectID:    strings.TrimSpace(g.ProjectID),
 			Scope:        scope,
-			ActionKind:   strings.TrimSpace(g.Predicate.Category),
+			ActionKind:   strings.TrimSpace(string(g.Predicate.Category)),
 			ActionDigest: digest,
 			GrantedSeq:   seq,
 			Active:       true,

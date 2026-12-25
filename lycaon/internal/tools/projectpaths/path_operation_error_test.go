@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -16,10 +17,10 @@ func TestUnavailablePathAdapterPreservesTypedCause(t *testing.T) {
 	source := fmt.Errorf("fixture adapter: %w", fseffect.ErrUnsupported)
 	got := PathOperationError("fixture", source)
 	var pathErr *PathError
-	if !errors.As(got, &pathErr) || pathErr.Code != "COMMAND_PLATFORM_UNAVAILABLE" || !errors.Is(got, fseffect.ErrUnsupported) {
+	if !errors.As(got, &pathErr) || pathErr.Code != policycode.CommandPlatformUnavailable || !errors.Is(got, fseffect.ErrUnsupported) {
 		t.Fatalf("unavailable path error lost classification: %v", got)
 	}
-	denied := &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE"}
+	denied := &toolrejection.ToolReject{Code: policycode.SurveyPathEscape}
 	if !errors.Is(PathOperationError("fixture", denied), denied) {
 		t.Fatal("adapter mapping replaced an authority refusal")
 	}
@@ -35,7 +36,7 @@ func TestConfinementFailuresBecomeTypedEscapeRefusals(t *testing.T) {
 	for _, source := range []error{scope, fmt.Errorf("walk: %w", fseffect.ErrSymlink), fmt.Errorf("resolve: %w", sandbox.ErrPathEscape)} {
 		got := PathOperationError("alias", source)
 		reject := toolrejection.AsToolReject(got)
-		if reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || reject.Data["path"] != "alias" || !errors.Is(got, source) {
+		if reject == nil || reject.Code != policycode.SurveyPathEscape || reject.Data["path"] != "alias" || !errors.Is(got, source) {
 			t.Fatalf("%v projected as %v", source, got)
 		}
 	}

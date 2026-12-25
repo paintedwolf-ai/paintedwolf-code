@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -74,7 +75,7 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 			if !observed {
 				t.Fatalf("guard did not stamp reject data for %q; forbidden=%v", tc.WantCode, gc.Workflow.SynthesisWrapupToolForbidden)
 			}
-			if tc.WantCode == guard.CoordinatorSynthesisWrapupOnlyCode && !gc.Workflow.SynthesisWrapupToolForbidden {
+			if tc.WantCode == policycode.CoordinatorSynthesisWrapupOnly.String() && !gc.Workflow.SynthesisWrapupToolForbidden {
 				t.Fatal("synthesis_wrapup_tool_forbidden fact is unset")
 			}
 			formatted, err := rejectFmt.Format(tc.WantCode, data)

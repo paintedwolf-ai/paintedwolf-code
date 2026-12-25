@@ -2,14 +2,13 @@ package promptloop_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -46,18 +45,18 @@ func sharedConstructorReport(provider string, calls []api.ToolCall) ([]api.ToolC
 
 // cutReporters says how each provider protocol reports a cut. Protocols whose
 // adapters build the fault with modelcall's constructor share one reporter.
-var cutReporters = map[llm.ProviderProtocol]cutReporter{
-	llm.ProtocolOpenAICompat: sharedConstructorReport,
-	llm.ProtocolAnthropic:    sharedConstructorReport,
-	llm.ProtocolBedrock:      sharedConstructorReport,
-	llm.ProtocolGeminiNative: sharedConstructorReport,
-	llm.ProtocolOllama: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+var cutReporters = map[providerkind.Protocol]cutReporter{
+	providerkind.ProtocolOpenAICompat: sharedConstructorReport,
+	providerkind.ProtocolAnthropic:    sharedConstructorReport,
+	providerkind.ProtocolBedrock:      sharedConstructorReport,
+	providerkind.ProtocolGeminiNative: sharedConstructorReport,
+	providerkind.ProtocolOllama: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
 		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
 		modelcall.RecordToolCalls(fault, calls)
 		return calls, fault
 	},
 	// The native decoder keeps an unfinished batch to itself and reports it.
-	llm.ProtocolNativeGeneration: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+	providerkind.ProtocolNativeGeneration: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
 		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
 		modelcall.RecordToolCalls(fault, calls)
 		return nil, fault
@@ -114,7 +113,11 @@ type truncationResult struct {
 
 func runTruncation(t *testing.T, st *store.Repositories, provider string, shape truncationShape, cuts int) truncationResult {
 	t.Helper()
-	protocol := llm.ResolveProvider(llm.CatalogEntry{Kind: provider}, "").Spec.Protocol
+	spec, ok := providerkind.Lookup(provider)
+	if !ok {
+		t.Fatalf("provider kind %s is not declared", provider)
+	}
+	protocol := spec.Protocol
 	report, ok := cutReporters[protocol]
 	if !ok {
 		t.Fatalf("provider kind %s uses protocol %s, which declares no cut report", provider, protocol)
@@ -153,12 +156,9 @@ func factsMatch(shape truncationShape, got promptresult.OutputTruncatedOutcome) 
 }
 
 func TestTruncationOutcomeDependsOnlyOnTypedFacts(t *testing.T) {
-	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
-	testutil.FailErr(t, "load provider catalog", err)
-	var kinds []string
-	for _, tmpl := range catalog.KindTemplates() {
-		kinds = append(kinds, tmpl.Kind)
-	}
+	catalog, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	kinds := catalog.Names()
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	for _, shape := range truncationShapes {
 		for _, cuts := range []int{1, 2} {

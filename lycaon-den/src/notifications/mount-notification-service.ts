@@ -12,6 +12,7 @@ import { recordNotificationPermission, notificationPrefsLive } from "../settings
 import { createNotificationService } from "./notification-service.ts";
 import { finishedRun } from "./finished-run.ts";
 import { openSessionFromNotification } from "./notification-open.ts";
+import { ATTENTION_CLASS } from "../api/vocab.generated.ts";
 
 export type NotificationMountStores = {
   attention: Pick<AttentionStore, "state">;
@@ -42,7 +43,7 @@ export function mountNotificationService(stores: NotificationMountStores): () =>
       ({ rows, loaded }) => svc.observe(rows, loaded),
     );
     createEffect(
-      () => stores.attention.state.rows.filter(row => row.class === "needs_you").length,
+      () => stores.attention.state.rows.filter(row => row.class === ATTENTION_CLASS.NEEDS_YOU).length,
       (count) => { void setWaitingBadge(count); },
     );
     const unsubClick = onNotificationActivated((sessionId) => {

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 		{ID: "job-old", ChildSessionID: "child-1", CreatedAt: created},
 		{ID: "job-new", ChildSessionID: "child-1", CreatedAt: created.Add(time.Second)},
 	} {
+		task.AgentType = "implementer"
 		task.ParentSessionID = "parent"
 		task.ProjectID = testdbseed.DefaultProjectID
 		task.Prompt = "fixture"
@@ -48,7 +50,7 @@ func TestConcurrentWorkerCap(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 10; i++ {
-		_, _ = q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		_, _ = q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 			Prompt:          "fixture",
 			Brief:           "fixture",
 			ParentSessionID: "s",
@@ -85,7 +87,7 @@ func TestRunnerTargetNotClaimedLocally(t *testing.T) {
 	q := newTestQueue(t, 10, testdbseed.DefaultProjectID, "s")
 	ctx := context.Background()
 
-	_, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	_, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "s",
@@ -106,7 +108,10 @@ func TestDatabaseWorkerEligibility(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	s := SQLStore{now: func() time.Time { return now }}
 	job := db.WorkerJobs{ID: "id", ProjectID: "proj", ParentSessionID: db.NullString("parent"), ChildSessionID: db.NullString("child"), Attempt: 1, ClaimToken: db.NullString("token"), LeaseExpiresAt: db.NullString(now.AddDate(0, 0, 1).Format(time.RFC3339Nano))}
-	valid := func(row db.WorkerJobs) bool { return s.validDatabaseJob(row, "proj", "parent", "child") }
+	valid := func(row db.WorkerJobs) bool {
+		ok, err := s.validDatabaseJob(row, "proj", "parent", "child")
+		return ok && err == nil
+	}
 	for _, status := range api.AllWorkerStatusValues() {
 		job.Status = string(status)
 		want := status == api.WorkerStatusRunning || status == api.WorkerStatusComplete
@@ -126,6 +131,7 @@ func TestDatabaseWorkerEligibility(t *testing.T) {
 		func(j *db.WorkerJobs) { j.ProjectID = "other" },
 		func(j *db.WorkerJobs) { j.ChildSessionID = db.NullString("other") },
 		func(j *db.WorkerJobs) { j.ParentSessionID = db.NullString("other") },
+		func(j *db.WorkerJobs) { j.LeaseExpiresAt = sql.NullString{} },
 		func(j *db.WorkerJobs) { j.LeaseExpiresAt = db.NullString("malformed") },
 		func(j *db.WorkerJobs) { j.LeaseExpiresAt = db.NullString(now.Format(time.RFC3339Nano)) },
 	} {

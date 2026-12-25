@@ -1,5 +1,7 @@
 /** Persisted desktop app-state slices (`~/.config/paintedwolf/app-state-v1/`). */
 
+import type { ContextNavItemId } from "./shell-vocabulary.generated.ts";
+
 export const APP_STATE_VERSION = 1 as const;
 export const DEFAULT_SESSION_TITLE = "New session" as const;
 
@@ -102,29 +104,6 @@ export type DenNotificationPrefs = {
   /** HITL checkpoint waiting for approval; default true. */
   needsApproval?: boolean;
 };
-
-/** Context navigation visibility and order are device-wide. */
-export type ContextNavItemId =
-  | "search"
-  | "files"
-  | "security"
-  | "cost"
-  | "artifacts"
-  | "blueprints"
-  | "extensions"
-  | "running";
-
-/** Default order of Context entries. */
-export const CONTEXT_NAV_CATALOG: readonly ContextNavItemId[] = [
-  "files",
-  "search",
-  "security",
-  "cost",
-  "artifacts",
-  "blueprints",
-  "extensions",
-  "running",
-] as const;
 
 /** Default pinned set — Artifacts and Extensions start hidden. */
 export const DEFAULT_CONTEXT_NAV_VISIBLE: readonly ContextNavItemId[] = [
@@ -418,7 +397,7 @@ export type CachedProject = {
     destination_path: string;
     init_git: boolean;
     phase: "queued" | "staged" | "installed" | "committed";
-    last_error: string;
+    recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
     updated_at: string;
   } | null;
   last_activity_at?: string | null;
@@ -524,6 +503,8 @@ export type DenAppStateV1 = {
   version: typeof APP_STATE_VERSION;
   recents: RecentSession[];
   lastActiveProjectId?: string;
+  /** Last committed foreground session id for cold-boot restore (independent of snapshot cache). */
+  lastActiveSessionId?: string;
   /** Stale-until-reconcile project summaries for boot-time home/nav. */
   cachedProjects?: CachedProject[];
   /** Last foreground session transcript snapshot for cold-boot restore. */

@@ -193,6 +193,9 @@ func loadProjectRecord(ctx context.Context, q *db.Queries, id string, allowParti
 	} else if !errors.Is(promotionErr, sql.ErrNoRows) {
 		return nil, promotionErr
 	}
+	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+		return nil, err
+	}
 	return p, ValidateLifecycle(p)
 }
 
@@ -216,7 +219,9 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		Phase:           PromotionPhase(row.Phase),
 		SourceSHA256:    row.SourceSha256,
 		ManifestSHA256:  row.ManifestSha256,
-		LastError:       row.LastError,
+		DraftIdentity:   row.DraftIdentity,
+		DraftMoved:      row.DraftMoved != 0,
+		RecoveryCode:    PromotionRecoveryCode(row.RecoveryCode),
 		CreatedAt:       createdAt,
 		UpdatedAt:       updatedAt,
 	}, nil

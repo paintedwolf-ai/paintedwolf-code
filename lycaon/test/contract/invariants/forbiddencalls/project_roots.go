@@ -20,7 +20,7 @@ var projectRoots = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				sel, ok := call.Fun.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != "Join" || len(call.Args) < 2 {
 					return

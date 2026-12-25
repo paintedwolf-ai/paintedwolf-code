@@ -32,6 +32,8 @@ import {
 } from "../../find/use-findable-view.ts";
 import { useTranscriptViewport } from "../../chat/stream/transcript-viewport.tsx";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
+import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
+import { TOOL_ACTION_LABELS } from "../../chat/tool/tool-presentation.generated.ts";
 
 import { TranscriptChickletSummary } from "../transcript/TranscriptChickletSummary.tsx";
 import type { ToolBriefingSlots } from "./tool-briefing-slots.ts";
@@ -57,12 +59,8 @@ type Props = {
   children: JSX.Element;
 };
 
-const TOOL_LABELS: Readonly<Record<string, string>> = {
-  http_request: "HTTP request",
-};
-
 function formatToolLabel(name: string): string {
-  return TOOL_LABELS[name.toLowerCase()] ?? formatSentenceCase(name);
+  return catalogOwn(TOOL_ACTION_LABELS, presentedToolName(name)) ?? formatSentenceCase(name);
 }
 
 /** The status used by the row and its accessible label. */

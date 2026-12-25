@@ -106,7 +106,7 @@ describe("review walk details", () => {
     expect(details.areas).toEqual([]);
   });
 
-  it("summarizes a created file", () => {
+  it("reports an absent side as empty and withholds line counts for unavailable endpoints", () => {
     const created = comparison("", "one");
     created.before = {
       state: "absent",
@@ -119,7 +119,14 @@ describe("review walk details", () => {
       created,
     );
 
-    expect(details.summary).toBe("Created a file with 1 line.");
+    expect(details).toMatchObject({ beforeLines: 0, afterLines: 1, availabilityNote: null });
+    for (const side of ["before", "after"] as const) {
+      const snapshot = comparison("before", "after");
+      snapshot[side] = { state: "content", size_bytes: 0, availability: "unavailable" };
+      const unavailable = buildReviewWalkDetails(effectOf("edit", "src/new.ts"), snapshot);
+      expect(unavailable).toMatchObject({ beforeLines: null, afterLines: null, areas: [] });
+      expect(unavailable.availabilityNote).toBeTruthy();
+    }
   });
 
   it("locates the step within the current file", () => {

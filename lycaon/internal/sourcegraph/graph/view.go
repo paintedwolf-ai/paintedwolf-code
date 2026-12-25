@@ -4,14 +4,16 @@ package graph
 import (
 	"context"
 	"errors"
+
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 const (
 	MaxFiles      = 50000
-	MaxFileBytes  = 4 << 20
+	MaxFileBytes  = tsparse.MaxAnalysisBytes
 	MaxNodes      = 200000
 	MaxCandidates = 64
-	MaxWorkers    = 4
+	MaxWorkers    = tsparse.MaxAnalysisFiles
 )
 
 var (
@@ -49,6 +51,20 @@ type View interface {
 type CapturedView interface {
 	View
 	ValidateCapture(context.Context, File) error
+}
+
+// SnapshotMeta states when the host pinned a view and whether its file index is
+// still catching up. A fact the host does not know stays NULL.
+type SnapshotMeta struct {
+	GeneratedAt string
+	Refreshing  *bool
+}
+
+// SnapshotMetaView is a View whose host can state its SnapshotMeta. Every call
+// in one invocation returns the same facts.
+type SnapshotMetaView interface {
+	View
+	SnapshotMeta(context.Context) SnapshotMeta
 }
 
 func validateFile(ctx context.Context, v View, f File) error {

@@ -201,21 +201,54 @@ class AptOriginsTests(unittest.TestCase):
             APT.update()
         self.assertEqual(len(self.calls), attempts)
 
-    def test_install_retries_once_on_the_canonical_archive(self):
-        with self.apt((0, ""), (100, AZURE_DOWN), (0, ""), (0, "")), patch("sys.stdout", io.StringIO()):
-            APT.main(["install", "--no-recommends", "--", "minisign", "gnupg"])
-        self.assertEqual([call[-1] for call in self.calls], ["update", "gnupg", "update", "gnupg"])
-        self.assertEqual(self.calls[1][-6:], ["--yes", "--no-install-recommends", "install", "--", "minisign", "gnupg"])
-        self.assertNotIn("azure", self.sources())
-        with self.apt((0, ""), (100, ""), (0, ""), (100, "")), patch("sys.stdout", io.StringIO()), \
+    def test_archive_failover_precedes_a_single_offline_install(self):
+        for failure in ((100, AZURE_DOWN), (124, "")):
+            with self.subTest(failure=failure), patch("sys.stdout", io.StringIO()):
+                self.calls.clear()
+                APT.next_stage = 0
+                (self.root / "sources.list.d/ubuntu.sources").write_text(DEB822)
+                with self.apt((0, ""), failure, (0, ""), (0, ""), (0, "")):
+                    APT.main(["install", "--no-recommends", "--", "minisign", "gnupg"])
+                first, download, refresh, retry, install = self.calls
+                self.assertEqual([first[-1], refresh[-1]], ["update", "update"])
+                self.assertNotIn("azure", self.sources())
+                self.assertEqual(download, retry)
+                self.assertIn("timeout", download)
+                self.assertIn(f"{APT.ATTEMPT_SECONDS}s", download)
+                selection = ["--yes", "--no-install-recommends", "install", "--", "minisign", "gnupg"]
+                self.assertEqual(download[download.index("--download-only"):], ["--download-only", *selection])
+                self.assertEqual(install, ["sudo", "env", "DEBIAN_FRONTEND=noninteractive",
+                                           "apt-get", "--no-download", *selection])
+
+    def test_failed_fetch_never_configures_partial_downloads(self):
+        for stage, results, switched in (
+            (0, [(100, AZURE_DOWN), (0, ""), (100, AZURE_DOWN)], True),
+            (len(APT.STAGES), [(124, "")], False),
+            (0, [(100, "E: unmet dependencies")], False),
+        ):
+            with self.subTest(stage=stage, results=results), patch("sys.stdout", io.StringIO()):
+                self.calls.clear()
+                APT.next_stage = stage
+                (self.root / "sources.list.d/ubuntu.sources").write_text(DEB822)
+                with self.apt((0, ""), *results), self.assertRaisesRegex(RuntimeError, "download failed"):
+                    APT.install(["minisign"])
+                self.assertEqual(len(self.calls), len(results) + 1)
+                for call in self.calls:
+                    if "install" in call:
+                        self.assertIn("--download-only", call)
+                        self.assertNotIn("--no-install-recommends", call)
+                self.assertEqual(self.sources() != DEB822, switched)
+
+    def test_package_configuration_failure_never_switches_origins_or_retries(self):
+        with self.apt((0, ""), (0, ""), (100, AZURE_DOWN)), patch("sys.stdout", io.StringIO()), \
                 self.assertRaisesRegex(RuntimeError, "install failed with exit 100"):
             APT.install(["minisign"])
-        self.assertNotIn("--no-install-recommends", self.calls[-1])
-        self.calls.clear()
-        APT.next_stage = len(APT.STAGES)
-        with self.apt((0, ""), (100, "")), patch("sys.stdout", io.StringIO()), self.assertRaises(RuntimeError):
-            APT.install(["minisign"])
-        self.assertEqual(len(self.calls), 2)
+        _, download, install = self.calls
+        self.assertIn("--download-only", download)
+        self.assertIn("--no-download", install)
+        self.assertNotIn("timeout", install)
+        self.assertNotIn("--no-install-recommends", install)
+        self.assertEqual(self.sources(), DEB822)
 
     def test_stages_that_change_nothing_are_skipped(self):
         with patch("sys.stdout", io.StringIO()):

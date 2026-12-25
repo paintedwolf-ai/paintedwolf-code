@@ -97,15 +97,4 @@ components:
             revision never shows a session at rest while an admitted prompt
             waits to start.
     SessionIdleDisposition:
-      type: string
-      description: >
-        Why a session went idle, stated so clients tell a stop from an error
-        without reading message text or error strings. `interrupted` is the engine
-        stopping under a live turn — a shutdown signal, or a session still busy
-        at boot after process death — and does not render as an error. It is the
-        session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
-      enum:
-      - completed
-      - user_stopped
-      - turn_error
-      - interrupted
+      $ref: '../session-idle-disposition.generated.yaml#/components/schemas/SessionIdleDisposition'

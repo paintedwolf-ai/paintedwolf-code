@@ -1,12 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { ProviderKindTemplate, ProviderMeta } from "../../api/types.ts";
+import type { ProviderKindTemplate } from "../../api/types.ts";
 import {
   ambientAuthCopy,
   kindIsAmbientOnly,
   kindOffersCredentialChoice,
-  providerCredentialSource,
 } from "./provider-credential-modes.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "../../../..");
@@ -100,30 +99,5 @@ describe("credential mode availability", () => {
     // Keyless local kinds (Ollama) are not ambient-cloud kinds.
     expect(kindIsAmbientOnly(template({ requires_api_key: false }))).toBe(false);
     expect(kindIsAmbientOnly(undefined)).toBe(false);
-  });
-
-  it("takes the credential source from the wire, not mode flags", () => {
-    const meta = (partial: Partial<ProviderMeta>): ProviderMeta =>
-      ({
-        id: "demo",
-        configured: false,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: false, prompt_cache: "none" },
-        models: [],
-        ...partial,
-      }) as ProviderMeta;
-    expect(providerCredentialSource(meta({ credential_source: "ambient" }))).toBe(
-      "ambient",
-    );
-    // An ambient-mode instance whose chain has not resolved reports none.
-    expect(
-      providerCredentialSource(
-        meta({ credential_source: "none", ambient_auth: "aws-sdk-chain" }),
-      ),
-    ).toBe("none");
-    expect(
-      providerCredentialSource(meta({ credential_present: true })),
-    ).toBe("stored");
   });
 });

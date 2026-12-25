@@ -13,8 +13,8 @@ inputs:
     default: verification
     required: false
   ci-input-profile:
-    description: Pinned offline inputs with or without the Python test environments
-    default: verification
+    description: Shared offline inputs by default. Script suite lanes request verification for Python environments.
+    default: go-tests
   runtime-engines:
     description: Provision Git and OCR engines used by host behavior checks
     default: 'true'
@@ -105,6 +105,16 @@ runs:
       shell: bash
       run: PYTHONPATH=scripts python3 -m ci_policy.runner_storage
 
+    - name: Select the installed JDK for macOS verification
+      if: runner.os == 'macOS' && inputs.lookup-only != 'true'
+      shell: bash
+      run: |
+        # Run the JDK directly so confined processes need no system launcher.
+        jdk="${JAVA_HOME:-$(/usr/libexec/java_home)}"
+        test -x "$jdk/bin/java"
+        printf 'JAVA_HOME=%s\n' "$jdk" >> "$GITHUB_ENV"
+        printf '%s/bin\n' "$jdk" >> "$GITHUB_PATH"
+
     - name: Set verification compiler profiles
       if: inputs.lookup-only != 'true'
       shell: bash
@@ -181,13 +191,10 @@ runs:
       run: |
         if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then
           profile="$RUNNER_TEMP/paintedwolf-verification"
-          {
-            cat "$GITHUB_ACTION_PATH/apparmor-verification-userns"
-            printf '\nprofile paintedwolf-verification-sidecar "%s/lycaon-dev" flags=(unconfined) {\n  userns,\n}\n' \
-              "$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE")"
-            printf '\nprofile paintedwolf-verification-wea-sidecar "%s/wea-coverage/runtime/sidecar" flags=(unconfined) {\n  userns,\n}\n' \
-              "$RUNNER_TEMP"
-          } > "$profile"
+          python3 scripts/ci_policy/render_apparmor_verification.py \
+            --sidecar "paintedwolf-verification-sidecar=$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE"):/lycaon-dev" \
+            --sidecar "paintedwolf-verification-wea-sidecar=$RUNNER_TEMP:/wea-coverage/runtime/sidecar" \
+            > "$profile"
           sudo install -m 0644 "$profile" /etc/apparmor.d/paintedwolf-verification
           sudo apparmor_parser -r /etc/apparmor.d/paintedwolf-verification
         fi

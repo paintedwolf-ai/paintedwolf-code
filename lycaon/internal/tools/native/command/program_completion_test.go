@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -144,7 +145,7 @@ func TestProgramCompletionDispositionOutcomesAndApproval(t *testing.T) {
 			wantRefusal bool
 		}{
 			{name: "failure", status: 2},
-			{name: "refusal", status: 1, evalErr: &toolrejection.ToolReject{Code: "COMMAND_OPERATION_NOT_ALLOWED"}, wantRefusal: true},
+			{name: "refusal", status: 1, evalErr: &toolrejection.ToolReject{Code: policycode.CommandOperationNotAllowed}, wantRefusal: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				clock := programtest.NewManualClock()

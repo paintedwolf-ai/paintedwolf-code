@@ -64,18 +64,20 @@ class ServerTests(unittest.TestCase):
             self.fixture.record("ping")
 
     def test_device_config_is_owned_and_preserves_existing_settings(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(Path,"home",return_value=Path(directory)):
-            config = Path(directory)/".config/paintedwolf/mcp.yaml"
-            with server.device_provider(self.fixture):
-                declaration = json.loads(config.read_text())["providers"]
-                self.assertEqual(declaration, [{"id":"qualification","enabled":True,
-                                                "url":self.fixture.origin+"/mcp","tool_loading":"always"}])
-                self.assertEqual(config.stat().st_mode & 0o777,0o600)
-            self.assertFalse(config.exists())
-            config.write_text("existing")
-            with self.assertRaises(CaseUnavailable), server.device_provider(self.fixture):
-                self.fail("occupied device configuration was admitted")
-            self.assertEqual(config.read_text(),"existing")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            config = home/".config/paintedwolf/mcp.yaml"
+            with patch.object(Path,"home",return_value=home):
+                with server.device_provider(self.fixture):
+                    declaration = json.loads(config.read_text())["providers"]
+                    self.assertEqual(declaration, [{"id":"qualification","enabled":True,
+                                                    "url":self.fixture.origin+"/mcp","tool_loading":"always"}])
+                    self.assertEqual(config.stat().st_mode & 0o777,0o600)
+                self.assertFalse(config.exists())
+                config.write_text("existing")
+                with self.assertRaises(CaseUnavailable), server.device_provider(self.fixture):
+                    self.fail("occupied device configuration was admitted")
+                self.assertEqual(config.read_text(),"existing")
 
 
 class OperationTests(unittest.TestCase):
@@ -96,7 +98,7 @@ class OperationTests(unittest.TestCase):
                 patch.object(case,"program_receipt",return_value={"state":"completed","status":0,"ref_in_stdout":True}), \
                 patch.object(case,"pending_review",return_value=pending), patch.object(case.time,"sleep"), \
                 patch.object(case,"choose_review",return_value={"id":"checkpoint"}), \
-                patch.object(case,"_wait_session_idle",return_value=(True,"idle")):
+                patch.object(case,"wait_session_idle",return_value=(True,"idle")):
             return case.settled_operation(turn,provider,fixture,name,args,{})
 
     def test_installed_exact_matching_result_and_human_resolution(self):

@@ -16,10 +16,7 @@ func hostedRetryProfileForTest() providerHTTPRetryProfile {
 			BackoffMs:   []int{1},
 			Statuses:    []int{429, 500, 502, 504},
 			WaitHeaders: []string{"Retry-After"},
-			Capacity: &providerretry.ProviderHTTPRetry{
-				MaxRetries:  1,
-				MaxWaitMs:   1000,
-				BackoffMs:   []int{1},
+			Capacity: &providerretry.ProviderCapacityMapping{
 				Statuses:    []int{503},
 				WaitHeaders: []string{"Retry-After"},
 			},

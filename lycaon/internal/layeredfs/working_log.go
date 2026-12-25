@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -278,9 +279,25 @@ func (s *viewState) snapshot(viewID string, seq uint64) workingSnapshot {
 	return snap
 }
 
+// ErrWorkingRecordTooLarge reports a serialized working-log record that cannot
+// fit in the uint32 length prefix or platform-int frame buffer.
+var ErrWorkingRecordTooLarge = errors.New("working log record exceeds frame limit")
+
+func workingRecordFrameSize(payloadLen int64) (uint32, int, error) {
+	maxPayload := min(int64(math.MaxUint32), int64(math.MaxInt-workingRecordHeader))
+	if payloadLen < 0 || payloadLen > maxPayload {
+		return 0, 0, fmt.Errorf("%w: payload length %d exceeds %d", ErrWorkingRecordTooLarge, payloadLen, maxPayload)
+	}
+	return uint32(payloadLen), int(payloadLen) + workingRecordHeader, nil
+}
+
 // appendRecord writes one framed record with a single write; the log's mutex is held.
 func (l *workingLog) appendRecord(rec workingRecord) error {
 	payload, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	payloadLen, frameLen, err := workingRecordFrameSize(int64(len(payload)))
 	if err != nil {
 		return err
 	}
@@ -288,8 +305,8 @@ func (l *workingLog) appendRecord(rec workingRecord) error {
 	if err != nil {
 		return err
 	}
-	frame := make([]byte, workingRecordHeader+len(payload))
-	binary.BigEndian.PutUint32(frame[0:4], uint32(len(payload))) //nolint:gosec // One mutation's record is far below 4 GiB.
+	frame := make([]byte, frameLen)
+	binary.BigEndian.PutUint32(frame[0:4], payloadLen)
 	binary.BigEndian.PutUint32(frame[4:8], crc32.Checksum(payload, workingLogCRC))
 	copy(frame[workingRecordHeader:], payload)
 	n, err := file.Write(frame)

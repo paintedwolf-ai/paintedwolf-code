@@ -6,7 +6,7 @@ import {
 import {
   DEFAULT_NAV_LEADER_CHORDS,
   resolveKeymap,
-  type CommandScope,
+  isCommandScope,
   type KeymapDeclaration,
   type KeymapSource,
   type ResolvedKeymap,
@@ -15,17 +15,6 @@ import type { TauriPlatform } from "../platform/runtime.ts";
 import { contributionFrame } from "./contribution-store.ts";
 import { evaluateCondition } from "./conditions.ts";
 import { liveShellFactLookup } from "./shell-facts.ts";
-
-const SCOPES: readonly CommandScope[] = [
-  "global",
-  "files",
-  "composer",
-  "overlay",
-];
-
-function isScope(value: string): value is CommandScope {
-  return (SCOPES as readonly string[]).includes(value);
-}
 
 /** Builds declaration-specific keymap input for one platform. */
 export function frameKeymapSource(
@@ -45,7 +34,7 @@ export function frameKeymapSource(
 
   const declarations: KeymapDeclaration[] = [];
   for (const binding of frame?.keybindings ?? []) {
-    if (!isScope(binding.scope)) continue;
+    if (!isCommandScope(binding.scope)) continue;
     if (!(platform in binding.bindings)) continue;
     declarations.push({
       id: binding.id,

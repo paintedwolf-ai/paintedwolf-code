@@ -1,6 +1,9 @@
 package toolrejection
 
-import "strings"
+import (
+	"github.com/lycaon/lycaon/internal/policycode"
+	"strings"
+)
 
 const UserGuidanceKey = "user_guidance"
 
@@ -16,5 +19,5 @@ func AttachUserGuidance(reject *ToolReject, guidance string) {
 }
 
 func ApprovalPlanInvalid() *ToolReject {
-	return &ToolReject{Code: "HOST_APPROVAL_PLAN_INVALID"}
+	return &ToolReject{Code: policycode.HostApprovalPlanInvalid}
 }

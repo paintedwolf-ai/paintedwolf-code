@@ -254,10 +254,10 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 2:
 				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
 			}
-			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}}
+			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
 			switch knobValue[int](knobs, set, "record") {
 			case 1:
-				data = map[string]any{"level": "references", "through_ord": 12, "compacted_sources": []map[string]any{source}}
+				data = map[string]any{"level": "references", "through_ord": 12, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
 			case 2:
 				data = map[string]any{"level": "", "facts": []string{"revision"}, "compacted_sources": []map[string]any{source}}
 			}
@@ -494,6 +494,7 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("secondary", []string{"root.truncated"}, []string{"fits", "truncated"}),
+		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/board-orientation", recipient: interactions.RecipientCoordinator, knobs: knobs,
@@ -506,6 +507,7 @@ func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCas
 					{Label: "docs", Brief: api.RepoBrief{Languages: []string{"Markdown"}, FileCount: 3}, Truncated: knobValue[int](knobs, set, "secondary") == 1},
 				},
 			}
+			packboard.EnrichSnapshotReservations(&snap, nil, knobValue[int](knobs, set, "holds") == 1)
 			text, err := inject.RenderBoardOrientationInject(ctx, e.inj, cr.auth.Reader, "sess-board-ct09", snap, packboard.InjectScopeFull, false, false, e.now)
 			if err != nil {
 				return guidanceRender{}, err
@@ -595,6 +597,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
+		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
 	}
 	return []guidanceCase{{
@@ -605,6 +608,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
 				RequiresIsolation: knobValue[int](knobs, set, "isolation") == 0,
 				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
+				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"

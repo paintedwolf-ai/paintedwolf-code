@@ -1,7 +1,6 @@
 package modelcall
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 )
@@ -16,8 +15,8 @@ const (
 )
 
 // ModelInputSegment is one element of the model input as an adapter serialized
-// it, with transport key order and moving cache markers normalized away. Text
-// lives only as long as the capture of one request.
+// it, with transport key order and moving cache markers normalized away at
+// exact dialect grammar paths. Text lives only as long as the capture of one request.
 type ModelInputSegment struct {
 	Kind   ModelInputKind
 	Digest [sha256.Size]byte
@@ -31,6 +30,7 @@ var modelInputFields = []struct {
 	kind ModelInputKind
 }{
 	{"tools", ModelInputTools},
+	{"toolConfig", ModelInputTools},
 	{"system", ModelInputSystem},
 	{"instructions", ModelInputSystem},
 	{"systemInstruction", ModelInputSystem},
@@ -39,53 +39,40 @@ var modelInputFields = []struct {
 	{"contents", ModelInputMessage},
 }
 
-func modelInputSegments(wire map[string]json.RawMessage) []ModelInputSegment {
+func modelInputSegments(wire map[string]json.RawMessage, dialect WireDialect) []ModelInputSegment {
 	var out []ModelInputSegment
 	for _, field := range modelInputFields {
 		raw, ok := wire[field.key]
 		if !ok {
 			continue
 		}
-		var elements []json.RawMessage
-		if json.Unmarshal(raw, &elements) != nil {
-			elements = []json.RawMessage{raw}
-		}
+		elements := fieldElements(field.key, raw)
 		for _, element := range elements {
-			text := normalizedModelInput(element)
+			text, keep := normalizedModelInputForPath(element, dialect, field.key)
+			if !keep {
+				continue
+			}
 			out = append(out, ModelInputSegment{Kind: field.kind, Digest: sha256.Sum256(text), Text: text})
 		}
 	}
 	return out
 }
 
-func normalizedModelInput(raw json.RawMessage) []byte {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if decoder.Decode(&value) != nil {
-		return raw
-	}
-	text, err := json.Marshal(withoutCacheMarkers(value))
-	if err != nil {
-		return raw
-	}
-	return text
-}
-
-func withoutCacheMarkers(value any) any {
-	switch typed := value.(type) {
-	case map[string]any:
-		delete(typed, "cache_control")
-		delete(typed, "cachePoint")
-		for key, child := range typed {
-			typed[key] = withoutCacheMarkers(child)
+func fieldElements(fieldKey string, raw json.RawMessage) []json.RawMessage {
+	if fieldKey == "toolConfig" {
+		var cfg struct {
+			Tools []json.RawMessage `json:"tools"`
 		}
-	case []any:
-		for i, child := range typed {
-			typed[i] = withoutCacheMarkers(child)
+		if json.Unmarshal(raw, &cfg) == nil && len(cfg.Tools) > 0 {
+			return cfg.Tools
 		}
+		return nil
 	}
-	return value
+	var elements []json.RawMessage
+	if json.Unmarshal(raw, &elements) != nil {
+		return []json.RawMessage{raw}
+	}
+	return elements
 }
 
 // ModelInput returns the latest dispatch's serialized model input.

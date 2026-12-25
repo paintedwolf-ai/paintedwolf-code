@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestDraftRangeValidation(t *testing.T) {
@@ -46,7 +47,7 @@ func TestDraftRangeValidation(t *testing.T) {
 				t.Fatalf("range = %d-%d, want %d-%d", got.Resolution.Line, got.Resolution.EndLine, tc.wantLine, tc.wantEnd)
 			}
 			if tc.want == guidance.CitationUnverifiable {
-				if got.Code != guidance.SynthCitationUnverifiableCode {
+				if got.Code != policycode.SynthCitationUnverifiable.String() {
 					t.Fatalf("code = %q", got.Code)
 				}
 				if want := fmt.Sprintf(":%d-%d", tc.wantLine, tc.wantEnd); !strings.Contains(got.Offender, want) {

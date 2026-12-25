@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { SourcePathLink } from "../../components/source/SourcePathLink.tsx";
 import { SourceChangeChip } from "../../components/source/diff/SourceChangeChip.tsx";
@@ -74,7 +75,10 @@ export function DiffsSectionHeader(props: Props) {
   const isBinary = () => {
     if (props.source.isBinary?.(props.revision)) return true;
     const summary = hostStat();
-    return summary?.before?.availability === "binary" || summary?.after?.availability === "binary";
+    return (
+      summary?.before?.availability === SOURCE_CONTENT_AVAILABILITY.BINARY ||
+      summary?.after?.availability === SOURCE_CONTENT_AVAILABILITY.BINARY
+    );
   };
   const wholeFile = () => wholeFileChange(change());
   const removed = () => change() === "deleted" || props.source.openable(props.revision) === false;

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -57,7 +58,7 @@ func runStateStartTool(ctx context.Context, deps StateToolDeps, args map[string]
 		if errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
 			_ = deps.Scaffold.NoteWorkflowStartProposal(ctx, tctx.Identity.SessionID, req.WorkflowID, req.WorkflowVersion)
 			return "", &toolrejection.ToolReject{
-				Code: "WORKFLOW_START_REQUIRES_HUMAN_APPROVAL",
+				Code: policycode.WorkflowStartRequiresHumanApproval,
 				Data: map[string]any{"workflow_id": req.WorkflowID},
 			}
 		}

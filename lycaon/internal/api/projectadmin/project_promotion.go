@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -48,12 +49,22 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 	}
 	promoted, execErr := s.executeDraftPromote(ctx, projectID, p.Promotion.DestinationPath, p.Promotion.InitGit)
 	if execErr != nil {
+		logStoppedPromotion(ctx, projectID, execErr)
 		if current, loadErr := s.Registry.Get(ctx, projectID); loadErr == nil {
 			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
 		}
 		return
 	}
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, promoted)
+}
+
+func logStoppedPromotion(ctx context.Context, projectID string, err error) {
+	var stepErr *project.PromotionStepError
+	if errors.As(err, &stepErr) {
+		slog.ErrorContext(ctx, "project promotion stopped", "project_id", projectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", err)
+		return
+	}
+	slog.WarnContext(ctx, "project promotion deferred", "project_id", projectID, "err", err)
 }
 
 func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (*project.Project, error) {
@@ -104,7 +115,9 @@ func (s *Promotion) PromotionEngine() *project.PromotionEngine {
 	})
 }
 
-// RecoverPromotions resumes every durable promotion intent during boot.
+// RecoverPromotions resumes every durable promotion intent during boot. A
+// per-project step failure or recoverable busy/contention state stays confined
+// to its project and does not stop boot; structural store failures propagate.
 func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	promotions, err := s.Registry.ListPromotions(ctx)
 	if err != nil {
@@ -114,10 +127,22 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	for _, promotion := range promotions {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
 		if runErr != nil {
+			if stepErr, recoverable := project.ClassifyPromotionRecoveryError(runErr); recoverable {
+				logStoppedPromotion(ctx, promotion.ProjectID, runErr)
+				if stepErr != nil {
+					if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
+						s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
+					}
+				}
+				continue
+			}
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			continue
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	return errors.Join(recoveryErr, s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached))
+	if recoveryErr != nil {
+		return recoveryErr
+	}
+	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootAttached)
 }

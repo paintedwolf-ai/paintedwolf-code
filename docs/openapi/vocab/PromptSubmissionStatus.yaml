@@ -1,0 +1,23 @@
+# PromptSubmissionStatus: a prompt submission's receipt state. Stored in
+# prompt_submissions.status.
+name: PromptSubmissionStatus
+go_package: lycaon/internal/session/store
+go_const_prefix: PromptSubmission
+description: The receipt state of one admitted prompt submission.
+groups:
+  pending: The submission still holds its place in the session's queue.
+  terminal: No further receipt transition is valid.
+values:
+  - id: queued
+    groups: [pending]
+  - id: running
+    groups: [pending]
+  - id: complete
+    groups: [terminal]
+  - id: failed
+    groups: [terminal]
+  - id: interrupted
+    groups: [terminal]
+  - id: canceled
+    groups: [terminal]
+    comment: "is terminal without a claim."

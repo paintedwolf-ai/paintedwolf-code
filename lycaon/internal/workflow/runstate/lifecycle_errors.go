@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/noticeerr"
+	"github.com/lycaon/lycaon/internal/policycode"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -92,26 +93,50 @@ func IsNotRunnable(err error) (*NotRunnableError, bool) {
 	return nil, false
 }
 
+// RunCannotContinue reports whether err is a settled fact about the run rather
+// than a read that failed.
+func RunCannotContinue(err error) bool {
+	if _, ok := IsNotRunnable(err); ok {
+		return true
+	}
+	var unavailable *WorkflowVersionUnavailableError
+	return errors.As(err, &unavailable)
+}
+
 // NoticeCode reports the workflow-not-runnable notice.
 func (e *NotRunnableError) NoticeCode() api.NoticeCode {
 	return api.NoticeCodeWorkflowNotRunnable
 }
 
-// WorkflowVersionUnavailableError reports a run whose pinned workflow
-// version is no longer in the catalog, live or sealed.
+// StoredDefinitionUnusable reports a run whose own stored definition can never
+// be read again. A version missing from the catalog can still come back.
+func StoredDefinitionUnusable(err error) bool {
+	var unavailable *WorkflowVersionUnavailableError
+	return errors.As(err, &unavailable) && unavailable.StoredDefinition != nil
+}
+
+// WorkflowVersionUnavailableError reports a run whose pinned workflow version
+// cannot be had: the catalog holds it neither live nor sealed, or the
+// definition stored with the run is unusable.
 type WorkflowVersionUnavailableError struct {
 	WorkflowID string
 	Version    string
+	// StoredDefinition is why the run's stored definition is unusable.
+	StoredDefinition error
 }
 
 func (e *WorkflowVersionUnavailableError) Error() string {
-	return fmt.Sprintf("workflow %s@%s is unavailable and cannot be resumed", e.WorkflowID, e.Version)
+	text := fmt.Sprintf("workflow %s@%s is unavailable and cannot be resumed", e.WorkflowID, e.Version)
+	if e.StoredDefinition != nil {
+		text += ": " + e.StoredDefinition.Error()
+	}
+	return text
 }
 
 func (e *WorkflowVersionUnavailableError) Unwrap() error { return workflowdef.ErrUnknownWorkflow }
 
 func (e *WorkflowVersionUnavailableError) RejectionCode() string {
-	return "WORKFLOW_VERSION_UNAVAILABLE"
+	return policycode.WorkflowVersionUnavailable.String()
 }
 
 func (e *WorkflowVersionUnavailableError) NoticeCode() api.NoticeCode {

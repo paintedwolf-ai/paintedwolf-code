@@ -2,7 +2,7 @@
 // author.
 //
 // Every retrieval path uses one delimiter token. The caller decides which
-// content gets a marker from api.ExternallyAuthored.
+// content gets a marker from api.MessageOrigin.IsExternallyAuthored.
 package datamark
 
 import (
@@ -52,6 +52,40 @@ func Frame(source, body string, retrievedAt time.Time) string {
 // double-wrap.
 func Framed(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "⟪"+token+":")
+}
+
+// Unwrap strips a well-formed datamark envelope only when its matching closing
+// delimiter is present, preserving any original trailing '\n'.
+func Unwrap(text string) (string, bool) {
+	trimmed := strings.TrimSpace(text)
+	openPrefix := "⟪" + token + ":"
+	if !strings.HasPrefix(trimmed, openPrefix) {
+		return text, false
+	}
+	closeOpen := strings.Index(trimmed, "⟫\n")
+	if closeOpen < 0 {
+		return text, false
+	}
+	nonce := trimmed[len(openPrefix):closeOpen]
+	if nonce == "" {
+		return text, false
+	}
+	marker := UntrustedTeaching + "\n\n"
+	bodyStart := strings.Index(trimmed, marker)
+	if bodyStart < closeOpen {
+		return text, false
+	}
+	closingTag := "⟪/" + token + ":" + nonce + "⟫"
+	if !strings.HasSuffix(trimmed, "\n"+closingTag) {
+		return text, false
+	}
+	bodyEnd := len(trimmed) - len(closingTag)
+	if bodyStart+len(marker) > bodyEnd {
+		return text, false
+	}
+	// Strip only the closing delimiter tag so an original trailing newline is preserved.
+	body := trimmed[bodyStart+len(marker) : bodyEnd]
+	return body, true
 }
 
 // sanitizeSource drops the delimiter runes and newlines from a label, which

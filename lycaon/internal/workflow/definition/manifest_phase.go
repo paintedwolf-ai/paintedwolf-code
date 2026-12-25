@@ -9,30 +9,17 @@ import (
 
 const maxExtendsDepth = 3
 
-// FeedbackResponseType selects how a request_user_feedback phase collects its answer.
-type FeedbackResponseType string
+// AssignmentBinding selects how review agents are bound to review work. The
+// empty binding assigns reviewers from coverage.
+type AssignmentBinding string
 
-const (
-	// FeedbackResponseText is open-ended freeform input (the default).
-	FeedbackResponseText FeedbackResponseType = "text"
-	// FeedbackResponseSingleChoice is one option from Options (radio).
-	FeedbackResponseSingleChoice FeedbackResponseType = "single_choice"
-	// FeedbackResponseMultiChoice is any number of options from Options (checkbox).
-	FeedbackResponseMultiChoice FeedbackResponseType = "multi_choice"
-	// FeedbackResponseSecret collects a value through the protected secret path.
-	// It is valid for coordinator ask_user only, never manifest feedback.
-	FeedbackResponseSecret FeedbackResponseType = "secret"
-)
-
-// IsChoice reports whether the response is one of the structured-option types.
-func (t FeedbackResponseType) IsChoice() bool {
-	return t == FeedbackResponseSingleChoice || t == FeedbackResponseMultiChoice
-}
+// AssignmentBindingExplicit binds each reviewer to one declared work item.
+const AssignmentBindingExplicit AssignmentBinding = "explicit"
 
 // UserFeedbackPrompt defines a phase-entry inquiry.
 type UserFeedbackPrompt struct {
 	Prompt       string
-	ResponseType FeedbackResponseType
+	ResponseType api.FeedbackResponseType
 	Options      []string
 	// RejectOptions are the options that decline the phase instead of advancing it.
 	RejectOptions []string
@@ -44,11 +31,17 @@ type UserFeedbackPrompt struct {
 }
 
 // ResolvedResponseType defaults an empty ResponseType to text.
-func (p UserFeedbackPrompt) ResolvedResponseType() FeedbackResponseType {
-	if p.ResponseType == "" {
-		return FeedbackResponseText
+func (p UserFeedbackPrompt) ResolvedResponseType() api.FeedbackResponseType {
+	return ResolveFeedbackResponseType(p.ResponseType)
+}
+
+// ResolveFeedbackResponseType applies the plain feedback contract to an omitted
+// type. Preserve explicit values so each caller can reject unsupported kinds.
+func ResolveFeedbackResponseType(t api.FeedbackResponseType) api.FeedbackResponseType {
+	if t == "" {
+		return api.FeedbackResponseText
 	}
-	return p.ResponseType
+	return t
 }
 
 // PhaseOnEnter hooks run on cross-phase entry.
@@ -126,7 +119,7 @@ type BlueprintDef struct {
 
 // ReviewLoopDef defines a bounded parallel review cycle.
 type ReviewLoopDef struct {
-	AssignmentBinding         string
+	AssignmentBinding         AssignmentBinding
 	CoverageReviewers         []string
 	FollowupAttempts          int
 	ReconcilesPhase           string
@@ -175,13 +168,15 @@ type PhaseDef struct {
 	CoordinatorSurface string
 	SurfaceTemplate    string
 	ModeRefs           []string
-	AdvanceWhenGateMet AdvanceWhenGateMet
+	AdvanceWhenGateMet api.AdvanceWhenGateMet
 	LoopExit           LoopExit
-	Intake             []string
-	HumanApproval      *HumanApprovalConfig
-	ReviewLoop         *ReviewLoopDef
-	DepthParam         string
-	Transitions        []PhaseTransitionDef
+	// Role is the phase's declared part in the run; empty is role-neutral.
+	Role          PhaseRole
+	Intake        []string
+	HumanApproval *HumanApprovalConfig
+	ReviewLoop    *ReviewLoopDef
+	DepthParam    string
+	Transitions   []PhaseTransitionDef
 	// BlueprintWrite declares that this phase's coordinator authors or revises
 	// the workflow Blueprint. Composition validates the surface capability.
 	BlueprintWrite bool
@@ -387,6 +382,9 @@ func MergePhaseDef(parent, child PhaseDef) PhaseDef {
 	if child.LoopExit != "" {
 		out.LoopExit = child.LoopExit
 	}
+	if child.Role != "" {
+		out.Role = child.Role
+	}
 	if len(child.Intake) > 0 {
 		out.Intake = append([]string(nil), child.Intake...)
 	}
@@ -421,7 +419,7 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	if !ok {
 		return def, false
 	}
-	if def.CloseoutRetries == 0 && m.Controls.Report != nil && m.Controls.Report.Retries > 0 && PhaseHasGate(def, "topology_report_delivered") {
+	if def.CloseoutRetries == 0 && m.Controls.Report != nil && m.Controls.Report.Retries > 0 && PhaseDeliversReport(def) {
 		def.CloseoutRetries = m.Controls.Report.Retries
 	}
 	if !RunHasParent(run) || strings.TrimSpace(def.ChildCompleteWhen) == "" {

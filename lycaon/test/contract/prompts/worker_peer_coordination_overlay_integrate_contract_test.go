@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -64,7 +65,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		}},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(mergeErr, &reject) || reject.Code != worker.OverlayPromoteResolutionsRequiredCode {
+	if !errors.As(mergeErr, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired {
 		t.Fatalf("expected resolution rejection, got %v", mergeErr)
 	}
 	reason, _ := reject.Data["reason"].(string)

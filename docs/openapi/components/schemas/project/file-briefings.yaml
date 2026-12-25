@@ -55,8 +55,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum: [purpose, structure, key_behavior]
+          $ref: ../file-briefing-section-kind.generated.yaml#/components/schemas/FileBriefingSectionKind
         text: {type: string, maxLength: 8192}
     FileBriefingResponse:
       x-go-generate: true

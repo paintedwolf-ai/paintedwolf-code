@@ -1,30 +1,40 @@
 import { describe, expect, it } from "vitest";
+import type { Message } from "../api/types.ts";
 import {
   draftPromoteFirstTurnComplete,
   rememberDraftProjectExchange,
   shouldShowDraftPromoteBanner,
 } from "./draft-promote.ts";
 
+function message(over: Partial<Message> & Pick<Message, "role" | "origin">): Message {
+  return {
+    id: `${over.role}-${over.origin}-${over.visibility ?? "visible"}`,
+    content: "text",
+    authority: "user",
+    trust_tier: "trusted",
+    created_at: "2026-01-01T00:00:00Z",
+    ...over,
+  };
+}
+
+const PROMPT = message({ role: "user", origin: "user" });
+const REPLY = message({ role: "assistant", origin: "model" });
+const HOST_USER_ROW = message({ role: "user", origin: "host", visibility: "internal" });
+const HOST_ASSISTANT_ROW = message({ role: "assistant", origin: "host", visibility: "internal" });
+
 describe("draftPromoteFirstTurnComplete", () => {
-  it("waits for a settled user+assistant exchange", () => {
-    expect(
-      draftPromoteFirstTurnComplete({
-        messages: [{ role: "user" }],
-        live: false,
-      }),
-    ).toBe(false);
-    expect(
-      draftPromoteFirstTurnComplete({
-        messages: [{ role: "user" }, { role: "assistant" }],
-        live: true,
-      }),
-    ).toBe(false);
-    expect(
-      draftPromoteFirstTurnComplete({
-        messages: [{ role: "user" }, { role: "assistant" }],
-        live: false,
-      }),
-    ).toBe(true);
+  it("completes only on a settled person's prompt and visible reply", () => {
+    const prompts = [[], [PROMPT], [HOST_USER_ROW]] as const;
+    const replies = [[], [REPLY], [HOST_ASSISTANT_ROW]] as const;
+    for (const prompt of prompts) {
+      for (const reply of replies) {
+        for (const live of [false, true]) {
+          expect(
+            draftPromoteFirstTurnComplete({ messages: [...prompt, ...reply], live }),
+          ).toBe(!live && prompt[0] === PROMPT && reply[0] === REPLY);
+        }
+      }
+    }
   });
 });
 

@@ -3,7 +3,7 @@ id: CAPTURE_PROCESS_NOT_RUNNING
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.handle, paintedwolf.not_running, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.handle, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "CAPTURE_PROCESS_NOT_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable

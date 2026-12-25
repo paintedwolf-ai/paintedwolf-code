@@ -4,7 +4,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -39,7 +40,7 @@ func TestPrintedRemotePageIsStatedOnlyFromTheProgramsOwnStdout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			run := printedPageRun(addressable)
 			printPage(t, run, tc.class)
-			if got := run.tc.Effects.Out.Facts.HasCode(toolrejection.HTTPRequestWebPageCode); got != tc.want {
+			if got := run.tc.Effects.Out.Facts.HasCode(policycode.HttpRequestWebPage); got != tc.want {
 				t.Fatalf("stated = %v, want %v", got, tc.want)
 			}
 		})
@@ -59,13 +60,13 @@ func TestPrintedRemotePageNeedsAnAddressableFetchURL(t *testing.T) {
 			run := printedPageRun(tc.plan)
 			printPage(t, run, outputStreamClass{topLevel: true})
 			facts := run.tc.Effects.Out.Facts
-			if got := facts.HasCode(toolrejection.HTTPRequestWebPageCode); got != tc.want {
+			if got := facts.HasCode(policycode.HttpRequestWebPage); got != tc.want {
 				t.Fatalf("stated = %v, want %v", got, tc.want)
 			}
 			if !tc.want {
 				return
 			}
-			details := facts.FeedbackFor(toolrejection.HTTPRequestWebPageCode).Details
+			details := facts.FeedbackFor(policycode.HttpRequestWebPage).Details
 			if details["host"] != "www.example.test" || details["bytes"] != "612480" || details["content_type"] != "text/html; charset=utf-8" {
 				t.Fatalf("details = %+v", details)
 			}

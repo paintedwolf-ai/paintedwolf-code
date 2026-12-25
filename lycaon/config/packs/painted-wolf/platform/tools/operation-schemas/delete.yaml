@@ -1,5 +1,6 @@
 tags: [filesystem]
 description: "Remove files and empty directories within write scope; the person can undo each removal."
+path_arguments: [paths]
 schema:
   type: object
   properties:

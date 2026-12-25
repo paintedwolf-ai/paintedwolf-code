@@ -4,6 +4,7 @@ import type {
   SecurityFindingLocation,
   SourceAttributionInterval,
 } from "../../../api/types.ts";
+import { FINDING_LEVEL } from "../../../api/vocab.generated.ts";
 
 export type AttributionContributor = {
   sessionId: string;
@@ -155,34 +156,34 @@ export function findingsByLine(
 
 export function findingGlyph(level: FindingLevel): string {
   switch (level) {
-    case "critical":
+    case FINDING_LEVEL.CRITICAL:
       return "◆";
-    case "high":
+    case FINDING_LEVEL.HIGH:
       return "▲";
-    case "medium":
+    case FINDING_LEVEL.MEDIUM:
       return "●";
-    case "low":
+    case FINDING_LEVEL.LOW:
       return "○";
-    case "info":
+    case FINDING_LEVEL.INFO:
       return "◌";
-    case "unknown":
+    case FINDING_LEVEL.UNKNOWN:
       return "?";
   }
 }
 
 export function findingLevelLabel(level: FindingLevel): string {
   switch (level) {
-    case "critical":
+    case FINDING_LEVEL.CRITICAL:
       return "Critical";
-    case "high":
+    case FINDING_LEVEL.HIGH:
       return "High";
-    case "medium":
+    case FINDING_LEVEL.MEDIUM:
       return "Medium";
-    case "low":
+    case FINDING_LEVEL.LOW:
       return "Low";
-    case "info":
+    case FINDING_LEVEL.INFO:
       return "Info";
-    case "unknown":
+    case FINDING_LEVEL.UNKNOWN:
       return "Unknown";
   }
 }

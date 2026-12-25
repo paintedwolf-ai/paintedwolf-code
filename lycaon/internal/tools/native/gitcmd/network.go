@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -33,18 +34,18 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitr
 	defer forget()
 	admitted, err := authorizeRepoNetwork(ctx, p, tc, repo.Root, stderr)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	ctx, launch, err := bindNetworkLaunch(ctx, p, tc, admitted)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
-		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	var code int
 	diagnostics, code, err = p.owners.Git.NetworkCommand(ctx, repo.Root, p.command.args, out)
@@ -67,8 +68,8 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitr
 	// A failed fetch or push may already have updated some refs here or on
 	// the remote; only a read-only command fails without effect.
 	effect := toolcontract.EffectUnknown
-	if certainty == toolcontract.NoEffect {
-		effect = toolcontract.NoEffect
+	if certainty == toolcontract.EffectNone {
+		effect = toolcontract.EffectNone
 	}
 	if err != nil {
 		return settleGitError(err, stderr, effect)
@@ -87,18 +88,18 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	defer forget()
 	admitted, err := authorizeRepoNetwork(ctx, p, tc, repo.Root, stderr)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	ctx, launch, err := bindNetworkLaunch(ctx, p, tc, admitted)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
-		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	fetchArgs := []string{"fetch"}
 	if has(p.Argv, "-q") {
@@ -131,7 +132,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	if len(admitted.urls) == 0 {
 		failed = true
 		return settleMutationError(&toolrejection.ToolReject{
-			Code: "GIT_OPERATION_PRECONDITION",
+			Code: policycode.GitOperationPrecondition,
 			Data: map[string]any{"reason": "fetch_head_missing", "tool": "git_pull"},
 		}, toolcontract.EffectUnknown)
 	}
@@ -163,7 +164,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	defer forget()
 	admitted := admittedRemotes{urls: []string{rawURL}}
 	if err := authorizeRemote(ctx, p, dir, rawURL, false, &admitted, stderr); err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	var destTarget string
 	if len(ops) == 2 {
@@ -171,7 +172,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	} else {
 		destTarget = defaultCloneDirName(rawURL)
 		if destTarget == "" {
-			return settleMutationError(operandInvalid(p.command.spec, rawURL, "a repository URL with a directory name or explicit DIR"), toolcontract.NoEffect)
+			return settleMutationError(operandInvalid(p.command.spec, rawURL, "a repository URL with a directory name or explicit DIR"), toolcontract.EffectNone)
 		}
 	}
 	if !filepath.IsAbs(destTarget) {
@@ -179,19 +180,19 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	boundDest, err := p.paths.Bind(ctx, destTarget, true)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	admitted.writes = append(admitted.writes, filepath.Dir(boundDest.Resolved.Abs))
 	ctx, launch, err := bindNetworkLaunch(ctx, p, tc, admitted)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
-		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	var flags []string
 	if has(p.Argv, "-q") {
@@ -199,7 +200,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	if branch, ok := optionValue(p.Argv, "-b"); ok {
 		if err := gitargv.ValidateRefArg(branch); err != nil {
-			return settleMutationError(operandInvalid(p.command.spec, branch, "a valid branch name"), toolcontract.NoEffect)
+			return settleMutationError(operandInvalid(p.command.spec, branch, "a valid branch name"), toolcontract.EffectNone)
 		}
 		flags = append(flags, "-b", branch)
 	}
@@ -226,15 +227,15 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	if err != nil {
 		if errors.Is(err, git.ErrCloneDestinationExists) {
 			_, _ = fmt.Fprintf(stderr, "fatal: destination path '%s' already exists and is not an empty directory.\n", filepath.Base(boundDest.Resolved.Abs))
-			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.NoEffect)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	if code != 0 {
 		if refusal := launch.refusal(p.command.spec.Name); refusal != nil {
-			return settleMutationError(refusal, toolcontract.NoEffect)
+			return settleMutationError(refusal, toolcontract.EffectNone)
 		}
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }
@@ -259,7 +260,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 	urls, err := gitexec.ResolveRemoteURLs(ctx, repoRoot, intent)
 	if err != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: '%s' does not appear to be a git repository [COMMAND_OPERAND_INVALID]", p.command.spec.Name, intent.Remote))
-		return admittedRemotes{}, &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": intent.Remote, "expected": "a configured remote or a repository URL", "reason": "Git cannot resolve the remote to a URL."}}
+		return admittedRemotes{}, &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": intent.Remote, "expected": "a configured remote or a repository URL", "reason": "Git cannot resolve the remote to a URL."}}
 	}
 	admitted := admittedRemotes{urls: urls}
 	for _, rawURL := range urls {
@@ -269,7 +270,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 	}
 	if current, err := gitexec.ResolveRemoteURLs(ctx, repoRoot, intent); err != nil || !slices.Equal(current, urls) {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: the remote configuration changed while it was being authorized [GIT_REMOTE_CHANGED]", p.command.spec.Name))
-		return admittedRemotes{}, &toolrejection.ToolReject{Code: "GIT_REMOTE_CHANGED", Retryable: true, Data: map[string]any{"command": p.command.spec.Name}}
+		return admittedRemotes{}, &toolrejection.ToolReject{Code: policycode.GitRemoteChanged, Retryable: true, Data: map[string]any{"command": p.command.spec.Name}}
 	}
 	return admitted, nil
 }
@@ -522,19 +523,19 @@ func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push b
 	}
 	if err := gitargv.ValidateCloneURL(rawURL); err != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: invalid remote '%s' [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-		return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a safe remote URL", "reason": "The remote is not a URL or path Git can fetch from safely."}}
+		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a safe remote URL", "reason": "The remote is not a URL or path Git can fetch from safely."}}
 
 	}
 	if remoteHelperURL.MatchString(rawURL) {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: remote helper '%s' is not available [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-		return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a remote over https, http, ssh or git, or a local repository", "reason": "A remote helper runs a local program the URL names."}}
+		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a remote over https, http, ssh or git, or a local repository", "reason": "A remote helper runs a local program the URL names."}}
 	}
 	host := remoteNetworkHost(rawURL)
 	if host == "" {
 		local, ok := gitargv.LocalCloneSourcePath(rawURL)
 		if !ok {
 			writeLine(stderr, fmt.Sprintf("fatal: %s: invalid remote '%s' [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-			return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a local repository path or file:// URL", "reason": "Git cannot name a local repository from the remote."}}
+			return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a local repository path or file:// URL", "reason": "Git cannot name a local repository from the remote."}}
 		}
 		if !filepath.IsAbs(local) {
 			local = filepath.Join(dir, local)
@@ -546,7 +547,7 @@ func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push b
 			return err
 		}
 		writeLine(stderr, fmt.Sprintf("fatal: %s: remote host '%s' denied [GIT_REMOTE_HOST_DENIED]", p.command.spec.Name, host))
-		return &toolrejection.ToolReject{Code: "GIT_REMOTE_HOST_DENIED", Data: map[string]any{"command": p.command.spec.Name, "host": host}}
+		return &toolrejection.ToolReject{Code: policycode.GitRemoteHostDenied, Data: map[string]any{"command": p.command.spec.Name, "host": host}}
 	}
 	return nil
 }

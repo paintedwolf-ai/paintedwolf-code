@@ -5,9 +5,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -77,6 +78,7 @@ func TestAskWorkerToolsRefuseMutatingDispatchAndContinuation(t *testing.T) {
 	_, err = h.ToolRegistry.Run(ctx, "task", reader, tc)
 	testutil.FailErr(t, "start a read-scoped worker", err)
 	tc.Identity.ToolCallID = "deny-reader-to-writer"
+	tc.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": "reader", "instructions": "Modify file.", "agent_type": orchestration.ProfileImplementer,
 	}, tc)
@@ -92,7 +94,7 @@ func TestAskWorkerToolsRefuseMutatingDispatchAndContinuation(t *testing.T) {
 
 func requireAskRejection(t *testing.T, err error) {
 	t.Helper()
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.AskModeActiveCode {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 		t.Fatalf("protected effect refusal = %v", err)
 	}
 }

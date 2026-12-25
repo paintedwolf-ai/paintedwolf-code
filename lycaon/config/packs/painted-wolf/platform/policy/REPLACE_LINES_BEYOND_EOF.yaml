@@ -3,7 +3,7 @@ id: REPLACE_LINES_BEYOND_EOF
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.beyond_eof, paintedwolf.command_wc_reachable, paintedwolf.end_line, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.start_line, paintedwolf.total_lines]
+requires_facts: [paintedwolf.command_wc_reachable, paintedwolf.end_line, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.start_line, paintedwolf.total_lines]
 when: paintedwolf.operation == "replace_lines" && paintedwolf.rejection_code == "REPLACE_LINES_BEYOND_EOF"
 effect: block
 x-paintedwolf-category: recoverable

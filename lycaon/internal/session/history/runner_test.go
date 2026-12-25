@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -166,4 +167,117 @@ func TestCompactionRunnerStopCancelsAndSealsAllPasses(t *testing.T) {
 	if err := r.Execute(t.Context(), "later", func(context.Context) error { t.Error("manual admitted after stop"); return nil }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("admit after stop: %v", err)
 	}
+}
+
+func TestRunnerWaitContextDrainsQueuedSynthesisReplacementAndRescheduledWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRunner()
+		firstRelease := make(chan struct{})
+		nextRelease := make(chan struct{})
+		followupRelease := make(chan struct{})
+		secondSynthRelease := make(chan struct{})
+		var completed atomic.Int32
+
+		if !r.Synthesis.Start(t.Context(), "s1", func(context.Context) {
+			<-firstRelease
+			completed.Add(1)
+		}) {
+			t.Fatal("initial synthesis declined")
+		}
+		synctest.Wait()
+		r.Synthesis.StartLatest(t.Context(), "s1", func(ctx context.Context) {
+			<-nextRelease
+			r.Trigger(ctx, "s1", func(bg context.Context) {
+				<-followupRelease
+				r.Synthesis.StartLatest(bg, "s1", func(context.Context) {
+					<-secondSynthRelease
+					completed.Add(1)
+				})
+				completed.Add(1)
+			})
+			completed.Add(1)
+		})
+
+		// Baseline Wait must not block on optional synthesis latency.
+		r.Wait()
+
+		drained := make(chan error, 1)
+		go func() { drained <- r.WaitContext(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-drained:
+			t.Fatalf("WaitContext returned before initial synthesis finished: %v", err)
+		default:
+		}
+
+		close(firstRelease)
+		synctest.Wait()
+		select {
+		case err := <-drained:
+			t.Fatalf("WaitContext returned before queued replacement finished: %v", err)
+		default:
+		}
+
+		close(nextRelease)
+		synctest.Wait()
+		select {
+		case err := <-drained:
+			t.Fatalf("WaitContext returned before rescheduled compaction finished: %v", err)
+		default:
+		}
+
+		close(followupRelease)
+		synctest.Wait()
+		select {
+		case err := <-drained:
+			t.Fatalf("WaitContext returned before follow-up synthesis finished: %v", err)
+		default:
+		}
+
+		close(secondSynthRelease)
+		synctest.Wait()
+		testutil.FailErr(t, "drain compaction and synthesis", <-drained)
+		if got := completed.Load(); got != 4 {
+			t.Fatalf("completed stages = %d, want 4", got)
+		}
+	})
+}
+
+func TestRunnerWaitContextHonorsCancellationDuringRescheduledWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRunner()
+		synthRelease := make(chan struct{})
+		followupRelease := make(chan struct{})
+
+		if !r.Synthesis.Start(t.Context(), "s1", func(ctx context.Context) {
+			<-synthRelease
+			r.Trigger(ctx, "s1", func(context.Context) {
+				<-followupRelease
+			})
+		}) {
+			t.Fatal("synthesis declined")
+		}
+		synctest.Wait()
+
+		waitCtx, cancel := context.WithCancel(t.Context())
+		drained := make(chan error, 1)
+		go func() { drained <- r.WaitContext(waitCtx) }()
+		synctest.Wait()
+
+		close(synthRelease)
+		synctest.Wait()
+		select {
+		case err := <-drained:
+			t.Fatalf("WaitContext returned before cancellation: %v", err)
+		default:
+		}
+
+		cancel()
+		synctest.Wait()
+		if err := <-drained; !errors.Is(err, context.Canceled) {
+			t.Fatalf("WaitContext after cancel = %v, want context.Canceled", err)
+		}
+		close(followupRelease)
+		r.Wait()
+	})
 }

@@ -1,0 +1,8 @@
+# SourceTextIdentityKind: stored in source_text_identity_ranges.kind.
+name: SourceTextIdentityKind
+go_package: lycaon/internal/db
+go_const_prefix: SourceTextIdentityKind
+description: Whether an identity range records inserted or deleted text.
+values:
+  - id: inserted
+  - id: deleted

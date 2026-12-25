@@ -3,9 +3,8 @@ id: WATCH_WAKE_NOT_ALLOWED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - watch
-    - watch_control
+  x-paintedwolf-tools:
+    - {argument: delivery}
 requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "WATCH_WAKE_NOT_ALLOWED"
 effect: block

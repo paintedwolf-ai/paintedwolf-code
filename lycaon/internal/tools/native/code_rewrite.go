@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/structrewrite"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -12,7 +13,7 @@ import (
 
 func codeRewritePatternTooBroad(path, operator, pattern string) error {
 	return &toolrejection.ToolReject{
-		Code: "CODE_REWRITE_PATTERN_TOO_BROAD",
+		Code: policycode.CodeRewritePatternTooBroad,
 		Data: map[string]any{
 			"path":     path,
 			"operator": operator,
@@ -53,7 +54,7 @@ func RewriteSource(ctx context.Context, path, lang, pattern, rewrite, content st
 		if errors.As(err, &invalid) {
 			return "", false, sourceview.PatternInvalid(path, err)
 		}
-		return "", false, &toolrejection.ToolReject{Code: "STRUCTURAL_APPLY_FAILED", Data: map[string]any{"path": path, "reason": err.Error()}}
+		return "", false, &toolrejection.ToolReject{Code: policycode.StructuralApplyFailed, Data: map[string]any{"path": path, "reason": err.Error()}}
 	}
 	if !res.Changed {
 		return content, false, nil

@@ -45,9 +45,11 @@ func TestCopyDoesNotChangeDecisionCode(t *testing.T) {
 	r := &Rule{ID: "X", Effect: oarcore.EffectBlock, Copy: Copy{What: "blocked {{ tool }}"}}
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "read"
-	a := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})
+	a, err := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})
+	testutil.FailErr(t, "decisionFromRule a", err)
 	r.Copy.What = "different {{ tool }}"
-	b := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})
+	b, err := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})
+	testutil.FailErr(t, "decisionFromRule b", err)
 	if a.Code != b.Code || a.Effect != b.Effect {
 		t.Fatalf("copy changed the decision: %#v vs %#v", a, b)
 	}
@@ -57,16 +59,10 @@ func TestCopyDoesNotChangeDecisionCode(t *testing.T) {
 }
 
 func TestOccurrenceFactDeclsPublishedInActivation(t *testing.T) {
-	tiers := bareFactTiers
-	for _, d := range occurrenceFactDecls {
-		if got := tiers[d.name]; got != d.tier {
-			t.Fatalf("bareFactTiers[%q] = %q, want %q", d.name, got, d.tier)
-		}
-	}
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "command"
 	gc.Session.WorkerLeg = true
-	act := activation(gc)
+	act := mustActivation(t, gc)
 	fields, ok := act["paintedwolf.capability_request_fields"].([]string)
 	if !ok || len(fields) == 0 {
 		t.Fatalf("paintedwolf.capability_request_fields = %#v, want non-empty []string", act["paintedwolf.capability_request_fields"])

@@ -12,21 +12,21 @@ import (
 )
 
 func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T) {
-	for _, phase := range []string{"prepared", "applying", "files_applied"} {
+	for _, phase := range []sessionstore.RewindStatus{sessionstore.RewindPrepared, sessionstore.RewindApplying, sessionstore.RewindFilesApplied} {
 		for _, originalPresent := range []bool{false, true} {
-			t.Run(phase+map[bool]string{false: "/original absent", true: "/original present"}[originalPresent], func(t *testing.T) {
+			t.Run(string(phase)+map[bool]string{false: "/original absent", true: "/original present"}[originalPresent], func(t *testing.T) {
 				mgr, journal, path := prepareJournalFixture(t)
-				if phase == "files_applied" {
+				if phase == sessionstore.RewindFilesApplied {
 					_, err := journal.Apply()
 					testutil.FailErr(t, "apply before interruption", err)
 				}
-				if phase == "applying" {
+				if phase == sessionstore.RewindApplying {
 					journal.Phase = sessioncheckpoint.PhaseApplying
 					testutil.FailErr(t, "record applying phase", journal.Write())
 				}
 				op := sessionstore.RewindOperation{ID: journal.ID, SessionID: journal.TranscriptID, AnchorMessageID: journal.AnchorMessageID, ProjectDir: journal.ProjectDir, InputDigest: rewindInputDigest(journal.TranscriptID, journal.AnchorMessageID)}
 				testutil.FailErr(t, "prepare receipt", mgr.rewindStore.PrepareRewind(t.Context(), op))
-				if phase != "prepared" {
+				if phase != sessionstore.RewindPrepared {
 					testutil.FailErr(t, "record phase", mgr.rewindStore.SetRewindPhase(t.Context(), op.ID, phase, ""))
 				}
 				before, err := os.ReadFile(journal.Path())
@@ -46,9 +46,9 @@ func TestRelocatedRewindRecoveryLeavesOriginalInstallationUntouched(t *testing.T
 				}
 				row, err := mgr.rewindStore.GetRewindOperation(t.Context(), op.ID)
 				testutil.FailErr(t, "read receipt", err)
-				wantStatus, wantBytes := "rolled_back", "after"
-				if phase == "files_applied" {
-					wantStatus, wantBytes = "committed", "before"
+				wantStatus, wantBytes := sessionstore.RewindRolledBack, "after"
+				if phase == sessionstore.RewindFilesApplied {
+					wantStatus, wantBytes = sessionstore.RewindCommitted, "before"
 				}
 				current, err := os.ReadFile(path)
 				testutil.FailErr(t, "read project", err)

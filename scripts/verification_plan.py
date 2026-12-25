@@ -18,6 +18,9 @@ PLATFORM_FLOOR = GO_MODULE / "internal" / "platformfloor" / "linux_floor.txt"
 SCHEDULER_ENV = {"PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET", "PW_TEST_EXECUTION_FD", "PW_TEST_RESOURCE_FD",
                  "PW_TEST_COMPLETION_FD",
                  "PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS", "PW_TEST_STAGE_PROGRESS",
+                 "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
+                 "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
+                 "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
                  "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
                  "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING"}
 # Verification is offline and fixtures are repository-local, so proxy routes stay
@@ -194,17 +197,25 @@ def catalog():
         # Catalog stages and invocations outside the catalog declare resources by Task name.
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
-        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "floor"}
-                or ("floor" in spec and (name not in {"go", "arch-lint:changes"} or spec.get("workers") != "shared"
+        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling"}
+                or ("floor" in spec and (name not in {"go", "arch-lint:changes", "coverage:changes"} or spec.get("workers") != "shared"
                                          or type(spec["floor"]) is not int or spec["floor"] < 1))
+                or ("ceiling" in spec and (spec.get("workers") != "shared"
+                                           or type(spec["ceiling"]) is not int or spec["ceiling"] < 2))
                 or not {"locks", "workers"}.issubset(spec) or spec.get("browser_artifacts", True) is not True
+                or ("continuable" in spec and (spec["continuable"] is not True or name not in value["tasks"]))
                 or not isinstance(spec["locks"], list) or not isinstance(spec.get("shared_locks", []), list)
                 or not all(isinstance(lock, str) and lock for lock in spec["locks"])
                 or not all(isinstance(lock, str) for lock in spec.get("shared_locks", []))
                 or not set(spec.get("shared_locks", [])).issubset(set(spec["locks"]) - {"*"})
                 or spec.get("progress", "log") not in ("log", "heartbeat")
                 or not (spec["workers"] in ("shared", "all")
-                        or type(spec["workers"]) is int and spec["workers"] > 0)):
+                        or (spec["workers"] == "quarter" and name == "thinmint")
+                        or type(spec["workers"]) is int and spec["workers"] > 0)
+                or (name == "thinmint" and (spec["workers"] != "quarter"
+                                            or "go" not in spec.get("shared_locks", [])
+                                            or "*" in spec["locks"]
+                                            or "floor" in spec or "ceiling" in spec))):
             raise ValueError(f"invalid resource recipe: {name}")
     return value
 
@@ -246,19 +257,21 @@ def valid_scheduling(scheduling):
 
 
 def valid_ready_drift(drift, names, drift_group):
-    """Each entry runs a declared stage when a change reaches its generator package or input globs; every
+    """Each entry runs a declared stage when a change reaches any generator package or input glob; every
     generator check of the drift gate has one, so a new generator cannot skip the fast tier."""
     if not isinstance(drift, dict):
         raise ValueError("ready_drift maps each check to what it runs and the inputs that select it")
     for name, entry in drift.items():
         entry = entry if isinstance(entry, dict) else {"invalid": entry}
-        run, inputs, generator = entry.get("run"), entry.get("inputs"), entry.get("generator", "./")
-        if (set(entry) - {"run", "generator", "inputs"} or not isinstance(run, list) or not run
+        run, inputs, generators = entry.get("run"), entry.get("inputs"), entry.get("generators", [])
+        if (set(entry) - {"run", "generators", "inputs"} or not isinstance(run, list) or not run
                 or not all(isinstance(item, str) and item for item in run) or run[0] not in names
                 or not isinstance(inputs, list) or not inputs
                 or not all(isinstance(item, str) and item for item in inputs)
-                or not isinstance(generator, str) or not generator.startswith("./")):
-            raise ValueError(f"ready_drift {name} needs a declared stage to run, input globs, and a ./ generator")
+                or not isinstance(generators, list) or ("generators" in entry and not generators)
+                or not all(isinstance(path, str) and path.startswith("./") and len(path) > 2 for path in generators)
+                or len(set(generators)) != len(generators)):
+            raise ValueError(f"ready_drift {name} needs a declared stage, input globs and distinct ./ generator paths")
     single = {entry["run"][0] for entry in drift.values() if len(entry["run"]) == 1}
     missing = sorted(stage for stage in drift_group if stage.startswith("codegen:") and stage not in single)
     if missing:
@@ -295,22 +308,26 @@ def valid_fuzz(fuzz):
                     for package, targets in fuzz["targets"].items()))
 
 
-def named_test_pattern(reference):
-    """Resolve a recipe's named test list for both execution and tier coverage."""
+def named_tests(reference):
+    """A recipe's named test list for both execution and tier coverage: its packages and its -run pattern."""
     recipe, _, selection = reference.partition("/")
     recipes = json.loads(CATALOG.read_text())["go"]
     declared = recipes.get(recipe, {}).get("named_selectors", {}).get(selection, {})
-    tests = declared.get("tests")
+    tests, packages = declared.get("tests"), declared.get("packages")
     if (not isinstance(tests, list) or not tests
             or not all(isinstance(test, str) and re.fullmatch(r"Test[A-Za-z0-9_]+", test) for test in tests)
             or len(tests) != len(set(tests))):
         raise ValueError(f"{reference!r} must name a selection of distinct top-level Go tests")
-    return "^(" + "|".join(tests) + ")$"
+    if (not isinstance(packages, list) or not packages
+            or not all(isinstance(package, str) and re.fullmatch(r"\./[\w/-]+", package) for package in packages)
+            or len(packages) != len(set(packages))):
+        raise ValueError(f"{reference!r} must name the distinct ./ packages that define its tests")
+    return packages, "^(" + "|".join(tests) + ")$"
 
 
 def go_selection(arguments, target):
     """Validate flags; `shareable` records whether the package outcomes can serve other requests in a batch."""
-    packages, flags = [], []
+    packages, named, flags = [], [], []
     shareable = True
     index = 0
     while index < len(arguments):
@@ -323,7 +340,8 @@ def go_selection(arguments, target):
             name = arg.partition("=")[0]
             if name == "--named-tests":
                 index, reference = flag_value(arguments, index, target)
-                flags.append("-run=" + named_test_pattern(reference))
+                named, pattern = named_tests(reference)
+                flags.append("-run=" + pattern)
             elif name in VALUE_FLAGS or name in EXCLUSIVE_GO_FLAGS - {"-failfast"}:
                 index, value = flag_value(arguments, index, target)
                 if name in GO_VALUES and not GO_VALUES[name][0].fullmatch(value):
@@ -337,7 +355,10 @@ def go_selection(arguments, target):
             if name in EXCLUSIVE_GO_FLAGS:
                 shareable = False
         index += 1
-    return {"packages": sorted(set(packages)), "flags": flags, "shareable": shareable}
+    if named and packages:
+        raise ValueError(f"{target}: --named-tests runs the packages its list declares; {' '.join(packages)} "
+                         "cannot be added. No verification was queued")
+    return {"packages": sorted({*packages, *named}), "flags": flags, "shareable": shareable}
 
 
 def package_prefix(pattern):

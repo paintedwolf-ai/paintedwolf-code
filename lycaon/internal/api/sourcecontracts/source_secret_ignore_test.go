@@ -20,7 +20,7 @@ import (
 )
 
 func TestComparisonRefreshesWithdrawnSecretException(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{7}, 32))
 	testutil.FailErr(t, "fingerprinter", err)

@@ -23,6 +23,7 @@ const (
 	NativeTools         = PlatformTools + "/native-tools.yaml"
 	NativeOperations    = PlatformTools + "/native-operations.yaml"
 	LycaonTools         = PlatformTools + "/lycaon-tools.yaml"
+	RecordRelations     = PlatformTools + "/record-relations.yaml"
 	ToolSchemasDir      = PlatformTools + "/schemas"
 	ToolProfilesDir     = PlatformTools + "/profiles"
 	PlatformShared      = Platform + "/shared"
@@ -38,11 +39,14 @@ const (
 
 	// CapabilityRequestFields holds the capability_request field schemas tools share.
 	CapabilityRequestFields = PlatformTools + "/capability-request-fields.yaml"
+	// WireBodyFields names the tool-result fields that carry body text.
+	WireBodyFields = PlatformTools + "/wire-body-fields.yaml"
 	// SkillHostResources renders the host-resource header of a gated skill.
 	SkillHostResources = PlatformHost + "/skill-host-resources.md"
 
 	// Platform host shells — operator YAML each subsystem reads by a fixed path.
 	Providers           = PlatformHost + "/providers.yaml"
+	ProviderKinds       = PlatformHost + "/provider-kinds.yaml"
 	CredentialStoreRead = PlatformHost + "/credential-store-read.yaml"
 	PricingSources      = PlatformHost + "/pricing-sources.yaml"
 	ModelPolicy         = PlatformHost + "/model-policy.yaml"
@@ -54,14 +58,19 @@ const (
 	CoordinatorSurface  = PlatformHost + "/coordinator-surfaces.yaml"
 	Decisions           = PlatformHost + "/decisions.yaml"
 	DecisionRelease     = PlatformHost + "/decision-release.json"
+	DecisionHeads       = PlatformHost + "/decision-heads.json"
 	SurfaceProfiles     = PlatformHost + "/surface-profiles.yaml"
 	DistroMCP           = PlatformHost + "/distro-mcp.yaml"
 	MCPRecipes          = PlatformHost + "/mcp-recipes.yaml"
 	HostResources       = PlatformHost + "/host-resources.yaml"
 	PathScopes          = PlatformHost + "/path-scopes.yaml"
+	PythonExamples      = PlatformHost + "/python-examples.yaml"
+	PythonGuidance      = PlatformHost + "/python-guidance.yaml"
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
 	ReaderFacts         = PlatformHost + "/reader-facts.yaml"
+	PolicyVocabulary    = PlatformHost + "/policy-vocabulary.yaml"
+	RetiredPolicyCodes  = PlatformHost + "/retired-policy-codes.yaml"
 	RenderBudgets       = PlatformHost + "/render-budgets.yaml"
 	SourceParsing       = PlatformHost + "/source-parsing.yaml"
 	SessionLimits       = PlatformHost + "/session.yaml"
@@ -73,6 +82,7 @@ const (
 	ModelContextWindow  = PlatformHost + "/model-context-windows.yaml"
 	Review              = PlatformHost + "/review.yaml"
 	FileBriefing        = PlatformHost + "/file-briefing.yaml"
+	ReaderFreeTemplates = PlatformHost + "/reader-free-templates.yaml"
 	Summarize           = PlatformHost + "/summarize.yaml"
 	AnchorsDir          = PlatformHost + "/anchors"
 	AnchorCatalog       = AnchorsDir + "/catalog.yaml"
@@ -109,12 +119,14 @@ const (
 	// SecretPlaceholders lists documented example credentials the outbound
 	// screen never treats as a secret.
 	SecretPlaceholders = SecurityHost + "/secret-placeholders.yaml"
+	// CredentialFiles lists the project file globs that hold credentials.
+	CredentialFiles = SecurityHost + "/credential-files.yaml"
 	// SecretOCRConfusions lists character equivalence classes tolerated when
 	// screening OCR-recognized text for secrets.
 	SecretOCRConfusions = SecurityHost + "/secret-ocr-confusions.yaml"
-	// SecretURLParameters names the URL query parameters whose values are
-	// credentials.
-	SecretURLParameters = SecurityHost + "/secret-url-parameters.yaml"
+	// CredentialNames names the fields and URL query parameters whose values
+	// are credentials.
+	CredentialNames = SecurityHost + "/credential-names.yaml"
 	// PrivateGitConfig is the allowlist of source config keys a worker's
 	// private Git repository keeps.
 	PrivateGitConfig = SecurityHost + "/private-git-config.yaml"
@@ -130,12 +142,15 @@ const (
 	// SourceDirectoryPriority orders catalog discovery and names the trees a
 	// recursive expansion leaves closed, without excluding paths.
 	SourceDirectoryPriority Rel = "runtime/source/directory-priority.yaml"
+	// GrammarSupport declares product support for registered grammars.
+	GrammarSupport Rel = "runtime/source/grammars.yaml"
 
 	ScannersDir          Rel = "runtime/scanners"
 	BundledScanners          = ScannersDir + "/bundled-manifest.yaml"
 	ScannerGates             = ScannersDir + "/gates.yaml"
 	OpengrepGates            = ScannersDir + "/opengrep-gates.yaml"
 	ScanExcludes             = ScannersDir + "/scan-excludes.yaml"
+	DependencyLockfiles      = ScannersDir + "/dependency-lockfiles.yaml"
 	ScanHints                = ScannersDir + "/scan-hints.yaml"
 	ScanIgnores              = ScannersDir + "/ignores.yaml"
 	SecurityScanners         = ScannersDir + "/security-scanners.yaml"
@@ -149,6 +164,7 @@ const (
 
 	// Runtime, non-scanner.
 	ModelRoleExclusions  Rel = "runtime/model-role-exclusions.yaml"
+	ModelFeedExclusions  Rel = "runtime/model-feed-exclusions.yaml"
 	SearchGrammar        Rel = "runtime/search/grammar.json"
 	StorageDensity       Rel = "runtime/storage/density.yaml"
 	StorageDebug         Rel = "runtime/storage/debug.yaml"
@@ -164,6 +180,7 @@ const (
 
 	// Plan pack.
 	PlanBlueprintFields = StockPacks + "/plan/host/plan-blueprint-fields.yaml"
+	PlanMilestones      = StockPacks + "/plan/host/plan-milestones.yaml"
 
 	// GitEnginePin is the pinned Git toolchain descriptor.
 	GitEnginePin Rel = "gitengine/pin.yaml"
@@ -185,6 +202,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	EvidenceKinds:       {},
 	PlatformFlows + "/" + WorkflowRegistryFile: {},
 	Providers:                {},
+	ProviderKinds:            {},
 	PricingSources:           {},
 	ModelPolicy:              {},
 	Compaction:               {},
@@ -199,9 +217,13 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	MCPRecipes:               {},
 	HostResources:            {},
 	PathScopes:               {},
+	PythonExamples:           {},
+	PythonGuidance:           {},
 	UserPath:                 {},
 	PromptBudgets:            {},
 	ReaderFacts:              {},
+	PolicyVocabulary:         {},
+	RetiredPolicyCodes:       {},
 	RenderBudgets:            {},
 	SourceParsing:            {},
 	SessionLimits:            {},
@@ -213,6 +235,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	ModelContextWindow:       {},
 	Review:                   {},
 	FileBriefing:             {},
+	ReaderFreeTemplates:      {},
 	Summarize:                {},
 	AnchorCatalog:            {},
 	OARProfile:               {},
@@ -230,12 +253,14 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	PackageRegistries:        {},
 	SecretPlaceholders:       {},
 	SecretOCRConfusions:      {},
-	SecretURLParameters:      {},
+	CredentialFiles:          {},
+	CredentialNames:          {},
 	PrivateGitConfig:         {},
 	WebResearchProviders:     {},
 	WebResearchLimits:        {},
 	ImplementDefaultSpawn:    {},
 	PlanBlueprintFields:      {},
+	PlanMilestones:           {},
 	SecretMintDefaults:       {},
 	SecretMintAssignments:    {},
 	SecretMintFixtures:       {},

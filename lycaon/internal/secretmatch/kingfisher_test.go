@@ -10,13 +10,13 @@ import (
 
 func TestKingfisherRuleScreensOutboundAndScansAtRest(t *testing.T) {
 	const ai71Key = "ai71-api-7c12f4e9-4b3d-4a1e-8c72-5d91a6b7c8d9"
-	matcher, err := BuildMatcher(Bundled())
+	matcher, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher with Kingfisher", err)
 	if hits := matcher.Screen(ai71Key); !hasRule(hits, "kingfisher.ai71.1") {
 		t.Fatalf("Kingfisher-only outbound shape did not match: %#v", hits)
 	}
 
-	profile, err := BuildScannerProfile(Bundled())
+	profile, err := BuildScannerProfile()
 	testutil.FailErr(t, "BuildScannerProfile with Kingfisher", err)
 	if _, ok := profile.Config().Rules["kingfisher.ai71.1"]; !ok {
 		t.Fatal("at-rest profile is missing Kingfisher rule")

@@ -6,16 +6,100 @@ import base64
 import json
 from pathlib import PurePosixPath
 import re
+from typing import TypedDict
 from urllib.parse import urlsplit
 
-from linux_release.nix_closure_notices import SYSTEMS
-from release_semver import parse
+from release_semver import publication_channels, release_channels, parse
 
-PLATFORMS = {"darwin-aarch64": ("darwin", "aarch64", {"dmg"}),
-             "linux-x86_64": ("linux", "x86_64", {"deb", "rpm", "pkg.tar.zst"}),
-             "linux-aarch64": ("linux", "aarch64", {"deb", "rpm", "pkg.tar.zst"}),
-             "windows-x86_64": ("windows", "x86_64", {"exe"})}
-ARTIFACT = {"file", "url", "sha256", "bytes", "content_type"}
+from .platforms import supported_platforms
+from linux_release.support_matrix import machines, package_extensions
+
+
+class Artifact(TypedDict):
+    file: str
+    url: str
+    sha256: str
+    bytes: int
+    content_type: str
+
+
+class Repository(TypedDict):
+    family: str
+    architecture: str
+    channel: str
+    generation: str
+    inventory_sha256: str
+    activation_sha256: str
+    base_url: str
+    signing_generation: int
+    key_fingerprint: str
+    setup: Artifact
+    public_key: Artifact
+
+
+class CacheClosure(TypedDict):
+    system: str
+    store_path: str
+    nar_sha256: str
+
+
+class EnabledCache(TypedDict):
+    enabled: bool
+    base_url: str
+    public_keys: list[str]
+    admission_sha256: str
+    closures: list[CacheClosure]
+
+
+class NixSource(TypedDict):
+    git_url: str
+    commit: str
+    flake_lock_sha256: str
+
+
+class DistributionSource(TypedDict):
+    repository: str
+    commit: str
+    tree: str
+    catalog_sha256: str
+
+
+class DistributionPlatform(TypedDict):
+    os: str
+    architecture: str
+    update_owner: str
+    packages: dict[str, Artifact]
+
+
+class DistributionRequest(TypedDict):
+    mode: str
+    version: str
+    origin: str
+    source_commit: str
+    source_tree: str
+    controller_commit: str
+    signing_generation: int
+    package_content_types: dict[str, str]
+    repositories: list[Repository]
+    nix: dict | None
+
+
+class DistributionDocument(TypedDict):
+    schema_version: int
+    kind: str
+    mode: str
+    version: str
+    channel: str
+    notes: str
+    pub_date: str
+    origin: str
+    source: DistributionSource
+    controller_commit: str
+    updater_manifest_sha256: str
+    signing_generation: int
+    platforms: dict[str, DistributionPlatform]
+    repositories: list[Repository]
+    nix: dict | None
 
 
 def require(condition, message):
@@ -60,7 +144,7 @@ def url(value, origin):
 
 
 def artifact(row, origin):
-    exact(row, ARTIFACT)
+    exact(row, Artifact.__required_keys__)
     require(isinstance(row["file"], str) and re.fullmatch(r"[A-Za-z0-9+._~-]+", row["file"]),
             "invalid distribution artifact name")
     url(row["url"], origin)
@@ -72,10 +156,9 @@ def artifact(row, origin):
 
 
 def repository(row, origin, channel):
-    exact(row, {"family", "architecture", "channel", "generation", "inventory_sha256", "activation_sha256",
-                "base_url", "signing_generation", "key_fingerprint", "setup", "public_key"})
-    require(row["family"] in {"deb", "rpm", "pacman"} and row["architecture"] in {"both", "x86_64", "aarch64"}
-            and row["channel"] in {"stable", "preview"} and (channel == "stable" or row["channel"] == "preview"),
+    exact(row, Repository.__required_keys__)
+    require(row["family"] in package_extensions() and row["architecture"] in {"both", *machines()}
+            and channel in release_channels() and row["channel"] in publication_channels(channel),
             "invalid distribution repository selection")
     require(isinstance(row["generation"], str) and re.fullmatch(r"[A-Za-z0-9._-]+", row["generation"]),
             "invalid repository generation")
@@ -94,7 +177,7 @@ def nix(value, origin, commit):
     if value is None:
         return
     exact(value, {"source", "cache"})
-    exact(value["source"], {"git_url", "commit", "flake_lock_sha256"})
+    exact(value["source"], NixSource.__required_keys__)
     require(value["source"]["commit"] == commit
             and value["source"]["git_url"] == "github:paintedwolf-ai/paintedwolf-code/" + commit,
             "Nix source must select the exact Git revision")
@@ -104,7 +187,7 @@ def nix(value, origin, commit):
     if not cache["enabled"]:
         exact(cache, {"enabled"})
         return
-    exact(cache, {"enabled", "base_url", "public_keys", "admission_sha256", "closures"})
+    exact(cache, EnabledCache.__required_keys__)
     url(cache["base_url"], origin)
     digest(cache["admission_sha256"])
     require(isinstance(cache["public_keys"], list) and cache["public_keys"]
@@ -117,8 +200,8 @@ def nix(value, origin, commit):
     require(isinstance(cache["closures"], list) and cache["closures"], "Nix cache omits its admitted closures")
     systems = set()
     for closure in cache["closures"]:
-        exact(closure, {"system", "store_path", "nar_sha256"})
-        require(closure["system"] in SYSTEMS.values() and closure["system"] not in systems
+        exact(closure, CacheClosure.__required_keys__)
+        require(closure["system"] in {row["nix_system"] for row in machines().values()} and closure["system"] not in systems
                 and isinstance(closure["store_path"], str)
                 and re.fullmatch(r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+", closure["store_path"]),
                 "invalid Nix cache closure identity")
@@ -127,9 +210,7 @@ def nix(value, origin, commit):
 
 
 def validate(document):
-    exact(document, {"schema_version", "kind", "mode", "version", "channel", "notes", "pub_date", "origin",
-                     "source", "controller_commit", "updater_manifest_sha256", "signing_generation", "platforms",
-                     "repositories", "nix"})
+    exact(document, DistributionDocument.__required_keys__)
     require(type(document["schema_version"]) is int and document["schema_version"] == 1
             and document["kind"] == "painted-wolf-distribution" and document["mode"] in {"production", "rehearsal"},
             "unsupported distribution document")
@@ -143,7 +224,7 @@ def validate(document):
     if document["mode"] == "production":
         require(origin == "https://downloads.paintedwolf.dev", "production distribution requires its maintained origin")
     source = document["source"]
-    exact(source, {"repository", "commit", "tree", "catalog_sha256"})
+    exact(source, DistributionSource.__required_keys__)
     require(source["repository"] == "https://github.com/paintedwolf-ai/paintedwolf-code", "foreign distribution source")
     for name in ("commit", "tree"):
         digest(source[name], 40)
@@ -154,13 +235,13 @@ def validate(document):
             "invalid distribution signing generation")
     require(isinstance(document["platforms"], dict) and document["platforms"], "distribution omits public platforms")
     for key, row in document["platforms"].items():
-        require(key in PLATFORMS, "unknown canonical distribution platform")
-        exact(row, {"os", "architecture", "update_owner", "packages"})
-        system, architecture, extensions = PLATFORMS[key]
-        require((row["os"], row["architecture"]) == (system, architecture)
-                and row["update_owner"] == ("package_manager" if system == "linux" else "application"),
+        require(key in supported_platforms(), "unknown canonical distribution platform")
+        exact(row, DistributionPlatform.__required_keys__)
+        rule = supported_platforms()[key]
+        require((row["os"], row["architecture"]) == (rule["goos"], rule["artifact_arch"])
+                and row["update_owner"] == ("package_manager" if rule["updater_extension"] is None else "application"),
                 "distribution platform ownership differs from its canonical identity")
-        require(isinstance(row["packages"], dict) and row["packages"] and set(row["packages"]) <= extensions,
+        require(isinstance(row["packages"], dict) and row["packages"] and set(row["packages"]) <= set(rule["package_extensions"]),
                 "invalid distribution package family")
         for extension, package in row["packages"].items():
             artifact(package, origin)
@@ -175,6 +256,6 @@ def validate(document):
         require(identity not in identities, "distribution repeats repository authority")
         identities.add(identity)
     nix(document["nix"], origin, source["commit"])
-    if any(key.startswith("linux-") for key in document["platforms"]):
+    if any(supported_platforms()[key]["goos"] == "linux" for key in document["platforms"]):
         require(document["nix"] is not None, "public Linux distribution requires its exact Nix source")
     return document

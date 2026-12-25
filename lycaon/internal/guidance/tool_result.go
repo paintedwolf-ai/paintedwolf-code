@@ -3,13 +3,14 @@ package guidance
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ComposeToolResult builds the wire ToolResult from stated facts.
 // It does not interpret the body.
-func ComposeToolResult(content string, facts ToolResultFacts, hints *HintConfig) *api.ToolResult {
+func ComposeToolResult(content string, facts ToolResultFacts) *api.ToolResult {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return nil
@@ -17,9 +18,9 @@ func ComposeToolResult(content string, facts ToolResultFacts, hints *HintConfig)
 	return &api.ToolResult{
 		Content:      content,
 		Outcome:      facts.Resolution(),
-		Codes:        append([]string(nil), facts.Codes...),
+		Codes:        policycode.Strings(facts.Codes),
 		Feedback:     feedbackForFacts(facts),
-		UiVisibility: UiVisibilityForCode(hints, facts.PrimaryCode()),
+		UiVisibility: facts.PrimaryCode().UIVisibility(),
 	}
 }
 
@@ -31,8 +32,8 @@ func feedbackForFacts(facts ToolResultFacts) []api.ToolFeedback {
 		seen[item.Code] = true
 	}
 	for _, code := range facts.Codes {
-		if !seen[code] {
-			out = append(out, api.ToolFeedback{Code: code})
+		if !seen[code.String()] {
+			out = append(out, api.ToolFeedback{Code: code.String()})
 		}
 	}
 	return out
@@ -42,11 +43,7 @@ func feedbackForFacts(facts ToolResultFacts) []api.ToolFeedback {
 // task dispatch, or an instruction that admits a new round. That result is
 // where the round's completion lands.
 func StartsWorkerRound(toolName string) bool {
-	switch strings.TrimSpace(strings.ToLower(toolName)) {
-	case "task", "delegate_dispatch", "instruct_worker":
-		return true
-	}
-	return false
+	return toolcontract.IsClass(toolName, toolcontract.ClassStartsWorkerRound)
 }
 
 // ApplyTaskDispatchMetadata stamps producer-stated worker identity.
@@ -63,37 +60,4 @@ func ApplyTaskDispatchMetadata(toolName string, tr *api.ToolResult, dispatch *ap
 	tr.Dispatch = &copy
 	// Worker dispatches remain visible in parent chat.
 	tr.UiVisibility = api.ToolResultUiVisibilityNormal
-}
-
-// UiVisibilityForCode classifies a raised code for quiet mode.
-func UiVisibilityForCode(hints *HintConfig, code string) api.ToolResultUiVisibility {
-	switch code {
-	case "", approvaloutcome.CodeApprovalDenied, approvaloutcome.CodeApprovalExpired, approvaloutcome.CodeApprovalCanceled:
-		return api.ToolResultUiVisibilityNormal
-	}
-	if hints != nil {
-		if entry, ok := hints.HintCodes[code]; ok {
-			return uiVisibilityForEntry(entry)
-		}
-	}
-	// A structured code with no registry row defaults to benign.
-	return api.ToolResultUiVisibilityBenign
-}
-
-func uiVisibilityForEntry(entry HintEntry) api.ToolResultUiVisibility {
-	category := strings.ToLower(strings.TrimSpace(entry.Category))
-	severity := strings.ToLower(strings.TrimSpace(entry.Severity))
-	emit := strings.ToLower(strings.TrimSpace(entry.Emit))
-
-	switch {
-	case category == "informational" || category == "advisory" || category == "expected_behavior":
-		return api.ToolResultUiVisibilityBenign
-	case severity == "info" || severity == "warning":
-		return api.ToolResultUiVisibilityBenign
-	case strings.HasPrefix(emit, "guard:"):
-		// Quiet chrome regardless of category/severity.
-		return api.ToolResultUiVisibilityBenign
-	default:
-		return api.ToolResultUiVisibilityNormal
-	}
 }

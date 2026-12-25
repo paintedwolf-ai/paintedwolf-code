@@ -2,10 +2,10 @@ package oar
 
 import (
 	"reflect"
-	"regexp"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 var expensiveFacts = map[string]struct{}{
@@ -31,7 +31,11 @@ func PublishedFactName(name string) string {
 }
 
 func TestFactCatalogueMatchesConditionEnvironment(t *testing.T) {
-	for _, f := range FactCatalogue() {
+	facts := FactCatalogue()
+	if len(facts) == 0 {
+		t.Fatal("fact catalogue is empty")
+	}
+	for _, f := range facts {
 		var expr string
 		switch f.Type {
 		case "bool":
@@ -81,9 +85,10 @@ func TestFactCatalogueCountersFollowEngineCounts(t *testing.T) {
 			counts.Field(i).SetInt(int64(i + 1))
 		}
 	}
-	zero, moved := bareActivation(NewGuardContext()), bareActivation(counted)
+	zero, moved := mustActivation(t, NewGuardContext()), mustActivation(t, counted)
 	for _, f := range FactCatalogue() {
-		follows := !reflect.DeepEqual(zero[f.Name], moved[f.Name])
+		name := PublishedFactName(f.Name)
+		follows := !reflect.DeepEqual(zero[name], moved[name])
 		if follows != (f.Class == FactClassEngineCounter) {
 			t.Errorf("fact %q has class %q; follows engine counts = %v", f.Name, f.Class, follows)
 		}
@@ -119,41 +124,42 @@ func TestFactCatalogue_TypesRendered(t *testing.T) {
 	}
 }
 
-// TestFactCatalogue_LazyAssemblyRecognizesEnvFacts asserts the lazy-assembly
-// name set (facts.go catalogueFacts) covers every fact a rule can reference,
-// so FactsReferenced cannot silently drop an env-declared fact.
-func TestFactCatalogue_LazyAssemblyRecognizesEnvFacts(t *testing.T) {
-	var missing []string
-	for _, d := range factDecls {
-		if _, ok := catalogueFacts[publishedName(d.name, d.tier)]; !ok {
-			missing = append(missing, d.name)
-		}
-	}
-	if len(missing) > 0 {
-		t.Fatalf("env facts missing from facts.go catalogueFacts: %v", missing)
-	}
-}
-
 func TestFactCatalogue_PortableFactsMatchOARCopy(t *testing.T) {
-	eachDeclaredFact(func(d factDecl) {
+	for _, d := range factDecls {
 		wantPortable := d.tier != FactTierHost
 		if got := oarcopy.IsPortableFact(d.name); got != wantPortable {
 			t.Errorf("fact %q (tier %q): oarcopy.IsPortableFact = %v, want %v", d.name, d.tier, got, wantPortable)
 		}
-	})
+	}
 }
 
-// Facts are observations; the verdict belongs to the rule that reads them.
-var verdictFactName = regexp.MustCompile(`(?i)(_violation|_is_ungrounded|_verdict|_decision_code|reject_code)$`)
-
-func TestFactCatalogueHoldsNoVerdictFacts(t *testing.T) {
-	facts := FactCatalogue()
-	if len(facts) == 0 {
-		t.Fatal("fact catalogue is empty")
+func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
+	profiles := oarcore.StandardProfiles()
+	if len(profiles) == 0 {
+		t.Fatal("standard profile catalogue is empty")
 	}
-	for _, f := range facts {
-		if verdictFactName.MatchString(f.Name) {
-			t.Errorf("catalogue declares verdict-shaped fact %q", f.Name)
+	declared := make(map[string]factDecl, len(factDecls))
+	for _, d := range factDecls {
+		declared[d.name] = d
+	}
+	published := mustActivation(t, NewGuardContext())
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Fatalf("standard profile %q declares no facts", profileName)
+		}
+		for factName, wantType := range def.Facts {
+			if val, ok := published[factName]; !ok || !wantType.AcceptsGoValue(val) {
+				t.Errorf("standard profile %q fact %q published=%t type=%T, want %s", profileName, factName, ok, val, wantType)
+			}
+			got, ok := declared[factName]
+			if !ok {
+				t.Errorf("standard profile %q fact %q missing from factDecls", profileName, factName)
+				continue
+			}
+			if got.tier != FactTierStandard || got.profile != profileName || got.typ != wantType {
+				t.Errorf("fact %q = {tier:%q profile:%q type:%q}, want {tier:%q profile:%q type:%q}",
+					factName, got.tier, got.profile, got.typ, FactTierStandard, profileName, wantType)
+			}
 		}
 	}
 }

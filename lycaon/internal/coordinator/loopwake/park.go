@@ -8,7 +8,8 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,14 +21,15 @@ const (
 
 // parkRequest is one call parking its turn on the session's wait lease.
 type parkRequest struct {
-	operation      string
-	reason         string
-	until          time.Time
-	untilComplete  bool
-	conditions     []awaitstore.Condition
-	triggers       []WaitTrigger
-	processHandles []string
-	workerHandles  []string
+	operation       string
+	reason          string
+	until           time.Time
+	untilComplete   bool
+	conditions      []awaitstore.Condition
+	triggers        []WaitTrigger
+	processHandles  []string
+	workerHandles   []string
+	generationGuard *awaitstore.ParentGenerationGuard
 }
 
 // park arms the session's single wait lease for the calling turn and ends the
@@ -39,12 +41,17 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 	var lease awaitstore.Lease
 	if store := l.durableWaitStore(); store != nil {
 		var err error
-		lease, err = store.Arm(ctx, awaitstore.Lease{
+		toArm := awaitstore.Lease{
 			SessionID: sessionID, RootSessionID: rootSessionID(tctx), ProjectID: tctx.Identity.ProjectID,
 			ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, WorkerJobID: tctx.Identity.WorkerJobID,
 			ProfileID: tctx.Identity.Agent, Deadline: request.until, UntilComplete: request.untilComplete, Conditions: request.conditions,
 			LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...), Reason: request.reason,
-		})
+		}
+		if request.generationGuard != nil {
+			lease, err = store.ArmIfGeneration(ctx, toArm, *request.generationGuard)
+		} else {
+			lease, err = store.Arm(ctx, toArm)
+		}
 		if err != nil {
 			return awaitstore.Lease{}, err
 		}
@@ -60,12 +67,34 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 		// The durable worker queue schedules its own deadline.
 		triggers = removeWaitTrigger(triggers, WaitTriggerTimer)
 	}
+	holdKind := SleepHoldExplicitWait
+	trigger := "wait_tool"
+	if _, isProgram := leaseProgram(lease); isProgram {
+		holdKind = SleepHoldParkedProgram
+		trigger = "program_park"
+	}
 	l.Waits.enterSleep(ctx, sessionID, sleepArm{
 		until: request.until, untilComplete: request.untilComplete, reason: request.reason, triggers: triggers,
 		processHandles: request.processHandles, workerHandles: request.workerHandles, mover: SleepMoverHost,
-		caller: waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
+		caller:   waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
+		holdKind: holdKind,
+		trigger:  trigger,
+		leaseID:  lease.ID,
 	})
 	l.Waits.MarkWaitCalled(sessionID)
+	if cr := l.cacheRefreshManager(); cr != nil {
+		agentID := parkAgentID(tctx)
+		if lease.ID != "" {
+			cr.TransferToPark(cacherefresh.Lease{
+				SessionID: sessionID,
+				AgentID:   agentID,
+				LeaseID:   lease.ID,
+				Triggers:  mapParkTriggersToCacheRefresh(ctx, l.Facts, sessionID, request.conditions, triggers),
+			})
+		} else {
+			cr.DropHandoff(sessionID, agentID)
+		}
+	}
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = lease.ID
 		tctx.Effects.Out.Completion = &api.ToolCompletion{
@@ -87,6 +116,7 @@ var _ tools.ProgramParking = ProgramParking{}
 type parkedProgram struct {
 	loop        *WaitSubscriptions
 	sessionID   string
+	agentID     string
 	workerJobID string
 	programID   string
 	toolCallID  string
@@ -111,7 +141,7 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 		return nil, tools.ErrParkUnavailable
 	}
 	parked := &parkedProgram{
-		loop: l, sessionID: sessionID, workerJobID: strings.TrimSpace(tctx.Identity.WorkerJobID),
+		loop: l, sessionID: sessionID, agentID: parkAgentID(tctx), workerJobID: strings.TrimSpace(tctx.Identity.WorkerJobID),
 		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, interrupt: park.Interrupt,
 	}
 	parked.armed.Lock()
@@ -152,7 +182,7 @@ type parkedEvent struct {
 
 // Settle resolves the lease on the program's end and starts the resume.
 func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
-	winner := programWinner(p.programID, "completed", result)
+	winner := programWinner(p.programID, awaitstore.OutcomeCompleted, result)
 	if err != nil {
 		winner.Outcome, winner.Report = "failed", err.Error()
 	}
@@ -188,7 +218,7 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 		p.finish(*pending)
 		return err
 	}
-	winner := programWinner(p.programID, "refused", promoted.Result)
+	winner := programWinner(p.programID, awaitstore.OutcomeRefused, promoted.Result)
 	winner.Handle = promoted.Handle
 	delivered = p.finish(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
 	return err
@@ -216,6 +246,14 @@ func (p *parkedProgram) acceptEvent(event parkedEvent) bool {
 
 func (p *parkedProgram) finish(event parkedEvent) bool {
 	store, lease := p.loop.durableWaitStore(), p.lease()
+	if cr := p.loop.cacheRefreshManager(); cr != nil {
+		if lease.ID != "" {
+			cr.SettleLease(p.sessionID, p.agentID, lease.ID)
+		}
+		if event.interrupt {
+			cr.CancelSession(p.sessionID)
+		}
+	}
 	if !event.interrupt {
 		won := false
 		if store != nil {
@@ -227,7 +265,7 @@ func (p *parkedProgram) finish(event parkedEvent) bool {
 		}
 		return won
 	}
-	winner := programWinner(p.programID, "interrupted", p.interrupt(event.ctx))
+	winner := programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
 	if store != nil {
 		_, _ = store.SettleLease(event.ctx, lease.ID, "interrupted", winner)
 	}
@@ -242,11 +280,74 @@ func (p *parkedProgram) lease() awaitstore.Lease {
 	return awaitstore.Lease{ID: p.LeaseID(), SessionID: p.sessionID, WorkerJobID: p.workerJobID, ToolCallID: p.toolCallID}
 }
 
+func parkAgentID(tctx tools.ToolContext) string {
+	if agent := strings.TrimSpace(tctx.Identity.Agent); agent != "" {
+		return agent
+	}
+	return "coordinator"
+}
+
+func (l *WaitSubscriptions) settleRefreshLease(lease awaitstore.Lease) {
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.SettleLease(lease.SessionID, leaseAgentID(lease), lease.ID)
+	}
+}
+
+func leaseAgentID(lease awaitstore.Lease) string {
+	if agent := strings.TrimSpace(lease.ProfileID); agent != "" {
+		return agent
+	}
+	return "coordinator"
+}
+
+func mapWaitTriggerToCacheRefresh(tr WaitTrigger) cacherefresh.WaitTriggerKind {
+	switch tr {
+	case WaitTriggerProgramDone:
+		return cacherefresh.TriggerSessionProgram
+	case WaitTriggerProcessDone:
+		return cacherefresh.TriggerLocalProcess
+	case WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle:
+		return cacherefresh.TriggerWorkerCompletion
+	case WaitTriggerTimer:
+		return cacherefresh.TriggerGenericTimer
+	case WaitTriggerWatchMatch:
+		return cacherefresh.TriggerWatch
+	case WaitTriggerHTTPReady, WaitTriggerPortReady:
+		return cacherefresh.TriggerHTTPPortReadiness
+	default:
+		return cacherefresh.TriggerExternalWait
+	}
+}
+
+func mapParkTriggersToCacheRefresh(ctx context.Context, facts *SessionFacts, sessionID string, conditions []awaitstore.Condition, triggers []WaitTrigger) []cacherefresh.WaitTriggerKind {
+	var out []cacherefresh.WaitTriggerKind
+	if len(conditions) > 0 {
+		out = make([]cacherefresh.WaitTriggerKind, 0, len(conditions)+2)
+		for _, c := range conditions {
+			out = append(out, mapWaitTriggerToCacheRefresh(WaitTrigger(strings.TrimSpace(c.Kind))))
+		}
+	} else {
+		out = make([]cacherefresh.WaitTriggerKind, 0, len(triggers)+2)
+		for _, tr := range triggers {
+			out = append(out, mapWaitTriggerToCacheRefresh(tr))
+		}
+	}
+	if facts != nil {
+		if facts.sessionHasPendingUserInput(ctx, sessionID) {
+			out = append(out, cacherefresh.TriggerHumanQuestion)
+		}
+		if facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
+			out = append(out, cacherefresh.TriggerHumanApproval)
+		}
+	}
+	return out
+}
+
 // programWinner is the condition a parked program's lease settles on.
-func programWinner(programID, outcome, report string) awaitstore.Condition {
+func programWinner(programID string, outcome awaitstore.Outcome, report string) awaitstore.Condition {
 	condition := awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: programID, Outcome: outcome, Report: report}
-	if outcome == "interrupted" {
-		condition.Code = toolrejection.ToolOwnerInterruptedCode
+	if outcome == awaitstore.OutcomeInterrupted {
+		condition.Code = policycode.ToolOwnerInterrupted.String()
 	}
 	return condition
 }
@@ -292,11 +393,12 @@ func (l *WaitSubscriptions) resolveLease(ctx context.Context, store *awaitstore.
 }
 
 func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
+	l.settleRefreshLease(lease)
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
 		activity := l.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
-		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
-		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == "refused" && delivery != nil {
+		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ProjectID, lease.ID, winner, activity)
+		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == awaitstore.OutcomeRefused && delivery != nil {
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}
 	}
@@ -332,7 +434,7 @@ func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, store *awa
 			report = ""
 		}
 	}
-	_, err := l.resolveLease(ctx, store, lease, programWinner(programID, "interrupted", report))
+	_, err := l.resolveLease(ctx, store, lease, programWinner(programID, awaitstore.OutcomeInterrupted, report))
 	return err
 }
 

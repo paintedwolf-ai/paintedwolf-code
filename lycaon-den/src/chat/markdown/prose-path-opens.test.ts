@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CitationGrounding, NavigationReference } from "../../api/types.ts";
+import { recordChatLocations } from "../../files/source/chat-locations.ts";
+import { recordOutsideRoot } from "../../files/source/outside-namespace.ts";
 import {
   buildProseCitationIndex,
   buildProseNavigationIndex,
@@ -370,6 +372,68 @@ describe("linkifyProsePathsInText", () => {
     ]);
     const html = linkifyProsePathsInText("The next task is to verify.", "p1", { navigation });
     expect(html).toBeUndefined();
+  });
+
+  it("linkifies $scratch, ${scratch}, @scratch, $output, and bare session-area tokens in prose text", () => {
+    const projectId = "p-outside-nav";
+    const outsideRootId = "outside-nav";
+    const outsideNav = (mention: string, path: string, entryKind: "file" | "folder"): NavigationReference => ({
+      ...nav(mention, path, entryKind, "text"),
+      project_id: projectId,
+      root_id: outsideRootId,
+    });
+    recordOutsideRoot(projectId, outsideRootId);
+    recordChatLocations(projectId, [
+      {
+        id: "loc-scratch",
+        session_id: "sess-1",
+        root_id: outsideRootId,
+        label: "@scratch",
+        kind: "folder",
+        anchor: "Users/me/.config/paintedwolf-dev/scratch/u7",
+        path: "/Users/me/.config/paintedwolf-dev/scratch/u7",
+        hidden: false,
+        available: true,
+      },
+      {
+        id: "loc-output",
+        session_id: "sess-1",
+        root_id: outsideRootId,
+        label: "@output",
+        kind: "folder",
+        anchor: "Users/me/.config/paintedwolf-dev/output/u7",
+        path: "/Users/me/.config/paintedwolf-dev/output/u7",
+        hidden: false,
+        available: true,
+      },
+    ]);
+    try {
+      const navigation = buildProseNavigationIndex([
+        outsideNav("@scratch/dashboard.json", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json", "file"),
+        outsideNav("$scratch/dashboard.json", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json", "file"),
+        outsideNav("${scratch}/dashboard.json", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json", "file"),
+        outsideNav("$output/cmd.stdout", "Users/me/.config/paintedwolf-dev/output/u7/cmd.stdout", "file"),
+        outsideNav("$scratch", "Users/me/.config/paintedwolf-dev/scratch/u7", "folder"),
+        outsideNav("@scratch", "Users/me/.config/paintedwolf-dev/scratch/u7", "folder"),
+      ]);
+      const html = linkifyProsePathsInText(
+        "Inspect @scratch/dashboard.json, $scratch/dashboard.json, ${scratch}/dashboard.json, $output/cmd.stdout, $scratch, and @scratch.",
+        projectId,
+        { navigation },
+      );
+      expect(html).toBeDefined();
+      expect(html).toContain('data-den-navigation-reference="@scratch/dashboard.json"');
+      expect(html).toContain('data-den-navigation-reference="$scratch/dashboard.json"');
+      expect(html).toContain('data-den-navigation-reference="${scratch}/dashboard.json"');
+      expect(html).toContain('data-den-navigation-reference="$output/cmd.stdout"');
+      expect(html).toContain('data-den-navigation-reference="$scratch"');
+      expect(html).toContain('data-den-navigation-reference="@scratch"');
+      expect(html).toContain('data-tip="@scratch/dashboard.json"');
+      expect(html).toContain('data-tip="@output/cmd.stdout"');
+      expect(html).toContain('data-tip="@scratch"');
+    } finally {
+      recordChatLocations(projectId, []);
+    }
   });
 });
 

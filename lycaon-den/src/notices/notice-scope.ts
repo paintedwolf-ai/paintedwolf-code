@@ -1,10 +1,12 @@
+import type { NoticeScope as WireNoticeScope } from "../api/types.ts";
+
 /** Host-declared display and lifecycle scope for a notice. */
 export type NoticeScope =
   | { kind: "app" }
   | { kind: "project"; projectId: string }
   | { kind: "session"; projectId: string; sessionId: string };
 
-export type NoticeScopeKind = NoticeScope["kind"];
+export type NoticeScopeKind = WireNoticeScope;
 
 /** Shared installation-wide scope. */
 export const APP_SCOPE: NoticeScope = Object.freeze({ kind: "app" });
@@ -27,7 +29,7 @@ export function noticeScopeKey(scope: NoticeScope): string {
 }
 
 /** Widening order: lower is broader. */
-const NOTICE_SCOPE_BREADTH: Record<NoticeScopeKind, number> = {
+const NOTICE_SCOPE_BREADTH: Record<WireNoticeScope, number> = {
   app: 0,
   project: 1,
   session: 2,

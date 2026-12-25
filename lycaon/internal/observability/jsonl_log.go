@@ -14,6 +14,7 @@ type jsonlDebugLog struct {
 	path string
 	mu   sync.Mutex
 	f    *debugretention.File
+	refs *bodyRefs
 }
 
 func openJSONLDebugLog(kind debugpaths.Kind) (*jsonlDebugLog, error) {
@@ -22,7 +23,11 @@ func openJSONLDebugLog(kind debugpaths.Kind) (*jsonlDebugLog, error) {
 
 // openJSONLDebugLogAt opens a sibling capture log.
 func openJSONLDebugLogAt(path string) (*jsonlDebugLog, error) {
-	f, err := debugretention.OpenFile(path, debugretention.DefaultConfig().MaxFileBytes)
+	return openJSONLDebugLogWithCap(path, debugretention.DefaultConfig().MaxFileBytes)
+}
+
+func openJSONLDebugLogWithCap(path string, maxBytes int64) (*jsonlDebugLog, error) {
+	f, err := debugretention.OpenFile(path, maxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("open debug log: %w", err)
 	}
@@ -39,13 +44,14 @@ func (l *jsonlDebugLog) close() {
 		_ = l.f.Close()
 		l.f = nil
 	}
+	l.refs = nil
 }
 
 func (l *jsonlDebugLog) write(entry any) {
 	if l == nil {
 		return
 	}
-	data, err := json.Marshal(entry)
+	data, err := marshalJSONLLine(entry)
 	if err != nil {
 		slog.Warn("debug log marshal failed", "path", l.path, "err", err)
 		return
@@ -55,7 +61,77 @@ func (l *jsonlDebugLog) write(entry any) {
 	if l.f == nil {
 		return
 	}
-	if _, err := l.f.Write(append(data, '\n')); err != nil {
+	if _, err := l.f.Write(data); err != nil {
 		slog.Warn("debug log write failed", "path", l.path, "err", err)
 	}
+}
+
+// writeWithBodyRefs builds and writes a record atomically under the log lock so
+// body references stay consistent across file truncation, cap refusals, and write errors.
+func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return
+	}
+	if l.refs == nil {
+		l.refs = newBodyRefs(maxBodyRefs)
+	}
+
+	staged := l.refs.stage()
+	data, err := marshalJSONLLine(build(staged))
+	if err != nil {
+		slog.Warn("debug log marshal failed", "path", l.path, "err", err)
+		return
+	}
+	if int64(len(data)) > l.f.MaxBytes() {
+		if _, err := l.f.Write(data); err != nil {
+			slog.Warn("debug log write failed", "path", l.path, "err", err)
+		}
+		return
+	}
+	if l.f.FitsWithoutTruncation(len(data)) {
+		if _, err := l.f.Write(data); err != nil {
+			slog.Warn("debug log write failed", "path", l.path, "err", err)
+			return
+		}
+		staged.commit()
+		return
+	}
+
+	// Writing data would truncate the file; rebuild against an empty reference set
+	// so the new segment begins with full bodies.
+	fresh := newBodyRefs(l.refs.limit)
+	freshStaged := fresh.stage()
+	fullData, err := marshalJSONLLine(build(freshStaged))
+	if err != nil {
+		slog.Warn("debug log marshal failed", "path", l.path, "err", err)
+		return
+	}
+	if int64(len(fullData)) > l.f.MaxBytes() {
+		if _, err := l.f.Write(fullData); err != nil {
+			slog.Warn("debug log write failed", "path", l.path, "err", err)
+		}
+		return
+	}
+	if _, err := l.f.Write(fullData); err != nil {
+		// Truncate may have occurred before the write failed; drop known refs so
+		// later records cannot point at bodies removed from the file.
+		l.refs.clear()
+		slog.Warn("debug log write failed", "path", l.path, "err", err)
+		return
+	}
+	freshStaged.commit()
+	l.refs = fresh
+}
+
+func marshalJSONLLine(entry any) ([]byte, error) {
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +25,7 @@ func TestNoToolTurnAndCompletionBarrierCarryFrozenCallReach(t *testing.T) {
 					return nil, false
 				},
 			},
-			AssertCompletion: func(ctx context.Context, _ *api.Session) error {
+			AssertCompletion: func(ctx context.Context, _ *api.Session, _ promptresult.CompletionBarrierMode) error {
 				seenCompletion = toolreach.FromContext(ctx)
 				return nil
 			},
@@ -64,14 +66,14 @@ func TestCompletionBarrierRejectsOrdinaryAndAssembledProse(t *testing.T) {
 			name = "assembled"
 		}
 		t.Run(name, func(t *testing.T) {
-			refusal := guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Open workflow requirements").WithCause(guidance.ErrCloseoutStopped)
+			refusal := guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Open workflow requirements").WithCause(guidance.ErrCloseoutStopped)
 			store := &inPlaceStore{}
 			draft := api.Message{ID: "draft", Role: api.MessageRoleAssistant, Content: "The host will advance.", DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
 			store.Append(draft)
 			versions := 0
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Closeout: CloseoutDeps{
-					AssertCompletion: func(context.Context, *api.Session) error { return refusal },
+					AssertCompletion: func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error { return refusal },
 					AssembleLedgerCloseout: func(context.Context, string, string, []string, guidance.CloseoutDraft, int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 						return guidance.CoordinatorCompletionReport{Synthesis: "The host will advance."}, &api.CitationGrounding{HostAssembled: true}
 					},
@@ -91,6 +93,72 @@ func TestCompletionBarrierRejectsOrdinaryAndAssembledProse(t *testing.T) {
 			retained := store.Find("draft")
 			if retained.Visibility != api.MessageVisibilityInternal || retained.DraftStatus != api.DraftStatusRejected || versions != 1 {
 				t.Fatalf("rejected draft=%+v versions=%d", retained, versions)
+			}
+		})
+	}
+}
+
+func TestHasTrailingStructuredRemedy_InconsistentKindAndPayload(t *testing.T) {
+	t.Parallel()
+
+	userIntent := api.Message{ID: "u-1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Do work"}
+
+	cases := []struct {
+		name string
+		msg  api.Message
+		want bool
+	}{
+		{
+			name: "host kick without tool result classifies as remedy by kind",
+			msg: api.Message{
+				ID:         "k-1",
+				Role:       api.MessageRoleUser,
+				Origin:     api.MessageOriginHost,
+				Visibility: api.MessageVisibilityInternal,
+				Kind:       api.MessageKindHostKick,
+			},
+			want: true,
+		},
+		{
+			name: "non-remedy host kind with inconsistent rejected tool result is not a remedy",
+			msg: api.Message{
+				ID:         "w-1",
+				Role:       api.MessageRoleUser,
+				Origin:     api.MessageOriginHost,
+				Visibility: api.MessageVisibilityInternal,
+				Kind:       api.MessageKindHostLoopWake,
+				ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeRejected},
+			},
+			want: false,
+		},
+		{
+			name: "tool role with rejected tool result classifies as remedy",
+			msg: api.Message{
+				ID:         "t-1",
+				Role:       api.MessageRoleTool,
+				Origin:     api.MessageOriginTool,
+				ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeRejected},
+			},
+			want: true,
+		},
+		{
+			name: "tool role with nil tool result and non-host origin is not a remedy even with kick kind",
+			msg: api.Message{
+				ID:     "t-2",
+				Role:   api.MessageRoleTool,
+				Origin: api.MessageOriginTool,
+				Kind:   api.MessageKindHostKick,
+			},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := hasTrailingStructuredRemedy([]api.Message{userIntent, tc.msg}, nil)
+			if got != tc.want {
+				t.Fatalf("hasTrailingStructuredRemedy = %v, want %v", got, tc.want)
 			}
 		})
 	}

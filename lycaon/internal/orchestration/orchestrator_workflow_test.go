@@ -134,7 +134,7 @@ func runBugbashToExpand(
 	result, err := orch.Run(ctx, orchestration.RunRequest{
 		SessionID:       sess.ID,
 		WorkflowID:      "bugbash",
-		WorkflowVersion: "1.1.0",
+		WorkflowVersion: "1.1.1",
 		Input:           map[string]any{"project_dir": dir, "project_id": testdbseed.DefaultProjectID},
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
@@ -183,7 +183,7 @@ func TestOrchestratorFailureSettlesWorkflowRun(t *testing.T) {
 	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
 
 	_, err := orch.Run(ctx, orchestration.RunRequest{
-		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.0",
+		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
 		Input: map[string]any{"project_dir": dir, "project_id": testdbseed.DefaultProjectID},
 	})
 	if err == nil {
@@ -208,7 +208,7 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
-		WorkflowVersion: "1.1.0",
+		WorkflowVersion: "1.1.1",
 	})
 	testutil.FailErr(t, "wfMgr.Starts.StartHuman failed", err)
 
@@ -244,7 +244,7 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 			"project_id":       testdbseed.DefaultProjectID,
 			"workflow_run_id":  wfRun.ID,
 			"workflow_id":      "bugbash",
-			"workflow_version": "1.1.0",
+			"workflow_version": "1.1.1",
 		},
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
@@ -262,7 +262,7 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
-		WorkflowVersion: "1.1.0",
+		WorkflowVersion: "1.1.1",
 	})
 	testutil.FailErr(t, "wfMgr.Starts.StartHuman failed", err)
 
@@ -293,7 +293,7 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 			"project_id":       testdbseed.DefaultProjectID,
 			"workflow_run_id":  wfRun.ID,
 			"workflow_id":      "bugbash",
-			"workflow_version": "1.1.0",
+			"workflow_version": "1.1.1",
 		},
 	})
 	if err == nil {
@@ -322,7 +322,7 @@ func TestOrchestratorStatusReflectsPhase(t *testing.T) {
 	}
 }
 
-func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
+func TestCanceledWorkflowRunEndsItsTopologyStatus(t *testing.T) {
 	ctx := context.Background()
 	rec := &recordingWorkers{order: make([]string, 0, 8)}
 	orch, wfMgr, sessMgr, _, sqlDB, dir := newWorkflowOrchestrator(t, rec, nil)
@@ -342,9 +342,8 @@ func TestOrchestratorCancelPropagatesWorkflowRun(t *testing.T) {
 		t.Fatalf("awaiting workflow status = %+v, want inactive topology at %q", before, active.CurrentPhase)
 	}
 
-	if err := orch.Cancel(ctx, result.RunID, orchestration.TerminationReasonHumanAbort); err != nil {
-		testutil.FailErr(t, "orch.Cancel failed", err)
-	}
+	_, err = wfMgr.Controls.Cancel(ctx, active.ID, "stopped by a person")
+	testutil.FailErr(t, "cancel the workflow run", err)
 	run, err := wfMgr.Store.Runs.Get(ctx, active.ID)
 	testutil.FailErr(t, "wfMgr.Presentation.Get failed", err)
 	if run.Status != api.WorkflowRunStatusCanceled {

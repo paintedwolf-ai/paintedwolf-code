@@ -25,19 +25,26 @@ var engineProcess = []invariants.Invariant{{
 	Name:    "engine-serving-path-never-writes-stdout",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "os", Name: "Stdout"},
+			{Pkg: "github.com/go-chi/chi/v5/middleware", Name: "Logger"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
 			if invariants.Under(f, engineStdoutProtocols...) {
 				continue
 			}
 			forwarded := ChildStdoutForwarding(f.Rel, f.Syntax())
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				switch {
-				case pkg == "os" && name == "Stdout" && !forwarded[sel]:
-					r.ReportAt(sel.Pos(), "writes to os.Stdout; engine stdout belongs to the startup protocol")
-				case pkg == "github.com/go-chi/chi/v5/middleware" && name == "Logger":
-					r.ReportAt(sel.Pos(), "chi middleware.Logger binds os.Stdout; use requestLogger()")
+				case ref.Object.Is("os", "Stdout"):
+					if sel, ok := ref.Node.(*ast.SelectorExpr); ok && forwarded[sel] {
+						return
+					}
+					r.ReportAt(ref.Pos, "writes to os.Stdout; engine stdout belongs to the startup protocol")
+				case ref.Object.Is("github.com/go-chi/chi/v5/middleware", "Logger"):
+					r.ReportAt(ref.Pos, "chi middleware.Logger binds os.Stdout; use requestLogger()")
 				}
-			})
+			}, targets...)
 		}
 	},
 }, {
@@ -140,13 +147,12 @@ var hostBounds = []invariants.Invariant{{
 			if invariants.Under(f, "internal/tsparse") || !f.Imports(gotreesitterPkg) {
 				continue
 			}
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				sel, ok := call.Fun.(*ast.SelectorExpr)
+			r.Calls(f, f.Syntax(), func(call *ast.CallExpr, id invariants.Identity) {
 				switch {
-				case pkg == gotreesitterPkg && name == "NewParser":
+				case id.Is(gotreesitterPkg, "NewParser"):
 					r.ReportAt(call.Pos(), "gotreesitter.NewParser is unbounded; use tsparse.Parse")
-				case ok && contains(parsingTaggerMethods, sel.Sel.Name):
-					r.ReportAt(call.Pos(), "Tagger.%s parses unbounded; parse with tsparse.Parse and use TagTree", sel.Sel.Name)
+				case id.Pkg == gotreesitterPkg && contains(parsingTaggerMethods, id.Name):
+					r.ReportAt(call.Pos(), "Tagger.%s parses unbounded; parse with tsparse.Parse and use TagTree", id.Name)
 				}
 			})
 		}
@@ -156,13 +162,19 @@ var hostBounds = []invariants.Invariant{{
 	Name:    "bounded-timeout-claims-construct-a-deadline",
 	Anchors: timeoutClaimAnchors(),
 	Check: func(r *invariants.Run) {
+		deadlineTargets := []invariants.Identity{
+			{Pkg: "context", Name: "WithTimeout"},
+			{Pkg: "context", Name: "WithDeadline"},
+		}
 		for _, claim := range timeoutClaims {
 			fn := r.FuncDecl(claim.dir, claim.name)
 			f := r.Declaration(claim.dir, claim.name).File
 			bounded := false
-			f.Calls(fn.Body, func(_ *ast.CallExpr, pkg, name string) {
-				bounded = bounded || pkg == "context" && (name == "WithTimeout" || name == "WithDeadline")
-			})
+			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+				if ref.Use == invariants.RefCall {
+					bounded = true
+				}
+			}, deadlineTargets...)
 			if !bounded {
 				r.ReportAt(fn.Pos(), "%s claims an internal timeout but constructs no deadline", claim.name)
 			}
@@ -190,7 +202,7 @@ var hostBounds = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/browser", "internal/browserengine") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if strings.HasSuffix(invariants.CalleeName(call), "LookPath") {
 					r.ReportAt(call.Pos(), "%s searches PATH", invariants.CalleeName(call))
 				}
@@ -245,18 +257,16 @@ var confineHelper = []invariants.Invariant{{
 	Name:    "enable-auto-confine-is-production-opt-in",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "EnableAutoConfine")},
 	Check: func(r *invariants.Run) {
+		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "EnableAutoConfine"}
 		production := 0
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "config", "test") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if invariants.CalleeName(call) != "EnableAutoConfine" {
-					return
-				}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if f.IsTest {
-					r.ReportAt(call.Pos(), "a test enables automatic confinement")
+					r.ReportAt(ref.Pos, "a test enables automatic confinement")
 				} else {
 					production++
 				}
-			})
+			}, target)
 		}
 		r.Expect(production, "production EnableAutoConfine calls")
 	},

@@ -11,10 +11,10 @@ func TestPipelineClosureSettlementRequiresItsOwnSettledChild(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	aggregate := f.child(t).Invocation().Identity.ExecutionID
 	stage := f.child(t).Invocation().Identity.ExecutionID
-	completed := toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}
+	completed := toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}
 	submission := toolcontract.ProgramChildSettlement{Result: completed, DetailReference: "output:pipeline", ConsumerClosedExecutions: []string{stage}}
 	ctx := t.Context()
-	rawStage := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	rawStage := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle closure candidate", f.recorder.SettleChild(ctx, stage, toolcontract.ProgramChildSettlement{Result: rawStage, DetailReference: "output:stage"}))
 	if err := f.recorder.SettleChild(ctx, aggregate, submission); err == nil {
 		t.Fatal("ordinary invocation recorded a pipeline fact")

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -90,6 +91,7 @@ func TestPlanImplementLegLoopWakesCoordinator(t *testing.T) {
 	}
 	child, err := mgr.Workers.SpawnChild(ctx, sess.ID, wire.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "spawn child", err)
+	testdbseed.InsertWorkerJob(t, h.DB, "job-e2e", child.ID)
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "implemented feature X",
 		DelegationID:   "dep-e2e",

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/logview"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 
@@ -163,7 +164,7 @@ func analyzeSurveySequence(metrics *SurveyMetrics, events []logview.ToolEvent) {
 			if scope := toolPath(event.Args); scope != "" {
 				scopes[scope]++
 			}
-			if i > 0 && strings.TrimSpace(events[i-1].Name) == "summarize" {
+			if i > 0 && strings.TrimSpace(events[i-1].Name) == toolcontract.ToolSummarize {
 				metrics.ConsecutiveSummarizeCalls++
 			}
 			if i+1 < len(events) && isTargetedInspection(events[i+1].Name) {
@@ -173,7 +174,7 @@ func analyzeSurveySequence(metrics *SurveyMetrics, events []logview.ToolEvent) {
 	}
 	for _, event := range events {
 		state := batches[event.Batch]
-		if state == nil || strings.TrimSpace(event.Name) == "summarize" {
+		if state == nil || strings.TrimSpace(event.Name) == toolcontract.ToolSummarize {
 			continue
 		}
 		if isSurveyTool(event.Name) {
@@ -197,21 +198,11 @@ func analyzeSurveySequence(metrics *SurveyMetrics, events []logview.ToolEvent) {
 }
 
 func isSurveyTool(name string) bool {
-	switch strings.TrimSpace(name) {
-	case "list_dir", "find", "grep", "read", "survey_repo":
-		return true
-	default:
-		return false
-	}
+	return toolcontract.IsClass(name, toolcontract.ClassSurveyTool)
 }
 
 func isTargetedInspection(name string) bool {
-	switch strings.TrimSpace(name) {
-	case "grep", "read":
-		return true
-	default:
-		return false
-	}
+	return toolcontract.IsClass(name, toolcontract.ClassTargetedInspection)
 }
 
 func toolPath(args json.RawMessage) string {

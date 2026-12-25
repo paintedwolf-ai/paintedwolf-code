@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -24,7 +25,7 @@ func TestJarOutputProtectsReplacedValuesAndDiagnosticFacts(t *testing.T) {
 	if got := output.Text(reason); got != strings.TrimSpace(strings.Repeat(secretmatch.RedactedMarker+" ", 3)) {
 		t.Fatal("overlap or serialized spelling was visible")
 	}
-	cause := &toolrejection.ToolReject{Code: "HTTP_REQUEST_FAILED", Data: map[string]any{
+	cause := &toolrejection.ToolReject{Code: policycode.HttpRequestFailed, Data: map[string]any{
 		"reason": reason, "redirects": []any{map[string]any{"url": newer}}, "names": []string{older}, "issuers": map[string]string{"issuer": encoded}, "requests_started": 2,
 	}}
 	err := output.diagnostic(cause)

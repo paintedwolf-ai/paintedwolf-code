@@ -1,4 +1,5 @@
 import type { MessageOrigin } from "../../../api/types.ts";
+import { MESSAGE_ORIGIN } from "../../../api/vocab.generated.ts";
 
 type ActionTranscriptMessage = {
   role: string;
@@ -12,7 +13,7 @@ export function nextUserActionOrd(
   afterOrd: number,
 ): number | undefined {
   return messages.find((message) =>
-    message.role === "user" && message.origin === "user" && (message.ord ?? 0) > afterOrd,
+    message.role === "user" && message.origin === MESSAGE_ORIGIN.USER && (message.ord ?? 0) > afterOrd,
   )?.ord;
 }
 

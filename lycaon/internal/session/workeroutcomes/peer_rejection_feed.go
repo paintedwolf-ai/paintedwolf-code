@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -19,14 +20,6 @@ import (
 const maxPeerRejectionLineRunes = 160
 
 const peerRejectionFeedCap = 128
-
-var peerShareRejectCodes = map[string]struct{}{
-	"GREP_PATH_NOT_FOUND": {},
-	"FIND_PATH_NOT_FOUND": {},
-	"READ_PATH_NOT_FOUND": {},
-	"SURVEY_PATH_ESCAPE":  {},
-	"DOOM_LOOP_REPEAT":    {},
-}
 
 // PeerRejectionFeed records tool rejects that sibling workers should not repeat.
 type PeerRejectionFeed struct {
@@ -53,7 +46,7 @@ func (f *PeerRejectionFeed) RecordPeerToolReject(rootSessionID, agent, code, con
 		return
 	}
 	code = strings.TrimSpace(code)
-	if _, ok := peerShareRejectCodes[code]; !ok {
+	if !hintregistry.InFamily(code, hintregistry.FamilyPeerShared) {
 		return
 	}
 	summary := peerRejectSummary(code, facts, content)
@@ -120,12 +113,13 @@ func pathFromFacts(facts guidance.ToolResultFacts) string {
 
 func peerRejectSummary(code string, facts guidance.ToolResultFacts, content string) string {
 	code = strings.TrimSpace(code)
-	switch code {
-	case "GREP_PATH_NOT_FOUND", "FIND_PATH_NOT_FOUND", "READ_PATH_NOT_FOUND":
+	props := hintregistry.PropertiesOf(code)
+	switch {
+	case props.Has(hintregistry.FamilyPathNotFound):
 		if path := pathFromFacts(facts); path != "" {
 			return code + ": " + path + " does not exist in project scope"
 		}
-	case "DOOM_LOOP_REPEAT":
+	case props.Has(hintregistry.FamilyRepeatedCall):
 		return "Identical tool call blocked — do not replay the same args"
 	}
 	line := strings.TrimSpace(content)

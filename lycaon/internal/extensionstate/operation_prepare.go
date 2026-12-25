@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (op InstallOp) prepare(ctx context.Context, owner *Owner, scope Scope) (*prepared, error) {
@@ -182,7 +183,7 @@ func (op SetUnitDisabledOp) checkAgainst(scope Scope, eff *extpacks.EffectiveCat
 		return err
 	}
 	id := strings.TrimSpace(op.UnitID)
-	if scope.Kind == "project" && op.Disabled && !extpacks.ProjectDisableAllowed(
+	if scope.Kind == api.ExtensionsScopeProject && op.Disabled && !extpacks.ProjectDisableAllowed(
 		extpacks.KindRootForUnitID(id), len(eff.InspectContributions(id)) > 0,
 	) {
 		return fmt.Errorf("%w: %s", ErrProjectUnitDisableUnsupported, id)

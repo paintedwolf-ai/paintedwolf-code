@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { SourceContentAvailability } from "../../../api/types.ts";
 import {
   readerComparesSides,
   readerContentSide,
@@ -9,7 +10,7 @@ import {
   wholeFileOpChange,
 } from "./source-reader-change.ts";
 
-const side = (availability: string) => ({ path: "a.ts", sha256: "", lines: 1, availability });
+const side = (availability: SourceContentAvailability) => ({ path: "a.ts", sha256: "", lines: 1, availability });
 
 describe("sourceReaderChange", () => {
   it("reads presence from availability on each side", () => {

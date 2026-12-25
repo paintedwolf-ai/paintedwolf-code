@@ -12,7 +12,7 @@ func TestPreflightKeepsStaticAdviceAndDefersRuntimeTemplates(t *testing.T) {
 	} {
 		hints[code] = hintCodeRow{
 			Emit: "guard:command_surface", Category: "recoverable",
-			Tools: []string{"command"}, Instead: body,
+			Tools: []string{"command"}, Instead: body, Preventive: true,
 		}
 	}
 	rows := recoverableRejectCodes(hints, []string{"command"})

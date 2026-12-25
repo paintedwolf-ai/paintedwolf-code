@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/store"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,7 +29,10 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	s.SessionView.EnrichSession(r.Context(), sess)
+	if err := s.SessionView.EnrichSession(r.Context(), sess); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	transcript, err := s.Sessions.Runner.Transcript.GetTranscriptPage(r.Context(), id, wire.TranscriptPageQuery{})
 	if err != nil {
 		s.responses.InternalError(w, r, err)
@@ -39,10 +41,13 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 	if transcript.Messages == nil {
 		transcript.Messages = []wire.Message{}
 	}
-	root := sessiontree.RootID(r.Context(), s.SessionStore, id)
+	root := sess.RootSessionID
 	var progressSnapshot progress.Snapshot
 	if s.ProgressStore != nil {
-		progressSnapshot, _ = s.ProgressStore.Snapshot(r.Context(), root)
+		if progressSnapshot, err = s.ProgressStore.Snapshot(r.Context(), root); err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
 	}
 	progressDigest := progress.BuildDigest(progressSnapshot)
 	rows, err := s.Sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
@@ -50,9 +55,18 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	findingsDigest := findings.BuildDigestFromRows(rows, root)
+	findingsDigest := findings.BuildDigestFromRows(rows)
 	queue := s.Sessions.Chats.Drafts.Snapshot(id)
-	coordinator, _ := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
+	coordinator, err := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	clock, err := s.Sessions.Runner.Clocks.Read(r.Context(), root)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	workers, checkpoints, err := s.sessionBootstrapWorkersAndCheckpoints(
 		r.Context(), sess.ProjectID, id,
 	)
@@ -69,13 +83,17 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	outcomes := s.Sessions.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(id)
+	activeLLMCall, activeLLMCallSeq, activeLLMCallEpoch := s.EventPublisher.SessionLLMCallSnapshot(id)
 	httpio.WriteJSON(w, http.StatusOK, wire.SessionBootstrap{
 		EventCursor:        eventCursor,
 		ContinuationNotice: outcomes.Notices.Snapshot(),
 		Continuations:      outcomes.Actions.Snapshot(),
 		Activities:         s.EventPublisher.SessionActivities(id),
+		ActiveLLMCall:      activeLLMCall,
+		ActiveLLMCallSeq:   activeLLMCallSeq,
+		ActiveLLMCallEpoch: activeLLMCallEpoch,
 		Session:            *sess, Transcript: transcript,
-		Progress: progressDigest, TurnClock: s.Sessions.Runner.Clocks.Read(r.Context(), root), Findings: findingsDigest, Queue: queue,
+		Progress: progressDigest, TurnClock: clock, Findings: findingsDigest, Queue: queue,
 		Coordinator: coordinator, Workers: workers, Checkpoints: checkpoints,
 		BackgroundOutputs: background, Previews: previews,
 	})

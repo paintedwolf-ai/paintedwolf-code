@@ -1,0 +1,16 @@
+# CaptureQuality: stored in source_operations.capture_quality, source_versions.capture_quality.
+name: CaptureQuality
+go_package: lycaon/internal/sourcesnapshot
+go_const_prefix: Capture
+description: Reports how an observation was gathered.
+groups:
+  snapshot: A snapshot pass captured the tree itself; reconciliation only infers changes.
+values:
+  - id: exact
+    comment: means a confirming pass found no changes.
+    groups: [snapshot]
+  - id: observed
+    comment: means the tree did not settle between passes.
+    groups: [snapshot]
+  - id: reconciled
+    comment: is the capture quality of every reconcile-pass record.

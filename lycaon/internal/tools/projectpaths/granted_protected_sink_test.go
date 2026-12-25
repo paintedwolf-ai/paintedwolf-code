@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -150,7 +150,7 @@ func TestControlPlanePathsRefuseGrantsWithTheGateCode(t *testing.T) {
 	expectCode := func(t *testing.T, err error, code string) {
 		t.Helper()
 		var reject *toolrejection.ToolReject
-		if err == nil || !errors.As(err, &reject) || reject.Code != code {
+		if err == nil || !errors.As(err, &reject) || reject.Code.String() != code {
 			t.Fatalf("err = %v want %s", err, code)
 		}
 	}
@@ -167,9 +167,9 @@ func TestControlPlanePathsRefuseGrantsWithTheGateCode(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := projectpaths.ResolveRead(context.Background(), nil, tctx, path)
-			expectCode(t, err, isolation.CodeControlPlaneDenied)
+			expectCode(t, err, policycode.SandboxControlPlaneDenied.String())
 			_, err = projectpaths.ResolveWrite(context.Background(), nil, tctx, path)
-			expectCode(t, err, isolation.CodeControlPlaneDenied)
+			expectCode(t, err, policycode.SandboxControlPlaneDenied.String())
 		})
 	}
 

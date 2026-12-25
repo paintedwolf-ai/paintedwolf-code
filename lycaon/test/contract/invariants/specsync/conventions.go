@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/wireschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 
 	"gopkg.in/yaml.v3"
@@ -898,11 +899,16 @@ func apiConventionStatusCodes(r *invariants.Run) {
 }
 
 // apiConventionReachableComponents: every component schema is reachable
-// from an operation, an event topic payload, the event envelope, or a tool
-// result schema that declares x-tool-output.
+// from an operation, an event topic payload, the event envelope, a tool
+// result schema that declares x-tool-output, or a wire constant.
 func apiConventionReachableComponents(r *invariants.Run) {
 	spec := conventions(r)
 	roots, violations := toolOutputRoots(r, spec.Components.Schemas)
+	constants, err := wireschema.Constants(r.Bytes(openAPIPath))
+	must(r, "select wire constants", err)
+	for _, constant := range constants {
+		roots = append(roots, constant.Schema)
+	}
 	reached := spec.reachable(append(apiRoots(r, spec), schemaRefs(roots)...))
 	for _, name := range sortedNames(spec.Components.Schemas) {
 		if !reached["schemas/"+name] {

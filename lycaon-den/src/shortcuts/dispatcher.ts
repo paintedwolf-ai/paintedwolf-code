@@ -1,3 +1,4 @@
+import { COMMAND_SCOPE, COMMAND_SCOPES } from "../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import { isNativeUIHandlerId } from "../contributions/native-ui-handlers.generated.ts";
 import {
@@ -26,6 +27,7 @@ import { shortcutPlatform } from "./platform.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
 import { createClaimable } from "../platform/interaction/claimable.ts";
 import { isImeComposition } from "../platform/interaction/ime-composition.ts";
+import { CONTRIBUTION_EXECUTOR } from "../api/vocab.generated.ts";
 
 /** Signals that a handler left its key unconsumed. */
 export const COMMAND_DECLINED = "command-declined" as const;
@@ -292,21 +294,20 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 /** Ask choice controls borrow whichever command runs the composer send. */
 const COMPOSER_SEND_HANDLER = "composer.send";
 
-const SCOPE_RANK: Record<CommandScope, number> = {
-  overlay: 4,
-  composer: 3,
-  files: 2,
-  global: 1,
-};
-
 function scopeAllowed(
   scope: CommandScope,
   ctx: DispatcherContext,
 ): boolean {
-  if (scope === "overlay") return ctx.overlayActive;
-  if (scope === "composer") return ctx.composerFocused;
-  if (scope === "files") return ctx.filesStageActive;
-  return true;
+  switch (scope) {
+    case COMMAND_SCOPE.OVERLAY:
+      return ctx.overlayActive;
+    case COMMAND_SCOPE.COMPOSER:
+      return ctx.composerFocused;
+    case COMMAND_SCOPE.FILES:
+      return ctx.filesStageActive;
+    case COMMAND_SCOPE.GLOBAL:
+      return true;
+  }
 }
 
 type ScopedBinding = {
@@ -330,8 +331,8 @@ function bestAllowed<T extends ScopedBinding>(
       best = c;
       continue;
     }
-    const rank = SCOPE_RANK[c.scope] ?? 0;
-    const bestRank = SCOPE_RANK[best.scope] ?? 0;
+    const rank = COMMAND_SCOPES.indexOf(c.scope);
+    const bestRank = COMMAND_SCOPES.indexOf(best.scope);
     if (rank > bestRank) {
       best = c;
       ambiguous = false;
@@ -381,7 +382,7 @@ function bindingAcceptsTarget(
   target: EventTarget | null | undefined,
 ): boolean {
   const editingInput = isEditableTarget(target ?? null);
-  if (editingInput && binding.scope === "files" && contributionCommand(binding.commandId)?.category === "editing") {
+  if (editingInput && binding.scope === COMMAND_SCOPE.FILES && contributionCommand(binding.commandId)?.category === "editing") {
     const element = target as HTMLElement;
     if (typeof element.closest !== "function" || !element.closest(".cm-content")) return false;
   }
@@ -395,7 +396,7 @@ function bindingAcceptsTarget(
 function runBinding(binding: ScopedBinding): boolean {
   const handler = handlerFor(binding.commandId);
   if (handler) return handler() !== COMMAND_DECLINED;
-  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== "den") {
+  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== CONTRIBUTION_EXECUTOR.DEN) {
     hostInvoker(binding.commandId);
     return true;
   }

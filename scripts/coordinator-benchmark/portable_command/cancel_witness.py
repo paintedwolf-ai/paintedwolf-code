@@ -3,12 +3,14 @@ import contextlib
 import sqlite3
 import time
 import uuid
+from harness_requests import tool_call
+from vocab_catalog import session_settled_statuses
 import smoke_workers
 
 
 def _wait_settled(app, sid):
     app.wait_for(
-        lambda: app.request(f'/v1/sessions/{sid}').get('status') in {'idle', 'interrupted', 'completed'},
+        lambda: app.request(f'/v1/sessions/{sid}').get('status') in session_settled_statuses(),
         'cancellation session settled',
     )
 
@@ -17,7 +19,7 @@ def run_cancellation_turn(app, session_id, project_id, db_path, surface, send_ca
     """Submit a live loop command, trigger POST /v1/sessions/{id}/abort once 3 children admit, and verify quiet teardown + fresh recovery."""
     req = app.wait_for(lambda: smoke_workers.pending(app, session_id), 'cancellation turn', session_id)
     call_id = str(uuid.uuid4())
-    app.request('/harness/llm/respond', {'id': req['id'], 'tool_calls': [{'id': call_id, 'name': 'command', 'args': {'command': program}}]})
+    app.request('/harness/llm/respond', {'id': req['id'], 'tool_calls': [tool_call(call_id, 'command', {'command': program})]})
 
     def _active_third():
         with contextlib.closing(sqlite3.connect(db_path)) as db:

@@ -77,7 +77,7 @@ func citationPathFilter(projectDir, raw string, line *int) string {
 			*line = ln
 		}
 	}
-	return normalizedReportPath(evidence.CitationRoots{ProjectDir: projectDir}, raw, nil)
+	return evidence.NormalizeResolvePath(evidence.CitationRoots{ProjectDir: projectDir}, raw)
 }
 
 // BindAdvisoryTokens formats the audit advisory for every host-bound citation in a

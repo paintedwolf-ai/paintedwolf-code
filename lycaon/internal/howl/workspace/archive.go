@@ -30,6 +30,7 @@ type ArchiveRequest struct {
 }
 type ArchiveReview struct {
 	release                      func()
+	committed                    bool
 	Generation, SourceGeneration int64
 	Tables, Roots                []string
 	PriorRows                    map[string]int64
@@ -37,6 +38,15 @@ type ArchiveReview struct {
 	Digest                       string
 	Partial                      bool
 	Image                        []byte
+}
+
+// Settle reports a failure met while delivering the review. Once the operation
+// is saved, no such failure says otherwise.
+func (a *ArchiveReview) Settle(err error) error {
+	if a.committed {
+		return Unconfirmed(err)
+	}
+	return err
 }
 
 // Close releases any exported image once its receiver has handed it off.
@@ -58,8 +68,11 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 				return err
 			}
 			descriptor, err := json.Marshal(transfer)
-			if err != nil || len(descriptor) > 32768 {
-				return ErrUnavailable
+			if err != nil {
+				return err
+			}
+			if len(descriptor) > 32768 {
+				return shell.ErrQuota
 			}
 			// Refuse new seals at capacity instead of silently invalidating an
 			// earlier portable file. A repeated identical export occupies one row.
@@ -78,14 +91,20 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 		}
 		var secret, descriptor []byte
 		if err := tx.QueryRowContext(ctx, "SELECT secret,descriptor FROM archive_seals WHERE owner=? AND digest=? AND length(descriptor)<=32768", owner, hash[:]).Scan(&secret, &descriptor); err != nil {
-			return ErrUnavailable
+			return err
 		}
-		if len(secret) != len(key) || json.Unmarshal(descriptor, transfer) != nil {
-			return ErrUnavailable
+		if len(secret) != len(key) {
+			return corrupt("invalid archive seal")
+		}
+		if json.Unmarshal(descriptor, transfer) != nil {
+			return corrupt("invalid archive seal")
 		}
 		copy(key[:], secret)
 		return nil
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnavailable
+	}
 	if err != nil {
 		return err
 	}
@@ -99,37 +118,51 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 // different request binding.
 var ErrConflict = errors.New("operation identity conflict")
 
+// committedArchive finds the result of an operation that already committed.
+func committedArchive(ctx context.Context, in shell.Invocation, digest string) (ArchiveReview, bool, error) {
+	commits, err := shell.Receipt(ctx, in)
+	if len(commits) == 1 {
+		return ArchiveReview{committed: true, Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: digest}, true, nil
+	}
+	if errors.Is(err, shell.ErrOperationConflict) {
+		return ArchiveReview{}, false, ErrConflict
+	}
+	if err == nil && len(commits) != 0 {
+		err = corrupt("invalid transfer receipt")
+	}
+	return ArchiveReview{}, false, err
+}
+
 // Archive returns a review of the exact operation before any file release,
 // table copy or restoration. Only a separate apply bound to that review may
 // publish. Check never initiates a transfer, even with a valid apply digest.
 func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, req ArchiveRequest) (ArchiveReview, error) {
 	var out ArchiveReview
 	in, err := f.ReviewOperand(e, budget, true)
-	if err != nil || req.OperationID == "" || req.Generation < 0 || req.Mode != "inspect" && req.Mode != "apply" && req.Mode != "check" || req.Mode == "inspect" && req.Digest != "" || req.Mode != "inspect" && len(req.Digest) != 64 {
+	if err != nil {
+		return out, err
+	}
+	if req.OperationID == "" || req.Generation < 0 || req.Mode != "inspect" && req.Mode != "apply" && req.Mode != "check" || req.Mode == "inspect" && req.Digest != "" || req.Mode != "inspect" && len(req.Digest) != 64 {
 		return out, ErrUnavailable
 	}
 	in.OperationID = "archive:" + req.OperationID
 	in.Binding = opaque(req.Action, e.Key, req.Digest, fmt.Sprint(req.Generation))
 	if req.Mode != "inspect" && req.Action != "export" {
-		commits, err := shell.Receipt(ctx, in)
-		if len(commits) == 1 {
-			return ArchiveReview{Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: req.Digest}, nil
-		}
-		if errors.Is(err, shell.ErrOperationConflict) {
-			return out, ErrConflict
-		}
-		if err != nil || len(commits) != 0 {
-			return out, ErrUnavailable
+		if prior, found, err := committedArchive(ctx, in, req.Digest); found || err != nil {
+			return prior, err
 		}
 	}
 	if req.Mode == "check" {
-		return out, ErrUnavailable
+		return out, ErrNoReceipt
 	}
 	if (req.Action == "import") != (len(req.Image) > 0) || len(req.Image) > shell.ImageBytes || (req.Action == "export") != (req.Table != "") {
 		return out, ErrUnavailable
 	}
 	meta, err := shell.Inspect(ctx, in)
-	if err != nil || meta.Generation != req.Generation {
+	if err != nil {
+		return out, err
+	}
+	if meta.Generation != req.Generation {
 		return out, ErrStale
 	}
 	out.Generation = meta.Generation
@@ -243,7 +276,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	}
 	if len(result.Commits) == 1 {
 		c := result.Commits[0]
-		return ArchiveReview{Generation: c.Generation, Partial: c.Partial, Digest: req.Digest}, nil
+		return ArchiveReview{committed: true, Generation: c.Generation, Partial: c.Partial, Digest: req.Digest}, nil
 	}
 	if err != nil {
 		return ArchiveReview{}, err

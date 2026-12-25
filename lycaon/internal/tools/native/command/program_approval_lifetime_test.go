@@ -35,7 +35,7 @@ func TestProgramApprovalSurvivesTurnAndHonorsStop(t *testing.T) {
 							close(invoked)
 							<-ask
 							_, err := hitl.WaitForCheckpoint(ctx, approval, "approval")
-							return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
+							return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
 						}
 						return prepared, err
 					}
@@ -134,7 +134,7 @@ func TestProgramForegroundBudgetExcludesApprovalWaits(t *testing.T) {
 			prepared, err := prepare(ctx, paths, dispatch, request)
 			prepared.Invoke = func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				_, err := hitl.WaitForCheckpoint(ctx, approval, "approval")
-				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			return prepared, err
 		}

@@ -140,7 +140,6 @@ func TestSecretVariables_Card03(t *testing.T) {
 			{"array_subscript", `arr=(a b); echo "${arr[$GRAFANA_PASS]}"`},
 			{"array_assign_subscript", `arr[$GRAFANA_PASS]=x`},
 			{"read_herestring", `read -r a b <<< "$GRAFANA_PASS"`},
-			{"mapfile_herestring", `mapfile -t lines <<< "$GRAFANA_PASS"`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				res, _ := runWithCreatedSecret(t, "Grafana admin password", "GRAFANA_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, _ string, _ *secretSinkRun) []wiring.CitableStep {

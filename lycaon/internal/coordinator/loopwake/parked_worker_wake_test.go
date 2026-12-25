@@ -17,7 +17,7 @@ import (
 func TestParkedWorkerWaitSurvivesUndeliveredWorkflowWake(t *testing.T) {
 	loop, store, reg := completionWaitFixture(t)
 	deps := loopDepsSnapshotForTest(loop)
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
 	var resumes atomic.Int32
 	deps.RunWaitResume = func(_ context.Context, _ string, d WaitDelivery) (*promptresult.Result, error) {
@@ -38,7 +38,7 @@ func TestParkedWorkerWaitSurvivesUndeliveredWorkflowWake(t *testing.T) {
 	if err != nil || !armed {
 		t.Fatalf("wait not armed: %v", err)
 	}
-	loop.Waits.OnTurnComplete(t.Context(), "s1", true)
+	loop.Waits.OnTurnComplete(t.Context(), "s1", HostTurnFacts())
 	loop.Nudges.drainPending(t.Context(), "s1", true)
 	after, armed, err := store.ForSession(t.Context(), "s1")
 	if err != nil || !armed || after.ID != before.ID || !after.Deadline.Equal(before.Deadline) {

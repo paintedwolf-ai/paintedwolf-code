@@ -159,7 +159,7 @@ export function DiffViewerDrawer(props: Props) {
               .then((result) => { if (result.status === "opened-in-app") closeDiffViewer(); });
           },
         } : undefined,
-        openIn: { absolutePath: abs, projectRoots: projectRoots(), entryKind: "file" },
+        openIn: { absolutePath: abs, projectId: request().projectId, projectRoots: projectRoots(), entryKind: "file" },
         addToChat: ref ? { onSelect: onAddToChat, testId: "diff-viewer-add-to-chat" } : undefined,
       }));
     }

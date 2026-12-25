@@ -26,21 +26,6 @@ func CheckCondition(source string, env *Environment) error {
 	return nil
 }
 
-// EvaluateCondition parses and evaluates a condition against the facts and
-// observation functions one occurrence publishes. Division or modulo by zero
-// raises; an absent map key or out-of-range index raises;
-// 64-bit integer overflow raises.
-func EvaluateCondition(source string, env *Environment, facts map[string]any, functions map[string]func(any) (any, error)) (bool, error) {
-	if strings.TrimSpace(source) == "" {
-		return true, nil
-	}
-	rule, err := CompileCondition(source, env)
-	if err != nil {
-		return false, err
-	}
-	return rule.EvaluateCondition(facts, functions)
-}
-
 // CompileCondition checks a standalone condition and returns it as a rule
 // whose condition it is, so its atoms can be listed and evaluated.
 func CompileCondition(source string, env *Environment) (*Rule, error) {

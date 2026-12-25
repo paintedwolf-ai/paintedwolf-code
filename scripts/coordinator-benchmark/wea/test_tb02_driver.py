@@ -236,9 +236,9 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                 return {"tool": "import", **native_den_linux.parse_png_info(dest)}
 
             atspi_seq = [
-                {"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_key": "entry|Composer"},
-                {"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_key": "push button|Send"},
-                {"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_key": "push button|Send"},
+                ({"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_role": "entry", "focused_center": [100, 700]}, "entry\0Composer"),
+                ({"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_role": "push button", "focused_center": [200, 700]}, "push button\0Send"),
+                ({"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_role": "push button", "focused_center": [200, 700]}, "push button\0Send"),
             ]
             with (
                 mock.patch.object(native_den_linux, "_find_x11_window_for_pid", return_value=77777),
@@ -247,7 +247,7 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                     "_wait_for_spawned_engine",
                     return_value={"ready": True, "engine_url": "http://127.0.0.1:41234", "engine_pid": 88888, "health": {"status": "ok"}},
                 ),
-                mock.patch.object(native_den_linux, "_probe_atspi", side_effect=atspi_seq),
+                mock.patch.object(native_den_linux, "_probe_atspi_focus", side_effect=atspi_seq),
                 mock.patch.object(native_den_linux, "_send_x11_key", return_value={"sent": True, "key": "Tab", "window_id": 77777}),
                 mock.patch.object(native_den_linux, "_capture_x11_window_png", side_effect=fake_capture),
                 mock.patch.object(native_den_linux.time, "sleep", return_value=None),
@@ -264,6 +264,10 @@ class TestTB02DesktopDrivers(unittest.TestCase):
             self.assertEqual(rec["engine_pid"], 88888)
             self.assertEqual(rec["api_readback"]["health"], {"status": "ok"})
             self.assertTrue(rec["atspi_focus_changed"])
+            self.assertNotIn("focused_key", rec["atspi_before"])
+            self.assertNotIn("focused_key", rec["atspi_after"])
+            self.assertNotIn("focused_name", rec["atspi_before"])
+            self.assertNotIn("focused_name", rec["atspi_after"])
             self.assertTrue(rec["screenshot_changed"])
             self.assertEqual(rec["screenshot_dimensions"], [1281, 800])
             self.assertTrue((out_dir / "native-den-linux-tauri-receipt.json").is_file())
@@ -298,18 +302,25 @@ class TestTB02DesktopDrivers(unittest.TestCase):
             wid = native_den_linux._find_x11_window_for_pid(1234, timeout_s=2.0)
         self.assertEqual(wid, 2097160)
 
-    def test_macos_tauri_native_missing_bin_blocks_cleanly(self) -> None:
+    def test_missing_native_binaries_preserve_blocked_receipts_across_platforms(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            rec = desktop_driver.run_desktop_driver(
-                "macos-tauri-native",
-                "",
-                root / "mac-tauri-missing",
-                app_bin=root / "nonexistent-painted-wolf-code",
-            )
-            self.assertFalse(rec["passed"])
-            self.assertEqual(rec["status"], "blocked")
-            self.assertEqual(rec["tier"], "native-den-tauri-app")
+            missing = (root / "nonexistent-painted-wolf-code").resolve()
+            for platform in ("linux", "macos"):
+                with self.subTest(platform=platform):
+                    out = root / platform
+                    rec = desktop_driver.run_desktop_driver(
+                        f"{platform}-tauri-native", "", out, app_bin=missing,
+                    )
+                    saved = out / f"native-den-{platform}-tauri-receipt.json"
+                    self.assertEqual(json.loads(saved.read_text(encoding="utf-8")), rec)
+                    self.assertFalse(rec["passed"])
+                    self.assertEqual(rec["status"], "blocked")
+                    self.assertTrue(rec["blocked_reason"])
+                    self.assertTrue(rec["provenance"])
+                    self.assertEqual(rec["app_bin"], str(missing))
+                    self.assertEqual(rec["tier"], "native-den-tauri-app")
+                    self.assertEqual(rec["schema"], f"wea-native-den-{platform}-tauri-v1")
 
 
 if __name__ == "__main__":

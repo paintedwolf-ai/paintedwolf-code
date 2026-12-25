@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -15,12 +16,6 @@ import (
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// SubmitVerdictScanGroupUnknownCode rejects a verdict whose claims cite
-// scanner groups outside the run's inventory.
-const SubmitVerdictScanGroupUnknownCode = "SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN"
-
-const SubmitVerdictScansPendingCode = "SUBMIT_VERDICT_SCANS_PENDING"
 
 // ScanInventory reads the scans a run's review is accountable for.
 type ScanInventory interface {
@@ -190,7 +185,7 @@ func (m *Coverage) checkReviewInventory(ctx context.Context, run *api.WorkflowRu
 		return nil, err
 	}
 	if !inventory.Settled {
-		return &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: SubmitVerdictScansPendingCode}}, nil
+		return &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending}}, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {
@@ -213,7 +208,7 @@ func (m *Coverage) checkReviewInventory(ctx context.Context, run *api.WorkflowRu
 	issue, unaccounted := inventoryAccounting(guidance.CoordinatorCompletionReport{}, ReportDocumentFacts{
 		Claims: workflowpresentation.ReconcileClaims(phases), SetAsides: workflowpresentation.RunSetAsides(phases), Inventory: inventory,
 	})
-	if issue.Code == "" {
+	if issue.Code.IsZero() {
 		return nil, nil
 	}
 	out := &runstate.InventoryIssue{ReportDocumentIssue: issue, Unaccounted: unaccounted}

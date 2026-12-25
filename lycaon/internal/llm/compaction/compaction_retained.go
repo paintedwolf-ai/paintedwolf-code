@@ -1,5 +1,7 @@
 package compaction
 
+import "github.com/lycaon/lycaon/pkg/api"
+
 func recentCompactionCount(cfg CompactionConfig, messages []ContextMessage, budget int) int {
 	recent := max(1, cfg.KeepRecentMessages)
 	if cfg.ModelContextWindow > 0 {
@@ -14,9 +16,10 @@ func recentCompactionCount(cfg CompactionConfig, messages []ContextMessage, budg
 // at the recent-history boundary, in their original order.
 func retainedCompactionMessages(messages []ContextMessage, keepRecent int) []ContextMessage {
 	start := recentCompactionStart(messages, keepRecent)
+	kickBoundary := liveHostKickBoundary(messages)
 	var out []ContextMessage
 	for i, msg := range messages {
-		if i >= start || msg.ContextPinned {
+		if i >= start || isRetainedOutsideTail(msg, i, kickBoundary) {
 			out = append(out, msg)
 		}
 	}
@@ -32,14 +35,14 @@ func recentCompactionStart(messages []ContextMessage, keepRecent int) int {
 	start := len(messages)
 	for start > 0 && keepRecent > 0 {
 		start--
-		if messages[start].Role != "system" {
+		if messages[start].Role != string(api.MessageRoleSystem) {
 			keepRecent--
 		}
 	}
-	for start > 0 && start < len(messages) && messages[start].Role == "tool" {
+	for start > 0 && start < len(messages) && messages[start].Role == string(api.MessageRoleTool) {
 		start--
 	}
-	if start > 0 && start < len(messages) && messages[start].Role == "assistant" && messages[start].ID != "" {
+	if start > 0 && start < len(messages) && messages[start].Role == string(api.MessageRoleAssistant) && messages[start].ID != "" {
 		target := messages[start].ID
 		for start > 0 && messages[start-1].DraftRecoveryTarget == target {
 			start--

@@ -4,6 +4,7 @@ import type {
   SourceDirEntry,
   SourceDirListing,
 } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP, SOURCE_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 import { runCooldownMs } from "../../store/coalesced-async.ts";
 import { SourceWorkspaceMismatchError } from "../source/source-workspace-identity.ts";
 
@@ -510,7 +511,7 @@ function applyChanges(state: WorkspaceState, changes: SourceChange[]): boolean {
   for (const change of changes) {
     const path = normalizePath(change.path);
     if (!path || !change.root_id.trim()) continue;
-    if (change.op === "rename") {
+    if (change.op === SOURCE_CHANGE_OP.RENAME) {
       const fromPath = normalizePath(change.from_path);
       if (fromPath) {
         const source = change.from_root_id ? { ...change, root_id: change.from_root_id } : change;
@@ -521,7 +522,7 @@ function applyChanges(state: WorkspaceState, changes: SourceChange[]): boolean {
       ancestorChecks.push({ change, path });
       continue;
     }
-    if (change.op === "delete") {
+    if (change.op === SOURCE_CHANGE_OP.DELETE) {
       patches.push({ change, path, effect: "remove" });
       changed = evictSubtree(state, change.root_id, path) || changed;
       continue;
@@ -541,7 +542,7 @@ function recordMembershipChanges(state: WorkspaceState, changes: readonly Source
   for (const change of changes) {
     const path = normalizePath(change.path);
     if (!path) continue;
-    if (change.op === "write") {
+    if (change.op === SOURCE_CHANGE_OP.WRITE) {
       const record = state.listings.get(sourceTreeListingKey(change.root_id, parentDir(path)));
       const entry = record?.listing.entries.find((entry) => entry.name === fileName(path));
       if (entry && (change.is_dir == null || entry.is_dir === change.is_dir)) continue;
@@ -557,7 +558,7 @@ function membershipRevision(state: WorkspaceState, rootId: string): number {
 
 /** Apply one workspace-scoped event to the shared source projection. */
 export function applySourceTreeChanges(event: SourceChangesEvent): void {
-  if (event.workspace_kind !== "project") return;
+  if (event.workspace_kind !== SOURCE_WORKSPACE_KIND.PROJECT) return;
   const workspaceId = event.workspace_id.trim();
   const state = workspaces.get(workspaceId);
   if (!workspaceId || !state || state.projectId !== event.project_id) return;

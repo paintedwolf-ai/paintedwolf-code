@@ -155,7 +155,7 @@ describe("session-activity", () => {
       session_id: "s2",
       kind: "preparing_context",
       status: "active",
-      started_at: "2026-01-01T00:00:00Z",
+      role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-01-01T00:00:00Z",
     });
 
     expect(isChatActivityLive(appStore, "s1")).toBe(false);

@@ -7,17 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsevents"
+	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
+func TestFSEventsStreamsReportSettleUnproven(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("cross-volume no sentinel", func(t *testing.T) {
-		deny := func(string, string) bool { return false }
-		previous := SentinelDeviceCheckForTest.Swap(&deny)
-		t.Cleanup(func() { SentinelDeviceCheckForTest.Store(previous) })
-
+	t.Run("primary stream", func(t *testing.T) {
 		root := t.TempDir()
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
@@ -27,7 +25,7 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 		testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
 		if got := r.SettleStatus(ctx, root, time.Second); got != SettleUnproven {
-			t.Fatalf("SettleStatus without sentinel = %v, want SettleUnproven", got)
+			t.Fatalf("SettleStatus on Darwin primary stream = %v, want SettleUnproven", got)
 		}
 	})
 
@@ -56,4 +54,57 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 			t.Fatalf("SettleStatus with secondary pump = %v, want SettleUnproven", got)
 		}
 	})
+}
+
+func TestFSEventsStreamResyncAndReorderedEvents(t *testing.T) {
+	root := t.TempDir()
+	resolved, err := resolveWatchPath(root)
+	testutil.FailErr(t, "resolve root", err)
+
+	w := &fseventsPlatformWatcher{
+		root:  root,
+		roots: []fseventsWatchRoot{{logical: root, resolved: resolved}},
+		wake:  make(chan struct{}, 1),
+	}
+
+	// Reordered create/rename and removal-only events translate without loss
+	// while Flush still refuses to claim an ordered barrier.
+	w.enqueueBatch([]fsevents.Event{
+		{Path: filepath.Join(resolved, "removed.go"), Flags: fsevents.ItemIsFile | fsevents.ItemRemoved},
+		{Path: filepath.Join(resolved, "moved", "dst.go"), Flags: fsevents.ItemIsFile | fsevents.ItemRenamed},
+		{Path: filepath.Join(resolved, "created.go"), Flags: fsevents.ItemIsFile | fsevents.ItemCreated},
+	})
+	if got := w.Flush(t.Context()); got != SettleUnproven {
+		t.Fatalf("Flush after reordered batch = %v, want SettleUnproven", got)
+	}
+
+	want := []struct {
+		name string
+		op   fsnotify.Op
+	}{
+		{filepath.Join(root, "removed.go"), fsnotify.Remove},
+		{filepath.Join(root, "moved", "dst.go"), fsnotify.Rename},
+		{filepath.Join(root, "created.go"), fsnotify.Create},
+	}
+	for i, tc := range want {
+		d, ok := w.nextDelivery()
+		if !ok || d.resync || d.event.Name != tc.name || d.event.Op != tc.op {
+			t.Fatalf("delivery %d = (%+v, %v), want (%q, %v)", i, d, ok, tc.name, tc.op)
+		}
+	}
+
+	// Stream resync flags still enqueue a resync signal.
+	for _, flag := range []fsevents.EventFlags{
+		fsevents.MustScanSubDirs,
+		fsevents.KernelDropped,
+		fsevents.UserDropped,
+		fsevents.EventIDsWrapped,
+		fsevents.RootChanged,
+	} {
+		w.enqueueBatch([]fsevents.Event{{Path: resolved, Flags: flag}})
+		d, ok := w.nextDelivery()
+		if !ok || !d.resync {
+			t.Fatalf("resync flag %v delivery = (%+v, %v), want resync", flag, d, ok)
+		}
+	}
 }

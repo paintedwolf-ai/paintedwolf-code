@@ -7,10 +7,22 @@ import (
 	"strings"
 )
 
-// suspendViews drops every view so a rebuilt table can be renamed into place;
-// it returns the definitions to restore.
+// suspendViews also suspends triggers that read the views. SQLite reparses
+// trigger bodies on ALTER TABLE, even when rebuilding an unrelated table.
+// Restore the views before their dependent triggers.
 func suspendViews(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	return suspendSchemaObjects(ctx, tx, `SELECT name,sql FROM sqlite_master WHERE type='view' AND sql IS NOT NULL ORDER BY rowid`, "VIEW", nil)
+	triggers, err := suspendSchemaObjects(ctx, tx, `SELECT t.name,t.sql FROM sqlite_master t
+ WHERE t.type='trigger' AND t.sql IS NOT NULL AND EXISTS(
+ SELECT 1 FROM sqlite_master v WHERE v.type='view' AND instr(lower(t.sql),lower(v.name))>0)
+ ORDER BY t.rowid`, "TRIGGER", nil)
+	if err != nil {
+		return nil, err
+	}
+	views, err := suspendSchemaObjects(ctx, tx, `SELECT name,sql FROM sqlite_master WHERE type='view' AND sql IS NOT NULL ORDER BY rowid`, "VIEW", nil)
+	if err != nil {
+		return nil, err
+	}
+	return append(views, triggers...), nil
 }
 
 // suspendTriggers drops the triggers whose definitions name any of tables.

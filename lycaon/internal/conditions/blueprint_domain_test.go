@@ -15,6 +15,9 @@ func TestBlueprintMaterializedText(t *testing.T) {
 	if BlueprintMaterializedText("---\nstatus: approved\ntitle: decision\n---\nKeep the package API.\n") {
 		t.Fatal("model-authored approval claim must not be approval-ready")
 	}
+	if BlueprintMaterializedText("---\nstatus: Draft\ntitle: decision\n---\nKeep the package API.\n") {
+		t.Fatal("an undeclared lifecycle spelling must not be review-ready")
+	}
 }
 
 func TestOptionsSelectionValidText(t *testing.T) {

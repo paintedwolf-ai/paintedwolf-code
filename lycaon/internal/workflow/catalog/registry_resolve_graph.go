@@ -102,7 +102,7 @@ func (g *manifestGraph) visit(key string) bool {
 	}
 	effective, err := workflowdef.ResolveManifestChain(candidate.manifest, g.raw)
 	if err != nil {
-		g.failures[key] = extendsChainErrorWithPrefix(candidate.path, err)
+		g.failures[key] = extendsChainErrorsIn(candidate.path, err)
 		return false
 	}
 	if diags := validateResolvedManifest(candidate.path, effective); len(diags) > 0 {
@@ -125,6 +125,6 @@ func (g *manifestGraph) rejectCycle(keys []string) {
 		}
 		err := &workflowdef.ExtendsError{Kind: workflowdef.ExtendsErrorCycle, Ref: key,
 			ManifestID: candidate.manifest.ID, ManifestVersion: candidate.manifest.Version}
-		g.failures[key] = extendsChainErrorWithPrefix(candidate.path, err)
+		g.failures[key] = extendsChainErrorsIn(candidate.path, err)
 	}
 }

@@ -21,6 +21,7 @@ import {
 import {
   markVisualArtifactIntroDone,
   visualArtifactIntroDone,
+  visualRevealClasses,
 } from "../../chat/visual/visual-artifact-reveal.ts";
 import { useVisualArtifactSource } from "../../chat/visual/visual-artifact-src.ts";
 import { isFilmstripMime } from "../../chat/visual/filmstrip-zip.ts";
@@ -38,6 +39,7 @@ import { TranscriptVisualTimeline } from "./TranscriptVisualTimeline.tsx";
 import { LiveToolRecordingPlayer } from "./LiveToolRecordingPlayer.tsx";
 import { artifactWasDeleted, useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   artifact: VisualArtifact;
@@ -161,16 +163,12 @@ function TranscriptVisualRaster(props: Props) {
 
   const errorMessage = () => {
     const error = srcError();
-    return error instanceof LycaonApiError && error.code === "artifact_deleted"
+    return error instanceof LycaonApiError && error.code === API_ERROR_CODE.ARTIFACT_DELETED
       ? "This artifact was deleted." : "This visual could not be loaded.";
   };
   const card = (
     <figure
-      class={["den-transcript-visual", {
-        "den-transcript-visual--prominent": !!props.prominent,
-        "den-transcript-visual--ready": revealed(),
-        "den-transcript-visual--instant": skipIntro,
-      }]}
+      class={["den-transcript-visual", visualRevealClasses(!!props.prominent, revealed(), skipIntro)]}
       data-testid="transcript-visual-artifact"
       data-artifact-id={artifactId()}
       data-artifact-canonical={props.entryKey?.trim() || artifactId()}

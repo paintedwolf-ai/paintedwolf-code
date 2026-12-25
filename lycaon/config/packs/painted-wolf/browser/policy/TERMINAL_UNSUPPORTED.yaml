@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - terminal_open
-requires_facts: [paintedwolf.rejection_code, paintedwolf.unsupported]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "TERMINAL_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable

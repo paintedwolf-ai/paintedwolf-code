@@ -1,3 +1,5 @@
+import type { StatusBadgeTone } from "./cost-sources-model.ts";
+
 /** Cost settings describe estimates. */
 export const COST_SETTINGS_COPY = {
   title: "Cost",
@@ -24,5 +26,6 @@ export const COST_SETTINGS_COPY = {
     stale: "Cached rates may be outdated — refresh when online.",
     error: "Last refresh failed; prior cache is kept when present.",
     offline: "No rates loaded yet.",
-  } as Record<string, string>,
+    unknown: "This version can’t read the feed’s status.",
+  } satisfies Record<StatusBadgeTone, string>,
 };

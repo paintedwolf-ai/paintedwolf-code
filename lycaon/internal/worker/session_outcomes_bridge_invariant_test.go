@@ -32,6 +32,7 @@ type invariantMockSessions struct {
 	armCalled          bool
 	terminalParentID   string
 	terminalJobID      string
+	terminalEnvelope   anchor.Envelope
 	terminalCallsCount atomic.Int32
 }
 
@@ -73,7 +74,8 @@ func (m *invariantMockSessions) Terminal(_ context.Context, parentID, jobID stri
 	m.terminalCallsCount.Add(1)
 }
 
-func (m *invariantMockSessions) AfterTerminal(context.Context, string, string, anchor.Envelope) {
+func (m *invariantMockSessions) AfterTerminal(_ context.Context, _, _ string, env anchor.Envelope) {
+	m.terminalEnvelope = env
 	m.nudgeCalled = true
 }
 

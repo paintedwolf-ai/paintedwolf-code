@@ -62,8 +62,8 @@ func installBundledKeyMaterialFloor(t *testing.T) {
 	t.Helper()
 	paths, err := detectionpack.BundledKeyMaterialPaths()
 	testutil.FailErr(t, "load bundled key-material floor", err)
-	prev := confine.SetKeyMaterialPathsSource(func() []string { return paths })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(prev) })
+	prev := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: paths} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(prev) })
 }
 
 func setupIsolatedSSHHome(t *testing.T, port uint16, trustedKey ssh.PublicKey) (homeDir, knownHosts, sshConfig, privKey string) {

@@ -1,6 +1,9 @@
 import { normalizeRepoRelativePath } from "../../api/project-path.ts";
+import { isWaitTool } from "../session/wait-target-activity.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
-import type { ToolPartView } from "./tool-part-model.ts";
+import { classifyToolKind, type ToolPartView } from "./tool-part-model.ts";
+import { isFormProgramTool } from "./tool-transcript-visibility.ts";
+import { TOOL_CARD_KIND } from "./tool-presentation.generated.ts";
 
 export function findMemberByCallId(part: ToolPartView, id: string | undefined): ToolPartView | undefined {
   if (!id) return undefined;
@@ -36,12 +39,15 @@ export function formatActivityCountChip(
   const total = entries.length;
   if (waitCount === 0 && !namedUnits) return total > 1 ? `×${total}` : null;
   const nonWaits = entries.filter(
-    (entry) => !(entry.kind === "tool" && entry.part.tool.toLowerCase() === "wait"),
+    (entry) => !(entry.kind === "tool" && isWaitTool(entry.part.tool)),
   );
   const waitText = waitCount === 0 ? "" : waitCount === 1 ? "1 wait" : `${waitCount} waits`;
   if (nonWaits.length === 0) return waitText || null;
   const allCommands = nonWaits.every(
-    (entry) => entry.kind === "tool" && (entry.part.tool === "command" || Boolean(entry.part.commandActivity)),
+    (entry) =>
+      entry.kind === "tool" &&
+      ((classifyToolKind(entry.part.tool) === TOOL_CARD_KIND.COMMAND && isFormProgramTool(entry.part.tool)) ||
+        Boolean(entry.part.commandActivity)),
   );
   // Rows fold and split command calls; only rows that are one call each count as commands.
   const calls = new Set<string>();

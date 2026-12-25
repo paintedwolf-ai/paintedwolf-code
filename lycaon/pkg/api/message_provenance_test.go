@@ -53,24 +53,59 @@ func TestMessageUserInstructionContentExcludesAttachmentParts(t *testing.T) {
 	}
 }
 
-// Marking reads one axis: whether somebody outside this machine wrote the bytes.
-// A local tool result is untrusted for instruction purposes but carries no marker.
+// An authorship marker is separate from instruction authority and trust.
 func TestExternalAuthorshipIsOneAxis(t *testing.T) {
-	for origin, want := range map[MessageOrigin]bool{
-		MessageOriginRetrieval:  true,
-		MessageOriginPeerAgent:  true,
-		MessageOriginAttachment: true,
-		MessageOriginHost:       false,
-		MessageOriginUser:       false,
-		MessageOriginModel:      false,
-		MessageOriginProject:    false,
-		MessageOriginTool:       false,
-		MessageOriginUnknown:    false,
-		"":                      false,
-	} {
-		if got := ExternallyAuthored(origin); got != want {
-			t.Errorf("ExternallyAuthored(%q) = %t, want %t", origin, got, want)
+	const undeclared MessageOrigin = "undeclared_origin"
+	if MessageOrigin("").IsExternallyAuthored() || defaultContentTrustTier("") != ContentTrustTierUnknown {
+		t.Fatal("absent origin gained authorship or trust")
+	}
+	var external, tool, user bool
+	for _, origin := range append(AllMessageOriginValues(), undeclared) {
+		msg := NormalizeMessageProvenance(Message{
+			Role: MessageRoleUser,
+			ContentParts: []MessageContentPart{
+				{Content: "keep"},
+				{Content: "candidate", Origin: origin},
+			},
+		})
+		part := msg.ContentParts[1]
+		if part.Origin != origin {
+			t.Fatalf("origin %q became %q", origin, part.Origin)
 		}
+		marked := part.Origin.IsExternallyAuthored()
+		if marked {
+			external = true
+			if part.TrustTier != ContentTrustTierUntrusted {
+				t.Errorf("external part gained trust: %+v", part)
+			}
+		}
+		want := "keep"
+		if origin == MessageOriginUser {
+			user = true
+			want += "\n\ncandidate"
+			if marked || part.Authority != ContentAuthorityUser || part.TrustTier != ContentTrustTierTrusted {
+				t.Errorf("user instruction lost provenance: %+v", part)
+			}
+		} else if part.Authority != ContentAuthorityNone {
+			t.Errorf("foreign part inherited authority: %+v", part)
+		}
+		if origin == MessageOriginTool {
+			tool = true
+			if marked || part.TrustTier != ContentTrustTierUntrusted {
+				t.Errorf("local tool must be unmarked and untrusted: %+v", part)
+			}
+		}
+		if origin == MessageOriginUnknown || origin == undeclared {
+			if marked || part.TrustTier != ContentTrustTierUnknown {
+				t.Errorf("unknown part gained authorship or trust: %+v", part)
+			}
+		}
+		if got := MessageUserInstructionContent(msg); got != want {
+			t.Errorf("instructions for origin %q = %q, want %q", origin, got, want)
+		}
+	}
+	if !external || !tool || !user {
+		t.Fatalf("origin inventory missing behavior: external=%t tool=%t user=%t", external, tool, user)
 	}
 }
 

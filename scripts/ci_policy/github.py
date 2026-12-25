@@ -13,6 +13,11 @@ def api(path, method='GET', body=None, timeout=None):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
+def repository_page(query, owner, name, cursor):
+    """Build variables for a paged GraphQL repository query."""
+    return {'query': query, 'variables': {'owner': owner, 'name': name, 'cursor': cursor}}
+
+
 def pages(path, key=None):
     separator = '&' if '?' in path else '?'
     page = 1

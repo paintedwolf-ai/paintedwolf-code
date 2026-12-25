@@ -44,3 +44,16 @@ func TestAcquireRetainedSourceInSameWorkspace(t *testing.T) {
 		t.Fatal("expected error acquiring retained source from different workspace, got nil")
 	}
 }
+
+func TestValidateSourceComparisonIntentAcceptsDeclaredModesAndRejectsUnknown(t *testing.T) {
+	for _, mode := range wire.AllSourceComparisonDisplayModeValues() {
+		if err := validateSourceComparisonIntent(wire.SourceComparisonIntent{Mode: mode}); err != nil {
+			t.Fatalf("declared mode %q rejected: %v", mode, err)
+		}
+	}
+	for _, invalid := range []wire.SourceComparisonDisplayMode{"", "unknown-mode", "FULL"} {
+		if err := validateSourceComparisonIntent(wire.SourceComparisonIntent{Mode: invalid}); err == nil {
+			t.Fatalf("invalid mode %q accepted, want rejection", invalid)
+		}
+	}
+}

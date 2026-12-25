@@ -16,7 +16,7 @@ func commandActivityEdge(previous, next *api.ToolProgress) bool {
 		return true
 	}
 	type edge struct {
-		state           string
+		state           api.CommandActivityState
 		failed, waiting int
 	}
 	states := make(map[string]edge, len(before.Activities))

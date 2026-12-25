@@ -32,7 +32,7 @@ func DispatchAndSettle(ctx context.Context, topology orchestration.TopologyWorke
 		return nil, fmt.Errorf("fixture queue did not claim dispatched job %q", unit.JobID)
 	}
 	var settled bool
-	if result.Status == "failed" {
+	if result.Status == string(api.WorkerSummaryStatusFailed) {
 		settled, err = queue.Fail(ctx, claimed, errors.New(result.Summary))
 	} else {
 		settled, err = queue.Complete(ctx, claimed, result)

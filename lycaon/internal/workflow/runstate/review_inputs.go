@@ -40,5 +40,3 @@ func AcceptedReviewInputsFromVars(vars map[string]any, manifest workflowdef.Mani
 	}
 	return &out, nil
 }
-
-const ReviewContextChangedCode = "SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED"

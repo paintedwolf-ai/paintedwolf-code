@@ -13,7 +13,7 @@ import (
 // rows at or above a severity floor within a row budget and counts the rest.
 // Both numbers are stated; the full set stays in the scan ledger.
 const (
-	scanListingFloor    = "medium"
+	scanListingFloor    = wire.FindingLevelMedium
 	maxListedScanGroups = 100
 	// maxRuleDescription bounds a rule's own text. Scanners ship remediation
 	// essays as the message; the report states the rule, not the essay.
@@ -55,7 +55,7 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 	var rows []report.ReportScanRow
 	var rules []report.ReportScanRule
 	for _, g := range groups {
-		if string(g.Level) != "unknown" && report.SeverityRank(string(g.Level)) > report.SeverityRank(scanListingFloor) {
+		if g.Level != wire.FindingLevelUnknown && wire.FindingLevelRank(g.Level) > wire.FindingLevelRank(scanListingFloor) {
 			continue
 		}
 		if len(rules) >= maxListedScanGroups {

@@ -129,7 +129,7 @@ func TestSessionWalkPropertyInvariants(t *testing.T) {
 				t.Fatalf("step %d post-Exit ActiveBySession err: %v", step, err)
 			}
 			if exitedCatalog {
-				if af == nil || af.WorkflowID != "implement" || runstate.IsTerminal(af.Status) {
+				if af == nil || af.WorkflowID != "implement" || af.Status.IsTerminal() {
 					t.Fatalf("step %d post-catalog-Exit want fresh ambient, got %+v", step, af)
 				}
 			} else if af != nil {
@@ -159,7 +159,7 @@ func TestSessionWalkPropertyInvariants(t *testing.T) {
 		}
 		if af != nil {
 			// Active runs are never terminal (ActiveBySession filters them).
-			if runstate.IsTerminal(af.Status) {
+			if af.Status.IsTerminal() {
 				t.Fatalf("step %d invariant: ActiveBySession returned terminal run %+v", step, af)
 			}
 		}

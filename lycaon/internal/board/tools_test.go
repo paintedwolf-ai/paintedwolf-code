@@ -3,12 +3,15 @@ package board
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -47,6 +50,32 @@ func TestPackBoardToolReturnsSnapshot(t *testing.T) {
 	}
 	if env["detail_level"] != string(api.BoardDetailLevelFull) {
 		t.Fatalf("detail_level = %v", env["detail_level"])
+	}
+}
+
+// A board that could not read the held paths differs from one without any.
+func TestPackBoardToolTellsUnreadHoldsFromNone(t *testing.T) {
+	boards := map[bool]string{}
+	for unread, err := range map[bool]error{true: errors.New("store unread"), false: nil} {
+		reg := tools.NewDefaultRegistry()
+		builder := &SnapshotBuilder{Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID), Repo: repotest.NewProvider(t),
+			ActiveReservations: func(context.Context, string) ([]api.BoardReservationEntry, error) { return nil, err }}
+		testutil.FailErr(t, "RegisterBoardTools", RegisterBoardTools(reg, ToolDeps{Builder: builder}))
+		raw, runErr := reg.Run(t.Context(), "pack_board", map[string]any{}, tools.ToolContext{
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r1"},
+			Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		})
+		testutil.FailErr(t, "pack_board", runErr)
+		var view struct {
+			Board string `json:"board"`
+		}
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &view))
+		boards[unread] = view.Board
+	}
+	notice, err := guidance.RenderGuidance(t.Context(), "utility/reserved-paths-unread", nil)
+	testutil.FailErr(t, "notice", err)
+	if notice = strings.TrimSpace(notice); notice == "" || !strings.HasSuffix(boards[true], notice) || strings.Contains(boards[false], notice) {
+		t.Fatalf("unread: %q\nnone: %q", boards[true], boards[false])
 	}
 }
 
@@ -114,7 +143,7 @@ func TestPackBoardSchemaRejectsUnknownArguments(t *testing.T) {
 	}
 	for _, field := range []string{"finding_id", "findings_after"} {
 		rej := tools.ValidateCallArguments("pack_board", map[string]any{field: 1}, meta.ArgsSchema, tools.ToolContext{})
-		if rej == nil || rej.Code != "TOOL_ARGS_INVALID" || rej.Data["argument_schema_tool"] != "pack_board" {
+		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["argument_schema_tool"] != "pack_board" {
 			t.Fatalf("%s: reject = %+v", field, rej)
 		}
 	}
@@ -212,7 +241,8 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
 		allPaths = append(allPaths, p)
 	}
-	storedSummary := workercompletion.SummarizeChangedEntries(entries, []string{"Sources", "Tests", "Package.swift"})
+	storedSummary, err := workercompletion.SummarizeChangedEntries(entries, []string{"Sources", "Tests", "Package.swift"})
+	testutil.FailErr(t, "summarize", err)
 
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
@@ -239,7 +269,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 				}},
 			}
 		},
-		ChangedSummary: func(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-3574" {
 				return storedSummary.Clone(), true
 			}
@@ -286,88 +316,6 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 	}
 }
 
-func TestPackBoardToolLegacyFallbackAccountingAndAllOmitted(t *testing.T) {
-	nearCeiling := make([]string, 24)
-	for i := range nearCeiling {
-		nearCeiling[i] = fmt.Sprintf("pkg/%s_%02d.go", strings.Repeat("x", 190), i)
-	}
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
-		Builder: &SnapshotBuilder{
-			Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
-			Repo:  repotest.NewProvider(t),
-			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
-				return []api.BoardWorker{
-					{
-						Name: "partial", AgentType: "implementer", State: api.WorkerStateDelivered,
-						LatestJobID: "job-partial", ChangedPaths: []string{"pkg/a.go"}, ChangedOmitted: 2,
-					},
-					{
-						Name: "all-omitted", AgentType: "implementer", State: api.WorkerStateDelivered,
-						LatestJobID: "job-all-omitted", ChangedPaths: nil, ChangedOmitted: 5,
-					},
-					{
-						Name: "near-ceiling", AgentType: "implementer", State: api.WorkerStateDelivered,
-						LatestJobID: "job-ceiling", ChangedPaths: nearCeiling, ChangedOmitted: 50000,
-					},
-				}, nil
-			},
-		},
-		// Intentionally nil ChangedSummary to exercise the legacy fallback path.
-	}))
-
-	dir := t.TempDir()
-	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "compact"}, tools.ToolContext{
-		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: "sess-fallback"},
-	})
-	testutil.FailErr(t, "pack_board run", err)
-
-	var decoded struct {
-		Workers []struct {
-			Name    string                               `json:"name"`
-			Changed *workercompletion.ChangedPathSummary `json:"changed"`
-		} `json:"workers"`
-	}
-	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &decoded))
-	if len(decoded.Workers) != 3 {
-		t.Fatalf("workers = %d, want 3", len(decoded.Workers))
-	}
-
-	byName := map[string]*workercompletion.ChangedPathSummary{}
-	for _, w := range decoded.Workers {
-		byName[w.Name] = w.Changed
-	}
-
-	// Partial: 1 shown + 2 omitted => Files=3, Groups=[pkg:1], GroupsOmitted=1, GroupsOmittedFiles=2, Omitted=2.
-	p := byName["partial"]
-	if p == nil || p.Files != 3 || len(p.Groups) != 1 || p.Groups[0].Files != 1 || p.GroupsOmitted != 1 || p.GroupsOmittedFiles != 2 || p.Omitted != 2 {
-		t.Fatalf("partial changed = %+v", p)
-	}
-	// All omitted: must NOT be nil, Files=5, GroupsOmitted=1, GroupsOmittedFiles=5, Omitted=5.
-	a := byName["all-omitted"]
-	if a == nil || a.Files != 5 || len(a.Groups) != 0 || a.GroupsOmitted != 1 || a.GroupsOmittedFiles != 5 || a.Omitted != 5 {
-		t.Fatalf("all-omitted changed = %+v", a)
-	}
-	// Near-ceiling: encoded summary <= 4096 bytes and exact I3 totals.
-	c := byName["near-ceiling"]
-	if c == nil || c.Files != 50024 {
-		t.Fatalf("near-ceiling changed = %+v", c)
-	}
-	cRaw, err := json.Marshal(c)
-	testutil.FailErr(t, "marshal near-ceiling summary", err)
-	if len(cRaw) > workercompletion.MaxChangedPathSummaryBytes {
-		t.Fatalf("near-ceiling summary = %d bytes, exceeds %d", len(cRaw), workercompletion.MaxChangedPathSummaryBytes)
-	}
-	groupSum := 0
-	for _, g := range c.Groups {
-		groupSum += g.Files
-	}
-	if groupSum+c.GroupsOmittedFiles != c.Files || len(c.Sample)+c.Omitted != c.Files+c.Directories {
-		t.Fatalf("I3 violation on near-ceiling fallback: %+v", c)
-	}
-}
-
 func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 	longPaths := make([]string, 200)
 	sharedRows := make([]api.OverlayMergeSharedPath, 200)
@@ -376,9 +324,10 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		longPaths[i] = p
 		sharedRows[i] = api.OverlayMergeSharedPath{Path: p, OverlayIDs: []string{"r-old", "r-other"}}
 	}
-	newerSummary := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+	newerSummary, err := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
 		{Path: "newer_round/file.go", Kind: workercompletion.ChangedEntryKindFile},
 	}, nil)
+	testutil.FailErr(t, "summarize newer round", err)
 
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
@@ -413,9 +362,18 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				}},
 			}
 		},
-		ChangedSummary: func(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {
 				return newerSummary.Clone(), true
+			}
+			if jobID == "r-old" {
+				entries := make([]workercompletion.ChangedEntry, 0, len(longPaths))
+				for _, p := range longPaths {
+					entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+				}
+				s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+				testutil.FailErr(t, "summarize older round", err)
+				return &s, true
 			}
 			return nil, false
 		},
@@ -434,12 +392,12 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
-				OverlayID            string                               `json:"overlay_id"`
-				Changed              *workercompletion.ChangedPathSummary `json:"changed"`
-				CleanPaths           []string                             `json:"clean_paths"`
-				CleanPathsOmitted    int                                  `json:"clean_paths_omitted"`
-				ConflictPaths        []string                             `json:"conflict_paths"`
-				ConflictPathsOmitted int                                  `json:"conflict_paths_omitted"`
+				OverlayID            string                  `json:"overlay_id"`
+				Changed              *api.ChangedPathSummary `json:"changed"`
+				CleanPaths           []string                `json:"clean_paths"`
+				CleanPathsOmitted    int                     `json:"clean_paths_omitted"`
+				ConflictPaths        []string                `json:"conflict_paths"`
+				ConflictPathsOmitted int                     `json:"conflict_paths_omitted"`
 			} `json:"entries"`
 		} `json:"overlay_merge_plan"`
 	}
@@ -517,7 +475,16 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 				FilesModified: rawPaths[:60],
 			},
 			ChangeReport: &api.WorkerChangeReport{
-				ChangedPaths:   rawPaths,
+				ChangedPaths: rawPaths,
+				Changed: func() *api.ChangedPathSummary {
+					entries := make([]workercompletion.ChangedEntry, 0, len(rawPaths))
+					for _, p := range rawPaths {
+						entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+					}
+					s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+					testutil.FailErr(t, "summarize", err)
+					return &s
+				}(),
 				WorkspaceDirty: true,
 				MutationTools:  []string{"edit"},
 				ReceiptCount:   4,

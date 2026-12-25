@@ -17,12 +17,13 @@ var probeRule = invariants.Invariant{
 	Anchors: []invariants.Anchor{invariants.Func("internal/door", "Exit")},
 	Exempt:  []invariants.Exemption{{Key: "internal/app/main.go:main", Reason: "the process entry point"}},
 	Check: func(r *invariants.Run) {
+		osExit := invariants.Identity{Pkg: "os", Name: "Exit"}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == "os" && name == "Exit" && !invariants.Under(f, "internal/door") && !r.Exempt(f.Site(call.Pos())) {
-					r.ReportAt(call.Pos(), "os.Exit outside the door")
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !invariants.Under(f, "internal/door") && !r.Exempt(f.Site(ref.Pos)) {
+					r.ReportAt(ref.Pos, "os.Exit outside the door")
 				}
-			})
+			}, osExit)
 		}
 	},
 }
@@ -227,7 +228,8 @@ func TestOnDemandSyntaxRepeatableAndConcurrent(t *testing.T) {
 			if d.Node == nil || d.File != f {
 				r.Fatalf("Declaration(tag) = %+v, want node in %s", d, f.Rel)
 			}
-			if val, ok := r.Go().ConstString(f, &ast.Ident{Name: "tag"}); !ok || val != "seeded" {
+			tagUse := fn.Body.List[0].(*ast.AssignStmt).Rhs[0]
+			if val, ok := r.ConstString(f, tagUse); !ok || val != "seeded" {
 				r.Fatalf("ConstString(tag) = (%q, %v), want (seeded, true)", val, ok)
 			}
 			if src := f.Source(r.Go(), fn.Name); src != "clean" {

@@ -123,6 +123,34 @@ func sampleOutput(reader io.Reader, budget int) (outputSample, error) {
 	return sample, nil
 }
 
+// shrink derives a tighter in-memory sample for budget (clamped to >= 1) from
+// an already-retained sample without rereading the underlying stream spill.
+func (s outputSample) shrink(budget int) outputSample {
+	if budget < 1 {
+		budget = 1
+	}
+	if budget >= s.budget {
+		return s
+	}
+	head := s.head
+	if len(head) > budget {
+		head = head[:budget]
+	}
+	tailLimit := budget - budget/2 + 1
+	tail := s.tail
+	if len(tail) > tailLimit {
+		tail = tail[len(tail)-tailLimit:]
+	}
+	return outputSample{
+		head:   head,
+		tail:   tail,
+		budget: budget,
+		total:  s.total,
+		lines:  s.lines,
+		last:   s.last,
+	}
+}
+
 func (s outputSample) window(ctx context.Context, reach toolreach.Request, stream, ref, path string, complete bool) (string, api.CommandProgramOutputWindow, []deliveredOutputPart, error) {
 	window := api.CommandProgramOutputWindow{Stream: stream, Ref: ref, OutputPath: path, TotalBytes: s.total, TotalLines: s.lines, Complete: complete, InlineBudgetBytes: s.budget}
 	if s.total <= int64(s.budget) {

@@ -1,8 +1,5 @@
 import { Show } from "solid-js";
-import type {
-  ContextNavItemId,
-  StagePlacement,
-} from "../../../shared/app-state-types.ts";
+import type { StagePlacement } from "../../../shared/app-state-types.ts";
 import { ariaKeyShortcutsForHandler, bindingForHandler } from "../../shortcuts/display-binding-for.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { workspaceOrientationPref } from "../../shell/workspace-layout.ts";
@@ -10,6 +7,7 @@ import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import type { IconSlot } from "../../contributions/theme-vocabulary.generated.ts";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 export type LayoutDockButtonProps = {
   open: boolean;

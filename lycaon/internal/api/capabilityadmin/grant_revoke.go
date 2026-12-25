@@ -99,7 +99,7 @@ func (s *Grants) HandleRevokeApprovalGrants(w http.ResponseWriter, r *http.Reque
 		}
 		results = append(results, result)
 	}
-	projectview.PublishSettings(s.Events, s.Projects, r.Context(), "approvals", string(llm.SettingsScopeGlobal), "", "updated")
+	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
 	httpio.WriteJSON(w, http.StatusOK, wire.RevokeApprovalGrantsResponse{Results: results})
 }
 

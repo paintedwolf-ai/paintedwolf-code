@@ -1,0 +1,20 @@
+name: IndexWarmingTrigger
+description: Source of a web index warming operation.
+go_const_prefix: IndexWarmingTrigger
+values:
+  - id: declared_url
+    go: DeclaredURL
+  - id: search
+    go: Search
+  - id: search_seed
+    go: SearchSeed
+  - id: fetch
+    go: Fetch
+  - id: stack_warm
+    go: Stack
+  - id: history_rewarm
+    go: Rewarm
+  - id: starved_rewarm
+    go: Starved
+  - id: bootstrap
+    go: Bootstrap

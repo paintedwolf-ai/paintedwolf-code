@@ -28,8 +28,8 @@ const (
 type TurnLoadReceipt struct {
 	ID        int64
 	SessionID string
-	// OpeningMessageID is the user message that opened the turn the decision
-	// belongs to; empty when the turn has no stored opening message.
+	// OpeningMessageID is the transcript message that opened the turn the
+	// receipt belongs to.
 	OpeningMessageID string
 	// ToolCallID is the model call that asked: the request_tools or
 	// skills_read call, or the loadable tool call that triggered a skill
@@ -117,6 +117,10 @@ func (t *sqlTurns) PutTurnLoadReceipt(ctx context.Context, r TurnLoadReceipt) (T
 // ListTurnLoadReceiptsForTurns returns the receipts of the turns the given
 // user messages opened, in the order they were recorded.
 func (t *sqlTurns) ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error) {
+	return turnLoadReceiptsForTurns(ctx, t.core.queries, openingMessageIDs)
+}
+
+func turnLoadReceiptsForTurns(ctx context.Context, queries *db.Queries, openingMessageIDs []string) ([]TurnLoadReceipt, error) {
 	ids := trimmedIDs(openingMessageIDs)
 	if len(ids) == 0 {
 		return []TurnLoadReceipt{}, nil
@@ -125,7 +129,7 @@ func (t *sqlTurns) ListTurnLoadReceiptsForTurns(ctx context.Context, openingMess
 	for i, id := range ids {
 		keys[i] = db.NullString(id)
 	}
-	rows, err := t.core.queries.ListTurnLoadReceiptsForTurns(ctx, keys)
+	rows, err := queries.ListTurnLoadReceiptsForTurns(ctx, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,15 @@ func (t *sqlTurns) LatestTurnLoadReceipt(ctx context.Context, sessionID string) 
 		return TurnLoadReceipt{}, false, err
 	}
 	return turnLoadReceipts(rows)[0], true, nil
+}
+
+// HasTurnDecision reports whether the session recorded a turn decision.
+func (t *sqlTurns) HasTurnDecision(ctx context.Context, sessionID string) (bool, error) {
+	found, err := t.core.queries.SessionHasTurnLoadTrigger(ctx, db.SessionHasTurnLoadTriggerParams{
+		SessionID: strings.TrimSpace(sessionID),
+		Trigger:   TurnLoadTriggerTurn,
+	})
+	return found == 1, err
 }
 
 func trimmedIDs(ids []string) []string {

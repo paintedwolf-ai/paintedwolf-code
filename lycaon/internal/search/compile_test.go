@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func testCompileContext() CompileContext {
@@ -465,7 +467,7 @@ func TestCompileRejectsQueriesWithoutSearchableTerms(t *testing.T) {
 	for _, query := range []string{"[", "{}", "!?+", "[] {}"} {
 		_, err := CompileQuery(query, testCompileContext())
 		var parseErr *ParseError
-		if !errors.As(err, &parseErr) || parseErr.Kind != ParseErrSyntax {
+		if !errors.As(err, &parseErr) || parseErr.Kind != api.SearchParseErrorKindSyntax {
 			t.Fatalf("CompileQuery(%q) error = %v, want syntax ParseError", query, err)
 		}
 	}
@@ -475,7 +477,7 @@ func TestCompileRejectsEmptyBooleanNodes(t *testing.T) {
 	for _, ast := range []Node{AndExpr{}, OrExpr{}} {
 		_, err := compileSearchAST(ast, testCompileContext())
 		var parseErr *ParseError
-		if !errors.As(err, &parseErr) || parseErr.Kind != ParseErrSyntax {
+		if !errors.As(err, &parseErr) || parseErr.Kind != api.SearchParseErrorKindSyntax {
 			t.Fatalf("compileSearchAST(%T) error = %v, want syntax ParseError", ast, err)
 		}
 	}

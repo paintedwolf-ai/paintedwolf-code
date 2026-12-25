@@ -28,7 +28,7 @@ func expectBB04Reject(t *testing.T, f *programtest.Fixture, source string, wantC
 			t.Fatalf("%q: expected typed ToolReject, got %T (%v)", source, err, err)
 		}
 		for _, want := range wantCodes {
-			if reject.Code == want {
+			if reject.Code.String() == want {
 				return
 			}
 		}

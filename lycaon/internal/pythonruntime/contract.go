@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -89,31 +89,50 @@ type ResourceUsage struct {
 	Duration        time.Duration `json:"duration"`
 }
 
+// MountSpec describes one host-spelled document mount in an Invocation.
+type MountSpec struct {
+	GuestPath string
+	Namespace Namespace
+	RootID    string
+	Branch    string
+	Adapter   WorkspaceAdapter
+	ReadOnly  bool
+	// Materialize puts a file the host creates on demand in place before the
+	// guest reads it. It returns nil for every other path.
+	Materialize func(ctx context.Context, relPath string) error
+}
+
 // Invocation configures one fresh guest execution.
 type Invocation struct {
-	ExecutionID       string
-	Actor             string
-	View              string
-	Surface           string
-	Mode              ExecutionMode
-	Code              string
-	Script            string
-	Module            string
-	CLI               string
-	ConsoleEntry      string
-	CWD               string
-	Args              []string
-	Env               map[string]string
-	Stdin             io.Reader
-	Stdout            io.Writer
-	Stderr            io.Writer
-	Limits            ResourceLimits
-	Workspace         WorkspaceAdapter
-	Observer          OperationObserver
-	StopLatch         *StopLatch
-	ExtraSysMounts    map[string]experimentalsys.FS
-	HTTPBridgePath    string
-	DatabaseNamespace string
+	ExecutionID    string
+	Actor          string
+	View           string
+	Surface        string
+	Mode           ExecutionMode
+	Code           string
+	Script         string
+	Module         string
+	CLI            string
+	ConsoleEntry   string
+	CWD            string
+	Args           []string
+	Env            map[string]string
+	Stdin          io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	Limits         ResourceLimits
+	Workspace      WorkspaceAdapter
+	Mounts         []MountSpec
+	ViewGate       *ViewGate
+	TempGuestPath  string
+	TempHostFS     experimentalsys.FS
+	Observer       OperationObserver
+	StopLatch      *StopLatch
+	ExtraSysMounts map[string]experimentalsys.FS
+	HTTPBridgePath string
+	// DatabaseNames is a pattern of the names the run's databases have. Without
+	// one the run has none.
+	DatabaseNames string
 }
 
 // Validate checks that exactly one execution mode is configured with its
@@ -168,16 +187,17 @@ func BuildArgv(inv Invocation) ([]string, error) {
 
 // ExecutionResult captures the trusted host outcome of one guest execution.
 type ExecutionResult struct {
-	ExecutionID     string            `json:"execution_id"`
-	Backend         BackendKind       `json:"backend,omitempty"`
-	EngineTag       string            `json:"engine_tag,omitempty"`
-	ExitCode        int               `json:"exit_code"`
-	CleanCompletion bool              `json:"clean_completion"`
-	Stop            *TerminalStop     `json:"stop,omitempty"`
-	Usage           ResourceUsage     `json:"usage"`
-	Settlement      *SettlementReport `json:"settlement,omitempty"`
-	GuestStderr     string            `json:"guest_stderr,omitempty"`
-	Diagnostics     []string          `json:"diagnostics,omitempty"`
+	ExecutionID     string              `json:"execution_id"`
+	Backend         BackendKind         `json:"backend,omitempty"`
+	EngineTag       string              `json:"engine_tag,omitempty"`
+	ExitCode        int                 `json:"exit_code"`
+	CleanCompletion bool                `json:"clean_completion"`
+	Stop            *TerminalStop       `json:"stop,omitempty"`
+	Usage           ResourceUsage       `json:"usage"`
+	Settlement      *SettlementReport   `json:"settlement,omitempty"`
+	OutsidePaths    *OutsidePathSummary `json:"-"`
+	GuestStderr     string              `json:"guest_stderr,omitempty"`
+	Diagnostics     []string            `json:"diagnostics,omitempty"`
 }
 
 // Runtime executes isolated Portable Python invocations against a compiled
@@ -211,35 +231,14 @@ type RuntimeConfig struct {
 
 // CleanOrphanedScratchDirs removes any leftover per-invocation scratch
 // directories (matching "pw-py-scratch-*") in scratchRoot left behind by a
-// previously crashed or lost host process.
+// previously crashed or lost host process, while preserving any directory held
+// by an active OS invocation lease.
 func CleanOrphanedScratchDirs(scratchRoot string) (int, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		return 0, nil
 	}
-	entries, err := os.ReadDir(scratchRoot)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	removed := 0
-	var firstErr error
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, "pw-py-scratch-") {
-			continue
-		}
-		if rmErr := os.RemoveAll(filepath.Join(scratchRoot, name)); rmErr != nil {
-			if firstErr == nil {
-				firstErr = rmErr
-			}
-			continue
-		}
-		removed++
-	}
-	return removed, firstErr
+	return cleanupStaleScratchPlatform(scratchRoot)
 }
 
 func normalizeGuestCWD(workspaceMount, raw string) string {
@@ -301,7 +300,7 @@ func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res 
 			if len(report.Conflicts) > 0 {
 				res.CleanCompletion = false
 				latch.Trigger(TerminalStop{
-					Code:   StopRevisionConflict,
+					Code:   policycode.CommandRevisionConflict,
 					Reason: fmt.Sprintf("workspace settlement detected %d revision conflict(s)", len(report.Conflicts)),
 				})
 				res.Stop = latch.Stop()

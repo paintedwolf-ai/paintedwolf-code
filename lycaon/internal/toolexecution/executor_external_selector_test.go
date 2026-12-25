@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
@@ -271,7 +272,7 @@ type parkProjectionPolicy struct {
 
 func (p parkProjectionPolicy) Evaluate(_ context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if eval.ToolName == "wait" && !p.allowWait {
-		return &platform.PolicyDecision{Blocked: true}, nil
+		return &platform.PolicyDecision{Blocked: true, RejectCode: policycode.ToolProfileDenied}, nil
 	}
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
@@ -358,7 +359,7 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 				ran = 0
 				_, err := newExec(blockedPolicy, asEntry).Invoke(t.Context(), "command", map[string]any{"command": "echo hi", "until_complete": flagVal}, tc)
 				tr := toolrejection.AsToolReject(err)
-				if tr == nil || tr.Code != "TOOL_ARGS_INVALID" {
+				if tr == nil || tr.Code != policycode.ToolArgsInvalid {
 					t.Fatalf("expected TOOL_ARGS_INVALID when profile cannot park (entry=%v, val=%v), got err=%v", asEntry, flagVal, err)
 				}
 				if ran != 0 {
@@ -376,10 +377,14 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 	testutil.FailErr(t, "create registry", err)
 	err = registry.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
 	testutil.FailErr(t, "register Python", err)
-	const secrets = "In os.environ, secret references resolve in requests calls."
-	base := schemas.Tools["python"].Description
-	if strings.Contains(base, secrets) {
-		t.Fatal("base Python schema exposes managed secret guidance")
+	raw, ok := registry.Definition(toolcontract.ToolPython)
+	if !ok {
+		t.Fatal("missing Python definition")
+	}
+	for _, clause := range raw.Meta.DescriptionEffects {
+		if strings.Contains(raw.Meta.Description, strings.TrimSpace(clause)) {
+			t.Fatal("base Python description includes conditional guidance")
+		}
 	}
 	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
 		t.Run(missing, func(t *testing.T) {
@@ -413,12 +418,15 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			if len(metas) != 1 || metas[0].Name != "python" {
 				t.Fatal("expected Python schema")
 			}
-			wantDescription := base
-			if missing == "none" || missing == "write-worker" {
-				wantDescription += " " + secrets
+			granted, valid := tools.PythonDescriptionOption(raw.Meta, metas[0])
+			want := missing == "none" || missing == "write-worker"
+			if !valid || granted != want || (metas[0].Description != raw.Meta.Description) != want {
+				t.Fatalf("Python grant=%v valid=%v, expected grant=%v", granted, valid, want)
 			}
-			if metas[0].Description != wantDescription {
-				t.Fatalf("Python description = %q, want %q", metas[0].Description, wantDescription)
+			drifted := metas[0]
+			drifted.Description += " unrelated"
+			if _, valid := tools.PythonDescriptionOption(raw.Meta, drifted); valid {
+				t.Fatal("unrelated Python description drift gained authority")
 			}
 		})
 	}

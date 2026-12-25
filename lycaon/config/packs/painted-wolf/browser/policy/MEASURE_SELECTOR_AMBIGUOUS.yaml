@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - measure_page
-requires_facts: [paintedwolf.count, paintedwolf.measure_selector, paintedwolf.rejection_code, paintedwolf.selector_ambiguous]
+requires_facts: [paintedwolf.count, paintedwolf.measure_selector, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "MEASURE_SELECTOR_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable

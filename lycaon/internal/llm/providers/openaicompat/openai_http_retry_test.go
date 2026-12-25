@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -168,14 +169,15 @@ func TestOpenAICompleteHTTPRetryExhaustedOverloaded(t *testing.T) {
 		BackoffMs:   []int{1},
 		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
-		Capacity: &providerretry.ProviderHTTPRetry{
-			MaxRetries:  1,
-			MaxWaitMs:   50,
-			BackoffMs:   []int{1},
+		Capacity: &providerretry.ProviderCapacityMapping{
 			Statuses:    []int{503},
 			WaitHeaders: []string{"Retry-After"},
 		},
-	})
+	}.BindCapacitySchedule(providerretry.CapacityRetrySchedule{
+		WindowMs:         20,
+		InitialBackoffMs: 10,
+		MaxBackoffMs:     20,
+	}).BindClockAndSleep(nil, nil, func(time.Duration) time.Duration { return 0 }))
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "m",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
@@ -184,7 +186,7 @@ func TestOpenAICompleteHTTPRetryExhaustedOverloaded(t *testing.T) {
 		t.Fatalf("err = %v want ProviderOverloadedError", err)
 	}
 	if hits.Load() != 2 {
-		t.Fatalf("hits = %d want 2 (1 + 1 capacity retry)", hits.Load())
+		t.Fatalf("hits = %d want 2 (1 + 1 capacity retry within 20ms window)", hits.Load())
 	}
 }
 

@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -43,7 +43,11 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	}
 	var task *api.WorkerTask
 	if strings.TrimSpace(in.JobID) != "" && m.tasks != nil {
-		if loaded, ok := m.tasks.Get(in.JobID); ok && loaded != nil {
+		loaded, ok, err := m.tasks.ReadTask(ctx, in.JobID)
+		if err != nil {
+			return "", fmt.Errorf("read worker job %s for its summary: %w", in.JobID, err)
+		}
+		if ok {
 			task = loaded
 		}
 	}
@@ -62,10 +66,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
-	maxChars := m.limits.Compaction(ctx, parent).MaxWorkerSummaryChars
-	if maxChars <= 0 {
-		maxChars = compaction.DefaultCompactionConfig().MaxWorkerSummaryChars
-	}
+	maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
 	proof, changes := m.Proof(ctx, task, childMessages, in.ProjectDir)
 	feedback := in.PolicyFeedback
 	if feedback != nil && feedback.Code != hintCode {
@@ -86,7 +87,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 			status = string(api.WorkerSummaryStatusPartial)
 		}
 		if hintCode == "" {
-			hintCode = eval.HintCode
+			hintCode = eval.HintCode.String()
 			feedback = eval.PolicyFeedback()
 		}
 		summary = eval.Summary
@@ -213,8 +214,17 @@ func (m *Summaries) completeWorkerSummary(
 			m.digests.PutChangedSummary(draft.input.JobID, *summary)
 		}
 	}
+	var childAreas projectroot.SessionAreas
+	var areasForSession func(string) projectroot.SessionAreas
+	if m.scratch != nil {
+		areasForSession = projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
+			return areas
+		})
+		childAreas = areasForSession(draft.input.ChildSessionID)
+	}
 	ws := &api.WorkerSummaryMeta{
-		SourceContext:  sourceref.ForResponse(draft.childMessages, envelope),
+		SourceContext:  sourceref.ForResponseWithAreas(draft.childMessages, envelope, childAreas, areasForSession),
 		DelegationID:   draft.input.DelegationID,
 		LegID:          draft.input.LegID,
 		WorkerID:       draft.input.JobID,
@@ -224,7 +234,14 @@ func (m *Summaries) completeWorkerSummary(
 		Grounding:      workercompletion.CitationGroundingWire(draft.input.GroundingOut),
 		Envelope:       envelope,
 	}
-	if err := m.cards.Project(ctx, parentID, draft.input.JobID, ws); err != nil {
+	occurrenceID := ""
+	if ws.Status == api.WorkerSummaryStatusNeedsDecision {
+		if draft.input.Attempt <= 0 {
+			return "", fmt.Errorf("needs_decision worker summary requires originating attempt > 0")
+		}
+		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
+	}
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {

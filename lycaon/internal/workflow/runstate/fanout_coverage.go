@@ -49,7 +49,7 @@ func FanoutCoverage(plan FanoutPlan, tasks []api.WorkerTask, phase string) []Fan
 			entry.Status = api.WorkerTaskLegStatus(task)
 			entry.Settled = false
 			if task.Status.IsTerminal() {
-				if entry.Status == "complete" {
+				if entry.Status == string(api.CompletionLegStatusComplete) {
 					entry.Settled = true
 				}
 				if !entry.Settled && len(entry.Attempts) >= max(1, plan.MaxAttempts) {

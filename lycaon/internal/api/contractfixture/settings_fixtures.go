@@ -134,7 +134,7 @@ func SeedToolAndWriteRootGrants(t *testing.T, srv *hostapi.Server, base string) 
 		witness := hitl.ApprovalGrantWitness{}
 		return settings.ApprovalGrant{
 			GrantedByPersonID: testutil.HostOwner().ID,
-			ID:                hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, string(category), pattern, "", "", witness, nil),
+			ID:                hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategory(category), pattern, "", "", witness, nil),
 			Scope:             hitl.ApprovalGrantScopeDevice, Category: category, Pattern: pattern,
 			Title: title, Coverage: pattern, GrantedAt: now,
 			ExpiresWhen: "when revoked", ReaskWhen: "the action changes", Witness: witness,

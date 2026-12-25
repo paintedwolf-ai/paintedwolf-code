@@ -144,7 +144,7 @@ func TestFingerprintPageRequiresItsArenaAndMetadataAdmission(t *testing.T) {
 		_, err = newSourceFingerprintPage(t.Context(), nil, nil, nil, nil, &sourceTreeAllocation{memory: memory}, scratch)
 		if state == 1 {
 			var limit *toolcontract.ProgramMemoryLimitError
-			if !errors.As(err, &limit) || limit.Account != "state" {
+			if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" {
 				t.Fatalf("unadmitted page error=%v", err)
 			}
 		} else if !errors.Is(err, ErrSourceRecoveryFailed) {

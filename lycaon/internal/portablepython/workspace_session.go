@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -24,39 +25,66 @@ type workspaceSession struct {
 	latch                  *pythonruntime.StopLatch
 	observer               pythonruntime.OperationObserver
 	reader                 *shell.Reader
+	copyState              *shell.CopyState
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
+	partialCursor          *shell.Cursor
 }
 
+// newWorkspaceSession answers a run's requests from d. A view it cannot serve
+// is refused request by request, as one with a Fault is.
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
-		return nil
+	if d.Fault == nil && !d.frozen() {
+		d.Fault = errWorkspace
 	}
-	for i, v := range d.Order {
-		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" {
-			return nil
-		}
-		// Names resolve without regard to case, so each must stay distinct that way.
-		for _, earlier := range d.Order[:i] {
-			if workspace.Name(earlier).Matches(v) {
-				return nil
-			}
-		}
+	if d.Fault != nil {
+		d.Validate = context.Context.Err
+		d.Order, d.Roots = nil, nil
 	}
 	d.Roots = maps.Clone(d.Roots)
 	d.Order = slices.Clone(d.Order)
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer}
-	if !s.valid() {
-		s.cancel()
-		return nil
+	cs := d.CopyState
+	if cs == nil {
+		cs = shell.NewCopyState()
 	}
-	return s
+	return &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
+}
+
+// frozen reports whether d is a complete view of uniquely named databases.
+func (d Databases) frozen() bool {
+	if !workspace.NamespaceName(d.Namespace) || d.Budget == nil || d.Validate == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+		return false
+	}
+	for i, v := range d.Order {
+		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" {
+			return false
+		}
+		// Names resolve without regard to case, so each must stay distinct that way.
+		for _, earlier := range d.Order[:i] {
+			if workspace.Name(earlier).Matches(v) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// settle records what a check of a database says about the run. A revoked
+// database ends it, because its files may rest on what it read. A database
+// that could not be checked was not revoked, so only its own requests fail.
+func (s *workspaceSession) settle(err error) {
+	if kind := shell.Kind(err); err != nil && kind != shell.Unreadable && kind != shell.Busy {
+		s.failed = true
+	}
+}
+func (s *workspaceSession) alive() bool {
+	return s.ctx.Err() == nil && !s.latch.Stopped()
 }
 func (s *workspaceSession) valid() bool {
-	return s.ctx.Err() == nil && !s.latch.Stopped() && s.access.Validate(s.ctx) == nil
+	return s.alive() && s.access.Validate(s.ctx) == nil
 }
 func workspaceID() string {
 	var b [16]byte
@@ -69,9 +97,7 @@ func (s *workspaceSession) closeReader() error {
 		return nil
 	}
 	err := s.reader.Close()
-	if err != nil {
-		s.failed = true
-	}
+	s.settle(err)
 	s.reader = nil
 	s.cursor = nil
 	s.cursorID = ""
@@ -79,51 +105,147 @@ func (s *workspaceSession) closeReader() error {
 	return err
 }
 
-func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
+func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	s.usage.Requests++
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(len(b)/1024)})
+	if !s.alive() {
+		s.failed = true
+		return nil, nil, false
+	}
 	req, err := parseWorkspaceFrame(b)
 	var reply workspaceReply
 	var guard *shell.Cursor
-	if err == nil && s.valid() && s.usage.Requests <= 32768 {
-		reply, guard, err = s.handle(req)
-	} else {
+	revoked := false
+	switch {
+	case s.usage.Requests > 32768:
 		err = errWorkspace
+	default:
+		if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+			// Root or authority revocation ends any open cursor immediately so no
+			// buffered rows can drain, while returning the typed host refusal code.
+			s.failed = true
+			revoked = true
+			_ = s.closeReader()
+			err = validateErr
+		} else if s.access.Fault != nil {
+			err = s.access.Fault
+		} else if err == nil {
+			reply, guard, err = s.handle(req)
+			if err == nil && guard != nil {
+				if err = guard.Guard(func() error { return nil }); err != nil {
+					s.settle(err)
+					_ = s.closeReader()
+				}
+			}
+			if err == nil {
+				s.noteIncomplete(&reply, guard)
+			}
+			if err == nil {
+				if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+					s.failed = true
+					revoked = true
+					_ = s.closeReader()
+					reply = workspaceReply{}
+					guard = nil
+					err = validateErr
+				}
+			}
+		} else {
+			err = errWorkspace
+		}
 	}
+	isError := false
 	if err != nil {
+		isError = true
 		s.usage.Refused++
-		reason := string(shell.Kind(err))
+		reason := s.access.Refusal(err)
+		var code string
+		if s.access.RefusalCode != nil {
+			code = s.access.RefusalCode(err)
+		}
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			reason = "partial"
+			code = ""
 		}
-		reply = workspaceReply{Error: reason}
+		reply = workspaceReply{Error: reason, Code: code}
 		guard = nil
 	}
 	data, err := json.Marshal(reply)
 	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
 		s.usage.Refused++
 		_ = s.closeReader()
-		return []byte(`{"error":"limit"}`), nil
+		return []byte(`{"error":"limit"}`), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
 		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
 	})
-	if !s.valid() {
+	if !s.alive() {
 		s.failed = true
-		return nil, nil
+		return nil, nil, false
+	}
+	if !revoked && !isError && !s.valid() {
+		s.failed = true
+		_ = s.closeReader()
+		return nil, nil, false
 	}
 	s.usage.Bytes += len(data)
-	return data, guard
+	return data, guard, isError
+}
+
+// noteIncomplete tells the program that its cursor read an incomplete record
+// source, and counts each such cursor once whether or not the program looks.
+func (s *workspaceSession) noteIncomplete(reply *workspaceReply, c *shell.Cursor) {
+	if c == nil || !c.Incomplete() {
+		return
+	}
+	reply.Incomplete = true
+	if s.partialCursor != c {
+		s.partialCursor = c
+		s.usage.Partial++
+	}
 }
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
+	switch q.Action {
+	case "list":
+		// The namespace lists the authorized names, as the command's ls does.
+		isDir, _, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS || !isDir {
+			return out, nil, errWorkspace
+		}
+		out.Names = slices.Clone(s.access.Order)
+		return out, nil, nil
+	case "stat":
+		// Resolve namespace and entry names with the single exact namespace
+		// boundary resolver, matching sqlite3 and command stat.
+		isDir, entry, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS {
+			return out, nil, nil
+		}
+		if isDir {
+			out.Kind = "dir"
+			return out, nil, nil
+		}
+		if entry != "" {
+			out.Kind = "file"
+			return out, nil, nil
+		}
+		return out, nil, nil
+	case "protected":
+		_, _, inNS := s.access.ResolveNamespacePath(q.Root)
+		if !inNS || !slices.Contains(protectedOperations, q.Operation) {
+			return out, nil, errWorkspace
+		}
+		s.latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonDatabaseProtected, Reason: q.Operation})
+		return out, nil, errWorkspace
+	}
 	if q.Action == "connect" {
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget})
+		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget, CopyState: s.copyState})
 		if err != nil {
 			return out, nil, err
 		}
@@ -234,8 +356,9 @@ func workspaceImportFree(ctx context.Context, inv pythonruntime.Invocation) bool
 		}
 		dir = path.Dir(script)
 	}
-	const mount = pythonruntime.DefaultGuestWorkspaceMount
-	if dir != mount && !strings.HasPrefix(dir, mount+"/") {
+	// The view answers only for attached folders, so a directory outside them
+	// fails every lookup below with something other than ENOENT.
+	if !path.IsAbs(dir) {
 		return false
 	}
 	for _, name := range pythonruntime.WorkspaceImportCandidates() {

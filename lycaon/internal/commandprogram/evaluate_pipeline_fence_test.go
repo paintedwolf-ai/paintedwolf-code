@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -138,10 +139,10 @@ func TestPipelinePublicationFenceFailureModes(t *testing.T) {
 
 	t.Run("typed_publish_refusal_preserves_earlier_and_stops_program", func(t *testing.T) {
 		f := newEvalFixture(t)
-		refusal := &codedError{"COMMAND_REVISION_CONFLICT"}
+		refusal := &codedError{policycode.CommandRevisionConflict}
 		f.ports.Publication = typedPublishFailurePublication{base: f.publication, target: "conflict", err: refusal}
 		out, err := f.run(t, t.Context(), "echo kept > earlier; echo one | cat > conflict | cat > later; echo after")
-		if !errors.Is(err, refusal) || out.Stop == nil || out.Stop.Result.StopCode != "COMMAND_REVISION_CONFLICT" {
+		if !errors.Is(err, refusal) || out.Stop == nil || out.Stop.Result.StopCode != policycode.CommandRevisionConflict {
 			t.Fatalf("typed refusal = %v, stop = %+v", err, out.Stop)
 		}
 		if f.publication.published["earlier"] != "kept\n" {

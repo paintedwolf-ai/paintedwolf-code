@@ -1,10 +1,15 @@
 package guard_test
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,11 +24,11 @@ func TestObserveCoordinatorWorkerBranchPathBlocksSandboxPath(t *testing.T) {
 		map[string]any{"path": testSandboxReadPath},
 		gc)
 
-	if !observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
-		t.Fatalf("want %s in %v", guard.CoordinatorOverlayPathReadForbiddenCode, gc.Invocation.ArgValidationErrors)
+	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
+		t.Fatalf("want %s in %v", policycode.CoordinatorOverlayPathReadForbidden, gc.Invocation.ArgValidationErrors)
 	}
-	if gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode]["path"] != "shellsim/builtins.py" {
-		t.Fatalf("reject path = %#v want repo-relative", gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode])
+	if gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()]["path"] != "shellsim/builtins.py" {
+		t.Fatalf("reject path = %#v want repo-relative", gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()])
 	}
 	if !gc.Workers.PathIsWorkerBranch {
 		t.Fatal("path_is_worker_branch fact is unset")
@@ -38,11 +43,11 @@ func TestObserveCoordinatorWorkerBranchPathBlocksCommandCwd(t *testing.T) {
 		"command",
 		map[string]any{"cwd": "/Users/me/.config/paintedwolf/worker-branches/deadbeef/job-a"},
 		gc)
-	if !observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
-		t.Fatalf("want %s for command cwd", guard.CoordinatorOverlayPathReadForbiddenCode)
+	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
+		t.Fatalf("want %s for command cwd", policycode.CoordinatorOverlayPathReadForbidden)
 	}
-	if gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode]["path"] != "." {
-		t.Fatalf("reject path = %#v want '.'", gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode])
+	if gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()]["path"] != "." {
+		t.Fatalf("reject path = %#v want '.'", gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()])
 	}
 }
 
@@ -54,8 +59,8 @@ func TestObserveCoordinatorWorkerBranchPathBlocksReplaceLines(t *testing.T) {
 		"replace_lines",
 		map[string]any{"path": testSandboxReadPath},
 		gc)
-	if !observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
-		t.Fatalf("want %s for replace_lines", guard.CoordinatorOverlayPathReadForbiddenCode)
+	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
+		t.Fatalf("want %s for replace_lines", policycode.CoordinatorOverlayPathReadForbidden)
 	}
 }
 
@@ -68,7 +73,7 @@ func TestObserveCoordinatorWorkerBranchPathAllowsPrimaryPath(t *testing.T) {
 		map[string]any{"path": "shellsim/builtins.py"},
 		gc)
 
-	if observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
+	if observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
 		t.Fatal("primary read should pass")
 	}
 }
@@ -82,7 +87,7 @@ func TestObserveCoordinatorWorkerBranchPathSkipsWorkerChild(t *testing.T) {
 		map[string]any{"path": testSandboxReadPath},
 		gc)
 
-	if observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
+	if observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
 		t.Fatal("worker child should pass")
 	}
 }
@@ -96,9 +101,38 @@ func TestObserveCoordinatorWorkerBranchPathChecksEveryCandidate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gc := oar.NewGuardContext()
 			guard.ObserveCoordinatorWorkerBranchPath(&api.Session{ID: "parent", AgentType: "coordinator"}, "read", args, gc)
-			if !gc.Workers.PathIsWorkerBranch || gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode]["path"] != "shellsim/builtins.py" {
+			if !gc.Workers.PathIsWorkerBranch || gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()]["path"] != "shellsim/builtins.py" {
 				t.Fatalf("worker path hidden by earlier primary path: %+v", gc.RejectData)
 			}
 		})
+	}
+}
+
+// A worker-branch path is found in every argument every bundled tool schema
+// declares, at its declared nesting, not only in path-named arguments.
+func TestObserveCoordinatorWorkerBranchPathChecksEveryDeclaredArgument(t *testing.T) {
+	schemas, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/tools/schemas"))
+	testutil.FailErr(t, "load tool schemas", err)
+	for tool := range schemas.Tools {
+		meta, ok := schemas.ToolMeta(tool)
+		if !ok {
+			continue
+		}
+		for _, field := range toolschema.ArgFieldPaths(meta.ArgsSchema) {
+			args := map[string]any{}
+			node := args
+			parts := strings.Split(field, ".")
+			for _, part := range parts[:len(parts)-1] {
+				child := map[string]any{}
+				node[part] = []any{child}
+				node = child
+			}
+			node[parts[len(parts)-1]] = testSandboxReadPath
+			gc := oar.NewGuardContext()
+			guard.ObserveCoordinatorWorkerBranchPath(&api.Session{ID: "parent", AgentType: "coordinator"}, tool, args, gc)
+			if !gc.Workers.PathIsWorkerBranch {
+				t.Errorf("%s argument %s: worker-branch path not observed", tool, field)
+			}
+		}
 	}
 }

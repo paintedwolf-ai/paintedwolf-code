@@ -21,20 +21,14 @@ import struct
 import mlx.core as mx
 import numpy as np
 
+from student_tiers import STUDENTS
+
 TILE_BYTES = 16 << 20
 GROUP = 64
 SINGLE = "model.safetensors"
 INDEX = "model.safetensors.index.json"
 COPIED = ["tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "generation_config.json"]
-# The pinned student architectures, by the text-config facts that tell them apart.
-PROFILES = {
-    "e4b": {"num_hidden_layers": 42, "hidden_size": 2560, "hidden_size_per_layer_input": 256, "num_kv_shared_layers": 18,
-            "enable_moe_block": False},
-    "12b": {"num_hidden_layers": 48, "hidden_size": 3840, "hidden_size_per_layer_input": 0, "num_kv_shared_layers": 0,
-            "enable_moe_block": False},
-    "26b-a4b": {"num_hidden_layers": 30, "hidden_size": 2816, "hidden_size_per_layer_input": 0, "num_kv_shared_layers": 0,
-                "enable_moe_block": True, "num_experts": 128},
-}
+PROFILES = {name: tier.text_config for name, tier in STUDENTS.items()}
 PRECISION = {"weight_bits": 4, "ple_bits": 4, "embedding_bits": 4, "router_bits": 8}
 DROPPED_PARTS = {"rotary_emb", "input_max", "input_min", "output_max", "output_min"}
 SHARED_KV_PARTS = (["self_attn", "k_proj"], ["self_attn", "v_proj"], ["self_attn", "k_norm"])

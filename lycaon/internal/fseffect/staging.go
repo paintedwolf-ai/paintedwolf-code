@@ -96,6 +96,16 @@ func dropStagingLocked(name string, drop *stagingEntry) {
 // directory by filesystem identity, so a same-named file anywhere else and any
 // entry the door did not create are never reported.
 func IsStaging(dir, name string) bool {
+	staged, _ := IsStagingAt(name, func() (string, error) {
+		// The trailing "." identifies the directory rather than a link to it.
+		return fspath.EntryIdentity(dir + string(os.PathSeparator) + ".")
+	})
+	return staged
+}
+
+// IsStagingAt checks an entry against the held identity of its parent.
+// Resolve the parent only for names currently covered by a hold.
+func IsStagingAt(name string, parentIdentity func() (string, error)) (bool, error) {
 	now := time.Now()
 	staging.RLock()
 	var directories []string
@@ -106,17 +116,16 @@ func IsStaging(dir, name string) bool {
 	}
 	staging.RUnlock()
 	if len(directories) == 0 {
-		return false
+		return false, nil
 	}
-	// The trailing "." names the directory dir resolves to, not a link to it.
-	identity, err := fspath.EntryIdentity(dir + string(os.PathSeparator) + ".")
+	identity, err := parentIdentity()
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, directory := range directories {
 		if directory == identity {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }

@@ -29,13 +29,29 @@ type recordingPythonLedger struct {
 	*fakeSourceLedger
 	mu      sync.Mutex
 	records []sourceledger.RecordInput
+	// afterRecord runs once a landed mutation is recorded, before the door's next step.
+	afterRecord func(sourceledger.RecordInput)
 }
 
 func (r *recordingPythonLedger) Record(_ context.Context, in sourceledger.RecordInput) error {
 	r.mu.Lock()
 	r.records = append(r.records, in)
+	after := r.afterRecord
 	r.mu.Unlock()
+	if after != nil {
+		after(in)
+	}
 	return nil
+}
+
+// editSourceWhenRecorded writes external bytes to source once landed is recorded, between a
+// modified move's destination write and its source removal.
+func editSourceWhenRecorded(ledger *recordingPythonLedger, landed, source string, external []byte) {
+	ledger.afterRecord = func(in sourceledger.RecordInput) {
+		if filepath.Base(in.Path) == filepath.Base(landed) {
+			_ = os.WriteFile(source, external, 0o644)
+		}
+	}
 }
 
 func (r *recordingPythonLedger) Records() []sourceledger.RecordInput {
@@ -175,9 +191,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
 		door := NewPythonMutationDoor(tctx, roots)
 		externalBytes := []byte("mid-rename-external-edit\n")
-		door.BeforeRemoveSource = func() {
-			_ = os.WriteFile(filepath.Join(dir, "src.txt"), externalBytes, 0o644)
-		}
+		editSourceWhenRecorded(recLedger, "dst.txt", filepath.Join(dir, "src.txt"), externalBytes)
 
 		store := pythondocuments.NewHostDocumentStore(roots, nil, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
@@ -230,7 +244,7 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 	})
 }
 
-func newPythonEditCaptureHarness(t *testing.T) (string, tools.ToolContext, *tools.ToolInvocationOut, *PythonMutationDoor, *pythondocuments.OverlayAdapter) {
+func newPythonEditCaptureHarness(t *testing.T) (string, tools.ToolContext, *tools.ToolInvocationOut, *recordingPythonLedger, *pythondocuments.OverlayAdapter) {
 	t.Helper()
 	dir := t.TempDir()
 	recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
@@ -246,7 +260,7 @@ func newPythonEditCaptureHarness(t *testing.T) (string, tools.ToolContext, *tool
 		Store:       store,
 		Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
 	})
-	return dir, tctx, out, door, overlay
+	return dir, tctx, out, recLedger, overlay
 }
 
 func writeOverlayFile(t *testing.T, ctx context.Context, overlay *pythondocuments.OverlayAdapter, relPath string, data []byte) {
@@ -381,11 +395,9 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 	})
 
 	t.Run("partial move records only landed destination when source removal fails", func(t *testing.T) {
-		dir, _, out, door, overlay := newPythonEditCaptureHarness(t)
+		dir, _, out, ledger, overlay := newPythonEditCaptureHarness(t)
 		testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("old\n"), 0o644))
-		door.BeforeRemoveSource = func() {
-			_ = os.WriteFile(filepath.Join(dir, "src.txt"), []byte("concurrent\n"), 0o644)
-		}
+		editSourceWhenRecorded(ledger, "dst.txt", filepath.Join(dir, "src.txt"), []byte("concurrent\n"))
 		writeOverlayFile(t, ctx, overlay, "src.txt", []byte("new\n"))
 		if errno := overlay.Rename(ctx, "src.txt", "dst.txt"); errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("rename: %v", errno)

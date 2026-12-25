@@ -17,6 +17,7 @@ import (
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -120,7 +121,7 @@ func TestDeclarationsPermissionLossAndRecoveryPreservesCoverage(t *testing.T) {
 		ProjectID: "p1", Root: root, Extractor: ext,
 	})
 	testutil.FailErr(t, "degraded", err)
-	if !degraded.Incomplete || !slices.Contains(degraded.IncompleteReasons, "permission_denied") || len(degraded.Errors) == 0 {
+	if !degraded.Incomplete || !slices.Contains(degraded.IncompleteReasons, declindex.ReasonPermissionDenied) || len(degraded.Errors) == 0 {
 		t.Fatalf("expected incomplete permission_denied, got incomplete=%v reasons=%v errors=%+v",
 			degraded.Incomplete, degraded.IncompleteReasons, degraded.Errors)
 	}
@@ -186,155 +187,125 @@ func TestDeclarationsWarmSelectiveLookupAvoidsWholeTreeWalk(t *testing.T) {
 	}
 }
 
-func TestDeclarationsSymlinkReplacementBeforePublishRefused(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	outsideDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
-
-	writeDeclFile(t, rootDir, "swap.go", "DECL function RealSym\n")
-	outsideFile := filepath.Join(outsideDir, "outside.go")
-	testutil.FailErr(t, "write outside", os.WriteFile(outsideFile, []byte("DECL function EscapedSym\n"), 0o644))
-
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
-	var swapped atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
-		if swapped.CompareAndSwap(false, true) {
-			swapPath := filepath.Join(rootDir, "swap.go")
-			_ = os.Remove(swapPath)
-			_ = os.Symlink(outsideFile, swapPath)
-		}
-	})
-
-	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: ext,
-	})
-	testutil.FailErr(t, "enumerate with symlink swap", err)
-	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, "symlink_or_nonregular") {
-		t.Fatalf("expected symlink_or_nonregular incomplete, got incomplete=%v reasons=%v", res.Incomplete, res.IncompleteReasons)
-	}
-	if len(res.Rows) != 0 {
-		t.Fatalf("expected 0 published rows after symlink swap, got %+v", res.Rows)
+// forEachFirstScan runs a check on both ways a scan fills an empty store: all
+// files in one batch, and batches published while the next one is read. The
+// neighbors are read before and after any file named between them.
+func forEachFirstScan(t *testing.T, check func(t *testing.T, cat *Catalog, req DeclarationQuery, ext *stubDeclExtractor)) {
+	for name, batch := range map[string]int{"one batch": 0, "overlapping batches": 1} {
+		t.Run(name, func(t *testing.T) {
+			root := Root{ID: "r1", Path: t.TempDir()}
+			writeDeclFile(t, root.Path, "a_before.go", "DECL function Before\n")
+			writeDeclFile(t, root.Path, "z_after.go", "DECL function After\n")
+			ext := &stubDeclExtractor{version: "test-v1"}
+			check(t, newTestDeclCatalog(t), DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext, MaxFilesPerBatch: batch}, ext)
+		})
 	}
 }
 
-func TestDeclarationsOversizedAndGrowthPastCeilingNotCertifiedEmpty(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
+func declarationNames(rows []declindex.DeclarationRow) []string {
+	names := make([]string, len(rows))
+	for i, row := range rows {
+		names[i] = row.Name
+	}
+	return names
+}
 
-	// File exceeding MaxFileBytes must record oversized (NOT empty) and mark Incomplete.
-	writeDeclFile(t, rootDir, "big.go", "DECL function BigSym\n"+strings.Repeat("// padding line\n", 10))
-	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+func TestDeclarationsFileChangedBeforePublishIsNotPublished(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, path string)
+		reason declindex.IncompleteReason
+	}{
+		"replaced by a link": {
+			change: func(t *testing.T, path string) {
+				outside := filepath.Join(t.TempDir(), "outside.go")
+				testutil.FailErr(t, "write outside", os.WriteFile(outside, []byte("DECL function Escaped\n"), 0o644))
+				testutil.FailErr(t, "remove target", os.Remove(path))
+				testutil.FailErr(t, "link target", os.Symlink(outside, path))
+			},
+			reason: declindex.ReasonNotRegular,
+		},
+		"grown past the limit": {
+			change: func(t *testing.T, path string) {
+				testutil.FailErr(t, "grow target", os.WriteFile(path, []byte("DECL function Target\n"+strings.Repeat("x", 128)), 0o644))
+			},
+			reason: declindex.ReasonConcurrentModification,
+		},
+		"access revoked": {
+			change: func(t *testing.T, path string) {
+				testutil.FailErr(t, "revoke target", os.Chmod(path, 0o000))
+			},
+			reason: declindex.ReasonPermissionDenied,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.reason == declindex.ReasonPermissionDenied && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("POSIX chmod 0000 permission test requires non-root unix")
+			}
+			forEachFirstScan(t, func(t *testing.T, cat *Catalog, req DeclarationQuery, ext *stubDeclExtractor) {
+				writeDeclFile(t, req.Root.Path, "target.go", "DECL function Target\n")
+				target := filepath.Join(req.Root.Path, "target.go")
+				ext.afterRead = func(relPath string) {
+					if relPath == "target.go" {
+						tc.change(t, target)
+					}
+				}
+				req.MaxFileBytes = 64
+				res, err := cat.Trees.EnumerateDeclarations(t.Context(), req)
+				testutil.FailErr(t, "enumerate", err)
+				if !res.Incomplete || !slices.Contains(res.IncompleteReasons, tc.reason) {
+					t.Fatalf("incomplete=%v reasons=%v, want %s", res.Incomplete, res.IncompleteReasons, tc.reason)
+				}
+				if got := declarationNames(res.Rows); !slices.Equal(got, []string{"After", "Before"}) {
+					t.Fatalf("published %v, want only the unchanged files", got)
+				}
+			})
+		})
+	}
+}
+
+func TestDeclarationsOversizedNotCertifiedEmpty(t *testing.T) {
+	cat := newTestDeclCatalog(t)
+	root := Root{ID: "r1", Path: t.TempDir()}
+	writeDeclFile(t, root.Path, "big.go", "DECL function BigSym\n"+strings.Repeat("// padding line\n", 10))
+	res, err := cat.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
 		ProjectID:    "p1",
 		Root:         root,
-		Extractor:    ext,
+		Extractor:    &stubDeclExtractor{version: "test-v1"},
 		MaxFileBytes: 64,
 	})
 	testutil.FailErr(t, "oversized enumerate", err)
-	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, "file_oversized") || res.FilesErrored != 1 {
+	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, declindex.ReasonFileOversized) || res.FilesErrored != 1 {
 		t.Fatalf("expected file_oversized incomplete, got incomplete=%v reasons=%v errored=%d",
 			res.Incomplete, res.IncompleteReasons, res.FilesErrored)
 	}
 	if len(res.Rows) != 0 {
 		t.Fatalf("oversized file should not certify rows, got %+v", res.Rows)
 	}
-
-	// File growing between read and publication must be rejected at pre-publish recheck.
-	testutil.FailErr(t, "remove big.go", os.Remove(filepath.Join(rootDir, "big.go")))
-	writeDeclFile(t, rootDir, "grow.go", "DECL function Small\n")
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
-	var grew atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
-		if grew.CompareAndSwap(false, true) {
-			_ = os.WriteFile(filepath.Join(rootDir, "grow.go"), []byte("DECL function Small\n"+strings.Repeat("x", 128)), 0o644)
-		}
-	})
-	res2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:    "p1",
-		Root:         root,
-		Extractor:    ext,
-		MaxFileBytes: 64,
-	})
-	testutil.FailErr(t, "growth enumerate", err)
-	if !res2.Incomplete || !slices.Contains(res2.IncompleteReasons, "concurrent_modification") {
-		t.Fatalf("expected concurrent_modification after growth, got incomplete=%v reasons=%v",
-			res2.Incomplete, res2.IncompleteReasons)
-	}
 }
 
 func TestDeclarationsRootDetachBeforePublishAbortsPublication(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
-
-	writeDeclFile(t, rootDir, "detach.go", "DECL function DetachedSym\n")
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
-	detachDone := make(chan error, 1)
-	var detachStarted atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
-		if detachStarted.CompareAndSwap(false, true) {
+	forEachFirstScan(t, func(t *testing.T, cat *Catalog, req DeclarationQuery, ext *stubDeclExtractor) {
+		writeDeclFile(t, req.Root.Path, "detach.go", "DECL function DetachedSym\n")
+		store, err := cat.Trees.declarationStoreFor(req.ProjectID, req.Root)
+		testutil.FailErr(t, "store", err)
+		detachDone := make(chan error, 1)
+		ext.afterRead = func(relPath string) {
+			if relPath != "detach.go" {
+				return
+			}
 			go func() {
-				detachDone <- cat.Trees.ReleaseTreeRoot(context.Background(), rootDir)
+				detachDone <- cat.Trees.ReleaseTreeRoot(context.Background(), req.Root.Path)
 			}()
-			testutil.WaitFor(t, "concurrent root detach marks declaration store retired", func() bool {
-				return store.IsRetired()
-			})
+			testutil.WaitFor(t, "concurrent root detach marks declaration store retired", store.IsRetired)
+		}
+		if _, err := cat.Trees.EnumerateDeclarations(t.Context(), req); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("err = %v, want pagedview.ErrExpired after root detach", err)
+		}
+		testutil.FailErr(t, "join concurrent root detach", <-detachDone)
+		if _, statErr := os.Stat(store.File()); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected detached declaration DB file removed, statErr=%v", statErr)
 		}
 	})
-
-	_, err = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: ext,
-	})
-	if !errors.Is(err, pagedview.ErrExpired) {
-		t.Fatalf("err = %v, want pagedview.ErrExpired after root detach", err)
-	}
-	testutil.FailErr(t, "join concurrent root detach", <-detachDone)
-	if _, statErr := os.Stat(store.File()); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("expected detached declaration DB file removed, statErr=%v", statErr)
-	}
-}
-
-func TestDeclarationsRevokedAccessBeforePublishRefused(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("POSIX chmod 0000 permission test requires non-root unix")
-	}
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
-
-	writeDeclFile(t, rootDir, "secret.go", "DECL function SecretSym\n")
-	secretPath := filepath.Join(rootDir, "secret.go")
-	t.Cleanup(func() { _ = os.Chmod(secretPath, 0o644) })
-
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
-	var revoked atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
-		if revoked.CompareAndSwap(false, true) {
-			_ = os.Chmod(secretPath, 0o000)
-		}
-	})
-
-	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p1", Root: root, Extractor: ext,
-	})
-	testutil.FailErr(t, "enumerate with revoked access", err)
-	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, "permission_denied") || len(res.Rows) != 0 {
-		t.Fatalf("expected permission_denied with 0 rows, got incomplete=%v reasons=%v rows=%+v",
-			res.Incomplete, res.IncompleteReasons, res.Rows)
-	}
 }
 
 func TestDeclarationsSameSizePreservedMtimeReplacementDetected(t *testing.T) {
@@ -458,52 +429,69 @@ func TestDeclarationsNarrowerQueryDoesNotConsumeBroaderInvalidation(t *testing.T
 }
 
 func TestDeclarationsOlderScanFinishingLastCannotOverwriteNewerGeneration(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
+	forEachFirstScan(t, func(t *testing.T, cat *Catalog, req DeclarationQuery, ext *stubDeclExtractor) {
+		target := filepath.Join(req.Root.Path, "race.go")
+		writeDeclFile(t, req.Root.Path, "race.go", "DECL function OldGen\n")
 
-	writeDeclFile(t, rootDir, "race.go", "DECL function OldGen\n")
+		// Hold the older scan after its read until the newer one has finished.
+		entered, release := make(chan struct{}), make(chan struct{})
+		var held atomic.Bool
+		ext.afterRead = func(relPath string) {
+			if relPath == "race.go" && held.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		}
+		older := make(chan error, 1)
+		go func() {
+			_, err := cat.Trees.EnumerateDeclarations(t.Context(), req)
+			older <- err
+		}()
+		testutil.FailErr(t, "older scan reads race.go", testutil.WaitForStart(t, "older scan", entered, older))
 
-	store, err := cat.Trees.declarationStoreFor("p1", root)
-	testutil.FailErr(t, "store", err)
+		writeDeclFile(t, req.Root.Path, "race.go", "DECL function LiveLatest\n")
+		future := time.Now().Add(2 * time.Second)
+		advanced := os.Chtimes(target, future, future)
+		newer, newerErr := cat.Trees.EnumerateDeclarations(t.Context(), req)
+		close(release)
+		testutil.FailErr(t, "older scan", <-older)
+		testutil.FailErr(t, "advance race.go mtime", advanced)
+		testutil.FailErr(t, "newer concurrent scan", newerErr)
 
-	// Exercise concurrent EnumerateDeclarations end-to-end with beforePublish barrier.
-	var entered, release chan struct{}
-	entered = make(chan struct{})
-	release = make(chan struct{})
-	var hooked atomic.Bool
-	store.SetBeforePublish(func(paths []string) {
-		if hooked.CompareAndSwap(false, true) {
-			close(entered)
-			<-release
+		final, err := cat.Trees.EnumerateDeclarations(t.Context(), req)
+		testutil.FailErr(t, "final after older finishes", err)
+		want := []string{"After", "Before", "LiveLatest"}
+		for scan, rows := range map[string][]declindex.DeclarationRow{"newer": newer.Rows, "final": final.Rows} {
+			if got := declarationNames(rows); !slices.Equal(got, want) {
+				t.Fatalf("%s rows = %v, want %v", scan, got, want)
+			}
 		}
 	})
+}
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_, _ = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	}()
+func TestDeclarationsOfARootOfUnknownAttachmentWaitForTheirFirstReader(t *testing.T) {
+	cat, root := indexFixture(t)
+	writeDeclFile(t, root.Path, "a.go", "DECL function Held\n")
+	cat.Trees.SetDeclarationExtractor(&stubDeclExtractor{version: "test-v1"})
+	t.Cleanup(repochange.SetAttachments(func(context.Context, string) (bool, error) {
+		return false, errors.New("projects unreadable")
+	}))
 
-	<-entered
-	writeDeclFile(t, rootDir, "race.go", "DECL function LiveLatest\n")
-	future := time.Now().Add(2 * time.Second)
-	testutil.FailErr(t, "advance race.go mtime", os.Chtimes(filepath.Join(rootDir, "race.go"), future, future))
-	newer, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "newer concurrent scan", err)
-	close(release)
-	wg.Wait()
+	// The walk is published all the same.
+	reader := waitIndex(t, cat, root)
+	(&indexWalk{store: reader.store}).warmAttached(t.Context())
 
-	if len(newer.Rows) != 1 || newer.Rows[0].Name != "LiveLatest" {
-		t.Fatalf("newer rows = %+v, want [LiveLatest]", newer.Rows)
+	q := DeclarationQuery{ProjectID: "p", Root: root, Name: "Held", WarmOnly: true}
+	held, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "warm only", err)
+	if !slices.Equal(held.IncompleteReasons, []declindex.IncompleteReason{declindex.ReasonUncovered}) {
+		t.Fatalf("read ahead = %+v, want nothing", held)
 	}
-	finalRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "final after older finishes", err)
-	if len(finalRes.Rows) != 1 || finalRes.Rows[0].Name != "LiveLatest" {
-		t.Fatalf("final rows = %+v, want [LiveLatest] (older scan must never overwrite)", finalRes.Rows)
+	q.WarmOnly = false
+	read, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "first reader", err)
+	if got := declarationNames(read.Rows); read.Incomplete || !slices.Equal(got, []string{"Held"}) {
+		t.Fatalf("first reader = %+v, want Held", read)
 	}
 }
 
@@ -517,7 +505,7 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 
 	ext := &stubDeclExtractor{version: "test-v1"}
 	cat.Trees.SetDeclarationExtractor(ext)
-	releaseAttach := cat.Trees.SetAttachments(func(_ context.Context, r string) (bool, error) {
+	releaseAttach := repochange.SetAttachments(func(_ context.Context, r string) (bool, error) {
 		return r == root.Path, nil
 	})
 	t.Cleanup(releaseAttach)
@@ -1197,7 +1185,7 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 	wg.Wait()
 	for i := range 2 {
 		testutil.FailErr(t, fmt.Sprintf("simultaneous bounded query %d", i), errs[i])
-		if len(results[i].Rows) != 32 || !results[i].Incomplete || !slices.Contains(results[i].IncompleteReasons, "file_oversized") {
+		if len(results[i].Rows) != 32 || !results[i].Incomplete || !slices.Contains(results[i].IncompleteReasons, declindex.ReasonFileOversized) {
 			t.Fatalf("query %d rows=%d incomplete=%v reasons=%v", i, len(results[i].Rows), results[i].Incomplete, results[i].IncompleteReasons)
 		}
 	}
@@ -1218,21 +1206,19 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	// Mid-recheck sibling revocation during EnumerateDeclarations blocks later siblings.
 	store, err := cat.Trees.declarationStoreFor("p-dir-ord", root)
 	testutil.FailErr(t, "declarationStoreFor", err)
-	inRecheck := false
+	ext := &stubDeclExtractor{version: "dir-ord-v1"}
 	recheckDirCalls := 0
-	store.SetBeforePublish(func([]string) {
-		inRecheck = true
-	})
 	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-dir-ord",
 		Root:      root,
 		Scope:     scope,
-		Extractor: &stubDeclExtractor{version: "dir-ord-v1"},
+		Extractor: ext,
 		AdmitsDir: func(dir string) bool {
 			if dir == "denied_dir" {
 				return false
 			}
-			if inRecheck && dir == "ok_dir" {
+			// The recheck starts once all three siblings are read.
+			if ext.calls.Load() == 3 && dir == "ok_dir" {
 				recheckDirCalls++
 				return recheckDirCalls <= 1
 			}
@@ -1246,7 +1232,7 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 		},
 	})
 	testutil.FailErr(t, "EnumerateDeclarations sibling revocation", err)
-	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, "authority_revoked") {
+	if !res.Incomplete || !slices.Contains(res.IncompleteReasons, declindex.ReasonAuthorityRevoked) {
 		t.Fatalf("expected authority_revoked incomplete result, got incomplete=%v reasons=%v rows=%+v", res.Incomplete, res.IncompleteReasons, res.Rows)
 	}
 	if len(res.Rows) != 0 {

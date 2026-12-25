@@ -1,0 +1,43 @@
+# Workflow condition names that config and condition registration refuse.
+# This file defines every denied name that is not a released term: the
+# released ones are the workflow_terms of schemas/agent-public-retirements.json,
+# whose successors are their hints. ./task codegen:vocabulary-catalog
+# generates internal/vocabulary/denied_terms.generated.go from both; denial
+# reads only that table.
+#
+# terms: exact ids. hint names the replacement; argument_hint, when set, is
+# used for an id written with a :argument suffix and replaces {argument}.
+# patterns: anchored regular expressions. hint may use ${1}… for captures.
+# default_hint: the hint for a denied name whose entry declares none.
+default_hint: see docs/workflows.md
+terms:
+  - id: parallel_review_test_complete
+    hint: "parallel_stages_complete with bind_parallel_group: [review, test]"
+  - id: request_user_input
+    hint: user_feedback_* or user_decision_*
+  - id: verify_evidence_passed
+    hint: evidence_passed:verify
+  - id: verify_evidence_missing
+    hint: evidence_missing:verify
+  - id: test_evidence_passed
+    hint: evidence_passed:test
+  - id: security_gate_passed
+    hint: evidence_passed:security
+  - id: security_gate_failed
+    hint: evidence_missing:security
+  - id: security_gate_missing
+    hint: evidence_missing:security
+  - id: mode_is
+    hint: posture_is:<posture>
+    argument_hint: posture_is:{argument}
+  - id: mode_unresolved
+    hint: posture_unresolved
+patterns:
+  - pattern: ^den_[a-z0-9_]+$
+  - pattern: ^rally_[a-z0-9_]+$
+  - pattern: ^call_[a-z][a-z0-9_]*$
+  - pattern: ^stage_([a-z0-9_]+)_complete$
+    hint: "topology_stage_complete with bind_topology_stage: ${1}"
+  - pattern: ^user_input_[a-z0-9_]+$
+    hint: user_feedback_* (open text) or user_decision_* (structured choice)
+  - pattern: ^plan_critic(_alt)?$

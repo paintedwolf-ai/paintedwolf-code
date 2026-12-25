@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -73,7 +75,7 @@ func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolCo
 		return nil, nil, err
 	}
 	if info.IsDir() {
-		return nil, nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+		return nil, nil, &toolrejection.ToolReject{Code: policycode.ReadIsDirectory, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
@@ -174,7 +176,11 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 	}
 	defer release()
 	var chunk [32 << 10]byte
-	_, err = io.CopyBuffer(buffer, io.LimitReader(reader, maximum+1), chunk[:])
+	readLimit := maximum
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	_, err = io.CopyBuffer(buffer, io.LimitReader(reader, readLimit), chunk[:])
 	if err != nil {
 		buffer.Close()
 		return nil, err
@@ -185,7 +191,7 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 func (e ExecutionRevisions) readWholeInput(ctx context.Context, reader io.Reader, maximum int64, displayPath string) ([]byte, func(), error) {
 	buffer, err := e.readBufferedBytes(ctx, reader, maximum)
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "COMMAND_LIMIT_EXCEEDED" {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.CommandLimitExceeded {
 			reject.Data["path"] = displayPath
 		}
 		return nil, nil, err
@@ -202,14 +208,27 @@ type captureBuffer struct {
 }
 
 func (b *captureBuffer) Append(p []byte) error {
-	wanted := len(b.bytes) + len(p)
-	if wanted > cap(b.bytes) {
+	if len(p) == 0 {
+		return nil
+	}
+	limit := min(b.maximum, int64(math.MaxInt))
+	if limit <= 0 || int64(len(p)) > limit-int64(len(b.bytes)) {
+		return fmt.Errorf("capture buffer exceeds %d-byte limit", b.maximum)
+	}
+	wanted := int64(len(b.bytes)) + int64(len(p))
+	if wanted > int64(cap(b.bytes)) {
+		doubled := int64(cap(b.bytes))
+		if doubled <= limit/2 {
+			doubled *= 2
+		} else {
+			doubled = limit
+		}
 		floor := int64(64)
 		if cap(b.bytes) > 0 {
-			floor = max(64<<10, 2*int64(cap(b.bytes)))
+			floor = max(int64(64<<10), doubled)
 		}
-		capacity := min(b.maximum, max(int64(wanted), floor))
-		reserved := min(b.maximum, max(int64(wanted), max(64<<10, 2*int64(cap(b.bytes)))))
+		capacity := min(limit, max(wanted, floor))
+		reserved := min(limit, max(wanted, max(int64(64<<10), doubled)))
 		release, err := b.revisions.reserveCapture(b.ctx, reserved)
 		if err != nil {
 			return err

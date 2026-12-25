@@ -3,6 +3,7 @@ package eventing
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -10,9 +11,13 @@ import (
 
 // sourceIndexCoverageObserver publishes each root's coverage change as a
 // source_index event. Coverage is rebuilt on demand, so the event is not durable.
-// The hub refuses catalogs keyed by a folder rather than a project.
+// Non-UUID project or root identifiers (unregistered folders, view-private
+// surrogates) are internal catalog keys and have no wire event.
 func sourceIndexCoverageObserver(ctx context.Context, hub events.EventHub) func(sourcecatalog.CoverageChange) {
 	return func(change sourcecatalog.CoverageChange) {
+		if _, err := uuid.Parse(change.RootID); err != nil {
+			return
+		}
 		status := change.Status
 		_ = hub.Publish(ctx, api.EventTopicSourceIndex,
 			events.PublishKey{Project: change.ProjectID},

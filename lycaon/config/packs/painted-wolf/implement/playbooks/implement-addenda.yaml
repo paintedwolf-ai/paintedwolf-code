@@ -2,7 +2,7 @@ id: implement-addenda
 extends: worker-leg-default
 description: "Implement phase checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["implement"]
 checklist:
   - "Run tests and the worker's external-state commands via command"

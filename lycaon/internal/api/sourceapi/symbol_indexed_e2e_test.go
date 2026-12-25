@@ -1,9 +1,11 @@
 package sourceapi
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -142,6 +144,85 @@ func checkExpandedDeclarations(t *testing.T, exec *SymbolExecutor, base search.P
 	}
 }
 
+// indexedSymbolLeg attaches a watched folder holding one file and returns a
+// symbol search over it.
+func indexedSymbolLeg(t *testing.T, content, query string, caseSensitive bool) (*SymbolExecutor, *search.SymbolPlanLeg) {
+	t.Helper()
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	root := fspath.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "write config.go", os.WriteFile(filepath.Join(root, "config.go"), []byte(content), 0o600))
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+	repochangetest.Watch(t, root)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		cov := repochange.Coverage(root)
+		return cov.Watching && cov.Complete && !cov.Faulted
+	})
+
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+	testutil.FailErr(t, "create project", err)
+	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	return NewSymbolExecutor(reg), &search.SymbolPlanLeg{
+		Name:   query,
+		Query:  search.TextExpr{Text: query},
+		Flags:  search.MatchFlags{CaseSensitive: caseSensitive},
+		Cap:    20,
+		Budget: search.BudgetComplete,
+		Roots:  []search.CodeRoot{{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: p.Roots[0].Path}},
+	}
+}
+
+// awaitWarmDeclarations waits for the background scan a cold search started.
+func awaitWarmDeclarations(t *testing.T, root search.CodeRoot) {
+	t.Helper()
+	ext := projectsource.DefaultDeclarationExtractor()
+	testutil.WaitFor(t, "warm declarations", func() bool {
+		res, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+			ProjectID: root.ProjectID,
+			Root:      sourcecatalog.Root{ID: root.RootID, Path: root.Path},
+			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+			Extractor: ext,
+			WarmOnly:  true,
+		})
+		testutil.FailErr(t, "poll warm declarations", err)
+		return !res.Incomplete
+	})
+}
+
+func TestIndexedSymbolSearchCutOffIsPartialAndThenFinishes(t *testing.T) {
+	for name, allocation := range map[string]search.SymbolAllocation{
+		"lookup":     {Discovery: time.Nanosecond, Abbreviation: time.Hour, Outline: time.Hour},
+		"signatures": {Discovery: time.Hour, Abbreviation: time.Hour, Outline: time.Nanosecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec, leg := indexedSymbolLeg(t, "package p\n\nfunc ParseConfig() {}\nfunc ParseCfg() {}\n", "Parse", false)
+			exec.legBudget = unboundedSymbolLegBudget
+			run := func(want search.ResultStatus, hits int) {
+				t.Helper()
+				got, err := search.NewRouter(nil, nil, exec).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+				testutil.FailErr(t, "search", err)
+				if got.Status != want || len(got.Hits) != hits {
+					t.Fatalf("status=%s hits=%d issues=%+v, want %s with %d hits", got.Status, len(got.Hits), got.Issues, want, hits)
+				}
+			}
+			run(search.ResultStatusComplete, 2)
+			awaitWarmDeclarations(t, leg.Roots[0])
+
+			exec.legBudget = func(ctx context.Context, _ search.SearchBudget) (context.Context, context.CancelFunc, search.SymbolAllocation) {
+				legCtx, cancel := context.WithCancel(ctx)
+				return legCtx, cancel, allocation
+			}
+			run(search.ResultStatusPartial, 0)
+			exec.legBudget = unboundedSymbolLegBudget
+			run(search.ResultStatusComplete, 2)
+		})
+	}
+}
+
 func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -177,42 +258,10 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 	// comparing against complete warm indexed results (FilesOutlined == 0).
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfgDir := t.TempDir()
-			t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
-			t.Setenv("XDG_CONFIG_HOME", cfgDir)
-			t.Setenv("HOME", cfgDir)
-
-			root := fspath.CanonicalPath(t.TempDir())
-			testutil.FailErr(t, "write config.go", os.WriteFile(filepath.Join(root, "config.go"), []byte(
+			exec, symbol := indexedSymbolLeg(t,
 				"package p\n\nfunc ParseConfig() {}\nfunc ParseCfg() {}\nfunc MyParseCfgHelper() {}\nfunc CaféHandler() {}\n",
-			), 0o600))
-
-			repochangetest.Watch(t, root)
-			testutil.WaitFor(t, "watcher coverage complete", func() bool {
-				cov := repochange.Coverage(root)
-				return cov.Watching && cov.Complete && !cov.Faulted
-			})
-
-			reg := projecttest.NewRegistry(t)
-			p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
-			testutil.FailErr(t, "create project", err)
-			testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
-
-			exec := NewSymbolExecutor(reg)
-			leg := search.PlanLeg{
-				Symbol: &search.SymbolPlanLeg{
-					Name:   tc.query,
-					Query:  search.TextExpr{Text: tc.query},
-					Flags:  search.MatchFlags{CaseSensitive: tc.caseSensitive},
-					Cap:    20,
-					Budget: search.BudgetComplete,
-					Roots: []search.CodeRoot{{
-						ProjectID: p.ID,
-						RootID:    p.Roots[0].ID,
-						Path:      p.Roots[0].Path,
-					}},
-				},
-			}
+				tc.query, tc.caseSensitive)
+			leg := search.PlanLeg{Symbol: symbol}
 
 			coldRep, err := exec.Run(t.Context(), leg)
 			testutil.FailErr(t, "cold live "+tc.name, err)
@@ -225,21 +274,7 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 
 			// Observe background warm completion directly on the declaration
 			// store rather than repeatedly invoking SymbolExecutor.Run.
-			catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
-			ext := projectsource.DefaultDeclarationExtractor()
-			testutil.WaitFor(t, "warm declarations "+tc.name, func() bool {
-				res, wErr := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
-					ProjectID: p.ID,
-					Root:      catRoot,
-					Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-					Extractor: ext,
-					WarmOnly:  true,
-				})
-				if wErr != nil {
-					t.Fatalf("warm declaration poll failed: %v", wErr)
-				}
-				return !res.Incomplete
-			})
+			awaitWarmDeclarations(t, symbol.Roots[0])
 
 			warmRep, err := exec.Run(t.Context(), leg)
 			testutil.FailErr(t, "warm "+tc.name, err)

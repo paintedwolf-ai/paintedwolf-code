@@ -55,16 +55,23 @@ func TestReleasedCorpusUpgradesWithoutChangingRetainedRows(t *testing.T) {
 	tables := []string{"sessions", "messages", "worker_jobs", "worker_results", "workflow_runs"}
 	before := map[string][]string{}
 	columns := map[string]string{}
+	tableCols := tableColumns(t, reader)
 	for _, table := range tables {
-		rows, err := reader.QueryContext(t.Context(), "SELECT * FROM "+table)
-		testutil.FailErr(t, "read retained rows", err)
-		names, err := rows.Columns()
-		testutil.FailErr(t, "read retained columns", err)
+		names := tableCols[table]
+		quoted := make([]string, len(names))
+		beforeExprs := make([]string, len(names))
 		for i, name := range names {
-			names[i] = `"` + name + `"`
+			quoted[i] = `"` + name + `"`
+			beforeExprs[i] = `"` + name + `"`
+			if table == "messages" && name == "draft_status" {
+				// Revision 5 DraftStepVisibility rewrites proven committed assistant tool steps to step.
+				beforeExprs[i] = expectedDraftStatusExpr
+			}
 		}
-		columns[table] = strings.Join(names, ",")
-		before[table] = retainedRows(t, rows)
+		columns[table] = strings.Join(quoted, ",")
+		beforeRows, err := reader.QueryContext(t.Context(), "SELECT "+strings.Join(beforeExprs, ",")+" FROM "+table)
+		testutil.FailErr(t, "read retained rows", err)
+		before[table] = retainedRows(t, beforeRows)
 	}
 	released, err := inspectSchema(t.Context(), reader)
 	testutil.FailErr(t, "inspect released baseline", err)

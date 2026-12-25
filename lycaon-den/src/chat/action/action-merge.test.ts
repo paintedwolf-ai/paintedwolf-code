@@ -95,11 +95,11 @@ describe("folds and part actions", () => {
 
   it("merges a command row's member activities", () => {
     const row: ToolPartView = { ...part("row"), tool: "command", commandActivity: {
-      fact: { id: "f", group: "g", label: "Run command", subject: "go", outcome: "", state: "completed", execution_ids: [], spans: [] },
+      fact: { id: "f", group: "g", headline_tier: 1, label: "Run command", subject: "go", outcome: "", state: "completed", execution_ids: [], spans: [] },
       calls: [],
       members: [
-        { id: "a", group: "g", label: "Run command", subject: "go", outcome: "", state: "completed", execution_ids: [], spans: [], action: action() },
-        { id: "b", group: "g", label: "Run command", subject: "go", outcome: "", state: "failed", execution_ids: [], spans: [], action: action({ status: "error" }) },
+        { id: "a", group: "g", headline_tier: 1, label: "Run command", subject: "go", outcome: "", state: "completed", execution_ids: [], spans: [], action: action() },
+        { id: "b", group: "g", headline_tier: 1, label: "Run command", subject: "go", outcome: "", state: "failed", execution_ids: [], spans: [], action: action({ status: "error" }) },
       ],
       receiptScopes: [],
     } };
@@ -113,7 +113,7 @@ describe("folds and part actions", () => {
       source_coverage: [{ folder: "/shared", coverage: "not_observed", reason: "io_error" }],
     };
     const fact: CommandActivity = {
-      id: "live", group: "Running commands", label: "Run command", subject: "go",
+      id: "live", group: "Running commands", headline_tier: 1, label: "Run command", subject: "go",
       outcome: "Passed", state: "completed", execution_ids: [], spans: [], action: action(),
     };
     const row: ToolPartView = { ...part("row"), tool: "command", commandActivity: {

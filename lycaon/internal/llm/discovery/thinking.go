@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type openRouterThinking struct {
@@ -18,13 +20,13 @@ func (r *openRouterThinking) capabilities(model string) *modelinfo.ThinkingCapab
 	if r == nil {
 		return nil
 	}
-	c := &modelinfo.ThinkingCapabilities{State: "supported", CanDisable: !r.Mandatory, CanEnable: true}
+	c := &modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateSupported, CanDisable: !r.Mandatory, CanEnable: true}
 	if string(r.SupportedEfforts) == "null" {
 		c.Efforts = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 	} else if len(r.SupportedEfforts) > 0 {
 		var efforts []string
 		if err := json.Unmarshal(r.SupportedEfforts, &efforts); err != nil {
-			return &modelinfo.ThinkingCapabilities{State: "unknown"}
+			return &modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnknown}
 		}
 		for _, effort := range efforts {
 			if effort != "none" && effort != "off" {
@@ -40,13 +42,13 @@ func (r *openRouterThinking) capabilities(model string) *modelinfo.ThinkingCapab
 		c.DefaultEffort = ""
 	}
 	if r.SupportsMaxTokens {
-		if rule, ok := modelinfo.MatchThinkingRule(model); ok && rule.Controls != nil && rule.Controls.Budget != nil {
+		if rule, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceVendorSlash, model); ok && rule.Controls != nil && rule.Controls.Budget != nil {
 			budget := *rule.Controls.Budget
 			c.Budget = &budget
 		}
 	}
 	if err := c.Validate(); err != nil {
-		return &modelinfo.ThinkingCapabilities{State: "unknown"}
+		return &modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnknown}
 	}
 	return c
 }

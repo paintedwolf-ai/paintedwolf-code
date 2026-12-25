@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/paginate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -53,6 +54,38 @@ type QueryRequest struct {
 	FixedSince      *time.Time
 }
 
+// queryStringFilters declares every string-valued scan_query filter: its
+// argument name and the request field it sets. Argument parsing and the filter
+// names each scan advertises read this one table.
+var queryStringFilters = []struct {
+	name string
+	set  func(*QueryRequest, string)
+}{
+	{"level", func(r *QueryRequest, v string) { r.Level = v }},
+	{"kind", func(r *QueryRequest, v string) { r.Kind = v }},
+	{"code", func(r *QueryRequest, v string) { r.Code = v }},
+	{"path", func(r *QueryRequest, v string) { r.Path = v }},
+	{"rule_id", func(r *QueryRequest, v string) { r.RuleID = v }},
+	{"fingerprint", func(r *QueryRequest, v string) { r.Fingerprint = v }},
+	{"advisory_id", func(r *QueryRequest, v string) { r.AdvisoryID = v }},
+}
+
+// QueryFilterNames lists the string-valued scan_query filters in declared order.
+func QueryFilterNames() []string {
+	out := make([]string, 0, len(queryStringFilters))
+	for _, filter := range queryStringFilters {
+		out = append(out, filter.name)
+	}
+	return out
+}
+
+// SetStringFilters fills every declared string filter from arg, trimmed.
+func (r *QueryRequest) SetStringFilters(arg func(name string) string) {
+	for _, filter := range queryStringFilters {
+		filter.set(r, strings.TrimSpace(arg(filter.name)))
+	}
+}
+
 // Query filters persisted findings and their attached guidance for a completed scan.
 func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.ScanQueryResponse, error) {
 	if c == nil || c.reads == nil {
@@ -68,13 +101,13 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 	}
 	if scan == nil {
 		return nil, &DrilldownReject{
-			Code: DrilldownRejectNotFound,
+			Code: policycode.ScanNotFound,
 			Data: map[string]any{"scan_id": scanID},
 		}
 	}
 	if scan.Status != api.CodeScanStatusComplete {
 		return nil, &DrilldownReject{
-			Code: DrilldownRejectNotComplete,
+			Code: policycode.ScanNotComplete,
 			Data: map[string]any{
 				"scan_id": scanID,
 				"status":  string(scan.Status),
@@ -274,7 +307,7 @@ func filterGuidance(in []api.ScanGuidanceSummary, req QueryRequest) []api.ScanGu
 		if req.Code != "" && !strings.EqualFold(g.Code, req.Code) {
 			continue
 		}
-		if levelFilter != "" && !strings.EqualFold(string(scanfindings.NormalizeVendorSeverity(g.Severity)), levelFilter) {
+		if levelFilter != "" && !strings.EqualFold(string(scanfindings.NormalizeVendorSeverity(string(g.Severity))), levelFilter) {
 			continue
 		}
 		if req.RuleID != "" && !strings.Contains(g.RuleID, req.RuleID) {

@@ -23,7 +23,7 @@ func identityGrant(t *testing.T, projectID, projectDir, root string) settings.Ap
 	return settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
 		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeProject,
-			string(settings.ApprovalCategoryPath), root, "", projectID, witness, nil),
+			hitl.ApprovalGrantCategoryPath, root, "", projectID, witness, nil),
 		Scope:       hitl.ApprovalGrantScopeProject,
 		Category:    settings.ApprovalCategoryPath,
 		Pattern:     root,
@@ -72,16 +72,9 @@ func TestDeviceWriteRootIdentityIsCrossProject(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 	empty := hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice,
-		string(settings.ApprovalCategoryPath), root, "", "", hitl.ApprovalGrantWitness{}, nil)
-	again := hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice,
-		string(settings.ApprovalCategoryPath), root, "", "", hitl.ApprovalGrantWitness{}, nil)
-	if empty != again {
-		t.Fatal("device write-root identity is not stable")
-	}
-
+		hitl.ApprovalGrantCategoryPath, root, "", "", hitl.ApprovalGrantWitness{}, nil)
 	grant := settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
 		ID:                empty, Scope: hitl.ApprovalGrantScopeDevice, Category: settings.ApprovalCategoryPath,
@@ -91,6 +84,16 @@ func TestDeviceWriteRootIdentityIsCrossProject(t *testing.T) {
 	}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
+	store.Close()
+	store, err = settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
+	testutil.FailErr(t, "reopen device grant", err)
+	defer store.Close()
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	defer ruleGate.Close()
+	restored, ok := ruleGate.FindGrantByID(empty)
+	if !ok || restored.Predicate.Category != hitl.ApprovalGrantCategoryPath || restored.ProjectID != "" {
+		t.Fatalf("device grant after reopen: %+v", restored)
+	}
 	for _, id := range []string{"proj-1", "proj-2"} {
 		got := ruleGate.PathGrants("", id)
 		if len(got) != 1 || got[0].Path != root {

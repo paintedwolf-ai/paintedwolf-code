@@ -50,9 +50,10 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             )
         self.assertEqual(admission.call_args.kwargs["scope_paths"], unit.exec_spec.worker_scope_paths)
         observe.assert_called_once_with(self.sidecar.store_db_path, "child")
-        if selector == "W02-09":
-            observe_verdict.assert_called_once_with(self.sidecar.store_db_path, "child", "submit_verdict", typed_only=True)
         actions = [tool for entry in client.respond.call_args_list for tool in entry.kwargs.get("tool_calls", ())]
+        if selector == "W02-09":
+            issued = next(call["id"] for call in actions if call["name"] == "submit_verdict")
+            observe_verdict.assert_called_once_with(self.sidecar.store_db_path, "child", "submit_verdict", issued)
         return receipt, actions
 
     def test_non_reviewer_must_have_an_observed_role_refusal_receipt(self):

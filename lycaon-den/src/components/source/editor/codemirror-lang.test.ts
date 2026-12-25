@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import { EditorState } from "@codemirror/state";
 import { ensureSyntaxTree } from "@codemirror/language";
 import {
@@ -245,13 +246,10 @@ describe("codemirror-lang", () => {
   });
 
   it("maps all 44 host supportedLanguages, commented JSON configs, extensions, and fence aliases", () => {
-    const supportedSrc = readFileSync(
-      resolve(__dirname, "../../../../../lycaon/internal/filekind/supported.go"),
-      "utf8",
-    );
-    const match = supportedSrc.match(/supportedLanguages\s*=\s*\[\]string\{([\s\S]*?)\}/);
-    expect(match).not.toBeNull();
-    const langs = [...match![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+    const catalog = YAML.parse(
+      readFileSync(resolve(__dirname, "../../../../../lycaon/config/runtime/source/grammars.yaml"), "utf8"),
+    ) as { grammars: { name: string; structural_navigation?: boolean }[] };
+    const langs = catalog.grammars.filter((g) => g.structural_navigation).map((g) => g.name);
     expect(langs).toHaveLength(44);
     for (const lang of langs) {
       expect(languageForInfoString(lang), `grammar for ${lang}`).not.toBeNull();

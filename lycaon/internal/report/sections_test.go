@@ -3,6 +3,9 @@ package report
 import (
 	"strings"
 	"testing"
+
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Levels that scored nothing are dropped.
@@ -24,11 +27,27 @@ func TestLevelCounts_OrdersBySeverityAndDropsZeroes(t *testing.T) {
 // "warning" takes the same tone as one that grades "medium" — and a word the
 // renderer has never ranked takes no tone at all.
 func TestSeverityTone_ByRankNotSpelling(t *testing.T) {
-	if severityTone("warning") != toneMedium || severityTone("MEDIUM") != toneMedium {
-		t.Fatal("warning and medium rank the same and must share a tone")
+	tones := map[chipTone]bool{}
+	for _, level := range api.AllFindingLevelValues() {
+		tone := severityTone(string(level))
+		if level == api.FindingLevelUnknown {
+			if tone != toneNeutral {
+				t.Fatalf("unknown level took tone %v", tone)
+			}
+			continue
+		}
+		if tone == toneNeutral || tones[tone] {
+			t.Fatalf("level %q took tone %v, which is neutral or shared", level, tone)
+		}
+		tones[tone] = true
+		if severityTone(strings.ToUpper(string(level))) != tone {
+			t.Fatalf("level %q changed tone with its spelling", level)
+		}
 	}
-	if severityTone("note") != toneInfo || severityTone("error") != toneHigh {
-		t.Fatal("note and error must map to the info and high tones")
+	for _, word := range []string{"error", "warning", "note", "none"} {
+		if severityTone(word) != severityTone(string(scanfindings.NormalizeVendorSeverity(word))) {
+			t.Fatalf("%q does not share the tone of the level it ranks as", word)
+		}
 	}
 	if severityTone("blocker") != toneNeutral {
 		t.Fatal("an unranked word must take the neutral tone rather than a guess")

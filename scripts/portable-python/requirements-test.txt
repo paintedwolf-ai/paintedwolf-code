@@ -28,3 +28,4 @@ soupsieve==4.0
 tomlkit==0.13.3
 typing-extensions==4.14.1
 urllib3==2.8.0
+-r ../license_policy/requirements.txt

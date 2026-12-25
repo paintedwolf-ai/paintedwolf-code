@@ -68,7 +68,7 @@ func applyHarnessSocketCapability(
 		},
 		[]confine.SocketGrant{grant},
 	)
-	cpReq.SocketCapability = &hitl.SocketCapability{
+	cpReq.Payload = &hitl.SocketCapability{
 		Targets:            []hitl.SocketCapabilityTarget{{ApprovedPath: approved, ResolvedPath: resolved, Binding: grant.Binding}},
 		EffectiveAuthority: hitl.SocketAuthorityOutsideSandboxDaemon,
 	}

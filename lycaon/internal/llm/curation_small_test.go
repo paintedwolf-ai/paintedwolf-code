@@ -223,7 +223,7 @@ func TestAnthropicUserImageBlock_parityWithOpenAICompat(t *testing.T) {
 		ArtifactIDs: []string{"art-twin"},
 	}}
 
-	_, anth := anthropicprovider.ProjectMessages(msgs, nil, true, "sess-1", "", "")
+	_, anth := anthropicprovider.ProjectMessagesWith(nil, msgs, nil, true, "sess-1", "", "")
 	oai := openaicompat.ProjectMessages(msgs, openaicompat.MessageProjection{Vision: true, SessionID: "sess-1"})
 
 	var anthImage *anthropicprovider.ImageSource

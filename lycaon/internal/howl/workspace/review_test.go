@@ -2,12 +2,15 @@ package workspace_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -50,10 +53,11 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	ctx := t.Context()
 	r, dir, d, f, key := reviewFixture(t)
 	base := "v1"
+	var failure error
 	calls := 0
 	proposal := func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
 		calls++
-		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{base}, nil
+		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{base}, failure
 	}
 	reviews, err := f.Reviews(key, reviewBudget{}, proposal)
 	testutil.FailErr(t, "reviews", err)
@@ -103,6 +107,15 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	}
 	if _, err := reviews.Decide(ctx, second.Intent.PlanID, first.Digest, true, apply); err == nil {
 		t.Fatal("forged")
+	}
+	unread := errors.New("source unread")
+	failure = unread
+	if _, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); !errors.Is(err, unread) {
+		t.Fatal("failed read settled the proposal", err)
+	}
+	failure = nil
+	if list, err := reviews.List(ctx); err != nil || list[0].State != "ready" {
+		t.Fatal("proposal lost after a failed read", list, err)
 	}
 	base = "v2"
 	if _, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); !errors.Is(err, workspace.ErrStale) {
@@ -201,3 +214,160 @@ func TestReviewedIntentDisposition(t *testing.T) {
 type reviewBudget struct{}
 
 func (reviewBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
+
+// Only a source that was read and differs ends an approval. Any other answer
+// about the source leaves it ready, and it still applies afterwards.
+func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
+	ctx := t.Context()
+	r, _, d, f, key := reviewFixture(t)
+	defer d.Close()
+	var answer error
+	reason := ""
+	reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
+		if answer != nil || reason != "" {
+			return relation.Preview{Reason: reason}, nil, answer
+		}
+		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"base"}, nil
+	})
+	testutil.FailErr(t, "reviews", err)
+	number := 0
+	submit := func() workspace.Review {
+		number++
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: number, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: fmt.Sprintf("Y%d", number)}}
+		id, _, err := in.Outbox()
+		testutil.FailErr(t, "encode", err)
+		in.PlanID = id
+		return submitIntent(t, ctx, reviews, in)
+	}
+	publish := func(failure error, journaled bool) workspace.Publish {
+		return func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+			if journaled {
+				testutil.FailErr(t, "prepare", prepared([]string{"journal"}))
+			}
+			if failure != nil {
+				return 0, false, failure
+			}
+			return 1, false, nil
+		}
+	}
+	apply := func(item workspace.Review, p workspace.Publish) (workspace.Review, error) {
+		return reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, p)
+	}
+	open := []error{workspace.ErrUnreadable, workspace.ErrBusy}
+	for _, why := range []workspace.SourceReason{workspace.SourceReadOnly, workspace.SourceTooLarge, workspace.SourceOutOfScope, workspace.SourceUnavailable, workspace.SourceIncomplete} {
+		open = append(open, &workspace.SourceError{Reason: why})
+	}
+	stillReady := func(item workspace.Review, step string, err, want error) {
+		t.Helper()
+		if !errors.Is(err, want) || errors.Is(err, workspace.ErrStale) {
+			t.Errorf("%s with %v answered %v", step, want, err)
+		}
+		if done, err := apply(item, publish(nil, true)); err != nil || done.State != "applied" {
+			t.Errorf("after %s with %v: %+v, %v", step, want, done, err)
+		}
+	}
+	for _, want := range open {
+		item := submit()
+		answer = want
+		_, err := reviews.Inspect(ctx, item.Intent.PlanID, item.Digest)
+		if !errors.Is(err, want) {
+			t.Errorf("inspection with %v answered %v", want, err)
+		}
+		_, err = apply(item, publish(nil, true))
+		answer = nil
+		stillReady(item, "decision", err, want)
+		for _, journaled := range []bool{false, true} {
+			item = submit()
+			_, err = apply(item, publish(want, journaled))
+			stillReady(item, "publication", err, want)
+		}
+	}
+	for _, why := range []string{relation.IncompleteInventory, relation.IncompleteSource, relation.IncompleteRecheck} {
+		item := submit()
+		reason = why
+		_, err := apply(item, publish(nil, true))
+		reason = ""
+		var refused *workspace.SourceError
+		if !errors.As(err, &refused) {
+			t.Fatalf("%s answered %v", why, err)
+		}
+		stillReady(item, why, err, refused)
+	}
+	item := submit()
+	answer = workspace.ErrSourceChanged
+	ended, err := apply(item, publish(nil, true))
+	answer = nil
+	if ended.State != "failed" || !errors.Is(err, workspace.ErrStale) {
+		t.Errorf("changed source: %+v, %v", ended, err)
+	}
+	item = submit()
+	if ended, _ = apply(item, publish(workspace.ErrSourceChanged, true)); ended.State != "failed" {
+		t.Errorf("source changed during publication: %+v", ended)
+	}
+	if again, err := apply(item, publish(nil, true)); err != nil || again.State != "failed" {
+		t.Errorf("an ended approval was published: %+v, %v", again, err)
+	}
+
+	// Losing the chat's access after files were written says nothing about
+	// the request: the change may be saved.
+	item = submit()
+	_, err = apply(item, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+		testutil.FailErr(t, "prepare", prepared([]string{"journal"}))
+		r.Roots[0].Authority = "revoked"
+		return 1, false, nil
+	})
+	if shell.Kind(err) != shell.Uncertain || errors.Is(err, workspace.ErrStale) {
+		t.Errorf("failure after publication = %v", err)
+	}
+}
+
+// Saved data that contradicts itself stays that way, so it is reported as
+// damage and never as a read worth trying again.
+func TestContradictoryLedgerIsDamage(t *testing.T) {
+	ledger := func(dir string) string { return filepath.Join(dir, "bindings.sqlite") }
+	execute := func(statement string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+			db, err := sql.Open("sqlite", ledger(dir))
+			testutil.FailErr(t, "open ledger", err)
+			result, err := db.ExecContext(t.Context(), statement)
+			testutil.FailErr(t, "change ledger", errors.Join(err, db.Close()))
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				t.Fatalf("%s changed %d rows, %v", statement, n, err)
+			}
+		}
+	}
+	for name, damage := range map[string]func(*testing.T, string){
+		"namespace":  execute("UPDATE namespaces SET name='other'"),
+		"generation": execute("UPDATE generations SET epoch=epoch+1000"),
+		"proposal":   execute("UPDATE reviews SET payload=CAST('{}' AS BLOB)"),
+		"no content": func(t *testing.T, dir string) { testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r, dir, d, f, key := reviewFixture(t)
+			propose := func(context.Context, relation.Intent) (relation.Preview, []string, error) {
+				return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: "Y", Digest: "source"}}}, []string{"base"}, nil
+			}
+			reviews, err := f.Reviews(key, reviewBudget{}, propose)
+			testutil.FailErr(t, "reviews", err)
+			in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
+			in.PlanID, _, err = in.Outbox()
+			testutil.FailErr(t, "encode", err)
+			submitIntent(t, ctx, reviews, in)
+			testutil.FailErr(t, "close", d.Close())
+			damage(t, dir)
+			again := workspace.NewDirectory(dir, nil)
+			defer func() { _ = again.Close() }()
+			f, err = again.Capture(ctx, r, r.Scope)
+			if err == nil {
+				reviews, err = f.Reviews(key, reviewBudget{}, propose)
+				testutil.FailErr(t, "reviews", err)
+				_, err = reviews.List(ctx)
+			}
+			if shell.Kind(err) != shell.Recovery {
+				t.Errorf("answered %v", err)
+			}
+		})
+	}
+}

@@ -10,7 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -24,7 +25,7 @@ func newTestCheckpointStore(t *testing.T) (*Store, string) {
 	dir := t.TempDir()
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "session", testdbseed.DefaultProjectID, dir)
-	store := New(t.TempDir(), dir, sessions.Rewind)
+	store := New(t.TempDir(), dir, sessions.Checkpoints)
 	if store == nil {
 		t.Fatal("NewCheckpointStore returned nil for a real state root and dir")
 	}
@@ -158,7 +159,7 @@ func TestReconcileCheckpointRootsKeepsAttachedRoots(t *testing.T) {
 	liveRoot := t.TempDir()
 	orphanRoot := t.TempDir()
 	for _, projectDir := range []string{liveRoot, orphanRoot} {
-		store := New(stateRoot, projectDir, storetest.New(t, testdbseed.DefaultProjectID).Rewind)
+		store := New(stateRoot, projectDir, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
 		testutil.FailErr(t, "seed checkpoint root", os.MkdirAll(store.root, 0o700))
 	}
 	removed, err := ReconcileRoots(stateRoot, []string{liveRoot})
@@ -166,11 +167,59 @@ func TestReconcileCheckpointRootsKeepsAttachedRoots(t *testing.T) {
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1", removed)
 	}
-	if _, err := os.Stat(New(stateRoot, liveRoot, storetest.New(t, testdbseed.DefaultProjectID).Rewind).root); err != nil {
+	if _, err := os.Stat(New(stateRoot, liveRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); err != nil {
 		t.Fatalf("live checkpoint root removed: %v", err)
 	}
-	if _, err := os.Stat(New(stateRoot, orphanRoot, storetest.New(t, testdbseed.DefaultProjectID).Rewind).root); !os.IsNotExist(err) {
+	if _, err := os.Stat(New(stateRoot, orphanRoot, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints).root); !os.IsNotExist(err) {
 		t.Fatalf("orphan checkpoint root survived: %v", err)
+	}
+}
+
+// A link to a disk that is away still names its folder, and a root that cannot
+// be resolved may name any.
+func TestReconcileCheckpointRootsKeepsWhatARootMayName(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	disk, link, file := filepath.Join(base, "disk"), filepath.Join(base, "link"), filepath.Join(base, "file")
+	testutil.FailErr(t, "link disk", os.Symlink(disk, link))
+	testutil.FailErr(t, "create file", os.WriteFile(file, nil, 0o600))
+	for name, tc := range map[string]struct {
+		live         string
+		disk, orphan bool
+	}{
+		"link to a missing disk": {link, true, false},
+		"root below a file":      {filepath.Join(file, "root"), true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			kept := map[string]bool{disk: tc.disk, filepath.Join(base, "orphan"): tc.orphan}
+			trees := map[string]string{}
+			for folder := range kept {
+				trees[folder] = enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), folder)
+				testutil.FailErr(t, "seed checkpoints", os.MkdirAll(trees[folder], 0o700))
+			}
+			_, err := ReconcileRoots(stateRoot, []string{tc.live})
+			testutil.FailErr(t, "reconcile checkpoint roots", err)
+			for folder, want := range kept {
+				if _, err := os.Stat(trees[folder]); (err == nil) != want {
+					t.Errorf("checkpoints of %s kept: %v, want %v", filepath.Base(folder), err == nil, want)
+				}
+			}
+		})
+	}
+}
+
+// A root is stored with the letters somebody typed. Where the disk ignores case
+// the folder's own name may differ, and the files are saved under the stored one.
+func TestReconcileCheckpointRootsKeepsARootTypedInOtherLetters(t *testing.T) {
+	stateRoot, base := t.TempDir(), t.TempDir()
+	stored := testutil.FolderTypedInOtherLetters(t, base)
+	store := New(stateRoot, stored, storetest.New(t, testdbseed.DefaultProjectID).Checkpoints)
+	testutil.FailErr(t, "save checkpoints", os.MkdirAll(store.root, 0o700))
+	removed, err := ReconcileRoots(stateRoot, []string{stored})
+	testutil.FailErr(t, "reconcile checkpoint roots", err)
+	if _, statErr := os.Stat(store.root); statErr != nil || removed != 0 {
+		t.Fatalf("an attached root lost its checkpoints: removed %d, %v", removed, statErr)
 	}
 }
 
@@ -277,8 +326,8 @@ func TestCheckpointRejectsTraversalIDsRatherThanCleaningThem(t *testing.T) {
 		if _, err := store.Open(t.Context(), "session", id); err == nil {
 			t.Fatalf("Open accepted unsafe anchor id %q", id)
 		}
-		if _, err := store.Load(t.Context(), id, "anchor"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
-			t.Fatalf("Load(%q) = %v, want ErrCheckpointMissing", id, err)
+		if _, err := store.Load(t.Context(), id, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
+			t.Fatalf("Load(%q) = %v, want ErrMissing", id, err)
 		}
 		testutil.FailErr(t, "DropAnchor must be inert for "+id, store.DropAnchor(t.Context(), id, "anchor"))
 	}
@@ -290,7 +339,7 @@ func TestCheckpointRejectsTraversalIDsRatherThanCleaningThem(t *testing.T) {
 
 func TestCheckpointLoadMissingAnchorIsTyped(t *testing.T) {
 	store, _ := newTestCheckpointStore(t)
-	if _, err := store.Load(t.Context(), "session", "nope"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
-		t.Fatalf("err = %v, want ErrCheckpointMissing", err)
+	if _, err := store.Load(t.Context(), "session", "nope"); !errors.Is(err, checkpointrefs.ErrMissing) {
+		t.Fatalf("err = %v, want ErrMissing", err)
 	}
 }

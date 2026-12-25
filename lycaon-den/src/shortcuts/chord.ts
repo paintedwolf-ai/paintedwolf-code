@@ -1,12 +1,20 @@
+import { TAURI_PLATFORM, CHORD_MODIFIER, CHORD_MODIFIERS, type ChordModifier } from "../../shared/shell-vocabulary.generated.ts";
 import {
   displayChord,
   displayChordParts,
+  isChordModifier,
   modPressed,
   shortcutPlatform,
 } from "./platform.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
 
-const MODIFIER_ORDER = ["Mod", "Ctrl", "Alt", "Shift", "Super"] as const;
+const MODIFIER_FIELD = {
+  [CHORD_MODIFIER.MOD]: "mod",
+  [CHORD_MODIFIER.CTRL]: "ctrl",
+  [CHORD_MODIFIER.ALT]: "alt",
+  [CHORD_MODIFIER.SHIFT]: "shift",
+  [CHORD_MODIFIER.SUPER]: "super",
+} as const satisfies Record<ChordModifier, Exclude<keyof ChordParts, "key">>;
 
 const NAMED_KEYS = new Set([
   "Enter",
@@ -95,14 +103,8 @@ function normalizeKeyToken(raw: string): string | null {
 
 /** Serialize parts to canonical chord string (fixed modifier order). */
 export function serializeChord(parts: ChordParts): string {
-  const tokens: string[] = [];
-  if (parts.mod) tokens.push("Mod");
-  if (parts.ctrl) tokens.push("Ctrl");
-  if (parts.alt) tokens.push("Alt");
-  if (parts.shift) tokens.push("Shift");
-  if (parts.super) tokens.push("Super");
-  tokens.push(parts.key);
-  return tokens.join("+");
+  const modifiers = CHORD_MODIFIERS.filter((token) => parts[MODIFIER_FIELD[token]]);
+  return [...modifiers, parts.key].join("+");
 }
 
 /** Parse a canonical chord string. Returns null on unknown / empty. */
@@ -118,29 +120,9 @@ export function parseChord(canonical: string): ChordParts | null {
   if (!key) return null;
   parts.key = key;
 
-  const seen = new Set<string>();
   for (const token of tokens.slice(0, -1)) {
-    if (seen.has(token)) return null;
-    seen.add(token);
-    switch (token) {
-      case "Mod":
-        parts.mod = true;
-        break;
-      case "Ctrl":
-        parts.ctrl = true;
-        break;
-      case "Alt":
-        parts.alt = true;
-        break;
-      case "Shift":
-        parts.shift = true;
-        break;
-      case "Super":
-        parts.super = true;
-        break;
-      default:
-        return null;
-    }
+    if (!isChordModifier(token) || parts[MODIFIER_FIELD[token]]) return null;
+    parts[MODIFIER_FIELD[token]] = true;
   }
   return parts;
 }
@@ -167,7 +149,7 @@ export function chordBypassesTextInput(
   const parts = parseChord(canonical);
   if (!parts) return false;
   if (parts.mod || parts.ctrl || parts.super) return true;
-  if (parts.alt) return platform !== "macos";
+  if (parts.alt) return platform !== TAURI_PLATFORM.MACOS;
   return false;
 }
 
@@ -179,7 +161,7 @@ export function eventToChord(
   const isMod = modPressed(event, platform);
   const parts: ChordParts = { key: "" };
 
-  if (platform === "macos") {
+  if (platform === TAURI_PLATFORM.MACOS) {
     if (isMod) parts.mod = true;
     if (event.ctrlKey) parts.ctrl = true;
   } else {
@@ -211,7 +193,7 @@ export function eventToChord(
 
   const fromKey = normalizeKeyToken(event.key === " " ? "Space" : event.key);
   if (!fromKey) return null;
-  if (MODIFIER_ORDER.includes(fromKey as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(fromKey)) {
     return null;
   }
   parts.key = fromKey;
@@ -230,17 +212,17 @@ function eventKeyFor(key: string): { code: string; key: string } | null {
   return null;
 }
 
-/** Checks whether a platform can emit a canonical chord. */
-function chordIsProducible(
+/** Builds a synthetic KeyboardEvent init for one canonical chord on a platform. */
+function chordToKeyboardEventInit(
   canonical: string,
   platform: TauriPlatform = shortcutPlatform(),
-): boolean {
+): KeyboardEventLike | null {
   const parts = parseChord(canonical);
-  if (!parts) return false;
+  if (!parts) return null;
   const named = eventKeyFor(parts.key);
-  if (!named) return false;
-  const mac = platform === "macos";
-  const event: KeyboardEventLike = {
+  if (!named) return null;
+  const mac = platform === TAURI_PLATFORM.MACOS;
+  return {
     key: named.key,
     code: named.code,
     metaKey: Boolean((parts.mod && mac) || parts.super),
@@ -248,6 +230,33 @@ function chordIsProducible(
     altKey: Boolean(parts.alt),
     shiftKey: Boolean(parts.shift || parts.key === "?"),
   };
+}
+
+/** Builds synthetic KeyboardEvent inits for every step of a canonical binding. */
+export function bindingToKeyboardEventInits(
+  canonical: string,
+  platform: TauriPlatform = shortcutPlatform(),
+): KeyboardEventLike[] | null {
+  const parsed = parseBinding(canonical);
+  if (!parsed) return null;
+  if (parsed.kind === "chord") {
+    const init = chordToKeyboardEventInit(parsed.chord, platform);
+    return init ? [init] : null;
+  }
+  const leader = chordToKeyboardEventInit(parsed.leader, platform);
+  const second = chordToKeyboardEventInit(parsed.secondKey, platform);
+  return leader && second ? [leader, second] : null;
+}
+
+/** Checks whether a platform can emit a canonical chord. */
+function chordIsProducible(
+  canonical: string,
+  platform: TauriPlatform = shortcutPlatform(),
+): boolean {
+  const parts = parseChord(canonical);
+  if (!parts) return false;
+  const event = chordToKeyboardEventInit(canonical, platform);
+  if (!event) return false;
   return eventToChord(event, platform) === serializeChord(parts);
 }
 
@@ -292,7 +301,7 @@ export function parseSequence(canonical: string): SequenceParts | null {
   if (!leader || !chordHasNonShiftModifier(leader)) return null;
   const secondKey = normalizeKeyToken(secondRaw);
   if (!secondKey) return null;
-  if (MODIFIER_ORDER.includes(secondKey as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(secondKey)) {
     return null;
   }
   return { leader, secondKey };
@@ -309,7 +318,7 @@ export function serializeSequence(
   }
   const key = normalizeKeyToken(secondKey);
   if (!key) return null;
-  if (MODIFIER_ORDER.includes(key as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(key)) {
     return null;
   }
   return `${normalizedLeader} ${key}`;
@@ -353,7 +362,7 @@ export function eventToBareKey(event: KeyboardEventLike): string | null {
   }
   const fromKey = normalizeKeyToken(event.key === " " ? "Space" : event.key);
   if (!fromKey) return null;
-  if (MODIFIER_ORDER.includes(fromKey as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(fromKey)) {
     return null;
   }
   if (event.shiftKey && /^[A-Z]$/.test(fromKey)) return null;

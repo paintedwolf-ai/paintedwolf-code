@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,8 +36,8 @@ func TestEvaluateCloseoutCitations_observedPathWrongRecordInvestUnverifiable(t *
 		}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: t.TempDir()}, "implement_investigate", report, ev)
-	if eval.Code != guidance.InvestCitationUnverifiableCode {
-		t.Fatalf("code = %q want %s", eval.Code, guidance.InvestCitationUnverifiableCode)
+	if eval.Code != policycode.InvestCitationUnverifiable.String() {
+		t.Fatalf("code = %q want %s", eval.Code, policycode.InvestCitationUnverifiable)
 	}
 }
 

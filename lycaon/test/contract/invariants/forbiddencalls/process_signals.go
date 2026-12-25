@@ -2,7 +2,6 @@ package forbiddencalls
 
 import (
 	"fmt"
-	"go/ast"
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -20,17 +19,19 @@ var processSignals = []invariants.Invariant{{
 	Exempt: rawSignalAdapters,
 	Check: func(r *invariants.Run) {
 		checkSignalLintConfig(r)
+		targets := []invariants.Identity{
+			{Pkg: "syscall", Name: "Kill"},
+			{Pkg: "golang.org/x/sys/unix", Name: "Kill"},
+			{Pkg: "golang.org/x/sys/unix", Name: "Killpg"},
+			{Pkg: "golang.org/x/sys/unix", Name: "PidfdSendSignal"},
+			{Pkg: "os", Name: "FindProcess"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				switch {
-				case pkg == "syscall" && name == "Kill",
-					pkg == "golang.org/x/sys/unix" && (name == "Kill" || name == "Killpg" || name == "PidfdSendSignal"),
-					pkg == "os" && name == "FindProcess":
-					if !rawSignalAdapter(r, f) {
-						r.ReportAt(call.Pos(), "raw %s.%s outside a process adapter; use osprocess", pkg, name)
-					}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !rawSignalAdapter(r, f) {
+					r.ReportAt(ref.Pos, "raw %s outside a process adapter; use osprocess", ref.Object)
 				}
-			})
+			}, targets...)
 		}
 	},
 }}

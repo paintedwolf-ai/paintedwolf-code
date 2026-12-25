@@ -2,7 +2,7 @@ id: plan-write-addenda
 extends: worker-leg-default
 description: "Plan authoring phase checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "plan", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["plan", "research"]
 checklist:
   - "Write or edit `${overlay_dir}/blueprints/**/*.md` only — no product implementation"

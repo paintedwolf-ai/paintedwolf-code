@@ -16,21 +16,57 @@ const (
 	GateTypeOptionsJudge     GateType = "options_judge"
 )
 
-var allGateTypes = []GateType{
-	GateTypeVerify,
-	GateTypeReview,
-	GateTypeTest,
-	GateTypeSecurity,
-	GateTypePlanReview,
-	GateTypePlanReviewAlt,
-	GateTypeSurveyClaims,
-	GateTypeSurveyChallenged,
-	GateTypeOptionsJudge,
+// GateAnchor is the artifact set a passing record of a gate type must carry.
+type GateAnchor string
+
+const (
+	// GateAnchorVerdict needs only the passing verdict.
+	GateAnchorVerdict GateAnchor = "verdict"
+	// GateAnchorCommandRun needs the command and its exit code.
+	GateAnchorCommandRun GateAnchor = "command_run"
+	// GateAnchorSecurityScan needs a complete scan bound to a source snapshot.
+	GateAnchorSecurityScan GateAnchor = "security_scan"
+	// GateAnchorCitedEvidence needs non-empty cited evidence.
+	GateAnchorCitedEvidence GateAnchor = "cited_evidence"
+	// GateAnchorAdvisory never satisfies a dispatch or closeout gate alone.
+	GateAnchorAdvisory GateAnchor = "advisory"
+)
+
+// gateTypeFacts declares each gate type once: the worker agent that runs it
+// (model selection comes from model_policy.agent_pool) and its anchor.
+var gateTypeFacts = []struct {
+	gate   GateType
+	agent  string
+	anchor GateAnchor
+}{
+	{GateTypeVerify, "implementer", GateAnchorCommandRun},
+	{GateTypeReview, "code-reviewer", GateAnchorVerdict},
+	{GateTypeTest, "implementer", GateAnchorCommandRun},
+	{GateTypeSecurity, "security-reviewer", GateAnchorSecurityScan},
+	{GateTypePlanReview, "plan-reviewer", GateAnchorAdvisory},
+	{GateTypePlanReviewAlt, "plan-reviewer-alt", GateAnchorAdvisory},
+	{GateTypeSurveyClaims, "security-reviewer", GateAnchorCitedEvidence},
+	{GateTypeSurveyChallenged, "skeptic", GateAnchorCitedEvidence},
+	{GateTypeOptionsJudge, "skeptic", GateAnchorCitedEvidence},
 }
 
 // AllGateTypes returns every GateType in declaration order.
 func AllGateTypes() []GateType {
-	return append([]GateType(nil), allGateTypes...)
+	out := make([]GateType, 0, len(gateTypeFacts))
+	for _, fact := range gateTypeFacts {
+		out = append(out, fact.gate)
+	}
+	return out
+}
+
+// Anchor returns the gate type's declared anchor; an unknown type has none.
+func (g GateType) Anchor() (GateAnchor, bool) {
+	for _, fact := range gateTypeFacts {
+		if fact.gate == g {
+			return fact.anchor, true
+		}
+	}
+	return "", false
 }
 
 // GateVerdict is the outcome a gate record states. The strings persist as
@@ -49,31 +85,46 @@ const (
 	GateVerdictNeedsChangesOverridden GateVerdict = "needs_changes_overridden"
 )
 
-// gateRecommendedAgents maps each gate type to the worker agent id that runs it.
-// Model selection for subagents comes from model_policy.agent_pool.
-var gateRecommendedAgents = map[GateType]string{
-	GateTypeVerify:           "implementer",
-	GateTypeTest:             "implementer",
-	GateTypeSecurity:         "security-reviewer",
-	GateTypeReview:           "code-reviewer",
-	GateTypePlanReview:       "plan-reviewer",
-	GateTypePlanReviewAlt:    "plan-reviewer-alt",
-	GateTypeSurveyClaims:     "security-reviewer",
-	GateTypeSurveyChallenged: "skeptic",
-	GateTypeOptionsJudge:     "skeptic",
+// gateVerdictFacts declares each verdict once: whether it can satisfy a gate
+// once the gate's anchors are present.
+var gateVerdictFacts = []struct {
+	verdict GateVerdict
+	passes  bool
+}{
+	{GateVerdictPassed, true},
+	{GateVerdictFailed, false},
+	{GateVerdictUnverifiable, false},
+	{GateVerdictApproved, true},
+	{GateVerdictNeedsChanges, false},
+	{GateVerdictNeedsChangesOverridden, false},
+}
+
+// Passes reports whether the verdict can satisfy a gate once its anchors are
+// present; an unknown verdict cannot.
+func (v GateVerdict) Passes() bool {
+	for _, fact := range gateVerdictFacts {
+		if fact.verdict == v {
+			return fact.passes
+		}
+	}
+	return false
 }
 
 // GateRecommendedAgent returns the recommended worker agent id for a gate type.
 func GateRecommendedAgent(gate GateType) (string, bool) {
-	id, ok := gateRecommendedAgents[gate]
-	return id, ok
+	for _, fact := range gateTypeFacts {
+		if fact.gate == gate {
+			return fact.agent, true
+		}
+	}
+	return "", false
 }
 
 // GateRecommendedAgents returns a copy of the gate type → agent id mapping.
 func GateRecommendedAgents() map[GateType]string {
-	out := make(map[GateType]string, len(gateRecommendedAgents))
-	for gate, agentID := range gateRecommendedAgents {
-		out[gate] = agentID
+	out := make(map[GateType]string, len(gateTypeFacts))
+	for _, fact := range gateTypeFacts {
+		out[fact.gate] = fact.agent
 	}
 	return out
 }

@@ -5,6 +5,7 @@ import type {
   ContentApplyPayload,
   ToolApprovalPayload,
 } from "../../api/types.ts";
+import { CHECKPOINT_STATUS } from "../../api/vocab.generated.ts";
 
 export type PendingCheckpoint = {
   checkpointId: string;
@@ -15,6 +16,16 @@ export type PendingCheckpoint = {
   tool_approval?: ToolApprovalPayload;
   content_apply?: ContentApplyPayload;
 };
+
+const KNOWN_CHECKPOINT_KINDS = {
+  tool_approval: true,
+  content_apply: true,
+} as const satisfies Record<CheckpointKind, true>;
+
+/** False for a kind this build cannot decide; such a card says so instead of guessing a body. */
+export function checkpointKindKnown(kind: string): kind is CheckpointKind {
+  return Object.hasOwn(KNOWN_CHECKPOINT_KINDS, kind);
+}
 
 export function pendingFromEvent(event: CheckpointEvent): PendingCheckpoint {
   return {
@@ -33,7 +44,7 @@ export function upsertPendingCheckpoint(
   event: CheckpointEvent,
 ): PendingCheckpoint[] {
   const without = list.filter((p) => p.checkpointId !== event.id);
-  if (event.status !== "pending") {
+  if (event.status !== CHECKPOINT_STATUS.PENDING) {
     return without;
   }
   return [...without, pendingFromEvent(event)];

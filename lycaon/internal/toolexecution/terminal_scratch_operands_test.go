@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -65,8 +65,8 @@ func TestRetiredScratchOperandsRefuseBeforeEffectInAllThreeTools(t *testing.T) {
 			args := map[string]any{"command": tcCase.command, "observe": "screen"}
 			_, err := exec.Invoke(t.Context(), tool, args, tctx)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != commandsurface.RetiredScratchOperandCode {
-				t.Fatalf("%s %q: err = %v, want %s", tool, tcCase.command, err, commandsurface.RetiredScratchOperandCode)
+			if reject == nil || reject.Code != policycode.CommandScratchOperandRetired {
+				t.Fatalf("%s %q: err = %v, want %s", tool, tcCase.command, err, policycode.CommandScratchOperandRetired)
 			}
 			if reject.Data["retired_word"] != tcCase.wantWord || reject.Data["successor_word"] != tcCase.wantSucc {
 				t.Fatalf("%s %q: reject.Data = %+v, want retired_word=%q successor_word=%q", tool, tcCase.command, reject.Data, tcCase.wantWord, tcCase.wantSucc)
@@ -138,8 +138,8 @@ func TestRetiredScratchOperandRefusesInProgramEntryAndNativeOperation(t *testing
 			t.Fatalf("Invoke(%q): expected COMMAND_SCRATCH_OPERAND_RETIRED", tcCase.command)
 		}
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != commandsurface.RetiredScratchOperandCode {
-			t.Fatalf("Invoke(%q): err=%v, want %q", tcCase.command, err, commandsurface.RetiredScratchOperandCode)
+		if !errors.As(err, &reject) || reject.Code != policycode.CommandScratchOperandRetired {
+			t.Fatalf("Invoke(%q): err=%v, want %q", tcCase.command, err, policycode.CommandScratchOperandRetired)
 		}
 		if reject.Data["retired_word"] != tcCase.wantWord || reject.Data["successor_word"] != tcCase.wantFixTo {
 			t.Fatalf("Invoke(%q): data=%+v, want %q -> %q", tcCase.command, reject.Data, tcCase.wantWord, tcCase.wantFixTo)
@@ -154,8 +154,8 @@ func TestRetiredScratchOperandRefusesInProgramEntryAndNativeOperation(t *testing
 			t.Fatalf("applyPreInvokeBoundary(%q): expected COMMAND_SCRATCH_OPERAND_RETIRED", tcCase.command)
 		}
 		reject = nil
-		if !errors.As(err, &reject) || reject.Code != commandsurface.RetiredScratchOperandCode {
-			t.Fatalf("applyPreInvokeBoundary(%q): err=%v, want %q", tcCase.command, err, commandsurface.RetiredScratchOperandCode)
+		if !errors.As(err, &reject) || reject.Code != policycode.CommandScratchOperandRetired {
+			t.Fatalf("applyPreInvokeBoundary(%q): err=%v, want %q", tcCase.command, err, policycode.CommandScratchOperandRetired)
 		}
 	}
 }
@@ -205,8 +205,8 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 				t.Fatalf("%s compound retired-variable command was not refused", toolName)
 			}
 			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
-				t.Fatalf("%s err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
+				t.Fatalf("%s err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
 			}
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
@@ -236,8 +236,8 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			}
 			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
 			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
-				t.Fatalf("%s pipeline err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
+				t.Fatalf("%s pipeline err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
 			}
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s pipeline address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
@@ -253,8 +253,8 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			orig := map[string]any{"command": cmdStr}
 			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
 			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != tools.RootNotAttachedCode {
-				t.Fatalf("%s unset+expand err = %v; want ToolReject %s", toolName, err, tools.RootNotAttachedCode)
+			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
+				t.Fatalf("%s unset+expand err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
 			}
 			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 				t.Fatalf("%s marker file was created before refusal!", toolName)

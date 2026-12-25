@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type scoredVerifyHit struct {
@@ -83,14 +84,14 @@ func harvestExpandCandidates(picks []indexCandidate, probes []pageProbe, scorer 
 				continue
 			}
 			seen[key] = struct{}{}
-			out = append(out, indexCandidate{Title: link.text, URL: link.url, Source: "link_expand"})
+			out = append(out, indexCandidate{Title: link.text, URL: link.url, Source: sourceLinkExpand})
 		}
 	}
 	return out
 }
 
 // probeRelevant decides whether a live page is about the query. Model-named
-// candidates (llm_seed/llm_lead) match on fetched content only, since their
+// candidates match on fetched content only, since their
 // titles are invented. A page with no fetched text passes as inconclusive.
 func probeRelevant(probe pageProbe, c indexCandidate, scorer *queryScorer) bool {
 	fetchedText := strings.ToLower(strings.TrimSpace(probe.title) + " " + strings.TrimSpace(probe.description) + " " +
@@ -98,9 +99,7 @@ func probeRelevant(probe pageProbe, c indexCandidate, scorer *queryScorer) bool 
 	metaText := strings.ToLower(strings.TrimSpace(c.Title) + " " + strings.TrimSpace(c.Notes) + " " +
 		strings.ToLower(c.URL))
 	pageText := fetchedText
-	switch c.Source {
-	case "llm_seed", "llm_lead":
-	default:
+	if !c.Source.traits().modelProposed {
 		pageText = strings.TrimSpace(metaText + " " + fetchedText)
 	}
 	matched := false
@@ -112,7 +111,7 @@ func probeRelevant(probe pageProbe, c indexCandidate, scorer *queryScorer) bool 
 	if !matched {
 		// Remembered pages get no inconclusive-fetch pass: an empty-provider
 		// run would otherwise surface an unrelated JS shell.
-		if c.Source == sourceIndexMemory {
+		if c.Source.traits().remembered {
 			return false
 		}
 		return strings.TrimSpace(fetchedText) == ""
@@ -128,7 +127,7 @@ func relevanceFloor(c indexCandidate, scorer *queryScorer) int {
 	if scorer.fresh && scorer.meaningfulPrimary() >= 3 && need < 2 {
 		need = 2
 	}
-	if c.Source == sourceIndexMemory {
+	if c.Source.traits().remembered {
 		if floor := memoryPrimaryFloor(scorer.meaningfulPrimary()); floor > need {
 			need = floor
 		}
@@ -185,7 +184,7 @@ func hitFromProbe(c indexCandidate, probe pageProbe, scorer *queryScorer) WebHit
 	if date.IsZero() {
 		date = c.Date
 	}
-	provider := directWireProviderID
+	provider := string(api.WebSearchProviderDirect)
 	if id := strings.TrimSpace(c.APIProviderID); id != "" {
 		provider = id
 	}

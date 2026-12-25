@@ -19,6 +19,7 @@ import {
   resetSourceComparisonCacheForTests,
 } from "../source/source-comparison-cache.ts";
 import { reportSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
+import { SOURCE_COMMAND_WINDOW_STATE } from "../../api/vocab.generated.ts";
 
 const WALK_UNAVAILABLE: SurfaceFailureCopy = {
   code: "walk_unavailable",
@@ -320,7 +321,7 @@ export async function enterWalk(
     prefetchWalkNeighbors(client, id, sid, walk, at);
     finishEnter(id, epoch);
     flushPendingRefresh(id);
-    if (walk.steps.some((row) => row.kind === "command" && row.command.state === "running")) requestWalkRefresh(id);
+    if (walk.steps.some((row) => row.kind === "command" && row.command.state === SOURCE_COMMAND_WINDOW_STATE.RUNNING)) requestWalkRefresh(id);
     return ready;
   } catch (err) {
     if (epochs.get(id) !== epoch) return walkState(id);
@@ -410,7 +411,7 @@ export async function refreshWalk(
       lastRefreshMs.set(id, Date.now() - startedAt);
       refreshing.delete(id);
       flushPendingRefresh(id);
-      if (walkState(id).walk.steps.some((row) => row.kind === "command" && row.command.state === "running")) requestWalkRefresh(id);
+      if (walkState(id).walk.steps.some((row) => row.kind === "command" && row.command.state === SOURCE_COMMAND_WINDOW_STATE.RUNNING)) requestWalkRefresh(id);
     }
   }
 }

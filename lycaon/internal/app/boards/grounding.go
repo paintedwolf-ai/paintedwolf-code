@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -83,6 +84,9 @@ func (r *Runtime) wireGroundingCoordinators() error {
 
 func (r *Runtime) wireFindingAndProgressTools() error {
 	r.Findings = findings.NewSQLStore(r.deps.Storage.Database)
+	if r.deps.Events != nil && r.deps.Events.Outbox != nil {
+		r.Findings.SetEventOutbox(r.deps.Events.Outbox)
+	}
 	r.deps.Sessions.Manager.Workers.Notes.SetFindings(r.Findings)
 	r.deps.Sessions.Manager.SetPeerRejectionFeed(workeroutcomes.NewPeerRejectionFeed())
 	if r.deps.Workers.Cancel != nil {
@@ -111,6 +115,7 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
+	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
 	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress, r.rootSessionKey)
 	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.rootSessionKey, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
 		return fmt.Errorf("update_progress tool: %w", err)
@@ -258,7 +263,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
 
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
-	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries
+	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.Reservations
 
 	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Tasks, r.deps.Workers.Queue, r.deps.Workers.Investigations, r.deps.Workers.Queue.Branches)
 	r.deps.Sessions.Manager.SetWorkerRounds(r.deps.WorkersCfg.RoundPolicy())
@@ -301,11 +306,38 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		}
 		return ref.JobID, err == nil, err
 	})
+	reader := r.WorkerReader()
+	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
+		Records:      reader.Records,
+		Decisions:    reader.Decisions,
+		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		ApprovalWait: reader.ApprovalWait,
+	})
+	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
+		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
+	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
 		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
+	})
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), workerops.AffordanceScope{
+			ActiveIntentSince:  scope.ActiveIntentSince,
+			ActiveIntentJobIDs: scope.ActiveIntentJobIDs,
+			HasPlan:            scope.HasPlan,
+			HasPendingPlan:     scope.HasPendingPlan,
+			ResumedAssignment:  scope.ResumedAssignment,
+		})
+		if err != nil {
+			return workeroutcomes.AffordanceSnapshot{}, err
+		}
+		return workeroutcomes.AffordanceSnapshot{
+			Tools:          aff.ToolNames(),
+			ObservedKnown:  true,
+			ObservedRounds: aff.ObservedRounds,
+		}, nil
 	})
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {

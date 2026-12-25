@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "report_fence_unreadable"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [report_document]
 message: The report fence has members the host did not read
 what: 'The report fence has {{ paintedwolf.offender_count }} member(s) the host did not read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}.'
 cause: The host reads the fence against the report document's declared fields; a member it does not declare, or one of the wrong type, carries nothing into the report. The answer, citations, verification and artifacts belong in the Markdown above the fence.

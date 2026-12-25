@@ -10,7 +10,7 @@ from ..campaign.runtime import file_identity
 from .app import InstalledApp, process_identity, session_environment
 from .desktop_ui import interactive_window
 from .products import require_owned_guest
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, failure_observations, retain
 
 _LAUNCHER_REFUSAL_TIMEOUT = 15
 
@@ -136,10 +136,6 @@ def execute_ops_case(binding: dict, capability: str, case: str, root: Path) -> d
         observations, streams = _drive_launcher_arguments(binding)
         status = "passed"
     except (OSError, ValueError) as error:
-        observations = {
-            "error_type": type(error).__name__,
-            "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
-        }
+        observations = failure_observations(error)
         status = "unverified" if isinstance(error, CaseUnavailable) else "failed"
     return retain(binding, capability, case, root, status, observations, streams)

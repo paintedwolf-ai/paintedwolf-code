@@ -67,12 +67,12 @@ func TestWW08_C28_ProjectSessionInventoryRevisionAndParity(t *testing.T) {
 	createRec := env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches", wire.CreateStandingWatchRequest{
 		Name:                 "WW08 C28 API check",
 		Prompt:               "Check main branch status.",
-		RunSpendLimitNanoUsd: 1_500_000_000,
-		DailyRunCap:          4,
+		RunSpendLimitNanoUsd: new(int64(1_500_000_000)),
+		DailyRunCap:          new(4),
 		TimeZone:             "UTC",
 		Conditions: []wire.WatchCondition{{
 			Kind:         "timer",
-			EveryMinutes: 60,
+			EveryMinutes: new(int64(60)),
 		}},
 	})
 	if createRec.Code != http.StatusCreated {
@@ -112,7 +112,7 @@ func TestWW08_C28_ProjectSessionInventoryRevisionAndParity(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("list %s status=%d body=%s", tc.query, rec.Code, rec.Body.String())
 		}
-		var list wire.ProjectWatchListResponse
+		var list wire.ProjectWatchSnapshot
 		testutil.FailErr(t, "decode list "+tc.query, json.Unmarshal(rec.Body.Bytes(), &list))
 		if len(list.Watches) != tc.wantCount {
 			t.Fatalf("list %s count=%d, want %d", tc.query, len(list.Watches), tc.wantCount)
@@ -335,7 +335,7 @@ func TestWW08_C28_AccessScopeAndCrossProjectIsolation(t *testing.T) {
 	// Cross-project lookup and delete on projB must return 404 watch_not_found.
 	assertErrorResponse(t, env.doJSON(t, http.MethodGet, "/v1/projects/"+projB.ID+"/watches/"+sw.WatchID, nil),
 		http.StatusNotFound, "watch_not_found")
-	assertErrorResponse(t, env.doJSON(t, http.MethodDelete, "/v1/projects/"+projB.ID+"/watches/"+sw.WatchID, nil),
+	assertErrorResponse(t, env.doJSON(t, http.MethodDelete, "/v1/projects/"+projB.ID+"/watches/"+sw.WatchID+"?revision=1", nil),
 		http.StatusNotFound, "watch_not_found")
 
 	// projB watch inventory must be empty.
@@ -343,7 +343,7 @@ func TestWW08_C28_AccessScopeAndCrossProjectIsolation(t *testing.T) {
 	if listB.Code != http.StatusOK {
 		t.Fatalf("list projB watches status=%d body=%s", listB.Code, listB.Body.String())
 	}
-	var respB wire.ProjectWatchListResponse
+	var respB wire.ProjectWatchSnapshot
 	testutil.FailErr(t, "decode projB list", json.Unmarshal(listB.Body.Bytes(), &respB))
 	if len(respB.Watches) != 0 {
 		t.Fatalf("projB leaked watches from projA: %+v", respB.Watches)

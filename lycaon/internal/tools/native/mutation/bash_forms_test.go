@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -123,7 +124,7 @@ func TestTouchRelativeDatesAndReference(t *testing.T) {
 	}
 	for _, args := range [][]string{{"-t", "10201200", "-d", "now"}, {"-r", "missing.txt"}} {
 		r := h.run("", append(append([]string{"touch"}, args...), "a.txt")...)
-		if rejected := toolrejection.AsToolReject(r.err); rejected == nil || rejected.Code != "COMMAND_OPERAND_INVALID" {
+		if rejected := toolrejection.AsToolReject(r.err); rejected == nil || rejected.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("touch %v accepted: %v", args, r.err)
 		}
 	}
@@ -273,7 +274,7 @@ func TestCpArchiveCopiesTreeAndRefusesLinks(t *testing.T) {
 	}
 	testutil.FailErr(t, "link", os.Symlink("run.sh", h.path("src/link")))
 	r := h.run("", "cp", "-a", "src", "linked")
-	if rejected := toolrejection.AsToolReject(r.err); rejected == nil || rejected.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || !h.absent("linked") {
+	if rejected := toolrejection.AsToolReject(r.err); rejected == nil || rejected.Code != policycode.CommandNativeFormUnsupported || !h.absent("linked") {
 		t.Fatalf("cp -a copied a link tree: %v", r.err)
 	}
 }

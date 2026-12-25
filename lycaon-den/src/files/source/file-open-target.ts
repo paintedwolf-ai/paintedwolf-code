@@ -124,6 +124,7 @@ export function fileOpenTarget(
   if (outsideRootId && buffer.rootId === outsideRootId) {
     return {
       absolutePath: outsideHostPath(buffer.path),
+      projectId,
       projectRoots: roots.map((candidate) => candidate.path),
       entryKind: "file",
       line,
@@ -141,6 +142,8 @@ export function fileOpenTarget(
     : baseRoots;
   return {
     absolutePath: resolvedRootPath ? absolutePathForBuffer(resolvedRootPath, buffer.path) : buffer.path,
+    projectId,
+    worktreeId,
     projectRoots,
     entryKind: "file",
     line,
@@ -798,7 +801,7 @@ export async function openVerifiedFileTarget(
         fileId: "",
         rootId: target.rootId,
         path: target.path,
-        op: snapshot.op ?? target.op ?? "write",
+        op: snapshot.op ?? target.op,
         ts: "",
         initialComparison: "before",
       },

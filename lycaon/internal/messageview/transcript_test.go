@@ -76,7 +76,7 @@ func TestTranscriptDescribesEveryAction(t *testing.T) {
 		CommandProgram: &api.CommandProgramReceipt{ID: "prog-2", State: "failed", StopCode: "HTTP_REQUEST_FAILED", StartedAt: settled},
 	}}
 
-	out := TranscriptMessagesWithOrigins([]api.Message{call, program, terminal, stopped}, nil)
+	out := TranscriptMessagesWithContext([]api.Message{call, program, terminal, stopped}, nil, nil)
 	if action := out[3].ToolResult.Action; action == nil || action.Status != "error" || action.Ran.Text != "curl -X POST https://example.test" {
 		t.Fatalf("a program without activities has no card: %+v", action)
 	}

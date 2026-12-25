@@ -60,7 +60,7 @@ func TestDeclaredEndpointReviewBindsCanonicalSetThroughStorage(t *testing.T) {
 		declared, args := BindDeclaredEndpoints(hosts, &action.Execution.Contained)
 		action.Invocation.Args = args
 		return CheckpointRequest{
-			ProposedAction: action, DeclaredEndpoints: declared, Title: "Review configured destinations",
+			ProposedAction: action, Payload: declared, Title: "Review configured destinations",
 			Decision: &gate.Decision{
 				Primary: api.GateAgentChosenOutbound,
 				Cited:   []gate.Fact{{Gate: api.GateAgentChosenOutbound, Key: "destination.host", Value: "a.example", Source: "egress_broker"}},
@@ -89,16 +89,16 @@ func TestDeclaredEndpointReviewBindsCanonicalSetThroughStorage(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(*CheckpointRequest){
 		"empty":          func(r *CheckpointRequest) { *r = request(" ") },
-		"missing set":    func(r *CheckpointRequest) { r.DeclaredEndpoints = nil },
+		"missing set":    func(r *CheckpointRequest) { r.Payload = nil },
 		"single host":    func(r *CheckpointRequest) { r.ProposedAction.Invocation.Args["host"] = "a.example" },
 		"other hosts":    func(r *CheckpointRequest) { r.ProposedAction.Invocation.Args["hosts"] = []string{"b.example"} },
-		"wrong count":    func(r *CheckpointRequest) { r.DeclaredEndpoints.HostCount++ },
+		"wrong count":    func(r *CheckpointRequest) { PayloadAs[*DeclaredEndpoints](r.Payload).HostCount++ },
 		"wrong digest":   func(r *CheckpointRequest) { r.ProposedAction.Invocation.Args["declared_hosts_digest"] = "other" },
 		"wrong permit":   func(r *CheckpointRequest) { r.ProposedAction.Execution.Contained.DeclaredHostsDigest = "other" },
-		"secret screen":  func(r *CheckpointRequest) { r.SecretScreen = &SecretScreen{} },
-		"socket":         func(r *CheckpointRequest) { r.SocketCapability = &SocketCapability{} },
+		"secret screen":  func(r *CheckpointRequest) { r.Payload = &SecretScreen{} },
+		"socket":         func(r *CheckpointRequest) { r.Payload = &SocketCapability{} },
 		"host execution": func(r *CheckpointRequest) { r.ProposedAction.Execution.Contained.HostExecution = true },
-		"changed review": func(r *CheckpointRequest) { r.DeclaredEndpoints.Hosts[0] = "different.example" },
+		"changed review": func(r *CheckpointRequest) { PayloadAs[*DeclaredEndpoints](r.Payload).Hosts[0] = "different.example" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

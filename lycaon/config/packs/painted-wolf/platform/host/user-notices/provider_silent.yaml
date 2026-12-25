@@ -10,15 +10,14 @@ context_schema:
 title: Model host went quiet
 message: >-
   {% if provider_id -%}
-  {{ provider_id }} accepted the request and sent nothing back
+  Painted Wolf Code sent the request to {{ provider_id }} and received no response headers
   {%- if silence_seconds %} for {{ silence_seconds }} seconds{% endif %}.
   {%- else -%}
-  The model host accepted the request and sent nothing back
+  Painted Wolf Code sent the request and received no response headers
   {%- if silence_seconds %} for {{ silence_seconds }} seconds{% endif %}.
   {%- endif %}
-  {% if attempts and attempts > 1 %}Painted Wolf tried {{ attempts }} times.{% endif %}
-  The request did arrive, so the host may have run it and billed for it — this is
-  not the same as a request that never got through.
+  {% if attempts and attempts > 1 %}Painted Wolf Code tried {{ attempts }} times.{% endif %}
+  The provider may have processed and billed it, so retrying may duplicate work.
 suggested_action: >-
   Send it again, or switch to a different model in Settings → AI providers. If one
   host keeps going quiet, its capacity is the likeliest cause.

@@ -14,6 +14,9 @@ type IntakeQuestion struct {
 	Key      string
 	Question string
 	Options  []string
+	// AutoApprove is the option a run with auto_approve answers without
+	// asking.
+	AutoApprove string
 }
 
 // IntakeCatalog holds keyed intake questions.
@@ -52,8 +55,9 @@ func loadIntakeQuestionFile(path extpacks.Source) (IntakeQuestion, error) {
 		return IntakeQuestion{}, err
 	}
 	var raw struct {
-		Question string   `yaml:"question"`
-		Options  []string `yaml:"options"`
+		Question    string   `yaml:"question"`
+		Options     []string `yaml:"options"`
+		AutoApprove string   `yaml:"auto_approve"`
 	}
 	if err := config.DecodeYAML(data, &raw); err != nil {
 		return IntakeQuestion{}, err
@@ -75,7 +79,11 @@ func loadIntakeQuestionFile(path extpacks.Source) (IntakeQuestion, error) {
 	if len(options) == 0 {
 		return IntakeQuestion{}, fmt.Errorf("options required")
 	}
-	return IntakeQuestion{Question: question, Options: options}, nil
+	autoApprove := strings.TrimSpace(raw.AutoApprove)
+	if !seen[autoApprove] {
+		return IntakeQuestion{}, fmt.Errorf("auto_approve %q is not an option", autoApprove)
+	}
+	return IntakeQuestion{Question: question, Options: options, AutoApprove: autoApprove}, nil
 }
 
 // Get returns one intake entry by key.

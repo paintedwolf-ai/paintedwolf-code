@@ -54,6 +54,9 @@ type SandboxWriteRootResult struct {
 	DeniedRules []hitl.ApprovalRuleMatch
 	// ProposedWriteRoot is the approved root.
 	ProposedWriteRoot string
+	// ValidatedSubject carries the canonical path and folder/file shape resolved
+	// during preflight so callers never re-stat after review.
+	ValidatedSubject *pathgrant.Subject
 	// Access is the exact authority an answered card approved for this call;
 	// a single-use answer installs no grant, so the call carries it.
 	Access *pathgrant.Path

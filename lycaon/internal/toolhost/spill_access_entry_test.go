@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -207,9 +208,9 @@ func TestSpillForbiddenPathsStayRefused_ACSPILL02(t *testing.T) {
 	testutil.FailErr(t, "other session output", os.WriteFile(otherOutput, []byte("private"), 0o600))
 	for _, tc := range []struct{ name, operand, code string }{
 		{"symlink escape", "tool-output/link.txt", "SURVEY_PATH_ESCAPE"},
-		{"unrelated host file", "'" + unrelated + "'", isolation.CodeControlPlaneDenied},
-		{"other project", "'" + otherProject + "'", isolation.CodeControlPlaneDenied},
-		{"other session", "'" + otherOutput + "'", isolation.CodeControlPlaneDenied},
+		{"unrelated host file", "'" + unrelated + "'", policycode.SandboxControlPlaneDenied.String()},
+		{"other project", "'" + otherProject + "'", policycode.SandboxControlPlaneDenied.String()},
+		{"other session", "'" + otherOutput + "'", policycode.SandboxControlPlaneDenied.String()},
 	} {
 		for _, verb := range []string{"cat --", "native_path --"} {
 			t.Run(tc.name+"/"+verb, func(t *testing.T) {

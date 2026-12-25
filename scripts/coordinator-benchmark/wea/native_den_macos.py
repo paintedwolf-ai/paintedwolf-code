@@ -20,7 +20,7 @@ import time
 import urllib.request
 from typing import Any
 
-from wea.observers import read_host_process_table
+from wea.observers import blocked_native_den, read_host_process_table
 from wea.provenance import REPO_ROOT, collect_provenance
 
 
@@ -378,26 +378,18 @@ def run_macos_tauri_native(
         return data
 
     if platform.system() != "Darwin":
-        return _save({
-            "schema": "wea-native-den-macos-tauri-v1",
-            "tier": "native-den-tauri-app",
-            "status": "blocked",
-            "blocked_reason": "requires_macos_darwin",
-            "app_bin": str(app_path),
-            "provenance": prov,
-            "passed": False,
-        })
+        return _save(blocked_native_den(
+            "wea-native-den-macos-tauri-v1", "native-den-tauri-app",
+            "requires_macos_darwin", prov,
+            app_bin=str(app_path),
+        ))
 
     if not app_path.is_file():
-        return _save({
-            "schema": "wea-native-den-macos-tauri-v1",
-            "tier": "native-den-tauri-app",
-            "status": "blocked",
-            "blocked_reason": f"app_bin_not_found:{app_path}",
-            "app_bin": str(app_path),
-            "provenance": prov,
-            "passed": False,
-        })
+        return _save(blocked_native_den(
+            "wea-native-den-macos-tauri-v1", "native-den-tauri-app",
+            f"app_bin_not_found:{app_path}", prov,
+            app_bin=str(app_path),
+        ))
 
     app_sha = hashlib.sha256(app_path.read_bytes()).hexdigest()
     env = dict(os.environ)
@@ -437,36 +429,28 @@ def run_macos_tauri_native(
                 api_readback["error"] = str(exc)
 
         if proc.poll() is not None:
-            return _save({
-                "schema": "wea-native-den-macos-tauri-v1",
-                "tier": "native-den-tauri-app",
-                "status": "blocked",
-                "blocked_reason": f"tauri_app_exited_early (rc={proc.returncode})",
-                "app_bin": str(app_path),
-                "app_bin_sha256": app_sha,
-                "app_pid": proc.pid,
-                "isolated_profile_dir": str(profile),
-                "api_readback": api_readback,
-                "provenance": prov,
-                "passed": False,
-            })
+            return _save(blocked_native_den(
+                "wea-native-den-macos-tauri-v1", "native-den-tauri-app",
+                f"tauri_app_exited_early (rc={proc.returncode})", prov,
+                app_bin=str(app_path),
+                app_bin_sha256=app_sha,
+                app_pid=proc.pid,
+                isolated_profile_dir=str(profile),
+                api_readback=api_readback,
+            ))
 
         if window_id is None:
-            return _save({
-                "schema": "wea-native-den-macos-tauri-v1",
-                "tier": "native-den-tauri-app",
-                "status": "blocked",
-                "blocked_reason": f"unable_to_attribute_cgwindow_for_pid_{proc.pid}_possible_tcc_or_ssh_gui_session",
-                "app_bin": str(app_path),
-                "app_bin_sha256": app_sha,
-                "app_pid": proc.pid,
-                "app_alive": proc.poll() is None,
-                "isolated_profile_dir": str(profile),
-                "host_processes": ps_table,
-                "api_readback": api_readback,
-                "provenance": prov,
-                "passed": False,
-            })
+            return _save(blocked_native_den(
+                "wea-native-den-macos-tauri-v1", "native-den-tauri-app",
+                f"unable_to_attribute_cgwindow_for_pid_{proc.pid}_possible_tcc_or_ssh_gui_session", prov,
+                app_bin=str(app_path),
+                app_bin_sha256=app_sha,
+                app_pid=proc.pid,
+                app_alive=proc.poll() is None,
+                isolated_profile_dir=str(profile),
+                host_processes=ps_table,
+                api_readback=api_readback,
+            ))
 
         # Allow WebView initial paint after the owned 1280x800 CGWindow appears.
         time.sleep(2.0)
@@ -475,42 +459,34 @@ def run_macos_tauri_native(
         try:
             keyboard_log = _send_owned_keystrokes(proc.pid, [48, 48, 53])
         except RuntimeError as exc:
-            return _save({
-                "schema": "wea-native-den-macos-tauri-v1",
-                "tier": "native-den-tauri-app",
-                "status": "blocked",
-                "blocked_reason": f"accessibility_keyboard_blocked:{exc}",
-                "app_bin": str(app_path),
-                "app_bin_sha256": app_sha,
-                "app_pid": proc.pid,
-                "owned_window_id": window_id,
-                "isolated_profile_dir": str(profile),
-                "host_processes": ps_table,
-                "api_readback": api_readback,
-                "provenance": prov,
-                "passed": False,
-            })
+            return _save(blocked_native_den(
+                "wea-native-den-macos-tauri-v1", "native-den-tauri-app",
+                f"accessibility_keyboard_blocked:{exc}", prov,
+                app_bin=str(app_path),
+                app_bin_sha256=app_sha,
+                app_pid=proc.pid,
+                owned_window_id=window_id,
+                isolated_profile_dir=str(profile),
+                host_processes=ps_table,
+                api_readback=api_readback,
+            ))
 
         focus_after = _read_focused_element(proc.pid)
         screenshot = capture_owned_window_screenshot(window_id, out / "macos-native-den-tauri.png")
         if not screenshot["captured"]:
-            return _save({
-                "schema": "wea-native-den-macos-tauri-v1",
-                "tier": "native-den-tauri-app",
-                "status": "blocked",
-                "blocked_reason": f"screencapture_blocked:{screenshot.get('stderr') or 'empty_capture'}",
-                "app_bin": str(app_path),
-                "app_bin_sha256": app_sha,
-                "app_pid": proc.pid,
-                "owned_window_id": window_id,
-                "isolated_profile_dir": str(profile),
-                "keyboard_steps": keyboard_log,
-                "focus_transition": {"before": focus_before, "after": focus_after},
-                "screenshot": screenshot,
-                "api_readback": api_readback,
-                "provenance": prov,
-                "passed": False,
-            })
+            return _save(blocked_native_den(
+                "wea-native-den-macos-tauri-v1", "native-den-tauri-app",
+                f"screencapture_blocked:{screenshot.get('stderr') or 'empty_capture'}", prov,
+                app_bin=str(app_path),
+                app_bin_sha256=app_sha,
+                app_pid=proc.pid,
+                owned_window_id=window_id,
+                isolated_profile_dir=str(profile),
+                keyboard_steps=keyboard_log,
+                focus_transition={"before": focus_before, "after": focus_after},
+                screenshot=screenshot,
+                api_readback=api_readback,
+            ))
 
         focus_changed = bool(focus_before and focus_after and focus_after != focus_before)
         passed = bool(screenshot["captured"] and focus_changed and proc.poll() is None)

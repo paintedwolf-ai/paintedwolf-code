@@ -18,6 +18,7 @@ from unittest.mock import patch
 import verification_cancel as cancel
 import verification_lifecycle.custody as custody
 from verification_state import read_state
+from verification_tests import support
 
 from verification_tests.support import GoFixture
 
@@ -157,6 +158,18 @@ class RecordTests(unittest.TestCase):
 
 
 class LifecycleTests(GoFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if os.name == "nt":
+            return
+        tools = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tools.cleanup)
+        cls.launch = Path(tools.name) / "launch"
+        # Each fixture has empty module and build caches; the enclosing run's hold the modules.
+        subprocess.run(["go", "build", "-tags", "launchmain", "-o", str(cls.launch), "./internal/exec/testdata/launch"],
+                       cwd=SCRIPT.parent.parent / "lycaon", check=True)
+
     def setUp(self):
         super().setUp()
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
@@ -169,21 +182,11 @@ class LifecycleTests(GoFixture):
                                     "--", sys.executable, "-c", body], env=self.env,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-        def cleanup():
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
-
-        self.addCleanup(cleanup)
+        self.addCleanup(support.reap_process, process)
         return process
 
-    def await_state(self, predicate):
-        while not predicate():
-            time.sleep(0.01)
+    def await_state(self, predicate, *, processes=()):
+        support.await_state(self, predicate, processes=processes, describe=lambda: json.dumps(self.queue.status()))
 
     def invoke(self, *arguments):
         return subprocess.run([sys.executable, str(SCRIPT), "cancel", "--", *arguments],
@@ -192,7 +195,7 @@ class LifecycleTests(GoFixture):
     def test_a_waiting_request_is_withdrawn_and_the_queue_moves_on(self):
         self.queue.pause("cancel fixture")
         waiting = self.start("withdrawn", "raise AssertionError('must not run')")
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1, processes=(waiting,))
         ticket = self.queue.status()["runs"][0]["ticket"]
         result = self.invoke(ticket, "--reason", "superseded by a later edit")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -214,7 +217,7 @@ class LifecycleTests(GoFixture):
                              "import time; from pathlib import Path\n"
                              f"Path({str(ready)!r}).touch()\n"
                              "while True: time.sleep(.01)")
-        self.await_state(ready.exists)
+        self.await_state(ready.exists, processes=(running,))
         ticket = self.queue.status()["runs"][0]["ticket"]
         refused = self.invoke(ticket, "--reason", "changed my mind")
         self.assertEqual(refused.returncode, 2)
@@ -240,7 +243,7 @@ class LifecycleTests(GoFixture):
                              "                           pass_fds=(descriptor,), start_new_session=True)\n"
                              f"Path({str(ready)!r}).write_text(f'{{os.getpid()}} {{escapee.pid}}')\n"
                              "while True: time.sleep(.01)")
-        self.await_state(lambda: ready.exists() and len(ready.read_text().split()) == 2)
+        self.await_state(lambda: ready.exists() and len(ready.read_text().split()) == 2, processes=(running,))
         child, orphan = map(int, ready.read_text().split())
 
         def stop_orphan():
@@ -260,6 +263,40 @@ class LifecycleTests(GoFixture):
         self.assertEqual(record["owner"], "exited")
         self.assertEqual([(held["pid"], held["signal"]) for held in record["reclaimed"]], [(orphan, "SIGKILL")])
         self.assertEqual(self.queue.status()["runs"], [])
+
+    @unittest.skipIf(os.name == "nt", "requires inherited POSIX file locks")
+    def test_a_program_the_product_started_is_found_after_it_leaves_its_session(self):
+        ready = self.root / "ready"
+        program = ("import os, signal, sys, time\n"
+                   "from pathlib import Path\n"
+                   "if os.fork(): time.sleep(3600)\n"
+                   "os.setsid()\n"
+                   "if os.fork(): os._exit(0)\n"
+                   "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                   "ready = Path(sys.argv[1])\n"
+                   "ready.with_suffix('.tmp').write_text(str(os.getpid()))\n"
+                   "ready.with_suffix('.tmp').replace(ready)\n"
+                   "while True: time.sleep(.05)")
+        running = self.start("product launch",
+                             "import os, subprocess, sys\n"
+                             f"subprocess.run([{str(self.launch)!r}, sys.executable, '-c', {program!r}, {str(ready)!r}],\n"
+                             "               pass_fds=(int(os.environ['PW_TEST_EXECUTION_FD']),), check=True)")
+        self.await_state(ready.exists, processes=(running,))
+        escaped = int(ready.read_text())
+
+        def stop_escaped():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(escaped, signal.SIGKILL)
+
+        self.addCleanup(stop_escaped)
+        ticket = self.queue.status()["runs"][0]["ticket"]
+        self.assertIn(escaped, custody.lease_holders(self.queue.root / (ticket + ".lease")))
+        result = self.invoke(ticket, "--force", "--reason", "a program left its session")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["released"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(escaped, 0)
+        running.wait()
 
     def descendant_fixture(self, mode):
         """Keep an owned descendant observable without its caretaker retaining the lease."""
@@ -297,7 +334,7 @@ class LifecycleTests(GoFixture):
                              "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
                              "while True: time.sleep(.01)")
         self.addCleanup(stop.touch)
-        self.await_state(ready.exists)
+        self.await_state(ready.exists, processes=(running,))
         observed = json.loads(ready.read_text())
         pins = []
         def settle_descendants():
@@ -386,6 +423,35 @@ class LifecycleTests(GoFixture):
                     with patch.object(sys, "argv", ["test-execution.py", "cancel", "--", "x",
                                                     "--reason", "y"]):
                         execution.main()
+
+    def test_reclaim_collects_recorded_run_root_across_temp_volumes(self):
+        from artifact_paths import run_root
+        from verification_lifecycle import run_lease
+
+        admitted_tmp = self.root / "admitted-temp-volume"
+        canceler_tmp = self.root / "canceler-temp-volume"
+        admitted_tmp.mkdir(parents=True)
+        canceler_tmp.mkdir(parents=True)
+        admitted_root = run_root({"TMPDIR": str(admitted_tmp)})
+        run, run_lease_file = run_lease.create(admitted_root, "stage")
+        run_lease_file.close()
+        self.assertTrue(run.exists())
+        (self.queue.root / "cross-volume.lease").write_text("")
+        (self.queue.root / "legacy-entry.lease").write_text("")
+
+        with patch.dict(os.environ, {"TMPDIR": str(canceler_tmp), "PW_HOST_TMPDIR": ""}), \
+                patch.object(cancel, "RECLAIM_SECONDS", 0), \
+                patch.object(cancel, "await_release", return_value=False), \
+                patch.object(run_lease, "mount_points", return_value=[]):
+            cancel.reclaim(self.queue, {"ticket": "cross-volume", "run_root": str(admitted_root)})
+        self.assertFalse(run.exists())
+
+        with patch.dict(os.environ, {"TMPDIR": str(canceler_tmp), "PW_HOST_TMPDIR": ""}), \
+                patch.object(cancel, "RECLAIM_SECONDS", 0), \
+                patch.object(cancel, "await_release", return_value=False), \
+                patch.object(run_lease, "collect_runs") as collect:
+            cancel.reclaim(self.queue, {"ticket": "legacy-entry"})
+        collect.assert_called_once_with(frozenset(), Path(f"/tmp/paintedwolf-test-runs-{os.getuid()}"))
 
 
 if __name__ == "__main__":

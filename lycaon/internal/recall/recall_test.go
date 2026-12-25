@@ -234,13 +234,66 @@ func TestDeletedSessionLeavesAReachableAnswer(t *testing.T) {
 
 func TestLiveCodeIsRejected(t *testing.T) {
 	f := newFixture(t)
-	_, err := f.svc.Answer(t.Context(), recall.Request{Query: "kind:code needle", Caller: coordinator()})
-	if err == nil {
-		t.Fatal("kind:code must reject, not silently search the record")
+	f.seed(t, evidenceRow("e1", workerSession, "read#1", "internal/recall/query.go", "needle observation"))
+
+	for _, kind := range api.AllSearchHitKindValues() {
+		query := "kind:" + string(kind) + " needle"
+		res, err := f.svc.Answer(t.Context(), recall.Request{Query: query, Caller: coordinator()})
+		if kind.IsCodeLeg() {
+			if err == nil {
+				t.Fatalf("%s must reject, got %+v", query, res)
+			}
+			var live *recall.ErrLiveCodeRequested
+			if !errors.As(err, &live) {
+				t.Fatalf("%s error = %T (%v), want ErrLiveCodeRequested", query, err, err)
+			}
+			if live.Kind != string(kind) {
+				t.Fatalf("%s ErrLiveCodeRequested.Kind = %q, want %q", query, live.Kind, kind)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("store-only %s returned unexpected error: %v", query, err)
+		}
+		if kind == api.SearchHitKindEvidence {
+			if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
+				t.Fatalf("store-only %s = (%q, %d hits), want matched with 1 hit", query, res.Resolution, len(res.Hits))
+			}
+		} else if res.Resolution != recall.ResolutionNoMatchInScope {
+			t.Fatalf("store-only %s resolution = %q, want no_match_in_scope", query, res.Resolution)
+		}
 	}
-	var live *recall.ErrLiveCodeRequested
-	if !errors.As(err, &live) {
-		t.Fatalf("error = %T, want ErrLiveCodeRequested", err)
+
+	nestedAndNegated := []struct {
+		query    string
+		wantKind api.SearchHitKind
+	}{
+		{query: "needle NOT kind:code", wantKind: api.SearchHitKindCode},
+		{query: "needle NOT kind:file", wantKind: api.SearchHitKindFile},
+		{query: "needle NOT kind:symbol", wantKind: api.SearchHitKindSymbol},
+		{query: "KIND:SYMBOL needle", wantKind: api.SearchHitKindSymbol},
+		{query: "(kind:evidence OR kind:symbol) needle", wantKind: api.SearchHitKindSymbol},
+		{query: "kind:message AND (needle OR kind:file)", wantKind: api.SearchHitKindFile},
+		{query: "NOT (kind:code AND needle)", wantKind: api.SearchHitKindCode},
+	}
+	for _, tc := range nestedAndNegated {
+		res, err := f.svc.Answer(t.Context(), recall.Request{Query: tc.query, Caller: coordinator()})
+		if err == nil {
+			t.Fatalf("%s must reject, got %+v", tc.query, res)
+		}
+		var live *recall.ErrLiveCodeRequested
+		if !errors.As(err, &live) {
+			t.Fatalf("%s error = %T (%v), want ErrLiveCodeRequested", tc.query, err, err)
+		}
+		if live.Kind != string(tc.wantKind) {
+			t.Fatalf("%s ErrLiveCodeRequested.Kind = %q, want %q", tc.query, live.Kind, tc.wantKind)
+		}
+	}
+
+	// Store-only negated filter over non-code-leg kinds stays permitted and returns store hits.
+	res := f.answer(t, coordinator(), "needle NOT kind:message", recall.WidenDefault)
+	if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
+		t.Fatalf("store-only negated filter = (%q, %d hits), want matched with 1 hit", res.Resolution, len(res.Hits))
 	}
 }
 

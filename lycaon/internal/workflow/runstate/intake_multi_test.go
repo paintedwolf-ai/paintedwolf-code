@@ -26,3 +26,13 @@ func TestLatchIntakeKeyDoesNotMutateSharedNestedVars(t *testing.T) {
 		t.Fatalf("shared user_decision bucket unexpectedly grew: %v", sharedDecision)
 	}
 }
+
+func TestIntakeDecisionReceivedReadsIntakeVar(t *testing.T) {
+	if runstate.IntakeDecisionReceived(nil, "change_size") {
+		t.Fatal("nil vars reported intake decision received")
+	}
+	vars := runstate.SetHostVar(nil, "intake.change_size", "small")
+	if !runstate.IntakeDecisionReceived(vars, "change_size") {
+		t.Fatal("expected intake.change_size host var to satisfy IntakeDecisionReceived")
+	}
+}

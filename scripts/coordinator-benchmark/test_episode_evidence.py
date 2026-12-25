@@ -1,14 +1,18 @@
 """Typed evidence builders and acceptance-rule controls for episode evidence."""
+import contextlib
 import copy
+import hashlib
 import json
 import pathlib
+import sqlite3
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 import episode_evidence
+from capture_storage import config_directory, ledger_path, outcomes_directory, projects_directory, write_ahead_log
 from episode_evidence import verify_allowance, allowance_checks, verify_execution, final_grounding
 from ledger import scripted_execution_errors, scripted_outcome
+from snapshot import ROOT
 
 
 def empty_facts():
@@ -37,41 +41,228 @@ class EvidenceCase(unittest.TestCase):
     def tool_result(self, ord_): return next(m['tool_result'] for m in self.session['messages'] if m['ord']==ord_)
 
 
-class EpisodeExportTests(unittest.TestCase):
-    def test_export_uses_selected_driver_and_binds_the_requested_root(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            capture=pathlib.Path(temporary)
-            (capture/'store.db').write_bytes(b'closed application store')
-            source=capture/'source';source.mkdir()
-            project=capture/'delivery';project.mkdir()
-            session='00000000-0000-0000-0000-000000000001'
-            facts=empty_facts();facts['root_session_id']=session;facts['sessions'][0]['id']=session
-            with patch.object(episode_evidence.subprocess,'run',return_value=SimpleNamespace(stdout=json.dumps(facts))) as invoke:
-                episode_evidence.export(capture,{'session_id':session,'project_dir':str(project)},source)
-            arguments=invoke.call_args.args[0]
-            self.assertEqual(arguments[0],str(source/'.bin/lycaon-debug'))
-            self.assertEqual(arguments[-2:],['--project',str(project)])
-            self.assertEqual(invoke.call_args.kwargs['cwd'],source)
-            self.assertEqual(episode_evidence.read(capture,session),facts)
-            with self.assertRaises(ValueError):
-                episode_evidence.export(capture,{'session_id':'not-a-session'},source)
+LEDGER_SCHEMA = '''
+CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_session_id TEXT);
+CREATE TABLE turns (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+CREATE TABLE session_turn_heads (session_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, closeout_attempt_id TEXT);
+CREATE TABLE turn_attempt_closeouts (turn_attempt_id TEXT PRIMARY KEY, closeout_json TEXT);
+CREATE TABLE prompt_submissions (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, origin TEXT NOT NULL, admission_seq INTEGER NOT NULL);
+CREATE TABLE session_model_limits (session_id TEXT PRIMARY KEY, response_limit INTEGER NOT NULL, exhausted_attempt_id TEXT);
+CREATE TABLE model_outputs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, scripted INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE messages (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+    origin TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', seq INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0,
+    tool_calls_json TEXT, tool_result_json TEXT, progress_complete_json TEXT
+);
+CREATE TABLE invocation_receipts (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, tool_name TEXT NOT NULL,
+    status TEXT NOT NULL, invoked INTEGER NOT NULL DEFAULT 0, source_verdict TEXT NOT NULL DEFAULT '',
+    source_revision TEXT NOT NULL DEFAULT '', source_root_digest TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL, settled_at TEXT
+);
+CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+    created_at TEXT NOT NULL, payload_json TEXT
+);
+CREATE TABLE workflow_runs (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, workflow_id TEXT NOT NULL,
+    workflow_version TEXT NOT NULL, status TEXT NOT NULL, current_phase TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE workflow_verdict_operations (
+    tool_call_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, source_revision INTEGER NOT NULL,
+    phase TEXT NOT NULL, status TEXT NOT NULL, evidence_json TEXT NOT NULL, response_json TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE worker_jobs (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_session_id TEXT, child_session_id TEXT,
+    source_tool_call_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, merge_status TEXT,
+    error TEXT, scope_json TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE source_operations (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, session_id TEXT NOT NULL, job_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL, tool_name TEXT NOT NULL, committed_ts TEXT NOT NULL,
+    branch_id TEXT NOT NULL, origin TEXT NOT NULL
+);
+CREATE TABLE source_effects (
+    operation_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL,
+    entry_kind TEXT NOT NULL, op TEXT NOT NULL
+);
+CREATE TABLE landed_changes (worker_job_id TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE source_snapshots (id TEXT PRIMARY KEY, roots_key TEXT NOT NULL, capture_quality TEXT NOT NULL);
+CREATE TABLE source_snapshot_roots (snapshot_id TEXT NOT NULL, root_path TEXT NOT NULL, ordinal INTEGER NOT NULL, manifest_id TEXT NOT NULL);
+CREATE TABLE source_snapshot_boundaries (snapshot_id TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE TABLE source_manifest_layout (manifest_id TEXT NOT NULL, chunk_id TEXT NOT NULL, first_path TEXT NOT NULL);
+CREATE TABLE source_manifest_entries (chunk_id TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL, git_oid TEXT NOT NULL, identity TEXT NOT NULL);
+'''
 
-    def test_mismatched_identity_or_concurrent_store_change_never_publishes_facts(self):
-        for fault in ['root','version','store','wal']:
-            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as temporary:
-                capture=pathlib.Path(temporary);database=capture/'store.db';database.write_bytes(b'closed')
-                session='00000000-0000-0000-0000-000000000001'
-                facts=empty_facts();facts['root_session_id']=session
-                if fault=='root':facts['root_session_id']='other'
-                if fault=='version':facts['version']=99
-                def invoke(*args,**kwargs):
-                    if fault=='store':database.write_bytes(b'changed')
-                    if fault=='wal':(capture/'store.db-wal').write_bytes(b'pending write')
-                    return SimpleNamespace(stdout=json.dumps(facts))
-                with patch.object(episode_evidence.subprocess,'run',side_effect=invoke):
+
+def seed_ledger(database, session, project_id='proj', populate=None):
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(sqlite3.connect(database)) as db:
+        db.executescript(LEDGER_SCHEMA)
+        db.execute('INSERT INTO sessions VALUES (?, ?, ?)', (session, project_id, None))
+        if populate:
+            populate(db)
+        db.commit()
+
+
+class EpisodeExportTests(unittest.TestCase):
+    def test_export_reads_captured_ledger_directly_and_compares_delivery(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = pathlib.Path(temporary)
+            project = capture / 'delivery'
+            (project / 'vendor').mkdir(parents=True)
+            (project / '.yarn/cache').mkdir(parents=True)
+            body = b'print("ok")\n'
+            (project / 'app.py').write_bytes(body)
+            (project / 'vendor/dep.py').write_bytes(b'ignored\n')
+            (project / '.yarn/cache/pkg.js').write_bytes(b'ignored\n')
+            sha = hashlib.sha256(body).hexdigest()
+            git = hashlib.sha1(f'blob {len(body)}\0'.encode() + body).hexdigest()
+            session = '00000000-0000-0000-0000-000000000001'
+            child = '00000000-0000-0000-0000-000000000002'
+
+            def populate(db):
+                db.execute('INSERT INTO sessions VALUES (?, ?, ?)', (child, 'proj', session))
+                db.execute("INSERT INTO turns VALUES ('turn-1', 'complete')")
+                db.execute("INSERT INTO session_turn_heads VALUES (?, 'turn-1', 'att-1')", (session,))
+                db.execute("INSERT INTO turn_attempt_closeouts VALUES ('att-1', ?)", (json.dumps({'output_id': 'out-1', 'content': 'Done.', 'visible': True}),))
+                db.execute("INSERT INTO prompt_submissions VALUES ('sub-1', ?, 'user', 1)", (session,))
+                db.execute("INSERT INTO session_model_limits VALUES (?, 2, 'att-2')", (session,))
+                db.execute("INSERT INTO model_outputs VALUES ('o1', ?, 0), ('o2', ?, 0)", (session, session))
+                db.execute(
+                    'INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('m1', session, 'assistant', '', 'model', '', 1, 1, json.dumps([{'id': 'c1', 'name': 'verify'}]), None, None),
+                )
+                db.execute(
+                    'INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('m2', session, 'tool', '', 'tool', '', 2, 2, None, json.dumps({'tool_call_id': 'c1', 'outcome': 'completed'}), None),
+                )
+                db.execute(
+                    'INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('m3', session, 'assistant', '', 'host', 'progress_complete', 3, 3, None, None, json.dumps({'steps': [{'label': 'a', 'state': 'done'}]})),
+                )
+                db.execute(
+                    'INSERT INTO invocation_receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('inv-1', session, 'c1', 'verify', 'completed', 1, 'passed', 'snap-1', 'rk-1', '2026-09-07T12:00:00Z', '2026-09-07T12:00:01Z'),
+                )
+                db.execute(
+                    'INSERT INTO checkpoints VALUES (?, ?, ?, ?, ?, ?)',
+                    ('cp-1', session, 'tool_approval', 'approved', '2026-09-07T12:00:00Z',
+                     json.dumps({'tool_call_id': 'c1', 'approval_plan': {'subject': {'kind': 'loopback_connect'}}})),
+                )
+                db.execute(
+                    'INSERT INTO workflow_runs VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    ('run-1', session, 'wf', '1', 'complete', 'done', '2026-09-07T12:00:00Z'),
+                )
+                db.execute(
+                    'INSERT INTO workflow_verdict_operations VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('vc-1', 'run-1', 1, 'done', 'committed', json.dumps({'session_id': session, 'verdict': {'ok': True}}),
+                     json.dumps({'Applied': True, 'Valid': True, 'Terminal': True}), '2026-09-07T12:00:00Z'),
+                )
+                db.execute(
+                    'INSERT INTO worker_jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('job-1', 'proj', session, child, 'c1', 'complete', 'merged', '', json.dumps({'mode': 'write', 'paths': ['app.py']}), '2026-09-07T12:00:00Z'),
+                )
+                db.execute(
+                    'INSERT INTO source_operations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    ('op-1', 'proj', session, 'job-1', 'c1', 'write', '2026-09-07T12:00:01Z', '', 'agent'),
+                )
+                db.execute("INSERT INTO source_effects VALUES ('op-1', 1, 'app.py', 'file', 'write')")
+                db.execute("INSERT INTO landed_changes VALUES ('job-1', '2026-09-07T12:00:02Z')")
+                db.execute("INSERT INTO source_snapshots VALUES ('snap-1', 'rk-1', 'exact'), ('snap-2', 'rk-2', 'exact')")
+                db.execute("INSERT INTO source_snapshot_roots VALUES ('snap-1', '/orig', 0, 'm-1'), ('snap-2', '/orig', 0, 'm-2')")
+                db.execute("INSERT INTO source_manifest_layout VALUES ('m-1', 'ch-1', 'app.py'), ('m-2', 'ch-2', 'app.py')")
+                db.execute('INSERT INTO source_manifest_entries VALUES (?, ?, ?, ?, ?)', ('ch-1', 'app.py', sha, '', 'hashed'))
+                db.execute('INSERT INTO source_manifest_entries VALUES (?, ?, ?, ?, ?)', ('ch-2', 'app.py', '', git, 'index'))
+
+            seed_ledger(ledger_path(capture), session, populate=populate)
+            verify = projects_directory(capture) / 'proj/evidence' / session / 'tests/verify.jsonl'
+            verify.parent.mkdir(parents=True)
+            verify.write_text(json.dumps({'type': 'verify', 'slot': 'tests', 'run_id': session, 'verdict': 'passed'}) + '\n')
+
+            facts = episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, ROOT)
+            self.assertEqual(episode_evidence.read(capture, session), facts)
+            self.assertEqual(facts['delivered_paths'], ['app.py'])
+            self.assertTrue(facts['snapshots']['snap-1']['matches_delivered'])
+            self.assertTrue(facts['snapshots']['snap-2']['matches_delivered'])
+            self.assertEqual(facts['execution']['output_id'], 'out-1')
+            self.assertEqual(facts['allowance']['exhausted_attempt_id'], 'att-2')
+            self.assertEqual(len(facts['sessions']), 2)
+            self.assertEqual(facts['workers'][0]['id'], 'job-1')
+            self.assertEqual(facts['promotions'], {'job-1': '2026-09-07T12:00:02Z'})
+            self.assertEqual(len(facts['verification']), 1)
+            with self.assertRaises(ValueError):
+                episode_evidence.export(capture, {'session_id': 'not-a-session'}, ROOT)
+
+    def test_export_rejects_corrupt_ledger_symlinks_and_concurrent_store_changes(self):
+        session = '00000000-0000-0000-0000-000000000001'
+        for fault in ['missing_root', 'cross_project', 'bad_allowance', 'bad_checkpoint', 'symlink_file', 'symlink_dir']:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
+                capture = pathlib.Path(temporary)
+                project = capture / 'delivery'
+                project.mkdir()
+                def populate(db):
+                    if fault == 'cross_project':
+                        db.execute('INSERT INTO sessions VALUES (?, ?, ?)', ('child', 'other', session))
+                    elif fault == 'bad_allowance':
+                        db.execute('INSERT INTO session_model_limits VALUES (?, 1, ?)', (session, 'att-1'))
+                    elif fault == 'bad_checkpoint':
+                        db.execute("INSERT INTO checkpoints VALUES ('cp-1', ?, 'tool_approval', 'approved', '2026-09-07T12:00:00Z', '{}')", (session,))
+                seed_ledger(ledger_path(capture), 'other' if fault == 'missing_root' else session, populate=populate)
+                if fault == 'symlink_file':
+                    (project / 'a.py').write_text('x')
+                    (project / 'link.py').symlink_to(project / 'a.py')
+                elif fault == 'symlink_dir':
+                    (project / 'sub').mkdir()
+                    (project / 'linkdir').symlink_to(project / 'sub', target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, ROOT)
+        # Missing revision inputs in source must be refused without falling back to the current checkout.
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = pathlib.Path(temporary)
+            project = capture / 'delivery'
+            project.mkdir()
+            seed_ledger(ledger_path(capture), session)
+            with self.assertRaisesRegex(ValueError, 'scan-excludes catalog is unavailable'):
+                episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
+            scanners = capture / 'lycaon/config/runtime/scanners'
+            scanners.mkdir(parents=True)
+            (scanners / 'scan-excludes.yaml').write_text('version: 1\ngroups: [{id: engine, patterns: [.git]}]\n')
+            with self.assertRaisesRegex(ValueError, 'overlay directory metadata is unavailable'):
+                episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
+            with self.assertRaisesRegex(ValueError, 'snapshot boundary vocabulary is unavailable'):
+                episode_evidence.export(capture, {'session_id': session}, capture)
+            with self.assertRaisesRegex(ValueError, 'worker-reports schema is unavailable'):
+                episode_evidence._verification_methods(capture)
+        # Unknown snapshot boundary reason must be refused rather than silently treated as non-budgeted.
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = pathlib.Path(temporary)
+            def bad_boundary(db):
+                db.execute("INSERT INTO source_snapshots VALUES ('snap-bad', 'rk', 'exact')")
+                db.execute("INSERT INTO source_snapshot_roots VALUES ('snap-bad', '/orig', 0, 'm-1')")
+                db.execute("INSERT INTO source_snapshot_boundaries VALUES ('snap-bad', 'unknown_reason')")
+            seed_ledger(ledger_path(capture), session, populate=bad_boundary)
+            with self.assertRaisesRegex(ValueError, 'unknown snapshot boundary reason'):
+                episode_evidence.export(capture, {'session_id': session}, ROOT)
+        for fault in ['root', 'version', 'store', 'wal']:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
+                capture = pathlib.Path(temporary)
+                database = ledger_path(capture)
+                seed_ledger(database, session)
+                facts = empty_facts()
+                facts['root_session_id'] = 'other' if fault == 'root' else session
+                if fault == 'version':
+                    facts['version'] = 99
+                def mutate(*args, **kwargs):
+                    if fault == 'store':
+                        database.write_bytes(b'changed')
+                    if fault == 'wal':
+                        write_ahead_log(database).write_bytes(b'pending write')
+                    return facts
+                with patch.object(episode_evidence, '_read_ledger', side_effect=mutate):
                     with self.assertRaises(ValueError):
-                        episode_evidence.export(capture,{'session_id':session},capture)
-                self.assertFalse(episode_evidence.path_for(capture,session).exists())
+                        episode_evidence.export(capture, {'session_id': session}, capture)
+                self.assertFalse(episode_evidence.path_for(capture, session).exists())
 
 
 class AllowanceEvidenceTests(EvidenceCase):
@@ -165,7 +356,7 @@ class ExecutionEvidenceTests(EvidenceCase):
 class ReceiptTests(EvidenceCase):
     def setUp(self):
         super().setUp()
-        (self.root/'worker-scripts/outcomes').mkdir(parents=True)
+        outcomes_directory(self.root).mkdir(parents=True)
 
     def job(self,id_,child,mode,paths,status='complete'):
         self.facts['workers'].append({'id':id_,'child_session_id':child,'parent_session_id':'root','status':status,
@@ -178,7 +369,7 @@ class ReceiptTests(EvidenceCase):
         case={'session_id':'root'}
         spec={'setup':{'policy':'scripted'}}
         self.assertEqual(scripted_execution_errors(self.root,case,spec),['job'])
-        path=self.root/'worker-scripts/outcomes/job.json'
+        path=outcomes_directory(self.root)/'job.json'
         path.write_text(json.dumps([{'job_id':'job','kind':'complete'}]))
         self.assertEqual(scripted_execution_errors(self.root,case,spec),[])
         path.write_text(json.dumps([{'job_id':'job','kind':'error','code':'HARNESS_EXECUTION_FAILED'}, {'job_id':'job','kind':'complete'}]))
@@ -190,5 +381,5 @@ class ReceiptTests(EvidenceCase):
         self.assertEqual(scripted_execution_errors(self.root, {'session_id':'root','prepared_overlays':{'overlays':[{'job_id':'seed'}]}}, {'setup':{'policy':'scripted'}}),[])
 
     def test_cancellation_before_execution_is_a_model_outcome(self):
-        self.job('cancelled','child','write',['report.py'],status='cancelled')
+        self.job('canceled','child','write',['report.py'],status='canceled')
         self.assertEqual(scripted_execution_errors(self.root, {'session_id':'root'}, {'setup':{'policy':'scripted'}}),[])

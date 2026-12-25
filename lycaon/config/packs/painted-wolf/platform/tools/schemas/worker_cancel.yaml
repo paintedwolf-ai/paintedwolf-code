@@ -1,5 +1,6 @@
 tags: [workers]
 description: Stop a worker. A working or asking worker's round stops and keeps its work under a result handle; a waiting or planned worker that never started is withdrawn.
+path_arguments: []
 schema:
   type: object
   properties:

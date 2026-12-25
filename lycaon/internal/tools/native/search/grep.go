@@ -122,7 +122,7 @@ func runRg(inv *invocation) error {
 	}
 	if inv.flag("--files") {
 		r.mode = modeFileList
-		r.operands = inv.argv.Operands()
+		_, r.operands = grepOperands(inv.argv)
 		return r.searchOperands()
 	}
 	spec := textsearch.Spec{Dialect: dialect, Word: inv.flag("-w")}
@@ -139,7 +139,7 @@ func (r *grepRun) grepDialect() (textsearch.Dialect, error) {
 	case "fgrep":
 		chosen[textsearch.Fixed] = true
 	}
-	for key, dialect := range map[string]textsearch.Dialect{"-E": textsearch.Extended, "-F": textsearch.Fixed, "-P": textsearch.Perl, "-G": textsearch.Basic} {
+	for key, dialect := range textsearch.GrepMatchers() {
 		if r.inv.flag(key) {
 			chosen[dialect] = true
 		}
@@ -172,8 +172,7 @@ func (r *grepRun) rgCase(spec *textsearch.Spec) {
 // smartCaseLower is rg -S: case-insensitive unless a pattern holds an
 // uppercase literal (escape sequences are not literals).
 func (r *grepRun) smartCaseLower() bool {
-	patterns, _ := r.patternWords()
-	for _, p := range patterns {
+	for _, p := range r.patternWords() {
 		for i := 0; i < len(p); {
 			if p[i] == '\\' {
 				i += 2
@@ -207,33 +206,34 @@ func lastChoice(inv *invocation, yesKey, noKey string) *bool {
 	return choice
 }
 
-// patternWords returns -e values in order or, without -e/-f, the first
-// operand; it reports whether the first operand was consumed.
-func (r *grepRun) patternWords() ([]string, bool) {
+// grepOperands splits the pattern operand from the paths to search. rg --files
+// lists paths and takes no pattern.
+func grepOperands(argv commandprogram.BoundArgv) (*commandprogram.Field, commandprogram.Fields) {
+	if _, list := argv.Last("--files"); list && argv.Command == "rg" {
+		return nil, argv.Operands()
+	}
+	return argv.LeadOperand("-e", "-f")
+}
+
+// patternWords returns the pattern operand or the -e values in order.
+func (r *grepRun) patternWords() []string {
+	if pattern, _ := grepOperands(r.inv.argv); pattern != nil {
+		return []string{pattern.Value}
+	}
 	var words []string
-	explicit := false
-	for _, item := range r.inv.argv.Items {
-		if item.Option == nil {
-			continue
-		}
-		switch item.Option.Key {
-		case "-e":
-			words = append(words, item.Option.Values[0].Value)
-			explicit = true
-		case "-f":
-			explicit = true
-		}
+	for _, option := range r.inv.argv.Options("-e") {
+		words = append(words, option.Values[0].Value)
 	}
-	operands := r.inv.argv.Operands().Values()
-	if !explicit && len(operands) > 0 {
-		return operands[:1], true
-	}
-	return words, false
+	return words
 }
 
 // patterns gathers -e values and -f files in argument order. A pattern file
 // is pinned like any other read; "-f -" reads standard input.
 func (r *grepRun) patterns() ([]string, commandprogram.Fields, error) {
+	pattern, operands := grepOperands(r.inv.argv)
+	if pattern != nil {
+		return []string{pattern.Value}, operands, nil
+	}
 	var patterns []string
 	explicit := false
 	for _, item := range r.inv.argv.Items {
@@ -255,14 +255,10 @@ func (r *grepRun) patterns() ([]string, commandprogram.Fields, error) {
 			}
 		}
 	}
-	operands := r.inv.argv.Operands()
-	if explicit {
-		return patterns, operands, nil
-	}
-	if len(operands) == 0 {
+	if !explicit {
 		return nil, nil, r.inv.usage(r.inv.word(), "a PATTERN operand or -e PATTERN")
 	}
-	return []string{operands[0].Value}, operands[1:], nil
+	return patterns, operands, nil
 }
 
 func (r *grepRun) patternFile(field commandprogram.Field) ([]byte, error) {

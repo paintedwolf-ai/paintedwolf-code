@@ -236,6 +236,8 @@ func resultPriority(state api.ContinuationState) int {
 		return 2
 	case api.ContinuationStateNotContinued:
 		return 1
+	case api.ContinuationStatePending, api.ContinuationStateContinued:
+		return 0
 	default:
 		return 0
 	}

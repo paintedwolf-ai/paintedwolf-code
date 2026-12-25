@@ -28,11 +28,11 @@ func ordered(facts []api.ActionFact) []api.ActionFact {
 	return out
 }
 
-func resultFact(outcome string) api.ActionFact {
+func resultFact(outcome api.ActionResultOutcome) api.ActionFact {
 	return api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome}
 }
 
-func exitFact(outcome string, code *int) api.ActionFact {
+func exitFact(outcome api.ActionResultOutcome, code *int) api.ActionFact {
 	fact := resultFact(outcome)
 	fact.ExitCode = code
 	return fact

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.linux_release import release_repositories as native, repository_withdrawal
+from scripts.linux_release.support_matrix import package_extensions
 from scripts.linux_release.repository_objects import encoded
 from scripts.linux_release.repository_operations import identity, transition
 from scripts.release_distribution_contract import channels
@@ -106,7 +107,7 @@ class SharedChannelPlanTests(unittest.TestCase):
                 with patch.object(native, 'native_version', return_value='1.2.3-1'), \
                      patch.object(native.native_repositories, 'assemble', side_effect=assembled), \
                      patch.object(native.pacman_repository, 'assemble', side_effect=pacman):
-                    native.assemble(set(native.FAMILIES), artifacts, root / 'generations', version, SOURCE,
+                    native.assemble(set(package_extensions()), artifacts, root / 'generations', version, SOURCE,
                                     selected['channels'], root / 'private')
                 storage, published = {}, []
                 untouched = next((channel for channel in ('stable', 'preview') if channel not in expected), None)
@@ -133,12 +134,12 @@ class SharedChannelPlanTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'withdrawn release'):
                     native.publish([root / 'generations'], artifacts, version, SOURCE, selected['channels'], BASE, halted_admission,
                         read_current=lambda key, directory: storage.get(key), retain=retain,
-                        publishers={family: publisher for family in native.FAMILIES})
+                        publishers={family: publisher for family in package_extensions()})
                 self.assertEqual((storage, published), (before, []))
                 self.assertFalse(any('/withdrawn' in key for key in storage))
                 native.publish([root / 'generations'], artifacts, version, SOURCE, selected['channels'], BASE, admit,
                     read_current=lambda key, directory: storage.get(key), retain=retain,
-                    publishers={family: publisher for family in native.FAMILIES})
+                    publishers={family: publisher for family in package_extensions()})
                 from scripts.verification_tests.distribution.repository_fixture_support import halt_distribution
                 prepared = repository_withdrawal.prepare(halt_distribution(version, None, channels=selected["channels"]), read=lambda key, directory: storage.get(key))
                 rows = [row for row in prepared if row['action'] == 'withdraw']
@@ -147,7 +148,7 @@ class SharedChannelPlanTests(unittest.TestCase):
                 self.assertEqual(len(rows), 4 * len(expected))
                 self.assertTrue(all(row['receipt']['packages'] == [] for row in rows))
                 repository_withdrawal.apply(rows, BASE, fetch=lambda *args: None,
-                    publishers={family: publisher for family in native.FAMILIES})
+                    publishers={family: publisher for family in package_extensions()})
                 for row in rows:
                     record = storage[native.channel_key(row['receipt'])]
                     self.assertEqual((record['operation'], record['generation'], record['packages']),

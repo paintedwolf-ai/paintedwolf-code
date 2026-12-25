@@ -32,43 +32,49 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 	for name, tc := range map[string]struct {
 		overrides map[string]string
 		want      invariantstest.Outcome
-		wantPos   string
+		wantFile  string
+		wantLine  int
 	}{
 		"clean contract suite": {want: invariantstest.Passes},
 		"seeded runtime.GC in contract test": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport (\n\t\"runtime\"\n\t\"testing\"\n)\n\nfunc TestSeeded(t *testing.T) {\n\truntime.GC()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"aliased runtime import in shared helper": {
 			overrides: map[string]string{
 				"lycaon/pkg/testcorpus/corpus.go": "package testcorpus\n\nimport rt \"runtime\"\n\nfunc Load() { rt.GC() }\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "pkg/testcorpus/corpus.go:5:",
+			want:     invariantstest.Violates,
+			wantFile: "pkg/testcorpus/corpus.go",
+			wantLine: 5,
 		},
 		"debug.FreeOSMemory in contract helper": {
 			overrides: map[string]string{
 				"lycaon/test/contract/internal/helper/helper.go": "package helper\n\nimport \"runtime/debug\"\n\nfunc Scavenge() { debug.FreeOSMemory() }\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/internal/helper/helper.go:5:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/internal/helper/helper.go",
+			wantLine: 5,
 		},
 		"aliased debug.FreeOSMemory in contract test": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport dbg \"runtime/debug\"\n\nfunc helper() { dbg.FreeOSMemory() }\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:5:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 5,
 		},
 		"dot-imported runtime.GC": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport . \"runtime\"\n\nfunc helper() { GC() }\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:5:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 5,
 		},
 		"local GC function shadowing dot-imported runtime": {
 			overrides: map[string]string{
@@ -80,22 +86,25 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport . \"runtime\"\n\nfunc helper() {\n\t{\n\t\tGC := func() {}\n\t\tGC()\n\t}\n\tGC()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:10:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 10,
 		},
 		"if-initializer shadows runtime import only inside if and genuine call after is caught": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport \"runtime\"\n\ntype localGC struct{}\n\nfunc (localGC) GC() {}\n\nfunc helper() {\n\tif runtime := (localGC{}); true {\n\t\truntime.GC()\n\t}\n\truntime.GC()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:13:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 13,
 		},
 		"if-initializer shadows dot-imported GC only inside if and genuine call after is caught": {
 			overrides: map[string]string{
 				"lycaon/test/contract/sample/sample_test.go": "package sample\n\nimport . \"runtime\"\n\nfunc helper() {\n\tif GC := func() {}; true {\n\t\tGC()\n\t}\n\tGC()\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/sample/sample_test.go:9:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/sample/sample_test.go",
+			wantLine: 9,
 		},
 		"shadowed runtime and debug identifiers": {
 			overrides: map[string]string{
@@ -124,8 +133,8 @@ func TestContractSuitesAvoidForcedGC(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(forcedGCTree, tc.overrides)), gcRule)
 			invariantstest.Expect(t, res, tc.want, 1)
-			if tc.wantPos != "" && !strings.HasPrefix(res.Violations[0], tc.wantPos) {
-				t.Fatalf("violation = %q, want prefix %q", res.Violations[0], tc.wantPos)
+			if tc.wantFile != "" {
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
 			}
 		})
 	}
@@ -147,43 +156,49 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 	for name, tc := range map[string]struct {
 		overrides map[string]string
 		want      invariantstest.Outcome
-		wantPos   string
+		wantFile  string
+		wantLine  int
 	}{
 		"clean memos": {want: invariantstest.Passes},
 		"seeded write to nested onceValue field outside once.Do": {
 			overrides: map[string]string{
 				"lycaon/test/contract/invariants/release.go": "package invariants\n\nfunc (c *Corpus) Release() {\n\tc.typed.value = nil\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/invariants/release.go:4:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/invariants/release.go",
+			wantLine: 4,
 		},
 		"seeded write to direct onceValue field in clear method": {
 			overrides: map[string]string{
 				"lycaon/test/contract/invariants/clear.go": "package invariants\n\nfunc (o *onceValue[T]) Clear() {\n\tvar zero T\n\to.value = zero\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/invariants/clear.go:5:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/invariants/clear.go",
+			wantLine: 5,
 		},
 		"unguarded sync.Once reset in branch does not exempt write": {
 			overrides: map[string]string{
 				"lycaon/test/contract/invariants/unsafe_reset.go": "package invariants\n\nimport \"sync\"\n\nfunc (o *onceValue[T]) UnsafeReset(cond bool) {\n\tif cond {\n\t\to.once = sync.Once{}\n\t}\n\tvar zero T\n\to.value = zero\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/invariants/unsafe_reset.go:10:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/invariants/unsafe_reset.go",
+			wantLine: 10,
 		},
 		"renamed fields and distinct result type with aliased sync import": {
 			overrides: map[string]string{
 				"lycaon/test/contract/internal/cache/memo.go": "package cache\n\nimport s \"sync\"\n\ntype Index struct{}\n\ntype indexMemo struct {\n\tinitOnce s.Once\n\tsnapshot *Index\n}\n\nfunc (m *indexMemo) Get() *Index {\n\tm.initOnce.Do(func() { m.snapshot = &Index{} })\n\treturn m.snapshot\n}\n\nfunc (m *indexMemo) Drop() {\n\tm.snapshot = nil\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/internal/cache/memo.go:18:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/internal/cache/memo.go",
+			wantLine: 18,
 		},
 		"distinct receiver written inside another instance once.Do": {
 			overrides: map[string]string{
 				"lycaon/test/contract/internal/cache/distinct.go": "package cache\n\nimport \"sync\"\n\ntype Index struct{}\n\ntype indexMemo struct {\n\tinitOnce sync.Once\n\tsnapshot *Index\n}\n\nfunc (first *indexMemo) Corrupt(second *indexMemo) {\n\tfirst.initOnce.Do(func() {\n\t\tfirst.snapshot = &Index{}\n\t\tsecond.snapshot = nil\n\t})\n}\n",
 			},
-			want:    invariantstest.Violates,
-			wantPos: "test/contract/internal/cache/distinct.go:15:",
+			want:     invariantstest.Violates,
+			wantFile: "test/contract/internal/cache/distinct.go",
+			wantLine: 15,
 		},
 		"legitimate caller-local release": {
 			overrides: map[string]string{
@@ -208,8 +223,8 @@ func TestSharedOnceMemoOwnership(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(onceMemoTree, tc.overrides)), memoRule)
 			invariantstest.Expect(t, res, tc.want, 1)
-			if tc.wantPos != "" && !strings.HasPrefix(res.Violations[0], tc.wantPos) {
-				t.Fatalf("violation = %q, want prefix %q", res.Violations[0], tc.wantPos)
+			if tc.wantFile != "" {
+				invariantstest.ExpectSite(t, res.Violations, tc.wantFile, tc.wantLine, "")
 			}
 		})
 	}
@@ -364,7 +379,7 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 	memoRule := invariantstest.Rule(t, forbiddencalls.Family, "shared-once-memo-results-stay-immutable")
 
 	type snapshot struct {
-		violations []string
+		violations []invariants.Finding
 		failed     bool
 	}
 	evalAll := func(order []invariants.Invariant) map[string]snapshot {
@@ -385,12 +400,12 @@ func TestSharedAnalysisRepeatedRunsPreserveFindingsAndLoadOnce(t *testing.T) {
 	subsetB := evalAll([]invariants.Invariant{gcRule, memoRule})
 
 	// Seeded violations must be non-empty so two empty runs cannot pass.
-	if len(forward[gcRule.Name].violations) != 1 || !strings.HasPrefix(forward[gcRule.Name].violations[0], "test/contract/sample/seeded_test.go:5:") {
-		t.Fatalf("gcRule violations = %v, want seeded violation at line 5", forward[gcRule.Name].violations)
-	}
-	if len(forward[pongoRule.Name].violations) != 1 || !strings.HasPrefix(forward[pongoRule.Name].violations[0], "internal/fixture/render.go:6:") {
-		t.Fatalf("pongoRule violations = %v, want seeded violation at line 6", forward[pongoRule.Name].violations)
-	}
+	invariantstest.ExpectSites(t, forward[gcRule.Name].violations, []invariants.Finding{
+		{File: "test/contract/sample/seeded_test.go", Line: 5},
+	})
+	invariantstest.ExpectSites(t, forward[pongoRule.Name].violations, []invariants.Finding{
+		{File: "internal/fixture/render.go", Line: 6},
+	})
 	if len(forward[memoRule.Name].violations) != 0 {
 		t.Fatalf("memoRule violations = %v, want 0", forward[memoRule.Name].violations)
 	}
@@ -458,7 +473,10 @@ func normalizeFindings(familyName string, r invariants.Invariant, res invariants
 	out := make([]normalizedFinding, 0, len(res.Violations))
 	ruleID := familyName + "/" + r.Name
 	for _, v := range res.Violations {
-		loc, _, _ := strings.Cut(v, ": ")
+		loc := fmt.Sprintf("%s:%d", v.File, v.Line)
+		if v.File == "" {
+			loc, _, _ = strings.Cut(v.Message, ": ")
+		}
 		out = append(out, normalizedFinding{ruleID: ruleID, location: loc})
 	}
 	return out
@@ -483,8 +501,8 @@ func TestOptimizedSourceSelectionPreservesFindingsAndScope(t *testing.T) {
 						if !ok {
 							return true
 						}
-						if fn := pkg.Callee(call); fn != nil && fn.Pkg() != nil &&
-							fn.Pkg().Path() == "github.com/flosch/pongo2/v6" && fn.Name() == "Execute" {
+						if res := r.ResolveCall(f, call); res.IsResolved() &&
+							res.Object.Pkg == "github.com/flosch/pongo2/v6" && res.Object.Name == "Execute" {
 							r.ReportAt(call.Pos(), "direct pongo2.Template.Execute bypasses pongoplain.Execute")
 						}
 						return true

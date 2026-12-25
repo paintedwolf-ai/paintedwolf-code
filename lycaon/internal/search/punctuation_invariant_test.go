@@ -131,7 +131,7 @@ func TestBarePunctuationPreservesGrammarErrorsAndFlags(t *testing.T) {
 	// Closed-field validation still fails positionally even alongside bare punctuation.
 	_, err := CompileQuery("kind:bogus ==", CompileContext{OriginProjectID: "p1", StoreOnly: true})
 	var pe *ParseError
-	if !errors.As(err, &pe) || pe.Kind != ParseErrInvalidValue || pe.Field != "kind" {
+	if !errors.As(err, &pe) || pe.Kind != api.SearchParseErrorKindInvalidValue || pe.Field != "kind" {
 		t.Fatalf("CompileQuery('kind:bogus ==') = %v, want invalid kind ParseError", err)
 	}
 

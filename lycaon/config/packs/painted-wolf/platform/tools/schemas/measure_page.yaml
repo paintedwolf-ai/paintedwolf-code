@@ -3,6 +3,7 @@ description: >-
   Measure selector geometry in CSS pixels, and whether the pointer can reach each element or
   what covers or clips it. Use id for an existing live page, or one exclusive project_dir/loopback
   url target. annotate adds boxes; page_geometry remains the numeric evidence.
+path_arguments: [path]
 schema:
   type: object
   properties:

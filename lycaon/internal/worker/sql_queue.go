@@ -112,7 +112,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 	changes := &jobChanges{store: store}
 	runnable := newRunnableSignal()
 	branches := &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)}
-	reads := &TaskReads{store: store, branches: branches}
+	reads := &TaskReads{store: store, branches: branches, ParentReads: &ParentReadStore{store: store}}
 	q := &SQLQueue{
 		store: store, reads: reads, changes: changes, runnable: runnable,
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal, Branches: branches,

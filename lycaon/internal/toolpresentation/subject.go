@@ -3,6 +3,8 @@ package toolpresentation
 import (
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // SubjectTitle combines a screened owner-resolved target with the requested action.
@@ -13,10 +15,10 @@ func SubjectTitle(tool string, args map[string]any, subject string) string {
 	if subject == "" {
 		return detail
 	}
-	if tool == "wait" {
+	if tool == toolcontract.ToolWait {
 		detail = waitReason(args)
 	}
-	if tool == "answer_decision" || detail == titleFallbacks[tool] || detail == subject {
+	if SuppressSubjectDetail(tool) || detail == titleFallbacks[tool] || detail == subject {
 		return shortLine(subject)
 	}
 	if detail == "" {
@@ -55,12 +57,12 @@ func comparisonTitle(left, right string) string {
 }
 
 func compositeTitle(tool string, args map[string]any) (string, bool) {
-	switch tool {
-	case "diff":
+	switch {
+	case tool == toolcontract.ToolDiff:
 		return comparisonTitle(argLine(args["path_a"]), argLine(args["path_b"])), true
-	case "git_compare":
+	case tool == toolcontract.ToolGitCompare:
 		return comparisonTitle(argLine(args["base_ref"]), argLine(args["head_ref"])), true
-	case "command", "verify":
+	case toolcontract.IsClass(tool, toolcontract.ClassProgramExecution):
 		if command := argLine(args["command"]); command != "" {
 			return command, true
 		}

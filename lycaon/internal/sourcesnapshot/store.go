@@ -53,6 +53,7 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
+	watcher  *sourceWatcher
 
 	mu   sync.Mutex
 	jobs map[string]*buildJob
@@ -79,10 +80,11 @@ func New(sqlDB db.Handle, blobs *sourceblob.Store, observationPath string, broke
 	if sqlDB == nil {
 		return nil
 	}
+	watcher := processWatcher()
 	s := &Store{
 		db: sqlDB, queries: db.New(sqlDB), blobs: blobs, gitObject: gitBlob, observations: sourceobservation.New(observationPath), broker: broker,
 		jobs:   make(map[string]*buildJob),
-		scopes: defaultScopes(), deltas: newDeltaTracker(), pins: newPinSet(),
+		scopes: defaultScopes(), watcher: watcher, deltas: newDeltaTracker(watcher), pins: newPinSet(),
 	}
 	s.deltas.admit = func(ctx context.Context, root string) func(string) bool {
 		scope := s.scopeFor(ctx, Request{}, Root{Path: root})
@@ -227,7 +229,7 @@ admit:
 			if existing.err != nil {
 				return existing.snapshot, existing.err
 			}
-			if alreadyReading && (req.Verify == VerifyContent || req.Settle) {
+			if alreadyReading && (!existing.exact || req.Verify == VerifyContent || req.Settle) {
 				goto admit
 			}
 			if !jobResultFresh(ctx, s, req, scopeKey, existing) {
@@ -270,7 +272,7 @@ func jobResultFresh(ctx context.Context, s *Store, req Request, expectedScopeKey
 		return true
 	}
 	for _, root := range req.Roots {
-		if finished.exact && !repochange.Coverage(root.Path).Complete {
+		if finished.exact && !s.watcher.complete(root.Path) {
 			return false
 		}
 		if s.deltas.moved(root.Path, deltaPlan{upTo: finished.coveredUpTo}) {
@@ -308,8 +310,11 @@ func (s *Store) SourceSnapshotID(ctx context.Context, projectDir string) (string
 	return snapshot.ID, err
 }
 
-// ChangeTokenTrusted reports whether every root has complete watcher coverage.
-func ChangeTokenTrusted(roots []Root) bool {
+// WatcherCoverageComplete reports whether every root has complete watcher
+// coverage. This is a scheduling hint (for example, whether close may defer
+// its final pass to a background settle period), not a freshness proof on
+// platforms without an ordered watcher barrier.
+func WatcherCoverageComplete(roots []Root) bool {
 	cleaned := normalizeRoots(roots)
 	for _, root := range cleaned {
 		if !repochange.Coverage(root.Path).Complete {
@@ -317,6 +322,17 @@ func ChangeTokenTrusted(roots []Root) bool {
 		}
 	}
 	return len(cleaned) > 0
+}
+
+// ChangeTokenTrusted reports whether every root has complete watcher coverage
+// on a platform with an ordered watcher barrier. On platforms without an
+// ordered barrier, watcher coverage is only a scheduling hint, not a freshness
+// proof.
+func ChangeTokenTrusted(roots []Root) bool {
+	if !repochange.PlatformBarrierOrdered {
+		return false
+	}
+	return WatcherCoverageComplete(roots)
 }
 
 // ChangeToken is a scheduling hint, not a freshness proof.

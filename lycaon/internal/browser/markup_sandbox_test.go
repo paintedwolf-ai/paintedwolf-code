@@ -3,6 +3,7 @@ package browser
 import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ func TestValidateMarkupRejectsScript(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "RENDER_MARKUP_FORBIDDEN" {
+	if !ok || rej.Code != policycode.RenderMarkupForbidden {
 		t.Fatalf("got %#v want RENDER_MARKUP_FORBIDDEN", err)
 	}
 }
@@ -26,7 +27,7 @@ func TestValidateMarkupRejectsExternalHref(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "RENDER_MARKUP_FORBIDDEN" {
+	if !ok || rej.Code != policycode.RenderMarkupForbidden {
 		t.Fatalf("got %#v want RENDER_MARKUP_FORBIDDEN", err)
 	}
 }
@@ -77,7 +78,7 @@ func TestValidateMarkupStillRejectsNonAssetNetwork(t *testing.T) {
 			t.Fatalf("expected reject: %s", markup)
 		}
 		rej := &browserengine.RejectError{}
-		if !errors.As(err, &rej) || rej.Code != "RENDER_MARKUP_FORBIDDEN" {
+		if !errors.As(err, &rej) || rej.Code != policycode.RenderMarkupForbidden {
 			t.Fatalf("got %#v want RENDER_MARKUP_FORBIDDEN for %s", err, markup)
 		}
 	}
@@ -90,7 +91,7 @@ func TestValidateMarkupRejectsOversized(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "RENDER_MARKUP_OVERSIZED" {
+	if !ok || rej.Code != policycode.RenderMarkupOversized {
 		t.Fatalf("got %#v want RENDER_MARKUP_OVERSIZED", err)
 	}
 }

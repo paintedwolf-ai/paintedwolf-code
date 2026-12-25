@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRevealRequiresNativeProofAndRecordsDisclosure(t *testing.T) {
@@ -31,7 +32,7 @@ func TestRevealRequiresNativeProofAndRecordsDisclosure(t *testing.T) {
 	if challenge.Version != 1 || challenge.ProofPayload == "" || challenge.Prompt == "" {
 		t.Fatalf("challenge = %+v", challenge)
 	}
-	proof := signedProof(privateKey, challenge, presence.AuthenticatorMacOS)
+	proof := signedProof(privateKey, challenge, string(api.PresenceAuthenticatorMacOS))
 	result, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service), proof)
 	testutil.FailErr(t, "complete reveal", err)
 	if result.Value != "opaque-reveal-value-001" || result.Version != 1 || result.RemaskAfterSeconds != 30 {
@@ -47,7 +48,7 @@ func TestRevealRequiresNativeProofAndRecordsDisclosure(t *testing.T) {
 	var authenticator string
 	testutil.FailErr(t, "read reveal audit", service.repository.handle.QueryRowContext(t.Context(),
 		`SELECT authenticator FROM managed_secret_reveals WHERE id = ?`, challenge.ID).Scan(&authenticator))
-	if authenticator != presence.AuthenticatorMacOS {
+	if authenticator != string(api.PresenceAuthenticatorMacOS) {
 		t.Fatalf("reveal authenticator = %q", authenticator)
 	}
 	if _, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service), proof); !errors.Is(err, presence.ErrChallengeNotFound) {
@@ -72,7 +73,7 @@ func TestRevealValidExpiredProofReturnsNoValueAndLeavesAuditUnchanged(t *testing
 			testutil.FailErr(t, "begin reveal", err)
 			deadline, err := time.Parse(time.RFC3339Nano, challenge.ExpiresAt)
 			testutil.FailErr(t, "parse reveal deadline", err)
-			proof := signedProof(key, challenge, presence.AuthenticatorLinux)
+			proof := signedProof(key, challenge, string(api.PresenceAuthenticatorLinux))
 			service.Reveals.broker.SetClock(func() time.Time { return deadline.Add(offset) })
 			result, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, personID, proof)
 			var expectedReveals int64
@@ -106,7 +107,7 @@ func TestRevealValidExpiredProofReturnsNoValueAndLeavesAuditUnchanged(t *testing
 func TestRevealAuditsLinuxAuthenticators(t *testing.T) {
 	service, _, _ := testService(t)
 	secret, err := service.CreateSettingsSecret(t.Context(), CreateSettingsSecretRequest{
-		ProjectID: testdbseed.DefaultProjectID, PersonID: testOwner(t, service), OperationID: "reveal-" + presence.AuthenticatorLinux,
+		ProjectID: testdbseed.DefaultProjectID, PersonID: testOwner(t, service), OperationID: "reveal-" + string(api.PresenceAuthenticatorLinux),
 		Name: "Linux key", Purpose: "reveal on Linux", Value: "opaque-reveal-linux-001",
 	})
 	testutil.FailErr(t, "create settings secret", err)
@@ -114,13 +115,13 @@ func TestRevealAuditsLinuxAuthenticators(t *testing.T) {
 	challenge, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, "main", testOwner(t, service))
 	testutil.FailErr(t, "begin reveal", err)
 	_, err = service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service),
-		signedProof(privateKey, challenge, presence.AuthenticatorLinux))
+		signedProof(privateKey, challenge, string(api.PresenceAuthenticatorLinux)))
 	testutil.FailErr(t, "complete reveal", err)
 	var recorded string
 	testutil.FailErr(t, "read reveal audit", service.repository.handle.QueryRowContext(t.Context(),
 		`SELECT authenticator FROM managed_secret_reveals WHERE id = ?`, challenge.ID).Scan(&recorded))
-	if recorded != presence.AuthenticatorLinux {
-		t.Fatalf("reveal authenticator = %q, want %q", recorded, presence.AuthenticatorLinux)
+	if recorded != string(api.PresenceAuthenticatorLinux) {
+		t.Fatalf("reveal authenticator = %q, want %q", recorded, string(api.PresenceAuthenticatorLinux))
 	}
 }
 
@@ -138,11 +139,11 @@ func TestRevealConsumesInvalidProofAndNeverAuditsIt(t *testing.T) {
 	tampered := challenge
 	tampered.ProofPayload += "tampered"
 	if _, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service),
-		signedProof(privateKey, tampered, presence.AuthenticatorMacOS)); !errors.Is(err, presence.ErrDenied) {
+		signedProof(privateKey, tampered, string(api.PresenceAuthenticatorMacOS))); !errors.Is(err, presence.ErrDenied) {
 		t.Fatalf("bad proof error = %v", err)
 	}
 	if _, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service),
-		signedProof(privateKey, challenge, presence.AuthenticatorMacOS)); !errors.Is(err, presence.ErrChallengeNotFound) {
+		signedProof(privateKey, challenge, string(api.PresenceAuthenticatorMacOS))); !errors.Is(err, presence.ErrChallengeNotFound) {
 		t.Fatalf("proof after failed attempt error = %v", err)
 	}
 	listed, err := service.ListProject(t.Context(), testdbseed.DefaultProjectID)
@@ -168,7 +169,7 @@ func TestRevealRefusesAValueReplacedAfterAuthenticationBegan(t *testing.T) {
 	testutil.FailErr(t, "replace value", err)
 
 	if _, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service),
-		signedProof(privateKey, challenge, presence.AuthenticatorWindows)); !errors.Is(err, ErrValueChanged) {
+		signedProof(privateKey, challenge, string(api.PresenceAuthenticatorWindows))); !errors.Is(err, ErrValueChanged) {
 		t.Fatalf("replaced reveal error = %v", err)
 	}
 }
@@ -186,7 +187,7 @@ func TestRevealAllowsPassedAgentUseDeadlineButNotRevoked(t *testing.T) {
 	challenge, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, "main", testOwner(t, service))
 	testutil.FailErr(t, "begin reveal after agent-use deadline", err)
 	_, err = service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service),
-		signedProof(privateKey, challenge, presence.AuthenticatorMacOS))
+		signedProof(privateKey, challenge, string(api.PresenceAuthenticatorMacOS)))
 	testutil.FailErr(t, "complete reveal after agent-use deadline", err)
 
 	_, err = service.RevokeProject(t.Context(), testdbseed.DefaultProjectID, secret.Reference, testOwner(t, service))
@@ -213,7 +214,7 @@ func TestRevealProofCannotRevealAnotherValue(t *testing.T) {
 	challenge, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, first.Reference, "main", testOwner(t, service))
 	testutil.FailErr(t, "begin first reveal", err)
 	if _, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, second.Reference, testOwner(t, service),
-		signedProof(privateKey, challenge, presence.AuthenticatorMacOS)); !errors.Is(err, presence.ErrDenied) {
+		signedProof(privateKey, challenge, string(api.PresenceAuthenticatorMacOS))); !errors.Is(err, presence.ErrDenied) {
 		t.Fatalf("cross-value reveal error = %v", err)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -29,7 +31,7 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 				return "", &toolrejection.ToolReject{Code: rejected.Code, Data: rejected.Data, BeforeEffect: true}
 			}
 			return "", &toolrejection.ToolReject{
-				Code:         "TOOL_ARGS_INVALID",
+				Code:         policycode.ToolArgsInvalid,
 				Data:         map[string]any{"tool": "update_progress", "reason": err.Error()},
 				BeforeEffect: true,
 			}
@@ -63,6 +65,14 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 		if acked == nil {
 			acked = []string{}
 		}
+		var sourceArtifact *progress.VerificationArtifact
+		if rev, digest := sourceledger.VerificationState(ctx, tctx.Source.Observations, tools.HostWriteRoot(tctx)); rev != "" && digest != "" {
+			sourceArtifact = &progress.VerificationArtifact{
+				Kind:     "source_tree",
+				Identity: digest,
+				Version:  rev,
+			}
+		}
 		raw, _ := literaljson.Marshal(map[string]any{
 			"status":                status,
 			"document_changed":      result.Updated,
@@ -72,7 +82,7 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 			"removed_item_ids":      result.RemovedItemIDs,
 			"acknowledged_results":  acked,
 			"reconciliation_status": result.ReconciliationStatus,
-			"snapshot":              progress.ForRequest(root, result.Snapshot),
+			"snapshot":              progress.ForRequestWithSource(root, result.Snapshot, sourceArtifact),
 		})
 		return string(raw), nil
 	}

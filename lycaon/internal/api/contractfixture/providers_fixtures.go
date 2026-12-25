@@ -62,6 +62,7 @@ agent_pool:
 func FakeProvidersYAML(baseURL string) string {
 	return `providers:
   - id: prov-a
+    kind: openai-compatible
     base_url: ` + baseURL + `
     api_key_env: ""
     models:
@@ -131,7 +132,7 @@ func NewProviderTestServerWithCatalogs(t *testing.T, shipYAML, localYAML string,
 	tmp := t.TempDir()
 	// Live instances and global policy use host files.
 	configtest.Overlay(t, map[config.Rel]string{
-		config.Providers:   shipYAML,
+		config.Providers:   configtest.ShipProviders(t, shipYAML),
 		config.ModelPolicy: FakeModelPolicyYAML(),
 	})
 

@@ -25,6 +25,7 @@ use std::time::Duration;
 pub(super) enum PortalOutcome {
     Selected(Option<PathBuf>),
     Denied,
+    Disconnected(String),
     Unavailable,
     Error(String),
 }
@@ -335,7 +336,7 @@ fn map_response(
         FileChooserStatus::Cancelled => PortalOutcome::Selected(None),
         FileChooserStatus::Unavailable => PortalOutcome::Unavailable,
         FileChooserStatus::Denied => PortalOutcome::Denied,
-        FileChooserStatus::Disconnected => PortalOutcome::Error(format!(
+        FileChooserStatus::Disconnected => PortalOutcome::Disconnected(format!(
             "Desktop file chooser portal disconnected: {reason}"
         )),
         FileChooserStatus::Failed => PortalOutcome::Error(format!(
@@ -478,7 +479,7 @@ mod tests {
         ));
         assert!(matches!(
             map_response(FileChooserStatus::Disconnected, None, Some("gone".into())),
-            PortalOutcome::Error(msg) if msg.contains("disconnected")
+            PortalOutcome::Disconnected(_)
         ));
     }
 

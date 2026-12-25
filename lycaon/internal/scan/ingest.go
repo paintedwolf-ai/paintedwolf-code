@@ -250,7 +250,7 @@ func (i *IngesterImpl) recordDirect(ctx context.Context, projectDir, runID, slot
 func verdictFromGuidance(guidance []api.ScanGuidanceSummary, blockOn []string) evidence.GateVerdict {
 	for _, g := range guidance {
 		for _, sev := range blockOn {
-			if strings.EqualFold(g.Severity, sev) {
+			if strings.EqualFold(string(g.Severity), sev) {
 				return evidence.GateVerdictFailed
 			}
 		}

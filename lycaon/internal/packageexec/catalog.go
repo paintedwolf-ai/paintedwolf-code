@@ -28,6 +28,8 @@ type wrapper struct {
 type manager struct {
 	ID     string `yaml:"id"`
 	System string `yaml:"system"`
+	// SpecSyntax declares how a package operand names its version.
+	SpecSyntax string `yaml:"spec_syntax"`
 	// Registry names the manager's entry in the public registry catalog.
 	Registry string `yaml:"registry"`
 	// DownloadHosts are general-purpose sites only a package action may reach.
@@ -84,6 +86,11 @@ func loadCatalog() (*catalog, error) {
 		m.DownloadHosts = normalizedStrings(m.DownloadHosts)
 		if m.ID == "" || len(m.Commands) == 0 {
 			return nil, fmt.Errorf("package execution catalog: every manager needs id and commands")
+		}
+		switch m.SpecSyntax {
+		case specAtSuffix, specDoubleEquals, specCoordinates, specNameOnly:
+		default:
+			return nil, fmt.Errorf("package execution catalog: manager %q declares unknown spec_syntax %q", m.ID, m.SpecSyntax)
 		}
 		if _, duplicate := seenManager[m.ID]; duplicate {
 			return nil, fmt.Errorf("package execution catalog: duplicate manager %q", m.ID)
@@ -193,7 +200,7 @@ func executionFromMatches(matches []classified) (*Execution, bool) {
 		execution.AllowedHosts = append(execution.AllowedHosts, match.manager.registryHosts...)
 		execution.AllowedHosts = append(execution.AllowedHosts, match.manager.DownloadHosts...)
 		for _, spec := range match.packages {
-			name, version := splitPackageSpec(match.manager.System, spec, match.version)
+			name, version := splitPackageSpec(match.manager.SpecSyntax, spec, match.version)
 			if name == "" {
 				continue
 			}
@@ -420,13 +427,21 @@ func registryHost(raw string) string {
 	return strings.ToLower(parsed.Hostname())
 }
 
-func splitPackageSpec(system, spec, versionFlag string) (string, string) {
+// Package operand syntaxes a manager declares.
+const (
+	specAtSuffix     = "at_suffix"
+	specDoubleEquals = "double_equals"
+	specCoordinates  = "coordinates"
+	specNameOnly     = "name_only"
+)
+
+func splitPackageSpec(syntax, spec, versionFlag string) (string, string) {
 	spec = strings.TrimSpace(spec)
 	versionFlag = strings.TrimSpace(versionFlag)
 	if spec == "" {
 		return "", ""
 	}
-	if system == "MAVEN" {
+	if syntax == specCoordinates {
 		parts := strings.Split(spec, ":")
 		if len(parts) < 3 {
 			return "", ""
@@ -436,12 +451,12 @@ func splitPackageSpec(system, spec, versionFlag string) (string, string) {
 	if versionFlag != "" {
 		return spec, versionFlag
 	}
-	if system == "PYPI" {
+	switch syntax {
+	case specDoubleEquals:
 		if name, version, ok := strings.Cut(spec, "=="); ok {
 			return strings.TrimSpace(name), strings.TrimSpace(version)
 		}
-	}
-	if system == "NUGET" || system == "RUBYGEMS" {
+	case specNameOnly:
 		return spec, ""
 	}
 	// A leading @ belongs to the name; only a later @ separates a version.

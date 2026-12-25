@@ -12,25 +12,23 @@ import (
 
 // readActivityInput decodes an execution's presentation fields. display, when
 // set, renders recorded host paths as workspace paths.
-func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecutionReceipt, display func(string) string) (activityInput, error) {
+func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecutionReceipt, declared activityDeclarations, display func(string) string) (activityInput, error) {
 	input := activityInput{receipt: receipt}
 	var body []byte
 	var digest string
 	err := tx.QueryRowContext(ctx, `SELECT e.operation_id,e.scope_json,s.detail_ref,n.start_byte,n.end_byte,
- COALESCE((SELECT json_extract(c.value,'$.family') FROM json_each(d.definition_json,'$.Commands') c WHERE json_extract(c.value,'$.name')=e.native_command LIMIT 1),''),
- COALESCE(o.inline_digest,''),o.inline_body,COALESCE(parent.operation_id='program |',0)
+ COALESCE(o.inline_digest,''),o.inline_body,COALESCE(parent.operation_id=?,0)
  FROM invocation_program_executions e
- JOIN invocation_program_definitions d ON d.program_id=e.program_id AND d.definition_digest=e.definition_digest
  JOIN invocation_program_nodes n ON n.program_id=e.program_id AND n.node_id=e.node_id
  JOIN invocation_program_sources s ON s.program_id=n.program_id AND s.source_unit_id=n.source_unit_id
  LEFT JOIN invocation_program_executions parent ON parent.program_id=e.program_id AND parent.id=e.parent_execution_id
  LEFT JOIN invocation_program_outputs o ON o.program_id=e.program_id AND o.reference=CASE WHEN e.reviewed_arguments_ref<>'' THEN e.reviewed_arguments_ref ELSE e.arguments_ref END
- WHERE e.program_id=? AND e.id=?`, receipt.ProgramID, receipt.ID).Scan(&input.operation, &input.scope, &input.span.SourceRef, &input.span.StartByte, &input.span.EndByte, &input.family, &digest, &body, &input.pipeline)
+ WHERE e.program_id=? AND e.id=?`, toolcontract.ProgramConstructOperation(toolcontract.ConstructPipeline), receipt.ProgramID, receipt.ID).Scan(&input.operation, &input.scope, &input.span.SourceRef, &input.span.StartByte, &input.span.EndByte, &digest, &body, &input.pipeline)
 	if err != nil {
 		return input, err
 	}
 	if len(body) > 0 {
-		arguments, err := activityArguments(ctx, body, digest)
+		arguments, err := activityArguments(ctx, body, digest, declared, input)
 		if err != nil {
 			return input, err
 		}
@@ -40,7 +38,7 @@ func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecu
 		if input.arguments == nil {
 			input.arguments = map[string]any{}
 		}
-		input.arguments["path_targets"] = map[string]any{"read": []any{}, "write": []any{boundedActivityText(path)}}
+		toolcontract.CommandPaths{Reads: []string{}, Writes: []string{boundedActivityText(path)}}.Put(input.arguments)
 	}
 	if display != nil && input.arguments != nil {
 		displayActivityPaths(input.arguments, display)
@@ -54,15 +52,7 @@ func displayActivityPaths(arguments map[string]any, display func(string) string)
 	if path, ok := arguments["path"].(string); ok {
 		arguments["path"] = display(path)
 	}
-	targets, _ := arguments["path_targets"].(map[string]any)
-	for _, role := range []string{"read", "write"} {
-		paths, _ := targets[role].([]any)
-		for i, path := range paths {
-			if value, ok := path.(string); ok {
-				paths[i] = display(value)
-			}
-		}
-	}
+	toolcontract.MapCommandPaths(arguments, display)
 }
 
 // activityRedirect reports whether an execution is an output redirect.
@@ -75,7 +65,7 @@ func activityRedirect(input activityInput) bool {
 // reviewed inputs hold the resolved path; the host records its command as the
 // bound operator and the operator followed by the display path.
 func redirectDisplayPath(receipt api.CommandExecutionReceipt) (string, bool) {
-	if receipt.EffectMode != "publication" || !toolcontract.OutputRedirectOperator(receipt.NativeCommand) {
+	if receipt.EffectMode != toolcontract.PublicationEffectMode || !toolcontract.OutputRedirectOperator(receipt.NativeCommand) {
 		return "", false
 	}
 	path, ok := strings.CutPrefix(receipt.Command, receipt.NativeCommand+" ")
@@ -95,7 +85,7 @@ func (b *activityReadBudget) ReserveProgramState(ctx context.Context, n int64) (
 	return func() { b.used -= n }, nil
 }
 
-func activityArguments(ctx context.Context, body []byte, digest string) (map[string]any, error) {
+func activityArguments(ctx context.Context, body []byte, digest string, declared activityDeclarations, input activityInput) (map[string]any, error) {
 	budget := &activityReadBudget{}
 	value, release, err := toolcontract.RestoreReviewedOperationInputs(ctx, budget, toolcontract.LosslessOperationArgumentsV1, digest, string(body))
 	if err != nil {
@@ -109,51 +99,65 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 	defer releaseArguments()
 	// Keep only bounded presentation fields after releasing the inspection value.
 	result := map[string]any{}
-	for _, name := range []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message", "task", "focus", "bundle"} {
+	project := func(name string) {
 		if value := stringArgument(arguments, name); value != "" {
 			result[name] = boundedActivityText(value)
 		}
 	}
-	targets := map[string]any{}
-	for _, role := range []string{"read", "write"} {
-		paths := activityPaths(arguments, role)
+	for _, name := range activityArgumentNames {
+		project(name)
+	}
+	boundPaths, _ := toolcontract.CommandPathsFrom(arguments)
+	boundSlice := func(paths []string) []string {
 		if len(paths) > 16 {
 			paths = paths[:16]
 		}
-		values := make([]any, 0, len(paths))
+		out := make([]string, 0, len(paths))
 		for _, path := range paths {
-			values = append(values, boundedActivityText(path))
+			out = append(out, boundedActivityText(path))
 		}
-		targets[role] = values
+		return out
 	}
+	toolcontract.CommandPaths{
+		Reads:  boundSlice(boundPaths.Reads),
+		Writes: boundSlice(boundPaths.Writes),
+	}.Put(result)
+	// Path presence participates in entry selection.
+	input.arguments = result
+	subject := activityPresentationWith(declared, input).subject
+	if subject.Argument != "" {
+		project(subject.Argument)
+		if subject.Fallback != "" {
+			project(subject.Fallback)
+		}
+	}
+	haveQuery := false
 	options, _ := arguments["options"].([]any)
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)
-		if optionFlag(option, "--focus") {
+		if subject.Argument != "" && optionFlag(option, "--"+subject.Argument) {
 			if value := optionValue(option); value != "" {
-				result["focus"] = boundedActivityText(value)
-			}
-		}
-		if optionFlag(option, "--bundle") {
-			if value := optionValue(option); value != "" {
-				result["bundle"] = boundedActivityText(value)
+				result[subject.Argument] = boundedActivityText(value)
 			}
 		}
 		role := stringArgument(option, "value_role")
-		if role != "pattern" && role != "glob" && role != "regex" && role != "query" {
+		if haveQuery || !toolcontract.CommandValueRole(role).Subject {
 			continue
 		}
 		values, _ := option["values"].([]any)
 		if len(values) > 0 {
 			if value, ok := values[0].(string); ok {
 				result["query"] = boundedActivityText(value)
-				break
+				haveQuery = true
 			}
 		}
 	}
-	result["path_targets"] = targets
 	return result, nil
 }
+
+// activityArgumentNames are the arguments activity rows present: their
+// subjects, process target and directory.
+var activityArgumentNames = []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message"}
 
 // optionFlag reports whether the restored option spells flag, by spellings or name.
 func optionFlag(option map[string]any, flag string) bool {

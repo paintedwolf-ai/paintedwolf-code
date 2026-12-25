@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"image"
@@ -90,7 +91,7 @@ func TestRasterizeMissingAssetFailsFast(t *testing.T) {
 		t.Fatal("expected fail-fast reject for missing asset")
 	}
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "RENDER_ASSET_NOT_FOUND" {
+	if !errors.As(err, &rej) || rej.Code != policycode.RenderAssetNotFound {
 		t.Fatalf("got %#v want RENDER_ASSET_NOT_FOUND", err)
 	}
 }
@@ -224,7 +225,7 @@ func TestRasterizeRejectsCanvasOverflow(t *testing.T) {
 		Width:  1280,
 	})
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "RENDER_CANVAS_OVERFLOW" {
+	if !errors.As(err, &rej) || rej.Code != policycode.RenderCanvasOverflow {
 		t.Fatalf("got %#v want RENDER_CANVAS_OVERFLOW", err)
 	}
 	if rej.Data["content_height"] == nil || rej.Data["max_height"] == nil {
@@ -243,7 +244,7 @@ func TestRasterizeRejectsForbiddenMarkup(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "RENDER_MARKUP_FORBIDDEN" {
+	if !ok || rej.Code != policycode.RenderMarkupForbidden {
 		t.Fatalf("got %#v want RENDER_MARKUP_FORBIDDEN", err)
 	}
 }

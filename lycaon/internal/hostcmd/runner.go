@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -152,7 +153,7 @@ type Result struct {
 	SourceWindow *SourceWindow `json:"source_window,omitempty"`
 	toolcontract.LaunchDrafts
 	// GuidanceCodes classify a confinement refusal.
-	GuidanceCodes []string `json:"-"`
+	GuidanceCodes []policycode.Code `json:"-"`
 	// Observation records the confinement boundary.
 	Observation confine.Observation `json:"-"`
 }

@@ -21,10 +21,7 @@ func (gc *GuardContext) ObserveNativeOperation(operation toolcontract.BoundOpera
 	if err := operation.Definition().ValidateNativeCommands(); err != nil {
 		return err
 	}
-	if gc.Published == nil {
-		gc.Published = map[string]any{}
-	}
 	// Canonical host observations take precedence over presentation details.
-	gc.Published["paintedwolf.native_operation"] = operation.Definition().Facts().Identity
+	gc.Invocation.NativeOperation = operation.Definition().Facts().Identity
 	return nil
 }

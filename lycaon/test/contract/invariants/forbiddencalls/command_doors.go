@@ -1,28 +1,33 @@
 package forbiddencalls
 
 import (
-	"go/ast"
-	"go/types"
-	"slices"
-
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const toolsPkg = "github.com/lycaon/lycaon/internal/tools"
 
-var commandExternalStartRefs = map[string][]string{
-	"github.com/lycaon/lycaon/internal/exec": {
-		"StartPipelineAsync", "RunPipeline", "PrepareCommand",
-		"StartPrepared", "StartPreparedWith", "StartPTY",
-		"StartInOwnGroup", "StartDescriptorHelper",
-	},
-	"os/exec": {"Command", "CommandContext"},
+var commandExternalStartPkgs = []string{
+	"github.com/lycaon/lycaon/internal/exec",
+	"os/exec",
 }
 
-var commandReadCreditMethods = map[string]bool{
-	"(" + toolsPkg + ".EditorDocuments).RememberAgentRead":      true,
-	"(" + toolsPkg + ".EditorDocuments).RememberAgentReadSpans": true,
-	"(" + toolsPkg + ".EditorDocuments).RememberAgentReadBytes": true,
+var commandExternalStartTargets = []invariants.Identity{
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPipelineAsync"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "RunPipeline"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "PrepareCommand"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPrepared"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPreparedWith"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartPTY"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartInOwnGroup"},
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "StartDescriptorHelper"},
+	{Pkg: "os/exec", Name: "Command"},
+	{Pkg: "os/exec", Name: "CommandContext"},
+}
+
+var commandReadCreditTargets = []invariants.Identity{
+	{Pkg: toolsPkg, Recv: "EditorDocuments", Name: "RememberAgentRead"},
+	{Pkg: toolsPkg, Recv: "EditorDocuments", Name: "RememberAgentReadSpans"},
+	{Pkg: toolsPkg, Recv: "EditorDocuments", Name: "RememberAgentReadBytes"},
 }
 
 var commandDoors = []invariants.Invariant{{
@@ -38,16 +43,13 @@ var commandDoors = []invariants.Invariant{{
 			if f.DotImports(owner) {
 				r.Report("%s dot imports the command evidence owner", f.Rel)
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg != owner || name != "BoundDatabaseBatch" {
-					return
-				}
-				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == "internal/toolhost" && fn != nil && invariants.FuncName(fn) == "databaseOperation" {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if fn := f.EnclosingFunc(ref.Pos); f.Dir == "internal/toolhost" && fn != nil && invariants.FuncName(fn) == "databaseOperation" {
 					references++
 					return
 				}
-				r.ReportAt(sel.Pos(), "a session database batch requires the authorized database owner")
-			})
+				r.ReportAt(ref.Pos, "a session database batch requires the authorized database owner")
+			}, invariants.Identity{Pkg: owner, Name: "BoundDatabaseBatch"})
 		}
 		r.Expect(references, "session database evidence inside databaseOperation")
 	},
@@ -68,21 +70,18 @@ var commandDoors = []invariants.Invariant{{
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools/native/command") {
-			for pkg := range commandExternalStartRefs {
+			for _, pkg := range commandExternalStartPkgs {
 				if f.DotImports(pkg) {
 					r.Report("%s dot-imports %s: external process starts must route through ExternalStages.Launch", f.Rel, pkg)
 				}
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if !slices.Contains(commandExternalStartRefs[pkg], name) {
-					return
-				}
-				if fn := f.EnclosingFunc(sel.Pos()); fn != nil && invariants.FuncName(fn) == "ExternalStages.Launch" {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if fn := f.EnclosingFunc(ref.Pos); fn != nil && invariants.FuncName(fn) == "ExternalStages.Launch" {
 					return
 				}
 				r.Report("%s uses %s outside ExternalStages.Launch: external process starts must route through ExternalStages.Launch",
-					f.Site(sel.Pos()), invariants.SelectorName(sel))
-			})
+					f.Site(ref.Pos), ref.Object)
+			}, commandExternalStartTargets...)
 		}
 	},
 }, {
@@ -96,23 +95,10 @@ var commandDoors = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, pkg := range r.TypedPackages("internal/commandprogram", "internal/tools/native/command") {
 			for _, f := range pkg.Files {
-				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-					sel, ok := n.(*ast.SelectorExpr)
-					if !ok {
-						return true
-					}
-					ts := pkg.Info.Selections[sel]
-					if ts == nil {
-						return true
-					}
-					fn, ok := ts.Obj().(*types.Func)
-					if !ok || !commandReadCreditMethods[fn.FullName()] {
-						return true
-					}
+				r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 					r.Report("%s calls %s directly: Portable Command read credit must route through the tools delivery helpers",
-						f.Site(sel.Pos()), fn.FullName())
-					return true
-				})
+						f.Site(ref.Pos), ref.Object)
+				}, commandReadCreditTargets...)
 			}
 		}
 	},

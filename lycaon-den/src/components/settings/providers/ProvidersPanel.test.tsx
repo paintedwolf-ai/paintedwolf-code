@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../../api/http.ts";
 import type { ProviderMeta } from "../../../api/types.ts";
+import { MODEL_RULE_TABLE, MODEL_RULE_WARNING_REASON } from "../../../api/vocab.generated.ts";
 import { CLIENT_NOTICES } from "../../../notices/client-notices.generated.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
@@ -12,6 +13,31 @@ import { providers, kinds } from "../../../test/provider-panel-fixture.tsx";
 
 
 describe("ProvidersPanel configured actions", () => {
+  it("keeps skipped rules visible without providers and clears them after repair across settings scopes", async () => {
+    const device = createSettingsStore();
+    const settingsStore = createSettingsStore(undefined, device);
+    const warnings = Object.values(MODEL_RULE_TABLE).map((table, index) => ({
+      table, index, reason: table === MODEL_RULE_TABLE.MODEL_PROMPT_CACHE
+        ? MODEL_RULE_WARNING_REASON.EMPTY_EXACT : MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING,
+    }));
+    const client = { listProviderKinds: vi.fn().mockResolvedValue(kinds) };
+    render(() => <ProvidersPanel client={client as never} settingsStore={settingsStore}
+      providers={settingsStore.state.providers} onRemoveProvider={() => undefined} />);
+    settingsStore.actions.setModelRuleWarnings(warnings);
+    for (const rows of [[], providers]) {
+      settingsStore.actions.setProviders({ providers: rows });
+      for (const warning of warnings) {
+        const notice = await screen.findByText(MODELS_SETTINGS_COPY.ruleWarning(warning));
+        expect(notice.getAttribute("role")).toBe("status");
+      }
+    }
+    settingsStore.actions.setModelRuleWarnings([]);
+    await waitFor(() => {
+      expect(screen.getByTestId("providers-list")).toBeTruthy();
+      for (const warning of warnings) expect(screen.queryByText(MODELS_SETTINGS_COPY.ruleWarning(warning))).toBeNull();
+    });
+  });
+
   it("shows subdued catalog/discovery status without eligibility lecture", async () => {
     const openai: ProviderMeta = {
       ...providers[0]!,
@@ -25,7 +51,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([openai]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [openai] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -71,7 +97,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([unreachable]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [unreachable] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -114,7 +140,7 @@ describe("ProvidersPanel configured actions", () => {
     };
     const { getByTestId } = render(() => (
       <ProvidersPanel
-        client={{ listProviders: vi.fn().mockResolvedValue([provider]), listProviderKinds: vi.fn().mockResolvedValue(kinds) } as never}
+        client={{ listProviders: vi.fn().mockResolvedValue({ providers: [provider] }), listProviderKinds: vi.fn().mockResolvedValue(kinds) } as never}
         settingsStore={createSettingsStore({ providers: [provider] })}
         providers={[provider]}
         onRemoveProvider={() => undefined}
@@ -134,7 +160,7 @@ describe("ProvidersPanel configured actions", () => {
     const provider = providers[0]!;
     const settingsStore = createSettingsStore({ providers: [provider] });
     const client = {
-      listProviders: vi.fn().mockResolvedValue([provider]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
       listProviderKinds: vi.fn().mockResolvedValue(kinds),
       updateProvider: vi.fn().mockResolvedValue({}),
       testProvider: vi.fn().mockReturnValue(pending),
@@ -163,7 +189,7 @@ describe("ProvidersPanel configured actions", () => {
     const provider = providers[0]!;
     const settingsStore = createSettingsStore({ providers: [provider] });
     const client = {
-      listProviders: vi.fn().mockResolvedValue([provider]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
       listProviderKinds: vi.fn().mockResolvedValue(kinds),
       deleteProviderCredential: vi.fn().mockResolvedValue({}),
       refreshProviderModels: vi.fn().mockReturnValue(pending),
@@ -198,7 +224,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([noTools]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [noTools] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -237,6 +263,7 @@ describe("ProvidersPanel configured actions", () => {
       configured: true,
       ready_to_assign: true,
       credential_present: false,
+      credential_source: "none",
       requires_api_key: false,
       features: {
         tool_calls: true,
@@ -250,7 +277,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([localCompat]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [localCompat] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -293,7 +320,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([rejected]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [rejected] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -329,6 +356,7 @@ describe("ProvidersPanel configured actions", () => {
       configured: true,
       ready_to_assign: false,
       credential_present: true,
+      credential_source: "stored",
       requires_api_key: true,
       features: {
         tool_calls: true,
@@ -344,7 +372,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([emptyConfigured]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [emptyConfigured] }),
             listProviderKinds: vi.fn().mockResolvedValue([
               {
                 kind: "gemini",
@@ -386,6 +414,7 @@ describe("ProvidersPanel configured actions", () => {
       configured: true,
       ready_to_assign: true,
       credential_present: true,
+      credential_source: "stored",
       requires_api_key: true,
       features: {
         tool_calls: true,
@@ -410,7 +439,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([gemini]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [gemini] }),
             listProviderKinds: vi.fn().mockResolvedValue([
               {
                 kind: "gemini",
@@ -462,7 +491,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             deleteProviderCredential,
             deleteProvider,
@@ -500,7 +529,7 @@ describe("ProvidersPanel configured actions", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([providers[0]!]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [providers[0]!] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             deleteProviderCredential,
             deleteProvider,
@@ -539,7 +568,7 @@ describe("ProvidersPanel model refresh on a dead network", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([openai]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [openai] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -650,7 +679,7 @@ describe("ProvidersPanel model refresh on a dead network", () => {
       },
     };
     let current = initialOpenRouter;
-    const listProviders = vi.fn(async () => [current]);
+    const listProviders = vi.fn(async () => ({ providers: [current] }));
     const testProvider = vi.fn(async () => {
       current = rejectedOpenRouter;
       return {

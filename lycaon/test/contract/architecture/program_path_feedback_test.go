@@ -47,7 +47,7 @@ func TestProgramPathFeedbackPreservesTypedRefusal(t *testing.T) {
 		}
 		result, err := paths.Invoke(t.Context(), commandprogram.OperationRequest{Invocation: invocation, OperationID: fixture.command, Statement: statement, Argv: argv}, commandprogram.Streams{Output: &stdout})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != fixture.code {
+		if !errors.As(err, &reject) || reject.Code.String() != fixture.code {
 			t.Fatalf("expected typed %s refusal, got %v", fixture.code, err)
 		}
 		contractcheck.FailErr(t, "validate refused producer", result.Validate())
@@ -60,7 +60,7 @@ func TestProgramPathFeedbackPreservesTypedRefusal(t *testing.T) {
 		if fixture.code == "COMMAND_LIMIT_EXCEEDED" && (reject.Data["limit_id"] != "argument_bytes" || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(131072) || reject.Data["observed"] != int64(131073)) {
 			t.Fatalf("typed resource bound lost: %+v", reject.Data)
 		}
-		rendered, err := formatter.Format(reject.Code, reject.Data)
+		rendered, err := formatter.Format(reject.Code.String(), reject.Data)
 		contractcheck.FailErr(t, "render actual path refusal", err)
 		if !strings.Contains(rendered, "Code: "+fixture.code) {
 			t.Fatalf("rendered refusal lost its code: %s", rendered)

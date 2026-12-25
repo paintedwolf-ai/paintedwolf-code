@@ -141,27 +141,6 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 	return false
 }
 
-// crossesNamedFloor reports whether moving oldPath to newPath crosses the
-// boundary of any NamedFloor.
-func (f creationFloors) crossesNamedFloor(oldPath, newPath string) bool {
-	for _, n := range f.names {
-		if atOrUnderFold(oldPath, n.Below) != atOrUnderFold(newPath, n.Below) {
-			return true
-		}
-	}
-	return false
-}
-
-// isNamedFloorBase reports whether name matches any NamedFloor basename.
-func (f creationFloors) isNamedFloorBase(name string) bool {
-	for _, n := range f.names {
-		if strings.EqualFold(name, n.Name) {
-			return true
-		}
-	}
-	return false
-}
-
 // granted reports an approved write at or above path inside protected p.
 func (f creationFloors) granted(path, p string) bool {
 	for _, g := range f.grants {
