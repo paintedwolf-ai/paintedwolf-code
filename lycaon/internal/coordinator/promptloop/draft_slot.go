@@ -50,6 +50,22 @@ func (st *promptLoopTurnState) closeCoordinatorDraftSlot(messageID string) {
 	st.draftSlotSeq = 0
 }
 
+// releaseOvertakenDraft withdraws the open draft once the next reply reads a
+// row stored after it. The reply would take the draft's place and so change
+// places with that row. A row bound to the draft is read before it.
+func (l *turnNudges) releaseOvertakenDraft(ctx context.Context, sessionID string, st *promptLoopTurnState, history []api.Message) error {
+	if st == nil || !st.draftSlotAppended {
+		return nil
+	}
+	for _, msg := range api.DropDerivedMidTurnNotes(history) {
+		if msg.Ord > st.draftSlotOrd && msg.ID != st.draftSlotID && api.IsPromptHistoryMessage(msg) &&
+			api.DraftRecoveryTarget(msg) != st.draftSlotID {
+			return l.withdrawCoordinatorDraft(ctx, sessionID, st, "")
+		}
+	}
+	return nil
+}
+
 func (st *promptLoopTurnState) usesCoordinatorDraftSlot(assistantMessageID string) bool {
 	if st == nil || st.draftSlotID == "" {
 		return false
@@ -119,5 +135,6 @@ func (l *turnNudges) withdrawCoordinatorDraft(
 	if err := l.Projection.Deps.UpdateMessage(ctx, sessionID, st.draftSlotID, patch); err != nil {
 		return err
 	}
-	return l.closeCoordinatorDraftSlot(ctx, sessionID, st, st.draftSlotID)
+	st.closeCoordinatorDraftSlot(st.draftSlotID)
+	return nil
 }

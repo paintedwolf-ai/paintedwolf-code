@@ -76,6 +76,9 @@ func (l *turnCloseout) emitAssembledCloseout(
 	}
 	report = guidance.BindCloseoutPresentArtifacts(report, history)
 
+	if err := l.Nudges.releaseOvertakenDraft(ctx, sessionID, st, history); err != nil {
+		return out, err
+	}
 	msgID := ""
 	if st != nil && st.draftSlotAppended {
 		msgID = st.draftSlotID
@@ -161,9 +164,7 @@ func (l *turnCloseout) emitAssembledCloseout(
 		}
 	}
 	if st != nil {
-		if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-			return out, err
-		}
+		st.closeCoordinatorDraftSlot(committed.ID)
 		st.lastAssistantID = committed.ID
 		st.lastAssistantContent = committed.Content
 		st.turnEndedGuidanceReject = false

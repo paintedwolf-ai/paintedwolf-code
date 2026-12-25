@@ -53,9 +53,6 @@ func (l *turnNudges) replaceUnsentNudges(
 			out = append(out, msg)
 			continue
 		}
-		if dropDeferredUserNudge(st, msg.ID) {
-			continue
-		}
 		if err := l.withdrawHostRow(ctx, sessionID, &msg); err != nil {
 			return nil, err
 		}
@@ -70,17 +67,4 @@ func (l *turnNudges) withdrawHostRow(ctx context.Context, sessionID string, msg 
 		return nil
 	}
 	return l.Projection.Deps.UpdateMessage(ctx, sessionID, msg.ID, *msg)
-}
-
-func dropDeferredUserNudge(st *promptLoopTurnState, id string) bool {
-	if st == nil || id == "" {
-		return false
-	}
-	for i := range st.deferredUserNudges {
-		if st.deferredUserNudges[i].ID == id {
-			st.deferredUserNudges = append(st.deferredUserNudges[:i], st.deferredUserNudges[i+1:]...)
-			return true
-		}
-	}
-	return false
 }

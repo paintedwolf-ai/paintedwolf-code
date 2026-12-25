@@ -11,8 +11,9 @@ func ReplacesGuidance(newer, older Message) bool {
 	if !isReplaceableGuidance(older) || !isReplaceableGuidance(newer) {
 		return false
 	}
-	signal := strings.TrimSpace(newer.HostSignalID)
-	return (signal != "" && strings.TrimSpace(older.HostSignalID) == signal) ||
+	_, signal, _ := ParseHostSignal(strings.TrimSpace(newer.HostSignalID))
+	_, olderSignal, _ := ParseHostSignal(strings.TrimSpace(older.HostSignalID))
+	return (signal != "" && olderSignal == signal) ||
 		(IsActiveRepair(newer) && IsActiveRepair(older))
 }
 

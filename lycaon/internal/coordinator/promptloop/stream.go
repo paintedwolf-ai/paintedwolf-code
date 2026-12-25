@@ -52,6 +52,9 @@ func (l *modelTurn) runAssistantStreamTurn(
 	modelIteration := nextModelIteration(st)
 	messageID := uuid.NewString()
 	if st != nil && coordinatorDraftSlotEligible(sess, profileID) {
+		if err := l.Nudges.releaseOvertakenDraft(ctx, sessionID, st, history); err != nil {
+			return api.Message{}, nil, err
+		}
 		messageID = st.ensureCoordinatorDraftSlot()
 	}
 	outputID := uuid.NewString()

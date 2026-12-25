@@ -238,9 +238,7 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 			break
 		}
 	}
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	l.completeCloseout(ctx, sessionID, st)
 	if committed.Grounding != nil && committed.Grounding.Traced {
 		l.maybeNotifyGroundedSynthesisAccepted(ctx, sess, sessionID, surfaceID, workersIdleForSynthesis(l.Context, ctx, sess))
@@ -310,7 +308,9 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	if err != nil {
 		return out, err
 	}
-	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{Content: nudge, SignalID: string(budget.kick)}, "", st)
+	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{
+		DraftID: closeoutDraftSlotID(st, assistantMessageID), Content: nudge, SignalID: string(budget.kick),
+	}, "", st)
 	if err != nil {
 		return out, err
 	}

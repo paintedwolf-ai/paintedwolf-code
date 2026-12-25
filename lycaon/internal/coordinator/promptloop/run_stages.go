@@ -69,8 +69,6 @@ type turnStreamState struct {
 	observePrompt        func(inject.CoordinatorTurnFrame)
 	lastAssistantID      string
 	lastAssistantContent string
-	// deferredUserNudges flush when the draft slot closes.
-	deferredUserNudges []api.Message
 	// carriedThrough is the last history row a request has carried.
 	carriedThrough  string
 	turnsRanThisRun int
@@ -337,9 +335,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		return out, err
 	}
 	st.history[len(st.history)-1] = committed
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	if st.proseTurn(sess, step, maxIter) {
 		st.proseFinishDelivered = true
 	}
@@ -388,7 +384,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		st.noteBatchLifecycle(judgeBatch(l.Context.Deps.Tools, st.history, assistantMsg.ID))
 	} else if batchProgress.Blocked {
 		if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, completion.ToolArgsDiagnostics); repeatErr != nil {
-			_ = l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID)
+			st.closeCoordinatorDraftSlot(assistantMsg.ID)
 			return out, repeatErr
 		}
 		code, tool := batchRejectCode(st.history, assistantMsg.ID)
@@ -399,9 +395,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		}
 	}
 	// Close the slot; the next model turn opens a fresh one.
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID); err != nil {
-		return out, err
-	}
+	st.closeCoordinatorDraftSlot(assistantMsg.ID)
 	if sess != nil && sess.IsWorkerChild() && batchHasUnsettledOwner(st.history, assistantMsg.ID) {
 		return out, ErrOwnerUnsettled
 	}
@@ -468,9 +462,7 @@ func (l *turnCloseout) applyAcceptedCloseoutReport(
 	}
 	if !commitOut.committed {
 		st.turnEndedGuidanceReject = true
-		if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, st.draftSlotID); err != nil {
-			return out, err
-		}
+		st.closeCoordinatorDraftSlot(st.draftSlotID)
 		out.breakLoop = true
 		out.exit = loopExitCompleted
 		return out, nil
@@ -562,9 +554,6 @@ func (l *PromptLoop) finalizePromptLoopRun(
 	}
 
 	if err := l.Nudges.maybeWithdrawCoordinatorDraft(ctx, sess, sessionID, st); err != nil {
-		return nil, err
-	}
-	if err := l.Nudges.flushDeferredUserNudges(ctx, sessionID, st); err != nil {
 		return nil, err
 	}
 	if err := l.Inbox.takePolicyFeedback(ctx, sessionID, st); err != nil {
