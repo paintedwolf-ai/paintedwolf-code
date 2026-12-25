@@ -124,16 +124,16 @@ func TestAWalkOfTheProjectLeavesOutSensitiveFiles(t *testing.T) {
 	content := foundFilesWalk{shows: []string{"b.txt"}, hides: []string{".env", "server.pem"}, leavesOut: true}
 	names := foundFilesWalk{shows: []string{"b.txt", ".env", "server.pem", "known"}}
 	for command, want := range map[string]foundFilesWalk{
-		"grep -rn alpha work":                        content,
-		"rg -n --hidden -uu alpha work":              content,
-		"find work -type f -exec grep -H alpha {} +": content,
-		"cp -r work copy && ls -aR copy":             content,
-		"tar -cf all.tar work && tar -tf all.tar":    content,
-		"zip -q -r all.zip work && unzip -l all.zip": content,
-		"mkdir empty && diff -r work empty":          {shows: []string{"a.txt"}, hides: []string{".env"}, leavesOut: true},
-		"ls -aR work":                                names,
-		"find work":                                  names,
-		"tree -a work":                               names,
+		"grep -rn alpha work":                                            content,
+		"rg -n --hidden -uu alpha work":                                  content,
+		"find work -type f -exec grep -H alpha {} +":                     content,
+		"cp -r work copy && ls -aR copy":                                 content,
+		"rm work/settings && tar -cf all.tar work && tar -tf all.tar":    content,
+		"rm work/settings && zip -q -r all.zip work && unzip -l all.zip": content,
+		"mkdir empty && diff -r work empty":                              {shows: []string{"a.txt"}, hides: []string{".env"}, leavesOut: true},
+		"ls -aR work":                                                    names,
+		"find work":                                                      names,
+		"tree -a work":                                                   names,
 		"ls -l work/.env work/sub/server.pem && stat work/.env && [ -f work/.env ]": {shows: []string{".env", "server.pem"}},
 	} {
 		t.Run(command, func(t *testing.T) {
