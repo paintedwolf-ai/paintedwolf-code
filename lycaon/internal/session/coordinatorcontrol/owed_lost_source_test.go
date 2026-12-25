@@ -79,9 +79,9 @@ func TestOwedListPerRowWorkerStandings(t *testing.T) {
 	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id IN ('job-good', 'job-bad')`)
 	testutil.FailErr(t, "mark jobs", err)
 	testdbseed.InsertWorkerRound(t, database, "job-good")
-	testdbseed.InsertWorkerRound(t, database, "job-bad")
 	_, err = database.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:00:02Z' WHERE job_id = 'job-good'`)
 	testutil.FailErr(t, "settle good round", err)
+	testdbseed.InsertWorkerRound(t, database, "job-bad")
 
 	tx, err := database.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin", err)
