@@ -55,10 +55,21 @@ type PTYOpts struct {
 type PTY interface {
 	io.ReadWriteCloser
 	Resize(size WinSize) error
+	// Reader describes what reads the terminal now.
+	Reader() (PTYReader, error)
 	Wait() error
 	Kill()
 	Pid() int
 	Cmd() *exec.Cmd
+}
+
+// PTYReader is what reads a terminal at one moment.
+type PTYReader struct {
+	// Group is the process group in front.
+	Group int
+	// LineMode reports that the terminal collects input into whole lines. Programs
+	// that act on single keys, and shells at their prompt, turn it off.
+	LineMode bool
 }
 
 // ptySession is the shared concrete PTY handle.

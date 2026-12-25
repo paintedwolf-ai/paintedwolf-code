@@ -4,11 +4,64 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
+
+// Typing returns the unfinished line of a running terminal.
+func (r *Terminal) Typing(sessionID, handle string) hitl.HeldTyping {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return hitl.HeldTyping{}
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if !proc.running {
+		proc.typing = hitl.HeldTyping{}
+	}
+	return proc.typing
+}
+
+// MayReachShell reports whether a shell may read what is typed now. It may not
+// only while another program takes single keys: input for a program that reads
+// whole lines stays in the terminal for the shell when that program ends. What
+// cannot be read, as right after a program ended, counts as a shell.
+func (r *Terminal) MayReachShell(sessionID, handle string) bool {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return true
+	}
+	r.jobs.mu.Lock()
+	pty := proc.pty
+	r.jobs.mu.Unlock()
+	if pty == nil {
+		return true
+	}
+	reader, err := pty.Reader()
+	if err != nil || reader.LineMode {
+		return true
+	}
+	programs, err := osprocess.GroupCommands(reader.Group)
+	return err != nil || !slices.ContainsFunc(programs, func(name string) bool { return !commandsurface.IsShell(name) })
+}
+
+// HoldTyping records the unfinished line a write leaves behind.
+func (r *Terminal) HoldTyping(sessionID, handle string, typing hitl.HeldTyping) error {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return err
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc.typing = typing
+	return nil
+}
 
 // WritePTY writes bytes to the pty main of a live handle.
 func (r *Terminal) WritePTY(sessionID, handle string, data []byte) error {

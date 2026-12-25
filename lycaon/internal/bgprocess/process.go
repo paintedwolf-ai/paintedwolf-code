@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -111,8 +112,10 @@ type processIOState struct {
 	buffer        *RingBuffer
 	pty           exec.PTY
 	ptyOutputDone chan struct{}
-	eventCtx      context.Context
-	readCursor    int64
+	// typing is the line the program has not been sent an Enter for.
+	typing     hitl.HeldTyping
+	eventCtx   context.Context
+	readCursor int64
 	// screen tracks terminal state without advancing readCursor.
 	screen      *ptyScreen
 	finalScreen *ScreenSnapshot

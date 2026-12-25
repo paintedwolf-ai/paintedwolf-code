@@ -198,7 +198,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	defer func() {
 		if m != nil && sess != nil && raised.Succeeded() && facts.Succeeded() {
 			var candidateFacts guidance.ToolResultFacts
-			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, output, delivered)
+			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, raised.Typed, output, delivered)
 			facts = facts.Then(candidateFacts)
 		}
 	}()

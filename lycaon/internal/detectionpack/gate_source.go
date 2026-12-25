@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
-	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -62,7 +61,7 @@ func (s *GateSource) MatchAction(action hitl.ProposedAction, posture gate.Postur
 
 // observationFor builds the synthetic event matched by detection rules.
 func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservation {
-	rawCommand := CommandTextForTool(action.Invocation.Tool, action.Invocation.Args)
+	rawCommand := commandTextForAction(action.Invocation)
 	semantics := s.semantics.Resolve(action.Invocation.Tool, action.Resources.ApprovalCategory, action.Resources.ApprovalSubject, action.Invocation.Args)
 	sockets := make([]SocketObservation, 0, len(action.Sockets.SocketGrants))
 	for _, grant := range action.Sockets.SocketGrants {
@@ -78,7 +77,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		sockets = append(sockets, observation)
 	}
 	// Structured argv preserves the executor's process boundaries.
-	plan, _ := commandsurface.PlanGroups(action.Invocation.Args)
+	plan := commandPlan(action.Invocation)
 	roots := effectReachRoots(action.Execution.Contained)
 	var processes []commandProcess
 	if len(action.Invocation.BoundStages) == 0 {

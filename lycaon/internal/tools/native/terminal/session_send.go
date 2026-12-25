@@ -70,6 +70,19 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", toolrejection.HeldHandOffReject("terminal_send", err)
 		}
+		if typed := tctx.Invocation.Typed; typed != nil {
+			// Read again at the write: the program may have ended during a review.
+			if typed.RunsChanged && bg.Terminal.MayReachShell(tctx.Identity.SessionID, in.ID) {
+				return "", &toolrejection.ToolReject{Code: policycode.TerminalLineUnknown}
+			}
+			if tctx.Effects.Out != nil {
+				tctx.Effects.Out.Facts.Typed = typed
+			}
+			// Held before the write: a write that fails may still have typed a part.
+			if err := bg.Terminal.HoldTyping(tctx.Identity.SessionID, in.ID, typed.Next); err != nil {
+				return "", mapTerminalLifecycleReject(err, in.ID)
+			}
+		}
 		n, err := bg.Terminal.WritePTYCount(tctx.Identity.SessionID, in.ID, input.Bytes())
 		ack(n)
 		if err != nil {

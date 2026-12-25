@@ -50,11 +50,13 @@ type ProposedAction struct {
 
 // ActionInvocation captures tool invocation facts.
 type ActionInvocation struct {
-	NativeInputs  *NativeActionInputs `json:"-"`
-	BoundStages   []toolcontract.ExecutionStage
-	Tool          string
-	EntryTool     string // the program entry that reached Tool; tool rules match either
-	Args          map[string]any
+	NativeInputs *NativeActionInputs `json:"-"`
+	BoundStages  []toolcontract.ExecutionStage
+	Tool         string
+	EntryTool    string // the program entry that reached Tool; tool rules match either
+	Args         map[string]any
+	// Typed joins terminal input to the line it continues.
+	Typed         *TypedAction `json:"-"`
 	Files         []string
 	ResolvedFiles []string
 	// NativePathTargets are the bound command owner's file operands. A present
@@ -220,7 +222,9 @@ type ActionMutations struct {
 
 // ActionPresentation captures card presentation facts.
 type ActionPresentation struct {
-	Command          string
+	Command string
+	// CommandBefore is the start of Command that earlier calls typed.
+	CommandBefore    string
 	PresentationTool string
 	EstimatedImpact  string
 }

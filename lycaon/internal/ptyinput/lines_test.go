@@ -40,23 +40,14 @@ func TestDecodeLinesRendersTypedCommands(t *testing.T) {
 	}
 }
 
-// An unknown token rejects at the handler. The projection still renders the text
-// around it, so a payload cannot dodge matching by appending one bad token.
-func TestDecodeLinesRendersAroundUnknownToken(t *testing.T) {
+// Text between the control tokens never decides which lines are judged: neither
+// braces that name no token nor the length of what was typed before.
+func TestDecodeLinesFindsTheLineBehindAnyText(t *testing.T) {
 	t.Parallel()
-	got := DecodeLines("aws s3 rb s3://old{F1}")
-	if len(got) != 1 || !strings.HasPrefix(got[0], "aws s3 rb s3://old") {
-		t.Fatalf("DecodeLines = %q, want the literal text preserved", got)
-	}
-}
-
-func TestDecodeLinesBoundsOutput(t *testing.T) {
-	t.Parallel()
-	if got := DecodeLines(strings.Repeat("ls\n", maxLines+50)); len(got) != maxLines {
-		t.Fatalf("line count = %d, want %d", len(got), maxLines)
-	}
-	got := DecodeLines(strings.Repeat("a", maxLineBytes+500))
-	if len(got) != 1 || len(got[0]) != maxLineBytes {
-		t.Fatalf("line bytes = %d, want %d", len(got[0]), maxLineBytes)
+	for _, before := range []string{"echo {F1}", "echo {", "echo {}", "echo {{x:1}}", strings.Repeat("ls\n", 400), strings.Repeat("a", 20000)} {
+		got := DecodeLines(before + "{Enter}aws s3 rb s3://old{Enter}")
+		if len(got) < 2 || got[len(got)-1] != "aws s3 rb s3://old" {
+			t.Errorf("the last line is lost behind %d bytes starting %q", len(before), before[:min(len(before), 12)])
+		}
 	}
 }
