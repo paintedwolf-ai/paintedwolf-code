@@ -158,7 +158,7 @@ func TestToolFeedbackInvocationStatesAndSourceEvidence(t *testing.T) {
 			}
 			testutil.FailErr(t, "decode invocation", json.Unmarshal([]byte(parts[0].Content), &payload))
 			got := payload.Invocation
-			if got.Status != status || !got.Invoked || got.SourceVerdict != "failed" || got.SourceRevision != "revision" || got.SourceRootDigest != "root" {
+			if got.Status != status || !got.WasInvoked() || got.SourceVerdict != "failed" || got.SourceRevision != "revision" || got.SourceRootDigest != "root" {
 				t.Fatalf("result text replaced receipt: %+v", got)
 			}
 			projected := projectOne(t, message)

@@ -30,10 +30,11 @@ func TestCanceledToolRunKeepsInterruptionFactsAndOutput(t *testing.T) {
 				},
 				output: "partial output", runErr: fmt.Errorf("waiting for result: %w", context.Canceled), startedAt: time.Now(),
 			})
+			wantRetryable := contract.Recovery() == toolcontract.RecoveryNone
 			if run.reject != nil || run.failure == nil || run.failure.Code != policycode.ToolOwnerInterrupted.String() ||
-				run.failure.Class != "interrupted" || !run.failure.Retryable || !run.invoked ||
+				run.failure.Class != "interrupted" || run.failure.Retryable != wantRetryable || run.invoked || !run.invokedUnknown ||
 				run.facts.Resolution() != api.ToolResultOutcomeError || run.facts.PrimaryCode().String() != policycode.ToolOwnerInterrupted.String() {
-				t.Fatalf("canceled result lost interruption: failure=%+v facts=%+v", run.failure, run.facts)
+				t.Fatalf("canceled result lost interruption: failure=%+v invoked=%v unknown=%v facts=%+v", run.failure, run.invoked, run.invokedUnknown, run.facts)
 			}
 			if run.content != "partial output\nwaiting for result: context canceled" {
 				t.Fatalf("result lost partial output: %q", run.content)
