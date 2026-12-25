@@ -350,6 +350,11 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		s.responses.InvalidField(w, "destination", "invalid investigation transfer")
 		return
 	}
+	end, ok := s.beginDatabaseOperation(w, session.ID, req.OperationID)
+	if !ok {
+		return
+	}
+	defer end()
 	var choice investigationChoice
 	var unread error
 	matched := false

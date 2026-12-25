@@ -55,10 +55,8 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 			deny()
 		}
 	}
-	if sess.Mode == wire.SessionModeAsk {
-		deny()
-		return
-	}
+	// Losing the view of a database settles nothing about a commit made in it.
+	unavailable := func() { fail(workspace.ErrUnavailable) }
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	maxWire := int64(base64.StdEncoding.EncodedLen(shell.ImageBytes)) + 4096
 	n := r.ContentLength
@@ -82,9 +80,20 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		s.responses.DecodeError(w, r, err)
 		return
 	}
+	if sess.Mode == wire.SessionModeAsk {
+		unavailable()
+		return
+	}
 	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength || len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
 		deny()
 		return
+	}
+	if req.Mode != "inspect" {
+		end, ok := s.beginDatabaseOperation(w, sess.ID, req.OperationID)
+		if !ok {
+			return
+		}
+		defer end()
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(req.Image)
 	if err != nil || len(data) > shell.ImageBytes {
@@ -110,7 +119,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		}
 	}
 	if entry.Key == "" {
-		deny()
+		unavailable()
 		return
 	}
 	// Reserve the response before any publication. Export bodies carry
