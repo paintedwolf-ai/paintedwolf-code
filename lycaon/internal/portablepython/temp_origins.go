@@ -61,12 +61,22 @@ func (o *tempOrigins) Moved(from, to string, folder bool) {
 	defer o.mu.Unlock()
 	o.record(evidence.FileChange{Kind: evidence.FileMoved, Path: to, From: []string{from}, Folder: folder})
 	delete(o.written, to)
+	fromSlash := filepath.ToSlash(from)
 	for path, kind := range maps.Clone(o.written) {
-		if inside, ok := strings.CutPrefix(path+"/", from+"/"); ok {
+		if inside, ok := cutTempPathPrefix(path, fromSlash); ok {
 			delete(o.written, path)
-			o.written[filepath.Join(to, inside)] = kind
+			o.written[filepath.Join(to, filepath.FromSlash(inside))] = kind
 		}
 	}
+}
+
+func cutTempPathPrefix(path, fromSlash string) (string, bool) {
+	pathSlash := strings.ReplaceAll(path, `\`, "/")
+	fromSlash = strings.ReplaceAll(fromSlash, `\`, "/")
+	if pathSlash == fromSlash {
+		return "", true
+	}
+	return strings.CutPrefix(pathSlash, fromSlash+"/")
 }
 
 func (o *tempOrigins) Removed(name string, folder bool) {

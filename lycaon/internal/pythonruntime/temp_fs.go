@@ -136,8 +136,10 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 	if err != nil {
 		return nil, osErrToSysErrno(err)
 	}
+	var info os.FileInfo
 	if isWrite {
-		info, serr := of.Stat()
+		var serr error
+		info, serr = of.Stat()
 		if serr != nil {
 			_ = of.Close()
 			return nil, osErrToSysErrno(serr)
@@ -158,8 +160,13 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 		}
 	}
 	if f.Files != nil {
-		written := osFlag&(os.O_WRONLY|os.O_RDWR) != 0
-		f.Files.Opened(rel, osFlag&os.O_WRONLY == 0, written, wantTrunc)
+		if info == nil {
+			info, _ = of.Stat()
+		}
+		if info == nil || !info.IsDir() {
+			written := osFlag&(os.O_WRONLY|os.O_RDWR) != 0
+			f.Files.Opened(rel, osFlag&os.O_WRONLY == 0, written, wantTrunc)
+		}
 	}
 	return &confinedTempFile{fs: f, f: of, rel: rel, readOnly: f.readOnly}, 0
 }

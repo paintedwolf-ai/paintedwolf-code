@@ -619,3 +619,47 @@ func TestInvocationMountValidationAndDefaults(t *testing.T) {
 		t.Fatalf("expected default NamespaceWorkspace, got %+v", mounts)
 	}
 }
+
+type recordingTempObserver struct {
+	opened []string
+}
+
+func (r *recordingTempObserver) Opened(path string, _, _, _ bool) { r.opened = append(r.opened, path) }
+func (r *recordingTempObserver) Moved(_, _ string, _ bool)        {}
+func (r *recordingTempObserver) Removed(_ string, _ bool)         {}
+
+func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "note.txt"), []byte("hi"), 0o600); err != nil {
+		t.Fatalf("write note.txt: %v", err)
+	}
+	tfs, err := NewConfinedTempFS(dir, false, nil)
+	if err != nil {
+		t.Fatalf("NewConfinedTempFS: %v", err)
+	}
+	defer func() { _ = tfs.Close() }()
+	obs := &recordingTempObserver{}
+	tfs.Files = obs
+
+	df, errno := tfs.OpenFile("sub", experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("open dir sub: errno=%v", errno)
+	}
+	_ = df.Close()
+	if len(obs.opened) != 0 {
+		t.Fatalf("opening directory reported to observer: %v", obs.opened)
+	}
+
+	ff, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("open file sub/note.txt: errno=%v", errno)
+	}
+	_ = ff.Close()
+	if len(obs.opened) != 1 || obs.opened[0] != "sub/note.txt" {
+		t.Fatalf("opening regular file reported %v, want [sub/note.txt]", obs.opened)
+	}
+}
