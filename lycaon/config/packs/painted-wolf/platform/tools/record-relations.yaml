@@ -212,6 +212,7 @@ relations:
     completeness: retained_body
     fields:
       - { field: command.commandOutputResult.settled_processes, column: settled_processes }
+      - { field: confine.Report.sandbox_refusals_lost, column: sandbox_refusals_omitted }
       - { field: confine.Report.sandbox_refusal_witness, column: refusal_witness }
       - { field: confine.Report.remote_package_execution, column: remote_package_environment }
       - { field: confine.RemotePackageExecutionBoundary.environment, column: remote_package_environment }

@@ -87,8 +87,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
-	gone, err := s.notRetained(ctx, req, retained)
-	return outputRows(got), append(gaps, gone...), err
+	return outputRows(got), append(gaps, seen.notRetained(req, retained, s.outputMissing(req))...), nil
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
@@ -141,20 +140,18 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 	return gaps
 }
 
-// notRetained counts the session's ended commands whose job this host no longer
-// holds. It reads after the jobs, so a run that ends meanwhile is not missed.
-func (s *source) notRetained(ctx context.Context, req recordrelations.Request, retained []string) ([]recordrelations.Incomplete, error) {
-	var tasks []processruns.Task
-	live, _ := s.Jobs.LiveRuns(s.SessionID)
-	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
-		tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live)
-		return err
-	})
+// notRetained counts the commands in the statement's view whose job this host
+// no longer holds, except those that missing says the read lacks nothing of.
+func (l look) notRetained(req recordrelations.Request, retained []string, missing func(taskID string) bool) []recordrelations.Incomplete {
 	wanted := pinned(req, "task_id")
 	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
-	for _, task := range tasks {
-		if task.State != processruns.TaskDone || task.SubState == processruns.SubStateUnavailable ||
-			slices.Contains(retained, task.ID) || len(wanted) > 0 && !slices.Contains(wanted, task.ID) {
+	for _, task := range l.tasks {
+		// A command no job was seen of has not started yet.
+		if _, held := l.live[task.ID]; !held && task.State != processruns.TaskDone {
+			continue
+		}
+		if task.SubState == processruns.SubStateUnavailable || slices.Contains(retained, task.ID) ||
+			len(wanted) > 0 && !slices.Contains(wanted, task.ID) || !missing(task.ID) {
 			continue
 		}
 		gone.Count++
@@ -163,36 +160,53 @@ func (s *source) notRetained(ctx context.Context, req recordrelations.Request, r
 		}
 	}
 	if gone.Count == 0 {
-		return nil, err
+		return nil
 	}
-	return []recordrelations.Incomplete{gone}, err
+	return []recordrelations.Incomplete{gone}
+}
+
+// outputMissing says whether the read asked for output of a command this host
+// has let go. A number belongs to one run of the app, so a command of an
+// earlier run lacks nothing from this run's.
+func (s *source) outputMissing(req recordrelations.Request) func(taskID string) bool {
+	first := req.Above["seq"] + 1
+	if one, ok := req.Equal["seq"].(int64); ok {
+		first = max(first, one)
+	}
+	_, thisRun := req.Equal["epoch"]
+	forgotten := s.Jobs.Output.Forgotten(s.SessionID)
+	return func(taskID string) bool {
+		last, ours := forgotten[taskID]
+		if ours {
+			return int64(last) >= first //nolint:gosec // A count of chunks fits.
+		}
+		return !thisRun
+	}
 }
 
 // confinementReader reads one relation of the retained jobs. omitted counts
 // what the host saw of a job and had no room to keep.
 func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-		// The ends are taken first: what a command reached or was refused is
-		// complete before its end can be seen.
-		if _, err := s.look(ctx); err != nil {
+		seen, err := s.look(ctx)
+		if err = cmp.Or(err, seen.confinementErr); err != nil {
 			return nil, nil, err
 		}
-		tasks, err := s.Jobs.Output.Confinements(ctx, s.SessionID, pinned(req, "task_id")...)
-		if err != nil {
-			return nil, nil, err
-		}
+		wanted := pinned(req, "task_id")
 		var rows []R
 		var gaps []recordrelations.Incomplete
-		retained := make([]string, len(tasks))
-		for i, task := range tasks {
-			retained[i] = task.TaskID
+		var retained []string
+		for _, task := range seen.confinements {
+			if len(wanted) > 0 && !slices.Contains(wanted, task.TaskID) {
+				continue
+			}
+			retained = append(retained, task.TaskID)
 			rows = append(rows, project(task)...)
 			if count := omitted(task); count > 0 {
 				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.TaskID, Count: int64(count)})
 			}
 		}
-		gone, err := s.notRetained(ctx, req, retained)
-		return rows, append(gaps, gone...), err
+		return rows, append(gaps, seen.notRetained(req, retained, func(string) bool { return true })...), nil
 	}
 }
 
@@ -223,8 +237,11 @@ func confinementRow(task bgprocess.TaskConfinement) []recordrelations.Confinemen
 		SocksProxy: flag(r.SocksProxy), ProcessControl: flag(r.ProcessControl), CredentialStore: flag(r.CredentialStore),
 		LocalListen: flag(r.ListenGranted), LocalListenPorts: list(r.ListenPorts),
 		LoopbackConnect: flag(r.LoopbackGranted), LoopbackConnectPorts: list(r.LoopbackPorts),
-		SettledProcesses: int64(task.SettledProcesses), SandboxRefusalsOmitted: int64(r.SandboxRefusalsOmitted),
-		RefusalWitness: optional(string(r.SandboxRefusalWitness)),
+		SettledProcesses: int64(task.SettledProcesses),
+		RefusalWitness:   optional(string(r.SandboxRefusalWitness)),
+	}
+	if !r.SandboxRefusalsLost {
+		row.SandboxRefusalsOmitted = new(int64(r.SandboxRefusalsOmitted))
 	}
 	if downloaded := r.RemotePackageExecution; downloaded != nil {
 		row.RemotePackageEnvironment = optional(downloaded.Environment)
@@ -241,10 +258,10 @@ func refusalRows(task bgprocess.TaskConfinement) []recordrelations.SandboxRefusa
 	return rows
 }
 
-// unlistedRefusals counts the refusals past the retained bound, and a report
-// that was lost as one.
+// unlistedRefusals counts the refusals past the listed ones, and those that
+// were lost as one.
 func unlistedRefusals(task bgprocess.TaskConfinement) int {
-	if task.RefusalsLost {
+	if task.Report.SandboxRefusalsLost {
 		return task.Report.SandboxRefusalsOmitted + 1
 	}
 	return task.Report.SandboxRefusalsOmitted

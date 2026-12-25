@@ -19,16 +19,17 @@ type TaskConfinement struct {
 	// NetworkOmitted counts connections that Network does not name.
 	NetworkOmitted int
 	Report         confine.Report
-	// RefusalsLost means reports of refusals broke off or could not be read.
-	RefusalsLost bool
+	// Refusals is how many distinct refusals were reported, before screening
+	// joins some of them, and nil when some were lost.
+	Refusals *int
 	// SettledProcesses counts processes the host ended with the job.
 	SettledProcesses int
 }
 
-// Confinements reads the session's retained jobs, or only the named handles.
-func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...string) ([]TaskConfinement, error) {
+// Confinements reads the session's retained jobs.
+func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConfinement, error) {
 	var out []TaskConfinement
-	for _, job := range r.jobs.outputJobs(sessionID, handles) {
+	for _, job := range r.jobs.outputJobs(sessionID, nil) {
 		proc := job.proc
 		r.jobs.mu.Lock()
 		confinement, running := proc.confinementLocked(), !proc.hasExit
@@ -48,7 +49,7 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 		}
 		task := TaskConfinement{TaskID: job.ID, Network: network, NetworkOmitted: omitted, SettledProcesses: settled}
 		refusals := confinement.Refusals()
-		task.Report, task.RefusalsLost = confinement.Report.WithSandboxRefusals(refusals), refusals.Lost
+		task.Refusals, task.Report = refusals.Counted(), confinement.Report.WithSandboxRefusals(refusals)
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
 		if err := screen.confinement(ctx, &task); err != nil {
 			return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
