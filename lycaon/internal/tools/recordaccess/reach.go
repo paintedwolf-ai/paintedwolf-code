@@ -19,6 +19,17 @@ type Profiles interface {
 	RecordsReach(ctx context.Context, sessionID, profileID string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool)
 }
 
+// ApprovalScope is where the approval rules on this invocation's records come
+// from. A project's own rules are found by its folder.
+func ApprovalScope(tc tools.ToolContext) hitl.ActionScope {
+	return hitl.ActionScope{
+		ProjectID:     tc.Identity.ProjectID,
+		ProjectDir:    tc.ActiveRootPath(),
+		SessionID:     tc.Identity.SessionID,
+		RootSessionID: tc.ChatSessionID(),
+	}
+}
+
 // Reach is the one decision on which host records this invocation may read.
 // SQL, Python and version files all take it from here.
 func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (recordrelations.Reach, error) {
@@ -29,11 +40,7 @@ func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (record
 	for _, kind := range recordrelations.Kinds() {
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: "sqlite3"},
-			Scope: hitl.ActionScope{
-				ProjectID:     tc.Identity.ProjectID,
-				SessionID:     tc.Identity.SessionID,
-				RootSessionID: tc.ChatSessionID(),
-			},
+			Scope:      ApprovalScope(tc),
 			Resources: hitl.ActionResources{
 				ApprovalCategory: recordrelations.ApprovalCategory,
 				ApprovalSubject:  string(kind),

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -251,11 +252,7 @@ func (e *Approvals) ApproveRecordsKinds(
 	}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: tool, EntryTool: tc.Invocation.EntryTool},
-		Scope: hitl.ActionScope{
-			ProjectID:     tc.Identity.ProjectID,
-			SessionID:     tc.Identity.SessionID,
-			RootSessionID: tc.ChatSessionID(),
-		},
+		Scope:      recordaccess.ApprovalScope(tc),
 		Resources: hitl.ActionResources{
 			ApprovalCategory: string(settings.ApprovalCategoryRecords),
 			ApprovalSubject:  subject,

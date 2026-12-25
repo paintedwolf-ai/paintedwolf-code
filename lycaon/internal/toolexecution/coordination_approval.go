@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 // coordinationAsk returns the ask of a rule on coordination records, or nil when
@@ -18,7 +19,7 @@ func (e *Approvals) coordinationAsk(ctx context.Context, tc tools.ToolContext) (
 	}
 	// The action names no tool: a rule on the tool is no rule on the records.
 	result, err := e.approvalGate.Evaluate(ctx, hitl.ProposedAction{
-		Scope: coordinationScope(tc),
+		Scope: recordaccess.ApprovalScope(tc),
 		Resources: hitl.ActionResources{
 			ApprovalCategory: recordrelations.ApprovalCategory,
 			ApprovalSubject:  string(recordrelations.CoordinationKind),
@@ -42,7 +43,7 @@ func (e *Approvals) approveCoordination(ctx context.Context, tc tools.ToolContex
 	}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: tool, EntryTool: tc.Invocation.EntryTool, Args: args, ActionID: tc.EffectActionID()},
-		Scope:      coordinationScope(tc),
+		Scope:      recordaccess.ApprovalScope(tc),
 		Resources: hitl.ActionResources{
 			ApprovalCategory:   recordrelations.ApprovalCategory,
 			ApprovalSubject:    string(recordrelations.CoordinationKind),
@@ -64,13 +65,4 @@ func (e *Approvals) approveCoordination(ctx context.Context, tc tools.ToolContex
 		return err
 	}
 	return e.settleApproval(ctx, action, final)
-}
-
-func coordinationScope(tc tools.ToolContext) hitl.ActionScope {
-	return hitl.ActionScope{
-		ProjectID:     tc.Identity.ProjectID,
-		ProjectDir:    tc.ActiveRootPath(),
-		SessionID:     tc.Identity.SessionID,
-		RootSessionID: tc.ChatSessionID(),
-	}
 }
