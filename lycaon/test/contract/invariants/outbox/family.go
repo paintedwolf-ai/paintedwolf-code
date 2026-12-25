@@ -82,7 +82,6 @@ var silentMutators = []invariants.Exemption{
 
 	// Session and transcript rows written beside an announced transition.
 	{Key: "internal/session/store/secret_screen_generation.go:StampMessageScreenGeneration", Reason: "stamps the evidence revision a row was screened at; the content rewrite beside it goes through UpdateMessage, which announces"},
-	{Key: "internal/session/store/append.go:PatchLiveProjection", Reason: "patches the streaming draft behind stream.State.persistLiveProjection; the stream hub delivers the live projection"},
 	{Key: "internal/session/store/workspace_root_reassign.go:ReassignSessionsWorkspaceRoot", Reason: "repoints sessions at a new workspace root"},
 	{Key: "internal/session/store/rewind.go:PrepareRewind", Reason: "opens a rewind operation row"},
 	{Key: "internal/session/store/rewind.go:SetRewindPhase", Reason: "advances a rewind operation's phase"},

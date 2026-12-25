@@ -462,27 +462,6 @@ func (q *Queries) GetLatestWorkerSummaryMessage(ctx context.Context, arg GetLate
 	return i, err
 }
 
-const getMessageOrdAndDraftStatus = `-- name: GetMessageOrdAndDraftStatus :one
-SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?
-`
-
-type GetMessageOrdAndDraftStatusParams struct {
-	SessionID string `json:"session_id"`
-	ID        string `json:"id"`
-}
-
-type GetMessageOrdAndDraftStatusRow struct {
-	Ord         int64  `json:"ord"`
-	DraftStatus string `json:"draft_status"`
-}
-
-func (q *Queries) GetMessageOrdAndDraftStatus(ctx context.Context, arg GetMessageOrdAndDraftStatusParams) (GetMessageOrdAndDraftStatusRow, error) {
-	row := q.db.QueryRowContext(ctx, getMessageOrdAndDraftStatus, arg.SessionID, arg.ID)
-	var i GetMessageOrdAndDraftStatusRow
-	err := row.Scan(&i.Ord, &i.DraftStatus)
-	return i, err
-}
-
 const getMessageOrdAndTS = `-- name: GetMessageOrdAndTS :one
 SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?
 `
@@ -3411,32 +3390,6 @@ func (q *Queries) NextSessionPinRank(ctx context.Context, projectID string) (int
 	return column_1, err
 }
 
-const patchLiveProjection = `-- name: PatchLiveProjection :execrows
-UPDATE messages SET content = ?, tool_calls_json = COALESCE(?, tool_calls_json)
-WHERE session_id = ? AND id = ?
-`
-
-type PatchLiveProjectionParams struct {
-	Content       string         `json:"content"`
-	ToolCallsJson sql.NullString `json:"tool_calls_json"`
-	SessionID     string         `json:"session_id"`
-	ID            string         `json:"id"`
-}
-
-// Content always. NULL tool_calls_json leaves the column.
-func (q *Queries) PatchLiveProjection(ctx context.Context, arg PatchLiveProjectionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, patchLiveProjection,
-		arg.Content,
-		arg.ToolCallsJson,
-		arg.SessionID,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const patchMessageNavigation = `-- name: PatchMessageNavigation :exec
 UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND id = ?
 `
@@ -3679,21 +3632,6 @@ func (q *Queries) SessionSeenCrossesLatestFinish(ctx context.Context, arg Sessio
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const setMessageSeq = `-- name: SetMessageSeq :exec
-UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?
-`
-
-type SetMessageSeqParams struct {
-	Seq       int64  `json:"seq"`
-	SessionID string `json:"session_id"`
-	ID        string `json:"id"`
-}
-
-func (q *Queries) SetMessageSeq(ctx context.Context, arg SetMessageSeqParams) error {
-	_, err := q.db.ExecContext(ctx, setMessageSeq, arg.Seq, arg.SessionID, arg.ID)
-	return err
 }
 
 const setRewindOperationPhase = `-- name: SetRewindOperationPhase :execrows

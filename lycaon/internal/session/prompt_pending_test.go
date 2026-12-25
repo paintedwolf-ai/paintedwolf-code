@@ -282,7 +282,7 @@ func TestQueuedPromptDispatchesWhenRoundCompletesAfterTurnEndCheck(t *testing.T)
 	if closed.Status != store.PromptSubmissionComplete {
 		t.Fatalf("receipt status = %s, want complete once the round completes", closed.Status)
 	}
-	if draft := mgr.Resources.Queue.Snapshot(sess.ID); len(draft.QueueItems) != 0 {
+	if draft := mgr.RewindRuntime.Queue.Snapshot(sess.ID); len(draft.QueueItems) != 0 {
 		t.Fatalf("draft retained items after round-end drain: %+v", draft.QueueItems)
 	}
 
@@ -330,7 +330,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	testutil.FailErr(t, "finish turn", err)
 	row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), "queued", promptinput.Input{TurnKind: turnkind.User, Text: "queued"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt)
+	manager.RewindRuntime.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt)
 	pending := &gatedPromptPending{manager: manager, writerHeld: make(chan struct{}), queueHeld: make(chan struct{})}
 	st.SetPromptPending(pending)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -344,7 +344,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("seen update never acquired writer")
 	}
-	_, taken, claimErr := manager.Resources.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
+	_, taken, claimErr := manager.RewindRuntime.Queue.TakeNextTurn(sess.ID, func(items []api.QueueItem) error {
 		close(pending.queueHeld)
 		_, claimed, err := st.Submissions.ClaimPromptSubmission(ctx, items[0].ID)
 		if err == nil && !claimed {

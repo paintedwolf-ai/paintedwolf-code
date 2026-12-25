@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +33,7 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 			job := "job-" + parent
 			holdReason := ""
 			if status == api.WorkerStatusHeld {
-				holdReason = "pause"
+				holdReason = string(workerstate.HeldByPause)
 			}
 			_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
 				(id, project_id, parent_session_id, agent_type, status, hold_reason, prompt, brief, created_at)

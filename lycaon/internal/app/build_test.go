@@ -750,11 +750,6 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		})
 		testutil.FailErr(t, "edit transcript message", uErr)
 	})
-	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-patch-live", req, &refreshSends, "PatchLiveProjection while parked (no compaction view)", func() {
-		testutil.FailErr(t, "patch live projection with no compaction view", st.Transcript.PatchLiveProjection(
-			t.Context(), sess.ID, "msg-1", "PATCHED live projection while parked", nil,
-		))
-	})
 	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-compaction", req, &refreshSends, "compaction generation change while parked", func() {
 		testutil.FailErr(t, "bump compaction generation", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) {
 			s.CompactionGeneration++

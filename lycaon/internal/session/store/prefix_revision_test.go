@@ -123,7 +123,7 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		VerifySince: true,
 	}
 
-	// 1. Authorized suffix append + later-row PatchLiveProjection (ord > boundOrd) on st2
+	// 1. Authorized suffix append + later-row update (ord > boundOrd) on st2
 	// MUST NOT invalidate the unchanged origin prefix on st1.
 	testutil.FailErr(t, "append suffix live draft", st2.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		ID:          "m3-live",
@@ -133,21 +133,33 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		Visibility:  api.MessageVisibilityInternal,
 		DraftStatus: api.DraftStatusLive,
 	}))
-	testutil.FailErr(t, "patch later live row on st2", st2.Transcript.PatchLiveProjection(ctx, sess.ID, "m3-live", "streaming more", nil))
+	_, err = st2.Transcript.UpdateMessage(ctx, sess.ID, "m3-live", api.Message{
+		ID:          "m3-live",
+		Role:        api.MessageRoleAssistant,
+		Content:     "streaming more",
+		Visibility:  api.MessageVisibilityInternal,
+		DraftStatus: api.DraftStatusLive,
+	})
+	testutil.FailErr(t, "update later live row on st2", err)
 
 	afterLaterPatch, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
-	testutil.FailErr(t, "verify after later-row patch", err)
+	testutil.FailErr(t, "verify after later-row update", err)
 	if !afterLaterPatch.PrefixPresent || afterLaterPatch.OriginMutated || afterLaterPatch.BoundRowDigest != initial.BoundRowDigest {
-		t.Fatalf("later-row append/patch must not invalidate origin prefix: got %+v want digest %q", afterLaterPatch, initial.BoundRowDigest)
+		t.Fatalf("later-row append/update must not invalidate origin prefix: got %+v want digest %q", afterLaterPatch, initial.BoundRowDigest)
 	}
 
-	// 2. PatchLiveProjection on an ORIGIN row (m1, ord < boundOrd) via independent st2
+	// 2. Updating an ORIGIN row (m1, ord < boundOrd) via independent st2
 	// (with NO active compaction view) MUST be immediately visible to st1!
-	testutil.FailErr(t, "patch origin row on st2", st2.Transcript.PatchLiveProjection(ctx, sess.ID, "m1", "PATCHED_ORIGIN", nil))
+	_, err = st2.Transcript.UpdateMessage(ctx, sess.ID, "m1", api.Message{
+		ID:      "m1",
+		Role:    api.MessageRoleUser,
+		Content: "PATCHED_ORIGIN",
+	})
+	testutil.FailErr(t, "update origin row on st2", err)
 	afterOriginPatch, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
-	testutil.FailErr(t, "verify after cross-core origin PatchLiveProjection", err)
+	testutil.FailErr(t, "verify after cross-core origin update", err)
 	if !afterOriginPatch.OriginMutated {
-		t.Fatalf("cross-core PatchLiveProjection on origin row must set OriginMutated=true, got %+v", afterOriginPatch)
+		t.Fatalf("cross-core update on origin row must set OriginMutated=true, got %+v", afterOriginPatch)
 	}
 
 	// 3. Gapped ordinals: deleting boundOrd (m2) while higher ord (m3-live) still exists

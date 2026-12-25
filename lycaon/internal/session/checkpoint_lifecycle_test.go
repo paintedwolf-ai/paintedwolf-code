@@ -66,7 +66,7 @@ func TestDeleteSessionRemovesCheckpointsAndQueue(t *testing.T) {
 	_, err := checkpoint.Open(t.Context(), sessionID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 
-	mgr.Resources.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
+	mgr.RewindRuntime.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
 	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 1 {
 		t.Fatalf("queue before deletion = %+v, want one entry", got)
 	}

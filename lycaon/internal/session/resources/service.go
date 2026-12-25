@@ -4,7 +4,6 @@ package resources
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 )
 
@@ -14,11 +13,10 @@ type Service struct {
 	State     *TurnState
 	Tools     *ToolState
 	Authority *Authority
-	Queue     *queue.Store
 }
 
-func New(work *Work, state *TurnState, tools *ToolState, authority *Authority, queue *queue.Store) *Service {
-	s := &Service{Registry: resourcelifecycle.New(), Work: work, State: state, Tools: tools, Authority: authority, Queue: queue}
+func New(work *Work, state *TurnState, tools *ToolState, authority *Authority) *Service {
+	s := &Service{Registry: resourcelifecycle.New(), Work: work, State: state, Tools: tools, Authority: authority}
 	_ = s.Registry.Register(resourcelifecycle.ScopeSession, "session-memory", 100, s.release)
 	_ = s.Registry.RegisterDisposal(resourcelifecycle.ScopeSession, "session-coordinator", 100, func(ctx context.Context, scope resourcelifecycle.Scope) error {
 		if scope.ID != "" {
