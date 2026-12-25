@@ -197,7 +197,7 @@ func (f *failOnceProjects) Get(context.Context, string) (*project.Project, error
 func TestFinishPythonChangesWaitsWhenProjectCannotBeReadOnce(t *testing.T) {
 	ctx := t.Context()
 	svc := bundledPythonService(t)
-	sqlDB := settlementtest.Database(t, filepath.Join(t.TempDir(), "sessions.db"))
+	sqlDB := settlementtest.Database(t, t.TempDir())
 	store := portablepython.NewSettlementStore(sqlDB)
 	svc.SetSettlementStore(store)
 
