@@ -9,30 +9,21 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
-func (plan xargsPlan) replaced(inv *invocation, command commandprogram.Fields, lines [][]string) ([]commandprogram.Fields, error) {
-	placeholder := plan.placeholder.Value
-	argumentLimit, argvLimit := inv.limit("argument_bytes"), inv.limit("argv_bytes")
-	var out []commandprogram.Fields
-	for _, line := range lines {
-		item := line[0]
-		argv := commandprogram.Fields{command[0]}
-		size := int64(len(command[0].Value))
-		for _, word := range command[1:] {
-			value := strings.ReplaceAll(word.Value, placeholder, item)
-			if int64(len(value)) > argumentLimit {
-				return nil, tools.CommandLimitExceeded("argument_bytes", argumentLimit, int64(len(value)))
-			}
-			size += int64(len(value))
-			argv = append(argv, commandprogram.Field{Value: value, Span: word.Span})
+// replaced is the command with item in place of the placeholder.
+func (plan xargsPlan) replaced(inv *invocation, command commandprogram.Fields, item string) (commandprogram.Fields, error) {
+	limit := inv.limit("argument_bytes")
+	argv := commandprogram.Fields{command[0]}
+	for _, word := range command[1:] {
+		value := strings.ReplaceAll(word.Value, plan.placeholder.Value, item)
+		if int64(len(value)) > limit {
+			return nil, tools.CommandLimitExceeded("argument_bytes", limit, int64(len(value)))
 		}
-		if size > argvLimit {
-			return nil, tools.CommandLimitExceeded("argv_bytes", argvLimit, size)
-		}
-		out = append(out, argv)
+		argv = append(argv, commandprogram.Field{Value: value, Span: word.Span})
 	}
-	return out, nil
+	return argv, nil
 }
 
 // batchRun is one launched batch and its captured streams.
@@ -75,7 +66,11 @@ func (x xargsRun) settle(run *batchRun) (bool, error) {
 // trace writes the batch command line to stderr under -t.
 func (x xargsRun) trace(w io.Writer, argv commandprogram.Fields) {
 	if x.inv.flag("-t") {
-		_, _ = io.WriteString(w, strings.Join(argv.Values(), " ")+"\n")
+		words := argv.Values()
+		for i, word := range words {
+			words[i] = nativeutility.ShellEscape(word)
+		}
+		_, _ = io.WriteString(w, strings.Join(words, " ")+"\n")
 	}
 }
 
