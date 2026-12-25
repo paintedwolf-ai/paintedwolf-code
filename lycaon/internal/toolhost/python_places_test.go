@@ -235,10 +235,12 @@ func TestFinishPythonChangesWaitsWhenProjectCannotBeReadOnce(t *testing.T) {
 		Call:        portablepython.SettlementCall{ToolCallID: "call-1"},
 	}
 	step := pythondocuments.StagedFileMutation{
-		Operation:    pythondocuments.MutationCreate,
-		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "resumed.txt"},
-		Content:      []byte("saved-after-retry"),
-		BaseRevision: pythondocuments.DocumentRevision{RootID: "r1", RelPath: "resumed.txt", Absent: true},
+		Operation:        "create",
+		Target:           pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "resumed.txt"},
+		Data:             []byte("saved-after-retry"),
+		HasModifiedBytes: true,
+		Mode:             0o600,
+		BaseRevision:     pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
 	}
 	testutil.FailErr(t, "decide step", store.Decide(ctx, record, []pythondocuments.StagedFileMutation{step}))
 
