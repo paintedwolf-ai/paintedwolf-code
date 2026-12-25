@@ -124,7 +124,7 @@ it("keeps the saved worker expansions across unavailable state and Try again unt
   const host = scriptedHost({
     state: () => ({
       workers_unavailable: unavailable,
-      worker_workspaces: unavailable ? [] : [{ workspace_key: workerKey, label: "worker", state: "ready" as const, binding_job_id: "job-1", incarnation: "inc-1" }],
+      worker_workspaces: unavailable ? [] : [{ workspace_key: workerKey, worker_record_id: "w-1", binding_job_id: "job-1", label: "worker", state: "ready" as const, incarnation: "inc-1", roots: [] }],
       intent: { chat_id: chat, include_workers: true, disclosures },
     }),
   });

@@ -59,7 +59,7 @@ describe("a lookup that takes long", () => {
     vi.stubGlobal("crypto", webcrypto);
     const known: NavigationReference = { ...pending, status: "resolved", root_id: "r", entry_kind: "file" };
     const signals: AbortSignal[] = [];
-    const client = stubClient({ resolveMessageNavigation: (_sessionId, _req, signal) => {
+    const client = stubClient({ resolveMessageNavigation: (_sessionId: string, _req: unknown, signal?: AbortSignal) => {
       signals.push(signal!);
       return new Promise<MessageNavigationResponse>(() => {});
     } });

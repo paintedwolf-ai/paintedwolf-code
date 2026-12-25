@@ -121,8 +121,8 @@ func TestSourceViewAddressOutsideTheProjectNamesTheFolder(t *testing.T) {
 	// A comparison source outside the project still reports root_not_found.
 	cmpResp := callSourceViewHandler(t, server.Views.HandleCreateSourceView, p.ID, "", wire.SourceComparisonViewCreate{
 		Kind: "comparison", ClientID: "window:main", OperationID: uuid.NewString(),
-		Source: wire.SourceComparisonSource{Current: &wire.SourceComparisonFile{RootID: uuid.NewString(), Path: "missing.txt"}},
-		Intent: wire.SourceComparisonIntent{Mode: wire.SourceComparisonDisplayModeUnified},
+		Source: wire.SourceComparisonSelector{Current: &wire.CurrentComparisonSource{Kind: "current", RootID: uuid.NewString(), Path: "missing.txt"}},
+		Intent: wire.SourceComparisonIntent{Mode: "full"},
 	})
 	if code := sourceViewErrorCode(t, cmpResp, http.StatusNotFound); code != "root_not_found" {
 		t.Fatalf("detached comparison folder code=%q", code)

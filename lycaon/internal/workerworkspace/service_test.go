@@ -1090,7 +1090,7 @@ func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t 
 		JobID: badJob, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit bad round 1", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{' WHERE id = ?`, badJob)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '[]' WHERE id = ?`, badJob)
 	testutil.FailErr(t, "corrupt sibling job", err)
 
 	svc := workerworkspace.New(workerworkspace.Dependencies{
@@ -1119,7 +1119,7 @@ func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t 
 		JobID: laterJob, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit good round 2", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{' WHERE id = ?`, laterJob)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '[]' WHERE id = ?`, laterJob)
 	testutil.FailErr(t, "corrupt later round", err)
 
 	fault = nil
