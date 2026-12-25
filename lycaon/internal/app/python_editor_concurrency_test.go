@@ -260,14 +260,11 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	}
 }
 
-// seal takes away the right to change a file and its folder until the test ends.
+// seal takes away the right to save into the file's folder until the test ends.
 func seal(t *testing.T, path string) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("permission bits do not bind the superuser")
-	}
-	if err := os.Chmod(path, 0o400); err != nil && !os.IsNotExist(err) {
-		testutil.FailErr(t, "seal the file", err)
 	}
 	testutil.FailErr(t, "seal the folder", os.Chmod(filepath.Dir(path), 0o500))
 	t.Cleanup(func() { testutil.FailErr(t, "open the folder", os.Chmod(filepath.Dir(path), 0o700)) })
