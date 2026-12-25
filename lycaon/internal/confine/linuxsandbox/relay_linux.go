@@ -49,6 +49,10 @@ const (
 // the same way. ended counts live processes still in the launch's PID namespace
 // when the target exited.
 func Relaunch(self string, args []string, plan []byte, network Network, marker, refusals *os.File, inherited []*os.File) (code int, sig syscall.Signal, ended int, err error) {
+	var parsed Plan
+	if err := json.Unmarshal(plan, &parsed); err != nil {
+		return 0, 0, 0, fmt.Errorf("decode plan: %w", err)
+	}
 	// Keep marker alive for the full lifetime of Relaunch so any caller-owned
 	// *os.File finalizer cannot close the outer helper's lineage marker while
 	// the forwarder is dialing the egress broker.
@@ -86,8 +90,6 @@ func Relaunch(self string, args []string, plan []byte, network Network, marker, 
 	if refusals != nil {
 		lines = refusals
 	}
-	var parsed Plan
-	_ = json.Unmarshal(plan, &parsed)
 	sup, err := newSupervisor(control, parsed.Filesystem, network, lines)
 	if err != nil {
 		_ = read.Close()
