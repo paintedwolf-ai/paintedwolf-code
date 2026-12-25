@@ -85,7 +85,7 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 func (s *session) executeAttach(ctx context.Context, req attachRequest) (err error) {
 	alias := req.alias
 	if !req.add {
-		if _, err := s.store.c.ExecContext(ctx, "DETACH DATABASE \""+alias+"\""); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "DETACH DATABASE \""+alias+"\""); err != nil {
 			return err
 		}
 		s.module.Unbind(alias)
@@ -165,7 +165,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		return err
 	}
 	s.records.BindReach(alias, l.Reach)
-	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
+	if err := sqlconn.Change(ctx, s.store.c, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return err
 	}
 	attached = true
