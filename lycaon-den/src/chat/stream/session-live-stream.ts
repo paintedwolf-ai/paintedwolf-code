@@ -1,11 +1,11 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { parseSSEBuffer } from "../../api/events-sse.ts";
-import { requireSuccessfulResponse } from "../../api/http.ts";
+import { LycaonApiError, requireSuccessfulResponse } from "../../api/http.ts";
 import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, PromptStreamChunk } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createLiveChunkBatch } from "./live-chunk-batch.ts";
-import { isSessionNotFound } from "../session/session-not-found.ts";
+import { isSessionNotFoundError } from "../session/session-not-found.ts";
 import { API_ERROR_CODE, MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export type LiveStreamChunk = Partial<PromptStreamChunk>;
@@ -67,7 +67,7 @@ type LiveStreamFollow = {
 
 /** Whether the host no longer has the message, so that no later read can succeed. */
 function isMissingStream(error: unknown): boolean {
-  return isSessionNotFound(error) || (error instanceof LycaonApiError && error.code === API_ERROR_CODE.MESSAGE_NOT_FOUND);
+  return isSessionNotFoundError(error) || (error instanceof LycaonApiError && error.code === API_ERROR_CODE.MESSAGE_NOT_FOUND);
 }
 
 /** Follow a message until the host says it is done, no longer has it, or the signal aborts. */
