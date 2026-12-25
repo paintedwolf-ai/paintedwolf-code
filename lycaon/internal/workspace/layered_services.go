@@ -233,7 +233,7 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 		if err != nil {
 			return err
 		}
-		return st.writers.RecordWorkerProcess(jobIDForBranch(clean), st.views[0].ViewID, identity)
+		return st.writers.RecordWorkerProcess(BranchName(clean), st.views[0].ViewID, identity)
 	}
 }
 
