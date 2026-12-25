@@ -26,7 +26,72 @@ func TestLandingOnAVolumeThatIgnoresCase(t *testing.T) {
 	if !layeredfs.ProbeNameFolding(volume.Dir(t, "probe")).Case {
 		t.Skip("this volume does not ignore case")
 	}
-	landInTwoSpellings(t, volume.Dir, nil)
+	for name, answer := range map[string]volumeAnswer{
+		"the volume says so":      nil,
+		"the volume says nothing": saysNothing,
+	} {
+		t.Run(name, func(t *testing.T) {
+			landInTwoSpellings(t, func(t *testing.T, dir string) string {
+				return volume.Dir(t, filepath.Join(strings.ReplaceAll(name, " ", "-"), dir))
+			}, answer)
+		})
+	}
+}
+
+func saysNothing(string) (layeredfs.NameFolding, bool) { return layeredfs.NameFolding{}, false }
+
+// Each folder answers for itself whether two spellings are one name. A worker's view that took them
+// for two files lands both where they are two, and is refused before anything is written where they
+// are one or where nothing says which.
+func TestEachFolderAnswersForItsNames(t *testing.T) {
+	innerFolds := func(dir string) (layeredfs.NameFolding, bool) {
+		folds := strings.Contains(dir, "inner")
+		return layeredfs.NameFolding{Case: folds, Unicode: folds}, true
+	}
+	pairs := [][2]string{{"Name", "name"}, {"caf\u00e9", "cafe\u0301"}, {"\u00c9t\u00e9", "e\u0301te\u0301"}}
+	for _, test := range []struct {
+		name, folder string
+		volume       volumeAnswer
+		project      map[string]string
+		want         error
+	}{
+		{"exact folder", "outer", innerFolds, map[string]string{"outer/k": "k"}, nil},
+		{"folding folder in an exact one", "outer/inner", innerFolds, map[string]string{"outer/inner/k": "k"}, ErrSharedTarget},
+		{"new folder in a folding one", "outer/inner/new", innerFolds, map[string]string{"outer/inner/k": "k"}, ErrSharedTarget},
+		{"other names show it", "outer", saysNothing, map[string]string{"outer/k\u00e9": "k"}, nil},
+		{"names around it show it", "outer/new", saysNothing, map[string]string{"k\u00e9": "k"}, nil},
+		{"nothing shows it", "1/2", saysNothing, map[string]string{"1/3": "k"}, ErrUnknownSpelling},
+	} {
+		for _, pair := range pairs {
+			t.Run(test.name+", "+pair[0], func(t *testing.T) {
+				if layeredfs.ProbeNameFolding(t.TempDir()).Folds() {
+					t.Skip("the volume folds names by itself")
+				}
+				primary := seedProject(t, test.project)
+				before := projectState(t, primary, true)
+				txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "folders"})
+				testutil.FailErr(t, "begin", err)
+				txn.targets.folding = test.volume
+				err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{
+					writeChange(filepath.Join(test.folder, pair[0]), "one"), writeChange(filepath.Join(test.folder, pair[1]), "two"),
+				})
+				if !errors.Is(err, test.want) {
+					t.Fatalf("landing = %v, want %v", err, test.want)
+				}
+				if test.want == nil {
+					for i, want := range []string{"one", "two"} {
+						if got, err := os.ReadFile(filepath.Join(primary, test.folder, pair[i])); err != nil || string(got) != want {
+							t.Errorf("%s landed as %q, %v", pair[i], got, err)
+						}
+					}
+					testutil.FailErr(t, "undo", txn.Rollback(t.Context()))
+				}
+				if after := projectState(t, primary, true); !slices.Equal(before, after) {
+					t.Errorf("the project is left as\n%v\nwas\n%v", after, before)
+				}
+			})
+		}
+	}
 }
 
 // The same names, planned as such a volume would have them, on whatever volume runs the tests.
@@ -34,8 +99,8 @@ func TestLandingPlannedForAVolumeThatIgnoresCase(t *testing.T) {
 	if layeredfs.ProbeNameFolding(t.TempDir()).Case {
 		t.Skip("the volume ignores case by itself")
 	}
-	landInTwoSpellings(t, func(t *testing.T, _ string) string { return t.TempDir() }, func(string) layeredfs.NameFolding {
-		return layeredfs.NameFolding{Case: true, Unicode: true}
+	landInTwoSpellings(t, func(t *testing.T, _ string) string { return t.TempDir() }, func(string) (layeredfs.NameFolding, bool) {
+		return layeredfs.NameFolding{Case: true, Unicode: true}, true
 	})
 }
 
@@ -131,7 +196,7 @@ func spellingProject(t *testing.T, folder func(*testing.T, string) string, name 
 	return primary
 }
 
-func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, folding func(string) layeredfs.NameFolding) {
+func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, folding volumeAnswer) {
 	for _, test := range spellingCases() {
 		t.Run(test.name, func(t *testing.T) { landSpellingCase(t, folder, folding, test) })
 	}
@@ -155,7 +220,7 @@ func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, fo
 	})
 }
 
-func landSpellingCase(t *testing.T, folder func(*testing.T, string) string, folding func(string) layeredfs.NameFolding, test spellingCase) {
+func landSpellingCase(t *testing.T, folder func(*testing.T, string) string, folding volumeAnswer, test spellingCase) {
 	primary := spellingProject(t, folder, "project-"+test.name, test.files)
 	if test.attributed {
 		for rel := range test.files {
@@ -169,7 +234,13 @@ func landSpellingCase(t *testing.T, folder func(*testing.T, string) string, fold
 			testutil.FailErr(t, "attribute of "+rel, err)
 		}
 	}
-	core, err := layeredfs.New(layeredfs.Config{ViewID: "folding-view", BackingDir: t.TempDir(), FoldingProbe: folding, Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+	var view func(string) layeredfs.NameFolding
+	if folding != nil {
+		if answer, known := folding(primary); known {
+			view = func(string) layeredfs.NameFolding { return answer }
+		}
+	}
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "folding-view", BackingDir: t.TempDir(), FoldingProbe: view, Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
 	testutil.FailErr(t, "new core", err)
 	t.Cleanup(func() { _ = core.ReleaseView() })
 	for _, step := range test.work {

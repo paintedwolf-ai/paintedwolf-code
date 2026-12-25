@@ -3,7 +3,9 @@ package worker
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -67,12 +69,8 @@ func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promo
 	if len(plans.choices) == 0 {
 		return nil, nil
 	}
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(work.task, work.roots, work.checkpointID)
-	if err != nil || !ok {
-		return nil, err
-	}
-	preview, err := taskCheckpointPreview(ctx, s, work.task, work.roots, manifest, promoter, plans.choices)
-	if err != nil {
+	store, preview, err := s.previewWithChoices(ctx, work, plans.choices)
+	if err != nil || preview == nil {
 		return nil, err
 	}
 	var conflicts []PromoteConflict
@@ -81,6 +79,60 @@ func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promo
 		conflicts = append(conflicts, convertCheckpointConflict(store, readPromotePrimary(promote, work.task, path), conflict, path))
 	}
 	return conflicts, nil
+}
+
+func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork, choices map[string]checkpoint.ConflictResolution) (*checkpoint.Store, *checkpoint.PromotionPreview, error) {
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(work.task, work.roots, work.checkpointID)
+	if err != nil || !ok {
+		return nil, nil, err
+	}
+	preview, err := taskCheckpointPreview(ctx, s, work.task, work.roots, manifest, promoter, choices)
+	return store, preview, err
+}
+
+// keptWithResolutions asks the preview which changes stay out because of what the resolutions keep,
+// and states them as drops. It also returns all choices as a checkpoint takes them. expanded are the resolutions with each dropped folder spelled out.
+func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
+	if work.checkpointID == "" || len(resolutions) == 0 {
+		return nil, nil, nil
+	}
+	choices := map[string]checkpoint.ConflictResolution{}
+	for _, resolution := range resolutions {
+		// A dropped path is kept even where the result does not change it.
+		if path := strings.TrimSpace(resolution.Path); path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
+			if clean := filepath.ToSlash(filepath.Clean(path)); clean != "." {
+				choices[clean] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+			}
+		}
+	}
+	for _, resolution := range expanded {
+		path := strings.TrimSpace(resolution.Path)
+		if _, changed := allowed[path]; !changed {
+			continue
+		}
+		choice := checkpoint.ResolutionManualBytes
+		switch api.WorkerPromoteResolutionAction(strings.TrimSpace(string(resolution.Action))) {
+		case api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepOurs:
+			choice = checkpoint.ResolutionKeepTarget
+		case api.WorkerPromoteResolutionActionKeepTheirs:
+			choice = checkpoint.ResolutionApplyWorker
+		case api.WorkerPromoteResolutionActionKeepBoth:
+		}
+		choices[path] = checkpoint.ConflictResolution{Choice: choice}
+	}
+	_, preview, err := s.previewWithChoices(ctx, work, choices)
+	if err != nil || preview == nil {
+		return nil, nil, err
+	}
+	var kept []api.WorkerPromoteResolution
+	for _, change := range preview.Kept {
+		path := session.QualifyCheckpointPath(change, work.roots)
+		if _, changed := allowed[path]; changed {
+			choices[path] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+			kept = append(kept, api.WorkerPromoteResolution{Path: path, Action: api.WorkerPromoteResolutionActionDrop})
+		}
+	}
+	return choices, kept, nil
 }
 
 // readPromotePrimary reads the project's side of a path.

@@ -69,6 +69,9 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || notFile(identity.Branch)) {
 		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
 	}
+	if info, err := os.Stat(identity.Primary); err == nil && info.IsDir() {
+		return promoteMutation{}, false, fmt.Errorf("the project has a folder at %q, which merged content cannot replace; choose keep_theirs, keep_ours, or drop", path)
+	}
 	original, originalExists, originalMode, err := readOptionalPromoteFile(identity.Primary)
 	if err != nil {
 		return promoteMutation{}, false, err

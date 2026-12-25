@@ -33,6 +33,31 @@ func (f NameFolding) key(name string) string {
 	return name
 }
 
+// ProbeNameFolding is what the filesystem holding dir says of how it compares names. No answer reads
+// as exact; KnownNameFolding tells the two apart.
+func ProbeNameFolding(dir string) NameFolding {
+	folding, _ := KnownNameFolding(dir)
+	return folding
+}
+
+// Respell gives another spelling that f takes for name, if there is one.
+func (f NameFolding) Respell(name string) (string, bool) {
+	other := name
+	if f.Unicode {
+		if other = norm.NFD.String(name); other == name {
+			other = norm.NFC.String(name)
+		}
+	}
+	if f.Case {
+		if upper := strings.ToUpper(other); upper != other {
+			other = upper
+		} else {
+			other = strings.ToLower(other)
+		}
+	}
+	return other, other != name && f.key(other) == f.key(name)
+}
+
 // RelKey folds every component of a clean path, root-relative or absolute, according to f.
 func (f NameFolding) RelKey(rel string) string {
 	return f.relKey(rel)

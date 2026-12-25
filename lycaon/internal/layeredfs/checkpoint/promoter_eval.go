@@ -1,26 +1,31 @@
 package checkpoint
 
 import (
+	"bytes"
+
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // respelledEntries pairs each entry with the deletion of the same place under another spelling, by
 // the entry's path, and names those deletions. Together they are a rename that only a volume that
 // takes the spellings for one name sees.
-func (p *targetPlan) respelledEntries(entries []ManifestEntry) (origins map[layeredfs.QualifiedPath]ManifestEntry, renamed map[layeredfs.QualifiedPath]bool) {
-	origins, renamed = map[layeredfs.QualifiedPath]ManifestEntry{}, map[layeredfs.QualifiedPath]bool{}
-	live := map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
+func (p *targetPlan) respelledEntries(entries []ManifestEntry) (origins map[layeredfs.QualifiedPath]ManifestEntry, renamed map[layeredfs.QualifiedPath]layeredfs.QualifiedPath) {
+	origins, renamed = map[layeredfs.QualifiedPath]ManifestEntry{}, map[layeredfs.QualifiedPath]layeredfs.QualifiedPath{}
+	live := places[layeredfs.QualifiedPath]{}
 	for _, entry := range entries {
 		if !entry.Deleted && entry.Kind != layeredfs.EntryAbsent {
-			live[p.key(entry.Path)] = entry.Path
+			live.set(p, entry.Path, entry.Path)
 		}
 	}
 	for _, entry := range entries {
-		now, known := live[p.key(entry.Path)]
-		if !known || !respells(entry.Path, now) || (!entry.Deleted && entry.Kind != layeredfs.EntryAbsent) {
+		if !entry.Deleted && entry.Kind != layeredfs.EntryAbsent {
 			continue
 		}
-		renamed[entry.Path] = true
+		now, known := live.find(p, entry.Path)
+		if !known || !respells(entry.Path, now) {
+			continue
+		}
+		renamed[entry.Path] = now
 		// A spelling that the worker used only in between has nothing in the project.
 		if entry.Base.Kind != layeredfs.EntryAbsent {
 			origins[now] = entry
@@ -29,19 +34,22 @@ func (p *targetPlan) respelledEntries(entries []ManifestEntry) (origins map[laye
 	return origins, renamed
 }
 
-// entryChoice is the choice made for an entry, by its own path or by its old spelling. The two can
-// only be kept or changed together, so split means that the choices disagree.
+// entryChoice is the choice made for an entry, by its own path or by its old spelling. The two are
+// one change, so split means that two different choices are made for it.
 func entryChoice(choices map[layeredfs.QualifiedPath]ConflictResolution, origin, entry ManifestEntry) (choice ConflictResolution, made, split bool) {
 	choice, made = choices[entry.Path]
 	if origin.Path == entry.Path {
 		return choice, made, false
 	}
 	old, known := choices[origin.Path]
-	split = (known && old.Choice == ResolutionKeepTarget) != (made && choice.Choice == ResolutionKeepTarget)
-	if !made {
-		choice, made = old, known
+	switch {
+	case !known:
+		return choice, made, made && choice.Choice == ResolutionKeepTarget
+	case !made:
+		return old, true, old.Choice == ResolutionKeepTarget
+	default:
+		return choice, true, old.Choice != choice.Choice || !bytes.Equal(old.ManualBytes, choice.ManualBytes)
 	}
-	return choice, made, split
 }
 
 // evaluateLanding evaluates an entry against the base of its origin: the entry itself, or the

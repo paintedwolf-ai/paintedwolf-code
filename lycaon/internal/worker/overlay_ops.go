@@ -92,8 +92,13 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	expanded := expandResolutionDropFolders(in.Resolutions, allowed)
+	choices, kept, err := s.keptWithResolutions(ctx, work, in.Resolutions, expanded, allowed)
+	if err != nil {
+		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+	}
+	expanded = append(expanded, kept...)
 	callerResolutions := closeDroppedDirectories(work, in.Resolutions, expanded, allowed)
-	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions)
+	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions, choices)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
@@ -156,6 +161,7 @@ func (s *MergeService) assessPromoteOverlay(
 	ctx context.Context,
 	work promoteWork,
 	callerResolutions []api.WorkerPromoteResolution,
+	choices map[string]checkpoint.ConflictResolution,
 ) (PromoteAssessment, error) {
 	callerPaths := map[string]struct{}{}
 	for _, r := range callerResolutions {
@@ -172,7 +178,7 @@ func (s *MergeService) assessPromoteOverlay(
 	if len(mergePaths) == 0 {
 		return PromoteAssessment{}, nil
 	}
-	return s.assessMerge(ctx, work.sessionID, work.task, mergePaths, work.checkpointID)
+	return s.assessMerge(ctx, work.sessionID, work.task, mergePaths, work.checkpointID, choices)
 }
 
 func (s *MergeService) buildValidatedPromotePlans(

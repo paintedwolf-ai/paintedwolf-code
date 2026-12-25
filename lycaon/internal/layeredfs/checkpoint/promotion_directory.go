@@ -8,15 +8,18 @@ import (
 
 // A directory's own stat does not prove that removing its children is reviewed.
 // Every live descendant must have its own matching, deleted checkpoint base.
-func (pr *Promoter) observeRemovedDirectory(plan *targetPlan, m Manifest, parent layeredfs.QualifiedPath) (map[string]TargetObservation, error) {
-	entries := map[layeredfs.QualifiedPath]ManifestEntry{}
-	for _, entry := range m.Entries {
-		// The deletion of an old spelling decides over the change that uses the new one.
-		if known, found := entries[plan.key(entry.Path)]; !found || !known.Deleted {
-			entries[plan.key(entry.Path)] = entry
+// A deletion that was chosen for a path needs no matching base.
+func (l *landingPreview) observeRemovedDirectory(parent layeredfs.QualifiedPath) (map[string]TargetObservation, error) {
+	if l.removals == nil {
+		l.removals = places[ManifestEntry]{}
+		for _, entry := range l.entries {
+			// The deletion of an old spelling decides over the change that uses the new one.
+			if known, found := l.removals.find(l.plan, entry.Path); !found || !known.Deleted {
+				l.removals.set(l.plan, entry.Path, entry)
+			}
 		}
 	}
-	root, err := pr.targets.openTargetRoot(parent.RootID)
+	root, err := l.pr.targets.openTargetRoot(parent.RootID)
 	if err != nil {
 		return nil, err
 	}
@@ -35,15 +38,16 @@ func (pr *Promoter) observeRemovedDirectory(plan *targetPlan, m Manifest, parent
 		}
 		for _, child := range children {
 			childPath := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child.Name())}
-			entry, known := entries[plan.key(childPath)]
+			entry, known := l.removals.find(l.plan, childPath)
 			if !known || (!entry.Deleted && entry.Kind != layeredfs.EntryAbsent) {
 				return false, nil
 			}
-			current, err := pr.targets.observeTarget(childPath)
+			current, err := l.pr.targets.observeTarget(childPath)
 			if err != nil {
 				return false, err
 			}
-			if !targetMatchesBase(current, entry.Base) || (entry.Base.Mode != 0 && entry.Base.Mode.Perm() != current.Mode.Perm()) {
+			chosen := l.choices[entry.Path].Choice == ResolutionApplyWorker
+			if !chosen && (!targetMatchesBase(current, entry.Base) || (entry.Base.Mode != 0 && entry.Base.Mode.Perm() != current.Mode.Perm())) {
 				return false, nil
 			}
 			observed[pathKey(childPath)] = current

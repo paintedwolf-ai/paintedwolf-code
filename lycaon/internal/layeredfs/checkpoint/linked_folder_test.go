@@ -150,6 +150,9 @@ func TestLandingKeepsASecondNameOutsideTheProject(t *testing.T) {
 	}
 }
 
+// volumeAnswer is what a volume says of how a folder compares names, and whether it says so.
+type volumeAnswer func(dir string) (layeredfs.NameFolding, bool)
+
 type workerEdit struct {
 	rel, body string // an empty body deletes the file
 }
@@ -177,8 +180,8 @@ func previewView(t *testing.T, core *layeredfs.Core, primary string, change func
 	return previewRoots(t, core, map[string]string{"primary": primary}, nil, change)
 }
 
-// previewRoots previews with a volume that compares names as folding says, or as it does.
-func previewRoots(t *testing.T, core *layeredfs.Core, roots map[string]string, folding func(string) layeredfs.NameFolding, change func()) (*Promoter, *PromotionPreview) {
+// previewRoots previews with a volume that says of itself what folding does, or what it says.
+func previewRoots(t *testing.T, core *layeredfs.Core, roots map[string]string, folding volumeAnswer, change func()) (*Promoter, *PromotionPreview) {
 	t.Helper()
 	store, err := NewStore(t.TempDir())
 	testutil.FailErr(t, "new store", err)
@@ -259,6 +262,87 @@ func TestTwoPathsToOneFile(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// What is kept stays, also where the result reaches it by another path: through a link that the
+// project made meanwhile, or through a second root.
+func TestKeptFileReachedByAnotherPath(t *testing.T) {
+	keep, apply := ConflictResolution{Choice: ResolutionKeepTarget}, ConflictResolution{Choice: ResolutionApplyWorker}
+	inLib := layeredfs.QualifiedPath{RootID: "lib", Rel: "a"}
+	type choices = map[layeredfs.QualifiedPath]ConflictResolution
+	for _, test := range []struct {
+		name string
+		// edited are the worker's files; removed says that it deleted the folder lib.
+		edited   []layeredfs.QualifiedPath
+		removed  bool
+		link     bool
+		choices  choices
+		conflict bool
+		want     string
+	}{
+		{name: "edited behind the link", edited: []layeredfs.QualifiedPath{inPrimary("lib/a"), inPrimary("old/a")}, link: true,
+			choices: choices{inPrimary("old/a"): keep}, conflict: true},
+		{name: "edited behind the link, and that chosen", edited: []layeredfs.QualifiedPath{inPrimary("lib/a"), inPrimary("old/a")}, link: true,
+			choices: choices{inPrimary("old/a"): keep, inPrimary("lib/a"): apply}, want: "worker"},
+		{name: "folder removed behind the link", edited: []layeredfs.QualifiedPath{inPrimary("old/a")}, removed: true, link: true,
+			choices: choices{inPrimary("old/a"): keep, inPrimary("lib/a"): keep}, want: "base"},
+		{name: "edited in the second root", edited: []layeredfs.QualifiedPath{inPrimary("lib/a"), inLib},
+			choices: choices{inLib: keep}, conflict: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			primary := seedProject(t, map[string]string{"lib/a": "base", "old/a": "base"})
+			roots := map[string]string{"primary": primary, "lib": filepath.Join(primary, "lib")}
+			core, err := layeredfs.New(layeredfs.Config{ViewID: "kept-view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{
+				{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}, {ID: "lib", Label: "lib", TrunkPath: roots["lib"]},
+			}})
+			testutil.FailErr(t, "new core", err)
+			t.Cleanup(func() { _ = core.ReleaseView() })
+			for _, path := range test.edited {
+				_, err := core.WriteFile(path, []byte("worker"), 0o640)
+				testutil.FailErr(t, "worker write", err)
+			}
+			if test.removed {
+				testutil.FailErr(t, "worker deletes file", core.Unlink(inPrimary("lib/a"), false))
+				testutil.FailErr(t, "worker deletes folder", core.Unlink(inPrimary("lib"), true))
+			}
+			promoter, _ := previewRoots(t, core, roots, nil, func() {
+				if test.link {
+					testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(primary, "old")))
+					testutil.FailErr(t, "link folder", os.Symlink("lib", filepath.Join(primary, "old")))
+				}
+			})
+			preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-linked", Resolutions: test.choices})
+			testutil.FailErr(t, "preview with choices", err)
+			if got := len(preview.Conflicts) > 0; got != test.conflict {
+				t.Fatalf("conflicts = %+v, want one %v", preview.Conflicts, test.conflict)
+			}
+			if test.conflict {
+				return
+			}
+			_, err = promoteAndCommit(t, promoter, ApplyRequest{Preview: preview})
+			testutil.FailErr(t, "land", err)
+			if got, err := os.ReadFile(filepath.Join(primary, "lib", "a")); err != nil || string(got) != test.want {
+				t.Fatalf("the file is %q, %v, want %q", got, err, test.want)
+			}
+		})
+	}
+}
+
+// A transaction has one before-image of each target, so it takes one set of changes. More are
+// refused before anything is written, and the project is as it was before the first.
+func TestTransactionTakesOneSetOfChanges(t *testing.T) {
+	primary := seedProject(t, map[string]string{"a": "base", "b": "base"})
+	before := projectState(t, primary, true)
+	txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "once"})
+	testutil.FailErr(t, "begin", err)
+	roots := map[string]string{"primary": primary}
+	testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("a", "landed")}))
+	if err := txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("b", "more")}); err == nil {
+		t.Fatal("a second set of changes landed")
+	}
+	if after := projectState(t, primary, true); !slices.Equal(before, after) {
+		t.Fatalf("the project is left as\n%v\nwas\n%v", after, before)
 	}
 }
 

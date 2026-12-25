@@ -173,7 +173,7 @@ type promoteFinishInput struct {
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
 	fullPaths := s.jobPromotePaths(ctx, in.task, in.checkpointID)
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID)
+	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
 	if err != nil {
 		return err
 	}
@@ -267,7 +267,7 @@ func promoteCleanupContext(ctx context.Context) (context.Context, context.Cancel
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
-func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string) (PromoteAssessment, bool, error) {
+func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string, checkpointID string, choices map[string]checkpoint.ConflictResolution) (PromoteAssessment, bool, error) {
 	var roots []projectroot.RootRef
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
@@ -276,7 +276,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
-	cpPreview, err := taskCheckpointPreview(ctx, svc, task, roots, manifest, promoter, nil)
+	cpPreview, err := taskCheckpointPreview(ctx, svc, task, roots, manifest, promoter, choices)
 	if err != nil {
 		return PromoteAssessment{}, true, err
 	}

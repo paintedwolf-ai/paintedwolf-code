@@ -1,7 +1,6 @@
 package checkpoint
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -29,7 +27,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	}
 	info, err := root.Lstat(path.Rel)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if isAbsent(err) {
 			return targetImage{Kind: layeredfs.EntryAbsent}, nil
 		}
 		return targetImage{}, err
@@ -105,7 +103,7 @@ func (txn *Transaction) beneathLink(root *targetRoot, path layeredfs.QualifiedPa
 			continue
 		}
 		info, err := root.Lstat(folder.Rel)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if isAbsent(err) {
 			continue
 		}
 		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
@@ -176,18 +174,18 @@ func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[lay
 }
 
 // addTargets records undo for every path these changes touch, durably before any of them happens.
-// A path an earlier stage recorded keeps its first before-image, which is what rollback restores.
-func (txn *Transaction) addTargets(changes []PlannedChange) error {
+func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) error {
 	txn.keepOriginals = true
 	defer func() { txn.keepOriginals = false }()
-	before := make(map[layeredfs.QualifiedPath]targetImage, len(txn.journal.Targets))
-	after := make(map[layeredfs.QualifiedPath]targetImage, len(txn.journal.Targets))
-	for _, target := range txn.journal.Targets {
-		before[target.Path], after[target.Path] = target.Before, target.After
-	}
+	before := make(map[layeredfs.QualifiedPath]targetImage, len(changes))
 	for _, change := range changes {
 		if err := txn.captureTree(change.Path, before); err != nil {
 			return err
+		}
+		if before[change.Path].Kind != layeredfs.EntryAbsent {
+			if err := names.refuseUnlisted(change.Path); err != nil {
+				return err
+			}
 		}
 		// Record parents created implicitly by MkdirAll, without capturing unrelated trees.
 		for parent := filepath.Dir(change.Path.Rel); parent != "."; parent = filepath.Dir(parent) {
@@ -205,11 +203,10 @@ func (txn *Transaction) addTargets(changes []PlannedChange) error {
 			before[path] = targetImage{Kind: layeredfs.EntryAbsent}
 		}
 	}
+	after := make(map[layeredfs.QualifiedPath]targetImage, len(before))
 	for path, img := range before {
-		if _, known := after[path]; !known {
-			img.HardLinkGroup, img.HardLinkSource, img.RetainedSlot = "", nil, ""
-			after[path] = img
-		}
+		img.HardLinkGroup, img.HardLinkSource, img.RetainedSlot = "", nil, ""
+		after[path] = img
 	}
 	// A target that a change takes away and a later one makes again is absent in between.
 	absent := map[layeredfs.QualifiedPath]bool{}
@@ -230,23 +227,15 @@ func (txn *Transaction) addTargets(changes []PlannedChange) error {
 		}
 		return nil
 	}
-	for i := range txn.journal.Targets {
-		target := &txn.journal.Targets[i]
-		if next := after[target.Path]; !sameTarget(next, target.After) {
-			target.Prior = append(target.Prior, target.After)
-			target.After = next
-		}
-	}
-	fresh := slices.SortedFunc(maps.Keys(after), func(a, b layeredfs.QualifiedPath) int { return strings.Compare(pathKey(a), pathKey(b)) })
-	fresh = slices.DeleteFunc(fresh, func(path layeredfs.QualifiedPath) bool { _, known := txn.index[path]; return known })
-	if err := txn.declareSlots(fresh, before); err != nil {
+	paths := slices.SortedFunc(maps.Keys(after), func(a, b layeredfs.QualifiedPath) int { return strings.Compare(pathKey(a), pathKey(b)) })
+	if err := txn.declareSlots(paths, before); err != nil {
 		return err
 	}
-	for _, path := range fresh {
+	retained := map[string]retainedLink{}
+	for idx, path := range paths {
 		image := before[path]
-		idx := len(txn.journal.Targets)
 		if image.Kind == layeredfs.EntryRegular {
-			if err := txn.retainFirstLink(path, &image, idx, after); err != nil {
+			if err := txn.retainFirstLink(path, &image, idx, after, retained); err != nil {
 				return err
 			}
 			if err := txn.reach(StepOriginalRetained, pathKey(path)); err != nil {
@@ -262,12 +251,11 @@ func (txn *Transaction) addTargets(changes []PlannedChange) error {
 
 // declareSlots names the links about to exist, so a crash before the journal adopts them leaves
 // entries recovery knows are this transaction's and not foreign.
-func (txn *Transaction) declareSlots(fresh []layeredfs.QualifiedPath, before map[layeredfs.QualifiedPath]targetImage) error {
-	base := len(txn.journal.Targets)
+func (txn *Transaction) declareSlots(paths []layeredfs.QualifiedPath, before map[layeredfs.QualifiedPath]targetImage) error {
 	txn.journal.PendingSlots = nil
-	for i, path := range fresh {
+	for i, path := range paths {
 		if before[path].Kind == layeredfs.EntryRegular {
-			txn.journal.PendingSlots = append(txn.journal.PendingSlots, targetSlot(base+i))
+			txn.journal.PendingSlots = append(txn.journal.PendingSlots, targetSlot(i))
 		}
 	}
 	if len(txn.journal.PendingSlots) == 0 {
@@ -278,22 +266,26 @@ func (txn *Transaction) declareSlots(fresh []layeredfs.QualifiedPath, before map
 
 func targetSlot(idx int) string { return fmt.Sprintf("slot-%06d", idx) }
 
+// retainedLink is the path that restores a link group's inode, and the slot that keeps it.
+type retainedLink struct {
+	source layeredfs.QualifiedPath
+	slot   string
+}
+
 // retainFirstLink keeps the original inode for the first path of each link group; its aliases
 // restore from that path.
-func (txn *Transaction) retainFirstLink(path layeredfs.QualifiedPath, image *targetImage, idx int, after map[layeredfs.QualifiedPath]targetImage) error {
+func (txn *Transaction) retainFirstLink(path layeredfs.QualifiedPath, image *targetImage, idx int, after map[layeredfs.QualifiedPath]targetImage, retained map[string]retainedLink) error {
 	key := path.RootID + "\x00" + image.identity
-	if source, found := txn.origins[key]; found {
-		image.HardLinkSource = &source
-		image.RetainedSlot = txn.slots[key]
+	if first, found := retained[key]; found {
+		image.HardLinkSource, image.RetainedSlot = &first.source, first.slot
 		return nil
 	}
-	txn.origins[key] = path
 	slot, err := txn.retainTargetInode(path, *image, idx, after)
 	if err != nil {
 		return err
 	}
 	image.RetainedSlot = slot
-	txn.slots[key] = slot
+	retained[key] = retainedLink{source: path, slot: slot}
 	if slot == "" && image.links <= 1 {
 		// Restored from its original bytes, this path can no longer match the old inode.
 		image.HardLinkGroup = ""
