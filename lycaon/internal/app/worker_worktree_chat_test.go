@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -210,6 +212,19 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("removed_worktree_meanwhile_keeps_result_and_refuses_landing", testWorktreeChatRemovedWorktree)
 	t.Run("pre_repair_unstarted_job_corrected_at_claim", testWorktreeChatPreRepairUnstarted)
 	t.Run("pre_repair_finished_job_refuses_wrong_folder_landing", testWorktreeChatPreRepairFinished)
+	t.Run("two_folder_untouched_missing_lands", testWorktreeChatTwoFolderUntouchedMissingLands)
+	t.Run("two_folder_touched_missing_refuses_and_keeps", testWorktreeChatTwoFolderTouchedMissingRefuses)
+	t.Run("two_folder_legacy_untouched_changed_lands", testWorktreeChatTwoFolderLegacyUntouchedChangedLands)
+	t.Run("two_folder_legacy_touched_changed_refuses_and_keeps", testWorktreeChatTwoFolderLegacyTouchedChangedRefuses)
+}
+
+func requireWorktreeRejectCode(t *testing.T, err error, want policycode.Code) *toolrejection.ToolReject {
+	t.Helper()
+	rej := toolrejection.AsToolReject(err)
+	if rej == nil || rej.Code != want {
+		t.Fatalf("error = %v (reject=%+v), want code %s", err, rej, want)
+	}
+	return rej
 }
 
 func testWorktreeChatSingleRoot(t *testing.T) {
@@ -538,8 +553,9 @@ func testWorktreeChatRemovedWorktree(t *testing.T) {
 		t.Errorf("ToolContext.Build after worktree removal = %v, want ErrWorktreeStale", err)
 	}
 	_, promErr := f.app.ToolRegistry.Run(t.Context(), "promote_overlay", map[string]any{"overlay_id": handle}, tctxBeforeRemoval)
-	if !errors.Is(promErr, worker.ErrPromoteTargetUnavailable) {
-		t.Errorf("promote_overlay after worktree removal = %v, want ErrPromoteTargetUnavailable", promErr)
+	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetUnavailable)
+	if rej.Data["root_status"] != "missing" {
+		t.Errorf("reject root_status = %v, want missing", rej.Data["root_status"])
 	}
 	if fileExists(f.wtPath) {
 		t.Errorf("promote_overlay recreated removed worktree %s", f.wtPath)
@@ -625,9 +641,7 @@ func testWorktreeChatPreRepairFinished(t *testing.T) {
 	}))
 
 	_, _, promErr := f.runTool(t, "promote_overlay", "call-prerep-fin-prom", map[string]any{"overlay_id": handle})
-	if !errors.Is(promErr, worker.ErrPromoteTargetMismatch) {
-		t.Errorf("promote_overlay on pre-repair finished job = %v, want ErrPromoteTargetMismatch", promErr)
-	}
+	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
 	if fileExists(filepath.Join(f.repoDir, "prerep-finished.txt")) {
 		t.Errorf("prerep-finished.txt silently landed in project folder %s", f.repoDir)
 	}
@@ -637,5 +651,154 @@ func testWorktreeChatPreRepairFinished(t *testing.T) {
 	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("pre-repair finished result was not kept pending: ok=%v task=%+v", ok, kept)
+	}
+}
+
+func testWorktreeChatTwoFolderUntouchedMissingLands(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, true)
+	_, eff, err := f.runTool(t, "task", "call-2f-untouched-missing", map[string]any{
+		"agent_type": "implementer",
+		"name":       "two-folder-primary-only",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write only primary"),
+	})
+	testutil.FailErr(t, "spawn", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	primarySub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[0]))
+	testutil.FailErr(t, "write primary-only.txt", os.WriteFile(filepath.Join(primarySub, "primary-only.txt"), []byte("ok\n"), 0o644))
+	handle := f.completeAndHandle(t, claimed)
+
+	testutil.FailErr(t, "remove untouched foreign folder", os.RemoveAll(f.foreignDir))
+
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-2f-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
+		t.Fatalf("promote_overlay with untouched missing folder failed: %v", promErr)
+	}
+	if !fileExists(filepath.Join(f.wtPath, "primary-only.txt")) {
+		t.Errorf("primary-only.txt did NOT land in worktree %s", f.wtPath)
+	}
+	if fileExists(f.foreignDir) {
+		t.Errorf("promote_overlay recreated untouched missing folder %s", f.foreignDir)
+	}
+}
+
+func testWorktreeChatTwoFolderTouchedMissingRefuses(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, true)
+	_, eff, err := f.runTool(t, "task", "call-2f-touched-missing", map[string]any{
+		"agent_type": "implementer",
+		"name":       "two-folder-foreign-edit",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write foreign"),
+	})
+	testutil.FailErr(t, "spawn", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	foreignSub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[1]))
+	testutil.FailErr(t, "write foreign-missing.txt", os.WriteFile(filepath.Join(foreignSub, "foreign-missing.txt"), []byte("kept\n"), 0o644))
+	handle := f.completeAndHandle(t, claimed)
+
+	testutil.FailErr(t, "remove touched foreign folder", os.RemoveAll(f.foreignDir))
+
+	_, _, promErr := f.runTool(t, "promote_overlay", "call-2f-touched-prom", map[string]any{"overlay_id": handle})
+	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetUnavailable)
+	if rej.Data["root_status"] != "missing" {
+		t.Errorf("reject root_status = %v, want missing", rej.Data["root_status"])
+	}
+	if fileExists(f.foreignDir) {
+		t.Errorf("promote_overlay recreated missing foreign folder %s", f.foreignDir)
+	}
+	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
+		t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
+	}
+}
+
+func testWorktreeChatTwoFolderLegacyUntouchedChangedLands(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, true)
+	_, eff, err := f.runTool(t, "task", "call-2f-legacy-untouched", map[string]any{
+		"agent_type": "implementer",
+		"name":       "legacy-two-folder-foreign-only",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write foreign only"),
+	})
+	testutil.FailErr(t, "spawn", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	foreignSub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[1]))
+	testutil.FailErr(t, "write legacy-foreign.txt", os.WriteFile(filepath.Join(foreignSub, "legacy-foreign.txt"), []byte("ok\n"), 0o644))
+	handle := f.completeAndHandle(t, claimed)
+
+	// Simulate an older job without recorded workspace_roots_json while the chat's
+	// untouched primary worktree binding moves to a new worktree.
+	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
+	testutil.FailErr(t, "clear workspace_roots_json", err)
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), f.repoDir)
+	testutil.FailErr(t, "base branch", err)
+	wt2Parent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval wt parent", err)
+	wt2 := filepath.Join(wt2Parent, "wt-moved-"+f.sess.ID)
+	branch2 := "session/moved-" + f.sess.ID
+	testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), f.repoDir, wt2, branch2, base))
+	testutil.FailErr(t, "PutWorktreeBinding", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    f.sess.ID,
+		ProjectID:    f.proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     f.repoDir,
+		WorktreePath: wt2,
+		Branch:       branch2,
+		BaseBranch:   base,
+	}))
+
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-untouched-prom", map[string]any{"overlay_id": handle}); promErr != nil {
+		t.Fatalf("promote_overlay for legacy job with untouched primary changed failed: %v", promErr)
+	}
+	if !fileExists(filepath.Join(f.foreignDir, "legacy-foreign.txt")) {
+		t.Errorf("legacy-foreign.txt did NOT land in foreign folder %s", f.foreignDir)
+	}
+}
+
+func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, true)
+	_, eff, err := f.runTool(t, "task", "call-2f-legacy-touched", map[string]any{
+		"agent_type": "implementer",
+		"name":       "legacy-two-folder-primary-edit",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write primary"),
+	})
+	testutil.FailErr(t, "spawn", err)
+	claimed := f.claimNextAndBranch(t, eff.Dispatch.WorkerID)
+	primarySub := filepath.Join(claimed.WorkspaceRoot, workspace.MultiRootSubdir(f.proj.Roots[0]))
+	testutil.FailErr(t, "write legacy-primary.txt", os.WriteFile(filepath.Join(primarySub, "legacy-primary.txt"), []byte("kept\n"), 0o644))
+	handle := f.completeAndHandle(t, claimed)
+
+	_, err = f.app.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_roots_json = '' WHERE id = ?`, claimed.ID)
+	testutil.FailErr(t, "clear workspace_roots_json", err)
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), f.repoDir)
+	testutil.FailErr(t, "base branch", err)
+	wt2Parent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval wt parent", err)
+	wt2 := filepath.Join(wt2Parent, "wt-moved2-"+f.sess.ID)
+	branch2 := "session/moved2-" + f.sess.ID
+	testutil.FailErr(t, "AddWorktree", gm.AddWorktree(t.Context(), f.repoDir, wt2, branch2, base))
+	testutil.FailErr(t, "PutWorktreeBinding", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    f.sess.ID,
+		ProjectID:    f.proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     f.repoDir,
+		WorktreePath: wt2,
+		Branch:       branch2,
+		BaseBranch:   base,
+	}))
+
+	_, _, promErr := f.runTool(t, "promote_overlay", "call-2f-legacy-touched-prom", map[string]any{"overlay_id": handle})
+	requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetMismatch)
+	if fileExists(filepath.Join(f.wtPath, "legacy-primary.txt")) {
+		t.Errorf("legacy-primary.txt unexpectedly landed in old worktree %s", f.wtPath)
+	}
+	if fileExists(filepath.Join(wt2, "legacy-primary.txt")) {
+		t.Errorf("legacy-primary.txt unexpectedly landed in new worktree %s", wt2)
+	}
+	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
+	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
+		t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
 }

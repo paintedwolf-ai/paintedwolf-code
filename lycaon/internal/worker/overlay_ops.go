@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -341,100 +339,25 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		return promoteWork{}, err
 	}
 	roots := s.taskRootRefs(ctx, task)
-	if err := s.validatePromoteTargets(ctx, task, roots); err != nil {
-		lease.Release()
-		return promoteWork{}, err
-	}
 	review := s.reviews.get(overlayID)
-	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
-		lease.Release()
-		return promoteWork{}, err
-	}
 	checkpointID, err := promotionCheckpointID(task, review)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err
 	}
+	paths := s.jobPromotePaths(ctx, task, checkpointID)
+	if err := s.validatePromoteTargets(ctx, overlayID, task, roots, checkpointID, paths); err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
+	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: s.jobPromotePaths(ctx, task, checkpointID), lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: paths, lease: lease,
 	}, nil
-}
-
-// ErrPromoteTargetUnavailable is returned when a worker result's recorded target
-// folder (such as a chat worktree) has been removed before promotion.
-var ErrPromoteTargetUnavailable = errors.New("promotion target folder is missing or unavailable; worker result kept")
-
-// ErrPromoteTargetMismatch is returned when a finished pre-existing job without
-// recorded job roots targets a different folder than its chat's current roots.
-var ErrPromoteTargetMismatch = errors.New("promotion target folder does not match this chat's workspace; worker result kept")
-
-func (s *MergeService) validatePromoteTargets(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) error {
-	for _, r := range roots {
-		if r.Outside {
-			continue
-		}
-		target := strings.TrimSpace(r.Path)
-		if target == "" {
-			continue
-		}
-		st, err := os.Stat(target)
-		if err != nil || !st.IsDir() {
-			return fmt.Errorf("%w: target folder %q is no longer present", ErrPromoteTargetUnavailable, target)
-		}
-	}
-	if task == nil || len(task.WorkspaceRoots) > 0 || strings.TrimSpace(task.ParentSessionID) == "" || s.SessionRoots == nil {
-		return nil
-	}
-	chatRoots, err := s.SessionRoots(ctx, task.ParentSessionID)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrPromoteTargetUnavailable, err)
-	}
-	if len(chatRoots) == 0 {
-		return fmt.Errorf("%w: chat %q has no resolved workspace roots", ErrPromoteTargetUnavailable, task.ParentSessionID)
-	}
-	if !samePromoteRootPaths(roots, chatRoots) {
-		recorded := firstNonOutsideRootPath(roots)
-		current := firstNonOutsideRootPath(chatRoots)
-		return fmt.Errorf("%w: result would land in %q instead of chat folder %q", ErrPromoteTargetMismatch, recorded, current)
-	}
-	return nil
-}
-
-func firstNonOutsideRootPath(roots []projectroot.RootRef) string {
-	for _, r := range roots {
-		if !r.Outside && strings.TrimSpace(r.Path) != "" {
-			return filepath.Clean(r.Path)
-		}
-	}
-	return ""
-}
-
-func samePromoteRootPaths(a, b []projectroot.RootRef) bool {
-	byID := make(map[string]string, len(b))
-	for _, r := range b {
-		if !r.Outside && strings.TrimSpace(r.ID) != "" && strings.TrimSpace(r.Path) != "" {
-			byID[r.ID] = canonicalPromotePath(r.Path)
-		}
-	}
-	for _, r := range a {
-		if r.Outside || strings.TrimSpace(r.ID) == "" || strings.TrimSpace(r.Path) == "" {
-			continue
-		}
-		want, ok := byID[r.ID]
-		if !ok || canonicalPromotePath(r.Path) != want {
-			return false
-		}
-	}
-	return true
-}
-
-func canonicalPromotePath(p string) string {
-	clean := filepath.Clean(strings.TrimSpace(p))
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return clean
 }
 
 // finalizeEmptyPromote closes an overlay with no changes.

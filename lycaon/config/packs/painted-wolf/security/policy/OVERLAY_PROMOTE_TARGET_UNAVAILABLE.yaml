@@ -1,0 +1,34 @@
+spec_version: "1.0"
+id: OVERLAY_PROMOTE_TARGET_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
+requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.root_label, paintedwolf.root_status, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}{% if paintedwolf.root_status == "missing" %} is missing{% elif paintedwolf.root_status == "not_directory" %} is not a directory{% elif paintedwolf.root_status == "unreadable" %} cannot be accessed{% else %} is unavailable{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was kept pending because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}{% if paintedwolf.root_status == "missing" %} no longer exists{% elif paintedwolf.root_status == "not_directory" %} is not a directory{% elif paintedwolf.root_status == "unreadable" %} could not be accessed{% else %} is unavailable{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}.'
+cause: 'A folder this result writes to was removed, unmounted, replaced, or became inaccessible after the worker ran.'
+why: 'Landing into a missing or inaccessible folder would recreate stale paths or lose the worker''s changes.'
+fix: 'Restore or remount the folder, fix permissions if it cannot be accessed, or reject or shelve the result if the workspace is gone.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+instead: 'Branch on Code; restore the target folder before retrying or dispose of the result'
+x-paintedwolf-scenarios:
+  - id: missing
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      root_status: missing
+  - id: unreadable
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/worktree
+      root_status: unreadable
+      reason: permission denied
