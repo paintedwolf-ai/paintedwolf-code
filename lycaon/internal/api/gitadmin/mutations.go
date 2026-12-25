@@ -83,7 +83,8 @@ func (s *Handler) answeredLargeFiles(w http.ResponseWriter, r *http.Request, mes
 	if !errors.As(err, &large) {
 		return false
 	}
-	s.gitCommandFailed(w, r, wire.ApiErrorCodeGitCheckoutFailed, message, err)
+	s.responses.Logger.WarnContext(r.Context(), "git command failed", "code", wire.ApiErrorCodeInternalError, "path", r.URL.Path, "err", err)
+	s.responses.Fail(w, wire.ApiErrorCodeInternalError, message+" "+largeFilesMsg)
 	return true
 }
 
