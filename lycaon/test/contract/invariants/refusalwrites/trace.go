@@ -202,6 +202,15 @@ func (t *tracer) isMemberStruct(typ types.Type) bool {
 	return ok && t.memberStructs[st]
 }
 
+func (t *tracer) holdsMemberStruct(address ssa.Value) bool {
+	elem := pointsTo(address)
+	if elem == nil {
+		return false
+	}
+	_, pointer := types.Unalias(elem).(*types.Pointer)
+	return !pointer && t.isMemberStruct(elem)
+}
+
 func isMutableType(typ types.Type) bool {
 	if p, ok := types.Unalias(typ).(*types.Pointer); ok {
 		typ = p.Elem()
@@ -353,6 +362,11 @@ func (t *tracer) traceField(ownerX ssa.Value, name string, at ssa.Instruction, s
 
 func (t *tracer) allocated(v *ssa.Alloc, a aspect, seen map[visit]bool) origins {
 	switch {
+	case a == container && t.isMemberStruct(v.Type()):
+		if out := t.variable(v, container, seen); len(out) > 0 {
+			return out
+		}
+		return one(origin{kind: made})
 	case a == container:
 		return one(origin{kind: made})
 	case t.holdsRefusal(v) && a == facts:
@@ -415,6 +429,9 @@ func (t *tracer) carries(typ types.Type) bool {
 // loaded follows a value read from memory.
 func (t *tracer) loaded(v *ssa.UnOp, a aspect, at ssa.Instruction, seen map[visit]bool) origins {
 	if t.holdsRefusal(v.X) {
+		return t.trace(v.X, a, v, seen)
+	}
+	if a == container && t.holdsMemberStruct(v.X) {
 		return t.trace(v.X, a, v, seen)
 	}
 	switch address := v.X.(type) {
