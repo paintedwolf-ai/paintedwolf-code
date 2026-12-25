@@ -17,7 +17,8 @@ import (
 )
 
 // jobControlScript starts a job the shell moves into its own process group,
-// the way an interactive shell runs every command, and waits on it.
+// the way an interactive shell runs every command, and waits on it. It needs
+// bash: dash turns job control off without a terminal.
 func jobControlScript(pidFile string) string {
 	return fmt.Sprintf("set -m; sleep 30 & echo $! > %s; wait", strconv.Quote(pidFile))
 }
@@ -27,7 +28,7 @@ func requireOwnGroup(t *testing.T, leader, job int) {
 	pgid, err := syscall.Getpgid(job)
 	testutil.FailErr(t, "job process group", err)
 	if pgid == leader {
-		t.Skip("this shell keeps monitor-mode jobs in its own process group")
+		t.Fatal("the shell kept its job in its own process group")
 	}
 }
 
@@ -37,11 +38,12 @@ func TestUnixGuardTerminateEndsJobsOutsideTheLeadersGroup(t *testing.T) {
 	defer cancel()
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	testutil.FailErr(t, "newRunGuard", err)
-	cmd := exec.CommandContext(ctx, "sh", "-c", jobControlScript(pidFile))
+	cmd := exec.CommandContext(ctx, "bash", "-c", jobControlScript(pidFile))
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
 	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	job := waitForPIDFile(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
 	requireOwnGroup(t, cmd.Process.Pid, job)
 
 	guard.terminate(cmd)
@@ -63,11 +65,12 @@ func TestUnixGuardTerminateEndsJobsOutsideTheLeadersGroupAfterLeaderExits(t *tes
 	defer guard.release()
 
 	script := fmt.Sprintf("set -m; sleep 30 & echo $! > %s; exit 0", strconv.Quote(pidFile))
-	cmd := exec.CommandContext(ctx, "sh", "-c", script)
+	cmd := exec.CommandContext(ctx, "bash", "-c", script)
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
 	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	job := waitForPIDFile(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(job, syscall.SIGKILL) })
 	requireOwnGroup(t, cmd.Process.Pid, job)
 
 	testutil.FailErr(t, "guard wait", guard.wait(cmd))
@@ -84,7 +87,7 @@ func TestUnixGuardTerminateKillsATreeIgnoringTerm(t *testing.T) {
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	testutil.FailErr(t, "newRunGuard", err)
 	// Ignored signals survive exec, so the sleep ignores SIGTERM too.
-	cmd := exec.CommandContext(ctx, "sh", "-c",
+	cmd := exec.CommandContext(ctx, "bash", "-c",
 		fmt.Sprintf("trap '' TERM; set -m; sleep 30 & echo $! > %s; wait", strconv.Quote(pidFile)))
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
@@ -107,7 +110,7 @@ func TestAsyncPipelineKillEndsJobsHoldingItsOutputPipe(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "job.pid")
 	var stdout bytes.Buffer
 	run, err := StartPipelineAsync(context.Background(),
-		[]Stage{{Name: "sh", Args: []string{"-c", jobControlScript(pidFile)}}},
+		[]Stage{{Name: "bash", Args: []string{"-c", jobControlScript(pidFile)}}},
 		ExecOpts{Launch: HostLaunch("exec test")}, &stdout, nil)
 	testutil.FailErr(t, "start async", err)
 	job := waitForPIDFile(t, pidFile)
