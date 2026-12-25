@@ -795,3 +795,67 @@ func TestLostRemovalsFreeWatchBudgetForNewFolders(t *testing.T) {
 		t.Fatalf("change in new folder reported %v, want RefsChanged", got)
 	}
 }
+
+// Packing an unchanged branch or remote ref into packed-refs and removing its
+// loose file does not report HeadMoved or RefsChanged, while a real value
+// change in either representation is reported.
+func TestPackingAnUnchangedRefReportsNoChange(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	refs := f.checkout(main)
+	repository := refs.repository
+
+	gitDir := filepath.Join(main, ".git")
+	packed := filepath.Join(gitDir, "packed-refs")
+	looseHead := filepath.Join(gitDir, "refs", "heads", "main")
+	looseRemote := filepath.Join(gitDir, "refs", "remotes", "origin", "team-0", "topic")
+	headOID := strings.Repeat("a", 40)
+	remoteOID := strings.Repeat("b", 40)
+	nextHeadOID := strings.Repeat("c", 40)
+	stalePackedOID := strings.Repeat("d", 40)
+	tagOID := strings.Repeat("e", 40)
+
+	// Pack unchanged refs/heads/main and refs/remotes/origin/team-0/topic.
+	packedBody := fmt.Sprintf("# pack-refs with: peeled fully-peeled sorted\n%s refs/heads/main\n%s refs/remotes/origin/team-0/topic\n", headOID, remoteOID)
+	testutil.FailErr(t, "write packed-refs", os.WriteFile(packed, []byte(packedBody), 0o600))
+	f.stream.events <- fsnotify.Event{Name: packed, Op: fsnotify.Create}
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != 0 {
+		t.Fatalf("writing packed-refs for unchanged loose refs reported %v, want none", got)
+	}
+
+	testutil.FailErr(t, "remove packed loose branch", os.Remove(looseHead))
+	f.stream.events <- fsnotify.Event{Name: looseHead, Op: fsnotify.Remove}
+	testutil.FailErr(t, "remove packed loose remote", os.Remove(looseRemote))
+	f.stream.events <- fsnotify.Event{Name: looseRemote, Op: fsnotify.Remove}
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != 0 {
+		t.Fatalf("removing loose files after packing reported %v, want none", got)
+	}
+
+	// Moving the now-packed branch to a new loose OID reports HeadMoved.
+	testutil.FailErr(t, "write new loose branch", os.WriteFile(looseHead, []byte(nextHeadOID+"\n"), 0o600))
+	f.stream.events <- fsnotify.Event{Name: looseHead, Op: fsnotify.Create}
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != HeadMoved {
+		t.Fatalf("updating packed branch via loose file reported %v, want HeadMoved", got)
+	}
+
+	// Changing packed-refs for a branch shadowed by a loose file reports no change.
+	shadowedBody := fmt.Sprintf("%s refs/heads/main\n%s refs/remotes/origin/team-0/topic\n", stalePackedOID, remoteOID)
+	testutil.FailErr(t, "rewrite shadowed packed-refs", os.WriteFile(packed, []byte(shadowedBody), 0o600))
+	f.stream.events <- fsnotify.Event{Name: packed, Op: fsnotify.Write}
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != 0 {
+		t.Fatalf("changing shadowed packed branch reported %v, want none", got)
+	}
+
+	// Adding a new packed tag reports RefsChanged (not HeadMoved).
+	withTagBody := shadowedBody + fmt.Sprintf("%s refs/tags/v1\n^%s\n", tagOID, nextHeadOID)
+	testutil.FailErr(t, "add packed tag", os.WriteFile(packed, []byte(withTagBody), 0o600))
+	f.stream.events <- fsnotify.Event{Name: packed, Op: fsnotify.Write}
+	repository.settle(t.Context())
+	if got := takeChange(refs); got != RefsChanged {
+		t.Fatalf("adding a packed tag reported %v, want RefsChanged", got)
+	}
+}

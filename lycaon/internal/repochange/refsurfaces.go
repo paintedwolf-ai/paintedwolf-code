@@ -119,6 +119,45 @@ func isFolder(path string) bool {
 	return info.IsDir()
 }
 
+// refName returns the Git ref name (such as "refs/heads/main") for a loose ref
+// file under heads, tags, or remotes.
+func (s refSurfaces) refName(path string) (string, bool) {
+	if !pathBeneath(s.heads(), path) && !pathBeneath(s.tags(), path) && !pathBeneath(s.remotes(), path) {
+		return "", false
+	}
+	rel, err := filepath.Rel(s.commonDir, path)
+	if err != nil {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+func (s refSurfaces) packedRefs() string { return filepath.Join(s.commonDir, "packed-refs") }
+
+func refKindForName(name string) Kind {
+	if strings.HasPrefix(name, "refs/tags/") || strings.HasPrefix(name, "refs/remotes/") {
+		return RefsChanged
+	}
+	return HeadMoved
+}
+
+// parsePackedRefs returns the ref name -> target OID mapping from packed-refs.
+func parsePackedRefs(raw []byte) map[string]string {
+	out := map[string]string{}
+	for line := range bytes.Lines(raw) {
+		if bytes.HasPrefix(line, []byte("#")) || bytes.HasPrefix(line, []byte("^")) {
+			continue
+		}
+		trimmed := strings.TrimSpace(string(line))
+		oid, name, ok := strings.Cut(trimmed, " ")
+		if !ok || oid == "" || name == "" {
+			continue
+		}
+		out[name] = oid
+	}
+	return out
+}
+
 // readPackedRefs keeps tags and remote branches apart from the local branches
 // in the same file, so a fetch does not look like a moved branch.
 func readPackedRefs(raw []byte) refFileState {

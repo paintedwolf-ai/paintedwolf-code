@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -15,6 +16,10 @@ type refFiles struct {
 	readFile func(string) ([]byte, error)
 	readDir  func(string) ([]os.DirEntry, error)
 	states   map[string]refFileState
+	// looseRefs and packedRefs hold each ref's last known value so packing or
+	// unpacking an unchanged ref does not report a change. Loose wins over packed.
+	looseRefs  map[string]string
+	packedRefs map[string]string
 	// unread holds the files whose last read failed and proved nothing. The
 	// state from before stays.
 	unread map[string]struct{}
@@ -26,9 +31,17 @@ type refFiles struct {
 func (r *repositoryWatches) files(surfaces refSurfaces) refFiles {
 	return refFiles{
 		surfaces: surfaces, readFile: r.readFile, readDir: r.readDir,
-		states: map[string]refFileState{}, unread: map[string]struct{}{},
-		listed: map[string]struct{}{}, unlisted: map[string]struct{}{},
+		states: map[string]refFileState{}, looseRefs: map[string]string{}, packedRefs: map[string]string{},
+		unread: map[string]struct{}{}, listed: map[string]struct{}{}, unlisted: map[string]struct{}{},
 	}
+}
+
+func (f *refFiles) effectiveRef(name string) (string, bool) {
+	if val, ok := f.looseRefs[name]; ok {
+		return val, true
+	}
+	val, ok := f.packedRefs[name]
+	return val, ok
 }
 
 func (f *refFiles) isUnlisted(folder string) bool {
@@ -45,6 +58,12 @@ func (f *refFiles) changed(path string) Kind {
 	kind := f.surfaces.decides(path)
 	if kind == 0 {
 		return 0
+	}
+	if name, ok := f.surfaces.refName(path); ok {
+		return f.changedLooseRef(path, name, kind)
+	}
+	if path == f.surfaces.packedRefs() {
+		return f.changedPackedRefs(path)
 	}
 	current, err := f.surfaces.read(path, f.readFile)
 	if err != nil && !absent(err) {
@@ -72,6 +91,79 @@ func (f *refFiles) changed(path string) Kind {
 		return kind
 	}
 	return RefsChanged
+}
+
+func (f *refFiles) changedLooseRef(path, name string, kind Kind) Kind {
+	raw, err := f.readFile(path)
+	if err != nil && !absent(err) {
+		f.unread[path] = struct{}{}
+		return 0
+	}
+	delete(f.unread, path)
+	if f.surfaces.mayHoldFiles(path) {
+		if _, listed := f.listed[path]; listed != errors.Is(err, syscall.EISDIR) {
+			delete(f.listed, path)
+			f.unlisted[path] = struct{}{}
+		}
+	}
+	beforeVal, beforeOK := f.effectiveRef(name)
+	if err != nil {
+		delete(f.states, path)
+		delete(f.looseRefs, name)
+	} else {
+		if kind == RefsChanged {
+			f.states[path] = refFileState{refs: digestOf(raw)}
+		} else {
+			f.states[path] = refFileState{own: digestOf(raw)}
+		}
+		f.looseRefs[name] = strings.TrimSpace(string(raw))
+	}
+	afterVal, afterOK := f.effectiveRef(name)
+	if beforeOK == afterOK && beforeVal == afterVal {
+		return 0
+	}
+	return kind
+}
+
+func (f *refFiles) changedPackedRefs(path string) Kind {
+	raw, err := f.readFile(path)
+	if err != nil && !absent(err) {
+		f.unread[path] = struct{}{}
+		return 0
+	}
+	delete(f.unread, path)
+	var next map[string]string
+	if err != nil {
+		delete(f.states, path)
+		next = map[string]string{}
+	} else {
+		f.states[path] = readPackedRefs(raw)
+		next = parsePackedRefs(raw)
+	}
+	var changed Kind
+	consider := func(name string) {
+		if _, shadowed := f.looseRefs[name]; shadowed {
+			return
+		}
+		prevVal, prevOK := f.packedRefs[name]
+		nextVal, nextOK := next[name]
+		if prevOK == nextOK && prevVal == nextVal {
+			return
+		}
+		if refKind := refKindForName(name); changed != HeadMoved {
+			changed = refKind
+		}
+	}
+	for name := range f.packedRefs {
+		consider(name)
+	}
+	for name := range next {
+		if _, seen := f.packedRefs[name]; !seen {
+			consider(name)
+		}
+	}
+	f.packedRefs = next
+	return changed
 }
 
 // list returns the entries of a folder, or false if a file may be in its place.
