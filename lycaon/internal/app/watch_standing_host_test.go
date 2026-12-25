@@ -720,6 +720,8 @@ func TestAStandingWatchRunFailsWithItsTurn(t *testing.T) {
 		Prompt:     "check",
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
 		Target:     &watch.StandingTarget{Kind: "new_chat"},
+		// The host here has no prices, and a run that needs them asks no model.
+		AllowUnpriced: new(true),
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
