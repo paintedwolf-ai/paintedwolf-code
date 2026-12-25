@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -77,7 +78,7 @@ func TestAGateIsNotJudgedWithoutTheChatOfItsRun(t *testing.T) {
 	testutil.FailErr(t, "register gate", reg.Register("worker_cycle_ready", func(conditions.EvalContext) (bool, error) { return true, nil }))
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID: "gated", Version: "1.0.0",
-		PhaseDefs: []workflowdef.PhaseDef{{ID: "work", Gates: []string{"worker_cycle_ready"}, Next: "done"}, {ID: "done", Terminal: true}},
+		PhaseDefs: []workflowdef.PhaseDef{{ID: "work", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"worker_cycle_ready"}, Next: "done"}, {ID: "done", Terminal: true}},
 	})
 	run := &api.WorkflowRun{ID: "run", SessionID: "sess-1", CurrentPhase: "work", Status: api.WorkflowRunStatusRunning}
 	evaluator := RegistryGateEvaluator{Registry: reg, Sessions: sessions}
