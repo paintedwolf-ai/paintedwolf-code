@@ -43,6 +43,7 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "workers-of-workers.db")
 	now := timelayout.Format(time.Now().UTC())
 	testdbseed.InsertSession(t, sqlDB, "sess-root", testdbseed.DefaultProjectID)
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-vis", t.TempDir())
 
 	recStore := workerrecords.New(sqlDB)
 	nodes := []*nestedNode{
