@@ -292,12 +292,29 @@ func (i *observationInterests) join(dir string, priority backgroundwork.Priority
 		}
 	}
 }
+
+func (s *indexStore) readVolumes() {
+	volumes := s.stores.volumesBelow(s.root.Path)
+	s.volumes.Store(&volumes)
+}
+
+func (s *indexStore) mountedVolumes() fspath.Volumes {
+	if s.volumes.Load() == nil {
+		s.readVolumes()
+	}
+	return *s.volumes.Load()
+}
+
+func (s *indexStore) volumeOf(dir string) string {
+	return s.mountedVolumes().Of(filepath.Join(s.root.Path, filepath.FromSlash(dir)))
+}
+
 func (s *indexStore) observationRequest(dir string) backgroundwork.Request {
 	s.observationInterests.mu.Lock()
 	group := s.observationInterests.groups[dir]
 	s.observationInterests.mu.Unlock()
 	return backgroundwork.Request{Key: s.workKey() + ":directory:" + dir, Epoch: repochange.CurrentEpoch(s.root.Path).Value,
-		Lane: s.root.Path, Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
+		Lane: s.root.Path, Volume: s.volumeOf(dir), Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
 }
 
 // A failed listing preserves known children and settles readers with a visible error.

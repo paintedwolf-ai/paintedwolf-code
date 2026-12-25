@@ -186,6 +186,10 @@ type Observer func(ctx context.Context, ev Event)
 // caches.
 func RegisterObserver(obs Observer) func() { return sharedBus.register(obs) }
 
+// RegisterDelivered subscribes to the end of deliveries on the shared stream.
+// observe runs once every observer has the change, and must not block.
+func RegisterDelivered(observe func(root string)) func() { return sharedBus.delivered.add(observe) }
+
 // Notify publishes ev on the shared stream.
 func Notify(ctx context.Context, ev Event) { sharedBus.notify(ctx, ev) }
 

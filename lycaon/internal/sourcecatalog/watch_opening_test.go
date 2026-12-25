@@ -39,7 +39,7 @@ func watchOpeningWalk(t *testing.T, modules, files int, bindFirst bool) {
 	}
 	repochangetest.Acquire(t)
 	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
-	t.Cleanup(repochange.RegisterObserver(c.observeRepoChange))
+	t.Cleanup(c.follow())
 	deliver := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
 	t.Cleanup(deliver)
 	t.Cleanup(func() { repochange.CloseRoot(root.Path) })

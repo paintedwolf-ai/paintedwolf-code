@@ -2,6 +2,7 @@ package repochange
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -58,17 +59,17 @@ func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{
 	return s.publishing[publicationKey{root: key, generation: prior.Value + 1}]
 }
 
-// delivering reports whether a generation of key, apart from those starting at
-// one of except, has yet to reach every observer.
-func (s *epochSequence) delivering(key string, except []uint64) bool {
+// delivery returns the end of one running delivery for key, apart from those
+// starting at one of except, or nil when none is running.
+func (s *epochSequence) delivery(key string, except []uint64) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for publication := range s.publishing {
+	for publication, done := range s.publishing {
 		if publication.root == key && !slices.Contains(except, publication.generation) {
-			return true
+			return done
 		}
 	}
-	return false
+	return nil
 }
 
 func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
@@ -82,11 +83,43 @@ func (s *epochSequence) begin(key string, done chan struct{}) Epoch {
 	return epoch
 }
 
-func (s *epochSequence) finish(key string, epoch Epoch, done chan struct{}) {
+func (s *epochSequence) finish(key string, epoch Epoch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.publishing, publicationKey{root: key, generation: epoch.Value})
-	close(done)
+}
+
+// observerList holds callbacks in registration order.
+type observerList[T any] struct {
+	mu   sync.RWMutex
+	byID map[uint64]T
+	seq  uint64
+}
+
+func (l *observerList[T]) add(observer T) func() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byID == nil {
+		l.byID = make(map[uint64]T)
+	}
+	l.seq++
+	id := l.seq
+	l.byID[id] = observer
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		delete(l.byID, id)
+	})
+}
+
+func (l *observerList[T]) snapshot() []T {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	out := make([]T, 0, len(l.byID))
+	for _, id := range slices.Sorted(maps.Keys(l.byID)) {
+		out = append(out, l.byID[id])
+	}
+	return out
 }
 
 // eventBus normalizes, numbers and delivers one stream of change events.
@@ -95,9 +128,9 @@ func (s *epochSequence) finish(key string, epoch Epoch, done chan struct{}) {
 type eventBus struct {
 	name      string
 	epochs    epochSequence
-	obsMu     sync.RWMutex
-	observers map[uint64]Observer
-	obsSeq    uint64
+	observers observerList[Observer]
+	// delivered hears the end of each delivery, after every observer.
+	delivered observerList[func(root string)]
 }
 
 var (
@@ -109,38 +142,17 @@ func (b *eventBus) register(obs Observer) func() {
 	if obs == nil {
 		return func() {}
 	}
-	b.obsMu.Lock()
-	if b.observers == nil {
-		b.observers = make(map[uint64]Observer)
-	}
-	b.obsSeq++
-	id := b.obsSeq
-	b.observers[id] = obs
-	b.obsMu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			b.obsMu.Lock()
-			delete(b.observers, id)
-			b.obsMu.Unlock()
-		})
-	}
+	return b.observers.add(obs)
 }
 
-// snapshot returns observers in registration order.
-func (b *eventBus) snapshot() []Observer {
-	b.obsMu.RLock()
-	defer b.obsMu.RUnlock()
-	ids := make([]uint64, 0, len(b.observers))
-	for id := range b.observers {
-		ids = append(ids, id)
+// finish ends the delivery that began at epoch. Whoever waits for done finds
+// the listeners told.
+func (b *eventBus) finish(dir, key string, epoch Epoch, done chan struct{}) {
+	b.epochs.finish(key, epoch)
+	for _, fn := range b.delivered.snapshot() {
+		fn(dir)
 	}
-	slices.Sort(ids)
-	out := make([]Observer, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, b.observers[id])
-	}
-	return out
+	close(done)
 }
 
 // notify publishes ev, assigning the next generation when the producer did
@@ -176,7 +188,7 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 		root := physicalDir(dir)
 		done := make(chan struct{})
 		epoch := b.epochs.begin(root, done)
-		defer b.epochs.finish(root, epoch, done)
+		defer b.finish(dir, root, epoch, done)
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
@@ -187,7 +199,7 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	if _, ok := ev.PureOpening(); !ok {
 		ev.Opening = OpeningProvenance{}
 	}
-	for _, fn := range b.snapshot() {
+	for _, fn := range b.observers.snapshot() {
 		fn(ctx, ev)
 	}
 	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)

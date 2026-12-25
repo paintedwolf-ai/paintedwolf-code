@@ -187,10 +187,48 @@ func TestBrokerOversizedCPURequestRunsAlone(t *testing.T) {
 	})
 	testutil.FailErr(t, "acquire oversized CPU work", err)
 	b.mu.Lock()
-	used := b.used[ResourceCPU]
+	used := b.used[pool{resource: ResourceCPU}]
 	b.mu.Unlock()
 	if used != 2 {
 		t.Fatalf("reserved CPU units = %d want host capacity 2", used)
 	}
 	release()
+}
+
+// Each volume has the whole limit, and a lane its share of each volume.
+func TestVolumesDoNotShareCapacity(t *testing.T) {
+	b := New(map[Resource]Limits{ResourceDirectory: {Total: 2, PerLane: 1, PerVolume: true}})
+	request := func(volume, lane string) Request {
+		return Request{Volume: volume, Lane: lane, Resources: []Resource{ResourceDirectory}}
+	}
+	admitted := func(volume, lane string) bool {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		release, err := b.Acquire(ctx, request(volume, lane))
+		if err == nil {
+			release()
+		}
+		return err == nil
+	}
+	var held []func()
+	for _, lane := range []string{"one", "two"} {
+		release, err := b.Acquire(t.Context(), request("unreachable", lane))
+		testutil.FailErr(t, "fill a volume", err)
+		held = append(held, release)
+	}
+	if admitted("unreachable", "three") {
+		t.Fatal("a full volume admitted a third request")
+	}
+	if !admitted("disk", "one") || !admitted("disk", "three") {
+		t.Fatal("a full volume held back another one")
+	}
+	for _, release := range held {
+		release()
+	}
+	if !admitted("unreachable", "one") {
+		t.Fatal("a volume kept its capacity after every release")
+	}
+	if len(b.used)+len(b.backgroundUsed)+len(b.laneUsed) != 0 {
+		t.Fatalf("an idle broker still counts %v %v %v", b.used, b.backgroundUsed, b.laneUsed)
+	}
 }
