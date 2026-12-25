@@ -163,6 +163,9 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	if receipt["outcome"] != string(api.WorkerInstructOutcomeStarted) || receipt["round"] != float64(2) || receipt["accounted"] != "result-job-1" || receipt["job_id"] != nil {
 		t.Fatalf("receipt = %s", out)
 	}
+	if effects.Facts.HasCode(policycode.WorkerStartedInNewChat) {
+		t.Fatal("a worker that kept its chat was reported in a new one")
+	}
 	if effects.Dispatch == nil || effects.Dispatch.ChildSessionID != "child" || effects.Dispatch.AgentType != "implementer" {
 		t.Fatalf("dispatch = %+v", effects.Dispatch)
 	}
@@ -1133,6 +1136,9 @@ func TestAWorkerThatNeverOpenedAChatTakesItsNextInstruction(t *testing.T) {
 				f = f.restarted(t)
 				_, effects, err = f.runOut(t, InstructWorkerTool, "call-next", map[string]any{"worker": "scout", "instructions": "Map the lexer instead"})
 				testutil.FailErr(t, "instruct the worker", err)
+				if got := effects.Facts.FeedbackFor(policycode.WorkerStartedInNewChat).Details["unseen_rounds"]; got != int64(1) {
+					t.Fatalf("unseen rounds = %v, want the one round the new chat does not hold", got)
+				}
 				next := claimCancellationWorker(t, f.queue)
 				if next == nil || next.ID == jobID || next.ID != effects.Dispatch.WorkerID || next.ChildSessionID != "" {
 					t.Fatalf("claimed %+v, want the new job %s without a chat", next, effects.Dispatch.WorkerID)

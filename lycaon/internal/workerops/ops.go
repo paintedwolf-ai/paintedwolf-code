@@ -115,6 +115,8 @@ type Receipt struct {
 	InstructionSeq int64                     `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
 	Accounted string `json:"accounted,omitempty"`
+	// UnseenRounds counts earlier rounds that the worker's new chat does not hold.
+	UnseenRounds int64 `json:"-"`
 }
 
 var (
@@ -290,6 +292,7 @@ func (s *Service) started(ctx context.Context, actor workerrecords.Actor, w work
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal,
 		JobID: start.JobID, AgentType: w.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
+		UnseenRounds: start.UnseenRounds,
 	}, nil
 }
 

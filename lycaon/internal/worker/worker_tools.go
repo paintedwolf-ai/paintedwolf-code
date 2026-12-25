@@ -110,6 +110,11 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if receipt.JobID != "" {
 				tctx.Effects.Out.OwnerRef = receipt.JobID
 			}
+			if receipt.UnseenRounds > 0 {
+				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WorkerStartedInNewChat, map[string]any{
+					"worker": receipt.Worker, "unseen_rounds": receipt.UnseenRounds,
+				}, nil)
+			}
 			// The new round's completion lands on this result, as a task's does.
 			if receipt.Outcome == api.WorkerInstructOutcomeStarted && receipt.JobID != "" {
 				agentType := started.AgentType
