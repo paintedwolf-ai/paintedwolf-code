@@ -402,7 +402,7 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
 		})
 		if selector != nil {
-			if snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+			if snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 				t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 			}
 		}
@@ -420,7 +420,7 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
 		})
 		if selector != nil {
-			if snap, _, ok := workspace.BranchWorkspaceState(child.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+			if snap, ok := workspace.BranchWorkspaceState(child.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 				t.Fatalf("the child worker did not get a mounted view: %+v", snap.Adapter)
 			}
 		}
