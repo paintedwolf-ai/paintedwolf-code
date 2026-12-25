@@ -33,25 +33,30 @@ class ComparisonExecutionTests(support.BatchFixture):
             self.env.pop(key, None)
         self.go_root = self.root / "fake-goroot"
         (self.go_root / "bin").mkdir(parents=True)
-        fake_go = f'''#!/usr/bin/env python3
+        self.go_modcache = self.root / "go-mod"
+        self.cached_go_198 = self.go_modcache / "golang.org/toolchain@v0.0.1-go1.98.0.linux-amd64"
+        (self.cached_go_198 / "bin").mkdir(parents=True)
+
+        def write_fake_go(path, goroot, version):
+            script = f'''#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1] == 'env':
  if '-json' in sys.argv:
-  if os.environ.get('FIXTURE_GO_OFFLINE_FAIL') == '1':
-   print('go: download blocked by GOPROXY=off', file=sys.stderr); sys.exit(1)
-  tc = os.environ.get('GOTOOLCHAIN', 'go1.99.0')
-  gr = os.environ.get('FIXTURE_GOROOT', {str(self.go_root)!r})
-  print(json.dumps({{'GOROOT': gr, 'GOVERSION': tc, 'GOTOOLCHAIN': tc}}))
+  assert os.environ.get('GOTOOLCHAIN') == 'local', 'probe must stay offline with GOTOOLCHAIN=local'
+  print(json.dumps({{'GOROOT': {str(goroot)!r}, 'GOVERSION': {version!r},
+                     'GOMODCACHE': {str(self.go_modcache)!r}, 'GOHOSTOS': 'linux', 'GOHOSTARCH': 'amd64'}}))
  else:
   print('/tmp/verification-fixture-gocache')
 else:
  for arg in sys.argv[2:]:
   if arg.startswith('./'): print(json.dumps({{'ImportPath':'fixture/'+arg[2:]}}))
 '''
-        (self.go_root / "bin" / "go").write_text(fake_go)
-        (self.go_root / "bin" / "go").chmod(0o755)
-        (self.tools / "go").write_text(fake_go)
-        (self.tools / "go").chmod(0o755)
+            path.write_text(script)
+            path.chmod(0o755)
+
+        write_fake_go(self.go_root / "bin" / "go", self.go_root, "go1.99.0")
+        write_fake_go(self.tools / "go", self.go_root, "go1.99.0")
+        write_fake_go(self.cached_go_198 / "bin" / "go", self.cached_go_198, "go1.98.0")
         (self.repo / "lycaon" / "go.mod").write_text("module fixture\n\ngo 1.99.0\n")
         (self.repo / ".gitignore").write_text(".task/\n.bin/\n__pycache__/\n*.pyc\n")
         self.git("branch", "-M", "main")
@@ -164,11 +169,17 @@ else:
         self.assertNotEqual(payload["current_tree"], dirty_receipt["source_tree"])
         prose.write_text(orig_prose)
 
-        # 4. Toolchain change (selected Go binary via GOTOOLCHAIN) invalidates reuse.
+        # 4. Toolchain change (selected cached Go binary via GOTOOLCHAIN) invalidates reuse without network.
         alt_env = {**self.env, "GOTOOLCHAIN": "go1.98.0"}
         code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good", env=alt_env)
         self.assertEqual(code, 1, payload)
         self.assertIn("actual_tools", payload["differences"])
+
+        # Unprovisioned GOTOOLCHAIN returns 2 (unverified) offline without downloading or sumdb lookup.
+        missing_tc_env = {**self.env, "GOTOOLCHAIN": "go1.97.0"}
+        code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good", env=missing_tc_env)
+        self.assertEqual(code, 2, payload)
+        self.assertIn("unavailable offline", payload["reason"])
 
         # 5. Resource budget change invalidates reuse.
         res_env = {**self.env, "PW_TEST_WORKERS": "2"}

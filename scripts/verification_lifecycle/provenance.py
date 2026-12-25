@@ -172,14 +172,12 @@ def pinned_tools(root, tool_names):
     return pins
 
 
-def _resolve_go_tool(root, launcher, environment):
-    launcher_path, launcher_sha = _resolved_file_sha256(launcher)
-    compiler = environment.get("GOTOOLCHAIN") or analysis_tools.toolchain(root)
-    env = {**environment, "GOTOOLCHAIN": compiler, "GOPROXY": "off"}
+def _go_local_env_json(go_binary, cwd, environment, *keys):
+    env = {**environment, "GOTOOLCHAIN": "local", "GOPROXY": "off"}
     try:
         probe = subprocess.run(
-            [launcher_path, "env", "-json", "GOROOT", "GOVERSION", "GOTOOLCHAIN"],
-            cwd=Path(root) / "lycaon",
+            [str(go_binary), "env", "-json", *keys],
+            cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -196,22 +194,62 @@ def _resolve_go_tool(root, launcher, environment):
         info = json.loads(probe.stdout)
     except ValueError as error:
         raise SafeProvenanceError("go env -json returned invalid JSON") from error
-    goroot = info.get("GOROOT") if isinstance(info, dict) else None
-    goversion = info.get("GOVERSION") if isinstance(info, dict) else None
-    gotoolchain = info.get("GOTOOLCHAIN") if isinstance(info, dict) else None
+    if not isinstance(info, dict):
+        raise SafeProvenanceError("go env -json returned an unexpected shape")
+    return info
+
+
+def _resolve_go_tool(root, launcher, environment):
+    launcher_path, launcher_sha = _resolved_file_sha256(launcher)
+    compiler = environment.get("GOTOOLCHAIN") or analysis_tools.toolchain(root)
+    go_cwd = Path(root) / "lycaon"
+    # Always probe with GOTOOLCHAIN=local and GOPROXY=off so comparison never triggers downloads or sumdb lookups.
+    local_info = _go_local_env_json(launcher_path, go_cwd, environment,
+                                    "GOROOT", "GOVERSION", "GOMODCACHE", "GOHOSTOS", "GOHOSTARCH")
+    goroot = local_info.get("GOROOT")
+    goversion = local_info.get("GOVERSION")
     if not (isinstance(goroot, str) and goroot and isinstance(goversion, str) and goversion):
         raise SafeProvenanceError("go env -json did not report GOROOT and GOVERSION")
-    goroot_resolved = Path(goroot).resolve(strict=True)
-    selected_bin = goroot_resolved / "bin" / ("go.exe" if os.name == "nt" else "go")
+    bin_name = "go.exe" if os.name == "nt" else "go"
+    if compiler in ("local", goversion):
+        selected_goroot = Path(goroot).resolve(strict=True)
+        selected_bin = selected_goroot / "bin" / bin_name
+        selected_path, selected_sha = _resolved_file_sha256(selected_bin)
+        return {
+            "launcher_path": launcher_path,
+            "launcher_sha256": launcher_sha,
+            "path": selected_path,
+            "sha256": selected_sha,
+            "goroot": str(selected_goroot),
+            "goversion": goversion,
+            "gotoolchain": compiler,
+        }
+    gomodcache = local_info.get("GOMODCACHE")
+    host_os = local_info.get("GOHOSTOS")
+    host_arch = local_info.get("GOHOSTARCH")
+    if not all(isinstance(v, str) and v for v in (gomodcache, host_os, host_arch)):
+        raise SafeProvenanceError("effective Go toolchain is unavailable offline")
+    cached_root = Path(gomodcache) / f"golang.org/toolchain@v0.0.1-{compiler}.{host_os}-{host_arch}"
+    selected_bin = cached_root / "bin" / bin_name
+    if not cached_root.is_dir() or not selected_bin.is_file():
+        raise SafeProvenanceError("effective Go toolchain is unavailable offline")
+    selected_goroot = cached_root.resolve(strict=True)
     selected_path, selected_sha = _resolved_file_sha256(selected_bin)
+    pinned_info = _go_local_env_json(selected_path, go_cwd, environment, "GOROOT", "GOVERSION")
+    pinned_goroot = pinned_info.get("GOROOT")
+    pinned_version = pinned_info.get("GOVERSION")
+    if (not isinstance(pinned_goroot, str) or not pinned_goroot
+            or Path(pinned_goroot).resolve(strict=True) != selected_goroot
+            or pinned_version != compiler):
+        raise SafeProvenanceError("provisioned Go toolchain identity did not match pin")
     return {
         "launcher_path": launcher_path,
         "launcher_sha256": launcher_sha,
         "path": selected_path,
         "sha256": selected_sha,
-        "goroot": str(goroot_resolved),
-        "goversion": goversion,
-        "gotoolchain": gotoolchain,
+        "goroot": str(selected_goroot),
+        "goversion": pinned_version,
+        "gotoolchain": compiler,
     }
 
 
