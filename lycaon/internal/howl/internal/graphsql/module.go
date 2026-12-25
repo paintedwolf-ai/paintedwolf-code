@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -186,14 +187,22 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	return snapshot, nil
 }
 
-func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
+func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) {
+	if len(args) == 3 {
+		if _, ok := m.objects[args[2]]; !ok {
+			return nil, errors.New("unknown graph declaration")
+		}
+	}
+	return m.Connect(c, args)
+}
+
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
 	if len(args) != 3 || args[0] != schema.GraphModule || m.aliases[args[1]] == nil {
 		return nil, errors.New("invalid module binding")
 	}
 	o, ok := m.objects[args[2]]
 	if !ok {
-		return nil, errors.New("unknown graph declaration")
+		return sqlconn.Undeclared(c)
 	}
 	if err := c.Config(lib.SQLITE_VTAB_INNOCUOUS); err != nil {
 		return nil, err

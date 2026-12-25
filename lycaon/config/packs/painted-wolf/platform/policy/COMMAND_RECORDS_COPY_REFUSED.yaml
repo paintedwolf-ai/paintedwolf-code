@@ -6,26 +6,27 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_read, paintedwolf.records_save_target, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_read, paintedwolf.records_save_target, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_COPY_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: Records cannot be copied to persistent storage
 what: >-
-  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused.
+  {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused.
 cause: >-
   These host records may not be copied into persistent tables, saved investigations, or shared findings.
 why: >-
   Nothing was saved and all uncommitted changes in this invocation were discarded.{% if paintedwolf.database_commits %} Confirmed database commits before the refusal: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Earlier completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  Use TEMP tables or views for working state inside this invocation, which does not persist. {{ paintedwolf.next_steps }}
+  Use TEMP tables or views for working state inside this invocation, which does not persist.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: single-relation-first-statement
     vars:
       tool: command
-      database_statement: 1
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM messages`'
       records_read: ['messages']
       records_save_target: notes
       program_effects_final: true
@@ -34,7 +35,8 @@ x-paintedwolf-scenarios:
   - id: multiple-relations-after-earlier-writes
     vars:
       tool: command
-      database_statement: 3
+      database_line: 3
+      database_text: '`INSERT INTO notes SELECT * FROM messages`'
       database_commits: 1
       records_read: ['messages', 'tasks']
       records_save_target: saved_rows
@@ -44,7 +46,8 @@ x-paintedwolf-scenarios:
   - id: shared-findings-target
     vars:
       tool: command
-      database_statement: 2
+      database_line: 2
+      database_text: '`INSERT INTO notes SELECT * FROM messages`'
       records_read: ['messages']
       records_save_target: shared_findings
       program_effects_final: true

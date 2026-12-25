@@ -1,6 +1,8 @@
 package sessionadmin
 
 import (
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/promptadmin"
@@ -87,9 +89,11 @@ type Lifecycle struct {
 	TranscriptStore sessionstore.TranscriptRepository
 	Workflows       *workflow.RunManager
 	background      *taskgroup.Group
-	responses       *httpio.Responder
-	sourceWatch     *sourceapi.Watch
-	sourceWorkspace *sourceapi.Workspace
+	// databaseOperations holds each databaseOperation that runs or was checked.
+	databaseOperations sync.Map
+	responses          *httpio.Responder
+	sourceWatch        *sourceapi.Watch
+	sourceWorkspace    *sourceapi.Workspace
 }
 
 type Navigation struct {

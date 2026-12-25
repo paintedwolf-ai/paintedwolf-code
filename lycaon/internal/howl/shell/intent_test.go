@@ -15,19 +15,26 @@ type queue struct {
 	plans      map[string]relation.Intent
 	fail       bool
 	err        error
+	full       error
 	deliveries int
 }
 
-func (q *queue) Enqueue(ctx context.Context, intent relation.Intent) error {
-	q.plans[intent.PlanID] = intent
-	q.deliveries++
-	if q.err != nil {
-		return q.err
+func (q *queue) Admit(context.Context, []relation.Intent) error { return q.full }
+
+func (q *queue) Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error {
+	left := map[string]error{}
+	for _, intent := range waiting {
+		q.plans[intent.PlanID] = intent
+		q.deliveries++
+		if q.err != nil {
+			left[intent.PlanID] = q.err
+			continue
+		}
+		if q.fail {
+			left[intent.PlanID] = errors.New("interrupted acknowledgement")
+		}
 	}
-	if q.fail {
-		return errors.New("interrupted acknowledgement")
-	}
-	return nil
+	return left
 }
 func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]any, error) {
 	catalog := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}

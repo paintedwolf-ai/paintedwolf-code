@@ -27,7 +27,7 @@ func databases(t *testing.T, r *project.SQLRegistry, id string) *workspace.Area 
 	testutil.FailErr(t, "catalog", err)
 	scope := workspace.Scope{Project: id, Session: "session", Actor: "coordinator"}
 	reg := r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
-		return func(project.Root) (string, bool, bool) { return "view", true, false }, nil
+		return func(project.Root) (string, bool, bool, error) { return "view", true, false, nil }, nil
 	})
 	a, err := workspace.New(reg, l, scope)
 	testutil.FailErr(t, "area", err)
@@ -128,7 +128,7 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 		d := workspace.NewDirectory(dir, nil)
 		t.Cleanup(func() { _ = d.Close() })
 		frame, err := d.Capture(ctx, r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
-			return func(project.Root) (string, bool, bool) { return "scope", true, true }, nil
+			return func(project.Root) (string, bool, bool, error) { return "scope", true, true, nil }, nil
 		}), scope)
 		testutil.FailErr(t, "bind read-only", err)
 		if frame.Namespace() != "db_2" {
@@ -191,7 +191,7 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 	d := workspace.NewDirectory(dir, nil)
 	defer d.Close()
 	if _, err := d.Capture(ctx, r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
-		return func(project.Root) (string, bool, bool) { return "scope", true, true }, nil
+		return func(project.Root) (string, bool, bool, error) { return "scope", true, true, nil }, nil
 	}), scope); err == nil {
 		t.Fatal("corruption allowed retarget")
 	}
@@ -263,7 +263,7 @@ func TestDatabaseInventoryLeavesOtherFolderChangesFree(t *testing.T) {
 		if observations == 1 {
 			attach(p.ID, "lib")
 		}
-		return func(root project.Root) (string, bool, bool) { return root.ID, true, false }, nil
+		return func(root project.Root) (string, bool, bool, error) { return root.ID, true, false, nil }, nil
 	}
 	registryFor := func(actor string) workspace.Registry {
 		return registry.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "chat", Actor: actor}, view)
@@ -312,7 +312,7 @@ func TestRestoredChatKeepsItsDatabaseNameAfterAFailedRead(t *testing.T) {
 	r := project.NewSQLRegistry(store)
 	testutil.FailErr(t, "restore", r.RestoreDatabaseSessions(ctx))
 	reg := r.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "abcdefghij", Actor: "reader"}, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
-		return func(project.Root) (string, bool, bool) { return "scope", true, true }, nil
+		return func(project.Root) (string, bool, bool, error) { return "scope", true, true, nil }, nil
 	})
 	namespace := func() (string, error) {
 		var name string
@@ -343,7 +343,7 @@ func TestDatabaseInventoryChecksActorOncePerDelivery(t *testing.T) {
 		if !allowed {
 			return nil, workspace.ErrStale
 		}
-		return func(root project.Root) (string, bool, bool) { paths++; return root.ID, true, true }, nil
+		return func(root project.Root) (string, bool, bool, error) { paths++; return root.ID, true, true, nil }, nil
 	})
 	visit := func(inv workspace.Inventory) error {
 		deliveries++

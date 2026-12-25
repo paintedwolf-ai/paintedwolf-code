@@ -35,7 +35,7 @@ type diskUsage struct {
 func (d *Directory) audit(ctx context.Context) error {
 	dir, err := os.Open(d.dir)
 	if err != nil {
-		return ErrUnavailable
+		return Unreadable(err)
 	}
 	defer func() { _ = dir.Close() }()
 	files := map[string]int64{}
@@ -46,7 +46,7 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 		entries, err := dir.ReadDir(64)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return ErrUnavailable
+			return Unreadable(err)
 		}
 		for _, e := range entries {
 			name := e.Name()
@@ -54,8 +54,11 @@ func (d *Directory) audit(ctx context.Context) error {
 				continue
 			}
 			info, err := os.Lstat(filepath.Join(d.dir, name))
-			if err != nil || !info.Mode().IsRegular() {
-				return ErrUnavailable
+			if err != nil {
+				return Unreadable(err)
+			}
+			if !info.Mode().IsRegular() {
+				return unreadable("database is not a file")
 			}
 			if info.Size() > shell.RootBytes || info.Size() > SessionBytes-total {
 				return shell.ErrQuota
@@ -133,9 +136,13 @@ func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(
 	}
 	before := u.files[key]
 	info, err := os.Lstat(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		u.files = nil
-		return nil, ErrStale
+		return nil, Unreadable(err)
+	}
+	if err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
+		u.files = nil
+		return nil, errReplaced
 	}
 	charge, err := reserve(before)
 	if err != nil {
@@ -170,12 +177,12 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	}
 	u := &d.usage
 	if !u.writers[key] || u.files == nil || commit == nil {
-		return ErrUnavailable
+		return unreadable("publication without a writer")
 	}
 	if !u.fits(key, n) {
 		return shell.ErrQuota
 	}
-	if err := privateSidecars(filepath.Join(d.dir, key+".sqlite"), false); err != nil {
+	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
 	}
 	if err := commit(); err != nil {

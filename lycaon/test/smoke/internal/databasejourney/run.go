@@ -65,12 +65,13 @@ type sidecarRequest struct {
 }
 
 type sidecarResponse struct {
-	OK       bool   `json:"ok"`
-	Code     string `json:"code,omitempty"`
-	ID       int    `json:"id,omitempty"`
-	PID      int    `json:"pid,omitempty"`
-	Exited   bool   `json:"exited,omitempty"`
-	ExitCode int    `json:"exit_code,omitempty"`
+	OK     bool   `json:"ok"`
+	Code   string `json:"code,omitempty"`
+	ID     int    `json:"id,omitempty"`
+	PID    int    `json:"pid,omitempty"`
+	Exited bool   `json:"exited,omitempty"`
+	// ExitCode is present whenever Exited is set, so a clean exit reads as 0.
+	ExitCode *int   `json:"exit_code,omitempty"`
 	TimedOut bool   `json:"timed_out,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
@@ -108,11 +109,16 @@ func signalOwnedGroupIgnoreDone(proc *os.Process, sig syscall.Signal) error {
 	return err
 }
 
+// waitCmdProcess reports death by a signal as its negative number, as Python's
+// subprocess does.
 func waitCmdProcess(cmd *exec.Cmd) (int, error) {
 	waitErr := cmd.Wait()
 	exitCode := -1
 	if cmd.ProcessState != nil {
 		exitCode = cmd.ProcessState.ExitCode()
+		if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			exitCode = -int(status.Signal())
+		}
 	}
 	return exitCode, ignoreExitError(waitErr)
 }
@@ -303,7 +309,7 @@ func (s *sidecarSupervisor) status(id int) sidecarResponse {
 			if sc.reapErr != nil {
 				return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("cleanup sidecar %d: %v", id, sc.reapErr)}
 			}
-			return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: sc.exitCode}
+			return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: &sc.exitCode}
 		default:
 			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("sidecar %d reap still in progress", id)}
 		}
@@ -318,7 +324,7 @@ func (s *sidecarSupervisor) status(id int) sidecarResponse {
 		if err != nil {
 			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("cleanup sidecar %d: %v", id, err)}
 		}
-		return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: exitCode}
+		return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: &exitCode}
 	default:
 		return sidecarResponse{OK: true, ID: id, Exited: false}
 	}
@@ -373,7 +379,7 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 	if observeErr != nil {
 		return sidecarResponse{Code: codeObserveFailed, ID: id, Error: fmt.Sprintf("observe sidecar %d: %v", id, observeErr)}
 	}
-	return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: exitCode, TimedOut: timedOut}
+	return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: &exitCode, TimedOut: timedOut}
 }
 
 func (s *sidecarSupervisor) killAll() error {

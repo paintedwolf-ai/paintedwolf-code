@@ -90,7 +90,7 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 			RawArgs: map[string]any{"code": code},
 			CallID:  "copy-guest", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"records.db"},
@@ -98,8 +98,9 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Broker:    broker,
 					Budget:    p,
 					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
-					Refusal:   func(err error) string { return string(shell.Kind(err)) },
-				}, nil
+					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
+					CopyState: cs,
+				}
 			}},
 		})
 		testutil.FailErr(t, "execute guest", err)
@@ -171,11 +172,8 @@ func TestNamespaceBoundaryInvariant(t *testing.T) {
 			Broker:    &guestCopyBroker{readers: guestCopyReaders("unused")},
 			Budget:    p,
 			Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
-			Refusal:   func(err error) string { return string(shell.Kind(err)) },
+			Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 		}, latch, p)
-		if s == nil {
-			t.Fatal("newWorkspaceSession returned nil")
-		}
 		t.Cleanup(func() { _ = s.closeConnections(); s.cancel() })
 		return s, latch
 	}

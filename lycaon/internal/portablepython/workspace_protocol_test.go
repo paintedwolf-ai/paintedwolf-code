@@ -8,8 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -118,7 +121,8 @@ func TestWorkspaceValuesRoundTrip(t *testing.T) {
 	}
 }
 
-// A session binds only a valid frozen view of uniquely named databases.
+// A session serves only a valid frozen view of uniquely named databases, and
+// refuses every request on another one.
 func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	_, p := newDeviceProbe(t)
 	valid := func(context.Context, ...string) error { return nil }
@@ -130,7 +134,6 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	for name, d := range map[string]Databases{
 		"namespace": view(func(d *Databases) { d.Namespace = "a/b" }),
 		"validator": view(func(d *Databases) { d.Validate = nil }),
-		"refusal":   view(func(d *Databases) { d.Refusal = nil }),
 		"empty":     view(func(d *Databases) { d.Order = nil }),
 		"unmapped":  view(func(d *Databases) { d.Order = []string{"src.db", "other.db"} }),
 		"suffix":    view(func(d *Databases) { d.Order, d.Roots = []string{"src.txt"}, map[string]string{"src.txt": "private"} }),
@@ -145,24 +148,32 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 			d.Validate = func(_ context.Context, _ ...string) error { return errors.New("revoked") }
 		}),
 	} {
-		if s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p); s != nil {
-			s.cancel()
-			t.Errorf("%s view bound a session", name)
+		s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p)
+		for _, request := range []string{`{"action":"list","root":"@db"}`, `{"action":"stat","root":"@db/src.db"}`, `{"action":"connect","root":"@db/src.db"}`} {
+			data, _, refused := s.exchange([]byte(request))
+			var reply workspaceReply
+			testutil.FailErr(t, "decode", json.Unmarshal(data, &reply))
+			if !refused || reply.Error == "" || p.leases.Load() != 0 {
+				t.Errorf("%s view answered %s: %s", name, request, data)
+			}
 		}
+		s.cancel()
 	}
 	d := view(func(*Databases) {})
 	s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p)
-	if s == nil {
-		t.Fatal("valid view refused")
-	}
 	defer s.cancel()
 	d.Roots["src.db"] = "replaced"
-	if s.access.Roots["src.db"] != "private" || s.access.operand("@db/src.db") != "private" || s.access.operand("$db/SRC.db") != "private" {
+	resolves := func(public string) bool {
+		private, err := s.access.operand(public)
+		return err == nil && private == "private"
+	}
+	if s.access.Roots["src.db"] != "private" || !resolves("@db/src.db") || !resolves("$db/SRC.db") {
 		t.Fatal("caller retained a handle on the frozen view")
 	}
-	for _, public := range []string{"", "@", "db/src.db", "@other/src.db", "@db/missing.db"} {
-		if s.access.operand(public) != "" {
-			t.Errorf("operand %q resolved", public)
+	for public, managed := range map[string]bool{"": false, "@": false, "@db": false, "@db/": false, "db/src.db": false, "@other/src.db": false, "@db/../src.db": false, "@db/missing.db": true} {
+		private, err := s.access.operand(public)
+		if private != "" || !errors.Is(err, shell.ErrUnknownName) || errors.Is(err, shell.ErrUnmanagedOperand) == managed {
+			t.Errorf("operand %q = %q, %v", public, private, err)
 		}
 	}
 }
@@ -278,5 +289,46 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	}
 }
 
-// testRefusal stands in for the host's database stop token.
-func testRefusal(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }
+// testRefusal stands in for the host's database stop.
+func testRefusal(err error) (code, text string) {
+	return "TEST_REFUSED", "TEST_REFUSED: " + string(shell.Kind(err))
+}
+
+// A guest whose statement reaches a limit of the host reads which one, with its
+// value, wherever the limit is reached.
+func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
+	const endless = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT "
+	work, elapsed := pythoncatalog.DatabaseLimit(0, 25_000_000), pythoncatalog.DatabaseLimit(15, 0)
+	for name, c := range map[string]struct {
+		sql, want string
+		wait      time.Duration
+	}{
+		"work before the first row": {sql: endless + "count(*) FROM n", want: work},
+		"work between rows":         {sql: endless + "x FROM n WHERE x%1000000=1", want: work},
+		"time between rows":         {sql: endless + "x FROM n", want: elapsed, wait: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d, _ := newDeviceProbe(t)
+				call := func(q map[string]any) (out workspaceReply) {
+					t.Helper()
+					b, err := json.Marshal(q)
+					testutil.FailErr(t, "request", err)
+					data, _ := d.session.exchange(b)
+					testutil.FailErr(t, "reply", json.Unmarshal(data, &out))
+					return out
+				}
+				conn := call(map[string]any{"action": "connect", "root": "@db/src.db"}).Connection
+				out := call(map[string]any{"action": "execute", "connection": conn, "sql": c.sql})
+				time.Sleep(c.wait)
+				for cursor := out.Cursor; out.Error == "" && !out.Done; {
+					out = call(map[string]any{"action": "fetch", "connection": conn, "cursor": cursor, "count": 32})
+				}
+				if out.Error != c.want {
+					t.Fatalf("guest reads %q, want %q", out.Error, c.want)
+				}
+				testutil.FailErr(t, "close", d.close())
+			})
+		})
+	}
+}

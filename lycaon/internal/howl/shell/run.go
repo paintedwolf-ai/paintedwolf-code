@@ -19,11 +19,16 @@ import (
 	"modernc.org/sqlite"
 )
 
-func finalizeRunResult(stderr io.Writer, result Result, err error) (Result, error) {
+func finalizeRunResult(ctx context.Context, stderr io.Writer, result Result, err error) (Result, error) {
 	if err != nil {
 		result.Status = 1
-		err = &diagnostic{err}
-		fmt.Fprintf(stderr, "sqlite3: %.512s\n", err.Error())
+		err = &diagnostic{stopped(ctx, err)}
+		var stmt *StatementError
+		if errors.As(err, &stmt) {
+			fmt.Fprintf(stderr, "sqlite3: status=1 statement=%d kind=%s\n", stmt.Index, Kind(err))
+		} else {
+			fmt.Fprintf(stderr, "sqlite3: status=1 kind=%s\n", Kind(err))
+		}
 	} else if result.Partial() {
 		result.Status = 3
 	}
@@ -41,11 +46,11 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	opts, err := Parse(in.Args)
 	if err != nil {
-		return finalizeRunResult(in.Stderr, result, classify(Unsupported, err))
+		return finalizeRunResult(ctx, in.Stderr, result, classify(Unsupported, err))
 	}
 	s, err := openWorkspace(ctx, in, opts.Operand, opts.ReadOnly)
 	if err != nil {
-		return finalizeRunResult(in.Stderr, result, err)
+		return finalizeRunResult(ctx, in.Stderr, result, err)
 	}
 	return runOpenedSession(ctx, in, s, opts)
 }
@@ -58,7 +63,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		in.Stderr = io.Discard
 	}
 	defer func() {
-		result, err = finalizeRunResult(in.Stderr, result, err)
+		result.DamagedRequests = s.store.damaged
+		result, err = finalizeRunResult(ctx, in.Stderr, result, err)
 	}()
 	defer func() {
 		closeErr := s.close(ctx)
@@ -70,8 +76,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	if err := s.checkDelivery(ctx); err != nil {
 		return s.result, errors.Join(err, pending)
 	}
-	if pending != nil {
-		return s.result, pending
+	if ctx.Err() != nil {
+		return s.result, ctx.Err()
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
@@ -102,7 +108,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	if errors.Is(err, errQuit) {
 		err = nil
 	} else if err != nil {
-		err = &StatementError{Index: max(1, s.statements), Err: err}
+		err = s.stopped(ctx, err)
 	}
 	return s.result, err
 }
@@ -178,6 +184,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if err != nil {
 			return prepareError(toks, err)
 		}
+		s.connected.note(p, s.store.policy)
 		return s.executePlan(ctx, p)
 	})
 	if err == nil {
@@ -268,6 +275,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) (proof, omissions
 	}
 	if s.program && deps.incomplete() {
 		return nil, none, ErrPartial
+	}
+	if err := checkNewNames(p); err != nil {
+		return nil, none, err
 	}
 	if err := s.perform(ctx, p, deps); err != nil {
 		return nil, none, err
@@ -430,7 +440,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	// when it reads them through a view or inside another expression.
 	var colInfo []sqlite.ColumnInfo
 	if err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
-		raw.RestoreStatementEffects(s.changes, s.rowID)
+		raw.RestoreStatementEffects(s.connected.changes, s.connected.rowID)
 		raw.SetStatementColumns(func(info []sqlite.ColumnInfo) { colInfo = info })
 		return nil
 	}); err != nil {
@@ -439,7 +449,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	defer func() {
 		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 			raw.SetStatementColumns(nil)
-			s.changes, s.rowID = raw.StatementEffects()
+			s.connected.changes, s.connected.rowID = raw.StatementEffects()
 			return nil
 		}))
 	}()
@@ -455,7 +465,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &credit)
+	out, err := s.opts.render(ctx, rows, s.output.room(), maxRows-s.delivered, &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
@@ -487,7 +497,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if len(b) == 0 {
 		return nil
 	}
-	if len(b) > maxOutput-s.bytes {
+	if len(b) > s.output.room() {
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
 	if s.store.tx.dirty {
@@ -507,9 +517,9 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	chunkBase := int64(s.bytes)
+	chunkBase := int64(s.output.delivered)
 	n, err := s.store.in.Stdout.Write(admitted)
-	s.bytes += n
+	s.output.delivered += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
@@ -520,7 +530,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		for _, m := range mappings {
 			m.OutputStartByte += chunkBase
 			m.OutputEndByte += chunkBase
-			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered) {
 				_ = recorder.RecordSourceMapping(m)
 			}
 		}

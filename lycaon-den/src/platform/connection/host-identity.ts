@@ -71,8 +71,8 @@ export function incompatibleHost(): HostInfo | null {
   return info && !contractCompatible(info.contract_version) ? info : null;
 }
 
-export function noteHostInfo(info: HostInfo, client?: object): HostInfoNote {
-  if (client) clientHosts.set(client, info);
+export function noteHostInfo(info: HostInfo, client: object): HostInfoNote {
+  clientHosts.set(client, info);
   const hostChanged = lastHostId !== null && lastHostId !== info.host_id;
   lastHostId = info.host_id;
   setHostInfo(info);

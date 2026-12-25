@@ -2,10 +2,10 @@ package portablepython
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"regexp"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -112,11 +112,8 @@ func (s *Service) settledWorkspaceFor(
 	inv.Workspace = w
 	var databases []string
 	if req.Databases.Open != nil && s.WorkspaceAvailable() && workspaceImportFree(ctx, *inv) {
-		access, err := req.Databases.Open(ctx, inv.ExecutionID)
-		if err != nil {
-			return nil, fmt.Errorf("load database authority: %w", err)
-		}
-		if len(access.Order) > 0 {
+		access := req.Databases.Open(ctx, inv.ExecutionID)
+		if access.Fault != nil || len(access.Order) > 0 {
 			if access.OperationID == "" {
 				access.OperationID = inv.ExecutionID
 			}
@@ -124,14 +121,14 @@ func (s *Service) settledWorkspaceFor(
 				access.Screen = s.executionScreener(ctx, req).ScreenText
 			}
 			session := newWorkspaceSession(ctx, access, inv.StopLatch, observer)
-			if session == nil {
-				return nil, errors.New("initialize database workspace session: invalid or unauthorized database configuration")
-			}
 			w.device = &workspaceDevice{session: session}
 			run.session = session
 			databases = access.Order
 			inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = w.device
-			inv.DatabaseNamespace = access.Namespace
+			inv.DatabaseNames = regexp.QuoteMeta(access.Namespace)
+			if inv.DatabaseNames == "" {
+				inv.DatabaseNames = enginepaths.DatabaseVariablePattern
+			}
 		}
 	}
 	run.scope = settlementScope(req, rootSpecs, databases)

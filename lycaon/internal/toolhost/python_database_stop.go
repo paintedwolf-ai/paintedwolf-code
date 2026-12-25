@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -8,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // PythonChangesStop reports changes of a program that finished cleanly and were
@@ -33,13 +35,13 @@ func refusedDatabasesStop(ds *portablepython.DatabaseSettlement) *toolrejection.
 		data["database_objects"] = objects
 	}
 	if code == policycode.CommandDatabaseShapeUnsupported {
-		noteDatabaseShape(data, shell.UnsupportedShapeReason(reason))
+		projectpaths.NoteDatabaseShape(data, shell.UnsupportedShapeReason(reason))
 		return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 	}
-	data["database_kind"] = settlementKind(ds, reason)
 	stop := policycode.CommandDatabaseStopped
 	if ds.Outcome == portablepython.DatabaseDiscarded {
 		data["database_discarded"] = true
+		data["database_reason"] = string(shell.Execution)
 	} else {
 		stop = classifyRefusedSettlement(data, reason, settlementReviewPending(ds))
 	}
@@ -181,15 +183,15 @@ func undeliveredReviewStop(ds *portablepython.DatabaseSettlement) *toolrejection
 		return nil
 	}
 	saved := programChanges{databases: ds}.saved()
-	data := map[string]any{
-		"tool":                      "python",
-		"database_commits":          saved,
-		"database_kind":             ds.RootOutcomes[at].Reason,
-		"program_effects_final":     true,
-		"program_completed_effects": saved,
-		"program_uncertain_effects": int64(0),
-	}
-	return &toolrejection.ToolReject{Code: classifyDatabaseKind(data, shell.ErrorKind(ds.RootOutcomes[at].Reason), nil), Data: data, NoFallback: true}
+	stop := projectpaths.DatabaseStop(shell.ErrorKind(ds.RootOutcomes[at].Reason), nil, shell.Result{})
+	data := map[string]any{}
+	maps.Copy(data, stop.Data)
+	data["tool"] = "python"
+	data["database_commits"] = saved
+	data["program_effects_final"] = true
+	data["program_completed_effects"] = saved
+	data["program_uncertain_effects"] = int64(0)
+	return &toolrejection.ToolReject{Code: stop.Code, Data: data, NoFallback: true}
 }
 
 func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policycode.Code, reason string, objects []string) {
@@ -233,13 +235,21 @@ func classifyRefusedSettlement(data map[string]any, reason string, reviewPending
 	switch reason {
 	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
 		data["database_conflict"] = true
+		data["database_reason"] = string(shell.Execution)
 		return policycode.CommandDatabaseStopped
 	case string(shell.ReviewDenied), portablepython.FileChangeRefusedReason:
-		data["database_denied"] = true
 		if reviewPending {
-			data["database_review"] = true
+			data["database_reason"] = string(shell.ReviewRequired)
+		} else {
+			data["database_reason"] = string(shell.ReviewDenied)
 		}
 		return policycode.CommandDatabaseStopped
 	}
-	return classifyDatabaseKind(data, shell.ErrorKind(reason), nil)
+	stop := projectpaths.DatabaseStop(shell.ErrorKind(reason), nil, shell.Result{})
+	for k, v := range stop.Data {
+		if _, exists := data[k]; !exists {
+			data[k] = v
+		}
+	}
+	return stop.Code
 }

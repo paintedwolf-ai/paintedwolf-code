@@ -33,24 +33,24 @@ func (s *session) withTemp(ctx context.Context, work func() error) (err error) {
 	return work()
 }
 
+// tempStep is the unit the temp charge grows and shrinks by.
+const tempStep = 1 << 20
+
 // growTemp raises the temp ceiling to tempBytes for one statement.
 func (s *session) growTemp(ctx context.Context) error {
-	extra := int64(tempBytes - tempHeadroom)
-	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, extra-s.store.tempKept)
-	if err != nil {
-		return err
-	}
-	kept := s.store.tempGrowth
-	s.store.tempGrowth = func() {
-		release()
-		if kept != nil {
-			kept()
+	for held := len(s.store.tempGrowth) * tempStep; held < tempBytes-tempHeadroom; held += tempStep {
+		release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(min(tempStep, tempBytes-tempHeadroom-held)))
+		if err != nil {
+			return err
 		}
+		s.store.tempGrowth = append(s.store.tempGrowth, release)
 	}
 	return s.store.tempCeiling(ctx, tempBytes)
 }
 
-// settleTemp keeps the session charged only for the temp pages that remain.
+// settleTemp gives back what the remaining temp pages do not need. It never
+// asks for memory: the statement may be saved already, and what another
+// operation took meanwhile cannot turn that into a failure.
 func (s *session) settleTemp(ctx context.Context) error {
 	var count, size int64
 	if err := s.store.c.QueryRowContext(ctx, "PRAGMA temp.page_count").Scan(&count); err != nil {
@@ -59,23 +59,16 @@ func (s *session) settleTemp(ctx context.Context) error {
 	if err := s.store.c.QueryRowContext(ctx, "PRAGMA temp.page_size").Scan(&size); err != nil {
 		return err
 	}
-	kept := min(count*size, int64(tempBytes-tempHeadroom))
-	s.store.releaseTemp()
-	if kept > 0 {
-		release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, kept)
-		if err != nil {
-			return err
-		}
-		s.store.tempGrowth, s.store.tempKept = release, kept
-	}
-	return s.store.tempCeiling(ctx, tempHeadroom+kept)
+	steps := min(int((count*size+tempStep-1)/tempStep), len(s.store.tempGrowth))
+	s.store.releaseTemp(steps)
+	return s.store.tempCeiling(ctx, min(tempHeadroom+int64(steps)*tempStep, tempBytes))
 }
 
-func (s *workspaceStore) releaseTemp() {
-	if s.tempGrowth != nil {
-		s.tempGrowth()
+func (s *workspaceStore) releaseTemp(keep int) {
+	for _, release := range s.tempGrowth[keep:] {
+		release()
 	}
-	s.tempGrowth, s.tempKept = nil, 0
+	s.tempGrowth = s.tempGrowth[:keep]
 }
 
 func (s *workspaceStore) tempCeiling(ctx context.Context, bytes int64) error {

@@ -22,6 +22,9 @@ type databaseStopMarker struct{ owner *databaseOutput }
 
 func (*databaseStopMarker) Error() string { return "database output stopped" }
 
+// A stop that carries no witness is still an interruption, not a failed statement.
+func (*databaseStopMarker) Is(target error) bool { return target == io.ErrClosedPipe }
+
 func (o *databaseOutput) Write(p []byte) (int, error) {
 	if o.marker != nil {
 		return 0, o.marker

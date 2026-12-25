@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 func quote(name string) string { return "\"" + strings.ReplaceAll(name, "\"", "\"\"") + "\"" }
@@ -24,7 +25,7 @@ func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, 
 	all.merge(s.store.tx.deps)
 	all.merge(deps)
 	w := Write{
-		Effects: map[string]string{},
+		Effects: map[string]schema.WriteEffect{},
 		Sources: all.ordered(),
 		SQL:     p.SQL, RootID: s.store.leases["main"].RootID, Generation: s.store.generations["main"],
 		Parameters: map[string]any{}, PriorRows: map[string]int64{},
@@ -37,7 +38,7 @@ func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, 
 			continue
 		}
 		w.Objects = append(w.Objects, o.Name)
-		w.Effects[o.Name], _ = p.Effect(o, nil)
+		w.Effects[o.Name] = p.Effect(o, nil)
 		var ddl string
 		err := s.store.c.QueryRowContext(ctx, "SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=? COLLATE NOCASE", o.Name).Scan(&ddl)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -56,9 +57,8 @@ func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, 
 			if err != nil {
 				return Write{}, err
 			}
-			var destructive bool
-			w.Effects[o.Name], destructive = p.Effect(o, toks)
-			if n > 0 && destructive {
+			w.Effects[o.Name] = p.Effect(o, toks)
+			if n > 0 && w.Effects[o.Name].IsDestructive() {
 				w.Destructive = true
 			}
 		}
@@ -87,7 +87,7 @@ func (s *session) approve(ctx context.Context, w Write) error {
 	for id, generation := range w.Peers {
 		if generation < 0 {
 			if err := s.store.leases["main"].Authorize(ctx, id); err != nil {
-				return classify(UnknownObject, err)
+				return err
 			}
 		}
 	}
@@ -108,7 +108,13 @@ func (s *session) approve(ctx context.Context, w Write) error {
 		return err
 	}
 	w.Digest = fmt.Sprintf("%x", sha256.Sum256(b))
-	return classify(ReviewDenied, s.store.in.AdmitWrite(ctx, w))
+	err = s.store.in.AdmitWrite(ctx, w)
+	if kind := Kind(err); kind.IsUndecided() || kind == Stale || kind == ReviewRequired || kind == ReviewsFull {
+		// The authority was not confirmed or a person decides. No one denied
+		// this write.
+		return err
+	}
+	return classify(ReviewDenied, err)
 }
 
 // Hash raw bytes rather than JSON strings for statement text. Even invalid

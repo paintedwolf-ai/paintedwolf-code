@@ -2,13 +2,11 @@ package shell
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -33,21 +31,19 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 		if err := rows.Scan(&name, &kind, &gen); err != nil {
 			return err
 		}
-		deps, err := s.objects(ctx, "main", name)
+		var live proof
+		var evaluated bool
+		if kind == "view" {
+			live, evaluated = s.evaluated[admit.Fold(name)]
+		}
+		deps, shown, err := s.listed(ctx, "main", kind, name, live)
 		if err != nil {
-			if kind == "view" {
-				continue
-			}
 			return err
 		}
-		live, evaluated := s.evaluated[schema.Fold(name)]
-		if kind == "view" && evaluated {
-			deps.merge(live)
-		}
-		sources := deps.ordered()
-		if err := s.authorize(ctx, deps); err != nil {
+		if !shown {
 			continue
 		}
+		sources := deps.ordered()
 		// Reading status does not inherit the partial status it describes.
 		for _, src := range deps {
 			visible.add(Source{Root: src.Root, Relation: "workspace"})
@@ -82,181 +78,33 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 	return rows.Err()
 }
 
-// dotArguments splits a dot command as the sqlite3 shell does: single quotes
-// are literal and double quotes take C escapes.
-func dotArguments(line string) ([]string, error) {
-	var out []string
-	for {
-		line = strings.TrimLeft(line, " \t\r\n")
-		if line == "" {
-			return out, nil
-		}
-		quote := line[0]
-		if quote != '\'' && quote != '"' {
-			end := strings.IndexAny(line, " \t\r\n")
-			if end < 0 {
-				end = len(line)
-			}
-			out, line = append(out, line[:end]), line[end:]
-			continue
-		}
-		end := 1
-		for end < len(line) && line[end] != quote {
-			if quote == '"' && line[end] == '\\' {
-				end++
-			}
-			end++
-		}
-		if end >= len(line) {
-			return nil, fail(Syntax, "unterminated quote in dot command")
-		}
-		word := line[1:end]
-		if quote == '"' {
-			word = unescape(word)
-		}
-		out, line = append(out, word), line[end+1:]
-	}
-}
-
-// unescape resolves the escapes the sqlite3 shell knows. Any other escaped
-// character stands for itself.
-func unescape(word string) string {
-	known := map[byte]byte{'a': '\a', 'b': '\b', 't': '\t', 'n': '\n', 'v': '\v', 'f': '\f', 'r': '\r'}
-	var out []byte
-	for i := 0; i < len(word); i++ {
-		if word[i] != '\\' || i+1 == len(word) {
-			out = append(out, word[i])
-			continue
-		}
-		i++
-		if c, ok := known[word[i]]; ok {
-			out = append(out, c)
-			continue
-		}
-		value, digits := 0, 0
-		for digits < 3 && i+digits < len(word) && word[i+digits] >= '0' && word[i+digits] <= '7' {
-			value = value*8 + int(word[i+digits]-'0')
-			digits++
-		}
-		if digits == 0 {
-			out = append(out, word[i])
-			continue
-		}
-		out = append(out, byte(value))
-		i += digits - 1
-	}
-	return string(out)
-}
-
-type dotAction struct {
-	cmd        string
-	pattern    string
-	mode       string
-	nullValue  string
-	separator  string
-	header     bool
-	paramOp    string
-	paramName  string
-	paramValue any
-}
-
-// parseDot validates one dot command line without mutating session state so
-// preflight and execution share the exact same admission and stop outcomes.
-func parseDot(c *sql.Conn, line string) (dotAction, bool, error) {
-	if len(line) > sqlconn.MaxSQL {
-		return dotAction{}, false, fail(Unsupported, "oversized dot command")
-	}
-	fields, err := dotArguments(line)
+// listed returns the evidence of one object for a listing, with what a live
+// view read. An object the caller cannot use is not shown. A failure to find
+// that out fails the listing.
+func (s *workspaceStore) listed(ctx context.Context, db, kind, name string, live proof) (deps proof, shown bool, err error) {
+	deps, err = s.objects(ctx, db, name)
 	if err != nil {
-		return dotAction{}, false, err
-	}
-	if len(fields) == 0 {
-		return dotAction{}, false, nil
-	}
-	cmd := fields[0]
-	switch cmd {
-	case ".quit":
-		return dotAction{cmd: cmd}, true, errQuit
-	case ".parameter":
-		act, err := parseParameter(c, line)
-		return act, true, err
-	case ".tables", ".indexes", ".schema":
-		if len(fields) > 2 {
-			return dotAction{cmd: cmd}, true, errors.New("unexpected metadata arguments")
+		if kind == "view" && omitted(err) {
+			return nil, false, nil
 		}
-		pattern := "%"
-		if len(fields) > 1 {
-			pattern = fields[1]
-		}
-		return dotAction{cmd: cmd, pattern: pattern}, true, nil
+		return nil, false, err
 	}
-	if len(fields) != 2 {
-		return dotAction{cmd: cmd}, true, errors.New("invalid dot arguments")
+	if len(live) != 0 {
+		deps.merge(live)
 	}
-	switch cmd {
-	case ".mode":
-		var probe Options
-		if err := probe.setMode(fields[1]); err != nil {
-			return dotAction{cmd: cmd}, true, err
-		}
-		return dotAction{cmd: cmd, mode: fields[1]}, true, nil
-	case ".nullvalue":
-		return dotAction{cmd: cmd, nullValue: fields[1]}, true, nil
-	case ".separator":
-		return dotAction{cmd: cmd, separator: fields[1]}, true, nil
-	case ".headers":
-		switch fields[1] {
-		case "on", "1":
-			return dotAction{cmd: cmd, header: true}, true, nil
-		case "off", "0":
-			return dotAction{cmd: cmd, header: false}, true, nil
-		default:
-			return dotAction{cmd: cmd}, true, errors.New("expected on or off")
-		}
-	default:
-		return dotAction{cmd: cmd}, true, fail(Unsupported, "unsupported managed dot command")
+	if err := s.authorize(ctx, deps); omitted(err) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, err
 	}
+	return deps, true, nil
 }
 
-func parseParameter(c *sql.Conn, line string) (dotAction, error) {
-	toks, _, err := sqlconn.Lex(c, line)
-	if err != nil {
-		return dotAction{cmd: ".parameter"}, err
-	}
-	if len(toks) == 3 {
-		switch toks[2] {
-		case "init", "clear":
-			return dotAction{cmd: ".parameter", paramOp: toks[2]}, nil
-		}
-	}
-	sign := ""
-	if len(toks) == 6 && (toks[4] == "-" || toks[4] == "+") {
-		sign, toks = toks[4], append(toks[:4:4], toks[5])
-	}
-	if len(toks) != 5 || toks[2] != "set" || !strings.ContainsAny(toks[3][:1], ":@$") {
-		return dotAction{cmd: ".parameter"}, errors.New("expected a named literal parameter")
-	}
-	value := toks[4]
-	var literal any
-	switch {
-	case sign != "" || value[0] == '.' || value[0] >= '0' && value[0] <= '9':
-		if n, err := strconv.ParseInt(sign+value, 10, 64); err == nil {
-			literal = n
-		} else if n, err := strconv.ParseFloat(sign+value, 64); err == nil && value[0] <= '9' {
-			literal = n
-		} else {
-			return dotAction{cmd: ".parameter"}, errors.New("expected a literal, expressions disabled")
-		}
-	case len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'':
-		literal = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
-	case len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"':
-		literal = strings.ReplaceAll(value[1:len(value)-1], "\"\"", "\"")
-	case strings.EqualFold(value, "NULL"):
-		literal = nil
-	default:
-		return dotAction{cmd: ".parameter"}, errors.New("expected a literal, expressions disabled")
-	}
-	return dotAction{cmd: ".parameter", paramOp: "set", paramName: toks[3], paramValue: literal}, nil
+// omitted reports an object the caller cannot use, which a listing leaves
+// out. A failure to find that out is never a shorter listing.
+func omitted(err error) bool {
+	kind := Kind(err)
+	return kind != "" && kind != Execution && !kind.IsUndecided()
 }
 
 func (s *session) dot(ctx context.Context, line string) error {
@@ -322,14 +170,11 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
 				continue
 			}
-			deps, err := s.store.objects(ctx, db, table)
+			deps, shown, err := s.store.listed(ctx, db, kind, table, nil)
 			if err != nil {
-				if kind == "view" {
-					continue
-				}
 				return err
 			}
-			if err := s.store.authorize(ctx, deps); err != nil {
+			if !shown {
 				continue
 			}
 			combined.merge(deps)
