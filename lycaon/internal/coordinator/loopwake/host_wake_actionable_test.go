@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -438,6 +439,9 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 			return settings.DefaultSessionLimits()
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		ParentWorkerReading: func(_ context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
 		WorkflowSource: &loopwake.WorkflowDomains{
 			Runs:        stubActiveRunSource{active: activeRun},
 			Approvals:   noOpApproval{},
