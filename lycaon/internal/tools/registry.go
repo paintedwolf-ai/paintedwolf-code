@@ -606,7 +606,8 @@ func (tc ToolContext) ChatSessionID() string {
 
 // ApprovalScope says where an action of this call takes place. The approval
 // rules of a project are read from its folder, so an action without one is
-// judged by the device's rules alone.
+// judged by the device's rules alone. The roots of a worker with its own branch
+// are the project's folders, so its copy of the rules judges nothing.
 func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScope {
 	return hitl.ActionScope{
 		ProjectID:          tc.Identity.ProjectID,
