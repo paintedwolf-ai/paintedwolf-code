@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_relation, paintedwolf.database_statement, paintedwolf.database_trigger, paintedwolf.next_steps, paintedwolf.plan_reason, paintedwolf.plan_row_id, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_accepts, paintedwolf.database_commits, paintedwolf.database_relation, paintedwolf.database_statement, paintedwolf.database_trigger, paintedwolf.next_steps, paintedwolf.plan_reason, paintedwolf.plan_row_id, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_PLAN_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,46 +15,30 @@ message: The host records did not accept this change
 what: >-
   {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change.
 cause: >-
-  The host checks each change to its records, and this one breaks a rule{% if paintedwolf.plan_reason %}: {{ paintedwolf.plan_reason }}{% endif %}{% if paintedwolf.plan_row_id %} on row {{ paintedwolf.plan_row_id }}{% endif %}.
+  {% if paintedwolf.plan_reason == "withheld_kind" or paintedwolf.plan_reason == "role_denied" or paintedwolf.plan_reason == "operation_denied" %}This session may not make this change with a statement.{% elif paintedwolf.plan_reason == "read_only" %}The chat is in Ask mode, which leaves this change out.{% elif paintedwolf.plan_reason == "write_context_not_allowed" %}The host records change only through a statement that a command or Python call runs in the foreground.{% elif paintedwolf.plan_reason == "schema_protected" %}The tables of the host records are fixed, and no trigger, view or index of yours may write them.{% elif paintedwolf.plan_reason == "conflict_clause" %}The host records take no conflict clause, such as OR REPLACE or ON CONFLICT.{% elif paintedwolf.plan_reason == "rows_are_permanent" or paintedwolf.plan_reason == "form_not_allowed" or paintedwolf.plan_reason == "read_only_relation" %}The relation does not take this kind of statement.{% elif paintedwolf.plan_reason == "check_immutable" %}These columns cannot change once the row exists, or cannot change together.{% elif paintedwolf.plan_reason == "column_not_allowed" %}The statement names a column that this session does not set, or leaves out one that the row needs.{% elif paintedwolf.plan_reason == "unknown_operation" or paintedwolf.plan_reason == "operation_ambiguous" %}A value in the statement does not say which change is meant.{% elif paintedwolf.plan_reason == "not_own_worker" %}The row belongs to another session or worker.{% elif paintedwolf.plan_reason == "reference_not_found" %}The row refers to another one that this session cannot find.{% elif paintedwolf.plan_reason == "worker_not_found" %}The worker is no longer among those of this session.{% elif paintedwolf.plan_reason == "invalid_results_ahead" %}results_ahead takes a whole number, zero or greater.{% elif paintedwolf.plan_reason == "session_stopped" %}The session was stopped before the change was made.{% else %}The host checks each change to its records, and this one breaks a rule{% if paintedwolf.plan_reason %}: {{ paintedwolf.plan_reason }}{% endif %}.{% endif %}{% if paintedwolf.plan_row_id %} It is about row {{ paintedwolf.plan_row_id }}.{% endif %}
 why: >-
   This statement made no change.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  Read the current rows and send a plain INSERT, UPDATE or DELETE that this relation accepts.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+  {% if paintedwolf.plan_reason == "withheld_kind" or paintedwolf.plan_reason == "role_denied" or paintedwolf.plan_reason == "operation_denied" %}Do not send it another way as SQL. If the work needs it, say in your reply what should change and why.{% elif paintedwolf.plan_reason == "read_only" %}No statement makes it in this mode. Say in your reply what you would change; the person can leave Ask mode.{% elif paintedwolf.plan_reason == "write_context_not_allowed" %}Send the statement again in the foreground.{% elif paintedwolf.plan_reason == "schema_protected" %}Write the rows directly with INSERT, UPDATE or DELETE.{% elif paintedwolf.plan_reason == "conflict_clause" %}Read the current rows, then send a plain INSERT for a new row or a plain UPDATE for one that exists.{% elif paintedwolf.plan_reason == "rows_are_permanent" or paintedwolf.plan_reason == "form_not_allowed" or paintedwolf.plan_reason == "read_only_relation" %}{% if paintedwolf.database_accepts %}{{ paintedwolf.database_relation }} takes {{ paintedwolf.database_accepts }}.{% endif %}{% elif paintedwolf.plan_reason == "check_immutable" %}{% if paintedwolf.database_accepts %}{{ paintedwolf.database_relation }} takes {{ paintedwolf.database_accepts }}.{% endif %} Send each change of a row in its own transaction.{% elif paintedwolf.plan_reason == "column_not_allowed" %}Read its schema and name the columns that the change needs.{% elif paintedwolf.plan_reason == "unknown_operation" or paintedwolf.plan_reason == "operation_ambiguous" %}{% if paintedwolf.database_accepts %}{{ paintedwolf.database_relation }} takes {{ paintedwolf.database_accepts }}.{% endif %} Read its schema for what the columns hold.{% elif paintedwolf.plan_reason == "not_own_worker" %}Read the current rows and change only those of this session.{% elif paintedwolf.plan_reason == "reference_not_found" %}Read the current rows and refer to one of them.{% elif paintedwolf.plan_reason == "worker_not_found" %}Read the current workers and send the change for one of them.{% elif paintedwolf.plan_reason == "invalid_results_ahead" %}Send such a number.{% elif paintedwolf.plan_reason == "session_stopped" %}Send it again only when you are asked to continue.{% else %}Read the current rows and send a plain statement that this relation accepts. {% if paintedwolf.database_accepts %}{{ paintedwolf.database_relation }} takes {{ paintedwolf.database_accepts }}.{% endif %}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
-  - id: rows-are-permanent
+  - id: withheld-kind
     vars:
       tool: command
       database_statement: 1
-      database_relation: plan
-      plan_reason: rows_are_permanent
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: withheld_kind
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
-  - id: check-immutable
+  - id: read-only
     vars:
       tool: python
       database_statement: 1
-      database_relation: plan
-      plan_reason: check_immutable
-      program_effects_final: true
-      program_completed_effects: 0
-      program_uncertain_effects: 0
-  - id: conflict-clause
-    vars:
-      tool: command
-      database_statement: 1
-      database_relation: plan
-      plan_reason: conflict_clause
-      program_effects_final: true
-      program_completed_effects: 0
-      program_uncertain_effects: 0
-  - id: operation-denied
-    vars:
-      tool: python
-      database_statement: 1
-      database_relation: plan
-      plan_reason: operation_denied
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: read_only
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
@@ -62,26 +46,131 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: plan
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       plan_reason: write_context_not_allowed
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
-  - id: through-a-trigger
+  - id: schema-protected
     vars:
       tool: python
-      database_relation: plan
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       plan_reason: schema_protected
       database_trigger: keep_order
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
-  - id: one-row
+  - id: conflict-clause
     vars:
       tool: command
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: conflict_clause
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: rows-are-permanent
+    vars:
+      tool: python
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: rows_are_permanent
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: check-immutable
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: check_immutable
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: column-not-allowed
+    vars:
+      tool: python
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: column_not_allowed
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: unknown-operation
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: unknown_operation
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: not-own-worker
+    vars:
+      tool: python
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: not_own_worker
+      plan_row_id: w-7
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: reference-not-found
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: reference_not_found
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: worker-not-found
+    vars:
+      tool: python
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: worker_not_found
+      plan_row_id: w-7
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: invalid-results-ahead
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: invalid_results_ahead
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: session-stopped
+    vars:
+      tool: python
+      database_statement: 1
+      database_relation: workers
+      database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
+      plan_reason: session_stopped
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: a-reason-without-advice
+    vars:
+      tool: command
+      database_statement: 1
       database_relation: plan
       plan_reason: too_many_rows
-      plan_row_id: p49
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0

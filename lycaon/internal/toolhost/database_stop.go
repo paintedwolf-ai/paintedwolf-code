@@ -133,6 +133,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
 			if invalid.Table != "" {
 				data["database_relation"] = invalid.Table
+				if rel, ok := recordrelations.Lookup(invalid.Table); ok {
+					data["database_accepts"] = rel.Write.Statements()
+				}
 			}
 			if invalid.Reason != "" {
 				data["plan_reason"] = invalid.Reason

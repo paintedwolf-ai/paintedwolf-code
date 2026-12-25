@@ -686,6 +686,9 @@ host_facts:
  - name: paintedwolf.database_resolve
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_accepts
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_roots
    type: list<string>
    diagnostic: true
