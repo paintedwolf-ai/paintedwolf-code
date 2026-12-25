@@ -206,6 +206,15 @@ func (b *busyProject) requireSaved() {
 	}
 }
 
+// requireSavedAtOnce saves a project that nothing holds up.
+func (b *busyProject) requireSavedAtOnce() {
+	b.Helper()
+	if code := requestPromotion(b.Context(), b.srv, b.project.ID, b.destination); code != http.StatusCreated {
+		b.Fatalf("save status = %d want created", code)
+	}
+	b.requireSaved()
+}
+
 func (b *busyProject) requireNotSaved() {
 	b.Helper()
 	got := b.settle()
