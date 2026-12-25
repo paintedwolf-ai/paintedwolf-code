@@ -142,7 +142,7 @@ func listVerificationSettlements(t *testing.T, h *Harness, rootSessionID string)
 	t.Helper()
 	rows, err := h.DB.QueryContext(t.Context(), `
 		SELECT program_id, terminal_occurrence_id, session_id, root_session_id,
-		       turn_id, objective_id, tool_call_id, child_receipt_id,
+		       turn_id, objective_id, check_id, tool_call_id, child_receipt_id,
 		       run_disposition, execution_state, observed_verdict, objective_decision,
 		       source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name
 		FROM verification_settlements
@@ -155,7 +155,7 @@ func listVerificationSettlements(t *testing.T, h *Harness, rootSessionID string)
 		var s invocation.VerificationSettlement
 		testutil.FailErr(t, "scan verification_settlements", rows.Scan(
 			&s.ProgramID, &s.TerminalOccurrenceID, &s.SessionID, &s.RootSessionID,
-			&s.TurnID, &s.ObjectiveID, &s.ToolCallID, &s.ChildReceiptID,
+			&s.TurnID, &s.ObjectiveID, &s.CheckID, &s.ToolCallID, &s.ChildReceiptID,
 			&s.RunDisposition, &s.ExecutionState, &s.ObservedVerdict, &s.ObjectiveDecision,
 			&s.SourceRevision, &s.SourceRootDigest, &s.Subject, &s.DetailRef, &s.RefusalCode, &s.DisplayName,
 		))

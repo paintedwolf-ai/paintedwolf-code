@@ -82,11 +82,14 @@ func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificatio
 	}
 }
 
-// replaced reports whether the item now has another check than the one a run was
-// started for.
+// replaced reports whether the item was removed or now has another check than
+// the one a run was started for.
 func (c *candidateCollector) replaced(item string, checkID uint64) bool {
+	if item == "" {
+		return false
+	}
 	row, ok := c.objByID[item]
-	return ok && row.Verification.CheckID != checkID
+	return !ok || row.Verification.CheckID != checkID
 }
 
 // relatedToReplacement is how a run of a replaced check stands to the item's
