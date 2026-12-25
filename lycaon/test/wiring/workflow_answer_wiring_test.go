@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -44,7 +45,7 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 		"intake": {nil, workflowdef.PhaseDef{Intake: []string{"breaking_change"}, CompleteWhen: "user_decision_received:breaking_change"},
 			"Will this change break existing behavior or APIs?", []string{"compatible"}},
 		"request": {&workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What are we shipping?"},
-			workflowdef.PhaseDef{CompleteWhen: "research_satisfied"}, "What are we shipping?", []string{"the copper ring"}},
+			workflowdef.PhaseDef{CompleteWhen: "research_satisfied"}, "", []string{"the copper ring"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			recorder := llmtest.NewRecordingClient(llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
@@ -69,7 +70,9 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 			testutil.FailErr(t, "create session", err)
 			startReq := api.StartWorkflowRunRequest{WorkflowID: "asks-first", WorkflowVersion: "1.0.0"}
 			if cell.request == nil {
-				startReq.Request = "Prepare the lantern build."
+				testutil.FailErr(t, "seed user request", h.Store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+					ID: uuid.NewString(), Role: api.MessageRoleUser, Visibility: api.MessageVisibilityTranscript, Content: "Prepare the lantern build.",
+				}))
 			}
 			run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, startReq)
 			testutil.FailErr(t, "start workflow", err)
@@ -107,7 +110,10 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 				t.Fatalf("await next model request: %v; wakes=%+v", err, wakes)
 			}
 			WaitForSessionIdleGate(t, h, waitCtx, sess.ID)
-			parts := append([]string{cell.question, comment}, cell.answer...)
+			parts := append([]string{comment}, cell.answer...)
+			if cell.question != "" {
+				parts = append([]string{cell.question}, parts...)
+			}
 			var read strings.Builder
 			for i, request := range recorder.AllRequests()[prior:] {
 				var text strings.Builder
