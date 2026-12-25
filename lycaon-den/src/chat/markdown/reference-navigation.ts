@@ -20,6 +20,7 @@ export function createReferenceNavigation(props: {
   scope: () => unknown;
   navigation: () => ProseNavigationIndex | undefined;
   resolve: (referenceId: string, candidateIndex?: number) => Promise<NavigationReference | undefined>;
+  cancel: () => void;
 }) {
   const [chooser, setChooser] = createSignal<ReferenceSelection>();
   const selection = createPresentationIntent();
@@ -28,7 +29,7 @@ export function createReferenceNavigation(props: {
     const state = chooser();
     return state && (previous || !state.busy || waiting()) ? state : undefined;
   });
-  const dismiss = () => { selection.cancel(); setChooser(undefined); };
+  const dismiss = () => { selection.cancel(); props.cancel(); setChooser(undefined); };
   onCleanup(selection.dispose);
   createEffect(props.scope, dismiss, { schedule: true });
 
@@ -71,7 +72,7 @@ export function createReferenceNavigation(props: {
       const reference = props.navigation()?.references.get(referenceId);
       const state = { action, anchor, referenceId, reference, busy: false };
       if (reference?.status === NAVIGATION_STATUS.AMBIGUOUS) {
-        selection.cancel();
+        dismiss();
         beginSourceNavigation();
         setChooser(state);
         return;

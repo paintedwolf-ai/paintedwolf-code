@@ -555,11 +555,11 @@ func (f failingFamilyStore) ListSessionTreeIDs(ctx context.Context, rootSessionI
 	return f.inner.ListSessionTreeIDs(ctx, rootSessionID)
 }
 
-func (f failingFamilyStore) ListWorkerJobIDsInSessionFamily(ctx context.Context, arg db.ListWorkerJobIDsInSessionFamilyParams) ([]string, error) {
+func (f failingFamilyStore) ListWorkerJobsInSessionFamily(ctx context.Context, arg db.ListWorkerJobsInSessionFamilyParams) ([]db.ListWorkerJobsInSessionFamilyRow, error) {
 	if f.failJobs != nil {
 		return nil, f.failJobs
 	}
-	return f.inner.ListWorkerJobIDsInSessionFamily(ctx, arg)
+	return f.inner.ListWorkerJobsInSessionFamily(ctx, arg)
 }
 
 func (f failingFamilyStore) GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (db.WorkerWorkspacePreparations, error) {
@@ -572,7 +572,7 @@ func (f failingFamilyStore) GetLatestWorkerWorkspacePreparation(ctx context.Cont
 type countingQueue struct {
 	worker.WorkerQueue
 	listCalls atomic.Int64
-	getCalls  atomic.Int64
+	readCalls atomic.Int64
 }
 
 func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
@@ -580,9 +580,9 @@ func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...
 	return c.WorkerQueue.List(ctx, projectID, statuses...)
 }
 
-func (c *countingQueue) Get(id string) (*wire.WorkerTask, bool) {
-	c.getCalls.Add(1)
-	return c.WorkerQueue.Get(id)
+func (c *countingQueue) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
+	c.readCalls.Add(1)
+	return c.WorkerQueue.ReadTask(ctx, id)
 }
 
 func TestMembershipFailsClosedOnPerson(t *testing.T) {
@@ -732,7 +732,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 		assertUnavailable(t, svc)
 	})
 
-	t.Run("ListWorkerJobIDsInSessionFamily error returns FaultUnavailable", func(t *testing.T) {
+	t.Run("ListWorkerJobsInSessionFamily error returns FaultUnavailable", func(t *testing.T) {
 		svc := workerworkspace.New(workerworkspace.Dependencies{
 			FamilyStore:  failingFamilyStore{inner: realStore, failJobs: dbErr},
 			Sessions:     repos.Sessions,
@@ -803,8 +803,8 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	if got := cq.listCalls.Load(); got != 0 {
 		t.Fatalf("project-wide workers.List called %d times, want 0", got)
 	}
-	if got := cq.getCalls.Load(); got != 3 {
-		t.Fatalf("workers.Get called %d times, want 3 (only family jobs)", got)
+	if got := cq.readCalls.Load(); got != 3 {
+		t.Fatalf("workers.ReadTask called %d times, want 3 (only family jobs)", got)
 	}
 	stats := svc.Stats()
 	if stats.FamilyLookups != 1 || stats.FamilyJobsRead != 3 {
@@ -931,5 +931,213 @@ func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
 		if got := tc.desc.Label(); got != tc.want {
 			t.Fatalf("%+v.Label() = %q, want %q", tc.desc, got, tc.want)
 		}
+	}
+}
+
+type unreadWorkers struct {
+	worker.WorkerQueue
+	err error
+}
+
+func (u unreadWorkers) ReadTask(context.Context, string) (*wire.WorkerTask, bool, error) {
+	return nil, false, u.err
+}
+
+// A worker record that cannot be read does not say its workspace is gone.
+func TestUnreadWorkerRecordIsNotAMissingWorkspace(t *testing.T) {
+	unread := errors.New("worker record unread")
+	svc := workerworkspace.New(workerworkspace.Dependencies{Workers: unreadWorkers{err: unread}})
+	defer svc.Close()
+	_, _, resolveErr := svc.ResolveForJob(t.Context(), people.Person{}, "p1", "s1", "job")
+	_, describeErr := svc.DescriptorForJob(t.Context(), people.Person{}, "p1", "s1", "job")
+	for call, err := range map[string]error{"resolve": resolveErr, "describe": describeErr} {
+		var fault *workerworkspace.Fault
+		if !errors.Is(err, unread) || !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+			t.Errorf("%s: %v, want an unavailable workspace that names the failed read", call, err)
+		}
+	}
+}
+
+// failsAfterOneRead answers for a job once and then cannot read it.
+type failsAfterOneRead struct {
+	worker.WorkerQueue
+	read *bool
+	err  error
+}
+
+func (f failsAfterOneRead) ReadTask(ctx context.Context, jobID string) (*wire.WorkerTask, bool, error) {
+	if *f.read {
+		return nil, false, f.err
+	}
+	*f.read = true
+	return f.WorkerQueue.ReadTask(ctx, jobID)
+}
+
+// The worker is read again among the chat's workers, and that read can fail too.
+func TestWorkerUnreadAmongItsFamilyIsNotAMissingWorkspace(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	job, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, job, branch)
+	owner, unread := people.Person{ID: sess.OwnerPersonID}, errors.New("worker record unread")
+	describe := func(workers worker.WorkerQueue) error {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			Database: database, Sessions: repos.Sessions, Workers: workers, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		})
+		defer svc.Close()
+		_, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, job)
+		return err
+	}
+	testutil.FailErr(t, "describe a readable worker", describe(q))
+	err = describe(failsAfterOneRead{WorkerQueue: q, read: new(bool), err: unread})
+	var fault *workerworkspace.Fault
+	if !errors.Is(err, unread) || !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		t.Fatalf("%v, want an unavailable workspace that names the failed read", err)
+	}
+}
+
+// A branch whose record cannot be read is reported neither ready, cleared nor
+// gone, and its files are the same once the record is readable.
+func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	id, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, id, branch)
+	edited := filepath.Join(branch, "edited.txt")
+	testutil.FailErr(t, "worker edit", os.WriteFile(edited, []byte("edited\n"), 0o600))
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	owner := people.Person{ID: sess.OwnerPersonID}
+	state := func() workerworkspace.State {
+		t.Helper()
+		d, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, id)
+		testutil.FailErr(t, "descriptor", err)
+		return d.State
+	}
+
+	meta := enginepaths.MetaDirForBranchRoot(branch)
+	records, err := os.ReadDir(meta)
+	testutil.FailErr(t, "list the branch record", err)
+	for _, record := range records {
+		testutil.FailErr(t, "damage the branch record", os.WriteFile(filepath.Join(meta, record.Name()), []byte("{"), 0o600))
+	}
+	if got := state(); got != workerworkspace.StateRecovering {
+		t.Fatalf("an unread branch is reported %s", got)
+	}
+	task, _ := q.Get(id)
+	_, leaseErr := worker.LeaseExistingBranch(t.Context(), task, worker.BranchLeaseOptions{})
+	_, _, _, ensureErr := q.Branches.EnsureWorkerBranch(t.Context(), id)
+	for _, err := range []error{leaseErr, ensureErr} {
+		if err == nil || errors.Is(err, worker.ErrWorkerBranchUnavailable) {
+			t.Fatalf("an unread branch was answered with %v", err)
+		}
+	}
+
+	writeBranchMeta(t, branch, p, true)
+	if got := state(); got != workerworkspace.StateReady {
+		t.Fatalf("the readable branch is reported %s", got)
+	}
+	body, err := os.ReadFile(edited)
+	testutil.FailErr(t, "read the worker's edit", err)
+	if string(body) != "edited\n" {
+		t.Fatalf("the worker's edit is %q", body)
+	}
+}
+
+type failingReadQueue struct {
+	worker.WorkerQueue
+	fail map[string]error
+}
+
+func (q failingReadQueue) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
+	if err, ok := q.fail[id]; ok {
+		return nil, false, err
+	}
+	return q.WorkerQueue.ReadTask(ctx, id)
+}
+
+func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	records := workerrecords.New(database)
+	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+
+	branchGood := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branchGood, p, true)
+	goodWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-good"}, workerrecords.WorkerSpec{
+		Name: "good", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "good"},
+	})
+	testutil.FailErr(t, "create good worker", err)
+	goodJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "good", Brief: "good", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue good", err)
+	workertest.BindBranch(t, database, goodJob, branchGood)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-good-1"}, goodWorker.WorkerID, workerrecords.RoundSpec{
+		JobID: goodJob, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit good round 1", err)
+
+	badWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-bad"}, workerrecords.WorkerSpec{
+		Name: "bad", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "bad"},
+	})
+	testutil.FailErr(t, "create bad worker", err)
+	badJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "bad", Brief: "bad", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue bad", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-bad-1"}, badWorker.WorkerID, workerrecords.RoundSpec{
+		JobID: badJob, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit bad round 1", err)
+
+	failing := failingReadQueue{WorkerQueue: q, fail: map[string]error{badJob: errors.New("job record corrupt")}}
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: failing, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	owner := people.Person{ID: sess.OwnerPersonID}
+	goodKey := workeridentity.WorkspaceKey(p.ID, goodWorker.WorkerID, goodJob)
+	badKey := workeridentity.WorkspaceKey(p.ID, badWorker.WorkerID, badJob)
+
+	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, goodKey, "", workerworkspace.IntentLive)
+	testutil.FailErr(t, "resolve healthy sibling worker", err)
+	resolved.Release()
+
+	var fault *workerworkspace.Fault
+	if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, badKey, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		t.Fatalf("corrupt worker resolve err = %v, want FaultUnavailable", err)
+	}
+
+	// An unreadable later round of the healthy worker fails its own Resolve.
+	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+		SettledAt: db.NullString(time.Now().UTC().Format(time.RFC3339)), JobID: goodJob,
+	})
+	testutil.FailErr(t, "settle good round 1", err)
+	laterJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "good-2", Brief: "good-2", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue later round", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-good-2"}, goodWorker.WorkerID, workerrecords.RoundSpec{
+		JobID: laterJob, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit good round 2", err)
+	failing.fail[laterJob] = errors.New("later round unreadable")
+
+	fault = nil
+	if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, goodKey, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		t.Fatalf("worker with corrupt later round err = %v, want FaultUnavailable", err)
 	}
 }

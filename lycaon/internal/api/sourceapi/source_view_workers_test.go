@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -11,34 +12,24 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/branchgen"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcetree"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
-	// workerDescriptorsEqual
-	d1 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateReady}
-	d2 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i2", State: wire.WorkerWorkspaceStateReady}
-	d3 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateCleared}
-	if !workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d1}) {
-		t.Fatal("expected identical descriptor slices to be equal")
-	}
-	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, nil) {
-		t.Fatal("expected different lengths to be unequal")
-	}
-	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d2}) {
-		t.Fatal("expected different incarnations to be unequal")
-	}
-	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d3}) {
-		t.Fatal("expected different states to be unequal")
-	}
-
 	// workersource.Descriptor with nil, ready, and unavailable marks
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",
@@ -93,17 +84,6 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 	if len(secs) != 3 || secs[0].Kind != wire.SourceTreeSectionKindProject || secs[1].Start != 3 || secs[2].Kind != wire.SourceTreeSectionKindWorkers {
 		t.Fatalf("wireTreeSections = %+v", secs)
 	}
-
-	// treeWorkerResolver nil guard
-	var nilResolver *treeWorkerResolver
-	if _, err := nilResolver.ResolveLive(t.Context(), "k1", ""); err == nil {
-		t.Fatal("expected error from nil treeWorkerResolver")
-	}
-	var fault *workerworkspace.Fault
-	_, err := (&treeWorkerResolver{}).ResolveLive(t.Context(), "k1", "")
-	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
-		t.Fatalf("ResolveLive(empty) err = %v, want FaultNotFound", err)
-	}
 }
 
 func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
@@ -146,14 +126,14 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	err = server.Trees.selectTreeChat(t.Context(), view, "")
 	testutil.FailErr(t, "selectTreeChat identical", err)
 
-	// Seed a worker on the view, then switch to empty chat -> hits !workersSame and clears workers.
+	// Seed a worker on the view, then switch to empty chat -> clears workers.
 	key1 := uuid.NewString()
 	view.mu.Lock()
 	view.navigation.workers = []wire.WorkerWorkspaceDescriptor{
 		{WorkspaceKey: key1, BindingJobID: "job-1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
 	}
 	view.mu.Unlock()
-	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), []sourcetree.WorkerWorkspace{
+	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), "", []sourcetree.WorkerWorkspace{
 		{WorkspaceKey: key1, BindingJobID: "job-1", Label: "alpha", State: workerworkspace.StateReady, Incarnation: "inc-1"},
 	})
 	testutil.FailErr(t, "seed worker on tree", err)
@@ -206,7 +186,7 @@ type testStaticWorkerResolver struct {
 	resolves    atomic.Int64
 }
 
-func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _, _ string) (*sourcetree.MountedWorkerWorkspace, error) {
+func (r *testStaticWorkerResolver) ResolveLive(context.Context, pagedview.Scope, string, sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	r.resolves.Add(1)
 	return &sourcetree.MountedWorkerWorkspace{
 		BranchRoot:  r.branchRoot,
@@ -336,6 +316,95 @@ func TestRefreshTreeWorkersFailureMarksUnavailableAndNextSuccessClearsIt(t *test
 	if snap.Tree == nil || snap.Tree.WorkersUnavailable {
 		t.Fatalf("expected workers_unavailable=false after successful refresh, got %+v", snap.Tree)
 	}
+}
+
+// unreadWorkers lists the jobs of a chat but cannot read their records while fail is set.
+type unreadWorkers struct {
+	worker.WorkerQueue
+	fail *atomic.Bool
+}
+
+func (q unreadWorkers) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
+	if q.fail.Load() {
+		return nil, false, errors.New("worker record unread")
+	}
+	return q.WorkerQueue.ReadTask(ctx, id)
+}
+
+// The project's files do not depend on the chat's workers, so a worker that
+// cannot be read costs only the workers section, however the chat was selected.
+func TestFilesOpenWithoutWorkersThatCannotBeRead(t *testing.T) {
+	db := testdbfixture.Open(t, "store.db")
+	sessions := store.NewSQL(db)
+	queue := worker.NewSQLServices(db, 1).Queue
+	server := newSourceHandlerFixture(t, func(deps *Deps) {
+		deps.SessionStore, deps.ProjectRegistry, deps.Workers = sessions, project.NewSQLRegistry(db), queue
+	})
+	p := sourceViewFixtureProject(t, server)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), db)
+	fail := &atomic.Bool{}
+	workspaces := workerworkspace.New(workerworkspace.Dependencies{
+		Database: db, Sessions: sessions.Sessions, Workers: unreadWorkers{WorkerQueue: queue, fail: fail},
+		Branches: queue.Branches, Projects: server.Workspace.ProjectRegistry, Incarnations: branchgen.New(),
+	})
+	t.Cleanup(workspaces.Close)
+	server.Workspace.WorkerWorkspaces = workspaces
+	chatWithWorker := func() string {
+		chat, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, p.ID)
+		testutil.FailErr(t, "create chat", err)
+		branch := workertest.NewBranch(t, db)
+		testutil.FailErr(t, "write branch metadata", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+			Roots:            []workspace.JobMetaRoot{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: p.Roots[0].Path, IsPrimary: true}},
+			SnapshotComplete: true,
+		}))
+		job, err := queue.EnqueueWithProjectID(ctx, p.ID, wire.WorkerTask{
+			AgentType: "implementer", Prompt: "w", Brief: "w", ProjectID: p.ID, ParentSessionID: chat.ID, WorkspacePath: p.Roots[0].Path,
+			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		})
+		testutil.FailErr(t, "enqueue worker", err)
+		workertest.BindBranch(t, db, job, branch)
+		return chat.ID
+	}
+	first, second := chatWithWorker(), chatWithWorker()
+	open := func(chat string) *sourceView {
+		created := readSourceViewResponse(t, callSourceViewHandlerAs(t, ctx, server.Views.HandleCreateSourceView, p.ID, "", wire.SourceTreeViewCreate{
+			Kind: "tree", ClientID: "window:unread", OperationID: uuid.NewString(), WorkspaceID: p.WorkspaceID(),
+			Intent: wire.SourceTreeIntent{ChatID: chat, IncludeWorkers: true},
+		}), http.StatusCreated)
+		view, release, err := server.Views.sourceViewRegistry().registry.Acquire(pagedview.Scope{Person: testdbseed.OwnerID(t, db), Project: p.ID}, created.Tree.ID)
+		testutil.FailErr(t, "hold view", err)
+		t.Cleanup(func() { release(); view.close() })
+		return view
+	}
+	check := func(view *sourceView, when, chat string, unavailable bool, workers int) {
+		t.Helper()
+		state, err := view.snapshot(ctx)
+		testutil.FailErr(t, when, err)
+		if tree := state.Tree; len(tree.Roots) != 1 || tree.Intent.ChatID != chat || tree.WorkersUnavailable != unavailable || len(tree.WorkerWorkspaces) != workers {
+			t.Errorf("%s: %d roots, chat %q, workers unavailable=%v with %d shown", when, len(tree.Roots), tree.Intent.ChatID, tree.WorkersUnavailable, len(tree.WorkerWorkspaces))
+		}
+	}
+	selectChat := func(view *sourceView, chat string) {
+		t.Helper()
+		testutil.FailErr(t, "select chat", server.Trees.selectTreeChat(ctx, view, chat))
+	}
+
+	fail.Store(true)
+	view := open(first)
+	check(view, "opened", first, true, 0)
+	fail.Store(false)
+	selectChat(view, first)
+	check(view, "tried again", first, false, 1)
+	fail.Store(true)
+	server.Trees.refreshTreeWorkers(ctx, view)
+	check(view, "refreshed", first, true, 1)
+	selectChat(view, first)
+	check(view, "same chat selected", first, true, 1)
+	selectChat(view, second)
+	check(view, "other chat selected", second, true, 0)
+	fail.Store(false)
+	server.Trees.refreshTreeWorkers(ctx, view)
+	check(view, "refreshed when readable", second, false, 1)
 }
 
 func TestShellWriteWithoutSourceNoticeAppearsAfterRoundFinishedEvent(t *testing.T) {

@@ -3,12 +3,15 @@
 package sourceapi
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	dbquery "github.com/lycaon/lycaon/internal/db"
@@ -97,10 +100,10 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 
 	// Program temp paths recorded in the ledger must never surface as outside locations.
 	tmpDir := enginepaths.ProgramTempUnder(scratch)
-	if !server.Workspace.isProgramTempPath(ctx, tmpDir) || !server.Workspace.isProgramTempPath(ctx, filepath.Join(tmpDir, "junk1")) {
+	if !server.Workspace.isProgramTempPath(tmpDir) || !server.Workspace.isProgramTempPath(filepath.Join(tmpDir, "junk1")) {
 		t.Fatalf("isProgramTempPath missed %s", tmpDir)
 	}
-	if server.Workspace.isProgramTempPath(ctx, scratch) || server.Workspace.isProgramTempPath(ctx, state) {
+	if server.Workspace.isProgramTempPath(scratch) || server.Workspace.isProgramTempPath(state) {
 		t.Fatalf("isProgramTempPath falsely matched non-temp path")
 	}
 	otherTemp := enginepaths.ProgramTempUnder(enginepaths.SessionScratchUnder(state, nameFor(other)))
@@ -124,5 +127,28 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	testutil.FailErr(t, "project chat locations", err)
 	if len(proj.details) != 0 || len(proj.roots) != 0 {
 		t.Fatalf("program temp surfaced in chat locations: %+v", proj)
+	}
+	// A location whose session cannot be read stays among the others.
+	folders.BindNames(unreadSessionRecords{err: errors.New("session names unread")})
+	unnamed, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, chat)
+	testutil.FailErr(t, "project unnamed chat locations", err)
+	if len(unnamed.details) != 2 {
+		t.Fatalf("locations = %+v", unnamed.details)
+	}
+	for i, detail := range unnamed.details {
+		if detail.Label != filepath.Base(detail.Path) || detail.Access != nil || unnamed.roots[i].Hide != enginepaths.ProgramTempDirName {
+			t.Errorf("unnamed location = %+v, root = %+v", detail, unnamed.roots[i])
+		}
+	}
+	// Hiding it is stored, so it is not reported as failed.
+	hidden := true
+	hide := callSourceViewHandlerAs(t, ctx, func(w http.ResponseWriter, r *http.Request) {
+		chi.RouteContext(r.Context()).URLParams.Add("location_id", workerLocation.ID)
+		server.Workspace.HandleUpdateSourceChatLocation(w, r)
+	}, p.ID, "", wire.UpdateSourceChatLocationRequest{Hidden: &hidden})
+	var updated wire.SourceChatLocation
+	testutil.FailErr(t, "decode hidden location", json.Unmarshal(hide.Body.Bytes(), &updated))
+	if hide.Code != http.StatusOK || !updated.Hidden || updated.Label != filepath.Base(workerScratch) {
+		t.Errorf("hide an unnamed location: %d %s", hide.Code, hide.Body.String())
 	}
 }

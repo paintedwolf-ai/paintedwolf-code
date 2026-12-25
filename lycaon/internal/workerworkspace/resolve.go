@@ -48,10 +48,14 @@ func (f *Fault) Error() string {
 	if f == nil {
 		return ""
 	}
-	if f.Message != "" {
-		return f.Message
+	base := f.Message
+	if base == "" {
+		base = string(f.Kind)
 	}
-	return string(f.Kind)
+	if f.Cause != nil {
+		return base + ": " + f.Cause.Error()
+	}
+	return base
 }
 
 func (f *Fault) Unwrap() error {
@@ -117,11 +121,11 @@ func (s *Service) Resolve(
 	}
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
-		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+		return nil, unavailable(err)
 	}
-	matched := bindingForKey(bindings, workspaceKey)
-	if matched == nil {
-		return nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	matched, err := bindingForKey(bindings, workspaceKey)
+	if err != nil {
+		return nil, err
 	}
 
 	switch intent {
@@ -327,7 +331,7 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 // ResolveForJob resolves a specific job's worker workspace if it is a
 // member of the session family. Used by navigation resolution.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
-	key, task, err := s.jobWorkspaceKey(projectID, jobID)
+	key, task, err := s.jobWorkspaceKey(ctx, projectID, jobID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -336,12 +340,15 @@ func (s *Service) ResolveForJob(ctx context.Context, person people.Person, proje
 }
 
 // jobWorkspaceKey names the workspace key of jobID's worker record.
-func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
+func (s *Service) jobWorkspaceKey(ctx context.Context, projectID, jobID string) (string, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" || s == nil || s.workers == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	task, ok := s.workers.Get(jobID)
+	task, ok, err := s.workers.ReadTask(ctx, jobID)
+	if err != nil {
+		return "", nil, unavailable(err)
+	}
 	if !ok || task == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
@@ -352,28 +359,37 @@ func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.Worker
 // the session family, from database facts only: no lease and no rebuild. A
 // job without its own workspace (shared scope or review) is FaultNotFound.
 func (s *Service) DescriptorForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (Descriptor, error) {
-	key, _, err := s.jobWorkspaceKey(projectID, jobID)
+	key, _, err := s.jobWorkspaceKey(ctx, projectID, jobID)
 	if err != nil {
 		return Descriptor{}, err
 	}
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
-		return Descriptor{}, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+		return Descriptor{}, unavailable(err)
 	}
-	matched := bindingForKey(bindings, key)
-	if matched == nil {
-		return Descriptor{}, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	matched, err := bindingForKey(bindings, key)
+	if err != nil {
+		return Descriptor{}, err
 	}
 	return matched.descriptor, nil
 }
 
-func bindingForKey(bindings []laneBinding, workspaceKey string) *laneBinding {
+// bindingForKey picks one worker. Another worker that could not be read does not matter to it.
+func bindingForKey(bindings []laneBinding, workspaceKey string) (*laneBinding, error) {
 	for i := range bindings {
-		if bindings[i].descriptor.WorkspaceKey == workspaceKey {
-			return &bindings[i]
+		if bindings[i].descriptor.WorkspaceKey != workspaceKey {
+			continue
 		}
+		if bindings[i].unread != nil {
+			return nil, unavailable(bindings[i].unread)
+		}
+		return &bindings[i], nil
 	}
-	return nil
+	return nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+}
+
+func unavailable(cause error) *Fault {
+	return &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: cause}
 }
 
 func mapBranchLeaseError(err error) error {

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,7 +70,7 @@ func TestResolveNavigationPreservesUnboundFileIDOnVisibilityCheck(t *testing.T) 
 	)
 	svc.SetProjects(admissionStubProjects{p: &project.Project{ID: "p1", Outside: project.Root{ID: "outside"}}})
 
-	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
+	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) ([]api.NavigationReference, error) {
 		out := append([]api.NavigationReference{}, refs...)
 		for i := range out {
 			out[i].Status = api.NavigationResolved
@@ -78,7 +79,7 @@ func TestResolveNavigationPreservesUnboundFileIDOnVisibilityCheck(t *testing.T) 
 				out[i].FileID = "minted-on-open"
 			}
 		}
-		return out
+		return out, nil
 	}
 
 	// Visibility check (ReferenceID == ""): location-only ref must NOT persist minted FileID.
@@ -178,7 +179,7 @@ func TestResolveNavigationReverifiesOutsideRefsOnVisibilityAndPropagatesCandidat
 
 	hidden := true
 	seenIDs := []string{}
-	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
+	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) ([]api.NavigationReference, error) {
 		out := append([]api.NavigationReference{}, refs...)
 		for i := range out {
 			seenIDs = append(seenIDs, out[i].ID)
@@ -189,7 +190,7 @@ func TestResolveNavigationReverifiesOutsideRefsOnVisibilityAndPropagatesCandidat
 				out[i].EntryKind = api.NavigationEntryKindFile
 			}
 		}
-		return out
+		return out, nil
 	}
 
 	// Pass 1 (hidden): re-verifies ref-0 and ref-1; skips explicit no-anchor ref-2 and ambiguous ref-3.
@@ -220,9 +221,9 @@ func TestResolveNavigationReverifiesOutsideRefsOnVisibilityAndPropagatesCandidat
 	var selectedLocID string
 	clickRes, err := svc.ResolveNavigation(t.Context(), "chat-1", api.ResolveMessageNavigationRequest{
 		MessageID: "m1", ContentSHA256: hash, ReferenceID: "ref-3", CandidateIndex: &idx,
-	}, func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) []api.NavigationReference {
+	}, func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) ([]api.NavigationReference, error) {
 		selectedLocID = refs[0].LocationID
-		return refs
+		return refs, nil
 	})
 	if err != nil {
 		t.Fatalf("candidate click: %v", err)
@@ -262,5 +263,45 @@ func TestNavigationRefsFailsClosedOnVisibleLocationLookupError(t *testing.T) {
 	ref := msgs[0].NavigationRefs[0]
 	if !ref.Explicit || ref.Status != api.NavigationUnavailable || ref.FileID != "" || ref.LocationID != "" {
 		t.Fatalf("explicit ref on lookup error must fail closed: %+v", ref)
+	}
+}
+
+// A link that could not be checked is never stored as refused, and opening it
+// reports the failure.
+func TestUncheckedReferenceStaysOpenForTheNextRequest(t *testing.T) {
+	const content = "See `a.yml` and `b.yml`."
+	hash := store.NavigationContentHash(content)
+	st := &stubTranscript{msg: api.Message{
+		ID: "m1", Role: api.MessageRoleAssistant, Content: content,
+		NavigationRefs: []api.NavigationReference{
+			{ID: "unread", ProjectID: "p1", RootID: "r", Path: "a.yml", Status: api.NavigationPending},
+			{ID: "read", ProjectID: "p1", RootID: "r", Path: "b.yml", Status: api.NavigationPending},
+		},
+	}}
+	svc := New(stubSessions{sess: &api.Session{ID: "chat-1", ProjectID: "p1"}}, st, nil, nil, admissionStubWorkspace{})
+	svc.SetProjects(admissionStubProjects{p: &project.Project{ID: "p1"}})
+	failure := errors.New("volume did not answer")
+	resolver := func(_ context.Context, _ *project.Project, _ api.Message, refs []api.NavigationReference) ([]api.NavigationReference, error) {
+		out := append([]api.NavigationReference{}, refs...)
+		var err error
+		for i := range out {
+			if out[i].ID == "unread" {
+				err = failure
+				continue
+			}
+			out[i].Status = api.NavigationResolved
+		}
+		return out, err
+	}
+
+	req := api.ResolveMessageNavigationRequest{MessageID: "m1", ContentSHA256: hash}
+	checked, err := svc.ResolveNavigation(t.Context(), "chat-1", req, resolver)
+	testutil.FailErr(t, "check the message's links", err)
+	if checked.References[0].Status != api.NavigationPending || checked.References[1].Status != api.NavigationResolved {
+		t.Fatalf("stored links = %+v, want the unread one pending and the other resolved", checked.References)
+	}
+	req.ReferenceID = "unread"
+	if _, err := svc.ResolveNavigation(t.Context(), "chat-1", req, resolver); !errors.Is(err, ErrNavigationUnchecked) || !errors.Is(err, failure) {
+		t.Fatalf("opened link = %v, want the unchecked failure", err)
 	}
 }

@@ -10,11 +10,11 @@ import { openSourceLocation, registerOpenSourceProjectLookup, registerOpenSource
 const target: NavigationTarget = { project_id: "p", root_id: "r", path: "file.ts", entry_kind: "file" };
 const resolved: NavigationReference = { id: "ref", syntax: "code", mention: "file.ts", explicit: true, status: "resolved", ...target };
 const cleanups: (() => void)[] = [];
-function controller(resolve: (id: string, index?: number) => Promise<NavigationReference | undefined>, known = resolved) {
+function controller(resolve: (id: string, index?: number) => Promise<NavigationReference | undefined>, known = resolved, cancel = () => {}) {
   const [scope, setScope] = createSignal("message-1");
   const actions = createRoot((dispose) => {
     cleanups.push(dispose);
-    return createReferenceNavigation({ scope, resolve, navigation: () => buildProseNavigationIndex([known]) });
+    return createReferenceNavigation({ scope, resolve, cancel, navigation: () => buildProseNavigationIndex([known]) });
   });
   flush();
   return { ...actions, setScope };
@@ -87,6 +87,28 @@ describe("reference navigation", () => {
     pending.resolve(resolved);
     await started;
     expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("ends the lookup when the person closes it", async () => {
+    const pending = deferred<NavigationReference>();
+    const cancel = vi.fn();
+    const actions = controller(() => pending.promise, resolved, cancel);
+    const started = actions.activate(anchor, "ref", "open");
+    cancel.mockClear();
+    actions.dismiss();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    pending.resolve(resolved);
+    await started;
+    expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("ends a running lookup and shows the chooser when activating an ambiguous link", async () => {
+    const cancel = vi.fn();
+    const actions = controller(async () => resolved, { ...resolved, status: "ambiguous", candidates: [target] }, cancel);
+    cancel.mockClear();
+    await actions.activate(anchor, "ref", "open");
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(actions.displayedChooser()?.reference?.candidates).toEqual([target]);
   });
 
   it("keeps unavailable results in the chooser without fabricating a destination", async () => {

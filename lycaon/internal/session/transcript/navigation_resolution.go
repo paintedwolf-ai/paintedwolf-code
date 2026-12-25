@@ -3,6 +3,8 @@ package transcript
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -13,9 +15,14 @@ var (
 	ErrNavigationCandidateInvalid = errors.New("invalid navigation candidate")
 	// ErrNavigationMessageNotProse: only visible assistant prose carries navigation references.
 	ErrNavigationMessageNotProse = errors.New("message is not visible assistant prose")
+	// ErrNavigationUnchecked: an opened reference has no answer, which is not a refusal.
+	ErrNavigationUnchecked = errors.New("navigation reference could not be checked")
 )
 
-func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req api.ResolveMessageNavigationRequest, resolve func(context.Context, *project.Project, api.Message, []api.NavigationReference) []api.NavigationReference) (api.MessageNavigationResponse, error) {
+// ResolveNavigation answers one opened reference, or checks every unsettled one
+// when req names none. An opened reference that could not be checked is an error;
+// a checked one keeps its stored state and is checked again with the next request.
+func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req api.ResolveMessageNavigationRequest, resolve func(context.Context, *project.Project, api.Message, []api.NavigationReference) ([]api.NavigationReference, error)) (api.MessageNavigationResponse, error) {
 	msg, err := m.transcriptStore.GetMessage(ctx, sessionID, req.MessageID)
 	if err != nil {
 		return api.MessageNavigationResponse{}, err
@@ -69,7 +76,9 @@ func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req a
 		scoped.Roots = append(scoped.Roots, project.Root{ID: root.ID, Label: root.Label, Variable: root.Variable, Path: root.Path, IsPrimary: root.IsPrimary})
 	}
 	if req.ReferenceID != "" {
-		refs = resolve(ctx, &scoped, msg, refs)
+		if refs, err = resolve(ctx, &scoped, msg, refs); err != nil {
+			return api.MessageNavigationResponse{}, fmt.Errorf("%w: %w", ErrNavigationUnchecked, err)
+		}
 	} else {
 		positions := []int{}
 		toVerify := []api.NavigationReference{}
@@ -81,7 +90,13 @@ func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req a
 				toVerify = append(toVerify, ref)
 			}
 		}
-		resolved := resolve(ctx, &scoped, msg, toVerify)
+		resolved, err := resolve(ctx, &scoped, msg, toVerify)
+		if ended := ctx.Err(); ended != nil {
+			return api.MessageNavigationResponse{}, ended
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "message links left unchecked", "session_id", sessionID, "message_id", req.MessageID, "error", err)
+		}
 		refs = append([]api.NavigationReference{}, refs...)
 		for i, position := range positions {
 			updated := resolved[i]

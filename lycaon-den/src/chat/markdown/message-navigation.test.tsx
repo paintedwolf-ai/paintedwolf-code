@@ -54,6 +54,23 @@ describe("message navigation", () => {
   });
 });
 
+describe("a lookup that takes long", () => {
+  it("ends its request when the person closes it", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const known: NavigationReference = { ...pending, status: "resolved", root_id: "r", entry_kind: "file" };
+    const signals: AbortSignal[] = [];
+    const client = stubClient({ resolveMessageNavigation: (_sessionId: string, _req: unknown, signal?: AbortSignal) => {
+      signals.push(signal!);
+      return new Promise<MessageNavigationResponse>(() => {});
+    } });
+    registerOpenSourceProjectLookup(() => ({ roots: [{ id: "r", path: "/repo", is_primary: true }] }));
+    const view = render(() => <AssistantProseBody client={client} sessionId="s" messageId="m" projectId="p" source="See `same.go`." navigation={buildProseNavigationIndex([known])} rootRefs={[{ id: "r", path: "/repo", label: "main", is_primary: true }]} />);
+    fireEvent.click(view.getByRole("button", { name: "same.go" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+});
+
 describe("contextual link presentation", () => {
   it("keeps unknown inferred paths plain without a lookup popup", async () => {
     vi.stubGlobal("crypto", webcrypto);

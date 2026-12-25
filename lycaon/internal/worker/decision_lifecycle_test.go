@@ -71,7 +71,8 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
 	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		input, ok := results.TaskByID(held.ID)
+		input, ok, err := results.TaskByID(ctx, held.ID)
+		testutil.FailErr(t, "read worker task", err)
 		if !ok {
 			t.Fatal("worker task unavailable")
 		}

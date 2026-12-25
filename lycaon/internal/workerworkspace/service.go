@@ -8,10 +8,14 @@
 package workerworkspace
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -86,7 +90,7 @@ type SessionReader interface {
 type FamilyStore interface {
 	GetRootSessionID(ctx context.Context, id string) (string, error)
 	ListSessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error)
-	ListWorkerJobIDsInSessionFamily(ctx context.Context, arg db.ListWorkerJobIDsInSessionFamilyParams) ([]string, error)
+	ListWorkerJobsInSessionFamily(ctx context.Context, arg db.ListWorkerJobsInSessionFamilyParams) ([]db.ListWorkerJobsInSessionFamilyRow, error)
 	GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (db.WorkerWorkspacePreparations, error)
 }
 
@@ -214,6 +218,8 @@ func (s *Service) Stats() Stats {
 type laneBinding struct {
 	descriptor  Descriptor
 	bindingTask *wire.WorkerTask
+	// unread is set when the worker could not be read; the descriptor then holds its key alone.
+	unread error
 }
 
 // Descriptors returns the session family's worker workspaces grouped by
@@ -222,10 +228,13 @@ type laneBinding struct {
 func (s *Service) Descriptors(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
-		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+		return nil, unavailable(err)
 	}
 	out := make([]Descriptor, 0, len(bindings))
 	for _, b := range bindings {
+		if b.unread != nil {
+			return nil, unavailable(b.unread)
+		}
 		out = append(out, b.descriptor)
 	}
 	return out, nil
@@ -282,72 +291,10 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		return nil, nil
 	}
 
-	familyIDs := map[string]bool{rootID: true, sessionID: true}
-	var tasks []wire.WorkerTask
-	if s.queries != nil {
-		ids, treeErr := s.queries.ListSessionTreeIDs(ctx, rootID)
-		if treeErr != nil {
-			return nil, treeErr
-		}
-		for _, id := range ids {
-			familyIDs[id] = true
-		}
-		jobIDs, jobsErr := s.queries.ListWorkerJobIDsInSessionFamily(ctx, db.ListWorkerJobIDsInSessionFamilyParams{
-			RootSessionID: rootID,
-			ProjectID:     projectID,
-		})
-		if jobsErr != nil {
-			return nil, jobsErr
-		}
-		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
-		for _, jobID := range jobIDs {
-			if task, ok := s.workers.Get(jobID); ok && task != nil {
-				tasks = append(tasks, *task)
-			}
-		}
-	} else {
-		listed, listErr := s.workers.List(ctx, projectID)
-		if listErr != nil {
-			return nil, listErr
-		}
-		tasks = listed
+	lanes, err := s.familyLanes(ctx, projectID, sessionID, rootID)
+	if err != nil {
+		return nil, err
 	}
-	s.familyLookups.Add(1)
-	s.familyJobsRead.Add(int64(len(tasks)))
-
-	type laneGroup struct {
-		groupKey       string
-		workerRecordID string
-		tasks          []wire.WorkerTask
-	}
-	groupsByKey := make(map[string]*laneGroup)
-	var groupOrder []string
-
-	for _, task := range tasks {
-		if strings.TrimSpace(task.ProjectID) != projectID {
-			continue
-		}
-		if !familyIDs[strings.TrimSpace(task.ParentSessionID)] {
-			continue
-		}
-		if !isPrivateWorkingLane(&task) {
-			continue
-		}
-		recID := strings.TrimSpace(task.WorkerRecordID)
-		gk := recID
-		if gk == "" {
-			gk = strings.TrimSpace(task.ID)
-		}
-		g, exists := groupsByKey[gk]
-		if !exists {
-			g = &laneGroup{groupKey: gk, workerRecordID: recID}
-			groupsByKey[gk] = g
-			groupOrder = append(groupOrder, gk)
-		}
-		g.tasks = append(g.tasks, task)
-	}
-
-	sort.Strings(groupOrder)
 	volCache := make(map[string]bool)
 	volumePresent := func(branchRoot string) bool {
 		volKey := enginepaths.WorkerPlacementFolderOf(branchRoot)
@@ -362,16 +309,89 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		return ok
 	}
 
-	bindings := make([]laneBinding, 0, len(groupOrder))
-	for _, gk := range groupOrder {
-		g := groupsByKey[gk]
-		b, bErr := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks, volumePresent)
-		if bErr != nil {
-			return nil, bErr
+	bindings := make([]laneBinding, 0, len(lanes))
+	for _, lane := range lanes {
+		if lane.unread == nil {
+			bindings = append(bindings, s.buildLaneBinding(ctx, projectID, lane, volumePresent))
+			continue
 		}
-		bindings = append(bindings, b)
+		bindings = append(bindings, lane.unreadBinding(projectID))
 	}
-	return bindings, nil
+	return bindings, ctx.Err()
+}
+
+// workerLane is the work of one worker in a session family.
+type workerLane struct {
+	workerRecordID string
+	jobID          string
+	tasks          []wire.WorkerTask
+	// unread is set when one of the worker's jobs could not be read.
+	unread error
+}
+
+func (l *workerLane) unreadBinding(projectID string) laneBinding {
+	return laneBinding{descriptor: Descriptor{WorkspaceKey: workeridentity.WorkspaceKey(projectID, l.workerRecordID, l.jobID)}, unread: l.unread}
+}
+
+// familyLanes groups the family's jobs by worker, ordered by worker.
+func (s *Service) familyLanes(ctx context.Context, projectID, sessionID, rootID string) ([]*workerLane, error) {
+	familyIDs := map[string]bool{rootID: true, sessionID: true}
+	byKey := make(map[string]*workerLane)
+	lane := func(recordID, jobID string) *workerLane {
+		key := cmp.Or(recordID, jobID)
+		l, ok := byKey[key]
+		if !ok {
+			l = &workerLane{workerRecordID: recordID, jobID: jobID}
+			byKey[key] = l
+		}
+		return l
+	}
+	read := 0
+	add := func(task *wire.WorkerTask) {
+		read++
+		if strings.TrimSpace(task.ProjectID) != projectID || !familyIDs[strings.TrimSpace(task.ParentSessionID)] || !isPrivateWorkingLane(task) {
+			return
+		}
+		l := lane(strings.TrimSpace(task.WorkerRecordID), strings.TrimSpace(task.ID))
+		l.tasks = append(l.tasks, *task)
+	}
+	if s.queries != nil {
+		ids, err := s.queries.ListSessionTreeIDs(ctx, rootID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			familyIDs[id] = true
+		}
+		jobs, err := s.queries.ListWorkerJobsInSessionFamily(ctx, db.ListWorkerJobsInSessionFamilyParams{RootSessionID: rootID, ProjectID: projectID})
+		if err != nil {
+			return nil, err
+		}
+		for _, job := range jobs {
+			task, ok, err := s.workers.ReadTask(ctx, job.ID)
+			switch {
+			case err != nil:
+				lane(job.WorkerRecordID, job.ID).unread = fmt.Errorf("read worker %s: %w", job.ID, err)
+			case ok:
+				add(task)
+			}
+		}
+	} else {
+		listed, err := s.workers.List(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		for i := range listed {
+			add(&listed[i])
+		}
+	}
+	s.familyLookups.Add(1)
+	s.familyJobsRead.Add(int64(read))
+	lanes := make([]*workerLane, 0, len(byKey))
+	for _, key := range slices.Sorted(maps.Keys(byKey)) {
+		lanes = append(lanes, byKey[key])
+	}
+	return lanes, nil
 }
 
 func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) (string, error) {
@@ -411,12 +431,8 @@ func isPrivateWorkingLane(task *wire.WorkerTask) bool {
 	return true
 }
 
-func (s *Service) buildLaneBinding(
-	ctx context.Context,
-	projectID, workerRecordID string,
-	tasks []wire.WorkerTask,
-	volumePresent func(branchRoot string) bool,
-) (laneBinding, error) {
+func (s *Service) buildLaneBinding(ctx context.Context, projectID string, lane *workerLane, volumePresent func(branchRoot string) bool) laneBinding {
+	workerRecordID, tasks := lane.workerRecordID, lane.tasks
 	// Order tasks oldest to newest by round / CreatedAt / ID so tasks[len-1] is latest.
 	sort.Slice(tasks, func(i, j int) bool {
 		if tasks[i].Round != tasks[j].Round {
@@ -436,7 +452,8 @@ func (s *Service) buildLaneBinding(
 		prep, err := s.queries.GetLatestWorkerWorkspacePreparation(ctx, workerRecordID)
 		if err != nil {
 			if !errors.Is(err, sql.ErrNoRows) {
-				return laneBinding{}, err
+				lane.unread = err
+				return lane.unreadBinding(projectID)
 			}
 		} else if strings.TrimSpace(prep.PreparationRef) != "" {
 			prepRoot := strings.TrimSpace(prep.PreparationRef)
@@ -476,7 +493,7 @@ func (s *Service) buildLaneBinding(
 		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
 		LaneGeneration: laneGen,
 	}
-	return laneBinding{descriptor: desc, bindingTask: &taskCopy}, nil
+	return laneBinding{descriptor: desc, bindingTask: &taskCopy}
 }
 
 func (s *Service) classifyLaneState(
@@ -497,8 +514,14 @@ func (s *Service) classifyLaneState(
 	if branchRoot != "" && !volumePresent(branchRoot) {
 		return StateVolumeUnavailable, ""
 	}
-	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
-		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+	if branchRoot != "" {
+		present, err := workspace.BranchTreePresent(branchRoot)
+		if err != nil {
+			return StateRecovering, ""
+		}
+		if present {
+			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+		}
 	}
 	if worker.BranchRecoverable(bindingTask) {
 		return StateCleared, ""

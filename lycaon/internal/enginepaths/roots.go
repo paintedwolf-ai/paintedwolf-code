@@ -168,12 +168,31 @@ func ProgramTempUnder(sessionScratch string) string {
 // SessionScratchOwner reports the scratch folder holding path and its basename.
 // Both paths are compared as given, so callers pass canonical forms.
 func SessionScratchOwner(stateRoot, path string) (scratch, folderName string, ok bool) {
-	rel, err := filepath.Rel(ScratchRootUnder(stateRoot), filepath.Clean(path))
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	folderName, ok = folderUnder(ScratchRootUnder(stateRoot), path)
+	if !ok {
 		return "", "", false
 	}
-	folderName, _, _ = strings.Cut(rel, string(filepath.Separator))
 	return SessionScratchUnder(stateRoot, folderName), folderName, true
+}
+
+// SessionOutputOwner reports the output folder holding path and its basename,
+// compared like SessionScratchOwner.
+func SessionOutputOwner(stateRoot, path string) (output, folderName string, ok bool) {
+	folderName, ok = folderUnder(SessionOutputRootUnder(stateRoot), path)
+	if !ok {
+		return "", "", false
+	}
+	return SessionOutputUnder(stateRoot, folderName), folderName, true
+}
+
+// folderUnder names the direct child of root that is path or holds it.
+func folderUnder(root, path string) (name string, ok bool) {
+	rel, err := filepath.Rel(root, filepath.Clean(path))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	name, _, _ = strings.Cut(rel, string(filepath.Separator))
+	return name, true
 }
 
 // SessionOutputRootUnder holds host-published command copies outside writable scratch.

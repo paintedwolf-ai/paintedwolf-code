@@ -33,7 +33,11 @@ func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Ro
 	if l == nil || l.Records == nil || l.Lanes == nil {
 		return workerrecords.Round{}, false, nil
 	}
-	return l.Records.RoundByJob(ctx, jobID)
+	round, ok, err := l.Records.RoundByJob(ctx, jobID)
+	if err != nil {
+		return round, false, fmt.Errorf("%w: round of %s: %w", ErrWorkerBranchUnread, jobID, err)
+	}
+	return round, ok, nil
 }
 
 // Prepare readies the lane a round's job runs in. ok is false for a job that
@@ -90,30 +94,25 @@ func (l *WorkerLanes) Refresh(ctx context.Context, task *api.WorkerTask, roots [
 
 // Holds reports whether a job's workspace is its worker's lane, which
 // outlives the job: completion, failure and cancellation leave it in place.
-func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) bool {
+func (l *WorkerLanes) Holds(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	if task == nil {
-		return false
+		return false, nil
 	}
 	round, ok, err := l.round(ctx, task.ID)
 	if err != nil || !ok {
-		return false
+		return false, err
 	}
 	_, reviewer := round.Subject()
-	return task.EffectiveScope().IsWrite() || reviewer
+	return task.EffectiveScope().IsWrite() || reviewer, nil
 }
 
 // Reviews reports whether a read job reviews a sealed result, and so runs in
 // a view of it rather than in current source.
-func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) bool {
+func (l *WorkerLanes) Reviews(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	if task == nil || task.EffectiveScope().IsWrite() {
-		return false
+		return false, nil
 	}
-	round, ok, err := l.round(ctx, task.ID)
-	if err != nil || !ok {
-		return false
-	}
-	_, reviewer := round.Subject()
-	return reviewer
+	return l.Holds(ctx, task)
 }
 
 // assignment is a round's lane assignment: a reviewer reads its sealed

@@ -348,9 +348,8 @@ const (
 type NavigationUnavailableReason string
 
 const (
-	NavigationUnavailableReasonWorkspaceCleared  NavigationUnavailableReason = "workspace_cleared"
-	NavigationUnavailableReasonWorkspaceGone     NavigationUnavailableReason = "workspace_gone"
-	NavigationUnavailableReasonVolumeUnavailable NavigationUnavailableReason = "volume_unavailable"
+	NavigationUnavailableReasonWorkspaceCleared NavigationUnavailableReason = "workspace_cleared"
+	NavigationUnavailableReasonWorkspaceGone    NavigationUnavailableReason = "workspace_gone"
 )
 
 // WorkerWorkspaceState classifies the lifecycle state of a worker's own copy of the project.

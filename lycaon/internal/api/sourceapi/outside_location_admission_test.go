@@ -3,10 +3,13 @@
 package sourceapi
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
@@ -80,7 +83,7 @@ func TestOutsideLocationAdmissionFilesFoldersAndBoundaries(t *testing.T) {
 
 	resolve := func(sess, rel string) api.NavigationReference {
 		ref := api.NavigationReference{ProjectID: p.ID, RootID: outside, Path: rel, Status: api.NavigationPending}
-		return workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sess, []api.NavigationReference{ref})[0]
+		return resolveLinks(t, workspace, p, sourcebranch.Trunk, sess, []api.NavigationReference{ref})[0]
 	}
 
 	gotFile := resolve("chat-a", unrecordedRel)
@@ -163,10 +166,10 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 
 	// Baseline: both resolve for chat-a, both unavailable for chat-b.
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
 			t.Fatalf("baseline chat-a ref %+v -> %+v", ref, got)
 		}
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-b", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-b", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("cross-chat ref %+v -> %+v", ref, got)
 		}
 	}
@@ -177,7 +180,7 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 	testutil.FailErr(t, "seed editor parent binding", err)
 	testutil.FailErr(t, "hide location", ledger.HideChatLocation(ctx, p.ID, loc.ID, true))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("hidden location must block ref %+v, got %+v", ref, got)
 		}
 	}
@@ -185,7 +188,7 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 	// Show location again -> both work again.
 	testutil.FailErr(t, "show location", ledger.HideChatLocation(ctx, p.ID, loc.ID, false))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
 			t.Fatalf("restored location must allow ref %+v, got %+v", ref, got)
 		}
 	}
@@ -196,7 +199,7 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 	testutil.FailErr(t, "symlink recorded", os.Symlink(secretFile, recordedPath))
 	testutil.FailErr(t, "symlink unrecorded", os.Symlink(secretFile, unrecordedPath))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("retargeted symlink must be unavailable for %+v, got %+v", ref, got)
 		}
 	}
@@ -212,7 +215,7 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 	testutil.FailErr(t, "write replacement recorded", os.WriteFile(recordedPath, []byte("evil"), 0o600))
 	testutil.FailErr(t, "write replacement unrecorded", os.WriteFile(unrecordedPath, []byte("evil"), 0o600))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("replaced location identity must be unavailable for %+v, got %+v", ref, got)
 		}
 	}
@@ -221,7 +224,7 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 	testutil.FailErr(t, "remove replacement dir", os.RemoveAll(locDir))
 	testutil.FailErr(t, "restore original dir", os.Rename(backupDir, locDir))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
 			t.Fatalf("restored valid identity must allow %+v, got %+v", ref, got)
 		}
 	}
@@ -230,7 +233,7 @@ func TestOutsideLocationRevocationReplacementSymlinkAndEditorBypass(t *testing.T
 	_, err = database.ExecContext(ctx, `DELETE FROM source_chat_locations WHERE id = ?`, loc.ID)
 	testutil.FailErr(t, "delete chat location", err)
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("removed location must be unavailable for %+v, got %+v", ref, got)
 		}
 	}
@@ -265,7 +268,7 @@ func TestOutsideLocationExactFileAnchorAndProtectedPath(t *testing.T) {
 
 	resolve := func(rel string) api.NavigationReference {
 		ref := api.NavigationReference{ProjectID: p.ID, RootID: outside, Path: rel, Status: api.NavigationPending}
-		return workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]
+		return resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]
 	}
 	if got := resolve(exactRel); got.Status != api.NavigationResolved || got.EntryKind != api.NavigationEntryKindFile {
 		t.Fatalf("exact-file anchor must admit exact file: %+v", got)
@@ -344,18 +347,18 @@ func TestOutsideLocationRenameAndProtectedControlPlanePaths(t *testing.T) {
 		ProjectID: p.ID, RootID: outside, Path: oldRel,
 		EntryKind: api.NavigationEntryKindFile, Status: api.NavigationResolved,
 	}
-	gotBound := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{boundRef})[0]
+	gotBound := resolveLinks(t, workspace, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{boundRef})[0]
 	if gotBound.Status != api.NavigationResolved || gotBound.Path != newRel || gotBound.FileID != head.FileID {
 		t.Fatalf("bound ref did not follow rename: %+v", gotBound)
 	}
-	gotPathOnly := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{pathOnlyRef})[0]
+	gotPathOnly := resolveLinks(t, workspace, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{pathOnlyRef})[0]
 	if gotPathOnly.Status != api.NavigationMissing {
 		t.Fatalf("location-only ref to old path must report missing: %+v", gotPathOnly)
 	}
 
 	// Program temp file under own scratch must be unavailable.
 	tmpRef := api.NavigationReference{ProjectID: p.ID, RootID: outside, Path: tmpRel, Status: api.NavigationPending}
-	if gotTmp := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{tmpRef})[0]; gotTmp.Status != api.NavigationUnavailable {
+	if gotTmp := resolveLinks(t, workspace, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{tmpRef})[0]; gotTmp.Status != api.NavigationUnavailable {
 		t.Fatalf("program temp path must be unavailable: %+v", gotTmp)
 	}
 
@@ -370,7 +373,7 @@ func TestOutsideLocationRenameAndProtectedControlPlanePaths(t *testing.T) {
 		chat.ID, stateRel, stateID)
 	testutil.FailErr(t, "insert state folder location", err)
 	controlRef := api.NavigationReference{ProjectID: p.ID, RootID: outside, Path: controlRel, LocationID: "state-loc", Status: api.NavigationPending}
-	if gotControl := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{controlRef})[0]; gotControl.Status != api.NavigationUnavailable {
+	if gotControl := resolveLinks(t, workspace, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{controlRef})[0]; gotControl.Status != api.NavigationUnavailable {
 		t.Fatalf("control-plane path must be unavailable: %+v", gotControl)
 	}
 
@@ -391,7 +394,7 @@ func TestOutsideLocationRenameAndProtectedControlPlanePaths(t *testing.T) {
 		chat.ID, homeRel, homeID)
 	testutil.FailErr(t, "insert home folder location", err)
 	keyRef := api.NavigationReference{ProjectID: p.ID, RootID: outside, Path: keyRel, Status: api.NavigationPending}
-	if gotKey := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{keyRef})[0]; gotKey.Status != api.NavigationUnavailable {
+	if gotKey := resolveLinks(t, workspace, p, sourcebranch.Trunk, chat.ID, []api.NavigationReference{keyRef})[0]; gotKey.Status != api.NavigationUnavailable {
 		t.Fatalf("protected key-material path under folder location must be unavailable: %+v", gotKey)
 	}
 }
@@ -488,13 +491,13 @@ func TestOutsideLocationStableIdentityHideShowReplaceAndOverlap(t *testing.T) {
 	// (a) Hide locA -> unavailable; Show locA -> resolved.
 	testutil.FailErr(t, "hide locA", ledger.HideChatLocation(ctx, p.ID, locA.ID, true))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("hidden locA must refuse %+v, got %+v", ref, got)
 		}
 	}
 	testutil.FailErr(t, "show locA", ledger.HideChatLocation(ctx, p.ID, locA.ID, false))
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationResolved {
 			t.Fatalf("shown locA must allow %+v, got %+v", ref, got)
 		}
 	}
@@ -502,14 +505,14 @@ func TestOutsideLocationStableIdentityHideShowReplaceAndOverlap(t *testing.T) {
 	// (c) Overlapping anchors: hiding loc-child refuses childRef even while parent locA is visible;
 	// hiding loc-exact refuses exactRef even while loc-child and locA are visible.
 	testutil.FailErr(t, "hide loc-child", ledger.HideChatLocation(ctx, p.ID, "loc-child", true))
-	if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{childRef})[0]; got.Status != api.NavigationUnavailable {
+	if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{childRef})[0]; got.Status != api.NavigationUnavailable {
 		t.Fatalf("hidden loc-child must refuse childRef even with visible parent: %+v", got)
 	}
-	if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{exactRef})[0]; got.Status != api.NavigationResolved {
+	if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{exactRef})[0]; got.Status != api.NavigationResolved {
 		t.Fatalf("visible loc-exact must still allow exactRef: %+v", got)
 	}
 	testutil.FailErr(t, "hide loc-exact", ledger.HideChatLocation(ctx, p.ID, "loc-exact", true))
-	if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{exactRef})[0]; got.Status != api.NavigationUnavailable {
+	if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{exactRef})[0]; got.Status != api.NavigationUnavailable {
 		t.Fatalf("hidden loc-exact must refuse exactRef even with visible parent: %+v", got)
 	}
 
@@ -521,7 +524,7 @@ func TestOutsideLocationStableIdentityHideShowReplaceAndOverlap(t *testing.T) {
 		parentRel, parentID)
 	testutil.FailErr(t, "insert replacement loc-B at same path and inode", err)
 	for _, ref := range []api.NavigationReference{boundRef, pathOnlyRef} {
-		if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
+		if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, "chat-a", []api.NavigationReference{ref})[0]; got.Status != api.NavigationUnavailable {
 			t.Fatalf("replacing locA with loc-B at same path must refuse %+v, got %+v", ref, got)
 		}
 	}
@@ -610,7 +613,7 @@ func TestOutsideWorkerSessionAreasAndVisibleLocationContextFree(t *testing.T) {
 
 	// Resolve from both worker session and root chatA.
 	for _, sessID := range []string{workerID, chatA.ID} {
-		resolved := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, sessID, refs)
+		resolved := resolveLinks(t, workspace, p, sourcebranch.Trunk, sessID, refs)
 		if resolved[0].Status != api.NavigationResolved || resolved[0].EntryKind != api.NavigationEntryKindFolder || resolved[0].FileID != "" {
 			t.Fatalf("sess=%s $scratch/prometheus = %+v", sessID, resolved[0])
 		}
@@ -623,7 +626,7 @@ func TestOutsideWorkerSessionAreasAndVisibleLocationContextFree(t *testing.T) {
 	}
 
 	// Another chat (chatB) must never be able to resolve or open the worker's scratch refs.
-	leaked := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatB.ID, refs)
+	leaked := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatB.ID, refs)
 	for i, got := range leaked {
 		if got.Status != api.NavigationUnavailable {
 			t.Fatalf("chatB leaked ref[%d] = %+v", i, got)
@@ -720,7 +723,7 @@ func TestOutsideWorkerVsParentSameNameScratchCollisionResolvesAndOpensDistinctBy
 		t.Fatalf("workerRefs = %+v", workerRefs)
 	}
 
-	resolved := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{parentRefs[0], workerRefs[0]})
+	resolved := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{parentRefs[0], workerRefs[0]})
 	if resolved[0].Status != api.NavigationResolved || resolved[1].Status != api.NavigationResolved {
 		t.Fatalf("resolved = %+v", resolved)
 	}
@@ -731,7 +734,8 @@ func TestOutsideWorkerVsParentSameNameScratchCollisionResolvesAndOpensDistinctBy
 	// Verify admitted open via OpenCanonicalOutsideEntry returns each session's distinct bytes.
 	readAdmitted := func(ref api.NavigationReference) string {
 		t.Helper()
-		loc, ok := workspace.admitOutsideNavigationLocation(ctx, p, chatA.ID, ref.Path, ref.LocationID)
+		loc, ok, err := workspace.admitOutsideNavigationLocation(ctx, p, chatA.ID, ref.Path, ref.LocationID)
+		testutil.FailErr(t, "admit location", err)
 		if !ok {
 			t.Fatalf("expected admitted location for %+v", ref)
 		}
@@ -750,6 +754,31 @@ func TestOutsideWorkerVsParentSameNameScratchCollisionResolvesAndOpensDistinctBy
 	if got := readAdmitted(resolved[1]); got != "worker-bytes" {
 		t.Fatalf("worker opened bytes = %q, want worker-bytes", got)
 	}
+
+	// A session record that cannot be read does not say whose folder this is.
+	unread := unreadSessionRecords{err: errors.New("session record unread")}
+	for name, fail := range map[string]func(){
+		"folder name":    func() { folders.BindNames(unread) },
+		"session record": func() { folders.BindNames(sessions.Sessions); workspace.SessionQueries = unread },
+	} {
+		fail()
+		out, err := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, workerRefs)
+		if !errors.Is(err, unread.err) || len(out) != 1 || out[0].Status != workerRefs[0].Status {
+			t.Errorf("%s: link became %+v with error %v, want it unchanged and the read error", name, out, err)
+		}
+	}
+}
+
+type unreadSessionRecords struct {
+	requestscope.Sessions
+	scratch.Names
+	err error
+}
+
+func (u unreadSessionRecords) Get(context.Context, string) (*api.Session, error) { return nil, u.err }
+
+func (u unreadSessionRecords) SessionFor(context.Context, string) (string, bool, error) {
+	return "", false, u.err
 }
 
 func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t *testing.T) {
@@ -810,7 +839,7 @@ func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t 
 	pathOnlyRef := api.NavigationReference{
 		ProjectID: p.ID, RootID: outside, Path: unrecordedRel, LocationID: "loc-scratch-a", Status: api.NavigationPending,
 	}
-	vis := workspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{pathOnlyRef})[0]
+	vis := checkLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{pathOnlyRef})[0]
 	if vis.Status != api.NavigationResolved || vis.EntryKind != api.NavigationEntryKindFile || vis.FileID != "" {
 		t.Fatalf("visibility check must resolve without minting FileID: %+v", vis)
 	}
@@ -820,21 +849,21 @@ func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t 
 
 	// Hide location -> next visibility check returns unavailable; restore -> resolved again without import.
 	testutil.FailErr(t, "hide scratch loc", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", true))
-	if hiddenVis := workspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]; hiddenVis.Status != api.NavigationUnavailable {
+	if hiddenVis := checkLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]; hiddenVis.Status != api.NavigationUnavailable {
 		t.Fatalf("hidden visibility check = %+v", hiddenVis)
 	}
 	testutil.FailErr(t, "show scratch loc", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", false))
-	if restoredVis := workspace.ResolveNavigationPathsForVisibility(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]; restoredVis.Status != api.NavigationResolved {
+	if restoredVis := checkLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]; restoredVis.Status != api.NavigationResolved {
 		t.Fatalf("restored visibility check = %+v", restoredVis)
 	}
 
 	// Real click imports and returns live FileID; subsequent hide refuses even cached click!
-	clicked := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]
+	clicked := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{vis})[0]
 	if clicked.Status != api.NavigationResolved || clicked.FileID == "" {
 		t.Fatalf("click must assign live FileID: %+v", clicked)
 	}
 	testutil.FailErr(t, "hide scratch loc after click", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", true))
-	if revokedClick := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{clicked})[0]; revokedClick.Status != api.NavigationUnavailable {
+	if revokedClick := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{clicked})[0]; revokedClick.Status != api.NavigationUnavailable {
 		t.Fatalf("cached click after hide must be unavailable: %+v", revokedClick)
 	}
 	testutil.FailErr(t, "show scratch loc back", ledger.HideChatLocation(ctx, p.ID, "loc-scratch-a", false))
@@ -843,7 +872,7 @@ func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t 
 	noAnchorRef := api.NavigationReference{
 		ProjectID: p.ID, RootID: outside, Path: unrecordedRel, Explicit: true, Status: api.NavigationUnavailable,
 	}
-	if gotNoAnchor := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{noAnchorRef})[0]; gotNoAnchor.Status != api.NavigationUnavailable {
+	if gotNoAnchor := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{noAnchorRef})[0]; gotNoAnchor.Status != api.NavigationUnavailable {
 		t.Fatalf("explicit no-anchor unavailable ref acquired a later location: %+v", gotNoAnchor)
 	}
 
@@ -851,10 +880,10 @@ func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t 
 	outputRef := api.NavigationReference{
 		ProjectID: p.ID, RootID: outside, Path: outputFileRel, LocationID: "loc-output-a", Status: api.NavigationPending,
 	}
-	if gotOutA := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{outputRef})[0]; gotOutA.Status != api.NavigationResolved || gotOutA.FileID == "" {
+	if gotOutA := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{outputRef})[0]; gotOutA.Status != api.NavigationResolved || gotOutA.FileID == "" {
 		t.Fatalf("own chatA $output link must resolve: %+v", gotOutA)
 	}
-	if gotOutB := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatB.ID, []api.NavigationReference{outputRef})[0]; gotOutB.Status != api.NavigationUnavailable {
+	if gotOutB := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatB.ID, []api.NavigationReference{outputRef})[0]; gotOutB.Status != api.NavigationUnavailable {
 		t.Fatalf("other chatB $output link must be unavailable: %+v", gotOutB)
 	}
 }
@@ -964,7 +993,7 @@ func TestOutsideFailClosedMintingSurvivesReloadAndReplacementLocationB(t *testin
 
 	workspace := &Workspace{SourceLedger: ledger, ScratchFolders: folders, SessionQueries: sessions.Sessions}
 	// Explicit hidden ref must stay unavailable and NEVER resolve via loc-B.
-	if got := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{reloaded.Refs[0]})[0]; got.Status != api.NavigationUnavailable {
+	if got := resolveLinks(t, workspace, p, sourcebranch.Trunk, chatA.ID, []api.NavigationReference{reloaded.Refs[0]})[0]; got.Status != api.NavigationUnavailable {
 		t.Fatalf("explicit hidden ref resolved via replacement loc-B: %+v", got)
 	}
 	// Mixed chooser still has only the visible candidate (hidden candidate never snuck in).

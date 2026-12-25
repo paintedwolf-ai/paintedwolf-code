@@ -4,7 +4,7 @@ import { isApiErrorCodeSourceViewRetryable } from "../../api/vocab-groups.genera
 import { treeViewportLeadingRows } from "./files-tree-viewport.ts";
 import { UNKNOWN_SUBTREE_END } from "./files-tree-paged-model.ts";
 import { treeLayoutRange } from "./files-tree-sticky.ts";
-import { saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
+import { restoredWorkerTreeDisclosures, saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../../ui/paged-view/source-view-session.ts";
 import { SOURCE_VIEW_KIND } from "../../api/vocab.generated.ts";
@@ -16,6 +16,12 @@ const SOURCE_TREE_COMMAND_USES_BASIS = {
   review: false,
   select_chat: false,
 } as const satisfies Record<SourceTreeCommand["kind"], boolean>;
+
+function commandTouchesWorkerDisclosure(command: SourceTreeCommand): boolean {
+  if (command.kind === "toggle" || command.kind === "reveal") return Boolean(command.address.workspace_key);
+  if (command.kind === "disclose") return command.disclosures.some(rule => Boolean(rule.address.workspace_key));
+  return false;
+}
 
 export class FilesTreeSession extends SourceViewSession<"tree"> {
   constructor(client: SourceViewsClient, project: string, workspace: string, session: string | undefined, intent: SourceTreeIntent, worktreeIds?: readonly string[]) {
@@ -31,10 +37,6 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
   protected override saveAcceptedIntent(state: SourceTreeView): Promise<void> {
     const projectRoots = new Set(state.roots.map(root => root.id));
     const disclosures = state.intent.disclosures?.filter(rule => !rule.address.workspace_key && projectRoots.has(rule.address.root_id)) ?? [];
-    if (state.intent.chat_id) {
-      const workerDisclosures = state.intent.disclosures?.filter(rule => Boolean(rule.address.workspace_key)) ?? [];
-      saveWorkerTreeDisclosures(state.workspace_id, state.intent.chat_id, workerDisclosures);
-    }
     return saveFilesTreeIntent(state.workspace_id, state.intent_revision, disclosures);
   }
 
@@ -86,7 +88,17 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
       attempted = true;
       return this.client.applySourceViewIntent(this.projectId, state.id,
         { kind: "tree", operation_id, expected_intent_revision: state.intent_revision, command, base_presentation_id: basis ?? undefined });
-    }, { signal, restartFailed: true, release });
+    }, { signal, restartFailed: true, release }).then(accepted => {
+      if (commandTouchesWorkerDisclosure(command) && accepted.intent.chat_id && !accepted.workers_unavailable) {
+        const ready = new Set((accepted.worker_workspaces ?? []).filter(ws => ws.state === "ready").map(ws => ws.workspace_key));
+        const preserved = restoredWorkerTreeDisclosures(accepted.workspace_id, accepted.intent.chat_id)
+          .filter(rule => !ready.has(rule.address.workspace_key ?? ""));
+        const current = (accepted.intent.disclosures ?? [])
+          .filter(rule => Boolean(rule.address.workspace_key) && ready.has(rule.address.workspace_key ?? ""));
+        saveWorkerTreeDisclosures(accepted.workspace_id, accepted.intent.chat_id, [...preserved, ...current]);
+      }
+      return accepted;
+    });
   }
 
   expand(addresses: SourceTreeAddress[], base = this.presentation().id): Promise<void> {

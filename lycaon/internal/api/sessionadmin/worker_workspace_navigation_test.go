@@ -3,11 +3,14 @@ package sessionadmin
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -39,12 +42,13 @@ func (s stubRestoreSessions) Get(context.Context, string) (*wire.Session, error)
 
 type stubNavWorkers struct {
 	worker.WorkerQueue
-	tasks map[string]*wire.WorkerTask
+	tasks  map[string]*wire.WorkerTask
+	unread map[string]error
 }
 
-func (s stubNavWorkers) Get(id string) (*wire.WorkerTask, bool) {
+func (s stubNavWorkers) ReadTask(_ context.Context, id string) (*wire.WorkerTask, bool, error) {
 	t, ok := s.tasks[id]
-	return t, ok
+	return t, ok, s.unread[id]
 }
 
 func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
@@ -249,22 +253,49 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 
 	t.Run("missing job or wrong project returns unavailable", func(t *testing.T) {
 		for _, jobID := range []string{"unknown-job", "other-proj-job"} {
-			out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, jobID, baseRef)
+			out, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, jobID, baseRef)
+			testutil.FailErr(t, "resolve worker link", err)
 			if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].WorkspaceKey != "" {
 				t.Fatalf("jobID=%s out=%+v, want unavailable", jobID, out)
 			}
 		}
 	})
 
+	t.Run("an unread record keeps the link and reports the read", func(t *testing.T) {
+		unread := errors.New("record unread")
+		badMeta := filepath.Join(t.TempDir(), "branch-bad-meta")
+		testutil.FailErr(t, "make metadata folder", os.MkdirAll(enginepaths.MetaDirForBranchRoot(badMeta), 0o700))
+		testutil.FailErr(t, "write damaged metadata", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(badMeta), workspace.JobMeta{
+			Roots: []workspace.JobMetaRoot{{ID: proj.Roots[0].ID, Label: proj.Roots[0].Label, Path: proj.Roots[0].Path, IsPrimary: true}},
+		}))
+		entries, err := os.ReadDir(enginepaths.MetaDirForBranchRoot(badMeta))
+		testutil.FailErr(t, "list metadata", err)
+		for _, entry := range entries {
+			testutil.FailErr(t, "damage metadata", os.WriteFile(filepath.Join(enginepaths.MetaDirForBranchRoot(badMeta), entry.Name()), []byte("{"), 0o600))
+		}
+		tasks := maps.Clone(workers.tasks)
+		tasks["subject-bad-meta"] = &wire.WorkerTask{ID: "subject-bad-meta", ProjectID: proj.ID, WorkspaceRoot: badMeta}
+		tasks["reviewer-bad-meta"] = &wire.WorkerTask{ID: "reviewer-bad-meta", ProjectID: proj.ID, ReviewOf: "subject-bad-meta"}
+		broken := &Navigation{Workers: stubNavWorkers{tasks: tasks, unread: map[string]error{"write-job": unread, "subject-with-cp": unread}}}
+		for jobID, want := range map[string]error{"write-job": unread, "reviewer-ok": unread, "reviewer-bad-meta": io.ErrUnexpectedEOF} {
+			out, err := broken.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, jobID, baseRef)
+			if !errors.Is(err, want) || !reflect.DeepEqual(out, baseRef) {
+				t.Errorf("%s: link became %+v with error %v, want it unchanged and %v", jobID, out, err, want)
+			}
+		}
+	})
+
 	t.Run("nil WorkerWorkspaces for write worker returns unavailable", func(t *testing.T) {
-		out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "write-job", baseRef)
+		out, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "write-job", baseRef)
+		testutil.FailErr(t, "resolve worker link", err)
 		if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].WorkspaceKey != "" {
 			t.Fatalf("nil WorkerWorkspaces out=%+v, want unavailable", out)
 		}
 	})
 
 	t.Run("reviewer resolves to subject checkpoint and fails closed when missing", func(t *testing.T) {
-		okOut := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "reviewer-ok", baseRef)
+		okOut, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, "reviewer-ok", baseRef)
+		testutil.FailErr(t, "resolve worker link", err)
 		if len(okOut) != 1 ||
 			okOut[0].Status != wire.NavigationResolved ||
 			okOut[0].WorkerID != "subject-with-cp" ||
@@ -275,7 +306,8 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 			t.Fatalf("reviewer-ok out=%+v", okOut)
 		}
 		for _, badRev := range []string{"reviewer-missing-subject", "reviewer-no-cp"} {
-			badOut := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, badRev, baseRef)
+			badOut, err := nav.ResolveNavigationJob(t.Context(), people.Person{}, "s1", proj, badRev, baseRef)
+			testutil.FailErr(t, "resolve worker link", err)
 			if len(badOut) != 1 || badOut[0].Status != wire.NavigationUnavailable || badOut[0].CheckpointID != "" {
 				t.Fatalf("%s out=%+v, want unavailable", badRev, badOut)
 			}

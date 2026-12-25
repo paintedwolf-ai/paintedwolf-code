@@ -51,6 +51,8 @@ type Store struct {
 	onProcessObserve      func(sessionID, handle string)
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
+	unrecorded            unrecorded
+	unreadable            sync.Map
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
@@ -330,6 +332,9 @@ func scanRegistration(row scanner) (Registration, error) {
 	); err != nil {
 		return Registration{}, err
 	}
+	unreadable := func(err error) (Registration, error) {
+		return Registration{}, &unreadableRegistrationError{watchID: reg.WatchID, sessionID: reg.Owner.SessionID, cause: err}
+	}
 	reg.Owner.Kind = OwnerKind(ownerKind)
 	reg.Lifecycle.Delivery = DeliveryMode(delivery)
 	reg.Lifecycle.Repeat = repeat == 1
@@ -340,7 +345,7 @@ func scanRegistration(row scanner) (Registration, error) {
 	if expiresAt != "" {
 		parsedExp, err := time.Parse(time.RFC3339Nano, expiresAt)
 		if err != nil {
-			return Registration{}, fmt.Errorf("parse watch expires_at: %w", err)
+			return unreadable(fmt.Errorf("parse watch expires_at: %w", err))
 		}
 		reg.Lifecycle.ExpiresAt = parsedExp.UTC()
 	}
@@ -363,20 +368,20 @@ func scanRegistration(row scanner) (Registration, error) {
 	if standingJSON != "" {
 		var draft StandingDraft
 		if err := json.Unmarshal([]byte(standingJSON), &draft); err != nil {
-			return Registration{}, err
+			return unreadable(err)
 		}
 		reg.Standing = &draft
 	}
 	if err := json.Unmarshal([]byte(conditionsJSON), &reg.Conditions); err != nil {
-		return Registration{}, err
+		return unreadable(err)
 	}
 	if err := json.Unmarshal([]byte(authorityJSON), &reg.Authority); err != nil {
-		return Registration{}, err
+		return unreadable(err)
 	}
 	reg.Cursors = map[string]string{}
 	if cursorsJSON != "" {
 		if err := json.Unmarshal([]byte(cursorsJSON), &reg.Cursors); err != nil {
-			return Registration{}, err
+			return unreadable(err)
 		}
 	}
 	if reg.Standing == nil && reg.Cursors[standingDraftCursorKey] != "" {
@@ -388,7 +393,7 @@ func scanRegistration(row scanner) (Registration, error) {
 	if overflowJSON != "" {
 		var ov OverflowSummary
 		if err := json.Unmarshal([]byte(overflowJSON), &ov); err != nil {
-			return Registration{}, err
+			return unreadable(err)
 		}
 		reg.Lifecycle.Overflow = &ov
 	}

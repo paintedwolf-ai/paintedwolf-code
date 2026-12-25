@@ -307,15 +307,17 @@ WHERE parent_session_id = sqlc.arg(parent_session_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
 ORDER BY created_at, id;
 
--- name: ListWorkerJobIDsInSessionFamily :many
+-- Each job names its worker, so that a job that cannot be read still belongs to one.
+-- name: ListWorkerJobsInSessionFamily :many
 WITH RECURSIVE family(id) AS (
     SELECT sessions.id FROM sessions WHERE sessions.id = sqlc.arg(root_session_id)
     UNION
     SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id
 )
-SELECT w.id
+SELECT w.id, CAST(COALESCE(r.worker_id, '') AS TEXT) AS worker_record_id
 FROM worker_jobs w
 JOIN family f ON f.id = w.parent_session_id
+LEFT JOIN worker_rounds r ON r.job_id = w.id
 WHERE w.project_id = sqlc.arg(project_id)
 ORDER BY w.created_at, w.id;
 
@@ -551,8 +553,16 @@ SET status = 'timed_out', winner_json = '{"kind":"timer"}',
 WHERE status = 'armed' AND worker_job_id IS NOT NULL
   AND deadline_at <= sqlc.arg(expired_before);
 
--- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+-- name: ListParkedWorkerWaits :many
+-- The armed waits of jobs that are parked on them. A job still running is not parked yet.
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id;
+
+-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -562,7 +572,7 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id;
+ORDER BY w.id;
 
 -- name: ResumeWaitingWorkerJob :execrows
 UPDATE worker_jobs SET status = 'pending'

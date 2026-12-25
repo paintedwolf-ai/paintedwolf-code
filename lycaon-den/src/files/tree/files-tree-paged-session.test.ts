@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createSourceViewsClient } from "../../api/source-views-client.ts";
 import type { SourceTreeCommand, SourceTreeFrame, SourceTreeView, SourceTreeViewCreate } from "../../api/types.ts";
-import { saveFilesTreeIntent } from "./files-tree-intent-state.ts";
+import { saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import { FilesTreeSession } from "./files-tree-paged-session.ts";
 import { buildPagedTreeModel, UNKNOWN_SUBTREE_END } from "./files-tree-paged-model.ts";
 import { treeLayoutRange } from "./files-tree-sticky.ts";
@@ -10,10 +10,14 @@ import { heldLeaseExpiry } from "../../test/source-view-lease.ts";
 
 const LEASE_EXPIRY = heldLeaseExpiry();
 
-vi.mock("./files-tree-intent-state.ts", () => ({
-  saveFilesTreeIntent: vi.fn(async () => {}),
-  saveWorkerTreeDisclosures: vi.fn(async () => {}),
-}));
+vi.mock("./files-tree-intent-state.ts", async importOriginal => {
+  const actual = await importOriginal<typeof import("./files-tree-intent-state.ts")>();
+  return {
+    ...actual,
+    saveFilesTreeIntent: vi.fn(async () => {}),
+    saveWorkerTreeDisclosures: vi.fn(async () => {}),
+  };
+});
 
 it.each([200, 399])("prepares fold context across a cold page boundary at row %i", async start => {
   const host = treeViewFixture();
@@ -83,12 +87,12 @@ it.each(["expand", "folder"])("recovers an expired view for %s commands", async 
   } finally { await session.close(); }
 });
 
-function scriptedHost(options: { command?: (path: string) => void } = {}) {
+function scriptedHost(options: { command?: (path: string) => void; state?: () => Partial<SourceTreeView> } = {}) {
   const views = new Map<string, SourceTreeView>();
   const patches: { path: string; body: { base_presentation_id?: string } }[] = [];
   let expired = "";
   const client = createSourceViewsClient(async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const view = (id: string) => views.get(id)!;
+    const view = (id: string) => ({ ...views.get(id)!, ...options.state?.() });
     if (init?.method === "POST" && path.endsWith("/views")) {
       const request = JSON.parse(String(init.body)) as SourceTreeViewCreate;
       const created: SourceTreeView = { kind: "tree", id: `view-${views.size + 1}`, workspace_id: "workspace", roots: [], outside_locations: [], intent: request.intent,
@@ -114,6 +118,37 @@ function scriptedHost(options: { command?: (path: string) => void } = {}) {
   });
   return { client, patches, expire: (id: string) => { expired = id; }, creates: () => views.size };
 }
+
+it("keeps the saved worker expansions across unavailable state and Try again until a worker folder changes", async () => {
+  let unavailable = true;
+  const chat = "00000000-0000-4000-8000-000000000001";
+  const workerKey = "00000000-0000-4000-8000-000000000002";
+  const workerDisclosure = { address: { workspace_key: workerKey, root_id: workerKey, path: "." }, open: true, recursive: false };
+  let disclosures: typeof workerDisclosure[] = [];
+  const host = scriptedHost({
+    state: () => ({
+      workers_unavailable: unavailable,
+      worker_workspaces: unavailable ? [] : [{ workspace_key: workerKey, worker_record_id: "w-1", binding_job_id: "job-1", label: "worker", state: "ready" as const, incarnation: "inc-1", roots: [] }],
+      intent: { chat_id: chat, include_workers: true, disclosures },
+    }),
+  });
+  const session = new FilesTreeSession(host.client, "project", "workspace", undefined, { chat_id: chat, include_workers: true });
+  const save = vi.mocked(saveWorkerTreeDisclosures);
+  try {
+    await session.open();
+    save.mockClear();
+    await session.command({ kind: "disclose", disclosures: [{ address: { root_id: "root", path: "src" }, open: true, recursive: false }] });
+    expect(save).not.toHaveBeenCalled();
+    // "Try again" sends select_chat when workers recover; it must not overwrite saved worker expansions with [].
+    unavailable = false;
+    await session.command({ kind: "select_chat", chat_id: chat });
+    expect(save).not.toHaveBeenCalled();
+    // Replaying or toggling a worker folder saves the accepted worker expansions.
+    disclosures = [workerDisclosure];
+    await session.command({ kind: "disclose", disclosures: [workerDisclosure] });
+    expect(save).toHaveBeenCalledWith("workspace", chat, [workerDisclosure]);
+  } finally { await session.close(); }
+});
 
 it("reads a replacement view even where the expired view's rows are still painted", async () => {
   const host = treeViewFixture();

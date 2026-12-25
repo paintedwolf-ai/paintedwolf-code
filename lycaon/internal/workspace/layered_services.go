@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -332,21 +333,34 @@ func branchCheckpointStoreDir(branchRoot string, meta JobMeta, checkpointID stri
 
 // BranchCheckpoint names the store and checkpoint a branch last published.
 func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
+	storeDir, checkpointID, ok, err := ReadBranchCheckpoint(branchRoot)
+	return storeDir, checkpointID, ok && err == nil
+}
+
+// ReadBranchCheckpoint is BranchCheckpoint for callers that keep its answer: ok is
+// false only for a branch that recorded none, and a record that cannot be read is an error.
+func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool, err error) {
 	clean := strings.TrimSpace(branchRoot)
 	if clean == "" {
-		return "", "", false
+		return "", "", false, nil
 	}
 	clean = filepath.Clean(clean)
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-	if err != nil || meta.LastPublishedCheckpointID == "" {
-		return "", "", false
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", false, branchVolumeAvailable(clean)
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("read the checkpoint of worker branch %s: %w", clean, err)
+	}
+	if meta.LastPublishedCheckpointID == "" {
+		return "", "", false, nil
 	}
 	storeDir = branchCheckpointStoreDir(clean, meta, meta.LastPublishedCheckpointID)
 	if storeDir == "" {
 		// A recorded checkpoint that is gone stays named, so loading it fails instead of finding none.
 		storeDir = meta.CheckpointStoreDir
 	}
-	return storeDir, meta.LastPublishedCheckpointID, storeDir != ""
+	return storeDir, meta.LastPublishedCheckpointID, storeDir != "", nil
 }
 
 // privateGitSnapshot captures each root's private refs and exports the objects those refs add, beside

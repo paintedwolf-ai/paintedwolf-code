@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -56,35 +55,37 @@ func (f *Folders) SessionFor(ctx context.Context, name string) (string, bool, er
 	return id, true, nil
 }
 
-// OwnerForPath resolves a usable work area for Files.
-func (f *Folders) OwnerForPath(ctx context.Context, path string) (string, string, bool) {
+// FolderForPath names the scratch folder that holds path, whether or not a session still has it.
+func (f *Folders) FolderForPath(path string) (folder, name string, ok bool) {
 	if f == nil {
 		return "", "", false
 	}
-	folder, name, ok := enginepaths.SessionScratchOwner(fspath.CanonicalPath(f.stateRoot), fspath.CanonicalPath(path))
-	if !ok {
-		return "", "", false
-	}
-	owner, found, err := f.SessionFor(ctx, name)
-	return folder, owner, err == nil && found
+	return enginepaths.SessionScratchOwner(fspath.CanonicalPath(f.stateRoot), fspath.CanonicalPath(path))
 }
 
-// OutputOwnerForPath resolves a usable session-output area for Files.
-func (f *Folders) OutputOwnerForPath(ctx context.Context, path string) (string, string, bool) {
+// OwnerForPath names the session whose work area holds path. ok is false only
+// for a path in no session's work area; an owner that cannot be read is an error.
+func (f *Folders) OwnerForPath(ctx context.Context, path string) (folder, owner string, ok bool, err error) {
+	folder, name, ok := f.FolderForPath(path)
+	if !ok {
+		return "", "", false, nil
+	}
+	owner, ok, err = f.SessionFor(ctx, name)
+	return folder, owner, ok, err
+}
+
+// OutputOwnerForPath names the session whose output area holds path, with the
+// same answers as OwnerForPath.
+func (f *Folders) OutputOwnerForPath(ctx context.Context, path string) (folder, owner string, ok bool, err error) {
 	if f == nil {
-		return "", "", false
+		return "", "", false, nil
 	}
-	stateRoot := fspath.CanonicalPath(f.stateRoot)
-	rel, err := filepath.Rel(enginepaths.SessionOutputRootUnder(stateRoot), fspath.CanonicalPath(path))
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", "", false
+	folder, name, ok := enginepaths.SessionOutputOwner(fspath.CanonicalPath(f.stateRoot), fspath.CanonicalPath(path))
+	if !ok {
+		return "", "", false, nil
 	}
-	name, _, _ := strings.Cut(rel, string(filepath.Separator))
-	owner, found, err := f.SessionFor(ctx, name)
-	if err != nil || !found {
-		return "", "", false
-	}
-	return enginepaths.SessionOutputUnder(stateRoot, name), owner, true
+	owner, ok, err = f.SessionFor(ctx, name)
+	return folder, owner, ok, err
 }
 
 // IsLegacySessionName keeps legacy folders until the session is migrated.
