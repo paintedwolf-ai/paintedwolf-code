@@ -11621,6 +11621,8 @@ export interface components {
              *     transition (persisted manifest, gate pending).
              */
             run?: components["schemas"]["WorkflowRun"];
+            /** @description The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read. */
+            run_unread?: boolean;
             previous_phase?: string;
             phase?: string;
             status?: string;
@@ -17507,6 +17509,11 @@ export interface components {
             report_available?: boolean;
             /** @description The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true. */
             phase_terminal?: boolean;
+            /**
+             * @description The run waits because this part of its data cannot be read: its own state or its workers. Absent once a read works again. The run can be canceled meanwhile.
+             * @enum {string}
+             */
+            waits_for_unread?: "run" | "workers";
             /** Format: date-time */
             plan_revision_at?: string;
             pending_feedback?: components["schemas"]["PendingFeedback"];

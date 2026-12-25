@@ -50,6 +50,7 @@ func (m *Runs) ComputeRunUI(ctx context.Context, run *api.WorkflowRun) (*api.Wor
 	}
 	// A terminal phase can remain running until the next advance.
 	ui.PhaseTerminal = phase.Terminal
+	ui.WaitsForUnread = string(m.UnreadWaits.Of(run.ID))
 	var vars map[string]any
 	if v, err := m.Reader.GetScaffoldVars(ctx, run.ID); err == nil {
 		vars = v
@@ -97,8 +98,11 @@ func (m *Runs) topologyLegsUI(ctx context.Context, run *api.WorkflowRun, manifes
 // currentPhaseHasHumanApproval checks the phase shape, not persisted approval vars.
 
 func (m *Runs) attachChoiceTransitionsFromManifest(ctx context.Context, run *api.WorkflowRun, ui *api.WorkflowRunUi, vars map[string]any, manifest workflowdef.Manifest) error {
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || len(def.Transitions) == 0 {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return err
+	}
+	if len(def.Transitions) == 0 {
 		return nil
 	}
 	if vars == nil {
@@ -195,4 +199,5 @@ type Runs struct {
 	TopologyLegs    TopologyLegSource
 	Obligations     ObligationStatus
 	Choices         ChoiceTransitions
+	UnreadWaits     *runstate.UnreadWaits
 }

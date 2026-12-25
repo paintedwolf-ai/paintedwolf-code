@@ -32,7 +32,8 @@ func (m *Ambient) StartAmbient(ctx context.Context, sessionID, workflowID, versi
 }
 
 // EnsureSessionWorkflow binds an active workflow before a new user request. A
-// run whose stored definition is unusable can only end, so it makes way.
+// run whose stored definition is unusable can only end, so it makes way. So does
+// an ambient run in a missing phase; a chosen workflow is left by its person.
 // Worker sessions retain their parent's execution scope.
 func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 	authority, err := m.Sessions.ResolveEffectiveMode(ctx, sessionID)
@@ -47,7 +48,12 @@ func (m *Ambient) EnsureSessionWorkflow(ctx context.Context, sessionID string) (
 		return nil, nil
 	}
 	if run != nil {
-		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
+		manifest, err := m.Resolver.ForRun(ctx, run)
+		if err == nil && runstate.IsAmbientRun(run) {
+			_, err = manifest.CurrentPhase(run)
+		}
+		var missing *workflowdef.PhaseMissingError
+		if !runstate.StoredDefinitionUnusable(err) && !errors.As(err, &missing) {
 			return run, nil
 		}
 		if err := m.Controls.EndUnusable(ctx, run); err != nil {
@@ -112,6 +118,5 @@ func (m *Ambient) activePhaseDef(ctx context.Context, sessionID string) (workflo
 	if err != nil {
 		return workflowdef.PhaseDef{}, runstate.Unread("workflow of run", err)
 	}
-	phase, err := manifest.CurrentPhase(active)
-	return phase, runstate.Unread("phase of run", err)
+	return manifest.CurrentPhase(active)
 }

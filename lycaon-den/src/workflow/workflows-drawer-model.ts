@@ -6,7 +6,7 @@ import type {
 } from "../api/types.ts";
 import { isWorkflowRunStatusTerminal } from "../api/vocab-groups.generated.ts";
 import { catalogWorkflowRun } from "./workflow-run-stack.ts";
-import { workflowPhaseLabel } from "./workflow-phase-labels.ts";
+import { WAITS_FOR_UNREAD_LABELS, workflowPhaseLabel } from "./workflow-phase-labels.ts";
 import { WORKFLOW_RUN_STATUS } from "../api/vocab.generated.ts";
 
 export const BUILD_POSTURE_LABEL = "Build";
@@ -107,7 +107,7 @@ export function workflowRunStepProgress(
   return { index: index + 1, total: phases.length };
 }
 
-/** Running feedback prompt shown inline. */
+/** Why a run stands still, or the question it waits on. */
 export function workflowRunStateHint(run: WorkflowRun): string | undefined {
   if (run.status === WORKFLOW_RUN_STATUS.PAUSED && run.pause_reason === "review_blocked") {
     return "The review could not record its verdict. Download the incomplete report, then resume after addressing the blocker.";
@@ -115,6 +115,10 @@ export function workflowRunStateHint(run: WorkflowRun): string | undefined {
   const failureMessage = run.failure?.message?.trim();
   if (run.status === WORKFLOW_RUN_STATUS.FAILED && failureMessage) {
     return failureMessage;
+  }
+  const unread = run.ui?.waits_for_unread;
+  if (run.status === WORKFLOW_RUN_STATUS.RUNNING && unread) {
+    return `${WAITS_FOR_UNREAD_LABELS[unread]}. The workflow goes on once they can be read. Leave ends it now.`;
   }
   const pendingPrompt = run.ui?.pending_feedback?.prompt?.trim();
   if (run.status === WORKFLOW_RUN_STATUS.RUNNING && pendingPrompt) {
