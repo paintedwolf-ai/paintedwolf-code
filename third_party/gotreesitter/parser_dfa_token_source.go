@@ -33,6 +33,7 @@ type dfaTokenSource struct {
 	externalCompare             []byte
 	externalLexer               ExternalLexer
 	externalRetryLexer          ExternalLexer
+	externalBlanks              blankRun
 	externalLookaheadEndByte    uint32
 	lastExternalTokenStartByte  uint32
 	lastExternalTokenEndByte    uint32
@@ -383,6 +384,7 @@ func (d *dfaTokenSource) Reset(source []byte) {
 		d.lexer = NewLexer(nil, source)
 	}
 	d.lexer.source = source
+	d.externalBlanks = blankRun{}
 	d.lexer.pos = 0
 	d.lexer.row = 0
 	d.lexer.col = 0
@@ -4230,7 +4232,7 @@ func (d *dfaTokenSource) debugExternalValidNames(valid []bool) string {
 
 // runExternalScanner is RunExternalScanner with what it reads counted.
 func (d *dfaTokenSource) runExternalScanner(el *ExternalLexer, valid []bool) bool {
-	el.unread, el.work = externalLexerWorkBatch, d.lexer.work
+	el.unread, el.work, el.blanks = externalLexerWorkBatch, d.lexer.work, &d.externalBlanks
 	found := RunExternalScanner(d.language, d.externalPayload, el, valid)
 	el.settle()
 	return found

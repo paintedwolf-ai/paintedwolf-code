@@ -426,6 +426,7 @@ func rescriptScanComment(lexer *gotreesitter.ExternalLexer) bool {
 
 // rescriptScanWhitespace consumes all whitespace characters (Unicode-aware).
 func rescriptScanWhitespace(lexer *gotreesitter.ExternalLexer, skip bool) {
+	lexer.SkipBlankLines(skip)
 	for unicode.IsSpace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
 		lexer.Advance(skip)
 	}

@@ -32,6 +32,53 @@ type ExternalLexer struct {
 	// unread is how much may be read until work hears of it.
 	unread int32
 	work   *parseWork
+
+	blanks *blankRun // nil where nothing is remembered
+}
+
+// blankRun is the last run of spaces, tabs and line ends that a scanner read.
+// A grammar that gives each blank line a token asks its scanner for the run
+// again behind each of them.
+type blankRun struct {
+	start, stop int
+	lastLine    int // start of the line that the run ends in, or start
+	linePoint   Point
+}
+
+// SkipBlankLines goes to the last line of the run of spaces, tabs and line ends
+// at the cursor, and returns the number of line ends it crossed. It equals
+// Advance(skip) up to there.
+func (l *ExternalLexer) SkipBlankLines(skip bool) int {
+	run := l.blanks
+	if run == nil {
+		run = &blankRun{}
+	}
+	if l.pos < run.start || l.pos >= run.stop {
+		*run = blankRun{start: l.pos, stop: l.pos, lastLine: l.pos, linePoint: l.point}
+	scan:
+		for ; run.stop < len(l.source); run.stop++ {
+			switch l.source[run.stop] {
+			case '\n':
+				run.lastLine = run.stop + 1
+				run.linePoint = Point{Row: run.linePoint.Row + 1}
+			case ' ', '\t', '\r':
+			default:
+				break scan
+			}
+		}
+		l.read(run.stop - run.start)
+	}
+	if l.pos >= run.lastLine || run.lastLine > len(l.source) {
+		return 0
+	}
+	lines := int(run.linePoint.Row - l.point.Row)
+	l.pos, l.point = run.lastLine, run.linePoint
+	if skip {
+		l.startPos, l.startPoint = l.pos, l.point
+	} else {
+		l.advancedContent = true
+	}
+	return lines
 }
 
 const externalLexerWorkBatch = 4096

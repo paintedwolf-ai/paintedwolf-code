@@ -6325,6 +6325,8 @@ type reduceBuildScratch struct {
 	repeatSource      []uint8
 	repeatTouched     []FieldID
 	repeatEpoch       uint32
+	directFields      bool // a flattened node got a direct field
+	inheritedFields   bool // a flattened node got an inherited field
 	work              *parseWork
 	transientParents  *transientParentScratch
 	transientChildren *transientChildScratch
@@ -6338,6 +6340,7 @@ func (s *reduceBuildScratch) reset() {
 		clear(s.nodes)
 		s.nodes = s.nodes[:0]
 	}
+	s.directFields, s.inheritedFields = false, false
 	s.fieldIDs = s.fieldIDs[:0]
 	s.fieldSources = s.fieldSources[:0]
 	s.trackFields = false
@@ -6479,11 +6482,14 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch, 
 			continue
 		}
 		scratch.ensureFieldStorage()
+		scratch.work.add(spanEnd - spanStart)
 		source := fieldSourceAt(fieldSources, i)
 		if direct, deferred := resolveDeferredParentField(
 			scratch.nodes, scratch.fieldIDs, scratch.fieldSources,
 			spanStart, spanEnd, fieldIDs[i], source,
 		); deferred {
+			scratch.directFields = scratch.directFields || direct
+			scratch.inheritedFields = scratch.inheritedFields || !direct
 			if direct {
 				scratch.recordRepeatedField(repeatEpoch, fieldIDs[i], fieldSourceDirect)
 			}
@@ -6491,6 +6497,11 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch, 
 		}
 		if source == fieldSourceNone {
 			source = fieldSourceDirect
+		}
+		if fieldSourceIsDirect(source) {
+			scratch.directFields = true
+		} else {
+			scratch.inheritedFields = true
 		}
 		applyFieldToFlattenedSpan(scratch.nodes, scratch.fieldIDs, scratch.fieldSources, spanStart, spanEnd, fieldIDs[i], source, false)
 		if fieldSourceIsDirect(source) {
@@ -6506,8 +6517,11 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch, 
 			applyRepeatedDirectFieldToFlattenedSpan(scratch.nodes, scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes), fid, scratch.repeatSource[idx])
 		}
 		scratch.repeatTouched = scratch.repeatTouched[:touchedStart]
-		scratch.work.add(len(scratch.nodes) - nodeStart)
-		normalizeMixedSourceFieldSpan(scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes))
+		// Only a mix of both kinds has something to normalize.
+		if scratch.directFields && scratch.inheritedFields {
+			scratch.work.add(len(scratch.nodes) - nodeStart)
+			normalizeMixedSourceFieldSpan(scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes))
+		}
 	}
 }
 

@@ -353,6 +353,7 @@ func psSkipSpace(st *psState) {
 // psCountIndent skips whitespace/newlines and returns the indent of the first
 // non-whitespace character on the next non-empty line.
 func psCountIndent(st *psState) uint32 {
+	st.lexer.SkipBlankLines(true)
 	var indent uint32
 	for {
 		switch st.peek() {

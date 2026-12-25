@@ -92,133 +92,403 @@
  	if !parseTypeScriptLazyResultCompatibilityEnabled() {
  		return false
  	}
+--- a/external_lexer.go
++++ b/external_lexer.go
+@@ -28,6 +28,76 @@ type ExternalLexer struct {
+ 	// lookaheadEndByte records the largest lexer frontier observed while this
+ 	// scanner attempt ran. The token source carries it across scanner retries.
+ 	lookaheadEndByte uint32
++
++	// unread is how much may be read until work hears of it.
++	unread int32
++	work   *parseWork
++
++	blanks *blankRun // nil where nothing is remembered
++}
++
++// blankRun is the last run of spaces, tabs and line ends that a scanner read.
++// A grammar that gives each blank line a token asks its scanner for the run
++// again behind each of them.
++type blankRun struct {
++	start, stop int
++	lastLine    int // start of the line that the run ends in, or start
++	linePoint   Point
++}
++
++// SkipBlankLines goes to the last line of the run of spaces, tabs and line ends
++// at the cursor, and returns the number of line ends it crossed. It equals
++// Advance(skip) up to there.
++func (l *ExternalLexer) SkipBlankLines(skip bool) int {
++	run := l.blanks
++	if run == nil {
++		run = &blankRun{}
++	}
++	if l.pos < run.start || l.pos >= run.stop {
++		*run = blankRun{start: l.pos, stop: l.pos, lastLine: l.pos, linePoint: l.point}
++	scan:
++		for ; run.stop < len(l.source); run.stop++ {
++			switch l.source[run.stop] {
++			case '\n':
++				run.lastLine = run.stop + 1
++				run.linePoint = Point{Row: run.linePoint.Row + 1}
++			case ' ', '\t', '\r':
++			default:
++				break scan
++			}
++		}
++		l.read(run.stop - run.start)
++	}
++	if l.pos >= run.lastLine || run.lastLine > len(l.source) {
++		return 0
++	}
++	lines := int(run.linePoint.Row - l.point.Row)
++	l.pos, l.point = run.lastLine, run.linePoint
++	if skip {
++		l.startPos, l.startPoint = l.pos, l.point
++	} else {
++		l.advancedContent = true
++	}
++	return lines
++}
++
++const externalLexerWorkBatch = 4096
++
++// settle reports what was read. The text ends here once the parse is stopped,
++// which ends any scanner that reads on.
++func (l *ExternalLexer) settle() {
++	l.work.add(externalLexerWorkBatch - int(l.unread))
++	l.unread = externalLexerWorkBatch
++	if l.work.stopped() {
++		l.source = l.source[:l.pos]
++	}
++}
++
++func (l *ExternalLexer) read(n int) {
++	l.unread -= int32(n)
++	if l.unread <= 0 {
++		l.settle()
++	}
+ }
+ 
+ func (l *ExternalLexer) reset(source []byte, pos int, row, col uint32) {
+@@ -124,6 +194,7 @@ func (l *ExternalLexer) Advance(skip bool) {
+ 	} else {
+ 		l.advancedContent = true
+ 	}
++	l.read(size)
+ }
+ 
+ // AdvanceSpaces consumes consecutive ASCII spaces and returns the number of
+@@ -146,6 +217,7 @@ func (l *ExternalLexer) AdvanceSpaces(skip bool) int {
+ 	} else {
+ 		l.advancedContent = true
+ 	}
++	l.read(n)
+ 	return n
+ }
+ 
+@@ -169,6 +241,7 @@ func (l *ExternalLexer) AdvanceUntilNewline(skip bool) int {
+ 	} else {
+ 		l.advancedContent = true
+ 	}
++	l.read(n)
+ 	return n
+ }
+ 
+--- a/grammars/cmake_scanner.go
++++ b/grammars/cmake_scanner.go
+@@ -78,6 +78,7 @@ func (CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
+ 	s := payload.(*cmakeState)
+ 
+ 	// Skip whitespace
++	lexer.SkipBlankLines(true)
+ 	for unicode.IsSpace(lexer.Lookahead()) {
+ 		lexer.Advance(true)
+ 	}
+--- a/grammars/crystal_scanner.go
++++ b/grammars/crystal_scanner.go
+@@ -619,6 +619,7 @@ func cryScanWhitespace(s *cryScannerState, lexer *gotreesitter.ExternalLexer, va
+ 				s.hasLeadingWhitespace = true
+ 			} else {
+ 				crySkip(s, lexer)
++				lexer.SkipBlankLines(true)
+ 			}
+ 
+ 		case '\v', '\f':
+--- a/grammars/hcl_scanner.go
++++ b/grammars/hcl_scanner.go
+@@ -245,7 +245,7 @@ func (scanner HclExternalScanner) Scan(payload any, lexer *gotreesitter.External
+ 	symbols := scanner.symbolTable()
+ 
+ 	// Skip whitespace, tracking whether a newline was seen.
+-	hasLeadingNewline := false
++	hasLeadingNewline := lexer.SkipBlankLines(true) > 0
+ 	for unicode.IsSpace(lexer.Lookahead()) {
+ 		if lexer.Lookahead() == '\n' {
+ 			hasLeadingNewline = true
+--- a/grammars/nushell_scanner.go
++++ b/grammars/nushell_scanner.go
+@@ -65,6 +65,7 @@ func (NushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
+ 	// RAW_STRING_BEGIN: r#+'
+ 	if nushellValid(validSymbols, nushellTokRawStringBegin) && s.level == 0 {
+ 		// Skip whitespace
++		lexer.SkipBlankLines(true)
+ 		for unicode.IsSpace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
+ 			lexer.Advance(true)
+ 		}
+--- a/grammars/purescript_scanner.go
++++ b/grammars/purescript_scanner.go
+@@ -353,6 +353,7 @@ func psSkipSpace(st *psState) {
+ // psCountIndent skips whitespace/newlines and returns the indent of the first
+ // non-whitespace character on the next non-empty line.
+ func psCountIndent(st *psState) uint32 {
++	st.lexer.SkipBlankLines(true)
+ 	var indent uint32
+ 	for {
+ 		switch st.peek() {
+--- a/grammars/rescript_scanner.go
++++ b/grammars/rescript_scanner.go
+@@ -426,6 +426,7 @@ func rescriptScanComment(lexer *gotreesitter.ExternalLexer) bool {
+ 
+ // rescriptScanWhitespace consumes all whitespace characters (Unicode-aware).
+ func rescriptScanWhitespace(lexer *gotreesitter.ExternalLexer, skip bool) {
++	lexer.SkipBlankLines(skip)
+ 	for unicode.IsSpace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
+ 		lexer.Advance(skip)
+ 	}
+--- a/grammars/rst_scanner.go
++++ b/grammars/rst_scanner.go
+@@ -459,6 +459,15 @@ func (r *rstCtx) skip() {
+ 	r.lookahead = r.lexer.Lookahead()
+ }
+ 
++func (r *rstCtx) skipBlankLines() int {
++	lines := r.lexer.SkipBlankLines(true)
++	if lines > 0 {
++		r.previous = rstCharNewline
++		r.lookahead = r.lexer.Lookahead()
++	}
++	return lines
++}
++
+ func (r *rstCtx) valid(tok int) bool {
+ 	return tok >= 0 && tok < len(r.validSymbols) && r.validSymbols[tok]
+ }
+@@ -631,7 +640,7 @@ func (RstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
+ func (r *rstCtx) parseIndent() bool {
+ 	r.markEnd()
+ 	indent := 0
+-	newlines := 0
++	newlines := r.skipBlankLines()
+ 	for {
+ 		switch r.lookahead {
+ 		case rstCharSpace, rstCharVertTab, rstCharFormFeed, rstCharNBSP:
 --- a/lexer.go
 +++ b/lexer.go
-@@ -101,6 +101,10 @@ type Lexer struct {
+@@ -101,6 +101,47 @@ type Lexer struct {
  	// scan falls through to the error-run check / silent skip exactly as
  	// before.
  	errorModeRetry bool
 +
-+	// Set by scan on failure: whether a scan from the same state fails again at
-+	// every place before failTokenStartPos.
-+	failRepeats bool
++	work *parseWork // nil where nothing counts
++}
++
++// failedRun is the end of a failed scan: the run of text that it read without
++// leaving one state, which accepts nothing. A later scan that enters this state
++// inside the run ends as this one did, so it need not read the run again. That
++// keeps the work in proportion to the text where every rune starts a new scan.
++type failedRun struct {
++	state int32 // the state plus one, so that the zero value is no run
++	start int
++	end   includedLexerCursor
++	skips bool // the state skips what it reads
++}
++
++func (r *failedRun) covers(state int32, pos int) bool {
++	return r.state == state+1 && pos >= r.start && pos < r.end.pos
++}
++
++// runTracker follows the last run of one scan.
++type runTracker struct {
++	start int
++	skips bool
++	loops bool
++}
++
++func (t *runTracker) step(from, to int, sameState, skips bool) {
++	switch {
++	case !sameState:
++		*t = runTracker{start: to}
++	case !t.loops:
++		t.loops, t.skips = true, skips
++	case t.skips != skips:
++		t.start, t.skips = from, skips
++	}
++}
++
++func (t *runTracker) record(known *failedRun, state int32, lexState *LexState, at includedLexerCursor) {
++	if t.loops && lexState.AcceptToken == 0 && !lexState.Skip {
++		*known = failedRun{state: state + 1, start: t.start, end: at, skips: t.skips}
++	}
  }
  
  // NewLexer creates a new Lexer that will tokenize source using the given
-@@ -200,8 +204,12 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
- 		if emitErrorRuns && l.hasErrorRunLexState && !l.canLexAt(l.errorRunLexState, tokenStartPos, tokenStartRow, tokenStartCol, &lookaheadEndByte) {
+@@ -145,9 +186,11 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+ 	callStartPos, callStartRow, callStartCol := l.pos, l.row, l.col
+ 	callStartRangeIdx := l.includedRangeIdx
+ 	skippedPrefix := false
++	var failed, probed failedRun
++	var known *failedRun // nil until a scan has failed
+ 	for {
+ 		// EOF check.
+-		if l.atLogicalEOF() {
++		if l.atLogicalEOF() || l.work.stopped() {
+ 			lookaheadEndByte = maxUint32(lookaheadEndByte, l.lookaheadEndByteAt(l.pos, false))
+ 			return Token{
+ 				StartByte:             uint32(l.pos),
+@@ -162,7 +205,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+ 		tokenStartRow := l.row
+ 		tokenStartCol := l.col
+ 
+-		tok, ok := l.scan(startState, tokenStartPos, tokenStartRow, tokenStartCol)
++		tok, ok := l.scanKnowing(known, startState, tokenStartPos, tokenStartRow, tokenStartCol)
+ 		lookaheadEndByte = maxUint32(lookaheadEndByte, tok.lexerLookaheadEndByte)
+ 		if ok {
+ 			if tok.Symbol == 0 {
+@@ -185,6 +228,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+ 			return tok
+ 		}
+ 		skippedPrefix = false
++		known = &failed
+ 
+ 		if emitErrorRuns && l.hasErrorRunLexState && l.errorModeRetry && startState != l.errorRunLexState {
+ 			// Faithful C error-recovery port: ts_parser__lex retries a failed
+@@ -197,7 +241,7 @@ func (l *Lexer) nextWithFrontier(startState uint32, emitErrorRuns bool, lookahea
+ 			l.includedRangeIdx = callStartRangeIdx
+ 			return l.nextWithFrontier(l.errorRunLexState, true, lookaheadEndByte)
+ 		}
+-		if emitErrorRuns && l.hasErrorRunLexState && !l.canLexAt(l.errorRunLexState, tokenStartPos, tokenStartRow, tokenStartCol, &lookaheadEndByte) {
++		if emitErrorRuns && l.hasErrorRunLexState && !l.canLexAt(l.errorRunLexState, tokenStartPos, tokenStartRow, tokenStartCol, &lookaheadEndByte, &probed) {
  			return l.errorRunToken(&lookaheadEndByte)
  		}
--		// No accepting state was found. Skip one rune as error recovery.
--		l.skipOneRune()
-+		// No accepting state was found. Skip as error recovery.
-+		if emitErrorRuns && l.hasErrorRunLexState {
-+			l.skipOneRune()
-+		} else {
-+			l.skipFailedScan()
-+		}
- 	}
- }
+ 		// No accepting state was found. Skip one rune as error recovery.
+@@ -215,10 +259,10 @@ func (l *Lexer) skipLeadingBOM() {
  
-@@ -262,7 +270,7 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
- 		if l.canLexAt(l.errorRunLexState, l.pos, l.row, l.col, frontier) {
+ // canLexAt reports whether the DFA can lex a token (or whitespace skip)
+ // starting at the given position, without moving the lexer.
+-func (l *Lexer) canLexAt(lexState uint32, pos int, row, col uint32, frontier *uint32) bool {
++func (l *Lexer) canLexAt(lexState uint32, pos int, row, col uint32, frontier *uint32, known *failedRun) bool {
+ 	savedPos, savedRow, savedCol := l.pos, l.row, l.col
+ 	savedRangeIdx := l.includedRangeIdx
+-	tok, ok := l.scan(lexState, pos, row, col)
++	tok, ok := l.scanKnowing(known, lexState, pos, row, col)
+ 	if frontier != nil {
+ 		*frontier = maxUint32(*frontier, tok.lexerLookaheadEndByte)
+ 	}
+@@ -258,8 +302,9 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
+ 	startPos, startRow, startCol := l.pos, l.row, l.col
+ 
+ 	l.skipOneRune()
+-	for !l.atLogicalEOF() {
+-		if l.canLexAt(l.errorRunLexState, l.pos, l.row, l.col, frontier) {
++	var failed failedRun
++	for !l.atLogicalEOF() && !l.work.stopped() {
++		if l.canLexAt(l.errorRunLexState, l.pos, l.row, l.col, frontier, &failed) {
  			break
  		}
--		l.skipOneRune()
-+		l.skipFailedScan()
+ 		l.skipOneRune()
+@@ -282,13 +327,19 @@ func (l *Lexer) errorRunToken(frontier *uint32) Token {
+ // a token and true if an accepting state was reached, or false if not.
+ // On a skip (whitespace) match, it returns a zero-Symbol token and true.
+ func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
++	return l.scanKnowing(nil, startState, startPos, startRow, startCol)
++}
++
++// scanKnowing is scan with what earlier failed scans of the same text found.
++// Where it fails too, known holds the last run that it read.
++func (l *Lexer) scanKnowing(known *failedRun, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+ 	if len(l.includedRanges) != 0 {
+-		return l.scanIncluded(startState, startPos, startRow, startCol)
++		return l.scanIncluded(known, startState, startPos, startRow, startCol)
  	}
- 	if frontier != nil {
- 		*frontier = maxUint32(*frontier, l.lookaheadEndByteAt(l.pos, false))
-@@ -291,6 +299,7 @@ func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32)
- func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+-	return l.scanContiguous(startState, startPos, startRow, startCol)
++	return l.scanContiguous(known, startState, startPos, startRow, startCol)
+ }
+ 
+-func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
++func (l *Lexer) scanContiguous(known *failedRun, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
  	// work-count-assembly: raw main-lexer invocation seam
  	workCountRecordRawMainLexerInvocation()
-+	l.failRepeats = false
  	curState := int32(startState)
- 	if curState < 0 || int(curState) >= len(l.states) {
- 		return Token{}, false
-@@ -303,6 +312,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -303,6 +354,8 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  	tokenStartRow := startRow
  	tokenStartCol := startCol
  	skippedPrefix := false
-+	repeats := true
++	run := runTracker{start: startPos}
++	jumped := 0
  
  	// Track the last accepting state.
  	acceptPos := -1
-@@ -403,6 +413,8 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+@@ -412,6 +465,20 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+ 			acceptSkip = false
+ 		}
  
- 		if skipTransition {
- 			// tree-sitter SKIP(state) consumes and resets token start.
-+			repeats = repeats && tokenStartPos == scanPos-size &&
-+				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
- 			skippedPrefix = true
- 			tokenStartPos = scanPos
- 			tokenStartRow = scanRow
-@@ -450,6 +462,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
++		if known != nil {
++			if known.covers(nextState, scanPos) {
++				jumped = known.end.pos - scanPos
++				scanPos = known.end.pos
++				if known.skips {
++					skippedPrefix = true
++					tokenStartPos, tokenStartRow, tokenStartCol = scanPos, known.end.row, known.end.col
++					acceptPos = -1
++				}
++				run.loops = false
++				break
++			}
++			run.step(scanPos-size, scanPos, nextState == curState, skipTransition)
++		}
+ 		curState = nextState
+ 	}
+ 
+@@ -440,6 +507,7 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
+ 		acceptSkip = true
+ 	}
+ 
++	l.work.add(scanPos - startPos - jumped + 1)
+ 	lookaheadEndByte := l.lookaheadEndByteAt(scanPos, true)
+ 	if lookaheadEndByte < uint32(maxInt(acceptPos, 0)) {
+ 		lookaheadEndByte = uint32(maxInt(acceptPos, 0))
+@@ -450,6 +518,9 @@ func (l *Lexer) scanContiguous(startState uint32, startPos int, startRow, startC
  		l.failTokenStartRow = tokenStartRow
  		l.failTokenStartCol = tokenStartCol
  		l.failTokenStartRangeIdx = 0
-+		l.failRepeats = repeats
++		if known != nil {
++			run.record(known, curState, &l.states[curState], includedLexerCursor{pos: scanPos, row: scanRow, col: scanCol})
++		}
  		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
  	}
  
-@@ -526,6 +539,37 @@ func (l *Lexer) lookaheadEndByteAt(pos int, inspectInvalid bool) uint32 {
- 	return uint32(frontier)
- }
- 
-+// skipFailedScan moves on to the next place where the scan that just failed
-+// can end differently, which is at least one rune further.
-+func (l *Lexer) skipFailedScan() {
-+	if !l.failRepeats || l.failTokenStartPos <= l.pos {
-+		l.skipOneRune()
-+		return
-+	}
-+	l.pos, l.row, l.col = l.failTokenStartPos, l.failTokenStartRow, l.failTokenStartCol
-+	l.includedRangeIdx = l.failTokenStartRangeIdx
-+}
-+
-+// skipTarget returns the state that a skip transition of state leads to for r,
-+// or -1 where r is not skipped.
-+func (l *Lexer) skipTarget(state int32, r rune) int32 {
-+	if r < utf8.RuneSelf && l.asciiTable != nil && int(state) < len(l.asciiTable) {
-+		if v := l.asciiTable[state][r]; v != lexAsciiNoMatch && v&lexAsciiSkipBit != 0 {
-+			return v & ^lexAsciiSkipBit
-+		}
-+		return -1
-+	}
-+	for _, tr := range l.states[state].Transitions {
-+		if r >= tr.Lo && r <= tr.Hi {
-+			if tr.Skip {
-+				return int32(tr.NextState)
-+			}
-+			return -1
-+		}
-+	}
-+	return -1
-+}
-+
- // skipOneRune advances the lexer position by one rune, updating row/column.
- func (l *Lexer) skipOneRune() {
- 	if len(l.includedRanges) != 0 {
 --- a/lexer_included_ranges.go
 +++ b/lexer_included_ranges.go
-@@ -278,6 +278,7 @@ func (l *Lexer) tokenText(start, end int) string {
+@@ -276,7 +276,7 @@ func (l *Lexer) tokenText(start, end int) string {
+ }
+ 
  // scanIncluded keeps the DFA state when the source cursor crosses a range gap.
- func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
+-func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
++func (l *Lexer) scanIncluded(known *failedRun, startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
  	workCountRecordRawMainLexerInvocation()
-+	l.failRepeats = false
  	curState := int32(startState)
  	if curState < 0 || int(curState) >= len(l.states) {
- 		return Token{}, false
-@@ -295,6 +296,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+@@ -295,6 +295,8 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
  	startCol = scanCursor.col
  	tokenStart := scanCursor
  	skippedPrefix := false
-+	repeats := true
++	run := runTracker{start: startPos}
++	jumped := 0
  
  	acceptProgressPos := -1
  	acceptPos := -1
-@@ -379,10 +381,13 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+@@ -379,6 +381,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
  			break
  		}
  
@@ -226,87 +496,673 @@
  		if _, _, ok := l.advanceIncludedCursor(&scanCursor); !ok {
  			break
  		}
- 		if skipTransition {
-+			repeats = repeats && tokenStart == read &&
-+				(curState == int32(startState) || l.skipTarget(int32(startState), r) == nextState)
- 			skippedPrefix = true
- 			tokenStart = scanCursor
- 			acceptProgressPos = -1
-@@ -415,6 +420,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+@@ -390,6 +393,20 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+ 			acceptSymbol = 0
+ 			acceptSkip = false
+ 		}
++		if known != nil {
++			if known.covers(nextState, scanCursor.pos) {
++				jumped = known.end.pos - scanCursor.pos
++				scanCursor = known.end
++				if known.skips {
++					skippedPrefix = true
++					tokenStart = scanCursor
++					acceptProgressPos, acceptPos = -1, -1
++				}
++				run.loops = false
++				break
++			}
++			run.step(read.pos, scanCursor.pos, nextState == curState, skipTransition)
++		}
+ 		curState = nextState
+ 	}
+ 
+@@ -405,6 +422,7 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
+ 		acceptSkip = true
+ 	}
+ 
++	l.work.add(scanCursor.pos - startPos - jumped + 1)
+ 	lookaheadEndByte := l.lookaheadEndByteAt(scanCursor.pos, scanCursor.rangeIdx < len(l.includedRanges))
+ 	if lookaheadEndByte < uint32(maxInt(acceptPos, 0)) {
+ 		lookaheadEndByte = uint32(maxInt(acceptPos, 0))
+@@ -415,6 +433,9 @@ func (l *Lexer) scanIncluded(startState uint32, startPos int, startRow, startCol
  		l.failTokenStartRow = tokenStart.row
  		l.failTokenStartCol = tokenStart.col
  		l.failTokenStartRangeIdx = tokenStart.rangeIdx
-+		l.failRepeats = repeats
++		if known != nil {
++			run.record(known, curState, &l.states[curState], scanCursor)
++		}
  		return Token{lexerLookaheadEndByte: lookaheadEndByte}, false
  	}
  
 --- a/lexer_test.go
 +++ b/lexer_test.go
-@@ -626,3 +626,67 @@ func TestRejectsAccidentalZeroWidthVisibleAccept(t *testing.T) {
+@@ -1,6 +1,9 @@
+ package gotreesitter
+ 
+-import "testing"
++import (
++	"strings"
++	"testing"
++)
+ 
+ // buildIdentNumberWSDFA builds a DFA that recognizes:
+ //   - identifiers: [a-z]+  (Symbol 1)
+@@ -626,3 +629,80 @@ func TestRejectsAccidentalZeroWidthVisibleAccept(t *testing.T) {
  		t.Fatalf("got token sym=%d %d-%d, want ':' token 0-1", tok.Symbol, tok.StartByte, tok.EndByte)
  	}
  }
 +
-+// skipDFA reads identifiers. Blanks lead from its start to a state that reads
-+// "x" as another symbol, so a scan that begins behind them can end differently.
-+func skipDFA() []LexState {
-+	ident := LexTransition{Lo: 'a', Hi: 'w', NextState: 1}
++// blankDFA reads identifiers. It skips blanks into a state of their own, tabs
++// back to its start, and reads line breaks as the begin of "\n\n@".
++func blankDFA() []LexState {
++	ident := LexTransition{Lo: 'a', Hi: 'a', NextState: 1}
++	line := LexTransition{Lo: '\n', Hi: '\n', NextState: 3}
 +	return []LexState{
-+		{Default: -1, EOF: -1, Transitions: []LexTransition{ident, {Lo: 'x', Hi: 'x', NextState: 1}, {Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, {Lo: '\t', Hi: '\t', NextState: 0, Skip: true}}},
-+		{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []LexTransition{ident}},
-+		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, {Lo: '\n', Hi: '\n', NextState: 0, Skip: true}}},
++		{Default: -1, EOF: -1, Transitions: []LexTransition{ident, {Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, {Lo: '\t', Hi: '\t', NextState: 0, Skip: true}, line}},
++		{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []LexTransition{ident, line}},
++		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, line}},
++		{Default: -1, EOF: -1, Transitions: []LexTransition{line, {Lo: '@', Hi: '@', NextState: 4}}},
++		{AcceptToken: 2, Default: -1, EOF: -1},
 +	}
 +}
 +
-+// Skipping what a failed scan has already read gives the tokens that trying
-+// every rune gives.
-+func TestFailedScanSkipsOnlyWhatFailsAgain(t *testing.T) {
-+	const alphabet = "ax \t\n@"
-+	ranged := func(source []byte) []Range {
-+		if len(source) < 5 {
-+			return nil
-+		}
-+		return []Range{{StartByte: 0, EndByte: 2, EndPoint: Point{Column: 2}}, {StartByte: 3, EndByte: uint32(len(source)), StartPoint: Point{Column: 3}, EndPoint: Point{Column: uint32(len(source))}}}
-+	}
++// eachBlankText calls read for every short text and for one that is read in
++// two ranges.
++func eachBlankText(read func(source []byte, ranges []Range)) {
++	const alphabet = "a \t\n@!"
 +	for n := range 6 * 6 * 6 * 6 * 6 * 6 {
 +		source := make([]byte, 6)
 +		for i := range source {
 +			source[i] = alphabet[n%6]
 +			n /= 6
 +		}
-+		for _, included := range [][]Range{nil, ranged(source)} {
-+			lex := NewLexer(skipDFA(), source)
-+			lex.setIncludedRanges(included)
-+			var want Token
-+			for !lex.atLogicalEOF() {
-+				tok, ok := lex.scan(0, lex.pos, lex.row, lex.col)
-+				if ok && tok.Symbol != 0 {
-+					want = tok
-+					break
-+				}
-+				if !ok {
-+					lex.skipOneRune()
-+				}
-+			}
-+			lex = NewLexer(skipDFA(), source)
-+			lex.setIncludedRanges(included)
-+			if got := lex.Next(0); got.Symbol != want.Symbol || want.Symbol != 0 && (got.StartByte != want.StartByte || got.StartPoint != want.StartPoint || got.EndPoint != want.EndPoint) {
-+				t.Fatalf("%q in %v: token %+v, want %+v", source, included, got, want)
-+			}
-+		}
++		read(source, nil)
++		read(source, []Range{
++			{EndByte: 2, EndPoint: Point{Column: 2}},
++			{StartByte: 3, EndByte: 6, StartPoint: Point{Column: 3}, EndPoint: Point{Column: 6}},
++		})
 +	}
 +}
 +
-+func TestFailedScanOfBlanksIsNotRepeated(t *testing.T) {
-+	blanks := []byte("      ")
-+	for _, included := range [][]Range{nil, {{StartByte: 0, EndByte: 7, EndPoint: Point{Column: 7}}}} {
-+		lex := NewLexer(skipDFA(), append(blanks, '@'))
-+		lex.setIncludedRanges(included)
-+		if _, ok := lex.scan(0, 0, 0, 0); ok {
-+			t.Fatal("the scan did not fail")
++// What earlier scans found changes no scan.
++func TestKnownRunChangesNoScan(t *testing.T) {
++	eachBlankText(func(source []byte, ranges []Range) {
++		var known failedRun
++		informed, fresh := NewLexer(blankDFA(), source), NewLexer(blankDFA(), source)
++		informed.setIncludedRanges(ranges)
++		fresh.setIncludedRanges(ranges)
++		for !fresh.atLogicalEOF() {
++			at := *fresh
++			want, wantOK := fresh.scan(0, fresh.pos, fresh.row, fresh.col)
++			got, ok := informed.scanKnowing(&known, 0, informed.pos, informed.row, informed.col)
++			if ok != wantOK || got != want || informed.pos != fresh.pos || informed.row != fresh.row || informed.col != fresh.col {
++				t.Fatalf("%q in %v at %d: %+v %t, want %+v %t", source, ranges, at.pos, got, ok, want, wantOK)
++			}
++			if !ok && (informed.failTokenStartPos != fresh.failTokenStartPos || informed.failTokenStartRow != fresh.failTokenStartRow || informed.failTokenStartCol != fresh.failTokenStartCol) {
++				t.Fatalf("%q in %v at %d: failed at %d, want %d", source, ranges, at.pos, informed.failTokenStartPos, fresh.failTokenStartPos)
++			}
++			fresh.pos, fresh.row, fresh.col, fresh.includedRangeIdx = at.pos, at.row, at.col, at.includedRangeIdx
++			fresh.skipOneRune()
++			informed.pos, informed.row, informed.col, informed.includedRangeIdx = fresh.pos, fresh.row, fresh.col, fresh.includedRangeIdx
 +		}
-+		if lex.skipFailedScan(); lex.pos != len(blanks) {
-+			t.Fatalf("goes on at byte %d, want %d", lex.pos, len(blanks))
++	})
++}
++
++// A run of blanks is read once, whether the grammar skips it or takes it for
++// the begin of a token.
++func TestFailedRunIsReadOnce(t *testing.T) {
++	for _, blank := range []string{" ", "\t", "\n"} {
++		source := []byte(strings.Repeat(blank, 64) + "!")
++		for _, ranges := range [][]Range{nil, {{EndByte: 65, EndPoint: Point{Column: 65}}}} {
++			lex := NewLexer(blankDFA(), source)
++			lex.setIncludedRanges(ranges)
++			var known failedRun
++			if _, ok := lex.scanKnowing(&known, 0, 0, 0, 0); ok {
++				t.Fatalf("%q: the scan did not fail", blank)
++			}
++			for pos := 2; pos < 64; pos++ {
++				if !known.covers(known.state-1, pos) {
++					t.Fatalf("%q: byte %d is read again", blank, pos)
++				}
++			}
 +		}
 +	}
 +}
+new file mode 100644
+--- /dev/null
++++ b/parse_work.go
+@@ -0,0 +1,36 @@
++package gotreesitter
++
++// parseWork counts what a parse reads: runes that its lexers and scanners look
++// at, and nodes and stack entries that its reductions visit. One step of the
++// parser can read much of the text, so the limits are also asked here, by the
++// amount read and not by the number of steps.
++type parseWork struct {
++	steps    uint64
++	nextPoll uint64
++	parser   *Parser
++}
++
++const parseWorkPollInterval = 1 << 16
++
++func (w *parseWork) add(n int) {
++	if w == nil {
++		return
++	}
++	w.steps += uint64(n)
++	if w.steps >= w.nextPoll {
++		w.nextPoll = w.steps + parseWorkPollInterval
++		w.parser.activeParseStopReason()
++	}
++}
++
++// stopped reports that the parse reached a limit or was canceled. What runs
++// then ends as if the text ended, and the parse loop reports the reason.
++func (w *parseWork) stopped() bool {
++	return w != nil && w.parser != nil && w.parser.parseBudgetDepth > 0 && parseStopReasonIsActive(w.parser.parseStoppedReason)
++}
++
++// WorkSteps returns how much p has read in all of its parses. It does not
++// depend on the speed of the machine.
++func (p *Parser) WorkSteps() uint64 {
++	return p.work.steps
++}
+new file mode 100644
+--- /dev/null
++++ b/parse_work_test.go
+@@ -0,0 +1,65 @@
++package gotreesitter
++
++import (
++	"bytes"
++	"testing"
++)
++
++// A canceled parse ends what reads on inside one step.
++func TestCanceledParseEndsTheText(t *testing.T) {
++	source := append(bytes.Repeat([]byte("\n"), 1<<20), '@')
++	canceled := uint32(1)
++	parser := NewParser(&Language{Name: "blank", LexStates: blankDFA()})
++	parser.SetCancellationFlag(&canceled)
++	defer parser.enterParseBudget()()
++
++	scanner := newExternalLexer(source, 0, 0, 0)
++	scanner.work = &parser.work
++	for scanner.Lookahead() != 0 {
++		scanner.Advance(true)
++	}
++	if scanner.pos > 2*parseWorkPollInterval {
++		t.Errorf("the scanner read %d bytes after the parse was canceled", scanner.pos)
++	}
++
++	lexer := NewLexer(blankDFA(), source)
++	lexer.work = &parser.work
++	if tok := lexer.Next(0); tok.Symbol != 0 || parser.WorkSteps() > 4*uint64(len(source)) {
++		t.Errorf("token %+v after %d steps of a canceled parse", tok, parser.WorkSteps())
++	}
++}
++
++// Going to the last blank line equals reading up to it, whatever the scans
++// before remembered.
++func TestSkippedBlankLinesEqualReadOnes(t *testing.T) {
++	eachBlankText(func(source []byte, ranges []Range) {
++		if ranges != nil {
++			return
++		}
++		var run blankRun
++		for _, pos := range []int{0, 1, 2, 3, 4, 5, 2, 0} {
++			column := uint32(pos - bytes.LastIndexByte(source[:pos], '\n') - 1)
++			row := uint32(bytes.Count(source[:pos], []byte("\n")))
++			skipped := newExternalLexer(source, pos, row, column)
++			skipped.blanks = &run
++			lines := skipped.SkipBlankLines(true)
++
++			read := newExternalLexer(source, pos, row, column)
++			last := *read
++			for want := 0; ; {
++				r := read.Lookahead()
++				if r != ' ' && r != '\t' && r != '\n' {
++					if skipped.pos != last.pos || skipped.point != last.point || skipped.startPos != last.startPos || lines != want {
++						t.Fatalf("%q from %d: at %d %v after %d lines, want %d %v after %d", source, pos, skipped.pos, skipped.point, lines, last.pos, last.point, want)
++					}
++					break
++				}
++				read.Advance(true)
++				if r == '\n' {
++					last = *read
++					want++
++				}
++			}
++		}
++	})
++}
+--- a/parser.go
++++ b/parser.go
+@@ -414,6 +414,7 @@ type Parser struct {
+ 	// to match this file's existing arena != nil && arena.budgetExhausted()
+ 	// convention at the same call site (parser_result.go).
+ 	budgetScratch *parserScratch
++	work          parseWork
+ 	// goCompatFrames points at the active parser scratch's reusable result-tree
+ 	// traversal stack. It is nil outside parseInternal.
+ 	goCompatFrames                     *[]goCompatSubtreeFrame
+@@ -1615,6 +1616,7 @@ type parseReuseState struct {
+ func NewParser(lang *Language) *Parser {
+ 	p := &Parser{language: lang}
+ 	p.activeParseStopCheckFn = p.activeParseStopReason
++	p.work.parser = p
+ 	if lang != nil {
+ 		p.forceRawSpanAll = lang.Name == "yaml"
+ 		p.leafInternByLang = languageWantsLeafInterning(lang.Name)
+@@ -2961,7 +2963,14 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
+ 		return nil, false
+ 	}
+ 
++	// Each prefix is cut from the last one, not from the whole stack.
++	s.ensureGSS(gssScratch)
++	shorter := *s
++	shorter.entries = nil
+ 	for firstDrop := len(entries) - 1; firstDrop >= 0; firstDrop-- {
++		if p.work.stopped() {
++			return nil, false
++		}
+ 		node := stackEntryNode(entries[firstDrop])
+ 		if node == nil || node.isExtra() {
+ 			continue
+@@ -2970,10 +2979,11 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
+ 			continue
+ 		}
+ 		for _, cut := range trailingEOFSuffixCuts(entries, firstDrop, node) {
+-			prefix := s.cloneWithScratch(gssScratch)
++			prefix := shorter.cloneWithScratch(gssScratch)
+ 			if workCountInstrumentationEnabled {
+ 				workCountTopologyRecordVersionCopy(s, &prefix)
+ 			}
++			p.work.add(prefix.depth() - cut + 1)
+ 			if !prefix.truncate(cut) {
+ 				if workCountInstrumentationEnabled {
+ 					workCountTopologyRetireVersionIfActive(&prefix)
+@@ -3004,6 +3014,10 @@ func (p *Parser) tryRecoverTrailingEOFSuffix(s *glrStack, tok Token, nodeCount *
+ 				return nodes, true
+ 			}
+ 		}
++		// No cut further down keeps more than this.
++		if !shorter.truncate(firstDrop) {
++			return nil, false
++		}
+ 	}
+ 	return nil, false
+ }
+--- a/parser_api.go
++++ b/parser_api.go
+@@ -625,7 +625,7 @@ func (p *Parser) newDFAReparseTokenSource(source []byte) TokenSource {
+ 		return nil
+ 	}
+ 	lexer := NewLexer(p.language.LexStates, source)
+-	return newDFATokenSourceDirectWithCRecovery(lexer, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled())
++	return p.countingTokenSource(newDFATokenSourceDirectWithCRecovery(lexer, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled()))
+ }
+ 
+ // acquireParserDFATokenSource returns a pooled dfaTokenSource wired to p's
+@@ -637,7 +637,12 @@ func (p *Parser) acquireParserDFATokenSource(source []byte) *dfaTokenSource {
+ 	if p == nil || p.language == nil || len(p.language.LexStates) == 0 {
+ 		return nil
+ 	}
+-	return acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled())
++	return p.countingTokenSource(acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled()))
++}
++
++func (p *Parser) countingTokenSource(ts *dfaTokenSource) *dfaTokenSource {
++	ts.lexer.work = &p.work
++	return ts
+ }
+ 
+ // acquireParserDFATokenSourceWithErrorRuns is acquireParserDFATokenSource
+@@ -656,7 +661,7 @@ func (p *Parser) acquireParserDFATokenSourceWithErrorRuns(source []byte, forceEr
+ 	if p == nil || p.language == nil || len(p.language.LexStates) == 0 {
+ 		return nil
+ 	}
+-	return acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled() || forceErrorRuns)
++	return p.countingTokenSource(acquireDFATokenSourceReusingLexer(source, p.language, p.lookupActionIndexFunc(), p.hasKeywordState, p.externalValidByState, p.externalValidMaskByState, p.errorCostCompetitionEnabled() || forceErrorRuns))
+ }
+ 
+ func (p *Parser) tokenSourceReparseFactory(ts TokenSource) TokenSourceFactory {
+--- a/parser_dfa_token_source.go
++++ b/parser_dfa_token_source.go
+@@ -33,6 +33,7 @@ type dfaTokenSource struct {
+ 	externalCompare             []byte
+ 	externalLexer               ExternalLexer
+ 	externalRetryLexer          ExternalLexer
++	externalBlanks              blankRun
+ 	externalLookaheadEndByte    uint32
+ 	lastExternalTokenStartByte  uint32
+ 	lastExternalTokenEndByte    uint32
+@@ -383,6 +384,7 @@ func (d *dfaTokenSource) Reset(source []byte) {
+ 		d.lexer = NewLexer(nil, source)
+ 	}
+ 	d.lexer.source = source
++	d.externalBlanks = blankRun{}
+ 	d.lexer.pos = 0
+ 	d.lexer.row = 0
+ 	d.lexer.col = 0
+@@ -4228,6 +4230,14 @@ func (d *dfaTokenSource) debugExternalValidNames(valid []bool) string {
+ 	return strings.Join(names, ",")
+ }
+ 
++// runExternalScanner is RunExternalScanner with what it reads counted.
++func (d *dfaTokenSource) runExternalScanner(el *ExternalLexer, valid []bool) bool {
++	el.unread, el.work, el.blanks = externalLexerWorkBatch, d.lexer.work, &d.externalBlanks
++	found := RunExternalScanner(d.language, d.externalPayload, el, valid)
++	el.settle()
++	return found
++}
++
+ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []bool) bool {
+ 	if d == nil || d.language == nil || d.language.ExternalScanner == nil || el == nil {
+ 		return false
+@@ -4251,7 +4261,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
+ 		}
+ 	}
+ 	if preserveFailureState {
+-		foundToken := RunExternalScanner(d.language, d.externalPayload, el, valid)
++		foundToken := d.runExternalScanner(el, valid)
+ 		recordFrontier(el)
+ 		if foundToken {
+ 			return true
+@@ -4263,7 +4273,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
+ 		snapshot = d.captureExternalScannerStateInto(&d.externalRetrySnap)
+ 	} else {
+ 		snapshot = d.captureExternalScannerStateInto(&d.externalRetrySnap)
+-		foundToken := RunExternalScanner(d.language, d.externalPayload, el, valid)
++		foundToken := d.runExternalScanner(el, valid)
+ 		recordFrontier(el)
+ 		if foundToken {
+ 			return true
+@@ -4303,7 +4313,7 @@ func (d *dfaTokenSource) runExternalScannerWithRetry(el *ExternalLexer, valid []
+ 		d.restoreExternalScannerState(snapshot)
+ 		retryLexer := &d.externalRetryLexer
+ 		retryLexer.reset(d.lexer.source, d.lexer.pos, d.lexer.row, d.lexer.col)
+-		foundToken := RunExternalScanner(d.language, d.externalPayload, retryLexer, masked)
++		foundToken := d.runExternalScanner(retryLexer, masked)
+ 		recordFrontier(retryLexer)
+ 		if foundToken {
+ 			*el = *retryLexer
+--- a/parser_recover_c.go
++++ b/parser_recover_c.go
+@@ -864,6 +864,7 @@ func (p *Parser) cRecoverResumeLookahead(ts TokenSource, source []byte, s *glrSt
+ 		// lexes something — or cleanly reaches EOF — C's pause lookahead is a
+ 		// normal-mode token and the source's token stands.
+ 		probe := Lexer{
++			work:            &p.work,
+ 			states:          lang.LexStates,
+ 			asciiTable:      lang.LexAsciiTable(),
+ 			source:          source,
+@@ -908,6 +909,7 @@ func (p *Parser) cRecoverResumeLookahead(ts TokenSource, source []byte, s *glrSt
+ 	}
+ 	pt := cStackPosPoint(s)
+ 	lx := Lexer{
++		work:                &p.work,
+ 		states:              lang.LexStates,
+ 		asciiTable:          lang.LexAsciiTable(),
+ 		source:              source,
+@@ -1033,6 +1035,7 @@ func (p *Parser) cRecoverInternalErrorModeToken(ts TokenSource, stacks []glrStac
+ 		return Token{}, false
+ 	}
+ 	lx := Lexer{
++		work:                &p.work,
+ 		states:              lang.LexStates,
+ 		asciiTable:          lang.LexAsciiTable(),
+ 		source:              source,
+@@ -4140,6 +4143,7 @@ func (p *Parser) cRecoverElectionLookaheadSymbol(source []byte, member *glrStack
+ 		return tok.Symbol
+ 	}
+ 	lx := Lexer{
++		work:                &p.work,
+ 		states:              lang.LexStates,
+ 		asciiTable:          lang.LexAsciiTable(),
+ 		source:              source,
+@@ -5592,6 +5596,7 @@ func (p *Parser) relexTokenForStackLexState(source []byte, state StateID, tok To
+ 	// javascript allocate byte-identically with the probe in place.
+ 	probe := &p.relexProbeLexer
+ 	*probe = Lexer{
++		work:            &p.work,
+ 		states:          lang.LexStates,
+ 		asciiTable:      lang.LexAsciiTable(),
+ 		source:          source,
+--- a/parser_recover_c_test.go
++++ b/parser_recover_c_test.go
+@@ -3155,7 +3155,9 @@ func TestRecoveryMemoTelemetryPreservesAMD64HotLayouts(t *testing.T) {
+ 		t.Skip("amd64 layout ratchet")
+ 	}
+ 	// The internal range cursor adds one range slice and two indexes: 40 bytes.
+-	if got, want := unsafe.Sizeof(Parser{}), uintptr(2224); got != want {
++	// Counting the work adds the counter and the probe lexer's pointer: 32 bytes,
++	// in the same allocation size class.
++	if got, want := unsafe.Sizeof(Parser{}), uintptr(2256); got != want {
+ 		t.Fatalf("Parser size = %d, want %d", got, want)
+ 	}
+ 	// Compact incremental results add 48 bytes of route, reuse, and work telemetry.
+--- a/parser_reduce.go
++++ b/parser_reduce.go
+@@ -2021,7 +2021,7 @@ func (p *Parser) chainSingleReduceActions(source []byte, s *glrStack, tok Token,
+ 			p.noteStopActionDiagnostic("reduce-chain", s, tok, next, 0, 1, true, chainLen, repeatedSigCount, false)
+ 			p.applyReduceActionDispatch(source, s, next, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, tmpEntries, deferParentLinks, trackChildErrors)
+ 			p.noteStopActionResult(s)
+-			if s.dead || s.accepted || s.shifted {
++			if s.dead || s.accepted || s.shifted || p.work.stopped() {
+ 				return false
+ 			}
+ 		case ParseActionShift:
+@@ -2203,7 +2203,7 @@ func (p *Parser) chainSingleReduceActionsClassifiedDefault(source []byte, s *glr
+ 			p.noteStopActionDiagnostic("reduce-chain", s, tok, next, 0, 1, true, chainLen, repeatedSigCount, false)
+ 			p.applyReduceActionDispatch(source, s, next, tok, anyReduced, nodeCount, arena, entryScratch, gssScratch, tmpEntries, deferParentLinks, trackChildErrors)
+ 			p.noteStopActionResult(s)
+-			if s.dead || s.accepted || s.shifted {
++			if s.dead || s.accepted || s.shifted || p.work.stopped() {
+ 				return false
+ 			}
+ 		case classifiedParseActionSingleShift:
+@@ -6325,6 +6325,9 @@ type reduceBuildScratch struct {
+ 	repeatSource      []uint8
+ 	repeatTouched     []FieldID
+ 	repeatEpoch       uint32
++	directFields      bool // a flattened node got a direct field
++	inheritedFields   bool // a flattened node got an inherited field
++	work              *parseWork
+ 	transientParents  *transientParentScratch
+ 	transientChildren *transientChildScratch
+ }
+@@ -6337,6 +6340,7 @@ func (s *reduceBuildScratch) reset() {
+ 		clear(s.nodes)
+ 		s.nodes = s.nodes[:0]
+ 	}
++	s.directFields, s.inheritedFields = false, false
+ 	s.fieldIDs = s.fieldIDs[:0]
+ 	s.fieldSources = s.fieldSources[:0]
+ 	s.trackFields = false
+@@ -6478,11 +6482,14 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch,
+ 			continue
+ 		}
+ 		scratch.ensureFieldStorage()
++		scratch.work.add(spanEnd - spanStart)
+ 		source := fieldSourceAt(fieldSources, i)
+ 		if direct, deferred := resolveDeferredParentField(
+ 			scratch.nodes, scratch.fieldIDs, scratch.fieldSources,
+ 			spanStart, spanEnd, fieldIDs[i], source,
+ 		); deferred {
++			scratch.directFields = scratch.directFields || direct
++			scratch.inheritedFields = scratch.inheritedFields || !direct
+ 			if direct {
+ 				scratch.recordRepeatedField(repeatEpoch, fieldIDs[i], fieldSourceDirect)
+ 			}
+@@ -6491,6 +6498,11 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch,
+ 		if source == fieldSourceNone {
+ 			source = fieldSourceDirect
+ 		}
++		if fieldSourceIsDirect(source) {
++			scratch.directFields = true
++		} else {
++			scratch.inheritedFields = true
++		}
+ 		applyFieldToFlattenedSpan(scratch.nodes, scratch.fieldIDs, scratch.fieldSources, spanStart, spanEnd, fieldIDs[i], source, false)
+ 		if fieldSourceIsDirect(source) {
+ 			scratch.recordRepeatedField(repeatEpoch, fieldIDs[i], source)
+@@ -6505,7 +6517,11 @@ func appendFlattenedHiddenChildrenWithFieldScratch(scratch *reduceBuildScratch,
+ 			applyRepeatedDirectFieldToFlattenedSpan(scratch.nodes, scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes), fid, scratch.repeatSource[idx])
+ 		}
+ 		scratch.repeatTouched = scratch.repeatTouched[:touchedStart]
+-		normalizeMixedSourceFieldSpan(scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes))
++		// Only a mix of both kinds has something to normalize.
++		if scratch.directFields && scratch.inheritedFields {
++			scratch.work.add(len(scratch.nodes) - nodeStart)
++			normalizeMixedSourceFieldSpan(scratch.fieldIDs, scratch.fieldSources, nodeStart, len(scratch.nodes))
++		}
+ 	}
+ }
+ 
+@@ -6833,6 +6849,9 @@ func (p *Parser) newReduceBuildScratch(rawFieldIDs []FieldID) *reduceBuildScratc
+ 		scratch = &reduceBuildScratch{}
+ 	}
+ 	scratch.reset()
++	if p != nil {
++		scratch.work = &p.work
++	}
+ 	if rawFieldIDs != nil {
+ 		scratch.ensureFieldStorage()
+ 	}
+@@ -9097,61 +9116,65 @@ func flattenedVisibleAliasTarget(n *Node, symbolMeta []SymbolMetadata, preserved
+ 	if n == nil || hiddenTreeHasFieldIDs(n) {
+ 		return nil
+ 	}
+-	if countFlattenedHiddenChildren(n, symbolMeta, preservedHidden) != 1 {
++	root := n
++	n, _ = loneStructuralDescendant(root, symbolMeta, preservedHidden)
++	if n == nil {
+ 		return nil
+ 	}
+-	root := n
+-	for n != nil {
+-		visible := true
+-		if idx := int(n.symbol); idx < len(symbolMeta) {
+-			visible = symbolMeta[n.symbol].Visible
+-		}
+-		if visible {
+-			// Rename-through is only sound when the lone visible descendant is a
+-			// LEAF (a token-shaped wrapper the alias relabels in place, e.g.
+-			// alias($._hidden_token, $.name) -> (name)). When the descendant is an
+-			// internal node with its own children (a real visible wrapper such as a
+-			// single list_item produced by repeat1(alias($._x, $.y)) reduced once),
+-			// upstream tree-sitter NESTS it under the new alias rather than
+-			// collapsing the layer. Returning nil routes the caller to
+-			// materializeHiddenNodeForAlias, which builds the proper wrapper.
+-			if len(n.children) != 0 {
+-				return nil
+-			}
+-			// A NAMED visible leaf is a real grammar node (e.g. lua's
+-			// escape_sequence inside the hidden repeat aliased to
+-			// string_content). Upstream tree-sitter keeps the wrapper and
+-			// nests the leaf under the alias: (string_content
+-			// (escape_sequence)). Only anonymous token-shaped leaves are
+-			// relabeled in place.
+-			if idx := int(n.symbol); idx < len(symbolMeta) && symbolMeta[n.symbol].Named {
+-				return nil
+-			}
+-			if shouldAliasPreserveAnonymousLeafWrapper(n.symbol, alias, symbolMeta, tokenCount) {
+-				return nil
+-			}
+-			// Rename-through is also only sound when the leaf covers the whole
+-			// hidden wrapper. When the wrapper carries extra HIDDEN tokens
+-			// alongside the lone visible leaf, C tree-sitter keeps the
+-			// wrapper's span. Relabeling the leaf would shrink the node to
+-			// the leaf's span, so route to materializeHiddenNodeForAlias
+-			// instead.
+-			if n.startByte != root.startByte || n.endByte != root.endByte {
+-				return nil
+-			}
+-			return n
++	// Rename-through is only sound when the lone visible descendant is a
++	// LEAF (a token-shaped wrapper the alias relabels in place, e.g.
++	// alias($._hidden_token, $.name) -> (name)). When the descendant is an
++	// internal node with its own children (a real visible wrapper such as a
++	// single list_item produced by repeat1(alias($._x, $.y)) reduced once),
++	// upstream tree-sitter NESTS it under the new alias rather than
++	// collapsing the layer. Returning nil routes the caller to
++	// materializeHiddenNodeForAlias, which builds the proper wrapper.
++	if len(n.children) != 0 {
++		return nil
++	}
++	// A NAMED visible leaf is a real grammar node (e.g. lua's
++	// escape_sequence inside the hidden repeat aliased to
++	// string_content). Upstream tree-sitter keeps the wrapper and
++	// nests the leaf under the alias: (string_content
++	// (escape_sequence)). Only anonymous token-shaped leaves are
++	// relabeled in place.
++	if idx := int(n.symbol); idx < len(symbolMeta) && symbolMeta[n.symbol].Named {
++		return nil
++	}
++	if shouldAliasPreserveAnonymousLeafWrapper(n.symbol, alias, symbolMeta, tokenCount) {
++		return nil
++	}
++	// Rename-through is also only sound when the leaf covers the whole
++	// hidden wrapper. When the wrapper carries extra HIDDEN tokens
++	// alongside the lone visible leaf, C tree-sitter keeps the
++	// wrapper's span. Relabeling the leaf would shrink the node to
++	// the leaf's span, so route to materializeHiddenNodeForAlias
++	// instead.
++	if n.startByte != root.startByte || n.endByte != root.endByte {
++		return nil
++	}
++	return n
++}
++
++// loneStructuralDescendant returns the only node that flattening n leaves. It
++// visits each node once: hidden repeats nest as deep as they are long.
++func loneStructuralDescendant(n *Node, symbolMeta []SymbolMetadata, preservedHidden []bool) (lone *Node, several bool) {
++	if n == nil {
++		return nil, false
++	}
++	if symbolStructuralForHiddenFlattening(n.symbol, symbolMeta, preservedHidden) {
++		return n, false
++	}
++	for _, child := range n.children {
++		found, more := loneStructuralDescendant(child, symbolMeta, preservedHidden)
++		if more || found != nil && lone != nil {
++			return nil, true
+ 		}
+-		var next *Node
+-		for _, child := range n.children {
+-			if countFlattenedHiddenChildren(child, symbolMeta, preservedHidden) == 0 {
+-				continue
+-			}
+-			next = child
+-			break
++		if found != nil {
++			lone = found
+ 		}
+-		n = next
+ 	}
+-	return nil
++	return lone, false
+ }
+ 
+ func shouldAliasPreserveAnonymousLeafWrapper(child, alias Symbol, symbolMeta []SymbolMetadata, tokenCount int) bool {
+--- a/parsercore_phase0_driver.go
++++ b/parsercore_phase0_driver.go
+@@ -4834,6 +4834,7 @@ func (s *diagnosticParserCoreGenericScheduler) relexTokenForState(state StateID,
+ 		s.tokenSource.relexProbeLexer = probe
+ 	}
+ 	*probe = Lexer{
++		work:            s.tokenSource.lexer.work,
+ 		states:          lang.LexStates,
+ 		asciiTable:      lang.LexAsciiTable(),
+ 		source:          source,
+@@ -10022,6 +10023,7 @@ func (s *diagnosticParserCoreGenericScheduler) s3ErrorModeRelex(startByte uint32
+ 		return Token{}, false
+ 	}
+ 	lx := Lexer{
++		work:                s.tokenSource.lexer.work,
+ 		states:              lang.LexStates,
+ 		asciiTable:          lang.LexAsciiTable(),
+ 		source:              source,

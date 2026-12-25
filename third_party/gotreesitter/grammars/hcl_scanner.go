@@ -245,7 +245,7 @@ func (scanner HclExternalScanner) Scan(payload any, lexer *gotreesitter.External
 	symbols := scanner.symbolTable()
 
 	// Skip whitespace, tracking whether a newline was seen.
-	hasLeadingNewline := false
+	hasLeadingNewline := lexer.SkipBlankLines(true) > 0
 	for unicode.IsSpace(lexer.Lookahead()) {
 		if lexer.Lookahead() == '\n' {
 			hasLeadingNewline = true
