@@ -56,7 +56,7 @@ func enqueueSessionEventWithHostError(
 		}
 	}
 	return s.outbox.EnqueueTx(ctx, tx, api.EventTopicSession, key, api.SessionEvent{
-		ID: sess.ID, ProjectID: sess.ProjectID, Action: action, Title: sess.Title, Status: sess.Status, HostError: hostError,
+		ID: sess.ID, ProjectID: sess.ProjectID, Action: action, Title: sess.Title, Status: sess.Status, IdleDisposition: sess.IdleDisposition, HostError: hostError,
 		CurrentTurn: int(turn), PromptPending: pending, Mode: mode, Started: started,
 	})
 }
