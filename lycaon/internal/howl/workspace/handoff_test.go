@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -32,6 +33,9 @@ func (r pairedRegistry) WithPeer(ctx context.Context, other workspace.Registry, 
 		return peer.WithInventory(ctx, func(b workspace.Inventory) error { return fn(a, b) })
 	})
 }
+
+func always(_ context.Context, fn func() error) error { return fn() }
+
 func TestWorkerHandoff(t *testing.T) {
 	d := workspace.NewDirectory(t.TempDir(), nil)
 	dir := t.TempDir()
@@ -69,9 +73,39 @@ func TestWorkerHandoff(t *testing.T) {
 		}
 	}
 	run(parent, "seed", "BEGIN; CREATE TABLE tasks(k INTEGER PRIMARY KEY,v);INSERT INTO tasks VALUES(5,'pending');CREATE UNIQUE INDEX task_state ON tasks(v);COMMIT", "")
-	guard := func(ctx context.Context, fn func() error) error { return fn() }
-	fork := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "manager", DestinationSession: "reviewer", From: parentKey, To: childKey, Table: "tasks", Input: 1, Guard: guard}
+	// A stop of the chat waits for whoever holds its admission.
+	var admission sync.RWMutex
+	stopped := false
+	admit := func(_ context.Context, fn func() error) error {
+		admission.RLock()
+		defer admission.RUnlock()
+		if stopped {
+			return workspace.ErrUnavailable
+		}
+		return fn()
+	}
+	guard := func(_ context.Context, fn func() error) error {
+		if admission.TryLock() {
+			admission.Unlock()
+			t.Error("a check or the commit ran outside the chat's admission")
+		}
+		return fn()
+	}
+	fork := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "manager", DestinationSession: "reviewer", From: parentKey, To: childKey, Table: "tasks", Input: 1, Guard: guard, Admit: admit}
 	child.OperationID = "branch"
+	copying := child.AdmitWrite
+	child.AdmitWrite = func(ctx context.Context, w shell.Write) error {
+		if !admission.TryLock() {
+			return errors.New("the copy holds the chat's admission")
+		}
+		defer admission.Unlock()
+		stopped = true
+		return copying(ctx, w)
+	}
+	if r, err := workspace.Handoff(t.Context(), parent, child, fork); !errors.Is(err, workspace.ErrUnavailable) || !stopped || len(r.Commits) != 0 {
+		t.Fatalf("copy in a stopped chat: reached %t, %+v %v", stopped, r, err)
+	}
+	stopped, child.AdmitWrite = false, copying
 	if r, err := workspace.Handoff(t.Context(), parent, child, fork); err != nil || len(r.Commits) != 1 {
 		t.Fatalf("fork %+v %v", r, err)
 	}
@@ -79,7 +113,7 @@ func TestWorkerHandoff(t *testing.T) {
 	run(parent, "unchanged", "SELECT k,v FROM tasks", "5|pending\n")
 	run(outsider, "unseen", "SELECT count(*) FROM catalog.investigations", "0\n")
 	parent.OperationID = "adopt"
-	adopt := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "reviewer", DestinationSession: "manager", From: childKey, To: parentKey, Table: "notes", Input: 2, Output: 1, Guard: guard}
+	adopt := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "reviewer", DestinationSession: "manager", From: childKey, To: parentKey, Table: "notes", Input: 2, Output: 1, Guard: guard, Admit: admit}
 	deny := func(src shell.Invocation, a workspace.Assignment) {
 		t.Helper()
 		if r, err := workspace.Handoff(t.Context(), src, parent, a); err == nil || len(r.Commits) != 0 {
