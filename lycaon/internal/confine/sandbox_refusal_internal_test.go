@@ -411,11 +411,8 @@ func TestCredentialStoreRefusalsRouteToCredentialStoreCapability(t *testing.T) {
 func TestRefusalFeedMarksOwnSocketRawPathRefusal(t *testing.T) {
 	const sockPath = "/tmp/scratch/app.sock"
 	wantRef, _ := SocketEndpointReferences(sockPath)
-	feed := &refusalFeed{
-		witness:    WitnessKernel,
-		keys:       map[refusalIdentity]int{},
-		ownSockets: map[string]string{sockPath: wantRef},
-	}
+	feed := newRefusalFeed(FilesystemRules{})
+	feed.ownSockets = map[string]string{sockPath: wantRef}
 	feed.record(kernelRefusal{
 		Operation: "network-outbound",
 		Target:    sockPath,

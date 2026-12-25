@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -24,9 +25,7 @@ import (
 
 type fixture struct {
 	jobs     *bgprocess.Registry
-	database interface {
-		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-	}
+	database *db.Store
 }
 
 func newFixture(t *testing.T, config bgprocess.Config) fixture {
@@ -34,7 +33,13 @@ func newFixture(t *testing.T, config bgprocess.Config) fixture {
 	database := testdbfixture.Open(t, "process-relations.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "other", testdbseed.DefaultProjectID)
-	runs := processruns.New(database, "boot-1", func(_ context.Context, start processruns.Start) string { return start.Command })
+	return startApp(t, database, "boot-1", config)
+}
+
+// startApp is one run of the app over the stored session.
+func startApp(t *testing.T, database *db.Store, boot string, config bgprocess.Config) fixture {
+	t.Helper()
+	runs := processruns.New(database, boot, func(_ context.Context, start processruns.Start) string { return start.Command })
 	jobs := bgprocess.NewRegistry(config, bgprocess.Hooks{Runs: runs})
 	jobs.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { testutil.FailErr(t, "close jobs", jobs.Lifecycle.Close(context.WithoutCancel(t.Context()))) })
@@ -246,7 +251,7 @@ func TestOmittedObservationsAreGapsOfTheirRelation(t *testing.T) {
 		History: bgprocess.ProgramHistory{
 			Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
 			Network: []confine.EgressHost{{Host: "a.example", Port: 443, Attempts: 1}}, NetworkOmitted: 3,
-			Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel, Omitted: 2},
+			Settled: refused(34),
 		},
 		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
 			return bgprocess.ProgramJobResult{}, nil
@@ -267,11 +272,31 @@ func TestOmittedObservationsAreGapsOfTheirRelation(t *testing.T) {
 	}
 }
 
-// A command whose refusal reports were lost is not one that was refused
-// nothing: the list has a gap and the count is unknown, while it runs and after.
-func TestLostRefusalReportsAreNotNone(t *testing.T) {
-	for _, lostReports := range []bool{false, true} {
-		t.Run(fmt.Sprintf("lost=%t", lostReports), func(t *testing.T) {
+// refused is what a boundary reports after n distinct refusals.
+func refused(n int) confine.SandboxRefusals {
+	all := make([]confine.SandboxRefusal, n)
+	for i := range all {
+		all[i] = confine.SandboxRefusal{Operation: "file-write-create", Target: fmt.Sprintf("/refused/%d", i), Count: 1}
+	}
+	return confine.SandboxRefusals{Witness: confine.WitnessKernel}.Merge(confine.SandboxRefusals{Refusals: all})
+}
+
+// A number of refusals nobody has counted to the end is not known, in every
+// relation that has it: with more than the host counts, and with a stage that
+// never gave its last report. A stage still running has given all there is.
+func TestRefusalsNobodyCountedToTheEndAreNotKnown(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		settled       int
+		openStage     bool
+		running, over bool
+	}{
+		{name: "none", running: true, over: true},
+		{name: "counted", settled: 40, running: true, over: true},
+		{name: "more than are counted", settled: 5000},
+		{name: "a stage that never settled", openStage: true, running: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t, bgprocess.DefaultConfig())
 			release := make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
@@ -279,8 +304,7 @@ func TestLostRefusalReportsAreNotNone(t *testing.T) {
 			task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 				SessionID: "session", CommandLine: "make",
 				History: bgprocess.ProgramHistory{
-					Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
-					Settled: confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Lost: lostReports},
+					Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Settled: refused(tt.settled),
 				},
 				Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
 					<-release
@@ -288,24 +312,63 @@ func TestLostRefusalReportsAreNotNone(t *testing.T) {
 				},
 			})
 			testutil.FailErr(t, "start program", err)
+			if tt.openStage {
+				f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+					Boundary: confine.Boundary{Applied: true}, Lease: &stageLease{refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}},
+				})
+			}
 			readers := f.readers("session")
-			check := func(when string) {
+			check := func(when string, known bool) {
 				t.Helper()
-				_, gaps, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
-				if err != nil || (lost(gaps, task) > 0) != lostReports {
+				listed, gaps, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
+				if err != nil || (lost(gaps, task) == int64(tt.settled-len(listed))) != known {
 					t.Fatalf("%s: refusal gaps = %+v, err = %v", when, gaps, err)
 				}
 				details, _, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
-				if err != nil || len(details) != 1 || (details[0].Refusals == nil) != lostReports {
+				if err != nil || len(details) != 1 || (details[0].Refusals != nil) != known || known && *details[0].Refusals != int64(tt.settled) {
 					t.Fatalf("%s: details = %+v, err = %v", when, details, err)
 				}
+				boundary, _, err := readers.Confinement(t.Context(), recordrelations.Request{})
+				if err != nil || len(boundary) != 1 || (boundary[0].SandboxRefusalsOmitted != nil) != known {
+					t.Fatalf("%s: confinement = %+v, err = %v", when, boundary, err)
+				}
 			}
-			check("running")
+			check("running", tt.running)
 			finish()
 			_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", task)
 			testutil.FailErr(t, "wait", err)
-			check("ended")
+			check("ended", tt.over)
 		})
+	}
+}
+
+// Reading on is complete once it is past what the host has let go, whatever
+// was let go before, and also when an earlier run of the app left commands.
+func TestReadingOnPastForgottenOutputIsComplete(t *testing.T) {
+	config := bgprocess.DefaultConfig()
+	config.MaxRecent = 1
+	f := newFixture(t, config)
+	earlier := f.run(t, "before the restart\n")
+	f = startApp(t, f.database, "boot-2", config)
+	f.run(t, "one\n")
+	f.run(t, "two\n")
+	kept := f.run(t, "three\n")
+	read := f.readers("session").Output
+	rows, gaps, err := read(t.Context(), recordrelations.Request{})
+	if err != nil || len(rows) != 1 || rows[0].TaskId != kept || lost(gaps, "") != 3 {
+		t.Fatalf("whole output = %+v, gaps = %+v, err = %v, want one row and three commands missing", rows, gaps, err)
+	}
+	last := rows[0].Seq
+	for after := range last + 1 {
+		rows, gaps, err := read(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"epoch": rows[0].Epoch}, Above: map[string]int64{"seq": after},
+		})
+		if missing := max(0, last-1-after); err != nil || lost(gaps, "") != missing {
+			t.Fatalf("after %d: rows = %+v, gaps = %+v, err = %v, want %d commands missing", after, rows, gaps, err, missing)
+		}
+	}
+	if rows, gaps, err := read(t.Context(), recordrelations.Request{Equal: map[string]any{"task_id": earlier}}); err != nil || len(rows) != 0 || lost(gaps, earlier) != 1 {
+		t.Fatalf("the earlier run's command: rows = %+v, gaps = %+v, err = %v, want it missing", rows, gaps, err)
 	}
 }
 

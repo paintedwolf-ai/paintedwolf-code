@@ -236,6 +236,7 @@ func (r *processTable) remove(sessionID, handle string) {
 	}
 	if proc := procs[handle]; proc != nil {
 		proc.discarded = true
+		proc.buffer.forget(handle)
 		owned = proc.resources.take()
 		r.unindexProjectProcessLocked(proc)
 	}
@@ -302,6 +303,7 @@ func (r *processTable) pruneCompletedLocked(sessionID string) {
 		return completed[i].finishedAt.Before(completed[j].finishedAt)
 	})
 	for _, job := range completed[:len(completed)-r.maxRecent] {
+		procs[job.handle].buffer.forget(job.handle)
 		delete(procs, job.handle)
 		r.cleanupHandleAuxLocked(sessionID, job.projectID, job.handle)
 		if fn := r.onHandleEvicted; fn != nil {

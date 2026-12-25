@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 type outputSequence struct {
 	mu   sync.Mutex
 	last uint64
+	// forgotten has the last number of each job the table let go.
+	forgotten map[string]uint64
 }
 
 func (s *outputSequence) current() uint64 {
@@ -33,6 +36,31 @@ func (r *processTable) sessionSequence(sessionID string) *outputSequence {
 		r.sequences[sessionID] = sequence
 	}
 	return sequence
+}
+
+// Forgotten reports the number of the last chunk of each job this run of the
+// app no longer holds, or zero for one that wrote nothing.
+func (r *Output) Forgotten(sessionID string) map[string]uint64 {
+	sequence := r.jobs.sessionSequence(sessionID)
+	sequence.mu.Lock()
+	defer sequence.mu.Unlock()
+	return maps.Clone(sequence.forgotten)
+}
+
+// forget notes, for a job the table lets go, where its output ended.
+func (b *RingBuffer) forget(handle string) {
+	b.sequence.mu.Lock()
+	defer b.sequence.mu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	last := b.evicted
+	if len(b.chunks) > 0 {
+		last = b.chunks[len(b.chunks)-1].Seq
+	}
+	if b.sequence.forgotten == nil {
+		b.sequence.forgotten = map[string]uint64{}
+	}
+	b.sequence.forgotten[handle] = last
 }
 
 func (r *Output) newBuffer(sessionID string) *RingBuffer {

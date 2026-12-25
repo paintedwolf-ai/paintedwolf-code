@@ -80,68 +80,98 @@ const (
 type SandboxRefusals struct {
 	Witness  RefusalWitness
 	Refusals []SandboxRefusal
-	// Omitted counts distinct refusals past the retained bound.
-	Omitted int
-	// Lost means the host's reports broke off or could not be read. A refusal
-	// this platform never reports is not one of them.
+	// Omitted holds distinct refusals past the listed bound.
+	Omitted []SandboxRefusal
+	// Lost means some refusals were neither listed nor held here: the host's
+	// reports broke off, could not be read or passed both bounds. A refusal this
+	// platform never reports is not one of them.
 	Lost bool
 }
 
 // Counted returns how many distinct refusals were reported, or nil when
-// reports were lost.
+// some were lost.
 func (s SandboxRefusals) Counted() *int {
 	if s.Lost {
 		return nil
 	}
-	return new(len(s.Refusals) + s.Omitted)
+	return new(len(s.Refusals) + len(s.Omitted))
 }
 
-// Merge folds another stage's refusal reports into s within the retained cap.
+// Losing is s after some reports did not reach it, seen by a host whose
+// witness is now at best to.
+func (s SandboxRefusals) Losing(to RefusalWitness) SandboxRefusals {
+	s.Lost, s.Witness = true, mergeWitness(s.Witness, to)
+	return s
+}
+
+// Merge folds another stage's refusal reports into s. A refusal both report
+// counts once.
 func (s SandboxRefusals) Merge(other SandboxRefusals) SandboxRefusals {
-	if other.Witness == "" && len(other.Refusals) == 0 && other.Omitted == 0 {
-		return s
-	}
-	if s.Witness == "" && len(s.Refusals) == 0 && s.Omitted == 0 {
-		return SandboxRefusals{
-			Witness:  other.Witness,
-			Refusals: append([]SandboxRefusal(nil), other.Refusals...),
-			Omitted:  other.Omitted,
-			Lost:     s.Lost || other.Lost,
+	var out refusalLedger
+	for _, part := range []SandboxRefusals{s, other} {
+		out.Witness, out.Lost = mergeWitness(out.Witness, part.Witness), out.Lost || part.Lost
+		for _, r := range slices.Concat(part.Refusals, part.Omitted) {
+			out.add(r)
 		}
 	}
-	out := SandboxRefusals{
-		Witness:  mergeWitness(s.Witness, other.Witness),
-		Refusals: append([]SandboxRefusal(nil), s.Refusals...),
-		Omitted:  s.Omitted + other.Omitted,
-		Lost:     s.Lost || other.Lost,
+	return out.SandboxRefusals
+}
+
+// refusalLedger gathers distinct refusals. It lists the first, holds a bounded
+// number more, and what passes both bounds is lost.
+type refusalLedger struct {
+	SandboxRefusals
+	at map[refusalIdentity]int
+}
+
+type refusalIdentity struct {
+	operation, target string
+	createsDirectory  bool
+	peerRefusal       socketref.PeerRefusalReason
+}
+
+func (r SandboxRefusal) identity() refusalIdentity {
+	return refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}
+}
+
+// repeat counts n more reports of a refusal the ledger has, and returns nil for
+// one it does not have.
+func (l *refusalLedger) repeat(id refusalIdentity, n int) *SandboxRefusal {
+	i, seen := l.at[id]
+	if !seen {
+		return nil
 	}
-	keys := make(map[refusalIdentity]int, len(out.Refusals))
-	for i, r := range out.Refusals {
-		keys[refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}] = i
+	list := l.Refusals
+	if i >= len(list) {
+		list, i = l.Omitted, i-len(list)
 	}
-	for _, r := range other.Refusals {
-		key := refusalIdentity{r.Operation, r.Target, r.CreatesDirectory, r.PeerRefusal}
-		if i, seen := keys[key]; seen {
-			if i >= 0 {
-				out.Refusals[i].Count += r.Count
-				if r.OwnSocketReferenceAvailable && !out.Refusals[i].OwnSocketReferenceAvailable {
-					out.Refusals[i].OwnSocketReferenceAvailable = true
-					out.Refusals[i].OwnSocketReference = r.OwnSocketReference
-				}
-			}
-			continue
+	known := &list[i]
+	known.Count += n
+	return known
+}
+
+// add records r and reports whether it is newly listed.
+func (l *refusalLedger) add(r SandboxRefusal) (listed bool) {
+	if known := l.repeat(r.identity(), r.Count); known != nil {
+		if r.OwnSocketReferenceAvailable && !known.OwnSocketReferenceAvailable {
+			known.OwnSocketReferenceAvailable, known.OwnSocketReference = true, r.OwnSocketReference
 		}
-		if len(out.Refusals) >= maxActionRefusals {
-			if len(keys) < maxActionRefusals+maxOmittedRefusalKeys {
-				keys[key] = -1
-				out.Omitted++
-			}
-			continue
-		}
-		keys[key] = len(out.Refusals)
-		out.Refusals = append(out.Refusals, r)
+		return false
 	}
-	return out
+	switch {
+	case len(l.Refusals) < maxActionRefusals:
+		l.Refusals, listed = append(l.Refusals, r), true
+	case len(l.Omitted) < maxOmittedRefusals:
+		l.Omitted = append(l.Omitted, r)
+	default:
+		l.SandboxRefusals = l.Losing(WitnessIncomplete)
+		return false
+	}
+	if l.at == nil {
+		l.at = map[refusalIdentity]int{}
+	}
+	l.at[r.identity()] = len(l.at)
+	return listed
 }
 
 func mergeWitness(a, b RefusalWitness) RefusalWitness {

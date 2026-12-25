@@ -5,16 +5,23 @@ import (
 	"database/sql"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // look is what one statement knows of the session's commands. SQLite reads the
 // relations of a statement one after the other, in an order it chooses, while
-// the commands go on. So every relation takes the ends and the last output from
-// here: a command that ends later still runs for the whole statement.
+// the commands go on. So every relation reads this one view: a command that ends
+// later still runs for the whole statement.
 type look struct {
+	tasks   []processruns.Task
 	details []processruns.Details
+	// live has the commands this host held a job of.
+	live map[string]processruns.Live
+	// confinements is what the held commands reached and were refused.
+	confinements   []bgprocess.TaskConfinement
+	confinementErr error
 	// output is the number of the last output the statement reads.
 	output uint64
 }
@@ -39,17 +46,21 @@ func (s *source) look(ctx context.Context) (look, error) {
 	}
 	s.Jobs.Output.RecordOwedEnds(ctx)
 	live, now := s.Jobs.LiveRuns(s.SessionID)
-	var seen look
+	seen := look{live: live}
 	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
+		if seen.tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live); err != nil {
+			return err
+		}
 		seen.details, err = processruns.ReadDetails(ctx, tx, s.SessionID, live, now)
 		return err
 	})
 	if err != nil {
 		return look{}, err
 	}
-	// A command's output is whole before its end can be seen, so the number
-	// follows the ends.
+	// What a command writes, reaches or is refused is whole before its end can be
+	// seen, so these follow the ends.
 	seen.output = s.Jobs.Output.LastNumber(s.SessionID)
+	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
 	s.scope, s.seen = scope, seen
 	return seen, nil
 }
