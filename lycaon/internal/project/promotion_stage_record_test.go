@@ -292,7 +292,7 @@ func TestPromotionCancelDoesNotBlockWriteTransactionOnDiskLookup(t *testing.T) {
 
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
-	reg.leftoverDraftFn = func(p *Project) (string, error) {
+	reg.leftoverDraftFn = func(ctx context.Context, p *Project) (string, error) {
 		if p.ID == f.projectID {
 			select {
 			case <-entered:
@@ -301,7 +301,7 @@ func TestPromotionCancelDoesNotBlockWriteTransactionOnDiskLookup(t *testing.T) {
 			}
 			<-unblock
 		}
-		return leftoverDraft(p)
+		return leftoverDraft(ctx, p)
 	}
 
 	// Start a read that blocks on the hung disk lookup outside any write tx.

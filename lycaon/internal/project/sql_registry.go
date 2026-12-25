@@ -31,14 +31,14 @@ type SQLRegistry struct {
 	// promotionOutcomes maps a project ID to its PromotionOutcome.
 	promotionOutcomes sync.Map
 	// leftoverDraftFn overrides leftoverDraft inspection in tests.
-	leftoverDraftFn func(*Project) (string, error)
+	leftoverDraftFn func(context.Context, *Project) (string, error)
 }
 
-func (r *SQLRegistry) inspectLeftoverDraft(p *Project) (string, error) {
+func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (string, error) {
 	if r != nil && r.leftoverDraftFn != nil {
-		return r.leftoverDraftFn(p)
+		return r.leftoverDraftFn(ctx, p)
 	}
-	return leftoverDraft(p)
+	return leftoverDraft(ctx, p)
 }
 
 // SetRootHistory binds the engine's in-memory root history so new attaches and
@@ -232,7 +232,7 @@ func (r *SQLRegistry) Get(ctx context.Context, id string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.LeftoverDraft, err = r.inspectLeftoverDraft(p); err != nil {
+	if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -322,7 +322,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.Promotion = promotions[p.ID]
-		if p.LeftoverDraft, err = r.inspectLeftoverDraft(p); err != nil {
+		if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
 			return nil, err
 		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
