@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -109,6 +110,9 @@ func TestProjectReadErrorPropagatesAcrossScopeCallers(t *testing.T) {
 	}
 	svc := New(fakeScopeStore{sessions: map[string]*api.Session{"s1": sess}})
 	svc.SetProjects(failingProjects{err: readErr})
+	trust, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust.json"))
+	testutil.FailErr(t, "trust store", err)
+	svc.SetTrust(trust)
 
 	if _, err := svc.ProjectRoots(t.Context(), "p1"); !errors.Is(err, readErr) {
 		t.Fatalf("ProjectRoots err = %v, want %v", err, readErr)
@@ -118,6 +122,15 @@ func TestProjectReadErrorPropagatesAcrossScopeCallers(t *testing.T) {
 	}
 	if _, err := svc.RootCount(t.Context(), sess); !errors.Is(err, readErr) {
 		t.Fatalf("RootCount err = %v, want %v", err, readErr)
+	}
+	if p, ok := svc.Project(t.Context(), sess); p != nil || ok {
+		t.Fatalf("Project = (%v, %t), want (nil, false) when project unreadable", p, ok)
+	}
+	if svc.BelongsToProject(t.Context(), sess) {
+		t.Fatal("BelongsToProject = true, want false when project unreadable")
+	}
+	if got := svc.OverlayRoots(t.Context(), sess); got != nil {
+		t.Fatalf("OverlayRoots = %v, want nil when project unreadable", got)
 	}
 	if got := svc.PromptRoots(t.Context(), sess); got != nil {
 		t.Fatalf("PromptRoots = %v, want nil when project unreadable", got)

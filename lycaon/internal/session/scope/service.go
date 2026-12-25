@@ -99,6 +99,7 @@ func (m *Service) CheckReady(ctx context.Context, sessionID string) error {
 }
 
 func (m *Service) project(ctx context.Context, projectID string) (*project.Project, error) {
+	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		p, _ := ctx.Value(prospectiveDraftKey{}).(*project.Project)
 		return p, nil
@@ -220,6 +221,9 @@ func (m *Service) RootCount(ctx context.Context, sess *api.Session) (int, error)
 	return len(p.SourceRoots()), nil
 }
 
+// Project returns the session's project record. When the project store returns
+// an error, it logs the failure and fails closed (nil, false) so trust and
+// membership checks never assume a project was verified.
 func (m *Service) Project(ctx context.Context, sess *api.Session) (*project.Project, bool) {
 	if m == nil || m.projects == nil || sess == nil {
 		return nil, false
@@ -228,8 +232,12 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) (*project.Proj
 	if projectID == "" {
 		return nil, false
 	}
-	p, err := m.projects.Get(ctx, projectID)
-	if err != nil || p == nil {
+	p, err := m.project(ctx, projectID)
+	if err != nil {
+		slog.WarnContext(ctx, "scope: project unreadable; failing closed on project lookup", "session_id", sess.ID, "project_id", projectID, "error", err)
+		return nil, false
+	}
+	if p == nil {
 		return nil, false
 	}
 	return p, true
