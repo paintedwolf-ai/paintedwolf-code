@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -1286,7 +1287,8 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 	f := newWorktreeChatWorkerFixture(t, false)
 	baseHandle := f.spawnBaseResult(t, "planned")
 
-	bp, err := f.app.Workflows.Blueprints.Create(t.Context(), f.proj.ID, "stacked plan", "", "", "# Stacked plan\n")
+	bpContent := "# Stacked plan\n<!-- lycaon:tasks [{\"id\":\"plan-leg-1\",\"title\":\"Planned stacked\",\"agent_type\":\"implementer\",\"scope\":\"write\",\"files\":[\"plan-r1.txt\"]}] -->\n"
+	bp, err := f.app.Workflows.Blueprints.Create(t.Context(), f.proj.ID, "stacked plan", "", "", bpContent)
 	testutil.FailErr(t, "create blueprint", err)
 	_, err = f.app.DB.ExecContext(t.Context(), `
 		INSERT INTO blueprint_approvals(project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
@@ -1295,20 +1297,19 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 	testutil.FailErr(t, "approve blueprint", err)
 
 	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
-	_, err = f.app.Workers.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "plan-worker-1"}, workerrecords.WorkerSpec{
-		Name:              "planned-stacked",
-		AgentType:         "implementer",
-		ScopeMode:         workerrecords.ScopeWrite,
-		WorkflowWorkID:    "plan-leg-1",
-		BlueprintPath:     bp.Path,
-		BlueprintRevision: "rev-1",
-		Charter:           wire.WorkerTaskCharter{Goal: "planned work on base"},
+	seeded, err := f.app.Workers.Plan.PlanFromBlueprint(t.Context(), workerplan.SeedRequest{
+		Actor:         actor,
+		OperationID:   "plan-seed-1",
+		ProjectID:     f.proj.ID,
+		WorkspacePath: f.wtPath,
+		BlueprintPath: bp.Path,
 	})
-	testutil.FailErr(t, "create planned worker", err)
+	testutil.FailErr(t, "seed planned worker", err)
+	plannedName := seeded.Legs[0].Worker
 
 	_, eff1, err := f.runTool(t, "task", "call-plan-r1", map[string]any{
 		"agent_type":       "implementer",
-		"name":             "planned-stacked",
+		"name":             plannedName,
 		"workflow_work_id": "plan-leg-1",
 		"scope":            map[string]any{"mode": "write", "base_overlay_id": baseHandle},
 		"brief":            worktreeBrief("planned round 1 on base"),
@@ -1324,7 +1325,7 @@ func testWorktreeChatPlannedWorkerWithBaseKeepsBase(t *testing.T) {
 		t.Fatalf("reject_overlay planned r1 failed: %v", rejErr)
 	}
 
-	eff2, err := f.instructWorker(t, "planned-stacked", 1, "call-plan-r2", "retry planned worker on base")
+	eff2, err := f.instructWorker(t, plannedName, 1, "call-plan-r2", "retry planned worker on base")
 	testutil.FailErr(t, "instruct planned r2", err)
 	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
 	if !fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
