@@ -1034,7 +1034,7 @@
     "FILES_LEFT_OUT": {
       "category": "informational",
       "emit": "guard:files_left_out",
-      "summary": "Files and folders whose contents this result, copy or archive leaves out because each takes an answer of its own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}"
+      "summary": "Files and folders whose contents this result, copy or archive leaves out because each takes an answer of its own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}{% if paintedwolf.left_out_rules %} Path rules that cover them: {{ paintedwolf.left_out_rules }}.{% endif %}"
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
