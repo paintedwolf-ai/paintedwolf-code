@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -508,6 +510,7 @@ func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
 				Refused: mgr.Processes.HandleCommandRefusal,
 			})
 			t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+			bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 			mgr.SetBackgroundRegistry(bg)
 
 			handle, err := bg.StartPipeline(ctx, bgprocess.PipelineSpec{
@@ -827,6 +830,7 @@ func TestRefusalWhileFirstIsStagedStaysUnshownUntilLaterDelivery(t *testing.T) {
 				},
 			})
 			t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+			bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 			mgr.SetBackgroundRegistry(bg)
 
 			offerCount := func() int {
