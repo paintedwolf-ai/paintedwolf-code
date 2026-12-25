@@ -17,6 +17,7 @@ import time
 import uuid
 
 from verification_advisories import admission_notice
+from verification_lifecycle.admission import decide_operation, ran_at_full_width
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
@@ -395,7 +396,6 @@ class Lease:
         while True:
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
-                from verification_lifecycle.admission import decide_operation, ran_at_full_width
                 from verification_resources import entries as reservations
                 decision = decide_operation(reservation.entry, reservations(self.queue, lock_file), paused=paused)
                 if decision["admission_state"] == "admissible":
