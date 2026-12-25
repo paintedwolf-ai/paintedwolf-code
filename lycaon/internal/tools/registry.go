@@ -480,6 +480,8 @@ type InvocationHost struct {
 	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
 	// child session ID (empty when no child session is bound).
 	ChildWorkerSessions map[string]string `json:"-"`
+	// CoordinationOpen is the fact of the same name in recordrelations.Topology.
+	CoordinationOpen bool `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

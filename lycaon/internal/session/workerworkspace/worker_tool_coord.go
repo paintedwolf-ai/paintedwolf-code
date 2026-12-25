@@ -80,6 +80,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Identity.WorkerJobID = task.ID
 	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
 	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
+	tctx.Host.CoordinationOpen = !task.Status.IsTerminal()
 	// SandboxID is left empty until an actual isolation-owner binding supplies it;
 	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
 	if m.reviewAssignments != nil {

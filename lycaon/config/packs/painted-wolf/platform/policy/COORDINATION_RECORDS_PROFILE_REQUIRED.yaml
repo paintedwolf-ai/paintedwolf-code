@@ -16,7 +16,7 @@ what: >-
 cause: >-
   A profile whose records list omits coordination cannot dispatch workers and cannot be used as a worker profile.
 why: >-
-  Every coordinator and worker in a coordination topology must read coordination records.
+  Coordinators and workers follow their shared work through coordination records.
 fix: >-
   {% if paintedwolf.agent_type %}Choose an agent whose tool profile includes coordination records, or update the profile's records list.{% else %}Complete the work without dispatching workers, or switch to a coordinator profile whose records list includes coordination.{% endif %}
 instead: ''

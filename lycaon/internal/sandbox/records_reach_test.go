@@ -134,35 +134,38 @@ func TestBundledProfilesCoordinationRecordsEligibility(t *testing.T) {
 		}
 	}
 
-	// Boundary.RecordsReach preserves coordination read without approval for actors
-	// in a coordination topology even when a deny or ask rule targets coordination.
+	// Boundary.RecordsReach preserves coordination read without approval while
+	// coordination is open, even when a deny or ask rule targets it.
 	b := NewBoundary(Config{}, profiles)
 	denied := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
 	asked := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
 
-	solo, ok := b.RecordsReach(context.Background(), "s-solo", "coordinator", denied, nil, recordrelations.Topology{SessionID: "s-solo"})
+	solo, ok := b.RecordsReach(context.Background(), "s-solo", "coordinator", denied, nil, recordrelations.Topology{SessionID: "s-solo", ChildWorkerSessions: map[string]string{"w-1": "s-w1"}})
 	if !ok {
 		t.Fatal("RecordsReach failed for coordinator")
 	}
 	if solo.AllowedKind(recordrelations.CoordinationKind) {
-		t.Fatal("coordinator without workers must respect coordination deny rule")
+		t.Fatal("coordinator whose workers have finished must respect coordination deny rule")
 	}
 
 	activeCoord, ok := b.RecordsReach(context.Background(), "s-coord", "coordinator", denied, asked, recordrelations.Topology{
 		SessionID:           "s-coord",
 		ChildWorkerSessions: map[string]string{"w-1": "s-w1"},
+		CoordinationOpen:    true,
 	})
 	if !ok {
 		t.Fatal("RecordsReach failed for active coordinator")
 	}
 	if !activeCoord.AllowedKind(recordrelations.CoordinationKind) || activeCoord.NeedsApproval(recordrelations.CoordinationKind) {
-		t.Fatal("coordinator with workers must keep coordination read without approval")
+		t.Fatal("coordinator with an open worker must keep coordination read without approval")
 	}
 
 	activeWorker, ok := b.RecordsReach(context.Background(), "s-w1", "web_research", denied, asked, recordrelations.Topology{
 		SessionID: "s-w1",
 		WorkerID:  "w-1",
 		IsWorker:  true,
+
+		CoordinationOpen: true,
 	})
 	if !ok {
 		t.Fatal("RecordsReach failed for active worker")

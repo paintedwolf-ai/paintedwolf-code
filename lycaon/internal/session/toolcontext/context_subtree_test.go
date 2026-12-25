@@ -20,6 +20,7 @@ func (s stubWorkerLedger) ListBySession(_ context.Context, _, sessionID string, 
 
 func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 	svc := &Service{
+		workerCycleIdle: func(context.Context, *api.Session, string) (bool, error) { return true, nil },
 		workers: stubWorkerLedger{
 			byParent: map[string][]api.WorkerTask{
 				"sess-root": {

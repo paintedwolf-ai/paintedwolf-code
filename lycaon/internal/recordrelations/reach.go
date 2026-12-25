@@ -53,12 +53,18 @@ func (e *NotAvailableError) Error() string {
 // visibility and review assignment. Reach derives solely from these facts and
 // never from tool names.
 type Topology struct {
-	SessionID           string
-	RootSessionID       string
-	LegID               string
-	WorkerID            string
-	SandboxID           string
-	IsWorker            bool
+	SessionID     string
+	RootSessionID string
+	LegID         string
+	WorkerID      string
+	SandboxID     string
+	IsWorker      bool
+	// CoordinationOpen reports that the actor's coordination has not ended: a
+	// worker's own round runs, or a coordinator has a worker at work or a
+	// result it has not been given yet. Until then no rule or profile withdraws
+	// the coordination kind, because that work still has to be read and
+	// finished.
+	CoordinationOpen    bool
 	VisibleRoots        map[string]bool
 	ReviewAssignments   map[string]bool
 	ChildWorkerSessions map[string]string
@@ -104,16 +110,10 @@ func (r Reach) ReaderRole() string {
 	return "person"
 }
 
-// InCoordinationTopology reports whether this actor is a worker or a
-// coordinator with workers.
-func (top Topology) InCoordinationTopology() bool {
-	return top.IsWorker || len(top.ChildWorkerSessions) > 0
-}
-
 // AllowedKind reports whether k is within this actor's effective kind set.
-// An actor in a coordination topology always reads the coordination kind.
+// Open coordination always reads the coordination kind.
 func (r Reach) AllowedKind(k Kind) bool {
-	if k == CoordinationKind && r.Topology.InCoordinationTopology() {
+	if k == CoordinationKind && r.Topology.CoordinationOpen {
 		return true
 	}
 	if r.Kinds == nil {
@@ -123,9 +123,9 @@ func (r Reach) AllowedKind(k Kind) bool {
 }
 
 // NeedsApproval reports whether an ask approval rule applies to k.
-// An actor in a coordination topology reads the coordination kind with no approval.
+// Open coordination reads the coordination kind with no approval.
 func (r Reach) NeedsApproval(k Kind) bool {
-	if k == CoordinationKind && r.Topology.InCoordinationTopology() {
+	if k == CoordinationKind && r.Topology.CoordinationOpen {
 		return false
 	}
 	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])

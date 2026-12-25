@@ -40,10 +40,8 @@ func (b *Boundary) RecordsReach(
 			}
 		}
 	}
-	// No rule or profile withdraws coordination from an actor inside an open
-	// topology: its running rounds still have to be read and finished.
 	kept := func(k recordrelations.Kind) bool {
-		return k == recordrelations.CoordinationKind && topology.InCoordinationTopology()
+		return k == recordrelations.CoordinationKind && topology.CoordinationOpen
 	}
 	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
@@ -55,7 +53,7 @@ func (b *Boundary) RecordsReach(
 			deniedKinds[k] = true
 		}
 	}
-	if topology.InCoordinationTopology() {
+	if topology.CoordinationOpen {
 		kinds[recordrelations.CoordinationKind] = true
 	}
 	var askKinds map[recordrelations.Kind]bool

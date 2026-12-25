@@ -239,7 +239,7 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 }
 
-func TestCoordinationTopologyReadsWithoutApproval(t *testing.T) {
+func TestOpenCoordinationReadsWithoutApproval(t *testing.T) {
 	withheld := map[recordrelations.Kind]bool{recordrelations.SessionKind: true}
 	askCoord := map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true}
 	var prompts int
@@ -248,32 +248,29 @@ func TestCoordinationTopologyReadsWithoutApproval(t *testing.T) {
 		return errors.New("must not prompt")
 	}
 
-	// Non-topology actor (no workers, not a worker) respects withheld coordination.
+	// A coordinator whose workers have finished respects withheld coordination.
 	solo := recordrelations.Reach{
 		Kinds:    withheld,
 		AskKinds: askCoord,
 		AdmitAsk: admit,
-		Topology: recordrelations.Topology{SessionID: "sess-solo"},
+		Topology: recordrelations.Topology{SessionID: "sess-solo", ChildWorkerSessions: map[string]string{"w-1": "sess-w1"}},
 	}
-	if solo.Topology.InCoordinationTopology() {
-		t.Fatal("solo session reported InCoordinationTopology")
+	if !solo.NeedsApproval(recordrelations.CoordinationKind) {
+		t.Fatal("finished coordination must require the approval its rule asks for")
 	}
 	if solo.AllowedKind(recordrelations.CoordinationKind) {
-		t.Fatal("solo session with withheld coordination must not allow coordination")
+		t.Fatal("finished coordination with withheld coordination must not allow coordination")
 	}
 	if ok, _ := solo.CanReadObject("workers", false); ok {
-		t.Fatal("solo session with withheld coordination must not read workers")
+		t.Fatal("finished coordination with withheld coordination must not read workers")
 	}
 
-	// Worker in a coordination topology always reads coordination with no approval.
+	// A worker whose round runs always reads coordination with no approval.
 	worker := recordrelations.Reach{
 		Kinds:    withheld,
 		AskKinds: askCoord,
 		AdmitAsk: admit,
-		Topology: recordrelations.Topology{SessionID: "sess-w1", WorkerID: "w-1", LegID: "leg-1", IsWorker: true},
-	}
-	if !worker.Topology.InCoordinationTopology() {
-		t.Fatal("worker must be in coordination topology")
+		Topology: recordrelations.Topology{SessionID: "sess-w1", WorkerID: "w-1", LegID: "leg-1", IsWorker: true, CoordinationOpen: true},
 	}
 	if !worker.AllowedKind(recordrelations.CoordinationKind) {
 		t.Fatal("worker must always allow coordination kind")
@@ -296,10 +293,8 @@ func TestCoordinationTopologyReadsWithoutApproval(t *testing.T) {
 		Topology: recordrelations.Topology{
 			SessionID:           "sess-coord",
 			ChildWorkerSessions: map[string]string{"w-1": "sess-w1"},
+			CoordinationOpen:    true,
 		},
-	}
-	if !coord.Topology.InCoordinationTopology() {
-		t.Fatal("coordinator with workers must be in coordination topology")
 	}
 	if !coord.AllowedKind(recordrelations.CoordinationKind) || coord.NeedsApproval(recordrelations.CoordinationKind) {
 		t.Fatal("coordinator with workers must read coordination without approval")
@@ -311,6 +306,6 @@ func TestCoordinationTopologyReadsWithoutApproval(t *testing.T) {
 		t.Fatalf("coordinator CheckAsk(coordination) = %v, want nil", err)
 	}
 	if prompts != 0 {
-		t.Fatalf("coordination topology reads triggered %d approval prompts, want 0", prompts)
+		t.Fatalf("open coordination triggered %d approval prompts, want 0", prompts)
 	}
 }

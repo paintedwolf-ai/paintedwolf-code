@@ -25,6 +25,7 @@ func Topology(tc tools.ToolContext) recordrelations.Topology {
 		WorkerID:            strings.TrimSpace(tc.Identity.WorkerRecordID),
 		SandboxID:           strings.TrimSpace(tc.Host.SandboxID),
 		IsWorker:            strings.TrimSpace(tc.Identity.WorkerJobID) != "" || strings.TrimSpace(tc.Identity.ParentSessionID) != "",
+		CoordinationOpen:    tc.Host.CoordinationOpen,
 		VisibleRoots:        visible,
 		ReviewAssignments:   maps.Clone(tc.Host.ReviewAssignments),
 		ChildWorkerSessions: maps.Clone(tc.Host.ChildWorkerSessions),

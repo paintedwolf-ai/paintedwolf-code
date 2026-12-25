@@ -64,7 +64,7 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Workers.Workspaces.SetTasks(tasks)
 		m.Workers.Workspaces.SetBranches(branches)
 		if m.ToolContext != nil {
-			m.ToolContext.SetWorkers(tasks)
+			m.ToolContext.SetWorkers(tasks, m.Workers.State.WorkerCycleIdle)
 		}
 		m.Coordinator.Guidance.SetWorkers(tasks)
 		m.Coordinator.ProgressClosure.SetTasks(tasks)
