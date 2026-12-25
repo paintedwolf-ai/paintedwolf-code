@@ -132,6 +132,7 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/layeredfs/privategit/store.go", Reason: "first-open marker of a new object store; no prior content exists"},
 	{Key: "internal/layeredfs/privategit/store_gc.go", Reason: "stream-then-name: a retained object's destination is its digest"},
 	{Key: "internal/layeredfs/privategit/check_repo.go", Reason: "fills a check repository removed after use, then moves the verified packs Git named by their digest"},
+	{Key: "internal/layeredfs/privategit/worker_objects.go", Reason: "O_EXCL copies in a private check repository removed on cleanup; nothing durable is written here"},
 	{Key: "internal/layeredfs/checkpoint/git_publish.go", Reason: "names a verified pack by its digest"},
 	{Key: "internal/gitrepo/metadata.go", Reason: "fills a scratch bare repository its caller removes after use"},
 	{Key: "internal/layeredfs/adapter/nfsdarwin/nfsdarwin.go", Reason: "capability probe confined to a private temporary view"},

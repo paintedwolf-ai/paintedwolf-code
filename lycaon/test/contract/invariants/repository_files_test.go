@@ -15,6 +15,8 @@ func TestRepositoryReaderRules(t *testing.T) {
 		"lycaon/internal/gitrepo/repository_file.go": "package gitrepo\n\nimport \"os\"\n\ntype File string\n\n" +
 			"func OpenFileIn(root *os.Root, name string) (*os.File, error) { return root.Open(name) }\n",
 		"lycaon/internal/tools/native/gitcmd/grep.go": "package gitcmd\n\nfunc grep() {}\n\nvar _ = grep\n",
+		"lycaon/internal/layeredfs/recovery/stub.go":  "package recovery\n",
+		"lycaon/internal/workspace/stub.go":           "package workspace\n",
 		"lycaon/internal/layeredfs/privategit/private_repo.go": "package privategit\n\nimport \"os\"\n\n" +
 			"func openPrivateRepo(dir string) (*os.Root, error) { return os.OpenRoot(dir) }\n\n" +
 			"func openFolderIn(root *os.Root) (*os.File, error) { return root.Open(\".\") }\n\n" +
