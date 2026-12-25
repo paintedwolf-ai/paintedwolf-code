@@ -297,37 +297,6 @@ func (s *FullPassStore) ListPassRootProofs(ctx context.Context, passID string) (
 	return out, nil
 }
 
-// Authoritative SQL pass scope predicate and precedence shared across
-// ListPassesForScope, ResolveScanPassForScope, and ListScopedScans.
-const (
-	passEffectiveTimeSQL = `CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END`
-	// A pass recorded without its roots belongs, like a scan outside every pass,
-	// to its folder.
-	passScopePredicateSQL = `(EXISTS (
-			SELECT 1 FROM json_each(p.required_roots_json) je
-			WHERE json_extract(je.value, '$.project_id') = ?
-			  AND json_extract(je.value, '$.root_id') = ?
-			  AND (? = '' OR json_extract(je.value, '$.incarnation') = ?)
-		) OR p.canonical_path = ? AND p.required_roots_json = '[]')`
-	// A changed folder is scanned for whoever works in it, outside any pass, so
-	// such a scan belongs to the folder and names no pass.
-	outsidePassSQL = `NOT EXISTS (
-			SELECT 1 FROM scan_run_facts srf
-			JOIN security_full_passes p ON p.id = srf.assessment_id
-			WHERE srf.scan_id = cs.id
-		) AND NOT EXISTS (
-			SELECT 1 FROM assessment_scan_bindings asb
-			JOIN security_full_passes p ON p.id = asb.assessment_id
-			WHERE asb.scan_id = cs.id
-		)`
-)
-
-func passPrecedenceSQL(effectiveTime, startOrder, passID string) string {
-	return effectiveTime + ` DESC, ` + startOrder + ` DESC, ` + passID + ` DESC`
-}
-
-var passOrderBySQL = passPrecedenceSQL(passEffectiveTimeSQL, "p.start_order", "p.id")
-
 // ListPassesForProject returns durable scan passes bound explicitly to
 // projectID in SQL without decoding unrelated projects, ordered started_at DESC,
 // start_order DESC, pass_id DESC.
@@ -336,14 +305,7 @@ func (s *FullPassStore) ListPassesForProject(ctx context.Context, projectID stri
 	if s == nil || s.tx.db == nil || projectID == "" {
 		return nil, nil
 	}
-	return s.queryPassRecords(ctx, `
-		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-		FROM security_full_passes p
-		WHERE EXISTS (
-			SELECT 1 FROM json_each(p.required_roots_json) je
-			WHERE json_extract(je.value, '$.project_id') = ?
-		)
-		ORDER BY `+passOrderBySQL, projectID)
+	return s.passRecords(ctx, db.ListFullPassesInOrderParams{ProjectID: projectID})
 }
 
 // PassIDsWithoutRoots names the passes over a folder that were recorded without
@@ -367,21 +329,15 @@ func (s *FullPassStore) ListPassesForScope(ctx context.Context, projectID, rootI
 	if s == nil || s.tx.db == nil || projectID == "" || rootID == "" {
 		return nil, nil
 	}
-	return s.queryPassRecords(ctx, `
-		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-		FROM security_full_passes p
-		WHERE `+passScopePredicateSQL+`
-		ORDER BY `+passOrderBySQL, projectID, rootID, incarnation, incarnation, strings.TrimSpace(canonicalPath))
+	return s.passRecords(ctx, db.ListFullPassesInOrderParams{
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: strings.TrimSpace(canonicalPath),
+	})
 }
 
-// ResolveScanPassForScope performs a single bounded SQL lookup at the durable
-// owner driven from the two indexed scan_id sources (scan_run_facts and
-// assessment_scan_bindings), deduplicating candidate pass IDs before joining
-// security_full_passes by primary key. When multiple authorized passes bind
-// scanID, it deterministically returns the newest by started_at DESC,
-// start_order DESC, id DESC without scanning unrelated passes or hydrating
-// findings. A scan outside every pass resolves to no pass ID; the caller checks
-// its folder.
+// ResolveScanPassForScope names the newest pass of the scope that holds scanID.
+// It reads that scan and its passes through their indexes, never other passes,
+// and no findings. A scan outside every pass resolves to no pass ID; the caller
+// checks its folder.
 func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, canonicalPath, scanID string) (string, bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
@@ -390,36 +346,25 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 	if s == nil || s.tx.db == nil || projectID == "" || rootID == "" || scanID == "" {
 		return "", false, nil
 	}
-	var passID string
-	err := s.tx.db.QueryRowContext(ctx, `
-		WITH candidate_passes(assessment_id) AS MATERIALIZED (
-			SELECT assessment_id FROM scan_run_facts WHERE scan_id = ? AND assessment_id != ''
-			UNION
-			SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = ? AND assessment_id != ''
-		)
-		SELECT p.id
-		FROM candidate_passes c
-		JOIN security_full_passes p ON p.id = c.assessment_id
-		WHERE `+passScopePredicateSQL+`
-		ORDER BY `+passOrderBySQL+`
-		LIMIT 1`,
-		scanID, scanID, projectID, rootID, incarnation, incarnation, strings.TrimSpace(canonicalPath),
-	).Scan(&passID)
-	if errors.Is(err, sql.ErrNoRows) {
-		var outside bool
-		err = s.tx.db.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM code_scans cs WHERE cs.id = ? AND `+outsidePassSQL+`)`, scanID).Scan(&outside)
-		return "", outside, err
-	}
+	canonicalPath = strings.TrimSpace(canonicalPath)
+	passes, err := s.tx.queries.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath, ScanID: scanID,
+	})
 	if err != nil {
 		return "", false, err
 	}
-	return passID, true, nil
+	if len(passes) > 0 {
+		return passes[0].ID, true, nil
+	}
+	outside, err := s.tx.queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
+		CanonicalPath: canonicalPath, ScanID: scanID, PassesJson: "[]", MaxScans: 1,
+	})
+	return "", len(outside) > 0, err
 }
 
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
-// canonicalPath) directly in SQL BEFORE applying limit, selecting one
-// deterministic pass ID per scan by started_at DESC, start_order DESC, id DESC.
+// canonicalPath) directly in SQL BEFORE applying limit, each with the newest
+// pass of the scope that holds it.
 // The folder's scans outside every pass are listed at their creation time with
 // no pass ID. Only the returned <= limit rows are hydrated; truncated reports whether more
 // authorized scans exist beyond limit.
@@ -434,59 +379,10 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 	if limit <= 0 {
 		limit = 500
 	}
-	rows, err := s.tx.db.QueryContext(ctx, `
-		WITH auth_passes AS (
-			SELECT p.id,
-			       `+passEffectiveTimeSQL+` AS ord_time,
-			       p.start_order
-			FROM security_full_passes p
-			WHERE `+passScopePredicateSQL+`
-		),
-		linked AS (
-			SELECT srf.scan_id, ap.id AS pass_id, ap.ord_time, ap.start_order
-			FROM scan_run_facts srf
-			JOIN auth_passes ap ON ap.id = srf.assessment_id
-			UNION ALL
-			SELECT asb.scan_id, ap.id AS pass_id, ap.ord_time, ap.start_order
-			FROM assessment_scan_bindings asb
-			JOIN auth_passes ap ON ap.id = asb.assessment_id
-		),
-		ranked AS (
-			SELECT scan_id, pass_id, ord_time, start_order,
-			       ROW_NUMBER() OVER (PARTITION BY scan_id ORDER BY `+passPrecedenceSQL("ord_time", "start_order", "pass_id")+`) AS rn
-			FROM linked
-		)
-		SELECT scan_id, pass_id FROM (
-			SELECT r.scan_id, r.pass_id, r.ord_time, r.start_order, cs.created_at
-			FROM ranked r
-			JOIN code_scans cs ON cs.id = r.scan_id
-			WHERE r.rn = 1 AND cs.canonical_path = ?
-			UNION ALL
-			SELECT cs.id, '', cs.created_at, 0, cs.created_at
-			FROM code_scans cs
-			WHERE cs.canonical_path = ? AND `+outsidePassSQL+`
-		)
-		ORDER BY `+passPrecedenceSQL("ord_time", "start_order", "pass_id")+`, created_at DESC, scan_id DESC
-		LIMIT ?`,
-		projectID, rootID, incarnation, incarnation, canonicalPath, canonicalPath, canonicalPath, limit+1,
-	)
+	refs, err := s.scopedScanRefs(ctx, db.ListFullPassesInOrderParams{
+		ProjectID: projectID, RootID: rootID, Incarnation: incarnation, CanonicalPath: canonicalPath,
+	}, limit+1)
 	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = rows.Close() }()
-	type scanRef struct {
-		scanID string
-		passID string
-	}
-	var refs []scanRef
-	for rows.Next() {
-		var ref scanRef
-		if err := rows.Scan(&ref.scanID, &ref.passID); err != nil {
-			return nil, false, err
-		}
-		refs = append(refs, ref)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
 	truncated := len(refs) > limit
@@ -495,7 +391,7 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 	}
 	out := make([]api.CodeScan, 0, len(refs))
 	for _, ref := range refs {
-		row, gErr := s.tx.queries.GetCodeScan(ctx, ref.scanID)
+		row, gErr := s.tx.queries.GetCodeScan(ctx, ref.ID)
 		if gErr != nil {
 			if db.IsNoRows(gErr) {
 				continue
@@ -510,10 +406,40 @@ func (s *FullPassStore) ListScopedScans(ctx context.Context, projectID, rootID, 
 		} else if hErr := hydrateScanFacts(ctx, s.tx.db, scan); hErr != nil {
 			return nil, false, hErr
 		}
-		scan.AssessmentID = ref.passID
+		scan.AssessmentID = ref.PassID
 		out = append(out, *scan)
 	}
 	return out, truncated, nil
+}
+
+// scopedScanRefs reads the passes and the scans they hold from one snapshot, so a
+// pass that is recorded in between hides no scan.
+func (s *FullPassStore) scopedScanRefs(ctx context.Context, scope db.ListFullPassesInOrderParams, limit int) ([]db.ListScansWithPassRow, error) {
+	tx, err := s.tx.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	queries := s.tx.queries.WithTx(tx)
+	passes, err := queries.ListFullPassesInOrder(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	type orderedPass struct {
+		ID string `json:"id"`
+		At string `json:"at"`
+	}
+	ordered := make([]orderedPass, 0, len(passes))
+	for _, pass := range passes {
+		ordered = append(ordered, orderedPass{ID: pass.ID, At: pass.EffectiveAt})
+	}
+	encoded, err := literaljson.Marshal(ordered)
+	if err != nil {
+		return nil, err
+	}
+	return queries.ListScansWithPass(ctx, db.ListScansWithPassParams{
+		CanonicalPath: scope.CanonicalPath, PassesJson: string(encoded), MaxScans: int64(limit),
+	})
 }
 
 // ListAllPasses returns every durable scan pass with its frozen required roots.
@@ -524,57 +450,30 @@ func (s *FullPassStore) ListAllPasses(ctx context.Context) ([]PassRecord, error)
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	return s.queryPassRecords(ctx, `
-		SELECT p.id, p.scanners_json, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-		FROM security_full_passes p
-		ORDER BY `+passOrderBySQL)
+	return s.passRecords(ctx, db.ListFullPassesInOrderParams{})
 }
 
-func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args ...any) ([]PassRecord, error) {
-	rows, err := s.tx.db.QueryContext(ctx, query, args...)
+func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPassesInOrderParams) ([]PassRecord, error) {
+	raw, err := s.tx.queries.ListFullPassesInOrder(ctx, scope)
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	type rawPass struct {
-		id           string
-		scannersJSON string
-		requestedAt  string
-		startedAt    string
-		rootsJSON    string
-		startOrder   int64
-	}
-	var raw []rawPass
-	for rows.Next() {
-		var r rawPass
-		if err := rows.Scan(&r.id, &r.scannersJSON, &r.requestedAt, &r.startedAt, &r.rootsJSON, &r.startOrder); err != nil {
-			return nil, err
-		}
-		raw = append(raw, r)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	out := make([]PassRecord, 0, len(raw))
 	for _, r := range raw {
 		var parsed []RequiredRoot
-		if err := json.Unmarshal([]byte(r.rootsJSON), &parsed); err != nil {
-			return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, r.id, err)
+		if err := json.Unmarshal([]byte(r.RequiredRootsJson), &parsed); err != nil {
+			return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, r.ID, err)
 		}
 		reqRoots, err := ValidateRequiredRoots(parsed)
 		if err != nil {
-			return nil, fmt.Errorf("pass %s: %w", r.id, err)
-		}
-		started := r.startedAt
-		if started == "" {
-			started = r.requestedAt
+			return nil, fmt.Errorf("pass %s: %w", r.ID, err)
 		}
 		hasFrozen := len(reqRoots) > 0
 		var scanners []string
-		if err := json.Unmarshal([]byte(r.scannersJSON), &scanners); err != nil {
-			return nil, fmt.Errorf("full pass %s scanners: %w", r.id, err)
+		if err := json.Unmarshal([]byte(r.ScannersJson), &scanners); err != nil {
+			return nil, fmt.Errorf("full pass %s scanners: %w", r.ID, err)
 		}
-		state, complete, err := s.evaluatePassState(ctx, r.id, reqRoots)
+		state, complete, err := s.evaluatePassState(ctx, r.ID, reqRoots)
 		if err != nil {
 			return nil, err
 		}
@@ -586,10 +485,10 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 			}
 		}
 		out = append(out, PassRecord{
-			PassID:         r.id,
+			PassID:         r.ID,
 			ProjectID:      passProjectID,
-			StartedAt:      started,
-			StartOrder:     r.startOrder,
+			StartedAt:      r.EffectiveAt,
+			StartOrder:     r.StartOrder,
 			Scanners:       scanners,
 			RequiredRoots:  reqRoots,
 			HasFrozenRoots: hasFrozen,
