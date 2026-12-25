@@ -228,7 +228,7 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 			if target, err := root.Readlink(part); err == nil && i == len(names)-1 && FullReference(target) {
 				return "ref: " + target, true, nil
 			}
-			return "", false, &linkError{path: part}
+			return "", false, refusedLink(home, part)
 		}
 	}
 	if info.IsDir() {
@@ -260,15 +260,27 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 	return value, true, nil
 }
 
-// linkError refuses a link in the storage of the repository that leads elsewhere.
-type linkError struct{ path string }
+// linkError refuses a link in the storage of a repository that is not linked as a whole.
+type linkError struct {
+	path string
+	// others are the parts of the storage that do not link to the same place.
+	others []string
+}
+
+func refusedLink(gitDir, path string) error {
+	return &linkError{path: path, others: gitrepo.PartsNotLinkedWith(gitDir, path)}
+}
 
 func (e *linkError) Error() string {
-	return "the repository's " + e.path + " is a link that leads out of the repository"
+	return "the repository's " + e.path + " is a link, and its storage is not linked as a whole"
 }
 
 func (e *linkError) Unwrap() []error {
-	return []error{ErrUnsafeGitStorage, operationRefusal("link_leads_out_of_repository", ".git/"+filepath.ToSlash(e.path))}
+	paths := []string{".git/" + filepath.ToSlash(e.path)}
+	for _, name := range e.others {
+		paths = append(paths, ".git/"+name)
+	}
+	return []error{ErrUnsafeGitStorage, operationRefusal("storage_not_linked_as_a_whole", paths...)}
 }
 
 // noSuchFile also covers a path below a file: beside the branch docs there can be
@@ -293,7 +305,7 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 		return false, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return false, &linkError{path: "packed-refs"}
+		return false, refusedLink(commonDir, "packed-refs")
 	}
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("packed-refs is not a regular file")

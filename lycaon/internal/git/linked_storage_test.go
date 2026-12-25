@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-// Every kind of checkout that Git makes takes every operation. One whose storage
-// leads out of the repository can still be looked at, and the refusal names the link.
+// Every kind of checkout that Git makes takes every operation. One in which only a
+// part of the storage is a link can still be looked at, and the refusal names the link.
 func TestOperationsInEveryKindOfCheckout(t *testing.T) {
 	t.Parallel()
 	link := func(t *testing.T, target, name string) {
@@ -155,7 +156,7 @@ func TestOperationsInEveryKindOfCheckout(t *testing.T) {
 					if err != nil {
 						t.Fatalf("error = %v, %v", err, refusal.Paths)
 					}
-				} else if !errors.Is(err, ErrUnsafeGitStorage) || len(refusal.Paths) != 1 || refusal.Paths[0] != kind.leadsOut {
+				} else if !errors.Is(err, ErrUnsafeGitStorage) || len(refusal.Paths) == 0 || refusal.Paths[0] != kind.leadsOut {
 					t.Fatalf("error = %v, %v, want a refusal that names %s", err, refusal.Paths, kind.leadsOut)
 				}
 			})
@@ -166,14 +167,31 @@ func TestOperationsInEveryKindOfCheckout(t *testing.T) {
 // Only a checkout whose whole storage is linked to one Git directory shares it.
 func TestLinksToSeveralPlacesAreNoSharedStorage(t *testing.T) {
 	t.Parallel()
-	source, other := operationFixture(t), operationFixture(t)
-	dir := filepath.Join(t.TempDir(), "workdir")
-	gittest.NewWorkdir(t, source, dir)
-	refs := filepath.Join(dir, ".git", "refs")
-	testutil.FailErr(t, "remove link", os.Remove(refs))
-	testutil.FailErr(t, "link to another repository", os.Symlink(filepath.Join(other, ".git", "refs"), refs))
-	if oid, _, err := ResolveFullRef(t.Context(), dir, "refs/heads/main"); !errors.Is(err, ErrUnsafeGitStorage) {
-		t.Fatalf("branch of another repository = %q, %v", oid, err)
+	for name, test := range map[string]struct {
+		part  string
+		apart func(t *testing.T, part string)
+		want  []string
+	}{
+		"references of another repository": {part: "refs", apart: func(t *testing.T, part string) {
+			testutil.FailErr(t, "link to another repository", os.Symlink(filepath.Join(operationFixture(t), ".git", "refs"), part))
+		}, want: []string{".git/refs", ".git/config", ".git/info", ".git/objects", ".git/packed-refs"}},
+		"a folder of its own": {part: "info", apart: func(t *testing.T, part string) {
+			testutil.FailErr(t, "create folder", os.Mkdir(part, 0o755))
+		}, want: []string{".git/refs", ".git/info"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(t.TempDir(), "workdir")
+			gittest.NewWorkdir(t, operationFixture(t), dir)
+			part := filepath.Join(dir, ".git", test.part)
+			testutil.FailErr(t, "remove link", os.Remove(part))
+			test.apart(t, part)
+			oid, _, err := ResolveFullRef(t.Context(), dir, "refs/heads/main")
+			var refusal *OperationError
+			if !errors.Is(err, ErrUnsafeGitStorage) || !errors.As(err, &refusal) || !slices.Equal(refusal.Paths, test.want) {
+				t.Fatalf("branch = %q, %v, %+v, want a refusal that names %v", oid, err, refusal, test.want)
+			}
+		})
 	}
 }
 
@@ -226,8 +244,30 @@ func TestABisectSessionStaysInItsWorktree(t *testing.T) {
 	if here, there := refs(dir), refs(source); here != head || there != other {
 		t.Fatalf("marks = %q in the worktree, %q elsewhere", here, there)
 	}
-	testutil.FailErr(t, "clear session", ClearBisect(t.Context(), dir))
+	_, err := ClearBisect(t.Context(), dir)
+	testutil.FailErr(t, "clear session", err)
 	if here, there := refs(dir), refs(source); here != "" || there != other {
 		t.Fatalf("marks after the session = %q in the worktree, %q elsewhere", here, there)
+	}
+}
+
+// Who clears marks learns which are gone, also when Git cannot delete all of them.
+func TestClearingABisectNamesWhatItDeleted(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	head := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+	bad := BisectMark{Ref: "refs/bisect/bad", Object: head}
+	good := BisectMark{Ref: "refs/bisect/good-" + head, Object: head}
+	for _, mark := range []BisectMark{bad, good} {
+		gittest.Run(t, dir, "update-ref", mark.Ref, mark.Object)
+	}
+	lock := filepath.Join(dir, ".git", filepath.FromSlash(good.Ref)+".lock")
+	testutil.FailErr(t, "lock a mark", os.WriteFile(lock, nil, 0o644))
+	if deleted, err := ClearBisect(t.Context(), dir); err == nil || !slices.Equal(deleted, []BisectMark{bad}) {
+		t.Fatalf("deleted = %+v, %v, want %+v and an error", deleted, err, bad)
+	}
+	testutil.FailErr(t, "unlock", os.Remove(lock))
+	if deleted, err := ClearBisect(t.Context(), dir); err != nil || !slices.Equal(deleted, []BisectMark{good}) {
+		t.Fatalf("deleted = %+v, %v, want %+v", deleted, err, good)
 	}
 }

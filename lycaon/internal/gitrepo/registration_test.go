@@ -190,26 +190,26 @@ func makeRegistrationRelative(t *testing.T, checkout string) {
 	testutil.FailErr(t, "write relative gitdir", os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(filepath.ToSlash(relBack)+"\n"), 0o644))
 }
 
-func TestACheckoutWithLinkedStorageIsRegisteredWithItsSource(t *testing.T) {
+func TestACheckoutWithLinkedStorageRegistersItsOwnWorktrees(t *testing.T) {
 	t.Parallel()
 	base := canonicalTempDir(t)
 	source, dir := filepath.Join(base, "source"), filepath.Join(base, "workdir")
 	initCommittedRepo(t, source)
 	gittest.NewWorkdir(t, source, dir)
-	commonDir, _, _, ok := gitrepo.CommonRepository(dir)
-	if !ok || commonDir != filepath.Join(source, ".git") {
-		t.Fatalf("shared Git directory = %q, %t", commonDir, ok)
-	}
 	worktree := filepath.Join(base, "worktree")
 	runGit(t, dir, "worktree", "add", "-b", "work", worktree)
+	own, shared := filepath.Join(dir, ".git"), filepath.Join(source, ".git")
 	for checkout, want := range map[string]gitrepo.RegisteredCheckout{
-		source:   {Kind: gitrepo.CheckoutPrimary, AdminDir: filepath.Join(source, ".git")},
-		dir:      {Kind: gitrepo.CheckoutPrimary, AdminDir: filepath.Join(dir, ".git")},
-		worktree: {Kind: gitrepo.CheckoutLinked, AdminDir: filepath.Join(dir, ".git", "worktrees", "worktree")},
+		source:   {Kind: gitrepo.CheckoutPrimary, CommonDir: shared, AdminDir: shared},
+		dir:      {Kind: gitrepo.CheckoutPrimary, CommonDir: own, AdminDir: own},
+		worktree: {Kind: gitrepo.CheckoutLinked, CommonDir: own, AdminDir: filepath.Join(own, "worktrees", "worktree")},
 	} {
 		reg, ok := gitrepo.ContainingRegisteredCheckout(checkout)
-		if !ok || reg.Kind != want.Kind || reg.CommonDir != commonDir || reg.AdminDir != want.AdminDir {
+		if !ok || reg.Kind != want.Kind || reg.CommonDir != want.CommonDir || reg.AdminDir != want.AdminDir {
 			t.Fatalf("%s: got (%+v, %t)", checkout, reg, ok)
+		}
+		if repo, ok := gitrepo.Discover(checkout); !ok || repo.CommonDir != shared {
+			t.Fatalf("%s: storage = %q, %t", checkout, repo.CommonDir, ok)
 		}
 	}
 }

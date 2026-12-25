@@ -18,6 +18,7 @@ const (
 )
 
 // RegisteredCheckout records a verified checkout registration and its filesystem identities.
+// CommonDir is Repo.RegistryDir, which Git calls the common directory.
 type RegisteredCheckout struct {
 	Kind             CheckoutKind
 	Root             string
@@ -29,7 +30,7 @@ type RegisteredCheckout struct {
 	WorktreeIdentity string
 }
 
-// CommonRepository resolves the canonical shared Git directory for a working tree or bare repository.
+// CommonRepository resolves the canonical Repo.RegistryDir for a working tree or bare repository.
 func CommonRepository(dir string) (commonDir, primaryRoot string, bare, ok bool) {
 	if strings.TrimSpace(dir) == "" {
 		return "", "", false, false
@@ -38,8 +39,8 @@ func CommonRepository(dir string) (commonDir, primaryRoot string, bare, ok bool)
 	if canon == "" {
 		return "", "", false, false
 	}
-	if repo, found := Discover(canon); found && repo.CommonDir != "" {
-		commonCanon := CanonicalDir(repo.CommonDir)
+	if repo, found := Discover(canon); found && repo.RegistryDir != "" {
+		commonCanon := CanonicalDir(repo.RegistryDir)
 		if commonCanon == "" {
 			return "", "", false, false
 		}
@@ -84,11 +85,10 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 	}
 
 	if dotInfo, statErr := os.Stat(dot); statErr == nil && dotInfo.IsDir() {
-		adminCanon := CanonicalDir(dot)
-		if !os.SameFile(dotInfo, commonInfo) && linkedCommonDir(adminCanon) == "" || isMarkedBare(commonCanon) {
+		if !os.SameFile(dotInfo, commonInfo) || isMarkedBare(commonCanon) {
 			return RegisteredCheckout{}, false
 		}
-		resolvedCommon := readCommonDir(adminCanon)
+		resolvedCommon := readRegistryDir(commonCanon)
 		resolvedCommonInfo, commonErr := os.Stat(resolvedCommon)
 		if commonErr != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
 			return RegisteredCheckout{}, false
@@ -99,16 +99,15 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 				return RegisteredCheckout{}, false
 			}
 		}
-		// Git takes a checkout with a Git directory of its own for the primary one,
-		// also when the storage in it is linked.
+		id := entryIdentity(commonCanon)
 		return RegisteredCheckout{
 			Kind:             CheckoutPrimary,
 			Root:             candidateCanon,
-			AdminDir:         adminCanon,
+			AdminDir:         commonCanon,
 			CommonDir:        commonCanon,
 			Available:        true,
-			CommonIdentity:   entryIdentity(commonCanon),
-			AdminIdentity:    entryIdentity(adminCanon),
+			CommonIdentity:   id,
+			AdminIdentity:    id,
 			WorktreeIdentity: entryIdentity(candidateCanon),
 		}, true
 	}
@@ -132,22 +131,22 @@ func VerifyRegisteredCheckout(commonDir, candidateDir string) (RegisteredCheckou
 	if err != nil || !adminInfo.IsDir() {
 		return RegisteredCheckout{}, false
 	}
-	commondirFile := filepath.Join(adminCanon, "commondir")
-	if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
-		return RegisteredCheckout{}, false
-	}
-	resolvedCommon := readCommonDir(adminCanon)
-	resolvedCommonInfo, err := os.Stat(resolvedCommon)
-	if err != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
-		return RegisteredCheckout{}, false
-	}
-
-	worktreesParentInfo, err := os.Stat(filepath.Join(readRegistryDir(adminCanon), "worktrees"))
+	worktreesParentInfo, err := os.Stat(filepath.Join(commonCanon, "worktrees"))
 	if err != nil || !worktreesParentInfo.IsDir() {
 		return RegisteredCheckout{}, false
 	}
 	adminParentInfo, err := os.Stat(filepath.Dir(adminCanon))
 	if err != nil || !os.SameFile(worktreesParentInfo, adminParentInfo) || os.SameFile(adminInfo, worktreesParentInfo) {
+		return RegisteredCheckout{}, false
+	}
+
+	commondirFile := filepath.Join(adminCanon, "commondir")
+	if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
+		return RegisteredCheckout{}, false
+	}
+	resolvedCommon := readRegistryDir(adminCanon)
+	resolvedCommonInfo, err := os.Stat(resolvedCommon)
+	if err != nil || !os.SameFile(resolvedCommonInfo, commonInfo) {
 		return RegisteredCheckout{}, false
 	}
 
@@ -267,7 +266,7 @@ func matchAdminDirByReversePointer(commonCanon, listedPath string) (string, bool
 		if info, lstatErr := os.Lstat(commondirFile); lstatErr != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		resolvedCommon := readCommonDir(adminDir)
+		resolvedCommon := readRegistryDir(adminDir)
 		resolvedInfo, statErr := os.Stat(resolvedCommon)
 		if statErr != nil || !os.SameFile(resolvedInfo, commonInfo) {
 			continue
@@ -395,10 +394,10 @@ func ContainingRegisteredCheckout(path string) (RegisteredCheckout, bool) {
 		return RegisteredCheckout{}, false
 	}
 	repo, ok := Discover(dir)
-	if !ok || repo.Root == "" || repo.CommonDir == "" {
+	if !ok || repo.Root == "" || repo.RegistryDir == "" {
 		return RegisteredCheckout{}, false
 	}
-	commonCanon := CanonicalDir(repo.CommonDir)
+	commonCanon := CanonicalDir(repo.RegistryDir)
 	if commonCanon == "" || isMarkedBare(commonCanon) {
 		return RegisteredCheckout{}, false
 	}

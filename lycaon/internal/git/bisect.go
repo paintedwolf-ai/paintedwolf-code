@@ -213,98 +213,114 @@ func WriteBisect(ctx context.Context, dir string, files map[string]string, appen
 	return nil
 }
 
-// ClearBisect removes every session file and ref.
-func ClearBisect(ctx context.Context, dir string) error {
+// ClearBisect removes every session file and ref. It returns the marks it deleted,
+// also with an error.
+func ClearBisect(ctx context.Context, dir string) ([]BisectMark, error) {
 	release, err := gitlease.Repository(ctx, dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
-	if !clearBisectRefsFast(dir) {
+	deleted, cleared := clearBisectRefsFast(dir)
+	if !cleared {
 		marks, err := BisectMarks(ctx, dir)
 		if err != nil {
-			return err
+			return deleted, err
 		}
 		for _, mark := range marks {
 			if _, err := restoreGit(ctx, dir, hermeticOpts(0), "update-ref", "--no-deref", "-d", mark.Ref); err != nil {
-				return err
+				return deleted, err
 			}
+			deleted = append(deleted, mark)
 		}
 	}
 	for _, name := range bisectFiles {
 		path, err := bisectPath(ctx, dir, name)
 		if err != nil {
-			return err
+			return deleted, err
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return deleted, err
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
 // clearBisectRefsAfterReadDir is an optional test hook invoked between
 // enumerating refs/bisect and removing its entries.
 var clearBisectRefsAfterReadDir func()
 
-func clearBisectRefsFast(dir string) bool {
+// clearBisectRefsFast deletes loose marks without Git. cleared is false if Git has to
+// delete what is left.
+func clearBisectRefsFast(dir string) (deleted []BisectMark, cleared bool) {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok || repo.CommonDir == "" {
-		return false
+		return nil, false
 	}
 	if hasBisect, err := packedRefsHasBisect(repo.CommonDir); err != nil || hasBisect {
-		return false
+		return nil, false
 	}
 	storage, err := os.OpenRoot(repo.WorktreeStorageDir())
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer func() { _ = storage.Close() }()
 	refsInfo, err := storage.Lstat("refs")
 	if errors.Is(err, fs.ErrNotExist) {
-		return true
+		return nil, true
 	}
 	if err != nil || !refsInfo.IsDir() {
-		return false
+		return nil, false
 	}
 	bisectRel := filepath.Join("refs", "bisect")
 	bisectInfo, err := storage.Lstat(bisectRel)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true
+		return nil, true
 	}
 	if err != nil || !bisectInfo.IsDir() {
-		return false
+		return nil, false
 	}
 	bisectRoot, err := storage.OpenRoot(bisectRel)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer func() { _ = bisectRoot.Close() }()
 	bisectDir, err := bisectRoot.Open(".")
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer func() { _ = bisectDir.Close() }()
 	openedInfo, err := bisectDir.Stat()
 	if err != nil || !openedInfo.IsDir() || !os.SameFile(bisectInfo, openedInfo) {
-		return false
+		return nil, false
 	}
 	entries, err := bisectDir.ReadDir(-1)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	if clearBisectRefsAfterReadDir != nil {
 		clearBisectRefsAfterReadDir()
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
-			return false
-		}
-		if err := bisectRoot.Remove(entry.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false
+		// Git refuses to delete a mark that another command has locked.
+		if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), ".lock") {
+			return nil, false
 		}
 	}
-	return true
+	for _, entry := range entries {
+		object, err := bisectRoot.ReadFile(entry.Name())
+		if err == nil {
+			err = bisectRoot.Remove(entry.Name())
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return deleted, false
+		}
+		deleted = append(deleted, BisectMark{Ref: "refs/bisect/" + entry.Name(), Object: trimGitSpace(object)})
+	}
+	return deleted, true
 }
 
 // NextBisect chooses the next commit with Git's own bisection order. A

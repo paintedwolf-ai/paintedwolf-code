@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -26,7 +27,7 @@ type Repo struct {
 	// CommonDir holds refs, objects, and configuration shared by worktrees.
 	CommonDir string
 	// RegistryDir is the Git directory in which Git registers worktrees made from here.
-	// It is not CommonDir where the storage is linked.
+	// Git calls it the common directory. It is not CommonDir where the storage is linked.
 	RegistryDir string
 }
 
@@ -345,6 +346,31 @@ func readRegistryDir(gitDir string) string {
 	return CommonDirFromPointer(gitDir, line)
 }
 
+// storageParts are the parts of a Git directory that git-new-workdir links to another one.
+var storageParts = []string{"config", "info", "objects", "packed-refs", "refs"}
+
+// PartsNotLinkedWith lists the parts of the storage of gitDir that do not link to the
+// same directory as part does.
+func PartsNotLinkedWith(gitDir, part string) []string {
+	if !slices.Contains(storageParts, part) {
+		return nil
+	}
+	target := func(name string) string {
+		link, err := os.Readlink(filepath.Join(gitDir, name))
+		if err != nil {
+			return ""
+		}
+		return filepath.Dir(resolveAgainst(gitDir, link))
+	}
+	var others []string
+	for _, name := range storageParts {
+		if name != part && target(name) != target(part) {
+			others = append(others, name)
+		}
+	}
+	return others
+}
+
 // linkedCommonDir returns the Git directory that holds the storage of gitDir, or "" when
 // gitDir has its own. git-new-workdir links each part to the same name in that directory.
 func linkedCommonDir(gitDir string) string {
@@ -352,7 +378,7 @@ func linkedCommonDir(gitDir string) string {
 		return ""
 	}
 	common := ""
-	for _, name := range []string{"config", "info", "objects", "packed-refs", "refs"} {
+	for _, name := range storageParts {
 		link, err := os.Readlink(filepath.Join(gitDir, name))
 		if err != nil {
 			return ""

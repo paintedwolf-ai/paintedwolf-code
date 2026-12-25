@@ -179,7 +179,7 @@ func (b *bisect) start() (int, error) {
 		}
 	}
 	if b.state.Active {
-		if err := git.ClearBisect(b.ctx, b.root); err != nil {
+		if _, err := git.ClearBisect(b.ctx, b.root); err != nil {
 			return 0, err
 		}
 	}
@@ -389,13 +389,11 @@ func (b *bisect) reset(commit string) (int, error) {
 			return 0, nil
 		}
 		b.effects = true
-		if err := git.ClearBisect(b.ctx, b.root); err != nil {
-			return 0, err
-		}
-		for _, mark := range marks {
+		deleted, err := git.ClearBisect(b.ctx, b.root)
+		for _, mark := range deleted {
 			fmt.Fprintf(b.out, "Deleted %s (was %s).\n", mark.Ref, mark.Object)
 		}
-		return 0, nil
+		return 0, err
 	}
 	target := b.state.Start
 	if commit != "" {
@@ -409,7 +407,8 @@ func (b *bisect) reset(commit string) (int, error) {
 		return status, err
 	}
 	b.effects = true
-	return 0, git.ClearBisect(b.ctx, b.root)
+	_, err := git.ClearBisect(b.ctx, b.root)
+	return 0, err
 }
 
 func (b *bisect) log() (int, error) {
