@@ -448,10 +448,6 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 	if err != nil {
 		item = Review{Intent: in, State: ReviewFailed, Reason: relation.ReasonCannotValidateSource}
 	}
-	targets, err := target(in)
-	if err != nil {
-		return ErrUnavailable
-	}
 	if err := r.access(ctx, true, func(tx *sql.Tx) error {
 		if item.State == ReviewReady {
 			b, err := json.Marshal(item)
@@ -478,7 +474,7 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 			return err
 		}
 		if item.State == ReviewReady {
-			if _, err := tx.ExecContext(ctx, "UPDATE reviews SET state=? WHERE owner=? AND plan<>? AND state=? AND EXISTS(SELECT 1 FROM json_each(reviews.target) AS old JOIN json_each(?) AS new ON old.value=new.value)", ReviewCanceled, r.entry.Key, in.PlanID, ReviewReady, targets); err != nil {
+			if err := r.cancelOlderOverlappingReady(ctx, tx, in.PlanID); err != nil {
 				return err
 			}
 		}
@@ -503,20 +499,49 @@ func failedRead(err error) bool {
 	return err != nil && (!shell.Decided(err) || shell.Kind(err).IsUndecided())
 }
 
-// replaced reports whether a newer proposal for the same target took the place
-// of this one.
+// replaced reports whether a newer proposal that shares any target took the
+// place of this one, regardless of target order.
 func replaced(ctx context.Context, tx *sql.Tx, plan string) (bool, error) {
 	replacing, err := jsonList(ReviewStateReplacingValues())
 	if err != nil {
 		return false, err
 	}
 	var found bool
-	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews AS mine JOIN reviews AS newer USING(owner,target) WHERE mine.plan=? AND newer.rowid>mine.rowid AND newer.state IN (SELECT value FROM json_each(?)))", plan, replacing).Scan(&found)
+	err = tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM reviews AS mine
+			JOIN reviews AS newer ON newer.owner = mine.owner
+			WHERE mine.plan = ?
+				AND newer.rowid > mine.rowid
+				AND newer.state IN (SELECT value FROM json_each(?))
+				AND EXISTS(
+					SELECT 1 FROM json_each(mine.target) AS a
+					JOIN json_each(newer.target) AS b ON a.value = b.value
+				)
+		)`, plan, replacing).Scan(&found)
 	return found, err
 }
 
+// cancelOlderOverlappingReady cancels older ready proposals that share any
+// target with plan, using the same overlap and age rule as replaced.
+func (r *Reviews) cancelOlderOverlappingReady(ctx context.Context, tx *sql.Tx, plan string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE reviews SET state = ?
+		WHERE owner = ?
+			AND state = ?
+			AND rowid < (SELECT rowid FROM reviews WHERE owner = ? AND plan = ?)
+			AND EXISTS(
+				SELECT 1 FROM json_each(reviews.target) AS old
+				JOIN json_each((SELECT target FROM reviews WHERE owner = ? AND plan = ?)) AS cur
+				ON old.value = cur.value
+			)`,
+		ReviewCanceled, r.entry.Key, ReviewReady, r.entry.Key, plan, r.entry.Key, plan)
+	return err
+}
+
 // save records a decision or its outcome and returns the proposal in the state
-// it was given. One that goes back to ready is canceled when it was replaced.
+// it was given. One that goes back to ready is canceled when it was replaced,
+// and otherwise cancels any older overlapping ready proposals.
 func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) (Review, error) {
 	err := r.access(ctx, true, func(tx *sql.Tx) error {
 		if item.State == ReviewReady && from == ReviewApplying {
@@ -528,7 +553,13 @@ func (r *Reviews) save(ctx context.Context, item Review, from ReviewState) (Revi
 				item.State = ReviewCanceled
 			}
 		}
-		return r.update(ctx, tx, item, from)
+		if err := r.update(ctx, tx, item, from); err != nil {
+			return err
+		}
+		if item.State == ReviewReady && from == ReviewApplying {
+			return r.cancelOlderOverlappingReady(ctx, tx, item.Intent.PlanID)
+		}
+		return nil
 	})
 	if err != nil {
 		return Review{}, err

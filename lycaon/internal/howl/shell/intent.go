@@ -93,7 +93,9 @@ func lookupSourceDigests(ctx context.Context, lease *Lease, snapshotID, table st
 		noDigest = append(noDigest, id)
 	}
 	if len(matched) == 0 {
-		return nil, unmatched("no_target_matched")
+		missing := slices.Clone(ids)
+		slices.Sort(missing)
+		return nil, &IntentOutcomeError{State: "refused", Reason: "no_target_matched", UnmatchedTargets: missing}
 	}
 	if len(matched) != len(wanted) {
 		var missing []string
@@ -299,12 +301,9 @@ func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, bas
 	item.Rename = renames
 	digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "rename_requests", item.Targets())
 	if err != nil {
-		if !item.PreviewOnly {
-			return nil, err
-		}
-	} else {
-		item.SourceDigests = digests
+		return nil, err
 	}
+	item.SourceDigests = digests
 	return []relation.Intent{item}, nil
 }
 
@@ -355,7 +354,7 @@ func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, b
 	item.PreviewOnly = previewFlag
 	item.Retarget = retargets
 	digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "retarget_requests", siteIDs)
-	if err != nil && !item.PreviewOnly {
+	if err != nil {
 		return nil, err
 	}
 	item.SourceDigests = digests

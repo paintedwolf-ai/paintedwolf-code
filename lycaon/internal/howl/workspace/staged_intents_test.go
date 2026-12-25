@@ -30,6 +30,7 @@ type intentTestSource struct {
 	defs    map[string]intentDef
 	calls   map[string]intentCall
 	onDisk  bool
+	loadErr error
 }
 
 type intentDef struct {
@@ -80,6 +81,9 @@ func (s *intentTestSource) digest(rel string) string {
 }
 
 func (s *intentTestSource) Load(_ context.Context, tables []string) (relation.Snapshot, error) {
+	if s.loadErr != nil {
+		return relation.Snapshot{}, s.loadErr
+	}
 	out := relation.Snapshot{ID: s.snapID, Tables: map[string][][]any{}}
 	for _, p := range slices.Sorted(maps.Keys(s.files)) {
 		for _, rel := range []string{"files", "definitions", "calls"} {
@@ -1176,12 +1180,27 @@ func TestStagedIntentsOneGoodOneStaleIDAndMissingDigest(t *testing.T) {
 		t.Fatalf("one good + one stale err = %v (out=%+v), want unmatched_targets [def-stale]", err, out)
 	}
 
-	// 2. Zero matching IDs yields no_target_matched with no partial list.
+	// 2. Zero matching IDs yields no_target_matched and names the unmatched IDs.
 	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-stale','Stale2')")
 	out = nil
-	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "no_target_matched" || len(out.UnmatchedTargets) != 0 {
-		t.Fatalf("all stale err = %v (out=%+v), want no_target_matched", err, out)
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "no_target_matched" || !slices.Equal(out.UnmatchedTargets, []string{"def-stale"}) {
+		t.Fatalf("all stale err = %v (out=%+v), want no_target_matched [def-stale]", err, out)
 	}
+
+	// 2b. Preview with one good + one stale ID names the stale ID just like a direct edit.
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('snap-v1','def-alpha','Alpha2',1),('snap-v1','def-stale','Stale2',1)")
+	out = nil
+	if !errors.As(err, &out) || shell.Kind(err) != shell.EditRequestRefused || out.Reason != "unmatched_targets" || !slices.Equal(out.UnmatchedTargets, []string{"def-stale"}) {
+		t.Fatalf("preview one good + one stale err = %v (out=%+v), want unmatched_targets [def-stale]", err, out)
+	}
+
+	// 2c. Preview with an unreadable source returns the read error rather than masking it.
+	h.src.loadErr = shell.Classify(shell.Unreadable, errors.New("temporary source read failure"))
+	_, err = run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('snap-v1','def-alpha','Alpha2',1)")
+	if err == nil || shell.Kind(err) != shell.Unreadable {
+		t.Fatalf("preview unreadable source err = %v (kind=%s), want Unreadable", err, shell.Kind(err))
+	}
+	h.src.loadErr = nil
 
 	// 3. Matched ID whose file has no digest is incomplete_inventory, not a missing ID.
 	testutil.FailErr(t, "remove beta.go", os.Remove(filepath.Join(h.src.rootDir, "beta.go")))
@@ -1271,4 +1290,164 @@ func TestStagedIntentsPartialTwoFileWrite(t *testing.T) {
 	if !strings.Contains(string(finalMain), "Alpha2") {
 		t.Fatalf("follow-up rename did not apply to main.go: %q", finalMain)
 	}
+}
+
+func TestStagedIntentsPartialTwoFileWriteViaApplyRequests(t *testing.T) {
+	var h *stagedIntentHarness
+	h = newStagedIntentHarness(t, func(Publish) Publish {
+		return func(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
+			if err := prepared(bases); err != nil {
+				return nil, err
+			}
+			byFile := map[string][]relation.Hunk{}
+			for _, hk := range p.Hunks {
+				byFile[hk.Path] = append(byFile[hk.Path], hk)
+			}
+			paths := slices.Sorted(maps.Keys(byFile))
+			first := paths[0]
+			raw, err := os.ReadFile(filepath.Join(h.src.rootDir, first))
+			if err != nil {
+				return nil, err
+			}
+			hunks := byFile[first]
+			slices.SortFunc(hunks, func(a, b relation.Hunk) int { return b.Start - a.Start })
+			for _, hk := range hunks {
+				raw = append(raw[:hk.Start], append([]byte(hk.Replacement), raw[hk.End:]...)...)
+			}
+			if err := os.WriteFile(filepath.Join(h.src.rootDir, first), raw, 0o600); err != nil {
+				return nil, err
+			}
+			return []FileResult{FileSaved, FileNotSaved}, ErrSourceChanged
+		}
+	})
+
+	// 1. Preview a 2-file rename plan.
+	st, r := h.openStaged(t, "preview-two-file")
+	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) VALUES('snap-v1','def-alpha','Alpha2',1),('snap-v1','def-beta','Beta2',1)")
+	closeReader(t, r)
+	testutil.FailErr(t, "close preview stage", st.Close())
+	plans, err := h.reviews.List(t.Context())
+	testutil.FailErr(t, "list preview", err)
+	if len(plans) != 1 || plans[0].State != ReviewReady {
+		t.Fatalf("expected 1 ready plan, got %+v", plans)
+	}
+
+	// 2. Apply via apply_requests in a later call: partial write reports SavedFiles/UnsavedFiles.
+	applyIn := relation.Intent{
+		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 2},
+		RootID:      h.entry.Key,
+		OperationID: "apply-partial",
+		Apply:       &relation.Apply{PlanID: plans[0].Intent.PlanID, Digest: plans[0].Digest},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+
+	firstErr := enqueueOne(t.Context(), h.reviews, applyIn)
+	var out *shell.IntentOutcomeError
+	if !errors.As(firstErr, &out) || shell.Kind(firstErr) != shell.EditRequestRefused || out.State != "partial" {
+		t.Fatalf("first apply err = %v (kind=%s, out=%+v), want partial EditRequestRefused", firstErr, shell.Kind(firstErr), out)
+	}
+	if !slices.Equal(out.SavedFiles, []string{"beta.go"}) || !slices.Equal(out.UnsavedFiles, []string{"main.go"}) {
+		t.Fatalf("first apply saved=%v unsaved=%v, want [beta.go]/[main.go]", out.SavedFiles, out.UnsavedFiles)
+	}
+
+	// 3. Replaying the same apply_requests after a full restart preserves SavedFiles/UnsavedFiles.
+	h.reopen(t, true)
+	replayErr := enqueueOne(t.Context(), h.reviews, applyIn)
+	out = nil
+	if !errors.As(replayErr, &out) || shell.Kind(replayErr) != shell.EditRequestRefused || out.State != "partial" {
+		t.Fatalf("replayed apply err = %v (kind=%s, out=%+v), want partial EditRequestRefused", replayErr, shell.Kind(replayErr), out)
+	}
+	if !slices.Equal(out.SavedFiles, []string{"beta.go"}) || !slices.Equal(out.UnsavedFiles, []string{"main.go"}) {
+		t.Fatalf("replayed apply saved=%v unsaved=%v, want [beta.go]/[main.go]", out.SavedFiles, out.UnsavedFiles)
+	}
+}
+
+func TestOverlappingPlansNewerAlwaysWinsAndApplyingReturnToReady(t *testing.T) {
+	ctx := t.Context()
+	makeIntent := func(t *testing.T, key, op string, renames []relation.Rename) relation.Intent {
+		t.Helper()
+		in := relation.Intent{
+			Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+			RootID:      key,
+			OperationID: op,
+			SnapshotID:  "snap-v1",
+			PreviewOnly: true,
+			Rename:      renames,
+		}
+		id, _, err := in.Outbox()
+		testutil.FailErr(t, "outbox "+op, err)
+		in.PlanID = id
+		return in
+	}
+
+	// 1. Older plan for [B, A] waits on failed read, newer plan for [A] becomes ready,
+	// then older plan finishes read -> older is canceled, newer stays ready.
+	t.Run("older_pending_loses_to_newer_ready", func(t *testing.T) {
+		h := newStagedIntentHarness(t, nil)
+		failFirst := true
+		origPropose := h.reviews.propose
+		h.reviews.propose = func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
+			if failFirst && len(in.Rename) == 2 {
+				failFirst = false
+				return relation.Preview{}, nil, ErrBusy
+			}
+			return origPropose(ctx, in)
+		}
+		older := makeIntent(t, h.entry.Key, "older-ba", []relation.Rename{{DefinitionID: "def-beta", NewName: "B2"}, {DefinitionID: "def-alpha", NewName: "A2"}})
+		newer := makeIntent(t, h.entry.Key, "newer-a", []relation.Rename{{DefinitionID: "def-alpha", NewName: "A3"}})
+		if err := enqueueOne(ctx, h.reviews, older); !errors.Is(err, ErrBusy) {
+			t.Fatalf("expected older plan to stay pending on ErrBusy, got %v", err)
+		}
+		testutil.FailErr(t, "enqueue newer", enqueueOne(ctx, h.reviews, newer))
+		testutil.FailErr(t, "retry older", enqueueOne(ctx, h.reviews, older))
+		gotOlder, err := h.reviews.get(ctx, older.PlanID)
+		testutil.FailErr(t, "get older", err)
+		gotNewer, err := h.reviews.get(ctx, newer.PlanID)
+		testutil.FailErr(t, "get newer", err)
+		if gotOlder.State != ReviewCanceled || gotNewer.State != ReviewReady {
+			t.Fatalf("older=%s newer=%s, want canceled / ready", gotOlder.State, gotNewer.State)
+		}
+	})
+
+	// 2. Older plan for [A, B] is ready, newer plan for [B] becomes ready -> older is canceled.
+	t.Run("newer_ready_cancels_older_overlapping", func(t *testing.T) {
+		h := newStagedIntentHarness(t, nil)
+		older := makeIntent(t, h.entry.Key, "older-ab", []relation.Rename{{DefinitionID: "def-alpha", NewName: "A2"}, {DefinitionID: "def-beta", NewName: "B2"}})
+		newer := makeIntent(t, h.entry.Key, "newer-b", []relation.Rename{{DefinitionID: "def-beta", NewName: "B3"}})
+		testutil.FailErr(t, "enqueue older", enqueueOne(ctx, h.reviews, older))
+		testutil.FailErr(t, "enqueue newer", enqueueOne(ctx, h.reviews, newer))
+		gotOlder, err := h.reviews.get(ctx, older.PlanID)
+		testutil.FailErr(t, "get older", err)
+		gotNewer, err := h.reviews.get(ctx, newer.PlanID)
+		testutil.FailErr(t, "get newer", err)
+		if gotOlder.State != ReviewCanceled || gotNewer.State != ReviewReady {
+			t.Fatalf("older=%s newer=%s, want canceled / ready", gotOlder.State, gotNewer.State)
+		}
+	})
+
+	// 3. Returning from applying -> ready cancels older overlapping ready plan, and is
+	// canceled when a newer overlapping ready plan exists.
+	t.Run("applying_return_to_ready_respects_order", func(t *testing.T) {
+		h := newStagedIntentHarness(t, nil)
+		p1 := makeIntent(t, h.entry.Key, "p1-ab", []relation.Rename{{DefinitionID: "def-alpha", NewName: "A2"}, {DefinitionID: "def-beta", NewName: "B2"}})
+		p2 := makeIntent(t, h.entry.Key, "p2-b", []relation.Rename{{DefinitionID: "def-beta", NewName: "B3"}})
+		testutil.FailErr(t, "enqueue p1", enqueueOne(ctx, h.reviews, p1))
+		item1, err := h.reviews.get(ctx, p1.PlanID)
+		testutil.FailErr(t, "get p1", err)
+		item1.State = ReviewApplying
+		item1, err = h.reviews.save(ctx, item1, ReviewReady)
+		testutil.FailErr(t, "p1 applying", err)
+		testutil.FailErr(t, "enqueue p2", enqueueOne(ctx, h.reviews, p2))
+		// p1 returns from applying -> ready while newer p2 is ready: p1 must become canceled.
+		item1.State = ReviewReady
+		item1, err = h.reviews.save(ctx, item1, ReviewApplying)
+		testutil.FailErr(t, "p1 return to ready", err)
+		gotP2, err := h.reviews.get(ctx, p2.PlanID)
+		testutil.FailErr(t, "get p2", err)
+		if item1.State != ReviewCanceled || gotP2.State != ReviewReady {
+			t.Fatalf("p1=%s p2=%s, want canceled / ready", item1.State, gotP2.State)
+		}
+	})
 }

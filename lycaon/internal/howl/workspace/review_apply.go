@@ -158,7 +158,13 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 			return err
 		}
 		if hasPrior && prior.State != ReviewPending && prior.State != ReviewApplying {
-			out = applyClaim{kind: applyAlreadyTerminal, receipt: prior}
+			var target Review
+			if in.Apply.PlanID != "" {
+				if tp, hasTarget, getErr := r.getInTx(ctx, tx, in.Apply.PlanID); getErr == nil && hasTarget && tp.ClaimedBy == in.PlanID {
+					target = tp
+				}
+			}
+			out = applyClaim{kind: applyAlreadyTerminal, receipt: prior, target: target}
 			return nil
 		}
 		if in.Apply.PlanID == "" || in.Apply.Digest == "" {
@@ -292,7 +298,7 @@ func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targ
 	if applyErr == nil && state == ReviewApplied {
 		return nil
 	}
-	return durableOutcomeError(in.Apply.PlanID, rec, applyErr)
+	return durableOutcomeError(in.Apply.PlanID, targetOutcome, applyErr)
 }
 
 func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
@@ -307,6 +313,9 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 	case applyAlreadyTerminal:
 		if claim.receipt.State == ReviewApplied {
 			return nil
+		}
+		if claim.target.Intent.PlanID != "" && claim.target.ClaimedBy == in.PlanID {
+			return durableOutcomeError(in.Apply.PlanID, claim.target, nil)
 		}
 		return durableOutcomeError(in.Apply.PlanID, claim.receipt, nil)
 	case applyRefusedNow:
