@@ -150,9 +150,10 @@ func TestQuitReleasesEverythingWhileWorkIsHeld(t *testing.T) {
 			t.Cleanup(func() { _ = app.Close() })
 			ended := start(t, app, cfg.TestSecretMatcher)
 
+			names := app.resources.lifecycle.Tracked(resourcelifecycle.DeviceScope())
 			var open []string
 			if name == stuckRead {
-				open = []string{"worktree-inventory-join"}
+				open = staysOpen(names, []string{"worktree-inventory-join"})
 			}
 			if err := app.Close(); (err != nil) != (len(open) != 0) {
 				t.Errorf("close = %v, want an error only for %v", err, open)
@@ -232,6 +233,20 @@ func TestALateResourceCostsNoOtherItsRelease(t *testing.T) {
 	testutil.FailErr(t, "close again", app.Close())
 }
 
+// staysOpen returns the names that a release leaves open while held do not end.
+func staysOpen(names, held []string) []string {
+	var open []string
+	for _, name := range names {
+		users := resourceUsers[name]
+		if slices.Contains(held, name) || slices.ContainsFunc(open, func(user string) bool {
+			return slices.Contains(users, user) || slices.Contains(users, resourcelifecycle.AnyResource)
+		}) {
+			open = append(open, name)
+		}
+	}
+	return open
+}
+
 func releaseWhileHeld(t *testing.T, cfg configuration.Config, names, held []string) {
 	releaseCtx, end := context.WithCancel(t.Context())
 	defer end()
@@ -247,15 +262,7 @@ func releaseWhileHeld(t *testing.T, cfg configuration.Config, names, held []stri
 	app := buildWithServers(t, cfg)
 	defer func() { _ = app.Close() }()
 
-	var want []string
-	for _, name := range names {
-		users := resourceUsers[name]
-		if slices.Contains(held, name) || slices.ContainsFunc(want, func(open string) bool {
-			return slices.Contains(users, open) || slices.Contains(users, resourcelifecycle.AnyResource)
-		}) {
-			want = append(want, name)
-		}
-	}
+	want := staysOpen(names, held)
 	if err := app.resources.Close(releaseCtx); err == nil {
 		t.Error("the release hid the open resources")
 	}

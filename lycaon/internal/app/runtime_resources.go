@@ -75,7 +75,7 @@ func (r *runtimeResources) Track(name string, order int, cleanup func(context.Co
 
 // trackReads cancels background reads early and joins them after the sweeps, just before the
 // store closes. A read stuck in the filesystem cannot be cancelled. Once its context has ended it
-// starts no program and no transaction, so it holds nothing back.
+// starts no program and no transaction, so it holds back only what protects running work.
 func (r *runtimeResources) trackReads(name string, reads interface {
 	Stop()
 	Close(context.Context) error

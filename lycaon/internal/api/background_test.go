@@ -172,3 +172,34 @@ func TestWaitForBackgroundReturnsContextErrWhenWorkNeverSettles(t *testing.T) {
 		t.Fatalf("outbox Wait calls = %d, want >= 20 before cancellation", got)
 	}
 }
+
+// failingOutbox cannot deliver, as after the store has closed.
+type failingOutbox struct {
+	stubEventOutbox
+	admit func(context.Context)
+}
+
+func (o *failingOutbox) Wait(ctx context.Context) error {
+	if o.calls.Add(1) == 1 {
+		o.admit(ctx)
+	}
+	return errors.New("cannot deliver")
+}
+
+func TestWaitForBackgroundJoinsTheRestWhenEventsCannotBeDelivered(t *testing.T) {
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	var ended atomic.Bool
+	s := &Server{}
+	s.eventOutbox = &failingOutbox{admit: func(ctx context.Context) {
+		s.background.Go(ctx, func(context.Context) { entered <- struct{}{}; <-release; ended.Store(true) })
+	}}
+	t.Cleanup(func() { s.StopBackground(context.Background()) })
+	drained := make(chan error, 1)
+	go func() { drained <- s.WaitForBackground(t.Context()) }()
+	testutil.Receive(t, "admitted work", entered)
+	close(release)
+	testutil.FailErr(t, "wait for background", testutil.Receive(t, "drain", drained))
+	if !ended.Load() {
+		t.Fatal("the drain returned before the work it had to join")
+	}
+}

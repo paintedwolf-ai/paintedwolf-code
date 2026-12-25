@@ -27,7 +27,7 @@ func TestShutdownHoldsBackOnlyWhatAnOpenResourceUses(t *testing.T) {
 				testutil.FailErr(t, "track "+name, registry.Track(scope, name, i, func(ctx context.Context, _ Scope) error {
 					if name == held {
 						endOwn()
-						<-ctx.Done()
+						return context.Canceled
 					}
 					return ctx.Err()
 				}))
@@ -43,6 +43,38 @@ func TestShutdownHoldsBackOnlyWhatAnOpenResourceUses(t *testing.T) {
 				t.Fatalf("left open %v, want %v", left, want)
 			}
 		})
+	}
+}
+
+// The release's time ends while a resource closes. The resource goes on in the
+// reserve, and what it uses closes after it.
+func TestShutdownFinishesWhatItsTimeCutShort(t *testing.T) {
+	registry, scope := New(), DeviceScope()
+	own, endOwn := context.WithCancel(t.Context())
+	defer endOwn()
+	var closed []string
+	testutil.FailErr(t, "track the late resource", registry.Track(scope, "late", 1, func(ctx context.Context, _ Scope) error {
+		if own.Err() == nil {
+			endOwn()
+			<-ctx.Done()
+		}
+		if ctx.Err() == nil {
+			closed = append(closed, "late")
+		}
+		return ctx.Err()
+	}))
+	testutil.FailErr(t, "track what it uses", registry.Track(scope, "used", 2, func(context.Context, Scope) error {
+		closed = append(closed, "used")
+		return nil
+	}))
+	testutil.FailErr(t, "shut down", registry.Shutdown(own, scope, Shutdown{
+		Users: map[string][]string{"used": {"late"}},
+		Reserve: func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(t.Context())
+		},
+	}))
+	if want := []string{"late", "used"}; !slices.Equal(closed, want) || len(registry.Tracked(scope)) != 0 {
+		t.Fatalf("closed %v, want %v; left open %v", closed, want, registry.Tracked(scope))
 	}
 }
 

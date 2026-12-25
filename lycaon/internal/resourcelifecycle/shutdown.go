@@ -23,8 +23,8 @@ type Shutdown struct {
 }
 
 // Shutdown releases scope in order. When ctx ends, the resources that remain
-// close beside each other within the reserve: one that does not end takes no
-// time from another.
+// close beside each other within the reserve, the one that ctx cut short among
+// them: one that does not end takes no time from another.
 func (r *Registry) Shutdown(ctx context.Context, scope Scope, plan Shutdown) error {
 	if r == nil {
 		return nil
@@ -67,7 +67,9 @@ type shutdownRun struct {
 
 type closing struct {
 	entry entry
-	done  chan struct{}
+	// ctx is the time the cleanup runs in.
+	ctx  context.Context
+	done chan struct{}
 	// took and err are set once done is closed.
 	took time.Duration
 	err  error
@@ -79,21 +81,45 @@ func (s *shutdownRun) close(candidate entry) {
 		s.errs = append(s.errs, fmt.Errorf("%s: kept for %s, which did not end", candidate.name, user))
 		return
 	}
-	ctx := s.time()
-	c := &closing{entry: candidate, done: make(chan struct{})}
+	c := &closing{entry: candidate}
 	s.closing = append(s.closing, c)
-	go func() {
-		defer close(c.done)
-		started := time.Now()
-		c.err = candidate.cleanup(ctx, s.scope)
-		c.took = time.Since(started)
-	}()
+	s.start(c)
 	if s.reserve == nil {
 		select {
 		case <-c.done:
-		case <-ctx.Done():
+		case <-c.ctx.Done():
 		}
 	}
+}
+
+func (s *shutdownRun) start(c *closing) {
+	ctx, done := s.time(), make(chan struct{})
+	c.ctx, c.done = ctx, done
+	go func() {
+		defer close(done)
+		started := time.Now()
+		c.err = c.entry.cleanup(ctx, s.scope)
+		c.took += time.Since(started)
+	}()
+}
+
+// settled reports whether c has returned. A cleanup that the release's own time
+// cut short goes on in the reserve.
+func (s *shutdownRun) settled(c *closing) bool {
+	select {
+	case <-c.done:
+	default:
+		return false
+	}
+	if c.ctx == s.own && cutShort(c.err) && s.time() != s.own && s.time().Err() == nil {
+		s.start(c)
+		return false
+	}
+	return true
+}
+
+func cutShort(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (s *shutdownRun) uses(user, name string) bool {
@@ -105,12 +131,7 @@ func (s *shutdownRun) uses(user, name string) bool {
 func (s *shutdownRun) mustWait(name string) bool {
 	return slices.ContainsFunc(s.waiting, func(e entry) bool { return s.uses(e.name, name) }) ||
 		slices.ContainsFunc(s.closing, func(c *closing) bool {
-			select {
-			case <-c.done:
-				return false
-			default:
-				return s.uses(c.entry.name, name)
-			}
+			return s.uses(c.entry.name, name) && !s.settled(c)
 		})
 }
 
@@ -131,21 +152,20 @@ func (s *shutdownRun) openUser(name string) string {
 
 // ended waits for c while there is time and reports whether nothing of it runs any more.
 func (s *shutdownRun) ended(c *closing) bool {
-	return s.returned(c) && !errors.Is(c.err, context.Canceled) && !errors.Is(c.err, context.DeadlineExceeded)
+	return s.returned(c) && !cutShort(c.err)
 }
 
 func (s *shutdownRun) returned(c *closing) bool {
-	select {
-	case <-c.done:
-		return true
-	default:
+	for !s.settled(c) {
+		select {
+		case <-c.done:
+		case <-s.time().Done():
+			if s.time().Err() != nil {
+				return s.settled(c)
+			}
+		}
 	}
-	select {
-	case <-c.done:
-		return true
-	case <-s.time().Done():
-		return false
-	}
+	return true
 }
 
 func (s *shutdownRun) finish() []entry {
