@@ -1995,7 +1995,11 @@ func (q *Queries) ListRewindOperationsForRecoverySession(ctx context.Context, se
 
 const listRunnablePromptSubmissionIDs = `-- name: ListRunnablePromptSubmissionIDs :many
 SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin IN ('user', 'loop_wake')
+WHERE status = 'queued' AND origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
 ORDER BY session_id, admission_seq
 `
 
@@ -2030,7 +2034,11 @@ SELECT id, session_id, admission_seq, project_id, input_digest, input_json, stat
        error, error_code, created_at, started_at, completed_at, origin,
        COALESCE(submitted_by, '') AS submitted_by
 FROM prompt_submissions
-WHERE session_id = ? AND status = 'queued' AND origin IN ('user', 'loop_wake')
+WHERE session_id = ? AND status = 'queued' AND origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'loop_wake', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+)
 ORDER BY admission_seq
 `
 
