@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/project"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -21,6 +23,15 @@ func (c *savedChat) enter(t *testing.T, stage api.SessionPosture, mode api.Sessi
 	testutil.FailErr(t, "change stage and mode", err)
 	c.sess, err = sessionstore.NewSQL(c.f.Database).Sessions.Get(t.Context(), c.f.Session)
 	testutil.FailErr(t, "session", err)
+}
+
+// restart ends the engine's hold on the databases and starts another engine.
+func (c *savedChat) restart(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "stop the engine", c.service.CloseDatabases())
+	c.service = sessionscope.New(sessionstore.NewSQL(c.f.Database).Sessions)
+	c.service.SetProjects(project.NewSQLRegistry(c.f.Database))
+	c.bind(t)
 }
 
 // proposals opens the folder's proposals with what the source answers.
@@ -128,8 +139,7 @@ func TestProposalsStayInEveryStageAndMode(t *testing.T) {
 			}()
 		}
 	}
-	testutil.FailErr(t, "stop the engine", c.service.CloseDatabases())
-	c.bind(t)
+	c.restart(t)
 	ctx, reviews, _ := c.proposals(t, twoFiles)
 	saved := savedProposals(t, ctx, reviews)
 	for state, plan := range plans {
