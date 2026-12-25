@@ -11,26 +11,43 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 )
 
-// JournalRelPath binds a journal to installation-owned checkpoint storage.
-func JournalRelPath(projectDir, operationID string) (string, error) {
+// JournalRelPaths lists the installation-relative paths where a rewind journal
+// may live: under SavedRootKey first, and under ProjectKey when an earlier
+// version wrote it before the path moved behind a link.
+func JournalRelPaths(projectDir, operationID string) ([]string, error) {
 	id, ok := safeIDSegment(operationID)
 	if !ok || id != operationID || strings.TrimSpace(projectDir) == "" {
-		return "", fmt.Errorf("invalid rewind journal identity")
+		return nil, fmt.Errorf("invalid rewind journal identity")
 	}
-	root := enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsDirName, filepath.Clean(projectDir))
-	return filepath.Join(root, rewindDirName, id, rewindJournalName), nil
+	clean := filepath.Clean(projectDir)
+	saved := enginepaths.SavedRootKey(clean)
+	paths := []string{filepath.Join(enginepaths.SessionCheckpointsDirName, saved, rewindDirName, id, rewindJournalName)}
+	if prior := enginepaths.ProjectKey(clean); prior != saved {
+		paths = append(paths, filepath.Join(enginepaths.SessionCheckpointsDirName, prior, rewindDirName, id, rewindJournalName))
+	}
+	return paths, nil
+}
+
+// JournalRelPath binds a journal to installation-owned checkpoint storage.
+func JournalRelPath(projectDir, operationID string) (string, error) {
+	paths, err := JournalRelPaths(projectDir, operationID)
+	if err != nil {
+		return "", err
+	}
+	return paths[0], nil
 }
 
 func LoadOperationJournal(stateRoot string, op store.RewindOperation) (*Journal, error) {
-	rel, err := JournalRelPath(op.ProjectDir, op.ID)
+	rels, err := JournalRelPaths(op.ProjectDir, op.ID)
 	if err != nil {
 		return nil, err
 	}
-	journal, err := LoadJournal(filepath.Join(stateRoot, rel))
-	if errors.Is(err, os.ErrNotExist) {
-		// Earlier versions kept it under the folder that the root then named.
-		folder := filepath.Join(enginepaths.SessionCheckpointsRootUnder(stateRoot), enginepaths.ProjectKey(op.ProjectDir))
-		journal, err = LoadJournal(filepath.Join(folder, rewindDirName, op.ID, rewindJournalName))
+	var journal *Journal
+	for _, rel := range rels {
+		journal, err = LoadJournal(filepath.Join(stateRoot, rel))
+		if !errors.Is(err, os.ErrNotExist) {
+			break
+		}
 	}
 	if err != nil {
 		return nil, err

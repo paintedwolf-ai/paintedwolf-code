@@ -107,9 +107,19 @@ func (j *Journal) Cleanup(checkpoint *Store) error {
 	if !ok {
 		return fmt.Errorf("invalid rewind cleanup identity")
 	}
+	rels, err := JournalRelPaths(checkpoint.projectDir, id)
+	if err != nil {
+		return fmt.Errorf("invalid rewind cleanup identity")
+	}
 	dir := filepath.Dir(filepath.Clean(j.path))
-	want := filepath.Join(checkpoint.rewindsRoot(), id)
-	if dir != want {
+	matched := false
+	for _, rel := range rels {
+		if dir == filepath.Dir(filepath.Join(checkpoint.stateRoot, rel)) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		return fmt.Errorf("rewind cleanup path escaped operation directory")
 	}
 	return bloblifecycle.RemoveTree(checkpoint.stateRoot, dir)

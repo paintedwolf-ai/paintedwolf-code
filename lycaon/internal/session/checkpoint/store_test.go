@@ -288,8 +288,12 @@ func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
 
 	_, err = ReconcileRoots(store.stateRoot, []string{link})
 	testutil.FailErr(t, "reconcile", err)
-	_, err = LoadOperationJournal(store.stateRoot, op)
+	loaded, err := LoadOperationJournal(store.stateRoot, op)
 	testutil.FailErr(t, "find the interrupted rewind", err)
+	testutil.FailErr(t, "clean up earlier-version rewind", loaded.Cleanup(cp))
+	if _, err := os.Stat(loaded.Path()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("earlier-version rewind journal still present after cleanup: err=%v", err)
+	}
 }
 
 func projectTreeSnapshot(t *testing.T, root string) string {
