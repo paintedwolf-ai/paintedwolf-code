@@ -55,9 +55,9 @@ func (p PassRecord) OwedScans(rootID string, scans []api.CodeScan) ([]api.CodeSc
 		if slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.ScannerID == scannerID }) {
 			continue
 		}
-		since, err := time.Parse(time.RFC3339, p.StartedAt)
+		since, err := p.start()
 		if err != nil {
-			return nil, fmt.Errorf("start of pass %s: %w", p.PassID, err)
+			return nil, err
 		}
 		status := api.CodeScanStatusCanceled
 		if p.State == PassStateRunning {
@@ -66,6 +66,27 @@ func (p PassRecord) OwedScans(rootID string, scans []api.CodeScan) ([]api.CodeSc
 		out = append(out, api.CodeScan{ScannerID: scannerID, AssessmentID: p.PassID, Status: status, TargetKind: api.ScanTargetFull, CreatedAt: since})
 	}
 	return out, nil
+}
+
+// Confirm dates a scan by when the pass that lists it took it for the present
+// tree, which is later than the scan itself when the pass reused it.
+func (p PassRecord) Confirm(s api.CodeScan) (api.CodeScan, error) {
+	since, err := p.start()
+	if err != nil {
+		return s, err
+	}
+	if s.CreatedAt.Before(since) {
+		s.CreatedAt = since
+	}
+	return s, nil
+}
+
+func (p PassRecord) start() (time.Time, error) {
+	since, err := time.Parse(time.RFC3339, p.StartedAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("start of pass %s: %w", p.PassID, err)
+	}
+	return since, nil
 }
 
 func passRootResults(wanted []string, scans []api.CodeScan) (results []api.CodeScan, missing []string) {

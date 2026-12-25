@@ -293,9 +293,8 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 	if p.Coordinator == nil || scope.CanonicalPath == "" {
 		return nil, nil, nil
 	}
-	var scans, owed []api.CodeScan
+	var scans []api.CodeScan
 	var incomplete []recordrelations.Incomplete
-	whole := false
 	if scanID := reqString(req, "scan_id"); scanID != "" {
 		rec, err := p.loadScopedScanByID(ctx, scope, cache, scanID)
 		if err != nil {
@@ -311,6 +310,7 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 			return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)}}
 		}
 		scans = []api.CodeScan{*rec}
+		incomplete = resultGaps(scope.RootID, scans)
 	} else {
 		var err error
 		if scans, incomplete, err = p.listRootScans(ctx, scope, true); err != nil {
@@ -320,15 +320,11 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 		if err != nil {
 			return nil, nil, err
 		}
-		if owed, err = p.owedScans(ctx, scope, passes, scans); err != nil {
+		gaps, err := p.folderGaps(ctx, scope, passes, scans, len(incomplete) > 0)
+		if err != nil {
 			return nil, nil, err
 		}
-		// A listing cut short may lack the scan of the whole folder.
-		whole = len(incomplete) == 0
-	}
-	incomplete = append(incomplete, resultGaps(scope.RootID, scans, owed)...)
-	if whole {
-		incomplete = append(incomplete, neverScannedGap(scope.RootID, append(owed, scans...))...)
+		incomplete = append(incomplete, gaps...)
 	}
 	scans = slices.DeleteFunc(scans, func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete })
 	unrecorded, err := p.unrecordedScanRoots(ctx, scope, scans)

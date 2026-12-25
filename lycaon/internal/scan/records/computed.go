@@ -344,7 +344,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 // readScanAccounting is a pure read-only preview of workflow scan accounting
 // scoped to this root before computing rows. It records nothing; accounting is
 // recorded only by the workflow gate's host action.
-func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
+func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, cache *statementScopeCache, sessionID string, req recordrelations.Request) ([]recordrelations.ScanAccountingRow, []recordrelations.Incomplete, error) {
 	if p.Accounting == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil, ErrScanAccountingNotInWorkflow
 	}
@@ -394,12 +394,11 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	owed, err := p.runOwedScans(ctx, scope, preview.Scans)
+	gaps, err := p.runGaps(ctx, scope, cache, preview.Scans)
 	if err != nil {
 		return nil, nil, err
 	}
-	gaps := scanGaps(scope.RootID, preview.Withheld, preview.Scans, owed)
-	return rows, append(gaps, neverScannedGap(scope.RootID, append(owed, preview.Scans...))...), nil
+	return rows, append(gaps, detailGaps(scope.RootID, preview.Withheld, preview.Scans)...), nil
 }
 
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()

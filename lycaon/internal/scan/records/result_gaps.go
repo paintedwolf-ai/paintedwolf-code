@@ -14,30 +14,109 @@ import (
 // it, or an answer about findings says that it has none.
 
 // resultGaps reports the scans that still run, and the scanners whose work
-// ended without a result that a later scan made good. owed stands in for scans
-// that never began.
-func resultGaps(subject string, scans, owed []api.CodeScan) []recordrelations.Incomplete {
-	work := slices.Concat(scans, owed)
+// ended without a result that a later scan made good.
+func resultGaps(subject string, work []api.CodeScan) []recordrelations.Incomplete {
 	unanswered := map[string]bool{}
 	for _, s := range scanbase.UnrecoveredScans(work) {
 		if !running(s) {
 			unanswered[s.ScannerID] = true
 		}
 	}
-	gaps := scanGap(recordrelations.ReasonSettling, subject, work, running)
-	if len(unanswered) > 0 {
-		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonNotCompleted, Subject: subject, Count: int64(len(unanswered))})
-	}
-	return gaps
+	return append(scanGap(recordrelations.ReasonSettling, subject, work, running), notCompletedGap(subject, int64(len(unanswered)))...)
 }
 
-// neverScannedGap reports a folder of which none of its scans covers more than
-// single paths. Work that will cover it, or failed to, has its own gap.
-func neverScannedGap(subject string, work []api.CodeScan) []recordrelations.Incomplete {
-	if slices.ContainsFunc(work, func(s api.CodeScan) bool { return s.TargetKind != api.ScanTargetPaths }) {
+func notCompletedGap(subject string, count int64) []recordrelations.Incomplete {
+	if count == 0 {
 		return nil
 	}
-	return notStartedGap(subject, 1)
+	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonNotCompleted, Subject: subject, Count: count}}
+}
+
+// folderGaps reports what the answer about a whole folder lacks, given its
+// scans. cut says that the listing may lack the scan of the whole folder.
+func (p *Provider) folderGaps(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan, cut bool) ([]recordrelations.Incomplete, error) {
+	work, err := p.owedWork(ctx, scope, passes, scans)
+	if err != nil {
+		return nil, err
+	}
+	gaps := resultGaps(scope.RootID, work)
+	if !cut && !coversFolder(work) {
+		gaps = append(gaps, notStartedGap(scope.RootID, 1)...)
+	}
+	return gaps, nil
+}
+
+// runGaps reports what the answer about a workflow run's scans lacks. A run
+// that did not scan the folder as a whole rests on the folder's own scans.
+func (p *Provider) runGaps(ctx context.Context, scope RootScope, cache *statementScopeCache, scans []api.CodeScan) ([]recordrelations.Incomplete, error) {
+	passes, _, err := p.statementPasses(ctx, scope, cache)
+	if err != nil {
+		return nil, err
+	}
+	own := slices.DeleteFunc(slices.Clone(passes), func(pass scanbase.PassRecord) bool {
+		return !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.AssessmentID == pass.PassID })
+	})
+	work, err := p.owedWork(ctx, scope, own, scans)
+	if err != nil {
+		return nil, err
+	}
+	gaps := resultGaps(scope.RootID, work)
+	if coversFolder(work) {
+		return gaps, nil
+	}
+	recorded, cut, err := p.listRootScans(ctx, scope, false)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := p.folderGaps(ctx, scope, passes, recorded, len(cut) > 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, gap := range append(cut, folder...) {
+		if !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == gap.Reason }) {
+			gaps = append(gaps, gap)
+		}
+	}
+	return gaps, nil
+}
+
+// owedWork is what today's answer about the folder rests on: its scans, dated
+// by when a pass last confirmed them, and what the passes owe it and never
+// began. A scanner that is no longer selected owes nothing.
+func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan) ([]api.CodeScan, error) {
+	confirmed := slices.Clone(scans)
+	for i, s := range confirmed {
+		at := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.PassID == s.AssessmentID })
+		if at < 0 {
+			continue
+		}
+		var err error
+		if confirmed[i], err = passes[at].Confirm(s); err != nil {
+			return nil, err
+		}
+	}
+	owed, err := p.owedScans(ctx, scope, passes, confirmed)
+	if err != nil {
+		return nil, err
+	}
+	work := slices.Concat(confirmed, owed)
+	if p.Selected == nil || len(scanbase.UnrecoveredScans(work)) == 0 {
+		return work, nil
+	}
+	selected, known := p.Selected(ctx, scope.CanonicalPath)
+	if !known {
+		return work, nil
+	}
+	return slices.DeleteFunc(work, func(s api.CodeScan) bool {
+		underway := running(s) && !neverBegan(s)
+		return s.Status != api.CodeScanStatusComplete && !underway && !slices.Contains(selected, s.ScannerID)
+	}), nil
+}
+
+// coversFolder reports that some of the work covers more than single paths, or
+// is to. Work that failed to has its own gap.
+func coversFolder(work []api.CodeScan) bool {
+	return slices.ContainsFunc(work, func(s api.CodeScan) bool { return s.TargetKind != api.ScanTargetPaths })
 }
 
 func notStartedGap(subject string, count int64) []recordrelations.Incomplete {
@@ -55,7 +134,7 @@ func detailGaps(subject string, withheld bool, scans []api.CodeScan) []recordrel
 
 // scanGaps reports everything an answer about these scans' findings lacks.
 func scanGaps(subject string, withheld bool, scans, owed []api.CodeScan) []recordrelations.Incomplete {
-	return append(resultGaps(subject, scans, owed), detailGaps(subject, withheld, scans)...)
+	return append(resultGaps(subject, slices.Concat(scans, owed)), detailGaps(subject, withheld, scans)...)
 }
 
 // owedScans stands in for what the passes owe the folder and never began,
@@ -86,16 +165,3 @@ func (p *Provider) owedScans(ctx context.Context, scope RootScope, passes []scan
 }
 
 func neverBegan(s api.CodeScan) bool { return s.ID == "" }
-
-// runOwedScans stands in for what the passes behind a workflow run's scans owe
-// the folder and never began.
-func (p *Provider) runOwedScans(ctx context.Context, scope RootScope, scans []api.CodeScan) ([]api.CodeScan, error) {
-	passes, err := p.loadRootPasses(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-	passes = slices.DeleteFunc(passes, func(pass scanbase.PassRecord) bool {
-		return !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.AssessmentID == pass.PassID })
-	})
-	return p.owedScans(ctx, scope, passes, scans)
-}

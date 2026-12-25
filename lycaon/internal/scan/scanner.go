@@ -60,6 +60,16 @@ func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, pro
 	return registry.List(categories...)
 }
 
+// SelectedScannerIDs names the scanners a new pass of projectDir would use. An
+// empty selection cannot be told from one that could not be read, so it is not
+// known.
+func SelectedScannerIDs(ctx context.Context, registry CodeScannerRegistry, projectDir string) (ids []string, known bool) {
+	for _, scanner := range ListSelectedScanners(ctx, registry, projectDir) {
+		ids = append(ids, scanner.ID)
+	}
+	return ids, len(ids) > 0
+}
+
 // SelectedScannerContract resolves the selected scanner definition.
 func SelectedScannerContract(ctx context.Context, registry CodeScannerRegistry, projectDir, scannerID string, categories ...api.ScanCategory) (scancatalog.ScannerContract, error) {
 	id := strings.TrimSpace(scannerID)
