@@ -116,7 +116,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 					entry = e
 				}
 			}
-			personRev, err := PersonDatabaseReviews(ctx, tc, entry, revisions, "snap-1")
+			personRev, err := PersonDatabaseReviews(ctx, tc, entry, revisions)
 			testutil.FailErr(t, "person reviews", err)
 			if personRev.CanApply() {
 				t.Fatal("PersonDatabaseReviews must not attach an unconditional agent publisher")

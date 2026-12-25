@@ -225,9 +225,12 @@ func TestEditRequestStopNamesOneCause(t *testing.T) {
 		want   string
 	}{
 		{reason: "source_changed", want: "edit_request_stale"},
+		{reason: "destination_changed", want: "edit_request_stale"},
 		{reason: "unsafe_rename", moved: []string{"a.go"}, want: "edit_request_stale"},
 		{reason: "no_target_matched", want: "edit_request_unmatched"},
 		{reason: "unsafe_rename", want: "edit_request_unproven"},
+		{reason: "incomplete_inventory", want: "edit_request_unproven"},
+		{reason: "overlapping_or_stale", want: "edit_request_unproven"},
 		{reason: "plan_already_applied", want: "edit_request_closed"},
 		{reason: "write_failed"},
 	} {

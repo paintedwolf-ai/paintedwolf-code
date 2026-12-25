@@ -196,11 +196,11 @@ func (e *IntentOutcomeError) Cause() EditCause {
 		return EditSourceMoved
 	}
 	switch e.Reason {
-	case "source_changed", "missing_file":
+	case "source_changed", "destination_changed":
 		return EditSourceMoved
 	case "no_target_matched":
 		return EditUnmatched
-	case "unsafe_rename", "unsafe_retarget", "incomplete_source", "incomplete_recheck", "binding_changed", "invalid_edits":
+	case "unsafe_rename", "unsafe_retarget", "incomplete_source", "incomplete_inventory", "incomplete_recheck", "overlapping_or_stale", "binding_changed", "invalid_edits":
 		return EditUnproven
 	case "invalid_plan", "no_plan_matched", "plan_already_applying", "plan_already_applied", "plan_already_refused", "plan_already_failed", "plan_already_partial", "plan_already_canceled":
 		return EditPlanClosed
