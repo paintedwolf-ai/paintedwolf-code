@@ -209,8 +209,8 @@ func TestDownloadArchiveReportsAnUnresolvableHostOnce(t *testing.T) {
 	}
 }
 
-// The managed cache retains only the pinned browser version.
-func TestEnsureManagedPrunesSupersededVersions(t *testing.T) {
+// Checkouts with other pins run their browser from the same cache.
+func TestEnsureManagedKeepsOtherVersions(t *testing.T) {
 	plat, err := cftPlatform()
 	if err != nil {
 		t.Skip(err)
@@ -227,9 +227,9 @@ func TestEnsureManagedPrunesSupersededVersions(t *testing.T) {
 	t.Cleanup(func() { chromeForTestingBase = prev })
 
 	cache := t.TempDir()
-	superseded := filepath.Join(cache, "managed", "100.0.0.0", plat)
-	testutil.FailErr(t, "mkdir superseded", os.MkdirAll(superseded, 0o755))
-	testutil.FailErr(t, "write superseded", os.WriteFile(filepath.Join(superseded, ".complete"), []byte("100.0.0.0\n"), 0o644))
+	other := filepath.Join(cache, "managed", "100.0.0.0", plat)
+	testutil.FailErr(t, "mkdir other", os.MkdirAll(other, 0o755))
+	testutil.FailErr(t, "write other", os.WriteFile(filepath.Join(other, ".complete"), []byte("100.0.0.0\n"), 0o644))
 	t.Setenv(EnvBrowserBin, "")
 	t.Setenv(EnvBrowserSkipDownload, "0")
 
@@ -238,11 +238,10 @@ func TestEnsureManagedPrunesSupersededVersions(t *testing.T) {
 	if !isExecutable(path) {
 		t.Fatalf("not executable: %s", path)
 	}
-	if _, err := os.Stat(superseded); !os.IsNotExist(err) {
-		t.Fatalf("superseded version survived provisioning: err=%v", err)
-	}
+	_, err = os.Stat(filepath.Join(other, ".complete"))
+	testutil.FailErr(t, "installing removed another version", err)
 	if _, err := os.Stat(filepath.Join(cache, "managed", PinnedChromeHeadlessShell, plat, ".complete")); err != nil {
-		t.Fatalf("pinned version missing after prune: %v", err)
+		t.Fatalf("pinned version missing: %v", err)
 	}
 }
 

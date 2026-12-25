@@ -3,6 +3,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -15,7 +16,9 @@ func TestStressStructuralDirectoryMetadataBeyondResidentThreshold(t *testing.T) 
 	const directories = (128<<20)/256 + 1
 	store := checkpointTestStore(t)
 	store.stores.trees = map[string]projectionStore{"large-directories": store}
-	t.Cleanup(func() { testutil.FailErr(t, "drain large directory fixture", store.stores.Drain(t.Context())) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "drain large directory fixture", store.stores.Drain(context.WithoutCancel(t.Context())))
+	})
 	builder, err := newStructuralBuilder(store, nil)
 	testutil.FailErr(t, "create large directory builder", err)
 	defer builder.close()
