@@ -244,14 +244,19 @@ func verifyWorkerFolder(w *workerFolder) {
 	rounds := 0
 	for _, step := range slices.Sorted(maps.Keys(between)) {
 		for _, form := range slices.Sorted(maps.Keys(after)) {
+			roundEdits := edits
+			if step == "commit" || form == "commit" {
+				// git add refuses symlinks by design (unsupported_file_kind).
+				roundEdits = slices.DeleteFunc(slices.Clone(edits), func(name string) bool { return name == "to link" })
+			}
 			rounds++
 			round = fmt.Sprintf("round%02d", rounds)
 			dir := filepath.Join(w.root, round)
 			testutil.FailErr(t, "create round", os.Mkdir(dir, 0o755))
 			path := func(first, second int) string { return filepath.Join(dir, fmt.Sprintf("f%d%d", first, second)) }
 			each := func(edit func(first, second int) error) {
-				for first := range edits {
-					for second := range edits {
+				for first := range roundEdits {
+					for second := range roundEdits {
 						testutil.FailErr(t, "edit folder", edit(first, second))
 					}
 				}
@@ -259,9 +264,9 @@ func verifyWorkerFolder(w *workerFolder) {
 			each(func(first, second int) error { return os.WriteFile(path(first, second), []byte("seed\n"), 0o644) })
 			commit("seed")
 			w.capture()
-			each(func(first, second int) error { return folderEdits[edits[first]](path(first, second)) })
+			each(func(first, second int) error { return folderEdits[roundEdits[first]](path(first, second)) })
 			between[step]()
-			each(func(first, second int) error { return folderEdits[edits[second]](path(first, second)) })
+			each(func(first, second int) error { return folderEdits[roundEdits[second]](path(first, second)) })
 			want := w.snapshot()
 			after[form](want)
 			requireSameFolder(t, step+" then "+form, w.snapshot(), want)
