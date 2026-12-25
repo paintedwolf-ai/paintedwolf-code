@@ -40,7 +40,8 @@ func TestProjectTrustItemsIdentifyTheirRoots(t *testing.T) {
 		{ID: "second", Path: second},
 	}}
 
-	got := ProjectTrustToDTO(newTrustStore(t), p, scanTrustManifest(t, project.RootPaths(&p)))
+	got, err := ProjectTrustToDTO(newTrustStore(t), p, scanTrustManifest(t, project.RootPaths(&p)))
+	testutil.FailErr(t, "project trust dto", err)
 	found := map[string]bool{}
 	for _, surface := range got.Surfaces {
 		if surface.ID != projectcontrib.SurfaceAgentsMD {
@@ -60,14 +61,16 @@ func TestProjectTrustCountsChangedFiles(t *testing.T) {
 	root := t.TempDir()
 	store := newTrustStore(t)
 
-	empty := ProjectTrustToDTO(store, projectAt(root), scanTrustManifest(t, []string{root}))
+	empty, err := ProjectTrustToDTO(store, projectAt(root), scanTrustManifest(t, []string{root}))
+	testutil.FailErr(t, "empty project trust dto", err)
 	if len(empty.Review.Changes) != 0 || empty.UnreadCount != 0 {
 		t.Fatalf("empty project changes: %+v", empty)
 	}
 
 	writeTrustFixture(t, root, "AGENTS.md", "guidance\n")
 	writeTrustFixture(t, root, filepath.Join(settingsoverlay.DirName(), "approvals.yaml"), "posture: strict\n")
-	got := ProjectTrustToDTO(store, projectAt(root), scanTrustManifest(t, []string{root}))
+	got, err := ProjectTrustToDTO(store, projectAt(root), scanTrustManifest(t, []string{root}))
+	testutil.FailErr(t, "configured project trust dto", err)
 	if len(got.Review.Changes) != 2 || got.UnreadCount != 2 {
 		t.Fatalf("configured project changes: %+v", got)
 	}
@@ -81,7 +84,8 @@ func TestProjectTrustReviewIncludesDisabledSurfaces(t *testing.T) {
 
 	p := projectAt(root)
 	p.TrustEnabled = map[string]bool{projectcontrib.SurfaceProjectSettings: false}
-	got := ProjectTrustToDTO(newTrustStore(t), p, scanTrustManifest(t, project.RootPaths(&p)))
+	got, err := ProjectTrustToDTO(newTrustStore(t), p, scanTrustManifest(t, project.RootPaths(&p)))
+	testutil.FailErr(t, "project trust dto", err)
 	if len(got.Review.Changes) != 2 || got.UnreadCount != 2 {
 		t.Fatalf("disabled surface missing from review: %+v", got)
 	}
@@ -97,7 +101,8 @@ func TestProjectTrustReviewIncludesDeviceDisabledSurfaces(t *testing.T) {
 		projectcontrib.SurfaceScanConfig: false,
 	}))
 
-	got := ProjectTrustToDTO(store, projectAt(root), scanTrustManifest(t, []string{root}))
+	got, err := ProjectTrustToDTO(store, projectAt(root), scanTrustManifest(t, []string{root}))
+	testutil.FailErr(t, "configured project trust dto", err)
 	if len(got.Review.Changes) != 2 || got.UnreadCount != 2 {
 		t.Fatalf("device-disabled surface missing from review: %+v", got)
 	}
@@ -109,7 +114,8 @@ func TestProjectTrustReviewIncludesSuggestions(t *testing.T) {
 	writeTrustFixture(t, root, filepath.Join(settingsoverlay.DirName(), "extensions.yaml"),
 		"format: 1\nsuggest:\n  - id: acme/triage\n")
 
-	got := ProjectTrustToDTO(newTrustStore(t), projectAt(root), scanTrustManifest(t, []string{root}))
+	got, err := ProjectTrustToDTO(newTrustStore(t), projectAt(root), scanTrustManifest(t, []string{root}))
+	testutil.FailErr(t, "project trust dto", err)
 	if len(got.Review.Changes) != 1 || got.UnreadCount != 1 {
 		t.Fatalf("suggestions missing from review: %+v", got)
 	}
@@ -120,7 +126,8 @@ func TestProjectTrustUnseenSurfaceStillApplies(t *testing.T) {
 	root := t.TempDir()
 	writeTrustFixture(t, root, filepath.Join(settingsoverlay.DirName(), "approvals.yaml"), "posture: strict\n")
 
-	got := ProjectTrustToDTO(newTrustStore(t), projectAt(root), scanTrustManifest(t, []string{root}))
+	got, err := ProjectTrustToDTO(newTrustStore(t), projectAt(root), scanTrustManifest(t, []string{root}))
+	testutil.FailErr(t, "project trust dto", err)
 	var settings *wireSurface
 	for i := range got.Surfaces {
 		if string(got.Surfaces[i].ID) == projectcontrib.SurfaceProjectSettings {

@@ -131,7 +131,12 @@ func (s *EngineRoutes) briefingProject(w http.ResponseWriter, r *http.Request) (
 	if !ok {
 		return nil, false
 	}
-	if !s.services.Files.Enabled() {
+	enabled, err := s.services.Files.Enabled()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return nil, false
+	}
+	if !enabled {
 		s.responses.Fail(w, wire.ApiErrorCodeBriefingDisabled, "Summaries are off")
 		return nil, false
 	}

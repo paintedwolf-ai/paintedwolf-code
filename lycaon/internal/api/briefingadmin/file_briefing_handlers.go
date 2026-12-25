@@ -22,7 +22,12 @@ func (s *Handler) HandleRequestFileBriefing(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if !s.FileBriefings.Enabled() {
+	enabled, err := s.FileBriefings.Enabled()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if !enabled {
 		s.responses.Fail(w, wire.ApiErrorCodeFileBriefingDisabled, "File summaries are off")
 		return
 	}
@@ -72,7 +77,12 @@ func (s *Handler) HandleGetFileBriefing(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !s.FileBriefings.Enabled() {
+	enabled, err := s.FileBriefings.Enabled()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if !enabled {
 		s.responses.Fail(w, wire.ApiErrorCodeFileBriefingDisabled, "File summaries are off")
 		return
 	}

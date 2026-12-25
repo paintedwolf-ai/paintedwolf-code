@@ -89,7 +89,7 @@ func TestSecretLeaseRecoveryPreservesOtherApprovalsAndRequiresReapproval(t *test
 	testutil.FailErr(t, "remove reviewed incompatible lease", os.WriteFile(path, recovered, 0o600))
 	store, err := NewApprovalStoreAt(path)
 	testutil.FailErr(t, "load recovered approvals", err)
-	if store.Posture() != gate.PostureBalanced || len(store.OverlayRules()) != 1 {
+	if store.Posture() != gate.PostureBalanced || len(store.GlobalRules()) != 1 {
 		t.Fatal("recovery lost posture or policy")
 	}
 	grants := store.GlobalGrants()

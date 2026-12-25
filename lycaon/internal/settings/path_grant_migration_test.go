@@ -446,7 +446,7 @@ func TestV103RC1ApprovalsYAMLFixtureRoundTrip(t *testing.T) {
 
 	// Trigger a save via PutGlobal to write the new shape.
 	cfg := settings.ApprovalConfig{
-		Rules:   store.OverlayRules(),
+		Rules:   store.GlobalRules(),
 		Grants:  loaded,
 		Posture: store.Posture(),
 	}

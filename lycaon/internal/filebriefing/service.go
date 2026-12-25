@@ -96,14 +96,20 @@ func (s *Service) TargetKey(target Target) string {
 	return sourceblob.ContentSHA(descriptor)
 }
 
+// Enabled reports whether file briefings are enabled according to the settings
+// file on disk, returning any read error instead of treating it as disabled.
+func (s *Service) Enabled() (bool, error) {
+	if s.settings == nil {
+		return true, nil
+	}
+	return s.settings.Enabled()
+}
+
 func (s *Service) admissionError() error {
 	if s.stopped || s.ctx.Err() != nil {
 		return ErrStopped
 	}
-	if s.settings == nil {
-		return nil
-	}
-	enabled, err := s.settings.Enabled()
+	enabled, err := s.Enabled()
 	if err == nil && !enabled {
 		err = ErrDisabled
 	}

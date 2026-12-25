@@ -37,10 +37,8 @@ func TestWriteSettingsFileCreatesPrivateParentAndReplacesContent(t *testing.T) {
 
 func TestReviewStorePutGlobalUsesConfiguredPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "custom", "review.yaml")
-	store := &ReviewStore{
-		globalPath:   path,
-		projectCache: make(map[string]ReviewConfig),
-	}
+	store, err := NewReviewStoreAt(path)
+	testutil.FailErr(t, "open review store", err)
 	testutil.FailErr(t, "put global review settings", store.UpdateGlobal(testutil.SetTo(ReviewConfig{
 		ReviewPaths: []ContentReviewRule{{Path: "docs/**"}},
 	})))
