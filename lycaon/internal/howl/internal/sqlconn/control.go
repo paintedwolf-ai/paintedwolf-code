@@ -118,6 +118,20 @@ func interrupted(err error) bool {
 		errors.As(err, &code) && code.Code()&0xff == lib.SQLITE_INTERRUPT
 }
 
+// Change runs a statement that changes the connection itself: its transaction,
+// its attached databases or the schema of a new file. Once it has begun it runs
+// to its end: the driver answers that the context ended even if the statement
+// took effect, and the host must know which.
+func Change(ctx context.Context, c interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, statement string, args ...any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(context.WithoutCancel(ctx), statement, args...)
+	return err
+}
+
 func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {
 	err = Access(c, func(raw Control) error {
 		var e error
