@@ -46,25 +46,36 @@ func (c *Coordinator) ResolveStackedPromotionPlan(ctx context.Context, req Stack
 	return resolveStackedPromotionPlan(ctx, c, req)
 }
 
-func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req StackedPromotionRequest) (*StackedPromotionPlan, error) {
-	if strings.TrimSpace(req.ChildCheckpointID) == "" || req.Promoter == nil {
-		return nil, fmt.Errorf("recovery: ChildCheckpointID and Promoter are required")
+// EffectiveManifest composes the effective manifest for a stacked checkpoint
+// across its unlanded ancestor chain without persisting or previewing it.
+func (c *Coordinator) EffectiveManifest(ctx context.Context, childCheckpointID string, targetRoots map[string]string) (checkpoint.Manifest, error) {
+	if strings.TrimSpace(childCheckpointID) == "" {
+		return checkpoint.Manifest{}, fmt.Errorf("recovery: ChildCheckpointID is required")
 	}
-	_, newestToOldest, err := c.OpenCheckpointChainLayers(ctx, []string{req.ChildCheckpointID})
+	effective, _, _, _, err := resolveEffectiveStackedManifest(ctx, c, childCheckpointID, targetRoots)
+	return effective, err
+}
+
+func resolveEffectiveStackedManifest(
+	ctx context.Context,
+	c *Coordinator,
+	childCheckpointID string,
+	targetRoots map[string]string,
+) (effective checkpoint.Manifest, resolvedIDs, landedIDs, unlandedIDs []string, err error) {
+	_, newestToOldest, err := c.OpenCheckpointChainLayers(ctx, []string{childCheckpointID})
 	if err != nil {
-		return nil, err
+		return checkpoint.Manifest{}, nil, nil, nil, err
 	}
 	chain := slices.Clone(newestToOldest)
 	slices.Reverse(chain)
 
 	landedSet := make(map[string]bool)
-	var resolvedIDs, landedIDs, unlandedIDs []string
 	for i, m := range chain {
 		resolvedIDs = append(resolvedIDs, m.CheckpointID)
 		if i == len(chain)-1 {
 			continue
 		}
-		if isAncestorLandedOnTarget(c, m, req.TargetRoots) {
+		if isAncestorLandedOnTarget(c, m, targetRoots) {
 			landedSet[m.CheckpointID] = true
 			landedIDs = append(landedIDs, m.CheckpointID)
 		} else {
@@ -73,7 +84,18 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	}
 
 	childManifest := chain[len(chain)-1]
-	effective := composeEffectiveStackedManifest(childManifest, chain, landedSet)
+	effective = composeEffectiveStackedManifest(childManifest, chain, landedSet)
+	return effective, resolvedIDs, landedIDs, unlandedIDs, nil
+}
+
+func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req StackedPromotionRequest) (*StackedPromotionPlan, error) {
+	if strings.TrimSpace(req.ChildCheckpointID) == "" || req.Promoter == nil {
+		return nil, fmt.Errorf("recovery: ChildCheckpointID and Promoter are required")
+	}
+	effective, resolvedIDs, landedIDs, unlandedIDs, err := resolveEffectiveStackedManifest(ctx, c, req.ChildCheckpointID, req.TargetRoots)
+	if err != nil {
+		return nil, err
+	}
 	if err := saveManifestToCheckpointStore(c, effective); err != nil {
 		return nil, err
 	}

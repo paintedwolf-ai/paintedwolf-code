@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,6 +96,38 @@ func (g PrivateGitSnapshot) HasRefs() bool {
 		}
 	}
 	return false
+}
+
+// AffectedRootIDs returns every root ID that receives file changes or Git ref
+// imports from this manifest, sorted and deduplicated.
+func (m Manifest) AffectedRootIDs(primaryRoot string) []string {
+	seen := map[string]struct{}{}
+	for _, e := range m.Entries {
+		if id := strings.TrimSpace(e.Path.RootID); id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	if len(m.PrivateGit.Refs) > 0 {
+		if id := strings.TrimSpace(primaryRoot); id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	for rootID, rgit := range m.PrivateGit.Roots {
+		if len(rgit.Refs) > 0 {
+			if id := strings.TrimSpace(rootID); id != "" {
+				seen[id] = struct{}{}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ResourceAccounting tracks explicit overlay file, content, metadata, and retained object budgets.

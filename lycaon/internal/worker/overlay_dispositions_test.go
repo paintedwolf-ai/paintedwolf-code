@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -976,6 +978,34 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 		})
 		if len(refs) != 1 || refs[0].ID != "r1" || refs[0].Path != realDir {
 			t.Fatalf("rootRefsFromTask = %+v", refs)
+		}
+	})
+
+	t.Run("effective manifest covers entries and both primary and secondary Git refs", func(t *testing.T) {
+		twoRoots := []projectroot.RootRef{
+			{ID: "r1", Label: "repo", Path: realDir, IsPrimary: true},
+			{ID: "r2", Label: "foreign", Path: secondDir},
+		}
+		eff := checkpoint.Manifest{
+			Entries: []checkpoint.ManifestEntry{{Path: layeredfs.QualifiedPath{RootID: "r1", Rel: "a.go"}}},
+			PrivateGit: checkpoint.PrivateGitSnapshot{
+				Roots: map[string]checkpoint.RootGitRefs{
+					"r2": {Refs: map[string]string{"refs/heads/feature": "deadbeef"}},
+				},
+			},
+		}
+		got := touchedPromoteRoots(twoRoots, eff, true, nil)
+		if len(got) != 2 || got[0].ID != "r1" || got[1].ID != "r2" {
+			t.Fatalf("touchedPromoteRoots(effective with secondary git refs) = %+v, want [r1 r2]", got)
+		}
+		onlyPrimaryRefs := checkpoint.Manifest{
+			PrivateGit: checkpoint.PrivateGitSnapshot{
+				Refs: map[string]string{"refs/heads/main": "deadbeef"},
+			},
+		}
+		got = touchedPromoteRoots(twoRoots, onlyPrimaryRefs, true, nil)
+		if len(got) != 1 || got[0].ID != "r1" {
+			t.Fatalf("touchedPromoteRoots(primary git refs only) = %+v, want [r1]", got)
 		}
 	})
 }

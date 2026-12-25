@@ -131,3 +131,65 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 		t.Fatalf("rollback kept the second root's ref: %v", err)
 	}
 }
+
+func TestSecondaryRootRefImportDistinguishesMissingFolderFromNonGitDir(t *testing.T) {
+	t.Run("missing_second_folder_fails_apply", func(t *testing.T) {
+		primary := t.TempDir()
+		missingSecond := filepath.Join(t.TempDir(), "missing-second")
+		roots := map[string]string{"primary": primary, "second": missingSecond}
+		store, err := OpenStore(filepath.Join(t.TempDir(), "store"))
+		testutil.FailErr(t, "store", err)
+		secondOID, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", "second"), "blob", []byte("second root object"))
+		testutil.FailErr(t, "second object", err)
+		core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-missing", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+		testutil.FailErr(t, "view", err)
+		defer func() { _ = core.ReleaseView() }()
+		publisher, err := NewPublisher(PublisherConfig{Core: core, Store: store, WorkerID: "worker", TaskID: "task", ProjectID: "project"})
+		testutil.FailErr(t, "publisher", err)
+		snapshot := PrivateGitSnapshot{Roots: map[string]RootGitRefs{
+			"second": {HeadRef: "refs/heads/feature", Refs: map[string]string{"refs/heads/feature": secondOID}},
+		}}
+		_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "checkpoint", Trigger: TriggerWorkerCompletion, PrivateGit: snapshot})
+		testutil.FailErr(t, "publish", err)
+		promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: roots, PrimaryRoot: "primary"})
+		testutil.FailErr(t, "promoter", err)
+		preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "checkpoint"})
+		testutil.FailErr(t, "preview", err)
+		txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "refs-missing"})
+		testutil.FailErr(t, "begin", err)
+		if _, err := txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview, ImportGitRefs: true}); err == nil {
+			t.Fatal("ApplyCheckpoint succeeded when a second root receiving Git refs was missing")
+		}
+	})
+
+	t.Run("existing_non_git_folder_reports_refs_skipped", func(t *testing.T) {
+		primary := t.TempDir()
+		plain := t.TempDir()
+		roots := map[string]string{"primary": primary, "plain": plain}
+		store, err := OpenStore(filepath.Join(t.TempDir(), "store"))
+		testutil.FailErr(t, "store", err)
+		plainOID, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", "plain"), "blob", []byte("no repository here"))
+		testutil.FailErr(t, "plain object", err)
+		core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-plain", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+		testutil.FailErr(t, "view", err)
+		defer func() { _ = core.ReleaseView() }()
+		publisher, err := NewPublisher(PublisherConfig{Core: core, Store: store, WorkerID: "worker", TaskID: "task", ProjectID: "project"})
+		testutil.FailErr(t, "publisher", err)
+		snapshot := PrivateGitSnapshot{Roots: map[string]RootGitRefs{
+			"plain": {Refs: map[string]string{"refs/heads/feature": plainOID}},
+		}}
+		_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "checkpoint", Trigger: TriggerWorkerCompletion, PrivateGit: snapshot})
+		testutil.FailErr(t, "publish", err)
+		promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: roots, PrimaryRoot: "primary"})
+		testutil.FailErr(t, "promoter", err)
+		preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "checkpoint"})
+		testutil.FailErr(t, "preview", err)
+		txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "refs-plain"})
+		testutil.FailErr(t, "begin", err)
+		rec, err := txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview, ImportGitRefs: true})
+		testutil.FailErr(t, "apply", err)
+		if rec.RefImportStatus != EffectSkipped || len(rec.ImportedRefs) != 0 {
+			t.Fatalf("RefImportStatus = %q, ImportedRefs = %v, want skipped and empty", rec.RefImportStatus, rec.ImportedRefs)
+		}
+	})
+}

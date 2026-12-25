@@ -11,14 +11,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -155,10 +158,20 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
-		if prior, ok := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
+		prior, hasPrior := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID)
+		if hasPrior && prior.EffectiveScope().Mode == taskScope.Mode {
 			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
+		}
+		if taskScope.Mode == api.TaskScopeModeWrite {
+			var priorPtr *api.WorkerTask
+			if hasPrior {
+				priorPtr = &prior
+			}
+			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, priorPtr, tctx.Source.Roots); err != nil {
+				return "", "", err
+			}
 		}
 		if err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
@@ -328,10 +341,72 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
+func checkLaneWorkspaceForNextRound(
+	ctx context.Context,
+	deps WorkerToolDeps,
+	actor workerrecords.Actor,
+	w workerrecords.Worker,
+	prior *api.WorkerTask,
+	roots []projectroot.RootRef,
+) error {
+	if deps.Ops == nil || deps.Ops.Reader.Records == nil || len(roots) == 0 {
+		return nil
+	}
+	latest, hadLane, err := deps.Ops.Reader.Records.LatestPreparation(ctx, actor, w.WorkerID)
+	if err != nil || !hadLane || strings.TrimSpace(latest.PreparationRef) == "" {
+		return nil
+	}
+	laneRoots, err := workspace.LoadBranchRoots(latest.PreparationRef)
+	if err != nil || len(laneRoots) == 0 || workerlane.SameRootSet(laneRoots, roots) {
+		return nil
+	}
+	unsettled := prior != nil && prior.MergeStatus == api.WorkerMergeStatusPending
+	if !unsettled {
+		if _, disp, hasRes, err := deps.Ops.Reader.Records.LatestSettledResult(ctx, actor, w.WorkerID); err == nil && hasRes {
+			switch disp.ChangeState {
+			case "", "none", "landed", "rejected":
+			default:
+				unsettled = true
+			}
+		}
+	}
+	if !unsettled {
+		return nil
+	}
+	lanePath := firstNonOutsideRootPath(laneRoots)
+	laneLabel := ""
+	for _, r := range laneRoots {
+		if !r.Outside && strings.TrimSpace(r.Path) != "" {
+			laneLabel = promoteRootLabel(r)
+			break
+		}
+	}
+	return &workerlane.WorkspaceMismatchError{
+		LanePath:      lanePath,
+		LaneLabel:     laneLabel,
+		RequestedPath: firstNonOutsideRootPath(roots),
+	}
+}
+
 func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
+	var mismatch *workerlane.WorkspaceMismatchError
 	switch {
+	case errors.As(err, &mismatch):
+		reason := ""
+		if mismatch.RequestedPath != "" {
+			reason = fmt.Sprintf("chat now uses %q", mismatch.RequestedPath)
+		}
+		return &toolrejection.ToolReject{
+			Code: policycode.WorkerLaneWorkspaceMismatch, BeforeEffect: true,
+			Data: map[string]any{
+				"worker":     worker,
+				"root_label": mismatch.LaneLabel,
+				"path":       mismatch.LanePath,
+				"reason":     reason,
+			},
+		}
 	case errors.As(err, &stale):
 		return &toolrejection.ToolReject{
 			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,

@@ -216,6 +216,9 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("two_folder_touched_missing_refuses_and_keeps", testWorktreeChatTwoFolderTouchedMissingRefuses)
 	t.Run("two_folder_legacy_untouched_changed_lands", testWorktreeChatTwoFolderLegacyUntouchedChangedLands)
 	t.Run("two_folder_legacy_touched_changed_refuses_and_keeps", testWorktreeChatTwoFolderLegacyTouchedChangedRefuses)
+	t.Run("round2_after_landing_and_chat_switch_uses_new_worktree", testWorktreeChatRound2AfterSwitchToWorktreeB)
+	t.Run("round2_with_unlanded_work_after_chat_switch_refuses", testWorktreeChatRound2WithUnlandedWorkAfterSwitchRefuses)
+	t.Run("stacked_child_with_open_parent_validates_parent_folder", testWorktreeChatStackedOpenParentValidatesParentFolder)
 }
 
 func requireWorktreeRejectCode(t *testing.T, err error, want policycode.Code) *toolrejection.ToolReject {
@@ -671,8 +674,24 @@ func branchPrimaryAndForeign(t *testing.T, branchRoot string) (primarySub, forei
 	return primarySub, foreignSub
 }
 
+func attachPlainForeignRoot(t *testing.T, f *worktreeChatWorkerFixture) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval plain foreign dir", err)
+	testutil.FailErr(t, "write foreign-only.txt", os.WriteFile(filepath.Join(dir, "foreign-only.txt"), []byte("foreign\n"), 0o644))
+	reg := f.app.projects.(*project.SQLRegistry)
+	_, err = reg.AttachRoot(t.Context(), f.proj.ID, project.AttachRootParams{Path: dir})
+	testutil.FailErr(t, "AttachRoot plain", err)
+	proj, err := reg.Get(t.Context(), f.proj.ID)
+	testutil.FailErr(t, "reload project", err)
+	f.proj = proj
+	f.foreignDir = dir
+	return dir
+}
+
 func testWorktreeChatTwoFolderUntouchedMissingLands(t *testing.T) {
-	f := newWorktreeChatWorkerFixture(t, true)
+	f := newWorktreeChatWorkerFixture(t, false)
+	attachPlainForeignRoot(t, f)
 	_, eff, err := f.runTool(t, "task", "call-2f-untouched-missing", map[string]any{
 		"agent_type": "implementer",
 		"name":       "two-folder-primary-only",
@@ -729,7 +748,8 @@ func testWorktreeChatTwoFolderTouchedMissingRefuses(t *testing.T) {
 }
 
 func testWorktreeChatTwoFolderLegacyUntouchedChangedLands(t *testing.T) {
-	f := newWorktreeChatWorkerFixture(t, true)
+	f := newWorktreeChatWorkerFixture(t, false)
+	attachPlainForeignRoot(t, f)
 	_, eff, err := f.runTool(t, "task", "call-2f-legacy-untouched", map[string]any{
 		"agent_type": "implementer",
 		"name":       "legacy-two-folder-primary-only",
@@ -789,5 +809,156 @@ func testWorktreeChatTwoFolderLegacyTouchedChangedRefuses(t *testing.T) {
 	kept, ok := f.app.Workers.Queue.Get(claimed.ID)
 	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
 		t.Errorf("worker result was not kept pending: ok=%v task=%+v", ok, kept)
+	}
+}
+
+func testWorktreeChatRound2AfterSwitchToWorktreeB(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	_, eff1, err := f.runTool(t, "task", "call-switch-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "switch-worker",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("round 1 in worktree A"),
+	})
+	testutil.FailErr(t, "spawn r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	testutil.FailErr(t, "write r1.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "r1.txt"), []byte("round1\n"), 0o644))
+	h1 := f.completeAndHandle(t, c1)
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-switch-r1-prom", map[string]any{"overlay_id": h1}); promErr != nil {
+		t.Fatalf("promote r1 failed: %v", promErr)
+	}
+	if landedTask, ok := f.app.Workers.Queue.Get(c1.ID); ok && landedTask != nil {
+		_, _ = f.app.Workers.Lanes.Refresh(t.Context(), landedTask, worker.TaskRootRefs(t.Context(), landedTask, nil))
+	}
+
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), f.repoDir)
+	testutil.FailErr(t, "base branch", err)
+	wtBParent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval wtB parent", err)
+	wtB := filepath.Join(wtBParent, "wt-b-"+f.sess.ID)
+	branchB := "session/b-" + f.sess.ID
+	testutil.FailErr(t, "AddWorktree B", gm.AddWorktree(t.Context(), f.repoDir, wtB, branchB, base))
+	testutil.FailErr(t, "write wt-b-only.txt", os.WriteFile(filepath.Join(wtB, "wt-b-only.txt"), []byte("only-in-B\n"), 0o644))
+	testutil.FailErr(t, "PutWorktreeBinding B", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    f.sess.ID,
+		ProjectID:    f.proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     f.repoDir,
+		WorktreePath: wtB,
+		Branch:       branchB,
+		BaseBranch:   base,
+	}))
+
+	_, eff2, err := f.runTool(t, "instruct_worker", "call-switch-r2", map[string]any{
+		"worker":       "switch-worker",
+		"instructions": "write r2.txt in worktree B",
+	})
+	testutil.FailErr(t, "instruct r2 in B", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c2.WorkspaceRoot, "wt-b-only.txt")) {
+		t.Errorf("round 2 did NOT see wt-b-only.txt from worktree B (root=%s)", c2.WorkspaceRoot)
+	}
+	if fileExists(filepath.Join(c2.WorkspaceRoot, "wt-only.txt")) {
+		t.Errorf("round 2 wrongly reused worktree A's lane (wt-only.txt visible)")
+	}
+	testutil.FailErr(t, "write r2.txt", os.WriteFile(filepath.Join(c2.WorkspaceRoot, "r2.txt"), []byte("round2\n"), 0o644))
+	h2 := f.completeAndHandle(t, c2)
+	if _, _, promErr := f.runTool(t, "promote_overlay", "call-switch-r2-prom", map[string]any{"overlay_id": h2}); promErr != nil {
+		t.Fatalf("promote r2 failed: %v", promErr)
+	}
+	if !fileExists(filepath.Join(wtB, "r2.txt")) {
+		t.Errorf("r2.txt did NOT land in worktree B %s", wtB)
+	}
+	if fileExists(filepath.Join(f.wtPath, "r2.txt")) {
+		t.Errorf("r2.txt wrongly landed in old worktree A %s", f.wtPath)
+	}
+}
+
+func testWorktreeChatRound2WithUnlandedWorkAfterSwitchRefuses(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	_, eff1, err := f.runTool(t, "task", "call-unlanded-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "unlanded-worker",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("unlanded round 1 in worktree A"),
+	})
+	testutil.FailErr(t, "spawn r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	testutil.FailErr(t, "write unlanded.txt", os.WriteFile(filepath.Join(c1.WorkspaceRoot, "unlanded.txt"), []byte("unlanded\n"), 0o644))
+	_ = f.completeAndHandle(t, c1)
+
+	gm := git.NewManager()
+	base, err := gm.Branch(t.Context(), f.repoDir)
+	testutil.FailErr(t, "base branch", err)
+	wtBParent, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval wtB parent", err)
+	wtB := filepath.Join(wtBParent, "wt-b2-"+f.sess.ID)
+	branchB := "session/b2-" + f.sess.ID
+	testutil.FailErr(t, "AddWorktree B", gm.AddWorktree(t.Context(), f.repoDir, wtB, branchB, base))
+	testutil.FailErr(t, "PutWorktreeBinding B", f.app.Sessions.Store.Sessions.PutWorktreeBinding(t.Context(), store.WorktreeBinding{
+		SessionID:    f.sess.ID,
+		ProjectID:    f.proj.ID,
+		RepoID:       "r-test",
+		Toplevel:     f.repoDir,
+		WorktreePath: wtB,
+		Branch:       branchB,
+		BaseBranch:   base,
+	}))
+
+	_, _, instrErr := f.runTool(t, "instruct_worker", "call-unlanded-r2", map[string]any{
+		"worker":       "unlanded-worker",
+		"instructions": "try round 2 in worktree B",
+	})
+	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
+	if rej.Data["path"] != filepath.Clean(f.wtPath) {
+		t.Errorf("reject path = %v, want %q", rej.Data["path"], f.wtPath)
+	}
+}
+
+func testWorktreeChatStackedOpenParentValidatesParentFolder(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	attachPlainForeignRoot(t, f)
+
+	_, effParent, err := f.runTool(t, "task", "call-stack-parent", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stack-parent",
+		"scope":      map[string]any{"mode": "write"},
+		"brief":      worktreeBrief("write parent file in foreign folder"),
+	})
+	testutil.FailErr(t, "spawn parent", err)
+	cParent := f.claimNextAndBranch(t, effParent.Dispatch.WorkerID)
+	_, parentForeign := branchPrimaryAndForeign(t, cParent.WorkspaceRoot)
+	testutil.FailErr(t, "write parent-foreign.txt", os.WriteFile(filepath.Join(parentForeign, "parent-foreign.txt"), []byte("parent\n"), 0o644))
+	parentHandle := f.completeAndHandle(t, cParent)
+
+	_, effChild, err := f.runTool(t, "task", "call-stack-child", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stack-child",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": parentHandle},
+		"brief":      worktreeBrief("write child file in primary folder"),
+	})
+	testutil.FailErr(t, "spawn child", err)
+	cChild := f.claimNextAndBranch(t, effChild.Dispatch.WorkerID)
+	childPrimary, _ := branchPrimaryAndForeign(t, cChild.WorkspaceRoot)
+	testutil.FailErr(t, "write child-primary.txt", os.WriteFile(filepath.Join(childPrimary, "child-primary.txt"), []byte("child\n"), 0o644))
+	childHandle := f.completeAndHandle(t, cChild)
+
+	testutil.FailErr(t, "remove foreign folder", os.RemoveAll(f.foreignDir))
+
+	_, _, promErr := f.runTool(t, "promote_overlay", "call-stack-child-prom", map[string]any{"overlay_id": childHandle})
+	rej := requireWorktreeRejectCode(t, promErr, policycode.OverlayPromoteTargetUnavailable)
+	if rej.Data["root_status"] != "missing" {
+		t.Errorf("reject root_status = %v, want missing", rej.Data["root_status"])
+	}
+	if fileExists(f.foreignDir) {
+		t.Errorf("promote_overlay recreated missing foreign folder %s", f.foreignDir)
+	}
+	if fileExists(filepath.Join(f.wtPath, "child-primary.txt")) {
+		t.Errorf("child-primary.txt partially landed when parent folder was missing")
+	}
+	kept, ok := f.app.Workers.Queue.Get(cChild.ID)
+	if !ok || kept == nil || kept.MergeStatus != wire.WorkerMergeStatusPending {
+		t.Errorf("child result was not kept pending: ok=%v task=%+v", ok, kept)
 	}
 }

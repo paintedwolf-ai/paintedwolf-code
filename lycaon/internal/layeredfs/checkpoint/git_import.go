@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // GitRefImportRecord durably records checkpoint ref import intent and expected prior OIDs before ref mutation.
@@ -195,7 +196,11 @@ func ImportAndValidateCheckpointGitRefs(
 	imported := map[string]string{}
 	if len(git.Refs) > 0 {
 		primaryDir := strings.TrimSpace(targetRoots[primaryRoot])
-		if repositoryPresent(primaryDir) {
+		hasRepo, err := checkGitRepoDir(primaryDir)
+		if err != nil {
+			return nil, err
+		}
+		if hasRepo {
 			request.repoRoot, request.targetRootID, request.rootID, request.refs = primaryDir, primaryRoot, "", git.Refs
 			planned, err := importRootRefs(ctx, request)
 			if err != nil {
@@ -212,7 +217,14 @@ func ImportAndValidateCheckpointGitRefs(
 		if dir == "" || !safeComponent(rootID) {
 			return nil, fmt.Errorf("checkpoint: git refs name unknown root %q", rootID)
 		}
-		if len(git.Roots[rootID].Refs) == 0 || !repositoryPresent(dir) {
+		if len(git.Roots[rootID].Refs) == 0 {
+			continue
+		}
+		hasRepo, err := checkGitRepoDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !hasRepo {
 			continue
 		}
 		request.repoRoot, request.targetRootID, request.rootID, request.refs = dir, rootID, rootID, git.Roots[rootID].Refs
@@ -227,11 +239,21 @@ func ImportAndValidateCheckpointGitRefs(
 	return imported, nil
 }
 
-// repositoryPresent reports whether a target root has any Git entry to resolve. Anything present
-// goes on to full validation; only a plain absence means there is no repository.
-func repositoryPresent(dir string) bool {
-	_, err := os.Lstat(filepath.Join(dir, ".git"))
-	return !errors.Is(err, os.ErrNotExist)
+// checkGitRepoDir distinguishes a missing or inaccessible target folder (error)
+// from an existing directory that has no Git repository (false, nil).
+func checkGitRepoDir(dir string) (bool, error) {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return false, err
+	}
+	if !st.IsDir() {
+		return false, fmt.Errorf("%w: %q is not a directory", layeredfs.ErrInvalidRoot, dir)
+	}
+	_, err = os.Lstat(filepath.Join(dir, ".git"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return true, nil
 }
 
 func ensureMinimalGitDirLayout(gitDir, commonGitDir string) error {

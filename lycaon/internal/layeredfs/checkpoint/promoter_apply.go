@@ -93,7 +93,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if err := pr.RevalidatePreviewTargets(req.Preview); err != nil {
 		return nil, err
 	}
-	if err := txn.addRoots(appliedRootsForCheckpoint(pr.cfg.TargetRoots, pr.cfg.PrimaryRoot, req.Preview.PlannedChanges, m.PrivateGit, req.ImportGitRefs)); err != nil {
+	if err := txn.addRoots(appliedRootsForCheckpoint(pr.cfg.TargetRoots, pr.cfg.PrimaryRoot, m, req.Preview.PlannedChanges, req.ImportGitRefs)); err != nil {
 		return nil, err
 	}
 	txn.targets.store = pr.cfg.Store
@@ -150,6 +150,9 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		if err != nil {
 			return nil, err
 		}
+		if len(rec.ImportedRefs) == 0 {
+			rec.RefImportStatus = EffectSkipped
+		}
 	}
 	if err := pr.savePromotionRecord(rec); err != nil {
 		return nil, err
@@ -162,8 +165,8 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 func appliedRootsForCheckpoint(
 	targetRoots map[string]string,
 	primaryRoot string,
+	m Manifest,
 	changes []PlannedChange,
-	git PrivateGitSnapshot,
 	importGitRefs bool,
 ) map[string]string {
 	used := make(map[string]string, len(targetRoots))
@@ -172,17 +175,9 @@ func appliedRootsForCheckpoint(
 			used[ch.Path.RootID] = dir
 		}
 	}
-	if importGitRefs && len(git.Refs) > 0 {
-		if dir, ok := targetRoots[primaryRoot]; ok && repositoryPresent(dir) {
-			used[primaryRoot] = dir
-		}
-	}
 	if importGitRefs {
-		for rootID, rgit := range git.Roots {
-			if len(rgit.Refs) == 0 {
-				continue
-			}
-			if dir, ok := targetRoots[rootID]; ok && repositoryPresent(dir) {
+		for _, rootID := range m.AffectedRootIDs(primaryRoot) {
+			if dir, ok := targetRoots[rootID]; ok {
 				used[rootID] = dir
 			}
 		}

@@ -8,11 +8,43 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func (s *MergeService) effectivePromoteManifest(
+	ctx context.Context,
+	task *api.WorkerTask,
+	roots []projectroot.RootRef,
+	checkpointID string,
+) (checkpoint.Manifest, bool, error) {
+	if task == nil {
+		return checkpoint.Manifest{}, false, nil
+	}
+	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(task, checkpointID)
+	if err != nil || !hasCP {
+		return checkpoint.Manifest{}, false, err
+	}
+	if len(manifest.ParentCheckpoints) == 0 || s == nil || s.Workspace == nil {
+		return manifest, true, nil
+	}
+	coordinator, err := s.Workspace.CheckpointCoordinator()
+	if err != nil {
+		return checkpoint.Manifest{}, false, err
+	}
+	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, manifest)
+	if err != nil {
+		return checkpoint.Manifest{}, false, err
+	}
+	effective, err := coordinator.EffectiveManifest(ctx, manifest.CheckpointID, targetRoots)
+	if err != nil {
+		return checkpoint.Manifest{}, false, err
+	}
+	return effective, true, nil
+}
 
 func (s *MergeService) validatePromoteTargets(
 	ctx context.Context,
@@ -22,7 +54,11 @@ func (s *MergeService) validatePromoteTargets(
 	checkpointID string,
 	paths []string,
 ) error {
-	touched := touchedPromoteRoots(task, roots, checkpointID, paths)
+	effective, hasEffective, err := s.effectivePromoteManifest(ctx, task, roots, checkpointID)
+	if err != nil {
+		return err
+	}
+	touched := touchedPromoteRoots(roots, effective, hasEffective, paths)
 	if len(touched) == 0 {
 		return nil
 	}
@@ -91,16 +127,27 @@ func (s *MergeService) validatePromoteTargets(
 	return nil
 }
 
-// touchedPromoteRoots returns the non-outside roots that paths write to, plus
-// the primary root when the checkpoint carries primary Git refs to import.
-func touchedPromoteRoots(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, paths []string) []projectroot.RootRef {
+// touchedPromoteRoots returns the non-outside roots that receive file changes
+// or Git ref imports. For checkpointed tasks (including stacked checkpoints),
+// the effective manifest's AffectedRootIDs is the single source of truth shared
+// with promotion apply; non-checkpointed tasks fall back to paths.
+func touchedPromoteRoots(
+	roots []projectroot.RootRef,
+	effective checkpoint.Manifest,
+	hasEffective bool,
+	paths []string,
+) []projectroot.RootRef {
 	if len(roots) == 0 {
 		return nil
 	}
+	byID := make(map[string]projectroot.RootRef, len(roots))
 	var primary, firstNonOutside projectroot.RootRef
 	for _, r := range roots {
 		if r.Outside || strings.TrimSpace(r.Path) == "" {
 			continue
+		}
+		if id := strings.TrimSpace(r.ID); id != "" {
+			byID[id] = r
 		}
 		if r.IsPrimary && primary.Path == "" {
 			primary = r
@@ -119,6 +166,13 @@ func touchedPromoteRoots(task *api.WorkerTask, roots []projectroot.RootRef, chec
 		}
 		touchedKeys[promoteRootKey(r)] = struct{}{}
 	}
+	if hasEffective {
+		for _, rootID := range effective.AffectedRootIDs(strings.TrimSpace(primary.ID)) {
+			if r, ok := byID[rootID]; ok {
+				mark(r)
+			}
+		}
+	}
 	for _, raw := range paths {
 		p := strings.TrimSpace(raw)
 		if p == "" {
@@ -132,13 +186,6 @@ func touchedPromoteRoots(task *api.WorkerTask, roots []projectroot.RootRef, chec
 			mark(root)
 		} else if primary.Path != "" {
 			mark(primary)
-		}
-	}
-	if task != nil && primary.Path != "" {
-		if _, manifest, hasCP, err := session.OpenTaskCheckpointStore(task, checkpointID); err == nil && hasCP {
-			if len(manifest.PrivateGit.Refs) > 0 {
-				mark(primary)
-			}
 		}
 	}
 	if len(touchedKeys) == 0 {

@@ -1,0 +1,106 @@
+package workerlane_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+)
+
+func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
+	ctx := t.Context()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	rootsA := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: dirA, IsPrimary: true}}
+	rootsB := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: dirB, IsPrimary: true}}
+
+	t.Run("refreshed_landed_lane_for_A_switches_to_new_lane_for_B", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+
+		b, err := f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-b"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:        true,
+				HasLane:      true,
+				LastChange:   workerlane.ChangeLanded,
+				LastResultID: "result-1",
+				RefreshDone:  true,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		testutil.FailErr(t, "Admit switched lane", err)
+		if b.Generation <= prep.BindingGeneration || b.Root == prep.PreparationRef {
+			t.Fatalf("Admit reused lane A (%+v) instead of preparing new lane for B (%+v)", prep, b)
+		}
+	})
+
+	t.Run("unsettled_lane_for_A_refuses_round_for_B", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+
+		_, err = f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-unsettled-b"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:      true,
+				HasLane:    true,
+				LastChange: workerlane.ChangeNone,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		var mismatch *workerlane.WorkspaceMismatchError
+		if !errors.As(err, &mismatch) || !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
+			t.Fatalf("Admit(unsettled mismatch) = %v, want WorkspaceMismatchError", err)
+		}
+		if mismatch.LanePath == "" || mismatch.RequestedPath == "" {
+			t.Fatalf("mismatch paths incomplete: %+v", mismatch)
+		}
+	})
+
+	t.Run("reviewer_view_for_A_rebuilds_for_B", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+
+		b, err := f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-review-b"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Reviewer:          true,
+				SubjectCheckpoint: "cp-job-1",
+				HasLane:           true,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		testutil.FailErr(t, "Admit reviewer switched lane", err)
+		if b.Generation <= prep.BindingGeneration || b.Root == prep.PreparationRef {
+			t.Fatalf("Admit reused reviewer view A (%+v) instead of rebuilding for B (%+v)", prep, b)
+		}
+	})
+}

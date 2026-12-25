@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +28,27 @@ var (
 	ErrNotPrepared = errors.New("worker has no prepared lane")
 	// ErrClosed reports a worker that was closed before its lane switched.
 	ErrClosed = errors.New("worker is closed")
+	// ErrWorkspaceMismatch reports a lane that holds unsettled work for
+	// different folders than the requested round.
+	ErrWorkspaceMismatch = errors.New("lane workspace does not match requested folders")
 )
+
+// WorkspaceMismatchError names the folder an unsettled lane belongs to when
+// admission requests a different workspace.
+type WorkspaceMismatchError struct {
+	LanePath      string
+	LaneLabel     string
+	RequestedPath string
+}
+
+func (e *WorkspaceMismatchError) Error() string {
+	if e.RequestedPath != "" {
+		return fmt.Sprintf("lane belongs to %q, requested workspace is %q", e.LanePath, e.RequestedPath)
+	}
+	return fmt.Sprintf("lane belongs to %q", e.LanePath)
+}
+
+func (e *WorkspaceMismatchError) Unwrap() error { return ErrWorkspaceMismatch }
 
 // HoldError names the hold that refused admission.
 type HoldError struct{ Reason HoldReason }
@@ -91,14 +112,17 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
 	case ActionSubject:
-		// The subject is sealed: a reviewer's view, once prepared, is kept.
+		// The subject is sealed: a reviewer's view, once prepared for the same
+		// workspace folders, is kept.
 		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
 		if ok {
-			current.Action = ActionSubject
-			return current, nil
+			if matched, _ := laneMatchesRoots(current.Root, req.Roots); matched {
+				current.Action = ActionSubject
+				return current, nil
+			}
 		}
 		// The view follows the subject, never one of the reviewer's results.
 		req.Facts.LastResultID = ""
@@ -110,6 +134,19 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		}
 		if !ok {
 			return Binding{}, ErrNotPrepared
+		}
+		if matched, laneRoots := laneMatchesRoots(current.Root, req.Roots); !matched {
+			if req.Facts.LastChange == ChangeLanded && req.Facts.RefreshDone {
+				req.Facts.LastResultID = ""
+				return s.switchLane(ctx, req, Selection{Action: ActionRefresh})
+			}
+			lanePath, laneLabel := firstNonOutsideRoot(laneRoots)
+			reqPath, _ := firstNonOutsideRoot(req.Roots)
+			return Binding{}, &WorkspaceMismatchError{
+				LanePath:      lanePath,
+				LaneLabel:     laneLabel,
+				RequestedPath: reqPath,
+			}
 		}
 		current.Action = ActionKeep
 		return current, nil
@@ -225,4 +262,66 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 
 func laneViewID(workerID string, generation int64) string {
 	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
+}
+
+// SameRootSet reports whether a and b describe the same non-outside workspace
+// folders (comparing canonicalized paths per root ID).
+func SameRootSet(a, b []projectroot.RootRef) bool {
+	mapOf := func(roots []projectroot.RootRef) map[string]string {
+		out := make(map[string]string, len(roots))
+		for _, r := range roots {
+			if r.Outside || strings.TrimSpace(r.ID) == "" || strings.TrimSpace(r.Path) == "" {
+				continue
+			}
+			out[strings.TrimSpace(r.ID)] = canonicalRootPath(r.Path)
+		}
+		return out
+	}
+	ma, mb := mapOf(a), mapOf(b)
+	if len(ma) != len(mb) {
+		return false
+	}
+	for id, pa := range ma {
+		if mb[id] != pa {
+			return false
+		}
+	}
+	return true
+}
+
+func laneMatchesRoots(branchRoot string, requested []projectroot.RootRef) (bool, []projectroot.RootRef) {
+	if len(requested) == 0 || strings.TrimSpace(branchRoot) == "" {
+		return true, nil
+	}
+	laneRoots, err := workspace.LoadBranchRoots(branchRoot)
+	if err != nil || len(laneRoots) == 0 {
+		return true, nil
+	}
+	return SameRootSet(laneRoots, requested), laneRoots
+}
+
+func firstNonOutsideRoot(roots []projectroot.RootRef) (path, label string) {
+	for _, r := range roots {
+		if r.Outside || strings.TrimSpace(r.Path) == "" {
+			continue
+		}
+		p := filepath.Clean(strings.TrimSpace(r.Path))
+		l := strings.TrimSpace(r.Label)
+		if l == "" {
+			l = strings.TrimSpace(r.ID)
+		}
+		if l == "" {
+			l = filepath.Base(p)
+		}
+		return p, l
+	}
+	return "", ""
+}
+
+func canonicalRootPath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
 }
