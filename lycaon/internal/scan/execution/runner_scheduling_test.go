@@ -82,7 +82,7 @@ func TestDisabledRunnerSleepsAndSettingsWakeIt(t *testing.T) {
 	enableIdleProbe(runner)
 	scantest.RunService(t, runner.Run)
 	testutil.FailErr(t, "wait for disabled startup idle", waitRunnerIdle(t.Context(), runner))
-	if database.Writes.Load() == 0 {
+	if database.Reads.Load() == 0 {
 		t.Fatal("disabled runner startup pass did not touch storage")
 	}
 	scantest.AssertQuiet(t, database)
@@ -112,7 +112,10 @@ func TestRunnerIdleRendezvousWaitsForPendingPassAfterWakeConsumed(t *testing.T) 
 	runner.afterWaitForWork = func() {
 		if pauseNextWake.CompareAndSwap(true, false) {
 			close(pausedAfterWake)
-			<-releaseRunner
+			select {
+			case <-releaseRunner:
+			case <-t.Context().Done():
+			}
 		}
 	}
 

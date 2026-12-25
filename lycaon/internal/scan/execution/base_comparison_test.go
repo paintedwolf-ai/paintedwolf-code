@@ -68,6 +68,11 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			before, err := json.Marshal(current)
 			testutil.FailErr(t, "encode current result", err)
 			delta := runner.compareWithBase(ctx, job, scancatalog.ScannerContract{}, current)
+			won, err := store.Runs.MarkComplete(ctx, job, &scanoutput.Result{ScannedPaths: current.ScannedPaths})
+			testutil.FailErr(t, "complete scan", err)
+			if !won {
+				t.Fatal("the scan lost its claim before it completed")
+			}
 			stored, err := store.Reads.Get(ctx, job.ID)
 			testutil.FailErr(t, "read comparison", err)
 			if stored.Delta == nil {
