@@ -1862,13 +1862,13 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "default-predicates-print"
         },
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "recovery"
           ],
@@ -2139,7 +2139,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "always"
         }

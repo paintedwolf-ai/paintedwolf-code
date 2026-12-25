@@ -34,7 +34,12 @@ func (c *FileCapture) Observe(file FileContent) error {
 		return c.err
 	}
 	current := map[string]Value{}
-	for _, pair := range ParseContainer(file.Path, file.Content) {
+	pairs, err := ParseContainer(file.Path, file.Content)
+	if err != nil {
+		c.err = err
+		return c.err
+	}
+	for _, pair := range pairs {
 		fp := c.runtime.fp.Fingerprint(pair.Value)
 		if file.Held != nil && file.Held(fp) {
 			continue

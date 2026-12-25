@@ -7,16 +7,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCapabilityDenialRequiresExactInvocationIdentity(t *testing.T) {
@@ -353,5 +357,90 @@ func TestComposedLocalPortDenialFollowsTheRequestedDirections(t *testing.T) {
 		if got, path := capabilityReviewDenialCodeAndPath(plan); got != tc.want || path != "" {
 			t.Errorf("listen=%v connect=%v: code %q path %q, want %q", tc.port.Listen, tc.port.Connect, got, path, tc.want)
 		}
+	}
+}
+
+type endedApproval struct {
+	hitl.CheckpointManager
+	final hitl.CheckpointResponse
+}
+
+func (m endedApproval) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{CheckpointID: "ended", Status: hitl.DecisionStatusPending}, nil
+}
+
+func (m endedApproval) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
+	return &m.final, nil
+}
+
+func (endedApproval) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (endedApproval) SessionApprovalDenied(context.Context, string) (bool, error) { return false, nil }
+
+type resultGate struct {
+	decisionGate
+	result hitl.ApprovalResult
+}
+
+func (g resultGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	return &g.result, nil
+}
+
+// A refused output file says why: the rule that denies it, the person's own
+// words, or what ended the request while nobody answered.
+func TestRefusedOutputFileKeepsItsReason(t *testing.T) {
+	asks := hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateOutsideRootsWrite, Posture: gate.PostureBalanced}}
+	for name, tc := range map[string]struct {
+		result hitl.ApprovalResult
+		final  hitl.CheckpointResponse
+		code   policycode.Code
+		facts  map[string]any
+	}{
+		"a rule denies it": {
+			result: hitl.ApprovalResult{Denied: true, DenyCode: policycode.ApprovalRuleDenied, MatchedRules: []hitl.ApprovalRuleMatch{{
+				Category: "path", Pattern: "reports/**", Scope: "device", UnitID: "approvals/rules/reports", PackID: "team/rules",
+			}}},
+			code:  policycode.ApprovalRuleDenied,
+			facts: map[string]any{"rule_pattern": "reports/**", "rule_unit_id": "approvals/rules/reports", "rule_pack_id": "team/rules", "rule_scope": "device"},
+		},
+		"a person declines": {
+			result: asks,
+			final: hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
+				Result: &hitl.DecisionResult{Comments: "Keep it in the project."}},
+			code:  policycode.SandboxWriteRootDenied,
+			facts: map[string]any{toolrejection.UserGuidanceKey: "Keep it in the project."},
+		},
+		"policy refuses": {
+			result: asks,
+			final:  hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByPolicy},
+			code:   policycode.SandboxApprovalUnavailable,
+			facts:  map[string]any{"approval_refused_automatically": true},
+		},
+		"nobody answers": {
+			result: asks,
+			final:  hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired, ResolvedBy: authzledger.ResolvedByExpiry},
+			code:   policycode.SandboxApprovalUnavailable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec := NewExecutor(nil, nil, "implement")
+			exec.Approvals.SetCheckpointManager(t.Context(), endedApproval{final: tc.final}, resultGate{result: tc.result})
+			t.Cleanup(func() { _ = exec.Approvals.ReleaseEgressResolver(context.Background()) })
+			subject, err := pathgrant.OutputRedirectSubject(filepath.Join(t.TempDir(), "out"))
+			testutil.FailErr(t, "name the output file", err)
+			tctx := tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "implement", SessionID: "chat", ToolCallID: "call"}}
+			_, err = exec.Boundary.ReviewRedirectRoot(t.Context(), tctx, "output", ">", subject)
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != tc.code || reject.Data["path"] != subject.Path {
+				t.Fatalf("refusal = %v (%+v), want %s for %s", err, reject, tc.code, subject.Path)
+			}
+			for key, want := range tc.facts {
+				if reject.Data[key] != want {
+					t.Errorf("%s = %v, want %v", key, reject.Data[key], want)
+				}
+			}
+		})
 	}
 }

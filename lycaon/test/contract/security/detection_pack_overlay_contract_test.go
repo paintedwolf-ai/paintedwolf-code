@@ -22,8 +22,11 @@ type stubDetectionSource struct {
 	ok    bool
 }
 
-func (s stubDetectionSource) MatchAction(hitl.ProposedAction, gate.Posture) (hitl.DetectionMatch, bool) {
-	return s.match, s.ok
+func (s stubDetectionSource) ActionMatches(hitl.ProposedAction, gate.Posture) []hitl.ActionDetection {
+	if !s.ok {
+		return nil
+	}
+	return []hitl.ActionDetection{{DetectionMatch: s.match}}
 }
 
 // gateWithDetection stages the approval rules under test as the bundled default.

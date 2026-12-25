@@ -116,6 +116,8 @@ func RenderEntry(entry ExplanationEntry, vars map[string]any) ExplanationCopy {
 		Who:       renderTemplate(entry.WhoAffected, vars),
 		IfWrong:   renderTemplate(entry.IfWrong, vars),
 		AllowLine: renderTemplate(entry.AllowLine, vars),
+
+		ProgramRead: entry.ProgramRead,
 	}
 }
 

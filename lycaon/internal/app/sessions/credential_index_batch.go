@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -191,7 +192,7 @@ func isProvenIrrelevantContent(root *credentialRoot, ev repochange.Event) bool {
 		if norm == "" || norm == "." {
 			return false
 		}
-		if isCredentialCandidatePath(norm) || root.hasKnownMatchLocked(norm) {
+		if protectedpath.MayHoldReadableCredentials(norm) || root.hasKnownMatchLocked(norm) {
 			return false
 		}
 	}
@@ -424,7 +425,7 @@ func appendEventScopesLocked(root *credentialRoot, ev repochange.Event, scopes *
 				return false
 			}
 			if ch.Kind == repochange.WorktreeChangeContent &&
-				!isCredentialCandidatePath(norm) &&
+				!protectedpath.MayHoldReadableCredentials(norm) &&
 				!root.hasKnownMatchLocked(norm) {
 				continue
 			}

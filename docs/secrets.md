@@ -84,6 +84,8 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
 
+[`credential-files.yaml`](../lycaon/config/packs/painted-wolf/security/host/credential-files.yaml) is the single case-insensitive list of credential file names, groups, and exemptions; oversized files are named in coverage errors.
+
 - **Opening a workspace.** A repeated opening notification costs no extra walk when the same watcher has continuously covered the root since the recorded opening. Missing provenance, a new boot or lost events require reconciliation before admission.
 - **Changes.** Unrelated content edits can advance the event counter without a directory walk. The index groups overlapping structural changes into one walk per affected subtree. Changes arriving after that batch remain pending.
 - **Traversal.** Directory and file operations use the attached root’s handle to guard against path replacement and symlink escapes.

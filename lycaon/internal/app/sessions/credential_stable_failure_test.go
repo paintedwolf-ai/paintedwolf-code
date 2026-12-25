@@ -147,8 +147,12 @@ func coverageJoinFailurePass(t *testing.T, files *credentialFiles, joined <-chan
 func coverageCheckCoverageError(t *testing.T, err error, reason string) {
 	t.Helper()
 	var issue *projectroot.CoverageIssue
-	if !errors.As(err, &issue) || issue.Reason != reason || strings.Contains(err.Error(), "protected-fixture") || strings.Contains(err.Error(), ".env") {
-		t.Fatalf("unexpected or unsafe coverage failure (%T)", err)
+	badPath := strings.Contains(err.Error(), "protected-fixture") || strings.Contains(err.Error(), ".env")
+	if reason == projectroot.CoverageReasonOversizedFile {
+		badPath = !strings.Contains(err.Error(), "protected-fixture/.env")
+	}
+	if !errors.As(err, &issue) || issue.Reason != reason || badPath {
+		t.Fatalf("unexpected or unsafe coverage failure (%T): %v", err, err)
 	}
 }
 
@@ -180,7 +184,11 @@ func coverageCheckBlockedRecipients(t *testing.T, files *credentialFiles, rt *se
 			t.Fatalf("unexpected tool failure %T", err)
 		}
 		message, _ := rejected.Data["reason"].(string)
-		if strings.Contains(message, "protected-fixture") || strings.Contains(message, ".env") {
+		if reason == projectroot.CoverageReasonOversizedFile {
+			if !strings.Contains(message, "protected-fixture/.env") {
+				t.Fatalf("oversized tool rejection did not name the file: %q", message)
+			}
+		} else if strings.Contains(message, "protected-fixture") || strings.Contains(message, ".env") {
 			t.Fatal("tool rejection exposed the candidate")
 		}
 	}

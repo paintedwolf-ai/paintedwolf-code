@@ -3,8 +3,15 @@ package secretharvest_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -214,5 +221,102 @@ func TestExternalEvidenceSharesTheHarvestGenerationWithoutCopyingValues(t *testi
 	}
 	if len(runtime.ValuesFor("root")) != 1 {
 		t.Fatal("external invalidation duplicated protected values")
+	}
+}
+
+func harvestedPairs(t *testing.T, container string, content []byte) map[string]string {
+	t.Helper()
+	pairs, err := secretharvest.ParseContainer(container, content)
+	testutil.FailErr(t, "parse "+container, err)
+	got := map[string]string{}
+	for _, pair := range pairs {
+		got[pair.Name] = pair.Value
+	}
+	return got
+}
+
+// The published fields of a JSON credential file occur in ordinary source and
+// stay free. Whatever lies below another kind of value is still a secret, and so
+// is the same field in a format that has no published ones.
+func TestOnlyPublishedTextIsLeftOutOfACredentialFile(t *testing.T) {
+	raw, err := config.ReadEmbedded(config.CredentialFiles)
+	testutil.FailErr(t, "read catalog", err)
+	var catalog struct {
+		Fields []string `yaml:"public_fields"`
+	}
+	testutil.FailErr(t, "decode catalog", yaml.Unmarshal(raw, &catalog))
+	for _, field := range catalog.Fields {
+		for shape, tc := range map[string]struct {
+			value  any
+			secret bool
+		}{
+			"text":           {"orchard-material-value", false},
+			"texts":          {[]string{"orchard-material-value"}, false},
+			"object":         {map[string]any{"secret": "orchard-material-value"}, true},
+			"object in list": {[]any{map[string]any{"secret": "orchard-material-value"}}, true},
+		} {
+			for _, doc := range []map[string]any{{field: tc.value}, {"outer": map[string]any{field: tc.value}}} {
+				content, err := json.Marshal(doc)
+				testutil.FailErr(t, "encode", err)
+				if got := harvestedPairs(t, "credentials.json", content); (len(got) == 1) != tc.secret {
+					t.Errorf("%s as %s in JSON: harvested %v, want a secret: %t", field, shape, got, tc.secret)
+				}
+				if got := harvestedPairs(t, "config.yaml", []byte(toYAML(t, doc))); len(got) != 1 {
+					t.Errorf("%s as %s in YAML: harvested %v, want one", field, shape, got)
+				}
+			}
+		}
+	}
+}
+
+func toYAML(t *testing.T, doc any) string {
+	t.Helper()
+	raw, err := yaml.Marshal(doc)
+	testutil.FailErr(t, "encode yaml", err)
+	return string(raw)
+}
+
+// Bytes that are no text do not hide the values around them, and a store the
+// host cannot read says so instead of counting as empty.
+func TestUnusualBytesNeverHideCredentials(t *testing.T) {
+	utf16 := []byte{0xff, 0xfe}
+	for _, b := range []byte("API_KEY=orchard-material-value\n") {
+		utf16 = append(utf16, b, 0)
+	}
+	for name, content := range map[string][]byte{
+		"zero byte before": []byte("\x00API_KEY=orchard-material-value\n"), "zero byte after": []byte("API_KEY=orchard-material-value\nX=\x00"),
+		"not text": []byte("\xff\nAPI_KEY=orchard-material-value\n"), "utf-16": utf16, "utf-16 without mark": utf16[2:],
+	} {
+		if got := harvestedPairs(t, ".env", content); got["API_KEY"] != "orchard-material-value" {
+			t.Errorf("%s: harvested %q", name, got)
+		}
+	}
+	if _, err := secretharvest.ParseContainer("release.p12", []byte("alias=orchard-store-bytes")); !errors.Is(err, secretharvest.ErrNotReadable) {
+		t.Errorf("key store: error = %v, want ErrNotReadable", err)
+	}
+}
+
+// The body of a private key is a secret wherever a credential file holds it. A
+// certificate beside it and the format line shared by many keys are not.
+func TestPrivateKeyBodiesAreHarvested(t *testing.T) {
+	line := func(fill string) string { return strings.Repeat(fill, 64/len(fill)) }
+	key := "-----BEGIN PRIVATE KEY-----\n" + line("form") + "\n" + line("body") + "\n" + line("tail") + "\n-----END PRIVATE KEY-----\n"
+	certificate := "-----BEGIN CERTIFICATE-----\n" + line("cert") + "\n-----END CERTIFICATE-----\n"
+	short := "-----BEGIN PRIVATE KEY-----\n" + line("only") + "\n-----END PRIVATE KEY-----\n"
+	for container, content := range map[string]string{
+		"server.pem": certificate + key + short, "id_ed25519.pub": key + short, ".env": "TLS_KEY=\"" + key + "\"\n" + short,
+	} {
+		pairs, err := secretharvest.ParseContainer(container, []byte(content))
+		testutil.FailErr(t, "parse "+container, err)
+		var got []string
+		for _, pair := range pairs {
+			got = append(got, pair.Value)
+		}
+		if want := []string{line("body"), line("tail"), line("only")}; !slices.Equal(got, want) {
+			t.Errorf("%s: harvested %q, want %q", container, got, want)
+		}
+	}
+	if got := harvestedPairs(t, "id_ed25519.pub", []byte("ssh-ed25519 "+line("AAAA")+"= someone@example.test\n")); len(got) != 0 {
+		t.Errorf("public key harvested %q", got)
 	}
 }

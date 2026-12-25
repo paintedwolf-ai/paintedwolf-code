@@ -352,7 +352,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 		}
 	}
 	if tool == toolcontract.ToolRead {
-		if marker, ok := secretExposureReadRecord(evidencePathArg(args)); ok {
+		if marker, ok := secretExposureReadRecord(evidencePathArg(args), content); ok {
 			inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, marker)
 			if err != nil {
 				return "", content, err
