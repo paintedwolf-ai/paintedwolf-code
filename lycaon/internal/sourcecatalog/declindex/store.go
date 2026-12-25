@@ -29,6 +29,7 @@ type Manager struct {
 	stores      map[string]*Store
 	extractor   DeclarationExtractor
 	openDBCount atomic.Int64
+	openHook    func(fsPath string) error
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.

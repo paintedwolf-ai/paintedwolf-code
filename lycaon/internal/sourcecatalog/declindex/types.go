@@ -245,6 +245,11 @@ type fileUpdate struct {
 	readBytes      int64
 	contentHash    [32]byte
 	hasContentHash bool
+	// transient marks a read/inspect failure that is not a property of the
+	// file's content. Transient failures are reported to the caller without
+	// being persisted under the file's revision or certifying coverage.
+	transient       bool
+	transientReason IncompleteReason
 }
 
 // DiscoveredFile is one regular file discovered from a clean index or root walk.
