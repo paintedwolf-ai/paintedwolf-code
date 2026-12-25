@@ -571,6 +571,36 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	}
 }
 
+// An action may leave out the project and its folder together, never the folder
+// alone.
+func TestAnActionNamesItsProjectWithTheFolder(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "an-action-names-its-project-with-the-folder")
+	const hitl = "package hitl\n\ntype ActionScope struct {\n\tProjectID  string\n\tProjectDir string\n\tSessionID  string\n}\n"
+	for fields, want := range map[string]invariantstest.Outcome{
+		`SessionID: "s"`: invariantstest.Passes,
+		`ProjectID: "p", ProjectDir: "/p", SessionID: "s"`: invariantstest.Passes,
+		`ProjectID: "p", SessionID: "s"`:                   invariantstest.Violates,
+	} {
+		for place, files := range map[string]map[string]string{
+			"in its package": {"lycaon/internal/hitl/scope.go": hitl + "\nvar scope = ActionScope{" + fields + "}\n"},
+			"elsewhere": {
+				"lycaon/internal/hitl/scope.go":    hitl,
+				"lycaon/internal/records/reach.go": "package records\n\nimport \"github.com/lycaon/lycaon/internal/hitl\"\n\nvar scope = hitl.ActionScope{" + fields + "}\n",
+			},
+		} {
+			t.Run(place+"/"+fields, func(t *testing.T) {
+				t.Parallel()
+				count := 0
+				if want == invariantstest.Violates {
+					count = 1
+				}
+				invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), want, count)
+			})
+		}
+	}
+}
+
 func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "catalog-sqlite-opens-use-admission")
 	for _, tc := range []struct {

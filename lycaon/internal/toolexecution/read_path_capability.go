@@ -84,15 +84,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
+		Scope:     tc.ApprovalScope(confReq.GrantedWriteRoots...),
 		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
 	}
 	action.Presentation.Command = args["command"].(string)

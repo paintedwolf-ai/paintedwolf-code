@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -158,23 +159,22 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 
 	// 3. Real deny and ask rules in ApprovalStore withhold across ALL three surfaces
 	//    even after the earlier successful materialization.
-	for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectDeny, settings.ApprovalEffectAsk} {
-		cfg := settings.ApprovalConfig{
-			Rules: []settings.ApprovalRule{{
-				Category: settings.ApprovalCategoryRecords,
-				Pattern:  "root",
-				Effect:   effect,
-			}},
+	for _, place := range rulePlaces(approvalStore, tc.ActiveRootPath()) {
+		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectDeny, settings.ApprovalEffectAsk} {
+			surface := func(name string) string { return name + "/" + place.name + "/" + string(effect) }
+			place.put(t, effect)
+
+			_, err = projectpaths.ResolveRead(ctx, boundary, tc, allowedVersionPath)
+			assertRecordsUnavailable(surface("shell"), err)
+
+			assertRecordsUnavailable(surface("python"), pyMat(ctx, allowedVersionPath))
+
+			_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", allowedVersionPath})
+			assertRecordsUnavailable(surface("installed"), err)
 		}
-		testutil.FailErr(t, "put "+string(effect)+" rule", approvalStore.PutGlobal(cfg))
-
+		place.clear(t)
 		_, err = projectpaths.ResolveRead(ctx, boundary, tc, allowedVersionPath)
-		assertRecordsUnavailable("shell/"+string(effect), err)
-
-		assertRecordsUnavailable("python/"+string(effect), pyMat(ctx, allowedVersionPath))
-
-		_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", allowedVersionPath})
-		assertRecordsUnavailable("installed/"+string(effect), err)
+		testutil.FailErr(t, "shell without the "+place.name+" rule", err)
 	}
 }
 
@@ -259,29 +259,48 @@ func TestDatabaseBrokerFailsClosedOnUnavailableApprovalRules(t *testing.T) {
 			allowed, reachAllowed.NeedsApproval(recordrelations.RootKind))
 	}
 
-	// 3. Real deny rule on root denies SQL reads of source_changes.
-	testutil.FailErr(t, "put deny rule", approvalStore.PutGlobal(settings.ApprovalConfig{
-		Rules: []settings.ApprovalRule{{
-			Category: settings.ApprovalCategoryRecords,
-			Pattern:  "root",
-			Effect:   settings.ApprovalEffectDeny,
-		}},
-	}))
-	reachDenied := openRootReach("deny-rule")
-	if allowed, _ := reachDenied.CanReadObject(string(recordrelations.SourceChanges), true); allowed {
-		t.Fatalf("expected source_changes SQL read denied by records/root deny rule")
+	// 3. A deny rule on root denies SQL reads of source_changes, and an ask rule
+	//    marks its kind as requiring approval.
+	for _, place := range rulePlaces(approvalStore, rootDir) {
+		place.put(t, settings.ApprovalEffectDeny)
+		if allowed, _ := openRootReach(place.name+"-deny-rule").CanReadObject(string(recordrelations.SourceChanges), true); allowed {
+			t.Fatalf("expected source_changes SQL read denied by the %s's records/root deny rule", place.name)
+		}
+		place.put(t, settings.ApprovalEffectAsk)
+		if !openRootReach(place.name + "-ask-rule").NeedsApproval(recordrelations.RootKind) {
+			t.Fatalf("expected RootKind NeedsApproval=true under the %s's records/root ask rule", place.name)
+		}
+		place.clear(t)
 	}
+}
 
-	// 4. Real ask rule on root marks RootKind as requiring approval.
-	testutil.FailErr(t, "put ask rule", approvalStore.PutGlobal(settings.ApprovalConfig{
-		Rules: []settings.ApprovalRule{{
-			Category: settings.ApprovalCategoryRecords,
-			Pattern:  "root",
-			Effect:   settings.ApprovalEffectAsk,
-		}},
-	}))
-	reachAsked := openRootReach("ask-rule")
-	if !reachAsked.NeedsApproval(recordrelations.RootKind) {
-		t.Fatalf("expected RootKind NeedsApproval=true under records/root ask rule")
-	}
+// rulePlace is a file that a person writes approval rules in.
+type rulePlace struct {
+	name  string
+	put   func(*testing.T, settings.ApprovalEffect)
+	clear func(*testing.T)
+}
+
+// rulePlaces are the device's file and the project's own. put gives a place one
+// rule about the root records.
+func rulePlaces(store *settings.ApprovalStore, projectDir string) []rulePlace {
+	path := settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameApprovals)
+	return []rulePlace{{
+		name: "device",
+		put: func(t *testing.T, effect settings.ApprovalEffect) {
+			testutil.FailErr(t, "put the device's rule", store.PutGlobal(settings.ApprovalConfig{
+				Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryRecords, Pattern: "root", Effect: effect}},
+			}))
+		},
+		clear: func(t *testing.T) {
+			testutil.FailErr(t, "clear the device's rule", store.PutGlobal(settings.ApprovalConfig{}))
+		},
+	}, {
+		name: "project",
+		put: func(t *testing.T, effect settings.ApprovalEffect) {
+			testutil.FailErr(t, "make the project's settings folder", os.MkdirAll(filepath.Dir(path), 0o700))
+			testutil.FailErr(t, "write the project's rule", os.WriteFile(path, []byte("rules:\n  - category: records\n    pattern: root\n    effect: "+string(effect)+"\n"), 0o600))
+		},
+		clear: func(t *testing.T) { testutil.FailErr(t, "remove the project's rule", os.Remove(path)) },
+	}}
 }
