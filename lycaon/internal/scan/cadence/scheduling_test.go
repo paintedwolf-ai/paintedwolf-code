@@ -71,7 +71,7 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 }
 
 type toggleSelectionRegistry struct {
-	scanbase.Registry
+	scanbase.CodeScannerRegistry
 	mu     sync.Mutex
 	unread error
 }
@@ -83,7 +83,7 @@ func (r *toggleSelectionRegistry) SelectForProject(ctx context.Context, projectD
 	if err != nil {
 		return scanbase.UnreadSelection(nil, &scancatalog.UnreadSelectionError{Cause: err})
 	}
-	return scanbase.SelectedScanners(ctx, r.Registry, projectDir, categories...)
+	return scanbase.SelectedScanners(ctx, r.CodeScannerRegistry, projectDir, categories...)
 }
 
 func (r *toggleSelectionRegistry) setUnread(err error) {
@@ -125,7 +125,7 @@ func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 		cadence.Now = nil
 		cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 50
 		root := t.TempDir()
-		reg := &toggleSelectionRegistry{Registry: cadence.Registry, unread: errors.New("permission denied")}
+		reg := &toggleSelectionRegistry{CodeScannerRegistry: cadence.Registry, unread: errors.New("permission denied")}
 		cadence.Registry = reg
 		testutil.FailErr(t, "record due row", store.Series.UpsertSeries(t.Context(), scanbase.SeriesRow{
 			CanonicalPath: root, ScannerID: "mock", DueAt: time.Now().Add(-time.Second),
@@ -159,7 +159,7 @@ func TestCadenceResumeRecoversWhenSelectionBecomesReadableWithoutWrite(t *testin
 	cadence.AttachedRoots = func(context.Context) ([]string, error) {
 		return []string{dir}, nil
 	}
-	reg := &toggleSelectionRegistry{Registry: cadence.Registry, unread: errors.New("temporarily unreadable")}
+	reg := &toggleSelectionRegistry{CodeScannerRegistry: cadence.Registry, unread: errors.New("temporarily unreadable")}
 	cadence.Registry = reg
 
 	scantest.RunService(t, cadence.Run)
