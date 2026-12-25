@@ -162,7 +162,7 @@ def operation_floor_mib(entry):
         floor_mib = math.ceil(explicit)
         source = "spec_floor"
     seed = seed_floor_mib(entry.get("name", ""))
-    if seed is not None and seed > floor_mib:
+    if seed is not None and seed >= floor_mib:
         floor_mib = seed
         source = "seed_floor"
     return floor_mib, source
