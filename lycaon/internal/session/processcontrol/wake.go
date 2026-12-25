@@ -153,15 +153,13 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
 		return
 	}
-	if sess == nil || !sess.IsWorkerChild() {
-		if m.watches != nil {
-			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
-			if err == nil && !dec.Granted {
-				return
-			}
+	if m.watches != nil {
+		dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
+		if err == nil && !dec.Granted {
+			return
 		}
-		m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 	}
+	m.Guidance.Emit(ctx, completion.SessionID, anchor.ProcessFinished, env)
 }
 
 func observeProcessReportDelivery(sessionID, handle, occID, evidenceRef string, publishedAt time.Time) {
@@ -233,9 +231,7 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	if m.nudgeProcessWait(ctx, notice.SessionID, notice.Handle, anchor.ProcessRefused, env) {
 		return
 	}
-	if !sess.IsWorkerChild() {
-		m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
-	}
+	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
 }
 
 // withPostToolGuidance appends the policy guidance the observation raises for

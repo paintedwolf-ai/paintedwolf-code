@@ -568,3 +568,87 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 		t.Fatalf("expected admitted receipt attached with 0 pending matches: %+v", viewAdmitted)
 	}
 }
+
+type workerSessionFixture struct {
+	*completionFixture
+	sess *api.Session
+}
+
+func (w *workerSessionFixture) Get(context.Context, string) (*api.Session, error) {
+	return w.sess, nil
+}
+
+func TestWorkerCommandCompletionAndRefusalNotices(t *testing.T) {
+	ctx := t.Context()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	database := testdbfixture.Open(t, "worker-process-notices.db")
+	testdbseed.InsertSession(t, database, "parent-session", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, database, "worker-session", "parent-session")
+
+	base := &completionFixture{waiting: true}
+	f := &workerSessionFixture{
+		completionFixture: base,
+		sess: &api.Session{
+			ID:              "worker-session",
+			ParentSessionID: "parent-session",
+			Status:          api.SessionStatusBusy,
+		},
+	}
+	service := New(database, f, base, base, base)
+	service.SetLoop(base, base)
+	watches := watch.NewStore(database)
+	service.SetWatches(watches)
+	now := time.Now()
+
+	// 1. Worker sleeping on a matching wait: both callbacks wake the wait and do not queue a duplicate notice.
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "handle", OriginTool: "command", RunID: "run-wait", FinishedAt: now,
+	})
+	service.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "handle", OriginTool: "command", StartedAt: now, Unshown: 1,
+	})
+	if len(base.wakes) != 2 || base.wakes[0] != anchor.ProcessFinished || base.wakes[1] != anchor.ProcessRefused || len(base.emitted) != 0 {
+		t.Fatalf("worker with wait: wakes=%v emitted=%v", base.wakes, base.emitted)
+	}
+
+	// 2. Worker without a wait: both callbacks emit notices (the binding decides, not IsWorkerChild).
+	base.waiting = false
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "cmd-unwatched", OriginTool: "command", RunID: "run-unwatched", FinishedAt: now,
+	})
+	service.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "cmd-running", OriginTool: "command", StartedAt: now, Unshown: 1,
+	})
+	if len(base.emitted) != 2 || base.emitted[0] != anchor.ProcessFinished || base.emitted[1] != anchor.ProcessRefused || len(base.wakes) != 2 {
+		t.Fatalf("worker without wait: wakes=%v emitted=%v", base.wakes, base.emitted)
+	}
+
+	// A watch claim on a worker still suppresses the fallback completion notice.
+	_, err := watches.Register(ctx, watch.RegisterRequest{
+		Owner:      watch.SessionOwner("worker-session"),
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-watched"}}},
+	})
+	testutil.FailErr(t, "register worker watch", err)
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "cmd-watched", OriginTool: "command", RunID: "run-watched", FinishedAt: now,
+	})
+	if len(base.emitted) != 2 || len(base.wakes) != 2 {
+		t.Fatalf("worker watched completion emitted duplicate: wakes=%v emitted=%v", base.wakes, base.emitted)
+	}
+
+	// 3. Worker that finished in the meantime (idle, no wait): neither callback wakes/restarts it.
+	f.sess = &api.Session{
+		ID:              "worker-session",
+		ParentSessionID: "parent-session",
+		Status:          api.SessionStatusIdle,
+	}
+	service.HandleCommandCompletion(ctx, bgprocess.Completion{
+		SessionID: "worker-session", Handle: "cmd-late", OriginTool: "command", RunID: "run-late", FinishedAt: now,
+	})
+	service.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID: "worker-session", Handle: "cmd-late", OriginTool: "command", StartedAt: now, Unshown: 1,
+	})
+	if len(base.wakes) != 2 {
+		t.Fatalf("finished worker was woken by late notice: wakes=%v", base.wakes)
+	}
+}
