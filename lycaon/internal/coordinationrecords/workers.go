@@ -365,8 +365,14 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 			hidden = true
 			continue
 		}
+		// A plain path names no folder once its task is not recorded.
+		var rootID string
+		if _, _, bare := projectroot.BindRecordedPath(d.Roots, e.Path); known || !bare {
+			rootID, _ = projectroot.BindWorkerPath(d.Roots, folder, e.Path)
+		}
 		out = append(out, recordrelations.PathReservationsRow{
 			Path:         e.Path,
+			RootId:       strPtr(rootID),
 			TaskId:       e.JobID,
 			LegLabel:     strPtr(e.LegLabel),
 			RowUntrusted: true,
