@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -166,9 +167,11 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
+	// Databases that cannot be read stop no turn: their folder rows say so, and
+	// a query of them reports it.
 	databases, err := src.Workspace.DatabaseFrame(ctx, sess, "")
 	if err != nil {
-		return Observation{}, fmt.Errorf("reader facts: session databases: %w", err)
+		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", err)
 	}
 	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
 	obs := Observation{

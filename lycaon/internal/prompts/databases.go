@@ -49,7 +49,18 @@ type DatabaseCandidate struct {
 	Records        string
 	RootGeneration int64
 	Writable       bool
+	// Unread is why the databases could not be read; no operand is known then.
+	Unread DatabaseUnread
 }
+
+// DatabaseUnread types why a session's databases could not be read.
+type DatabaseUnread string
+
+const (
+	DatabaseChanging   DatabaseUnread = "changing"
+	DatabaseDamaged    DatabaseUnread = "damaged"
+	DatabaseReadFailed DatabaseUnread = "read_failed"
+)
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
 // Operand and Records, the chat's records database, are already quoted for
@@ -104,7 +115,15 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			python = false
 		}
 		if !visible || !ok || !c.Matches(row, reader.ProfileID(), standing) ||
-			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
+			c.RootGeneration != src["database_root_generation"] || c.Operand == "" && c.Unread == "" {
+			continue
+		}
+		if c.Unread != "" {
+			// One failure covers every folder, so the first row reports it.
+			if first {
+				row["database_unread"] = string(c.Unread)
+			}
+			first = false
 			continue
 		}
 		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
@@ -171,7 +190,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 
 // databaseRowKeys are the workspace row keys that carry database inputs or
 // rendered claims. Each is recomputed for its recipient at delivery.
-var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"}
+var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database", "database_unread"}
 
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.

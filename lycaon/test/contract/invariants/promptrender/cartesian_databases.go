@@ -3,6 +3,8 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -15,6 +17,8 @@ import (
 type databaseAxis struct {
 	label, namespace, basename, operand string
 	save, hidden                        bool
+	// unread is why this chat's databases could not be read.
+	unread prompts.DatabaseUnread
 }
 
 var databaseTopologies = [][]databaseAxis{
@@ -27,6 +31,9 @@ var databaseTopologies = [][]databaseAxis{
 	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false}},
 	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
 	{{"$x%", "db_2", "$x%25.db", `"$db_2/\$x%25.db"`, false, false}},
+	{{label: "restricted", hidden: true, unread: prompts.DatabaseChanging}, {label: "src", unread: prompts.DatabaseChanging}, {label: "lib", unread: prompts.DatabaseChanging}},
+	{{label: "src", unread: prompts.DatabaseDamaged}},
+	{{label: "src", unread: prompts.DatabaseReadFailed}},
 	{{"名", "db_27", "%E5%90%8D.db", `"$db_27/%E5%90%8D.db"`, true, false}},
 }
 
@@ -36,11 +43,16 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 	if len(rows) != len(roots) {
 		return fmt.Errorf("root count changed")
 	}
-	first := true
+	first, reported := true, false
 	for i, row := range rows {
 		root := roots[i]
+		if unread, _ := row["database_unread"].(string); (unread != "") != (read && !root.hidden && root.unread != "" && !reported) || unread != "" && unread != string(root.unread) {
+			return fmt.Errorf("root %d reports unread databases as %q", i, unread)
+		} else if unread != "" {
+			reported = true
+		}
 		claim, shown := row["database"].(prompts.DatabaseClaim)
-		want := read && !root.hidden
+		want := read && !root.hidden && root.unread == ""
 		if shown != want {
 			return fmt.Errorf("root %d visible=%t want %t", i, shown, want)
 		}
@@ -116,7 +128,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 			row["requires_exact_approval"] = root.hidden
 			row["python_folder_candidate"] = prompts.BindFolder(refs[i], auth.Reader.ProfileID())
 			row["database_root_generation"] = int64(axis)
-			row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), RootGeneration: int64(axis), Operand: root.operand, Writable: root.save}
+			row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), RootGeneration: int64(axis), Operand: root.operand, Writable: root.save, Unread: root.unread}
 		}
 		if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && len(rows) > 0 {
 			if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, read); err != nil {
@@ -140,6 +152,9 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				return fmt.Errorf("%s: lost addressing block boundary in topology %d", label, axis)
 			}
 		}
+		if err := checkUnreadNotice(ctx, engine, vars, rendered); err != nil {
+			return fmt.Errorf("%s axis %d: %w", label, axis, err)
+		}
 		first := true
 		folderKey := ""
 		for i, row := range projected {
@@ -150,7 +165,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 			if claim.Index && !auth.Reach.ProgramInvocation(ctx, "sqlite3", "@"+roots[i].namespace+"/"+roots[i].basename, ".tables") {
 				return fmt.Errorf("%s: discovery denied", label)
 			}
-			if strings.Contains(rendered, roots[i].operand) != shown {
+			if roots[i].operand != "" && strings.Contains(rendered, roots[i].operand) != shown {
 				return fmt.Errorf("database operand mismatch %s axis %d root %d", label, axis, i)
 			}
 			// Package help is the only taught Python program. It reaches the
@@ -186,6 +201,33 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 	return nil
 }
 
+// checkUnreadNotice requires the block to change with the row that reports
+// unread databases: the same block without it reads as if there were none.
+func checkUnreadNotice(ctx context.Context, engine *prompts.FileTemplateEngine, vars map[string]any, rendered string) error {
+	rows := slices.Clone(vars["workspace_roots"].([]map[string]any))
+	reported := false
+	for i, row := range rows {
+		if row["database_unread"] != nil {
+			reported = true
+			rows[i] = maps.Clone(row)
+			delete(rows[i], "database_unread")
+		}
+	}
+	if !reported {
+		return nil
+	}
+	silent := maps.Clone(vars)
+	silent["workspace_roots"] = rows
+	text, err := engine.Render(ctx, "partials/workspace-roots.md", silent)
+	if err != nil {
+		return err
+	}
+	if text == rendered {
+		return fmt.Errorf("unread databases are not reported")
+	}
+	return nil
+}
+
 // Exercise the same typed root event and recipient projection as a delivered
 // attachment. Only the current inventory may publish database bindings.
 func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose bool) error {
@@ -211,6 +253,9 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 	hasOperand := false
 	for i, root := range roots {
 		want := 0
+		if root.unread != "" {
+			continue
+		}
 		if disclose && !root.hidden {
 			want = 1
 			hasOperand = true

@@ -2,6 +2,8 @@ package turnguards
 
 import (
 	"context"
+	"log/slog"
+
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -174,7 +176,8 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 		}
 		databases, err := m.Workspace.DatabaseFrame(ctx, sess, profileID)
 		if err != nil {
-			return nil
+			// The other programs stay known; no statement can be offered for records.
+			slog.WarnContext(ctx, "session databases not read for the program table", "session_id", sess.ID, "error", err)
 		}
 		filter.RecordsDatabase = databases.RecordsOperand()
 	}
