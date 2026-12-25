@@ -13640,10 +13640,10 @@ export interface components {
          */
         AdvanceWhenGateMet: "auto" | "coordinator";
         /**
-         * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+         * @description Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention.
          * @enum {string}
          */
-        WorkerDependencyState: "ready" | "waiting" | "blocked";
+        WorkerDependencyState: "ready" | "waiting" | "blocked" | "unreadable";
         WorkerDependency: {
             /** Format: uuid */
             worker_id: string;
