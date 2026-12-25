@@ -171,6 +171,8 @@ relations:
       - { field: command.commandOutput.exit_code, column: exit_code }
       - { field: command.commandOutput.termination_reason, column: reason }
       - { field: command.commandOutputResult.program_stop_code, column: reason }
+      - { field: command.commandOutputResult.not_started, drop: unhomed }
+      - { field: command.commandOutputResult.not_started_count, drop: unhomed }
       - { field: command.commandOutputResult.exec_failure, column: failure }
       - { field: hostcmd.ExecFailure.kind, column: reason }
       - { field: hostcmd.ExecFailure.detail, column: failure }
