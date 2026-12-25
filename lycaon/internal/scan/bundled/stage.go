@@ -108,7 +108,7 @@ func installArtifactFile(root, path, digest string, size int64, mode os.FileMode
 		Location: fseffect.Location{Root: root, Rel: rel},
 		Source:   io.LimitReader(source, maxArtifactBytes+1),
 		Mode:     mode,
-		BeforeCommit: func(_ fseffect.Target, result fseffect.Result) error {
+		ReviewStaged: func(_ fseffect.Target, result fseffect.Result) error {
 			if result.Bytes > maxArtifactBytes || result.Bytes != size {
 				return fmt.Errorf("opengrep artifact exceeds size limit")
 			}

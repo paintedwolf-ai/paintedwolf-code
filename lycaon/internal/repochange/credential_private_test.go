@@ -11,6 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func holdStaged(t *testing.T, dir, name, target string) {
+	t.Helper()
+	staged, err := fseffect.HoldStaged(dir, name, target)
+	testutil.FailErr(t, "hold staged entry", err)
+	t.Cleanup(staged.Retire)
+}
+
 func TestPrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
@@ -21,8 +28,8 @@ func TestPrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
 	}
 	testutil.FailErr(t, "seed mixed overlay", os.WriteFile(filepath.Join(sub, ".paintedwolf", ".env"), nil, 0o600))
 	t.Cleanup(HoldPrivateTree(filepath.Join(sub, "private")))
-	t.Cleanup(fseffect.HoldStagingBeside(sub, ".staging.env"))
-	t.Cleanup(fseffect.HoldStagingBeside(other, "outside.pem"))
+	holdStaged(t, sub, ".staging.env", ".env")
+	holdStaged(t, other, "outside.pem", "key.pem")
 	parent, err := os.OpenRoot(sub)
 	testutil.FailErr(t, "open admitted parent", err)
 	defer func() { _ = parent.Close() }()
@@ -76,7 +83,7 @@ func TestVerifiedOverlayRootIgnoresReplacement(t *testing.T) {
 	// overlay test that legitimately classifies a replaced .paintedwolf.
 	stage := filepath.Join(base, "staged")
 	testutil.FailErr(t, "install staged replacement", os.Mkdir(stage, 0o700))
-	t.Cleanup(fseffect.HoldStagingBeside(base, "staged"))
+	holdStaged(t, base, "staged", ".paintedwolf")
 	if _, err := IsPrivateCredentialDirectory(dir, stage, "."); err == nil {
 		t.Fatal("accepted staging hold on a different generation")
 	}

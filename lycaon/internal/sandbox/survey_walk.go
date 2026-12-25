@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -206,6 +207,9 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 			childRel = rel + "/" + name
 		}
 		childAbs := filepath.Join(abs, name)
+		if confine.StagedFileClosed(childAbs) {
+			continue
+		}
 		isDir := d.IsDir()
 		isSymlink := d.Type()&fs.ModeSymlink != 0
 		if isDir {
@@ -387,6 +391,9 @@ func surveyDirectoryEntries(dir, relDir string, entries []os.DirEntry, opts Surv
 			continue
 		}
 		abs := filepath.Join(dir, name)
+		if confine.StagedFileClosed(abs) {
+			continue
+		}
 		if e.IsDir() {
 			if surveySkipsDirName(name, opts) || settingsoverlay.IsRecoveryOnlyDir(abs) {
 				continue

@@ -52,13 +52,19 @@ type ReplaceRequest struct {
 	// CopyBuffer is caller-admitted stream scratch, retained through Commit.
 	CopyBuffer []byte
 	Mode       os.FileMode
+	// CreateOnly publishes only at a free name; a taken one returns os.ErrExist.
+	// A volume that cannot rename exclusively gets the content written at the
+	// name itself, where a stop or a failure can leave a partial file.
+	CreateOnly bool
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
 	DirMode os.FileMode
 	// ReviewStaged may await user input without holding the destination lock.
 	ReviewStaged func(Target, Result) error
-	// BeforeCommit revalidates the destination under the lock.
+	// BeforeCommit revalidates the destination under the lock. What another
+	// program saves there from then on stays, and the replacement returns
+	// ErrPredicateChanged.
 	BeforeCommit func(Target, Result) error
 }
 
@@ -209,9 +215,13 @@ const (
 	stageFileSynced stage = "file-synced"
 	stageFileClosed stage = "file-closed"
 	stageValidated  stage = "validated"
-	stageRenamed    stage = "renamed"
-	stageDirSynced  stage = "directory-synced"
-	stageVerified   stage = "verified"
+	stageCopied     stage = "copied"
+	// The next two occur only where the replaced file is compared.
+	stageExchanged   stage = "exchanged"
+	stagePuttingBack stage = "putting-back"
+	stageRenamed     stage = "renamed"
+	stageDirSynced   stage = "directory-synced"
+	stageVerified    stage = "verified"
 )
 
 func injectAt(inject func(stage) error, at stage) error {

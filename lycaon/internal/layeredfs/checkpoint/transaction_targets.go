@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -94,6 +95,21 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		}
 	}
 	return image, nil
+}
+
+// captureNoted notes the entry before it reads it, so that a save while it is read is a change too.
+func (txn *Transaction) captureNoted(path layeredfs.QualifiedPath) (targetImage, fseffect.Noted, error) {
+	root, err := txn.targets.openTargetRoot(path.RootID)
+	if err != nil {
+		return targetImage{}, fseffect.Noted{}, err
+	}
+	defer func() { _ = root.Close() }()
+	noted, err := fseffect.Note(root.root, path.Rel)
+	if err != nil {
+		return targetImage{}, noted, err
+	}
+	image, err := txn.captureTarget(path)
+	return image, noted, err
 }
 
 // beneathLink reports that a link this transaction replaces is still in place above path.
@@ -366,7 +382,7 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 	slices.SortFunc(ordered, func(a, b targetUndo) int { return len(b.Path.Rel) - len(a.Path.Rel) })
 	// Remove only recorded entries, never an unobserved child added concurrently.
 	for _, target := range ordered {
-		current, err := txn.captureTarget(target.Path)
+		current, noted, err := txn.captureNoted(target.Path)
 		if err != nil {
 			return err
 		}
@@ -380,7 +396,7 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 			return fmt.Errorf("checkpoint: target changed during recovery: %s", pathKey(target.Path))
 		}
 		if current.Kind != layeredfs.EntryAbsent && (target.Before.Kind == layeredfs.EntryAbsent || target.Before.Kind == "" || current.Kind != target.Before.Kind) {
-			if err := txn.removeTargetEntry(target.Path); err != nil {
+			if err := txn.removeTargetEntry(target.Path, noted); err != nil {
 				return err
 			}
 		}
@@ -408,14 +424,14 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 		default:
 			return ErrInvalidManifest
 		}
-		current, err := txn.captureTarget(target.Path)
+		current, noted, err := txn.captureNoted(target.Path)
 		if err != nil {
 			return err
 		}
 		if before.Kind == layeredfs.EntrySymlink && sameTarget(current, before) {
 			continue
 		}
-		if err := txn.targets.applyPlannedChange(change); err != nil {
+		if err := txn.targets.applyPlannedChange(change, noted); err != nil {
 			return err
 		}
 	}

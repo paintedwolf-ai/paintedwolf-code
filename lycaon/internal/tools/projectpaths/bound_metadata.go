@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -146,8 +147,11 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	return child, nil
 }
 
-// VisibleChild applies the namespace's recovery exclusions.
+// VisibleChild applies the namespace's recovery and staged-file exclusions.
 func (d *BoundDir) VisibleChild(name string) bool {
+	if confine.StagedFileClosed(d.dir.Resolved.Abs + string(filepath.Separator) + name) {
+		return false
+	}
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
 		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)
@@ -212,7 +216,7 @@ func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error
 // Without follow it reports the final entry itself, including a dangling or
 // outward-pointing link; follow resolves contained links only.
 func (p BoundPath) Stat(follow bool) (fseffect.EntryStat, error) {
-	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
+	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) || confine.StagedFileClosed(p.Resolved.Abs) {
 		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
 	}
 	root, err := p.openEntryRoot()

@@ -36,6 +36,7 @@ export type ClientNoticeKind =
   | "fetch_failure"
   | "file_chooser_denied"
   | "file_chooser_unavailable"
+  | "file_kept"
   | "host_incompatible"
   | "installation_unverified"
   | "model_catalog_refresh_failed"
@@ -171,6 +172,11 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     message: "The desktop file chooser service could not be reached.",
     suggestedAction: "Start the desktop portal and its file chooser backend, then try again.",
     scope: "app",
+  },
+  file_kept: {
+    title: "Another version of a file was kept",
+    message: "{path} was kept and belongs to {target}.",
+    scope: "project",
   },
   host_incompatible: {
     title: "This app can't use this engine",

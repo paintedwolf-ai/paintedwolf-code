@@ -3,7 +3,6 @@
 package fseffect
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -104,7 +103,10 @@ func removeConditionally(parent *openedParent, verify func(*openedParent) error)
 	if err != nil {
 		return fmt.Errorf("identify removal parent: %w", err)
 	}
-	held := holdStaging(directory, quarantine)
+	held, err := holdStaging(parent.folder(), directory, quarantine, parent.name, true)
+	if err != nil {
+		return err
+	}
 	if err := unix.Renameat(parentFD, parent.name, parentFD, quarantine); err != nil {
 		held.abandon()
 		return fmt.Errorf("stage removal: %w", err)
@@ -148,11 +150,7 @@ func restoreStagedEntry(parentFD int, quarantine, name string) error {
 
 func unusedRemoveName(parent *openedParent) (string, error) {
 	for range 64 {
-		var nonce [12]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			return "", fmt.Errorf("randomize removal: %w", err)
-		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".remove"
+		name := StagedName(parent.name)
 		var st unix.Stat_t
 		err := unix.Fstatat(parent.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {

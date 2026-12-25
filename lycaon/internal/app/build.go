@@ -101,6 +101,8 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 			resources.Track("secret-redactors", 160, func(context.Context) error { b.security.ReleaseRedactors(); return nil })
 			return nil
 		}},
+		// Hidden files of a stopped engine are settled before anything reads a project.
+		{"staged-files", startupprotocol.PhaseStore, func() error { return b.startup.settleStagedFiles(b.storage.Directory) }},
 		{"config", startupprotocol.PhaseConfiguration, b.loadConfig},
 		{"egress-broker", startupprotocol.PhaseConfiguration, func() error {
 			b.processes = processes.New(b.startup.logger, resources)

@@ -174,7 +174,7 @@ func (txn *Transaction) targetMatchesBeforeInode(target targetUndo, current targ
 
 func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 	before := target.Before
-	current, err := txn.captureTarget(target.Path)
+	current, noted, err := txn.captureNoted(target.Path)
 	if err != nil {
 		return err
 	}
@@ -203,11 +203,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			if !sameTarget(retained, before) || !recordedGroupMatches(before.HardLinkGroup, retained.identity) {
 				return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
 			}
-			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot},
-				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-				Replace:  true,
-			}); err != nil {
+			if err := txn.restoreLink(root, fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot}, target.Path, noted); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -216,11 +212,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			if peerRel, pErr := txn.findHardLinkPeer(root, target.Path.Rel, before); pErr != nil {
 				return pErr
 			} else if peerRel != "" {
-				if err := fseffect.HardLink(fseffect.HardLinkRequest{
-					Source:   fseffect.Location{Root: rootDir, Rel: peerRel},
-					Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-					Replace:  true,
-				}); err != nil {
+				if err := txn.restoreLink(root, fseffect.Location{Root: rootDir, Rel: peerRel}, target.Path, noted); err != nil {
 					return err
 				}
 				return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -237,11 +229,27 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			MergedBytes: original,
 			Xattrs:      before.Xattrs,
 		}
-		if err := txn.targets.writeTargetRegular(root, change); err != nil {
+		if err := txn.targets.writeTargetRegular(root, change, noted); err != nil {
 			return err
 		}
 		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
 	})
+}
+
+// restoreLink puts a further name of source at the target, over the noted entry.
+func (txn *Transaction) restoreLink(root *targetRoot, source fseffect.Location, path layeredfs.QualifiedPath, noted fseffect.Noted) error {
+	name, staged, err := stagedBeside(root, path.Rel)
+	if err != nil {
+		return err
+	}
+	defer staged.Retire()
+	if err := fseffect.HardLink(fseffect.HardLinkRequest{Source: source, Location: fseffect.Location{Root: txn.targets.roots[path.RootID], Rel: name}}); err != nil {
+		return err
+	}
+	if err := root.ReplaceNoted(name, path.Rel, noted, staged); err != nil {
+		return err
+	}
+	return syncTargetParent(root, path.Rel)
 }
 
 func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
@@ -250,7 +258,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		if source == nil {
 			continue
 		}
-		current, err := txn.captureTarget(target.Path)
+		current, noted, err := txn.captureNoted(target.Path)
 		if err != nil {
 			return err
 		}
@@ -280,11 +288,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 				}
 				srcLoc = fseffect.Location{Root: txn.retainedDir(), Rel: target.Before.RetainedSlot}
 			}
-			if err := fseffect.HardLink(fseffect.HardLinkRequest{
-				Source:   srcLoc,
-				Location: fseffect.Location{Root: rootDir, Rel: target.Path.Rel},
-				Replace:  true,
-			}); err != nil {
+			if err := txn.restoreLink(root, srcLoc, target.Path, noted); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, target.Before.Mode, target.Before.Xattrs)
@@ -336,17 +340,23 @@ func (txn *Transaction) readOriginal(sha string) ([]byte, error) {
 	return body, nil
 }
 
-func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
+func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath, noted fseffect.Noted) error {
 	root, err := txn.targets.openTargetRoot(path.RootID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	return withWritableParent(root, path.Rel, func() error {
-		if err := root.Remove(path.Rel); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		var err error
+		if noted.Directory() {
+			err = root.Remove(path.Rel) // It fails on a folder that has gained an entry.
+		} else {
+			err = root.RemoveNoted(path.Rel, noted)
 		}
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	})
 }
 

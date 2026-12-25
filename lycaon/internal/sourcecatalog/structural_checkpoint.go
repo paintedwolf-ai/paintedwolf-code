@@ -169,7 +169,7 @@ func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationP
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: filepath.Dir(s.structureFile), Rel: filepath.Base(s.structureFile)},
 		Source:   reader, Mode: 0o600, DirMode: 0o700,
-		BeforeCommit: func(fseffect.Target, fseffect.Result) error { return ctx.Err() },
+		ReviewStaged: func(fseffect.Target, fseffect.Result) error { return ctx.Err() },
 	})
 	_ = reader.CloseWithError(err)
 	writeErr := <-finished

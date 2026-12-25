@@ -67,7 +67,7 @@ func EnsureCurrentFormat(root string) error {
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: root, Rel: Rel(FormatFileName)}, Source: &body,
-		Mode: 0o644, PreserveMode: true, DirMode: 0o750,
+		Mode: 0o644, PreserveMode: true, DirMode: 0o750, CreateOnly: !existed,
 		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
 			return checkFormatPreimage(target, before, existed)
 		},

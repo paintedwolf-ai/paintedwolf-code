@@ -79,6 +79,8 @@ type openedParent struct {
 	shared   *sharedParentDir
 }
 
+func (p *openedParent) folder() string { return filepath.Join(p.rootPath, p.rel) }
+
 type targetAt struct{ parent *openedParent }
 
 func openRoot(path string) (*openedRoot, error) {

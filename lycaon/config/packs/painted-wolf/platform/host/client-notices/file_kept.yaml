@@ -1,0 +1,4 @@
+# The host names the kept file and the file it is a version of.
+scope: project
+title: Another version of a file was kept
+message: "{path} was kept and belongs to {target}."

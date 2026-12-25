@@ -390,6 +390,7 @@ var generatedDTOs = map[string]any{
 	"InvocationReceiptList":                 api.InvocationReceiptList{},
 	"KeepWatchRequest":                      api.KeepWatchRequest{},
 	"KeepWatchResponse":                     api.KeepWatchResponse{},
+	"KeptSourceFile":                        api.KeptSourceFile{},
 	"LLMCallEvent":                          api.LLMCallEvent{},
 	"LLMTokenCounts":                        api.LLMTokenCounts{},
 	"LaunchBlueprintRequest":                api.LaunchBlueprintRequest{},

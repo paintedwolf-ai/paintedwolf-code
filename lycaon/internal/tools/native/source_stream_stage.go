@@ -2,6 +2,10 @@ package native
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -99,6 +103,8 @@ func (s *agentStreamStage) publish(ctx context.Context, tc tools.ToolContext) (f
 	if result.Publication.Committed() {
 		s.delivery.Commit(ctx)
 		observeCommittedWorkerWrite(ctx, tc, s.request.Target.Abs, result.SHA256, result.Bytes)
+	} else if errors.Is(err, os.ErrExist) {
+		err = fmt.Errorf("%w: %s", errMutationSnapshotMoved, s.request.Target.Location.Rel)
 	}
 	return result, err
 }

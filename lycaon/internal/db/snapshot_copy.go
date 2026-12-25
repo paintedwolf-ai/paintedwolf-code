@@ -46,7 +46,7 @@ func CopyQuiescentSnapshot(ctx context.Context, source DBTX, storePath, destPath
 	copied, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(temporary), Mode: defaultDBFileMode,
 		Source: snapshotCopyReader{ctx: ctx, source: file},
-		BeforeCommit: func(_ fseffect.Target, copied fseffect.Result) error {
+		ReviewStaged: func(_ fseffect.Target, copied fseffect.Result) error {
 			after, err := file.Stat()
 			if err != nil {
 				return err

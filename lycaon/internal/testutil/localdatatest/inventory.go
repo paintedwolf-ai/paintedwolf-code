@@ -48,6 +48,7 @@ func Entries() []Entry {
 		{Name: ".credential-vault-development-identity", Preserve: true, IsSecret: true},
 		{Name: "api.token", Preserve: true, IsSecret: true},
 		{Name: "host-identity.pem", Preserve: true, IsSecret: true},
+		{Name: "staged", IsDir: true, Preserve: true},
 		{Name: "daemon.json", Preserve: true},
 		{Name: "mcp.yaml", Preserve: true, IsSecret: true},
 		{Name: "extensions.yaml", Preserve: true, Diagnostics: true},

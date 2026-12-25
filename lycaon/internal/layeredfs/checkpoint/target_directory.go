@@ -1,14 +1,11 @@
 package checkpoint
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -79,12 +76,11 @@ func createStagedTargetDirectory(
 	attrs map[string][]byte,
 	recordPostimage func(layeredfs.QualifiedPath, *os.File) error,
 ) error {
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
+	temp, staged, err := stagedBeside(root, path.Rel)
+	if err != nil {
 		return err
 	}
-	temp := filepath.Join(filepath.Dir(path.Rel), ".checkpoint-"+hex.EncodeToString(nonce[:]))
-	defer fseffect.HoldStagingBeside(filepath.Join(root.Name(), filepath.Dir(path.Rel)), filepath.Base(temp))()
+	defer staged.Retire()
 	if err := root.Mkdir(temp, mode|0o700); err != nil {
 		return err
 	}
@@ -119,13 +115,10 @@ func createStagedTargetDirectory(
 			return err
 		}
 	}
-	if _, err := root.Lstat(path.Rel); !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			return err
+	if err := root.RenameToFree(temp, path.Rel); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrStalePreviewTargetChanged
 		}
-		return ErrStalePreviewTargetChanged
-	}
-	if err := root.Rename(temp, path.Rel); err != nil {
 		return err
 	}
 	published = true

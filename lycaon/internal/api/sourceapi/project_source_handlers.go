@@ -153,6 +153,10 @@ func (s *Workspace) HandleGetSourceWorkspace(w http.ResponseWriter, r *http.Requ
 	}
 	dto := SourceWorkspaceDTO(p, scoped.Binding != nil && len(scoped.Checkouts) == 0, mapSourceInventoryState(inventory, p.RootsGeneration))
 	s.annotateWorkspaceRootCheckouts(r.Context(), baseProject, p, scoped, &dto)
+	if dto.KeptFiles, err = s.keptFiles(r.Context(), baseProject); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if s.Watch != nil {
 		s.Watch.ScheduleDegradedWatchRecovery(r.Context(), baseProject)
 	}

@@ -135,7 +135,7 @@ func (l AgentPolicyLocation) NameRegex() string {
 	if l.Name == "" {
 		return ""
 	}
-	return "/" + foldedLiteral(l.Name) + "$"
+	return "/" + FoldedLiteral(l.Name) + "$"
 }
 
 // Path joins a File or Dir location onto root.
@@ -176,7 +176,9 @@ func partsEqual(a, b []string) bool {
 	return true
 }
 
-func foldedLiteral(name string) string {
+// FoldedLiteral is a pattern of name in either case, for readers without a
+// flag for it.
+func FoldedLiteral(name string) string {
 	var b strings.Builder
 	for _, r := range name {
 		lower, upper := strings.ToLower(string(r)), strings.ToUpper(string(r))

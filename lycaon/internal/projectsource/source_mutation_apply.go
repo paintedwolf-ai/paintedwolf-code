@@ -152,32 +152,40 @@ func rollbackSourceBatch(ctx context.Context, plan *sourceMutationPlan, applied 
 }
 
 func applySourceCreate(ctx context.Context, plan *sourceMutationPlan) error {
+	if plan.EntryKind != SourceEntryFolder {
+		err := createSourceFile(plan)
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
 	info, err := os.Lstat(plan.AbsPath)
-	if err == nil {
-		if plan.EntryKind == SourceEntryFolder && info.IsDir() {
-			entries, readErr := os.ReadDir(plan.AbsPath)
-			if readErr == nil && len(entries) == 0 {
-				return nil
-			}
-		}
-		if plan.EntryKind == SourceEntryFile && info.Mode().IsRegular() {
-			matched, readErr := planMatchesAfterDigest(ctx, plan)
-			if readErr != nil {
-				return readErr
-			}
-			if matched {
-				return nil
-			}
-		}
-		return ErrSourceExists
-	}
-	if !os.IsNotExist(err) {
-		return err
-	}
-	if plan.EntryKind == SourceEntryFolder {
+	if os.IsNotExist(err) && plan.EntryKind == SourceEntryFolder {
 		_, err := fseffect.MkdirAll(fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}, sourceCreateDirMode)
 		return err
 	}
+	if err != nil {
+		return err
+	}
+	// The entry may be this change, applied before an interruption.
+	if plan.EntryKind == SourceEntryFolder && info.IsDir() {
+		entries, readErr := os.ReadDir(plan.AbsPath)
+		if readErr == nil && len(entries) == 0 {
+			return nil
+		}
+	}
+	if plan.EntryKind == SourceEntryFile && info.Mode().IsRegular() {
+		matched, readErr := planMatchesAfterDigest(ctx, plan)
+		if readErr != nil {
+			return readErr
+		}
+		if matched {
+			return nil
+		}
+	}
+	return ErrSourceExists
+}
+
+func createSourceFile(plan *sourceMutationPlan) error {
 	if plan.CreateParents {
 		parent := filepath.Dir(filepath.FromSlash(plan.Path))
 		if parent != "." {
@@ -186,19 +194,9 @@ func applySourceCreate(ctx context.Context, plan *sourceMutationPlan) error {
 			}
 		}
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)},
-		Source:   bytes.NewReader(plan.After), Mode: sourceCreateFileMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			_, statErr := target.Lstat()
-			if os.IsNotExist(statErr) {
-				return nil
-			}
-			if statErr != nil {
-				return statErr
-			}
-			return ErrSourceExists
-		},
+		Source:   bytes.NewReader(plan.After), Mode: sourceCreateFileMode, CreateOnly: true,
 	})
 	return err
 }

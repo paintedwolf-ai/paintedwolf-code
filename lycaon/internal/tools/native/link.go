@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -79,7 +80,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 		return err
 	}
 	err = applyPreparedAgentMutation(ctx, tc, change, journal, func() error {
-		return fseffect.Link(fseffect.LinkRequest{Location: loc, Target: in.Target, Replace: in.Force,
+		err := fseffect.Link(fseffect.LinkRequest{Location: loc, Target: in.Target, Replace: change.Op == api.SourceChangeOpWrite,
 			BeforeCommit: func(_ fseffect.Target) error {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -105,6 +106,10 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 				return nil
 			},
 		})
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%w: link entry changed before publication", errMutationSnapshotMoved)
+		}
+		return err
 	})
 	if err != nil {
 		return err

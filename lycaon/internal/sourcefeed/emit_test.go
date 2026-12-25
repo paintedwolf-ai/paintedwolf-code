@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -404,6 +406,38 @@ func TestWatcherSkipsGit(t *testing.T) {
 		if event.Path != "barrier.txt" {
 			t.Fatalf(".git should be silent, got %+v", event)
 		}
+	}
+}
+
+// The refused write stands at the name for a moment. The watcher reports the
+// other program's save there, and nothing of the write.
+func TestWatcherReportsTheSaveThatRefusedAWrite(t *testing.T) {
+	cap := &capturePub{}
+	t.Cleanup(Bind(cap))
+	dir := t.TempDir()
+	target := filepath.Join(dir, "shared.txt")
+	testutil.FailErr(t, "write file", os.WriteFile(target, []byte("before"), 0o644))
+	const projectID = "proj-refused"
+	EnsureProjectWatch(t.Context(), nil, projectID, "", []RootSpec{{ID: "r1", WorkspaceID: "ws-refused", Path: dir}}, nil)
+	t.Cleanup(func() { StopProjectWatch(t.Context(), projectID) })
+
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(target), Source: strings.NewReader("ours"), Mode: 0o644,
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			return os.WriteFile(target, []byte("theirs"), 0o644)
+		},
+	})
+	if !errors.Is(err, fseffect.ErrPredicateChanged) {
+		t.Fatalf("replace = %v", err)
+	}
+	waitForWatcherBarrier(t, cap, "shared.txt")
+	for _, event := range cap.events() {
+		if event.Path != "shared.txt" || event.Op != api.SourceChangeOpWrite || event.Origin != api.SourceChangeOriginExternal {
+			t.Fatalf("unexpected change: %+v", event)
+		}
+	}
+	if body, err := os.ReadFile(target); err != nil || string(body) != "theirs" {
+		t.Fatalf("file = %q, %v", body, err)
 	}
 }
 

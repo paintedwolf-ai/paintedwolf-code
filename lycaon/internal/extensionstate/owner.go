@@ -618,6 +618,8 @@ func writeStateFile(path string, data []byte, prior stateFile) error {
 		Source:   bytes.NewReader(data),
 		Mode:     0o600,
 		DirMode:  0o700,
+
+		CreateOnly: prior.Missing,
 		BeforeCommit: func(_ fseffect.Target, _ fseffect.Result) error {
 			current, readErr := os.ReadFile(path)
 			if readErr != nil {

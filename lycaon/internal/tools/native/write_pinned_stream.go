@@ -48,6 +48,9 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 				}
 				return admitSources()
 			}})
+		if conflictsWithPin(err) {
+			return WriteResult{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: input.Destination, Cause: err}
+		}
 		if err != nil {
 			return WriteResult{}, err
 		}
