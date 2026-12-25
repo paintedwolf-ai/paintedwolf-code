@@ -73,14 +73,14 @@ func (p *osLowerProvider) unpark() error {
 func (p *osLowerProvider) openParentAndName(rel string) (*os.File, string, error) {
 	rel = cleanRelPath(rel)
 	if rel == "." {
-		dupFD, err := unix.Dup(int(p.rootFile.Fd()))
+		dupFD, err := unix.FcntlInt(p.rootFile.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 		if err != nil {
 			return nil, ".", err
 		}
 		return os.NewFile(uintptr(dupFD), "."), ".", nil
 	}
 	parts := strings.Split(rel, "/")
-	dupFD, err := unix.Dup(int(p.rootFile.Fd()))
+	dupFD, err := unix.FcntlInt(p.rootFile.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return nil, "", err
 	}

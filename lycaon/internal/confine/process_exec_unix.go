@@ -31,7 +31,7 @@ func execNativeTarget(path string, argv []string) (err error) {
 			errno = syscall.EIO
 		}
 		var record [5]byte
-		record[0] = 2
+		record[0] = launchExecFailed
 		binary.LittleEndian.PutUint32(record[1:], uint32(errno))
 		_, _ = unix.Write(readyFD, record[:])
 	}()
@@ -50,7 +50,7 @@ func execNativeTarget(path string, argv []string) (err error) {
 	unix.CloseOnExec(readyFD)
 	unix.CloseOnExec(releaseFD)
 	unix.CloseOnExec(helperPinnedExecutableFDArg)
-	if _, err := unix.Write(readyFD, []byte{1}); err != nil {
+	if _, err := unix.Write(readyFD, []byte{launchReady}); err != nil {
 		return err
 	}
 	var release [1]byte

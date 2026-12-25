@@ -28,6 +28,8 @@ type NamedFloor struct {
 type creationFloors struct {
 	writeRoots []string
 	writeFiles []string
+	hidden     []string
+	restored   []string
 	// protected are write- and read-floor locations, existing or not, by
 	// their folded path.
 	protected map[string]bool
@@ -43,8 +45,12 @@ type creationFloors struct {
 func newCreationFloors(fs Filesystem) creationFloors {
 	f := creationFloors{
 		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
-		writeFiles: fs.WriteFiles, pinned: fs.PinnedAncestors,
-		protected: map[string]bool{}, above: map[string]bool{},
+		writeFiles: fs.WriteFiles,
+		hidden:     fs.Hidden,
+		restored:   fs.Restored,
+		pinned:     fs.PinnedAncestors,
+		protected:  map[string]bool{},
+		above:      map[string]bool{},
 	}
 	for _, p := range slices.Concat(fs.ReadOnly, fs.Hidden, fs.HeldNames) {
 		p = foldPath(p)
@@ -135,6 +141,50 @@ func (f creationFloors) leadsToGrant(path, p string) bool {
 // exactGrant reports a grant of this very path.
 func (f creationFloors) exactGrant(path string) bool {
 	return slices.Contains(f.grants, foldPath(path))
+}
+
+// hidesReadPath reports whether path lies inside a read-denied location without
+// a more specific restoration or write root beneath that location.
+func (fs Filesystem) hidesReadPath(path string) bool {
+	return hidesReadPath(path, fs.Hidden, fs.Restored, fs.WriteRoots)
+}
+
+func (f creationFloors) hidesReadPath(path string) bool {
+	return hidesReadPath(path, f.hidden, f.restored, f.writeRoots)
+}
+
+func hidesReadPath(path string, hidden, restored, writeRoots []string) bool {
+	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	for _, h := range hidden {
+		hc := filepath.Clean(h)
+		if !atOrUnderFold(path, hc) {
+			continue
+		}
+		allowed := false
+		for _, r := range restored {
+			rc := filepath.Clean(r)
+			if atOrUnderFold(rc, hc) && atOrUnderFold(path, rc) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			for _, w := range writeRoots {
+				wc := filepath.Clean(w)
+				if len(wc) > len(hc) && atOrUnderFold(wc, hc) && atOrUnderFold(path, wc) {
+					allowed = true
+					break
+				}
+			}
+		}
+		if !allowed {
+			return true
+		}
+	}
+	return false
 }
 
 // atOrUnder reports whether a folded path is root or below it.
