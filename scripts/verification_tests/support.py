@@ -159,15 +159,21 @@ def stage_fixture_gitengine(repo: Path, git_version="9.9.9", lfs_version="9.8.7"
 class GoFixture(unittest.TestCase):
     """A private queue must never maintain the enclosing verification run's caches."""
 
+    def go_fixture_environment(self):
+        return {
+            "GOCACHE": str(self.root / "go-cache"),
+            "GOMODCACHE": str(self.root / "go-mod"),
+            "GOTMPDIR": str(self.host_temp),
+            "PW_HOST_TMPDIR": str(self.host_temp),
+        }
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="verification-fixture-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.host_temp = self.root / "host-temp"
         self.host_temp.mkdir()
-        self.enterContext(unittest.mock.patch.dict(os.environ,
-            GOCACHE=str(self.root / "go-cache"), GOMODCACHE=str(self.root / "go-mod"),
-            GOTMPDIR=str(self.host_temp), PW_HOST_TMPDIR=str(self.host_temp)))
+        self.enterContext(unittest.mock.patch.dict(os.environ, self.go_fixture_environment()))
 
 
 @unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
@@ -282,17 +288,7 @@ sys.exit(code)
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
         self.artifacts = self.root / "artifacts"
         self.artifacts.mkdir(parents=True, exist_ok=True)
-        from verification_plan import SCHEDULER_ENV
-        host = {key: value for key, value in os.environ.items() if key not in SCHEDULER_ENV
-                and not key.startswith("PW_SOURCE_")
-                and key not in {"PW_TEST_ARTIFACT_ROOT", "PW_COMPILER_CACHE_DIR", "CARGO_TARGET_DIR"}}
-        self.env = {**host, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
-                    "PW_ARTIFACT_ROOT": str(self.artifacts),
-                    "PW_LOCK_ROOT": str(self.root / "locks"),
-                    "XDG_CACHE_HOME": str(self.root / "user-cache"),
-                    "PW_TEST_SNAPSHOT_ROOT": str(self.root / "snapshots"), "FIXTURE_CALLS": str(self.calls),
-                    "FIXTURE_HOLD": str(self.hold), "FIXTURE_RELEASE": str(self.release),
-                    "PATH": str(self.tools) + os.pathsep + os.environ["PATH"]}
+        self.env = self.fixture_environment()
         env_patcher = unittest.mock.patch.dict(os.environ, {
             "PW_ARTIFACT_ROOT": str(self.artifacts),
             "PW_TEST_ARTIFACT_ROOT": str(self.artifacts),
@@ -304,6 +300,30 @@ sys.exit(code)
         self.collected = set()
         self.addCleanup(self.cleanup_processes)
         self.queue.pause("fixture")
+
+    def fixture_environment(self, *, inherit_host=True):
+        """Build the fixture process environment, optionally isolating from parent-repo host keys."""
+        from verification_plan import SCHEDULER_ENV
+        if inherit_host:
+            base = {key: value for key, value in os.environ.items() if key not in SCHEDULER_ENV
+                    and not key.startswith("PW_SOURCE_")
+                    and key not in {"PW_TEST_ARTIFACT_ROOT", "PW_COMPILER_CACHE_DIR", "CARGO_TARGET_DIR"}}
+        else:
+            base = {key: os.environ[key] for key in ("HOME", "LANG", "LC_ALL", "TMPDIR", "USER") if key in os.environ}
+        return {
+            **base,
+            **self.go_fixture_environment(),
+            "PW_TEST_EXECUTION_ROOT": str(self.queue.root),
+            "PW_TEST_WORKERS": "1",
+            "PW_ARTIFACT_ROOT": str(self.artifacts),
+            "PW_LOCK_ROOT": str(self.root / "locks"),
+            "XDG_CACHE_HOME": str(self.root / "user-cache"),
+            "PW_TEST_SNAPSHOT_ROOT": str(self.root / "snapshots"),
+            "FIXTURE_CALLS": str(self.calls),
+            "FIXTURE_HOLD": str(self.hold),
+            "FIXTURE_RELEASE": str(self.release),
+            "PATH": str(self.tools) + os.pathsep + os.environ["PATH"],
+        }
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True, stderr=subprocess.STDOUT)

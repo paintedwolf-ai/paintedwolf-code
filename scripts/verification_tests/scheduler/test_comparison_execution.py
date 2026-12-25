@@ -30,8 +30,7 @@ class ComparisonExecutionTests(support.BatchFixture):
             ],
         }
         self.save_catalog()
-        allowed = set(self.catalog["environment"]["comparable_names"]) | set(verification_plan.SCHEDULER_ENV)
-        self.env = {k: v for k, v in self.env.items() if k in allowed and k != "GOTOOLCHAIN"}
+        self.env = self.fixture_environment(inherit_host=False)
         self.go_root = self.root / "fake-goroot"
         (self.go_root / "bin").mkdir(parents=True)
         self.go_modcache = self.root / "go-mod"
@@ -479,11 +478,21 @@ else:
         )
         self.assertEqual(json.loads(explicit.stdout), "/tmp/caller-cov")
 
-        # Real receipt + compare running through the coverage venv succeeds and measures child lines.
+        # Real receipt + compare running through the coverage venv succeeds even when the parent
+        # workflow exports a foreign PW_CHANGE_BASE and hosted CI keys, and measures child lines.
+        with patch.dict(os.environ, {
+            "PW_CHANGE_BASE": "0000000000000000000000000000000000000000",
+            "GITHUB_ACTIONS": "true",
+            "CARGO_NET_OFFLINE": "true",
+        }):
+            isolated_env = {**self.fixture_environment(inherit_host=False),
+                            "PATH": f"{python.parent}{os.pathsep}{self.env['PATH']}"}
+        self.assertNotIn("PW_CHANGE_BASE", isolated_env)
+        self.assertNotIn("GITHUB_ACTIONS", isolated_env)
         run = subprocess.run(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:digest", "--", "./good"],
-            cwd=self.repo, env=cov_env, capture_output=True, text=True,
+            cwd=self.repo, env=isolated_env, capture_output=True, text=True,
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         receipt = sorted(self.receipts(), key=lambda r: r.get("finished_at", 0))[-1]
@@ -492,12 +501,22 @@ else:
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
              "test:digest", "--", "./good"],
-            cwd=self.repo, env=cov_env, capture_output=True, text=True,
+            cwd=self.repo, env=isolated_env, capture_output=True, text=True,
         )
         self.assertEqual(cmp_run.returncode, 0, cmp_run.stdout + cmp_run.stderr)
         self.assertEqual(json.loads(cmp_run.stdout)["verdict"], "equivalent")
-        patched_path = sys.path if str(tools) in sys.path else [*sys.path, str(tools)]
-        with patch.object(sys, "path", patched_path):
+        # Explicitly passing an unresolvable foreign PW_CHANGE_BASE still reports unverified (2).
+        foreign_cmp = subprocess.run(
+            [str(python), str(self.scripts / "test-execution.py"), "task", "--",
+             str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
+             "test:digest", "--", "./good"],
+            cwd=self.repo,
+            env={**isolated_env, "PW_CHANGE_BASE": "0000000000000000000000000000000000000000"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(foreign_cmp.returncode, 2, foreign_cmp.stdout + foreign_cmp.stderr)
+        self.assertEqual(json.loads(foreign_cmp.stdout)["verdict"], "unverified")
+        with patch.object(sys, "path", [str(tools), *sys.path]):
             executed = python_coverage.executed_lines(data, ["scripts/verification_lifecycle/comparison.py"])
         self.assertTrue(executed["scripts/verification_lifecycle/comparison.py"],
                         "child comparison execution was not measured by coverage")
