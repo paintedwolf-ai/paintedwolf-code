@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"strings"
 	"testing"
+	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
