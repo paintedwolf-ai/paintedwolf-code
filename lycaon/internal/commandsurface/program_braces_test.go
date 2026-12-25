@@ -22,24 +22,15 @@ func simpleWords(t *testing.T, p commandsurface.ProgramSnapshot) []commandsurfac
 	return call.Words
 }
 
-func hasBracePart(parts []commandsurface.WordNode) bool {
-	for _, part := range parts {
-		switch part := part.(type) {
-		case commandsurface.BracePart:
-			return true
-		case commandsurface.DoubleQuotedPart:
-			if hasBracePart(part.Parts) {
-				return true
-			}
-		case commandsurface.ParameterPart:
-			for _, word := range part.Words() {
-				if hasBracePart(word.Parts) {
-					return true
-				}
-			}
+func hasBracePart(word commandsurface.DeferredWord) bool {
+	found := false
+	statement := commandsurface.Statement{Command: commandsurface.SimpleCommand{Words: []commandsurface.DeferredWord{word}}}
+	commandsurface.WalkPlan([]commandsurface.Statement{statement}, commandsurface.PlanVisitor{Part: func(part commandsurface.WordNode, _ bool) {
+		if _, ok := part.(commandsurface.BracePart); ok {
+			found = true
 		}
-	}
-	return false
+	}})
+	return found
 }
 
 func TestBraceWordsLowerToTypedAlternativesAndSequences(t *testing.T) {
@@ -90,17 +81,17 @@ func TestBraceExpansionAppliesOnlyToFieldWords(t *testing.T) {
 	expanding := parseProgram(t, "for i in {1..3}; do a=({a,b} c); done")
 	loop := expanding.Statements[0].Command.(commandsurface.ForLoop)
 	array := loop.Body[0].Command.(commandsurface.SimpleCommand).Assignments[0].Array
-	if !hasBracePart(loop.Items[0].Parts) || !hasBracePart(array[0].Parts) || hasBracePart(array[1].Parts) {
+	if !hasBracePart(loop.Items[0]) || !hasBracePart(array[0]) || hasBracePart(array[1]) {
 		t.Fatalf("for items or array elements lost brace expansion: %#v %#v", loop.Items, array)
 	}
 	literal := parseProgram(t, `x={a,b}; cat <<< {a,b}; echo "{a,b}" '{a,b}' \{a,b\} ${v:-{a,b}} ${v/a/{b,c}} {a} {1..$n}; [[ {a,b} == x ]]; case {a,b} in {a,b}) :;; esac`)
 	assign := literal.Statements[0].Command.(commandsurface.SimpleCommand).Assignments[0]
 	hereString := literal.Statements[1].Redirects[0]
-	if hasBracePart(assign.Value.Parts) || hereString.Operator != "<<<" || hereString.HereDocument != nil || hasBracePart(hereString.Target.Parts) {
+	if hasBracePart(assign.Value) || hereString.Operator != "<<<" || hereString.HereDocument != nil || hasBracePart(hereString.Target) {
 		t.Fatalf("assignment or here-string expanded braces: %#v %#v", assign, hereString)
 	}
 	for _, word := range literal.Statements[2].Command.(commandsurface.SimpleCommand).Words {
-		if hasBracePart(word.Parts) {
+		if hasBracePart(word) {
 			t.Fatalf("literal brace word expanded: %#v", word)
 		}
 	}
