@@ -484,9 +484,15 @@ while IFS=`, 1)
 					t.Fatal("native terminal event did not release waiting caller")
 				}
 			}
-			// A dead process is replaceable; a healthy process remains reusable.
+			// A dead process is replaceable and a healthy one reusable. A closed client starts none.
 			_, _, err = client.Rank(t.Context(), decide.HeadCodeRank, "after", []string{"a", "b"})
-			testutil.FailErr(t, "rank after terminal event", err)
+			if terminal == "close" {
+				if !errors.Is(err, decide.ErrUnavailable) {
+					t.Fatalf("rank after close = %v, want ErrUnavailable", err)
+				}
+			} else {
+				testutil.FailErr(t, "rank after terminal event", err)
+			}
 			data, err := os.ReadFile(filepath.Join(dir, "received"))
 			testutil.FailErr(t, "read actual native requests", err)
 			if strings.Contains(string(data), "must-not-send") {
