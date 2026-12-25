@@ -207,7 +207,7 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 // a tool has a case here.
 func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	p := newProgramHost(t)
-	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT name FROM workers WHERE session_id = ? AND stop_requested_at != '' ORDER BY rowid`
+	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT w.name FROM workers w JOIN worker_rounds r ON r.worker_id = w.id JOIN worker_stops s ON s.worker_job_id = r.job_id WHERE w.session_id = ? ORDER BY w.rowid`
 	cases := map[string]struct {
 		before, program, applied string
 	}{
