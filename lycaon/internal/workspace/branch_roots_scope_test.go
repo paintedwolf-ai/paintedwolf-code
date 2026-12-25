@@ -72,16 +72,18 @@ func TestBranchRootScopeAcrossRemovalAndEviction(t *testing.T) {
 					binding, _, err := mgr.CreateWorkerBranch(t.Context(), sources, sources[0].ID, "job-scope")
 					testutil.FailErr(t, "create branch", err)
 
-					var extraPath string
+					var extraPath, wantBody string
 					switch extra {
 					case "file":
 						extraPath = filepath.Join(binding.Root, "stray.txt")
-						testutil.FailErr(t, "write stray file", os.WriteFile(extraPath, []byte("keep-me\n"), 0o644))
+						wantBody = "keep-me\n"
+						testutil.FailErr(t, "write stray file", os.WriteFile(extraPath, []byte(wantBody), 0o644))
 					case "dir":
 						dirPath := filepath.Join(binding.Root, "stray-dir")
 						testutil.FailErr(t, "mkdir stray dir", os.MkdirAll(dirPath, 0o755))
 						extraPath = filepath.Join(dirPath, "nested.txt")
-						testutil.FailErr(t, "write nested file", os.WriteFile(extraPath, []byte("keep-nested\n"), 0o644))
+						wantBody = "keep-nested\n"
+						testutil.FailErr(t, "write nested file", os.WriteFile(extraPath, []byte(wantBody), 0o644))
 					}
 
 					if op == "remove" {
@@ -95,21 +97,21 @@ func TestBranchRootScopeAcrossRemovalAndEviction(t *testing.T) {
 						if len(moved) == 0 {
 							t.Fatalf("removal dropped %s without preserving a recovery record", extra)
 						}
+						wantBase := filepath.Base(extraPath)
 						var found bool
 						for _, rec := range moved {
-							rel, err := filepath.Rel(binding.Root, extraPath)
-							testutil.FailErr(t, "rel", err)
-							for _, candidate := range []string{
-								filepath.Join(rec.QuarantineDir, rel),
-								filepath.Join(rec.QuarantineDir, "root-a", rel),
-							} {
-								if _, err := os.Stat(candidate); err == nil {
+							_ = filepath.WalkDir(rec.QuarantineDir, func(path string, d os.DirEntry, walkErr error) error {
+								if walkErr != nil || d.IsDir() || d.Name() != wantBase {
+									return nil
+								}
+								if raw, readErr := os.ReadFile(path); readErr == nil && string(raw) == wantBody {
 									found = true
 								}
-							}
+								return nil
+							})
 						}
 						if !found {
-							t.Fatalf("preserved recovery records %+v did not contain %s", moved, extraPath)
+							t.Fatalf("preserved recovery records %+v did not contain %s with expected bytes", moved, extraPath)
 						}
 						return
 					}
