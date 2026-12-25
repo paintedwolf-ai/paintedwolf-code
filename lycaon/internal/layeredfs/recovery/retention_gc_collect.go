@@ -69,7 +69,10 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 	for id := range unreferenced {
 		m, rErr := c.cfg.CheckpointStore.ReadManifest(id)
 		if rErr != nil {
-			continue
+			if errors.Is(rErr, checkpoint.ErrCheckpointNotFound) {
+				continue
+			}
+			return nil, false, fmt.Errorf("read manifest of checkpoint %s: %w", id, rErr)
 		}
 		for _, p := range m.ParentCheckpoints {
 			if unreferenced[p] && p != id {

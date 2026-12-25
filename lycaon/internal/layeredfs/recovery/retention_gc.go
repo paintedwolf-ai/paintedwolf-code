@@ -190,7 +190,7 @@ func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
 			heldCheckpoints[cpID] = true
 		}
 	}
-	_, err = c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(leaseID, checkpointID string) (bool, error) {
+	return c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(leaseID, checkpointID string) (bool, error) {
 		if heldLeases[leaseID] {
 			return true, nil
 		}
@@ -199,7 +199,6 @@ func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
 		}
 		return heldCheckpoints[checkpointID], nil
 	})
-	return err
 }
 
 // ListClaims returns all active retention claims.

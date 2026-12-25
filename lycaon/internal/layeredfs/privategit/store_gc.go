@@ -419,14 +419,14 @@ func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, 
 // fails closed with ErrCorruptObjectStore before releasing anything.
 func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 	hasHolder func(leaseID, checkpointID string) (bool, error),
-) ([]string, error) {
+) error {
 	if hasHolder == nil {
-		return nil, fmt.Errorf("privategit: hasHolder callback is required")
+		return fmt.Errorf("privategit: hasHolder callback is required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := loadPersistedLeasesLocked(s, nil); err != nil {
-		return nil, err
+		return err
 	}
 	var ids []string
 	for id, rec := range s.leases {
@@ -435,7 +435,6 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 		}
 	}
 	slices.Sort(ids)
-	var released []string
 	var errs []error
 	for _, id := range ids {
 		rec := s.leases[id]
@@ -451,9 +450,8 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 			errs = append(errs, err)
 			continue
 		}
-		released = append(released, id)
 	}
-	return released, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 func isHexString(s string) bool {
