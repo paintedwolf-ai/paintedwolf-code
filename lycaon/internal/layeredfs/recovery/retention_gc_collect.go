@@ -23,7 +23,7 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 }
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
-	refCPs, refBlobs, err := collectReferencedSets(ctx, c, "")
+	refCPs, refBlobs, err := collectReferencedSets(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -83,15 +83,75 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 	return report, nil
 }
 
-// CheckpointOutlives reports that something still names a checkpoint, so collection keeps its content.
-// With a releasedWorker it answers for the time after ReleaseWorkerResult of that worker.
+// CheckpointOutlives reports whether checkpointID stays held so collection keeps its content.
+// When releasedWorker is set, it answers for the time after ReleaseWorkerResult of that worker:
+// only claims that outlive workers count, because another worker's claim or journal ends with
+// that worker.
 func (c *Coordinator) CheckpointOutlives(ctx context.Context, checkpointID, releasedWorker string) (bool, error) {
-	named, _, err := collectReferencedSets(ctx, c, releasedWorker)
+	if checkpointID == "" {
+		return false, nil
+	}
+	if releasedWorker != "" {
+		named, err := collectLastingCheckpoints(c)
+		return named[checkpointID], err
+	}
+	named, _, err := collectReferencedSets(ctx, c)
 	return named[checkpointID], err
 }
 
-// collectReferencedSets leaves out what ReleaseWorkerResult of releasedWorker would drop.
-func collectReferencedSets(_ context.Context, c *Coordinator, releasedWorker string) (map[string]bool, map[string]bool, error) {
+func collectLastingCheckpoints(c *Coordinator) (map[string]bool, error) {
+	claims, err := c.ListClaims()
+	if err != nil {
+		return nil, err
+	}
+	named := make(map[string]bool)
+	for _, cl := range claims {
+		if !cl.Kind.OutlivesWorkers() {
+			continue
+		}
+		for _, cpID := range cl.CheckpointIDs {
+			if cpID != "" {
+				named[cpID] = true
+			}
+		}
+	}
+	if err := expandParentCheckpoints(c, named); err != nil {
+		return nil, err
+	}
+	return named, nil
+}
+
+func expandParentCheckpoints(c *Coordinator, named map[string]bool) error {
+	queue := make([]string, 0, len(named))
+	for cpID := range named {
+		queue = append(queue, cpID)
+	}
+	visited := make(map[string]bool, len(named))
+	for len(queue) > 0 {
+		cpID := queue[0]
+		queue = queue[1:]
+		if cpID == "" || visited[cpID] {
+			continue
+		}
+		visited[cpID] = true
+		named[cpID] = true
+		m, err := c.cfg.CheckpointStore.LoadManifest(cpID)
+		if err != nil {
+			if errors.Is(err, checkpoint.ErrCheckpointNotFound) {
+				continue
+			}
+			return err
+		}
+		for _, parentID := range m.ParentCheckpoints {
+			if parentID != "" && !visited[parentID] {
+				queue = append(queue, parentID)
+			}
+		}
+	}
+	return nil
+}
+
+func collectReferencedSets(_ context.Context, c *Coordinator) (map[string]bool, map[string]bool, error) {
 	refCPs := make(map[string]bool)
 	refBlobs := make(map[string]bool)
 
@@ -100,9 +160,6 @@ func collectReferencedSets(_ context.Context, c *Coordinator, releasedWorker str
 		return nil, nil, err
 	}
 	for _, cl := range claims {
-		if releasedWorker != "" && cl.WorkerID == releasedWorker && cl.Kind.ReleasedWithWorkerResult() {
-			continue
-		}
 		for _, cpID := range cl.CheckpointIDs {
 			refCPs[cpID] = true
 		}
@@ -119,9 +176,6 @@ func collectReferencedSets(_ context.Context, c *Coordinator, releasedWorker str
 				continue
 			}
 			workerID := strings.TrimSuffix(d.Name(), ".json")
-			if workerID == releasedWorker {
-				continue
-			}
 			if j, jErr := c.LoadWorkerJournal(workerID); jErr == nil {
 				if j.LastPublishedCheckpointID != "" {
 					refCPs[j.LastPublishedCheckpointID] = true

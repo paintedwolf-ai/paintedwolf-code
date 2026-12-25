@@ -57,10 +57,21 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 	})
 }
 
-// changedFilePlace is where a quarantine keeps a changed file.
+// changedFilePlace is where a quarantine keeps a changed file. An empty RootID names a
+// branch-relative file outside any mapped project folder.
 func changedFilePlace(path layeredfs.QualifiedPath) (string, error) {
+	if path.Rel == "" {
+		return "", fmt.Errorf("%w: changed path %q in root %q", ErrCorruptRecoveryMetadata, path.Rel, path.RootID)
+	}
+	if path.RootID == "" {
+		rel := filepath.FromSlash(path.Rel)
+		if !filepath.IsLocal(rel) {
+			return "", fmt.Errorf("%w: changed path %q outside project roots", ErrCorruptRecoveryMetadata, path.Rel)
+		}
+		return filepath.Join(wholeTreeDirName, rel), nil
+	}
 	rel := filepath.Join(path.RootID, filepath.FromSlash(path.Rel))
-	if path.RootID == "" || path.Rel == "" || !filepath.IsLocal(rel) {
+	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%w: changed path %q in root %q", ErrCorruptRecoveryMetadata, path.Rel, path.RootID)
 	}
 	return filepath.Join(changedFilesDirName, rel), nil

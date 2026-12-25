@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
@@ -108,7 +109,50 @@ func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots [
 		changed = append(changed, file)
 		return nil
 	})
-	return changed, err
+	if err != nil {
+		return nil, err
+	}
+	if len(roots) <= 1 {
+		return changed, nil
+	}
+	targets, err := branchTargetDirs(root, grantsForSources(roots))
+	if err != nil {
+		return nil, err
+	}
+	unmapped, err := unmappedBranchFiles(ctx, root, targets)
+	if err != nil {
+		return nil, err
+	}
+	return append(changed, unmapped...), nil
+}
+
+// unmappedBranchFiles lists every non-directory entry under branchRoot outside the mapped project folders.
+// removeTree deletes all of branchRoot, so anything beside those folders counts as an uncheckpointed change.
+func unmappedBranchFiles(ctx context.Context, branchRoot string, targets map[string]string) ([]recovery.ChangedWorkingFile, error) {
+	cleanRoot := filepath.Clean(branchRoot)
+	mapped := make(map[string]bool, len(targets))
+	for _, dir := range targets {
+		cleanDir := filepath.Clean(dir)
+		if cleanDir == cleanRoot {
+			return nil, nil
+		}
+		mapped[cleanDir] = true
+	}
+	var out []recovery.ChangedWorkingFile
+	err := sandbox.WalkEntireTree(ctx, cleanRoot, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		if entry.IsDir {
+			if mapped[filepath.Clean(entry.Abs)] {
+				return sandbox.SurveySkipDir, nil
+			}
+			return sandbox.SurveyContinue, nil
+		}
+		out = append(out, recovery.ChangedWorkingFile{
+			Path:   layeredfs.QualifiedPath{Rel: entry.Rel},
+			Source: entry.Abs,
+		})
+		return sandbox.SurveyContinue, nil
+	})
+	return out, err
 }
 
 // entryInBranchTree reports whether abs names an entry held by the tree itself. A symlink above

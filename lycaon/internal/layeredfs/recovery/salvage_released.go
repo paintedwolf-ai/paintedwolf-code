@@ -27,9 +27,8 @@ func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, 
 	if last == "" {
 		return nil, nil
 	}
-	outlives, err := c.CheckpointOutlives(ctx, last, workerID)
-	if err != nil || outlives {
-		return nil, err
+	if outlives, err := c.CheckpointOutlives(ctx, last, workerID); err == nil && outlives {
+		return nil, nil
 	}
 	store := c.cfg.CheckpointStore
 	entries, err := checkpoint.ResultEntries(last, j.ParentCheckpointIDs, func(id string) (checkpoint.Manifest, error) {

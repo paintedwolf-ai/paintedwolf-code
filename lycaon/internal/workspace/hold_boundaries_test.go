@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -199,9 +200,20 @@ func TestAnUnreadRecordKeepsABranchOnlyWhileItMayNameFiles(t *testing.T) {
 		stays   bool
 	}{
 		"nothing left": {arrange: func(t *testing.T, _ *Manager, _, record string) { broken(t, record) }},
-		"its tree": {stays: true, arrange: func(t *testing.T, _ *Manager, root, record string) {
+		"empty tree": {arrange: func(t *testing.T, _ *Manager, root, record string) {
 			broken(t, record)
 			mkdir(t, root)
+		}},
+		"tree with a file": {stays: true, arrange: func(t *testing.T, _ *Manager, root, record string) {
+			broken(t, record)
+			mkdir(t, root)
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "notes.txt"), []byte("keep\n"), 0o600))
+		}},
+		"unreadable tree": {stays: true, arrange: func(t *testing.T, _ *Manager, root, record string) {
+			broken(t, record)
+			mkdir(t, root)
+			testutil.FailErr(t, "close tree", os.Chmod(root, 0))
+			t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
 		}},
 		"the files of its view": {stays: true, arrange: func(t *testing.T, mgr *Manager, root, record string) {
 			broken(t, record)
@@ -300,5 +312,83 @@ func TestForgetRemovedBranchBoundaries(t *testing.T) {
 	}
 	if _, err := os.Stat(logical + branchUseLockSuffix); !os.IsNotExist(err) {
 		t.Fatalf("logical lock not removed when logical absent: %v", err)
+	}
+}
+
+// Files placed in a multi-root branch outside its mapped project folders block eviction and go to
+// recovery when the branch is removed.
+func TestFilesBesideProjectFoldersAreKeptAndBlockEviction(t *testing.T) {
+	primary, secondary := materializedSource(t), materializedSource(t)
+	roots := []projectroot.RootRef{
+		{ID: "p", Label: "primary", Path: primary, IsPrimary: true},
+		{ID: "s", Label: "secondary", Path: secondary},
+	}
+	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "p", "job-beside")
+	testutil.FailErr(t, "create", err)
+	_, err = PublishBranchCheckpoint(t.Context(), binding.Root)
+	testutil.FailErr(t, "publish", err)
+
+	notePath := filepath.Join(binding.Root, "notes.txt")
+	nestedPath := filepath.Join(binding.Root, "extra", "sub.txt")
+	testutil.FailErr(t, "write note", os.WriteFile(notePath, []byte("beside the roots\n"), 0o644))
+	testutil.FailErr(t, "mkdir extra", os.MkdirAll(filepath.Dir(nestedPath), 0o755))
+	testutil.FailErr(t, "write nested", os.WriteFile(nestedPath, []byte("nested beside\n"), 0o644))
+
+	if err := mgr.EvictWorkerBranch(t.Context(), binding.Root); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("evicting a branch with unmapped files answered %v, want ErrBranchRetained", err)
+	}
+	if _, err := os.Lstat(notePath); err != nil {
+		t.Fatalf("eviction removed unmapped note: %v", err)
+	}
+
+	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
+		t.Fatalf("destroyed branch still exists: %v", err)
+	}
+	records, err := mgr.recovery.ListInterruptedRecords("job-beside")
+	testutil.FailErr(t, "list records", err)
+	if len(records) != 1 {
+		t.Fatalf("records = %+v, want 1", records)
+	}
+	for rel, want := range map[string]string{
+		filepath.Join("tree", "notes.txt"):        "beside the roots\n",
+		filepath.Join("tree", "extra", "sub.txt"): "nested beside\n",
+	} {
+		raw, err := os.ReadFile(filepath.Join(records[0].QuarantineDir, rel))
+		testutil.FailErr(t, "read recovered "+rel, err)
+		if string(raw) != want {
+			t.Fatalf("%s = %q, want %q", rel, raw, want)
+		}
+	}
+}
+
+// One unreadable retention claim of another worker does not stop removal of unrelated branches:
+// the removed branch's undecided result goes to recovery and removal finishes.
+func TestUnreadableClaimOfAnotherWorkerStillRemovesAndPreservesBranch(t *testing.T) {
+	source := materializedSource(t)
+	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
+	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-clean")
+	testutil.FailErr(t, "create", err)
+	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package kept\n"), 0o644))
+	_, err = PublishBranchCheckpoint(t.Context(), binding.Root)
+	testutil.FailErr(t, "publish", err)
+
+	corruptClaim := filepath.Join(mgr.recovery.RootDir(), "retention", "claim-broken.json")
+	testutil.FailErr(t, "write corrupt claim", os.WriteFile(corruptClaim, []byte("{not json"), 0o600))
+
+	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
+		t.Fatalf("branch stayed after destroy: %v", err)
+	}
+	records, err := mgr.recovery.ListInterruptedRecords("job-clean")
+	testutil.FailErr(t, "list records", err)
+	if len(records) != 1 {
+		t.Fatalf("records = %+v, want 1", records)
+	}
+	raw, err := os.ReadFile(filepath.Join(records[0].QuarantineDir, "changed", "primary", "main.go"))
+	testutil.FailErr(t, "read recovered main.go", err)
+	if string(raw) != "package kept\n" {
+		t.Fatalf("recovered main.go = %q", raw)
 	}
 }

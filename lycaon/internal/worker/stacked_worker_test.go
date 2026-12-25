@@ -390,3 +390,33 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("rollback left refs in the secondary root: %q", refs)
 	}
 }
+
+// Releasing an undecided parent while a stacked child stands on it keeps the parent's bytes in
+// recovery even after the child is removed without publishing and garbage collection runs.
+func TestDestroyingUndecidedParentWhileStackedChildStandsOnItKeepsParentBytes(t *testing.T) {
+	fixture := newLayeredWorkerFixture(t, nil)
+	parent := fixture.claim(t)
+	fixture.completeWithChange(t, parent, func() {
+		testutil.FailErr(t, "edit parent", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "main.go"), []byte("package parentkept\n"), 0o644))
+	})
+
+	child := fixture.claimChild(t, parent.ID)
+	testutil.FailErr(t, "destroy undecided parent", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot}))
+	testutil.FailErr(t, "destroy unpublished child", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot}))
+
+	coordinator, err := fixture.manager.CheckpointCoordinator()
+	testutil.FailErr(t, "coordinator", err)
+	_, err = coordinator.CollectGarbage(t.Context())
+	testutil.FailErr(t, "collect garbage", err)
+
+	records, err := coordinator.ListInterruptedRecords(parent.ID)
+	testutil.FailErr(t, "list parent records", err)
+	if len(records) != 1 {
+		t.Fatalf("parent records = %+v, want 1", records)
+	}
+	raw, err := os.ReadFile(filepath.Join(records[0].QuarantineDir, "changed", "root-id", "main.go"))
+	testutil.FailErr(t, "read parent bytes from recovery", err)
+	if string(raw) != "package parentkept\n" {
+		t.Fatalf("recovered parent bytes = %q, want %q", raw, "package parentkept\n")
+	}
+}

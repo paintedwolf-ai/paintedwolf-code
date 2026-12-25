@@ -30,6 +30,12 @@ func (k ClaimKind) ReleasedWithWorkerResult() bool {
 	return k == ClaimActiveView || k == ClaimCheckpoint || k == ClaimStackedChild
 }
 
+// OutlivesWorkers reports whether a claim of this kind stays when workers are
+// released, so it holds an undecided checkpoint across another worker's removal.
+func (k ClaimKind) OutlivesWorkers() bool {
+	return !k.ReleasedWithWorkerResult()
+}
+
 // RetentionClaim pins checkpoint manifests, parent chains, blobs, and private Git objects.
 type RetentionClaim struct {
 	FormatVersion int       `json:"format_version"`
@@ -248,7 +254,7 @@ func (c *Coordinator) EvictCheckpoint(ctx context.Context, checkpointID string) 
 }
 
 func evictCheckpoint(ctx context.Context, c *Coordinator, checkpointID string) error {
-	referenced, _, err := collectReferencedSets(ctx, c, "")
+	referenced, _, err := collectReferencedSets(ctx, c)
 	if err != nil {
 		return err
 	}

@@ -137,7 +137,11 @@ func (k workKeeper) checkpointHolds(ctx context.Context, root string, removal br
 	if removal.releases {
 		released = jobIDForBranch(root)
 	}
-	return coord.CheckpointOutlives(ctx, strings.TrimSpace(delta.meta.LastPublishedCheckpointID), released)
+	outlives, err := coord.CheckpointOutlives(ctx, strings.TrimSpace(delta.meta.LastPublishedCheckpointID), released)
+	if err != nil {
+		return false, nil //nolint:nilerr // When retention records cannot be read, keep the tree's work in recovery and let removal go on.
+	}
+	return outlives, nil
 }
 
 // keepReleasedCheckpoint keeps the content of a checkpoint that nothing names after its worker's
@@ -232,6 +236,14 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 	if treeErr != nil && (err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, recovery.ErrCorruptRecoveryMetadata)) {
 		// Without a record that can be read no checkpoint counts as decided on, so its content is kept.
 		return treeDelta{meta: meta}, nil
+	}
+	if errors.Is(err, recovery.ErrCorruptRecoveryMetadata) {
+		if mountErr := RefuseMountedBranch(root); mountErr != nil {
+			return treeDelta{}, mountErr
+		}
+		if hasFiles, readErr := holdsFiles(ctx, root); readErr == nil && !hasFiles {
+			return treeDelta{}, nil
+		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return treeDelta{viewID: jobIDForBranch(root), earlierFormat: true, recordGone: true}, nil
@@ -458,5 +470,9 @@ func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]
 		}
 		out = append(out, file)
 	}
-	return out, nil
+	unmapped, err := unmappedBranchFiles(ctx, branchRoot, targets)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, unmapped...), nil
 }

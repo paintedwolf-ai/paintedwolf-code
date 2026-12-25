@@ -367,3 +367,163 @@ func promoteStackedAndCommit(t *testing.T, coord *recovery.Coordinator, req reco
 	}
 	return coord.SettleStackedPromotion(req.ChildCheckpointID)
 }
+
+func TestUndecidedParentResultOutlivesFailedOrRemovedStackedChild(t *testing.T) {
+	publishParent := func(t *testing.T, fx *recoveryFixture) {
+		t.Helper()
+		ctx := t.Context()
+		parentView, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest("view-parent"))
+		testutil.FailErr(t, "prepare parent", err)
+		defer func() { _, _ = fx.mountedAdp.Release(ctx, parentView.ViewID) }()
+		qp := layeredfs.QualifiedPath{RootID: "primary", Rel: "parent_only.txt"}
+		_, err = parentView.Core.WriteFile(qp, []byte("parent-secret\n"), 0o644)
+		testutil.FailErr(t, "write parent file", err)
+		parentPub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+			Core:             parentView.Core,
+			Store:            fx.cpStore,
+			WorkerID:         "worker-parent",
+			TaskID:           "task-stack",
+			ProjectID:        "proj-stack",
+			SourceGeneration: "gen-1",
+			SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+			Callbacks: checkpoint.BarrierCallbacks{
+				CommitRetention: func(cCtx context.Context, cpID string, blobs, gitObjs []string) error {
+					return fx.coord.CommitCheckpointRetention(cCtx, "worker-parent", cpID, blobs, gitObjs, nil)
+				},
+			},
+		})
+		testutil.FailErr(t, "new publisher", err)
+		_, err = parentPub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "cp-parent-A"})
+		testutil.FailErr(t, "publish parent", err)
+		testutil.FailErr(t, "save parent journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+			FormatVersion:             recovery.FormatVersion,
+			WorkerID:                  "worker-parent",
+			ViewID:                    parentView.ViewID,
+			TaskID:                    "task-stack",
+			ProjectID:                 "proj-stack",
+			AdapterID:                 fx.mountedAdp.ID(),
+			LastPublishedCheckpointID: "cp-parent-A",
+		}))
+	}
+
+	assertParentRecovered := func(t *testing.T, fx *recoveryFixture) {
+		t.Helper()
+		_, err := fx.coord.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect garbage", err)
+		records, err := fx.coord.ListInterruptedRecords("worker-parent")
+		testutil.FailErr(t, "list parent recovery records", err)
+		if len(records) != 1 {
+			t.Fatalf("parent recovery records = %+v, want 1", records)
+		}
+		raw, err := os.ReadFile(filepath.Join(records[0].QuarantineDir, "changed", "primary", "parent_only.txt"))
+		testutil.FailErr(t, "read parent bytes from recovery", err)
+		if string(raw) != "parent-secret\n" {
+			t.Fatalf("recovered parent bytes = %q, want %q", raw, "parent-secret\n")
+		}
+	}
+
+	t.Run("preparation of child fails", func(t *testing.T) {
+		fx := newRecoveryFixture(t)
+		ctx := t.Context()
+		publishParent(t, fx)
+
+		prepErr := errors.New("child mount failed")
+		_, err := fx.coord.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
+			ChildWorkerID:      "worker-child",
+			ChildViewID:        "view-child",
+			TaskID:             "task-stack",
+			ProjectID:          "proj-stack",
+			ParentCheckpointID: "cp-parent-A",
+			AdapterID:          fx.mountedAdp.ID(),
+			Prepare: func(pCtx context.Context, _ recovery.StackedParents) (*adapter.PreparedView, error) {
+				// While the child holds ClaimStackedChild, the parent is released undecided.
+				outlives, oErr := fx.coord.CheckpointOutlives(pCtx, "cp-parent-A", "worker-parent")
+				if oErr != nil || outlives {
+					t.Errorf("CheckpointOutlives with only ClaimStackedChild = (%v, %v), want (false, nil)", outlives, oErr)
+				}
+				rec, pErr := fx.coord.PreserveReleasedCheckpoint(pCtx, "worker-parent", "parent released while child prepared")
+				if pErr != nil || rec == nil {
+					t.Errorf("PreserveReleasedCheckpoint = (%+v, %v), want record", rec, pErr)
+				}
+				if rErr := fx.coord.ReleaseWorkerResult("worker-parent"); rErr != nil {
+					t.Errorf("ReleaseWorkerResult(parent): %v", rErr)
+				}
+				return nil, prepErr
+			},
+		})
+		if !errors.Is(err, prepErr) {
+			t.Fatalf("PrepareStackedWorkerView err = %v, want %v", err, prepErr)
+		}
+		assertParentRecovered(t, fx)
+	})
+
+	t.Run("child is removed without having published", func(t *testing.T) {
+		fx := newRecoveryFixture(t)
+		ctx := t.Context()
+		publishParent(t, fx)
+
+		stackedSess, err := fx.coord.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
+			ChildWorkerID:      "worker-child",
+			ChildViewID:        "view-child",
+			TaskID:             "task-stack",
+			ProjectID:          "proj-stack",
+			ParentCheckpointID: "cp-parent-A",
+			AdapterID:          fx.mountedAdp.ID(),
+			Prepare:            prepareStackedOver(fx.mountedAdp, fx.prepareRequest("view-child"), "worker-child", fx.gitMgr),
+		})
+		testutil.FailErr(t, "prepare stacked child", err)
+
+		outlives, err := fx.coord.CheckpointOutlives(ctx, "cp-parent-A", "worker-parent")
+		testutil.FailErr(t, "CheckpointOutlives", err)
+		if outlives {
+			t.Fatal("CheckpointOutlives counted stacked child claim/journal as lasting storage")
+		}
+		rec, err := fx.coord.PreserveReleasedCheckpoint(ctx, "worker-parent", "parent released while child stood on it")
+		testutil.FailErr(t, "PreserveReleasedCheckpoint", err)
+		if rec == nil {
+			t.Fatal("expected parent checkpoint preserved to recovery")
+		}
+		testutil.FailErr(t, "release parent", fx.coord.ReleaseWorkerResult("worker-parent"))
+
+		_, err = fx.mountedAdp.Release(ctx, stackedSess.ChildViewID)
+		testutil.FailErr(t, "release child view", err)
+		testutil.FailErr(t, "release child", fx.coord.ReleaseWorkerResult("worker-child"))
+
+		assertParentRecovered(t, fx)
+	})
+
+	t.Run("lasting claims outlive worker release and corrupt claims fall back to recovery", func(t *testing.T) {
+		fx := newRecoveryFixture(t)
+		ctx := t.Context()
+		publishParent(t, fx)
+
+		if recovery.ClaimStackedChild.OutlivesWorkers() || recovery.ClaimCheckpoint.OutlivesWorkers() || recovery.ClaimActiveView.OutlivesWorkers() {
+			t.Fatal("worker-scoped claim kinds must not outlive workers")
+		}
+		if !recovery.ClaimPromotion.OutlivesWorkers() || !recovery.ClaimUnresolvedSettlement.OutlivesWorkers() {
+			t.Fatal("promotion and unresolved-settlement claims must outlive workers")
+		}
+
+		testutil.FailErr(t, "acquire promotion claim", fx.coord.AcquireClaim(recovery.RetentionClaim{
+			ClaimID:       "claim-promo-parent",
+			Kind:          recovery.ClaimPromotion,
+			HolderID:      "promo-1",
+			WorkerID:      "worker-parent",
+			CheckpointIDs: []string{"cp-parent-A"},
+		}))
+		outlives, err := fx.coord.CheckpointOutlives(ctx, "cp-parent-A", "worker-parent")
+		testutil.FailErr(t, "CheckpointOutlives with promotion claim", err)
+		if !outlives {
+			t.Fatal("expected promotion claim to hold parent checkpoint across release")
+		}
+		testutil.FailErr(t, "release promotion claim", fx.coord.ReleaseClaim("claim-promo-parent"))
+
+		corrupt := filepath.Join(fx.coord.RootDir(), "retention", "claim-corrupt.json")
+		testutil.FailErr(t, "write corrupt claim", os.WriteFile(corrupt, []byte("{bad"), 0o600))
+		rec, err := fx.coord.PreserveReleasedCheckpoint(ctx, "worker-parent", "corrupt claim elsewhere")
+		testutil.FailErr(t, "PreserveReleasedCheckpoint with corrupt claim", err)
+		if rec == nil {
+			t.Fatal("expected PreserveReleasedCheckpoint to save parent when retention records cannot be read")
+		}
+	})
+}
