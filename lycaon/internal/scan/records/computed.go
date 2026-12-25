@@ -325,7 +325,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
-	incomplete := append(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil)...)
+	incomplete := slices.Concat(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil))
 	if cmpResult.Truncated {
 		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
 	}

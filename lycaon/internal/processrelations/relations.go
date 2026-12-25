@@ -189,7 +189,7 @@ func (s *source) outputMissing(req recordrelations.Request) func(taskID string) 
 func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		seen, err := s.look(ctx)
-		if err = cmp.Or(err, seen.confinementErr); err != nil {
+		if err := cmp.Or(err, seen.confinementErr); err != nil {
 			return nil, nil, err
 		}
 		wanted := pinned(req, "task_id")
