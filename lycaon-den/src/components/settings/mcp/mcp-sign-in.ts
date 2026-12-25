@@ -24,7 +24,7 @@ function signInStep(attempt: string, signIn: McpSignIn | undefined): "wait" | "c
   }
 }
 
-export const OAUTH_POLL_MS = 1500;
+const OAUTH_POLL_MS = 1500;
 
 export function createMcpSignIn({ currentClient, projectId, live,
   providers, providerWriter, reloadProviders, catchNotice, noticeScope, setOperationError }: McpSignInOptions) {

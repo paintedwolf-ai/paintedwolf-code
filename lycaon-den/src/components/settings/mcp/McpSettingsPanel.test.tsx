@@ -3,7 +3,6 @@ import { assertNamedControl } from "../../../test/controls.ts";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { McpSettingsPanel } from "./McpSettingsPanel.tsx";
-import { OAUTH_POLL_MS } from "./mcp-sign-in.ts";
 import type { McpCheckRow, McpProvider, McpSignInOutcome } from "../../../api/types.ts";
 import { LycaonApiError } from "../../../api/http.ts";
 import { MCP_SETTINGS_COPY } from "../../../settings/mcp/mcp-settings-copy.ts";
@@ -973,7 +972,7 @@ describe("McpSettingsPanel", () => {
       const polls: (() => void)[] = [];
       const setInterval = window.setInterval.bind(window);
       const spy = vi.spyOn(window, "setInterval").mockImplementation(((run: () => void, ms?: number) => {
-        if (ms !== OAUTH_POLL_MS) return setInterval(run, ms);
+        if (ms !== 1500) return setInterval(run, ms);
         polls.push(run);
         return 0;
       }) as typeof window.setInterval);
