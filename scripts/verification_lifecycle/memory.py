@@ -30,7 +30,7 @@ LINT_FULL_WORKER_STEP_MIB = 768
 SEED_MEMORY_FLOORS_MIB = {
     "arch-lint:changes": 12 * MIB_PER_GIB,
     "arch-lint:report": 12 * MIB_PER_GIB,
-    "lint:full": 10 * MIB_PER_GIB,
+    "lint:full": LINT_FULL_INITIAL_MIB,
 }
 
 

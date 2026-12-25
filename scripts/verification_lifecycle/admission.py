@@ -18,8 +18,7 @@ Resource and memory sources of truth:
   `memory_source`, `memory_floor_mib`) and carried into nested children via `PW_TEST_RESOURCE_FD`.
 - Observed process-tree RSS peaks: `queue.history / "memory-peaks.json"` via `verification_history`.
 - Admission decisions (CPU + memory + locks + fairness + batch ceiling): this module (`choose_grant()`,
-  `check_schedulable()`, `decide_operation()`, `decide_request()`, `plan_batch_prefix()`, `can_start_capture()`,
-  `can_start_batch()`).
+  `check_schedulable()`, `decide_operation()`, `decide_request()`, `plan_batch_prefix()`, `can_start_capture()`).
 """
 
 import time
@@ -40,9 +39,8 @@ MAX_REQUESTS = 32
 DEFAULT_MAX_ACTIVE_BATCHES = 8
 
 
-def batch_limit(capacity_limit=None, *, pressure=None):
+def batch_limit():
     """Return the active batch ceiling for one admission decision."""
-    _ = (capacity_limit, pressure)
     return DEFAULT_MAX_ACTIVE_BATCHES
 
 
@@ -88,12 +86,6 @@ def memory_context(memory=None, *, pressure=None, dedicated=None, operations=Non
         "critical_pressure": critical,
         "operation_rss_mib": operation_rss,
     }
-
-
-def _snapshot_memory_context(snapshot, memory=None, pressure=None, dedicated=None, operations=None):
-    if snapshot is not None and "_mem_ctx" in snapshot and memory is None and pressure is None and dedicated is None:
-        return snapshot["_mem_ctx"]
-    return memory_context(memory=memory, pressure=pressure, dedicated=dedicated, operations=operations)
 
 
 def effective_operation_resources(operation, *, memory_history=None):
@@ -389,12 +381,13 @@ def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory
 
 
 def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling=None,
-                      memory=None, pressure=None, memory_history=None, mem_ctx=None, now=None):
+                      memory=None, pressure=None, memory_history=None, dedicated=None,
+                      mem_ctx=None, now=None):
     """Batch membership is fixed before source capture. Invocations use their own reservations."""
     limit = resources.capacity() if capacity_limit is None else capacity_limit
-    max_batches = batch_limit(limit, pressure=pressure) if batch_ceiling is None else batch_ceiling
+    max_batches = batch_limit() if batch_ceiling is None else batch_ceiling
     ctx = mem_ctx if mem_ctx is not None else memory_context(
-        memory=memory, pressure=pressure, operations=operations,
+        memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
     running = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     if len(running) >= max_batches:
@@ -425,43 +418,25 @@ def capture_request_spec(entry):
 
 
 def can_start_capture(members, operations, *, capacity_limit=None, memory=None, pressure=None,
-                      memory_history=None, mem_ctx=None, now=None):
+                      memory_history=None, dedicated=None, mem_ctx=None, now=None):
     """Return True when the batch leader's source capture can start immediately."""
     if not members:
         return False
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     ctx = mem_ctx if mem_ctx is not None else memory_context(
-        memory=memory, pressure=pressure, operations=operations,
+        memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
     )
     _, blocker = choose_grant(capture_request_spec(members[0]), operations, capacity_limit=limit,
                               mem_ctx=ctx, memory_history=memory_history, now=now)
     return blocker is None
 
 
-def can_start_batch(entries, operations, ticket, *, paused=False, capacity_limit=None,
-                    batch_ceiling=None, memory=None, pressure=None, memory_history=None, now=None):
-    """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
-    if paused:
-        return []
-    limit = resources.capacity() if capacity_limit is None else capacity_limit
-    ctx = memory_context(memory=memory, pressure=pressure, operations=operations)
-    members = plan_batch_prefix(entries, operations, capacity_limit=limit,
-                                batch_ceiling=batch_ceiling, pressure=pressure,
-                                memory_history=memory_history, mem_ctx=ctx, now=now)
-    if not members or members[0]["ticket"] != ticket:
-        return []
-    if not can_start_capture(members, operations, capacity_limit=limit,
-                             memory_history=memory_history, mem_ctx=ctx, now=now):
-        return []
-    return members
-
-
 def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
                   memory=None, pressure=None, memory_history=None, dedicated=None,
-                  now=None, monotonic=None, revision=None):
+                  mem_ctx=None, now=None, monotonic=None, revision=None):
     """Capture one consistent host-level resource and backlog snapshot for admission and status."""
     limit = resources.capacity() if capacity_limit is None else capacity_limit
-    max_batches = batch_limit(limit, pressure=pressure) if batch_ceiling is None else batch_ceiling
+    max_batches = batch_limit() if batch_ceiling is None else batch_ceiling
     running_ops = [op for op in operations if op.get("state") == "running"]
     reserved = sum(op["workers"] for op in running_ops)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
@@ -469,7 +444,9 @@ def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, bat
     queued_requests = [e for e in entries if e.get("kind") == "request" and e.get("state") == "queued"
                        and e["ticket"] not in assigned]
     queued_stages = [op for op in operations if op.get("state") == "queued"]
-    ctx = memory_context(memory=memory, pressure=pressure, dedicated=dedicated, operations=operations)
+    ctx = mem_ctx if mem_ctx is not None else memory_context(
+        memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
+    )
     charged_mib = sum(
         operation_memory_charge(op, memory_history=memory_history)[0]
         for op in running_ops if not is_unclassifiable_legacy(op)
@@ -495,7 +472,6 @@ def host_snapshot(entries, operations, *, paused=False, capacity_limit=None, bat
         "batch_limit": max_batches,
         "queued_requests": len(queued_requests),
         "queued_stages": len(queued_stages),
-        "_mem_ctx": ctx,
     }
 
 
@@ -519,16 +495,17 @@ def _decision_base(snapshot, *, effective_min, requested_max, current_grant,
 
 
 def decide_operation(candidate, operations, *, capacity_limit=None, paused=None, memory=None,
-                     pressure=None, memory_history=None, dedicated=None, snapshot=None, now=None):
+                     pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
+                     snapshot=None, now=None):
     """Evaluate admission for one stage or invocation reservation at a frozen instant."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
     is_paused = (snapshot["paused"] if snapshot is not None else False) if paused is None else bool(paused)
+    ctx = mem_ctx if mem_ctx is not None else memory_context(
+        memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
+    )
     snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit,
-                                     memory=memory, pressure=pressure, memory_history=memory_history,
-                                     dedicated=dedicated, now=now, monotonic=0.0)
-    ctx = _snapshot_memory_context(snap, memory=memory, pressure=pressure, dedicated=dedicated,
-                                   operations=operations)
+                                     memory_history=memory_history, mem_ctx=ctx, now=now, monotonic=0.0)
     op_resources = effective_operation_resources(candidate, memory_history=memory_history)
     base = _decision_base(snap, **op_resources)
     if candidate.get("state") == "running":
@@ -564,17 +541,17 @@ def _request_bounds(entry, *, memory_history=None):
 
 
 def decide_request(entry, entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
-                   memory=None, pressure=None, memory_history=None, dedicated=None,
+                   memory=None, pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
                    snapshot=None, now=None, assigned_batch=None):
     """Evaluate admission for one submitted request using the same path as execution and replay."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
+    ctx = mem_ctx if mem_ctx is not None else memory_context(
+        memory=memory, pressure=pressure, dedicated=dedicated, operations=operations,
+    )
     snap = snapshot or host_snapshot(entries, operations, paused=paused, capacity_limit=limit,
-                                     batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
-                                     memory_history=memory_history, dedicated=dedicated, now=now,
-                                     monotonic=0.0)
-    ctx = _snapshot_memory_context(snap, memory=memory, pressure=pressure, dedicated=dedicated,
-                                   operations=operations)
+                                     batch_ceiling=batch_ceiling, memory_history=memory_history,
+                                     mem_ctx=ctx, now=now, monotonic=0.0)
     effective_min, requested_max, normalized = _request_bounds(entry, memory_history=memory_history)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     active_by_ticket = {e["ticket"]: e for e in active}

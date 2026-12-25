@@ -132,7 +132,11 @@ def replay(trace):
         inspect.signature(admission.decide_operation).parameters
         if admission is not None else ()
     )
-    mem_kw = {"memory": replay_memory} if "memory" in adm_params else {}
+    mem_kw = {}
+    if "memory" in adm_params:
+        mem_kw["memory"] = replay_memory
+    if header.get("memory_total_mib") is not None and "dedicated" in adm_params:
+        mem_kw["dedicated"] = False
     supports_pressure = "pressure" in adm_params
     leases, jobs = prepare(events)
     grouped = {}
@@ -334,27 +338,29 @@ def waits(leases, jobs, transitions, begin, *, events=None, wait_breakdown=None,
 
 
 def replay_snapshot(entries, operations, *, capacity_limit, paused=False, batch_ceiling=None,
-                    memory=None, pressure=None, memory_history=None, now=None):
+                    memory=None, pressure=None, memory_history=None, dedicated=None, now=None):
     """Evaluate one frozen queue snapshot through the unified admission decision path."""
-    from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot
+    from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot, memory_context
+    effective_dedicated = False if (dedicated is None and memory is not None) else dedicated
+    mem_ctx = memory_context(memory=memory, pressure=pressure, dedicated=effective_dedicated,
+                             operations=operations)
     snap = host_snapshot(entries, operations, paused=paused, capacity_limit=capacity_limit,
-                         batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
-                         memory_history=memory_history, now=now)
+                         batch_ceiling=batch_ceiling, memory_history=memory_history,
+                         mem_ctx=mem_ctx, now=now)
     request_decisions = {}
     for entry in entries:
         if entry.get("kind") == "request":
             request_decisions[entry["ticket"]] = decide_request(
                 entry, entries, operations, paused=paused, capacity_limit=capacity_limit,
-                batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
-                memory_history=memory_history, snapshot=snap, now=snap["sampled_at"])
+                batch_ceiling=batch_ceiling, memory_history=memory_history,
+                mem_ctx=mem_ctx, snapshot=snap, now=snap["sampled_at"])
     operation_decisions = {
         op["ticket"]: decide_operation(op, operations, paused=paused, capacity_limit=capacity_limit,
-                                       memory=memory, pressure=pressure, memory_history=memory_history,
+                                       memory_history=memory_history, mem_ctx=mem_ctx,
                                        snapshot=snap, now=snap["sampled_at"])
         for op in operations if op.get("ticket")
     }
-    public_snap = {k: v for k, v in snap.items() if not k.startswith("_")}
-    return {"host": public_snap, "requests": request_decisions, "operations": operation_decisions}
+    return {"host": snap, "requests": request_decisions, "operations": operation_decisions}
 
 
 def replay_admissions_snapshot(host_record, *, now=None):

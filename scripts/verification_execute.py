@@ -25,7 +25,7 @@ from verification_health import identity
 from verification_lifecycle.admission import decide_operation
 from verification_lifecycle.grants import limited_git
 from verification_lifecycle.memory import process_tree_rss_mib
-from verification_lifecycle.tier_exclusions import excluded_tier_tests, exclusion_notice, tier_tags
+from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate

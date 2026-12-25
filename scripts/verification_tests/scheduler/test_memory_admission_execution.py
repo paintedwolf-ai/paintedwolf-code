@@ -16,12 +16,12 @@ import verification_batch as batch
 import verification_history as history
 import verification_resources as resources
 from verification_lifecycle.admission import (
-    can_start_batch,
     check_schedulable,
     decide_operation,
-    decide_request,
+    host_snapshot,
 )
 from verification_lifecycle.memory import (
+    LINT_FULL_INITIAL_MIB,
     MEMORY_PER_WORKER_MIB,
     MIB_PER_GIB,
     SEED_MEMORY_FLOORS_MIB,
@@ -66,10 +66,11 @@ class MemoryAdmissionTests(unittest.TestCase):
         # Tiny 8 GiB host: reserve max(2 GiB, ceil(15%)) = 2048 MiB (2 GiB), budget = 6144 MiB (6 GiB).
         self.assertEqual(system_reserve_mib(8 * MIB_PER_GIB), 2048)
         self.assertEqual(memory_budget_mib(8 * MIB_PER_GIB), 6144)
-        # Seed floors match design numbers verbatim.
+        # Seed floors match unified memory constants.
         self.assertEqual(SEED_MEMORY_FLOORS_MIB["arch-lint:changes"], 12 * MIB_PER_GIB)
         self.assertEqual(SEED_MEMORY_FLOORS_MIB["arch-lint:report"], 12 * MIB_PER_GIB)
-        self.assertEqual(SEED_MEMORY_FLOORS_MIB["lint:full"], 10 * MIB_PER_GIB)
+        self.assertEqual(SEED_MEMORY_FLOORS_MIB["lint:full"], LINT_FULL_INITIAL_MIB)
+        self.assertEqual(SEED_MEMORY_FLOORS_MIB["lint:full"], 11 * MIB_PER_GIB)
         self.assertEqual(MEMORY_PER_WORKER_MIB, 2 * MIB_PER_GIB)
 
         # Charge is max(2 GiB * workers, floor) and records source.
@@ -78,7 +79,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 6}, 6)
         self.assertEqual((charge, src), (12 * MIB_PER_GIB, "worker_default"))
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 2}, 2)
-        self.assertEqual((charge, src), (10 * MIB_PER_GIB, "seed_floor"))
+        self.assertEqual((charge, src), (11 * MIB_PER_GIB, "seed_floor"))
         charge, src = operation_memory_charge({"name": "test:digest", "workers": 3}, 3)
         self.assertEqual((charge, src), (6 * MIB_PER_GIB, "worker_default"))
 
@@ -231,7 +232,7 @@ class MemoryAdmissionTests(unittest.TestCase):
         peaks = history.read_memory_peaks(self.queue)
         charge, src = operation_memory_charge({"name": "lint:full", "workers": 4}, 4,
                                               memory_history=peaks, platform_name="linux")
-        self.assertEqual((charge, src), (10 * MIB_PER_GIB, "seed_floor"))
+        self.assertEqual((charge, src), (LINT_FULL_INITIAL_MIB, "seed_floor"))
 
         # 5th sample activates ceil(1.25 * nearest-rank p95) = ceil(1.25 * 14000) = 17500.
         history.record_memory_peak(self.queue, "lint:full", "linux", 4, 14000)
@@ -243,10 +244,10 @@ class MemoryAdmissionTests(unittest.TestCase):
         # Different width or platform does not reuse width-4 linux peaks.
         charge_w2, src_w2 = operation_memory_charge({"name": "lint:full", "workers": 2}, 2,
                                                     memory_history=peaks, platform_name="linux")
-        self.assertEqual((charge_w2, src_w2), (10 * MIB_PER_GIB, "seed_floor"))
+        self.assertEqual((charge_w2, src_w2), (LINT_FULL_INITIAL_MIB, "seed_floor"))
         charge_mac, src_mac = operation_memory_charge({"name": "lint:full", "workers": 4}, 4,
                                                       memory_history=peaks, platform_name="darwin")
-        self.assertEqual((charge_mac, src_mac), (10 * MIB_PER_GIB, "seed_floor"))
+        self.assertEqual((charge_mac, src_mac), (LINT_FULL_INITIAL_MIB, "seed_floor"))
 
         # Seed floor remains lower bound even when observed peaks are smaller.
         for _ in range(6):
@@ -388,25 +389,25 @@ class MemoryAdmissionTests(unittest.TestCase):
                 "a.resource": None, "c.resource": None, "c-inv.lease": None,
             }}),
         ]
-        with patch("verification_resources.capacity"):
+        # Replay enforces recorded shared-host memory even when running under PW_TEST_HOST=dedicated.
+        with patch.dict(os.environ, {"PW_TEST_HOST": "dedicated"}), patch("verification_resources.capacity"):
             projected = replay(lines)
+            snap_res = replay_snapshot([], [
+                {"ticket": "a", "batch": "ba", "name": "arch-lint:changes", "state": "running",
+                 "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 1, "memory_mib": 12288},
+                {"ticket": "b", "batch": "bb", "name": "lint:full", "state": "running",
+                 "workers": 6, "locks": ["lint"], "shared_locks": [], "order": 2, "memory_mib": 12288},
+                {"ticket": "c", "batch": "bc", "name": "test:digest", "state": "queued",
+                 "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 3},
+            ], capacity_limit=12, memory=_mem(30, 28, rss={"a": 4096, "b": 4096}), now=10.0)
         self.assertEqual(projected["c-inv"]["wait"], 4.0)
         self.assertEqual(projected["c-inv"]["first_blocker"]["kind"], "memory")
         self.assertEqual(projected["c-inv"]["first_blocker"]["memory_reason"], "budget")
         self.assertEqual(projected["c-inv"]["phases"]["resource_wait"], 4.0)
-
-        # replay_snapshot matches decide_request / decide_operation at a frozen instant.
-        snap_res = replay_snapshot([], [
-            {"ticket": "a", "batch": "ba", "name": "arch-lint:changes", "state": "running",
-             "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 1, "memory_mib": 12288},
-            {"ticket": "b", "batch": "bb", "name": "lint:full", "state": "running",
-             "workers": 6, "locks": ["lint"], "shared_locks": [], "order": 2, "memory_mib": 12288},
-            {"ticket": "c", "batch": "bc", "name": "test:digest", "state": "queued",
-             "workers": 3, "locks": ["go"], "shared_locks": ["go"], "order": 3},
-        ], capacity_limit=12, memory=_mem(30, 28, rss={"a": 4096, "b": 4096}), now=10.0)
         self.assertEqual(snap_res["operations"]["c"]["admission_state"], "blocked")
         self.assertEqual(snap_res["operations"]["c"]["first_blocker"]["kind"], "memory")
         self.assertNotIn("_mem_ctx", snap_res["host"])
+        self.assertNotIn("_mem_ctx", host_snapshot([], [], capacity_limit=12, memory=_mem(30, 28), now=10.0))
 
     def test_lint_scope_analysis_width_reads_memory_constants_from_single_source(self):
         import ast

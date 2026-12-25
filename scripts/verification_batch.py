@@ -25,6 +25,7 @@ from verification_lifecycle.admission import (
     decide_request,
     effective_operation_resources,
     host_snapshot,
+    memory_context,
     plan_batch_prefix,
     request_admissions_list,
     request_waiting_admissions,
@@ -161,10 +162,12 @@ def status_details(queue):
     paused = bool(status["paused"])
     cap_workers = (status.get("capacity") or {}).get("workers")
     memory_history = read_memory_peaks(queue)
+    mem_ctx = memory_context(operations=status["operations"])
     snapshot = host_snapshot(status["runs"], status["operations"], paused=paused,
                              capacity_limit=cap_workers,
                              batch_ceiling=MAX_ACTIVE_BATCHES,
-                             memory_history=memory_history)
+                             memory_history=memory_history,
+                             mem_ctx=mem_ctx)
     status["sampled_at"] = snapshot["sampled_at"]
     status["sampled_monotonic"] = snapshot["sampled_monotonic"]
     status["scheduler_revision"] = snapshot["scheduler_revision"]
@@ -192,7 +195,7 @@ def status_details(queue):
     for operation in status["operations"]:
         op_paused = paused and run_kinds.get(operation.get("batch")) != "batch"
         op_decision = decide_operation(operation, status["operations"], paused=op_paused,
-                                       memory_history=memory_history, snapshot=snapshot)
+                                       memory_history=memory_history, mem_ctx=mem_ctx, snapshot=snapshot)
         operation.update(effective_operation_resources(operation, memory_history=memory_history))
         operation["scope"] = _operation_scope(operation, run_kinds)
         operation["admission_state"] = op_decision["admission_state"]
@@ -262,7 +265,8 @@ def status_details(queue):
         assigned = read_optional(queue.root / (entry["ticket"] + ".batch.json"))
         if entry.get("kind") == "request":
             decision = decide_request(entry, status["runs"], status["operations"], paused=paused,
-                                      memory_history=memory_history, snapshot=snapshot, assigned_batch=assigned)
+                                      memory_history=memory_history, mem_ctx=mem_ctx,
+                                      snapshot=snapshot, assigned_batch=assigned)
             entry["admission_state"] = decision["admission_state"]
             entry["first_blocker"] = decision["first_blocker"]
             entry["admission_decision"] = decision
@@ -293,7 +297,7 @@ def status_details(queue):
             entry["blocked_on"] = "paused"
         elif reservation is not None:
             decision = decide_operation(reservation, status["operations"], paused=False,
-                                        memory_history=memory_history, snapshot=snapshot)
+                                        memory_history=memory_history, mem_ctx=mem_ctx, snapshot=snapshot)
             entry["admission_state"] = decision["admission_state"]
             entry["first_blocker"] = decision["first_blocker"]
             entry["admission_decision"] = decision
