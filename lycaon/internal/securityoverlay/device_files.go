@@ -153,7 +153,8 @@ func (f *DeviceFiles) read(file string, use func([]byte) error) {
 		return
 	}
 	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(f.kept(file)), Source: bytes.NewReader(data), Mode: 0o600, DirMode: 0o700,
+		Location: fseffect.Location{Root: f.dir, Rel: path.Join(enginepaths.KeptProtectionsDirName, file)},
+		Source:   bytes.NewReader(data), Mode: 0o600, DirMode: 0o700,
 	}); err != nil {
 		slog.Warn("a protection file could not be kept", "file", file, "error", err)
 	}
