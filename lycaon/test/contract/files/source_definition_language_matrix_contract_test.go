@@ -137,7 +137,18 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 		op := uuid.NewString()
 		opCtx := workcount.Operation(t.Context(), op)
 		extracted := ext.ExtractDeclarations(opCtx, filename, src)
-		if extracted.Err != nil || extracted.SyntaxError || !extracted.Supported {
+		if extracted.Err != nil || extracted.SyntaxError {
+			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v syntaxError=%v err=%v)",
+				fixture.language, extracted.Supported, extracted.SyntaxError, extracted.Err))
+			continue
+		}
+		if len(wantCounts) == 0 {
+			if len(extracted.Declarations) != 0 {
+				violations = append(violations, fmt.Sprintf("%s: heading-only fixture yielded %d declarations", fixture.language, len(extracted.Declarations)))
+			}
+			continue
+		}
+		if !extracted.Supported {
 			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v syntaxError=%v err=%v)",
 				fixture.language, extracted.Supported, extracted.SyntaxError, extracted.Err))
 			continue
@@ -153,12 +164,6 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 				violations = append(violations, fmt.Sprintf("%s: synthetic heading %q leaked into declarations", fixture.language, decl.Name))
 			}
 			gotCounts[declKey{name: strings.TrimSpace(decl.Name), kind: decl.Kind, line: decl.Line}]++
-		}
-		if len(wantCounts) == 0 {
-			if len(extracted.Declarations) != 0 {
-				violations = append(violations, fmt.Sprintf("%s: heading-only fixture yielded %d declarations", fixture.language, len(extracted.Declarations)))
-			}
-			continue
 		}
 		declLanguages++
 		if len(extracted.Declarations) == 0 {
