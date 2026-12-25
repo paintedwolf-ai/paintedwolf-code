@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -183,5 +184,68 @@ func TestAnUnreadSettlementIsCheckedAgainOnce(t *testing.T) {
 	h.pass()
 	if checks.Load() != 1 || h.promptCount.Load() != 0 || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
 		t.Fatalf("checks=%d prompts=%d", checks.Load(), h.promptCount.Load())
+	}
+}
+
+// While a pass reads, the session stays busy, a wake that arrives is kept, and a session that closes takes
+// back everything that is held.
+func TestAPassThatStillReadsLosesNothing(t *testing.T) {
+	for _, closes := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the session closes=%t", closes), func(t *testing.T) {
+			h := newWholeSetHarness(t, "reading")
+			h.setReading(workeroutcomes.ParentReading{}, errors.New("the store does not answer"))
+			held := h.loop.Nudges.Nudge(t.Context(), h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+			h.loop.Nudges.RetrySettlementCheck(h.sessionID, errors.New("the store does not answer"))
+
+			reads, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			h.mu.Lock()
+			h.onRead = func(int) {
+				once.Do(func() {
+					close(reads)
+					select {
+					case <-release:
+					case <-t.Context().Done():
+					}
+				})
+			}
+			h.mu.Unlock()
+			passed := make(chan struct{})
+			go func() {
+				defer close(passed)
+				h.loop.Subscriptions.AskAgain(t.Context())
+			}()
+			testutil.AwaitClosed(t, "the pass reads", reads)
+			h.mu.Lock()
+			h.onRead = nil
+			h.mu.Unlock()
+			arrived := h.loop.Nudges.Nudge(t.Context(), h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+			if !h.loop.Nudges.HasPendingLoopWakes(h.sessionID) || h.loop.Nudges.takeSettlementCheck(h.sessionID) {
+				t.Fatal("the session was settled while the pass still read")
+			}
+			if closes {
+				h.loop.Nudges.ClearPending(h.sessionID, api.WakeReasonRewound)
+			}
+			h.setReading(h.readable(), nil)
+			close(release)
+			testutil.AwaitClosed(t, "the pass ends", passed)
+			h.pass()
+			h.pass()
+
+			want := int32(2)
+			if closes {
+				want = 0
+				for _, ticket := range []*actionoutcome.Ticket{held, arrived} {
+					result, err := ticket.Await(t.Context())
+					testutil.FailErr(t, "await the wake", err)
+					if result.State != api.WakeStateDropped || result.Reason != api.WakeReasonRewound {
+						t.Errorf("a wake of the closed session ended as %+v", result)
+					}
+				}
+			}
+			if h.promptCount.Load() != want || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) || h.loop.Nudges.takeSettlementCheck(h.sessionID) {
+				t.Fatalf("prompts=%d, want %d", h.promptCount.Load(), want)
+			}
+		})
 	}
 }

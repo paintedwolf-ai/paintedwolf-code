@@ -297,7 +297,7 @@ func TestProgramCompletionDispositionInterruptAndFallback(t *testing.T) {
 		res := <-done
 		testutil.FailErr(t, "parked call", res.err)
 		rec := <-parking.parked
-		interrupted := rec.park.Interrupt(t.Context())
+		interrupted := rec.park.Interrupt(t.Context()).Result
 		outcome := decodeOutcome(t, interrupted)
 		if outcome.State != "interrupted" || outcome.Status != 130 || outcome.Stdout != "partial\n" {
 			t.Fatalf("unexpected interrupted outcome %+v", outcome)

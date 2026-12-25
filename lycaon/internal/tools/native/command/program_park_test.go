@@ -292,7 +292,7 @@ func TestProgramParkInterruptStopsAtTheWaitingStatement(t *testing.T) {
 	result := <-f.start(t, map[string]any{"command": "sleep 600"})
 	testutil.FailErr(t, "park long wait", result.err)
 	recorded := <-f.parking.parked
-	interrupted := decodeOutcome(t, recorded.park.Interrupt(t.Context()))
+	interrupted := decodeOutcome(t, recorded.park.Interrupt(t.Context()).Result)
 	if interrupted.State != "interrupted" || interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() ||
 		interrupted.Stdout != "start\n" || interrupted.Refusal == nil || interrupted.Refusal.Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted program %+v", interrupted)
@@ -322,13 +322,13 @@ func TestProgramParkInterruptReportsAProgramThatDoesNotUnwind(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	abandoned := decodeOutcome(t, recorded.park.Interrupt(canceled))
+	abandoned := decodeOutcome(t, recorded.park.Interrupt(canceled).Result)
 	if abandoned.ProgramID != recorded.park.ProgramID || abandoned.State != "running" || abandoned.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("abandoned interruption %+v", abandoned)
 	}
 
 	reported := make(chan string, 1)
-	go func() { reported <- recorded.park.Interrupt(t.Context()) }()
+	go func() { reported <- recorded.park.Interrupt(t.Context()).Result }()
 	for clock.Pending() == 0 {
 		runtime.Gosched()
 	}
@@ -371,9 +371,9 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 	}
 	content, err := f.Runtime.ReceiptResult(t.Context(), f.Session, recorded.park.ProgramID)
 	testutil.FailErr(t, "report lost program", err)
-	lost := decodeOutcome(t, content)
+	lost := decodeOutcome(t, content.Result)
 	if lost.ProgramID != recorded.park.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != policycode.ToolOwnerInterrupted.String() {
-		t.Fatalf("lost program %s", content)
+		t.Fatalf("lost program %s", content.Result)
 	}
 	program.EndWait()
 	<-recorded.settled

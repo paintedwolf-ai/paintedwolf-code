@@ -395,6 +395,11 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	for _, match := range initial {
 		alreadyAdmitted := false
 		existingReceipt := ""
+		if stands, err := decisionStandsTx(ctx, tx, match); err != nil {
+			return RegisterReceipt{}, Registration{}, false, err
+		} else if !stands {
+			continue
+		}
 		if match.ClaimPresentation {
 			decision, err := claimPresentationTx(ctx, tx, now, req.Owner, match.OccurrenceID, ClaimWatchEvidence, false, "")
 			if err != nil {
