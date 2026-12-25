@@ -2,8 +2,8 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
