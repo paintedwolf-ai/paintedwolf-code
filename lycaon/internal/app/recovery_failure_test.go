@@ -1,8 +1,11 @@
 package app
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -131,6 +134,9 @@ func TestDamagedRecordsLeaveTheAppStarting(t *testing.T) {
 		_, err := store.ExecContext(t.Context(), d.query, d.args...)
 		testutil.FailErr(t, "insert "+d.id, err)
 	}
+	const title = "Plan the harvest"
+	_, err = store.ExecContext(t.Context(), `UPDATE sessions SET title = ? WHERE id = ?`, title, damagedChat)
+	testutil.FailErr(t, "name the damaged chat", err)
 	_, err = store.ExecContext(t.Context(), `UPDATE sessions SET status = 'busy' WHERE id = ?`, busyChat)
 	testutil.FailErr(t, "leave a chat busy", err)
 	testutil.FailErr(t, "close", app.Close())
@@ -150,15 +156,31 @@ func TestDamagedRecordsLeaveTheAppStarting(t *testing.T) {
 			t.Errorf("%s ended for one damaged record: %v, blocked by %v", outcome.Name, outcome.Err, outcome.Blocked)
 		}
 	}
-	response := httptest.NewRecorder()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/preflight", http.NoBody)
-	request.Header.Set("Authorization", "Bearer test-token")
-	app.Server.ServeHTTP(response, request)
+	serve := func(method, path string) []byte {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody)
+		request.Header.Set("Authorization", "Bearer test-token")
+		app.Server.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d: %s", method, path, response.Code, response.Body.String())
+		}
+		return response.Body.Bytes()
+	}
 	var told api.PreflightReport
-	testutil.FailErr(t, "read the startup checks", json.Unmarshal(response.Body.Bytes(), &told))
+	testutil.FailErr(t, "read the startup checks", json.Unmarshal(serve(http.MethodGet, "/v1/preflight"), &told))
 	i := slices.IndexFunc(told.Probes, func(p api.PreflightProbe) bool { return p.ID == "startup_recovery" })
-	if i < 0 || told.Probes[i].Status != "degraded" || !strings.Contains(told.Probes[i].Message, left[0].Items[0].ID) {
-		t.Errorf("startup checks = %+v, want the items that were left named", told.Probes)
+	if i < 0 || told.Probes[i].Status != "degraded" || !strings.Contains(told.Probes[i].Message, title) {
+		t.Errorf("startup checks = %+v, want the chat named by its title", told.Probes)
+	}
+	bundle := serve(http.MethodGet, "/v1/diagnostics/export")
+	archive, err := zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
+	testutil.FailErr(t, "open the diagnostics bundle", err)
+	for _, file := range archive.File {
+		content, err := fs.ReadFile(archive, file.Name)
+		testutil.FailErr(t, "read "+file.Name, err)
+		if bytes.Contains(content, []byte(title)) {
+			t.Errorf("%s in the diagnostics bundle holds a chat title", file.Name)
+		}
 	}
 	var status string
 	testutil.FailErr(t, "read the busy chat", app.resources.db.QueryRowContext(t.Context(), `SELECT status FROM sessions WHERE id = ?`, busyChat).Scan(&status))

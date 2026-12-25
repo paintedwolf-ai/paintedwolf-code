@@ -105,6 +105,9 @@ type Result struct {
 	Status Status            `json:"status"`
 	Code   string            `json:"code,omitempty"`
 	Detail map[string]string `json:"detail,omitempty"` // closed, non-sensitive values
+	// Names replaces values of Detail in the notice the person sees. It can hold titles, so the
+	// diagnostics bundle never carries it.
+	Names map[string]string `json:"-"`
 }
 
 // Probe is one environment check. ID is stable and wire-visible.
@@ -139,11 +142,18 @@ type Env struct {
 	// CheckDecisionEngine reports why the decision engine cannot answer, or "" when it can.
 	CheckDecisionEngine func(context.Context) DecisionReason
 	// UnsettledRecovery reports what startup recovery left as it was.
-	UnsettledRecovery func() Unsettled
+	UnsettledRecovery func(context.Context) Unsettled
 }
 
-// Unsettled names the items startup recovery left, and the recoveries that did not finish.
-type Unsettled struct{ Items, Recoveries []string }
+// Unsettled is what startup recovery left.
+type Unsettled struct {
+	Items []UnsettledItem
+	// Recoveries are the recoveries that did not finish.
+	Recoveries []string
+}
+
+// UnsettledItem is one item, by its id for support and as the app names it to the person.
+type UnsettledItem struct{ ID, Name string }
 
 // Registry holds the probes in wire order.
 type Registry struct{ probes []Probe }

@@ -232,7 +232,6 @@ func (s *SQLStore) ListBySession(ctx context.Context, sessionID string, status D
 	return out, nil
 }
 
-// ListPending returns pending checkpoints across sessions.
 // ListPending returns the readable pending checkpoints, with an item error for each other one.
 func (s *SQLStore) ListPending(ctx context.Context) ([]StoredCheckpoint, error) {
 	if err := ctx.Err(); err != nil {

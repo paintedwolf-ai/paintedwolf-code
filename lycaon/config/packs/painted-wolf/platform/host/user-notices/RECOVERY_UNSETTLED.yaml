@@ -21,12 +21,12 @@ context_schema:
     - more_recoveries
 scenarios:
   - id: items
-    vars: { items: "chat 8f14e45f-ceea-467f-a9f8-3b1c9d2e7a60" }
+    vars: { items: 'chat "Plan the release"' }
   - id: many_items
-    vars: { items: "chat 1, chat 2, chat 3, chat 4, watch 5", more_items: "3" }
+    vars: { items: 'chat "Plan the release", file change in project "Website", chat from 3 March 2026', more_items: "3" }
   - id: recoveries
     vars: { recoveries: "session turns" }
   - id: both
     vars:
-      items: "file change 8f14e45f-ceea-467f-a9f8-3b1c9d2e7a60"
+      items: 'file change in project "Website"'
       recoveries: "session turns, worker views"

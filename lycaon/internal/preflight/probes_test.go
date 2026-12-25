@@ -11,10 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/userpath"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 )
@@ -51,21 +51,30 @@ func TestCommandPathProbe(t *testing.T) {
 }
 
 func TestRecoveryProbeNamesWhatWasLeft(t *testing.T) {
-	seven := []string{"a", "b", "c", "d", "e", "f", "g"}
+	items := make([]UnsettledItem, 7)
+	for i := range items {
+		items[i] = UnsettledItem{ID: "id" + strconv.Itoa(i), Name: "chat" + strconv.Itoa(i/2)}
+	}
 	for name, tc := range map[string]struct {
-		left Unsettled
-		want map[string]string
+		left            Unsettled
+		ids, more, seen string
 	}{
 		"nothing left":     {},
-		"a few items":      {Unsettled{Items: seven[:2]}, map[string]string{"items": "a, b"}},
-		"exactly shown":    {Unsettled{Items: seven[:5]}, map[string]string{"items": "a, b, c, d, e"}},
-		"more than shown":  {Unsettled{Items: seven}, map[string]string{"items": "a, b, c, d, e", "more_items": "2"}},
-		"a whole recovery": {Unsettled{Recoveries: seven[:1]}, map[string]string{"recoveries": "a"}},
+		"one name for two": {left: Unsettled{Items: items[:2]}, ids: "id0, id1", seen: "chat0"},
+		"exactly listed":   {left: Unsettled{Items: items[:5]}, ids: "id0, id1, id2, id3, id4", seen: "chat0, chat1, chat2"},
+		"more than listed": {left: Unsettled{Items: items}, ids: "id0, id1, id2, id3, id4", more: "2", seen: "chat0, chat1, chat2, chat3"},
+		"a whole recovery": {left: Unsettled{Recoveries: []string{"session turns"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := run(t, recoveryProbe{}, Env{UnsettledRecovery: func() Unsettled { return tc.left }})
-			if (got.Status == StatusOK) != (tc.want == nil) || !maps.Equal(got.Detail, tc.want) {
-				t.Errorf("result = %+v, want detail %v", got, tc.want)
+			got := run(t, recoveryProbe{}, Env{UnsettledRecovery: func(context.Context) Unsettled { return tc.left }})
+			if settled := len(tc.left.Items)+len(tc.left.Recoveries) == 0; (got.Status == StatusOK) != settled {
+				t.Fatalf("status = %s", got.Status)
+			}
+			if got.Detail["items"] != tc.ids || got.Detail["more_items"] != tc.more || got.Names["items"] != tc.seen || got.Names["more_items"] != "" {
+				t.Errorf("result = %+v, want ids %q and %q more, names %q", got, tc.ids, tc.more, tc.seen)
+			}
+			if len(tc.left.Recoveries) > 0 && got.Detail["recoveries"] != tc.left.Recoveries[0] {
+				t.Errorf("recoveries = %q", got.Detail["recoveries"])
 			}
 		})
 	}

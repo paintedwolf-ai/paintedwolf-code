@@ -81,12 +81,14 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 // registers the recoveries and hooks that call into its handlers.
 func (b *serveBuilder) wireServer() error {
 	extensionJournal := extensionstate.NewSQLJournal(b.storage.Database)
+	checks := readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()
+	checks.UnsettledRecovery = readiness.NewRecovery(b.startup.recovery, b.storage.Database).Unsettled
 	deps := api.Dependencies{Core: api.CoreDependencies{
 		Database: b.storage.Database, Store: b.storage.Sessions, PersonActions: personactions.New(b.storage.Database), Projects: b.storage.Projects, Sessions: b.sessions.Manager, Settings: b.settings.Service,
 		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate(), Watches: b.watchStore()}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
 		Events: b.events.Hub, EventPublisher: b.events.Publisher, EventOutbox: b.events.Outbox, Presence: b.events.Presence, HostIdentity: b.identity.Host,
 		HostResources: b.settings.HostResources, HostPower: b.settings.Power, Pricing: b.providers.Pricing, Preview: b.interactions.Preview,
-		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path, b.startup.recovery.Unsettled).Environment()}, Storage: api.StorageDependencies{
+		PreflightEnv: checks}, Storage: api.StorageDependencies{
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,

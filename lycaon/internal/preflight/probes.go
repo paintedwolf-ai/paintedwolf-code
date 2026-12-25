@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -273,29 +274,35 @@ type recoveryProbe struct{}
 
 func (recoveryProbe) ID() string { return "startup_recovery" }
 
-func (recoveryProbe) Run(_ context.Context, env Env) Result {
+func (recoveryProbe) Run(ctx context.Context, env Env) Result {
 	if env.UnsettledRecovery == nil {
 		return Result{Status: StatusOK}
 	}
-	left := env.UnsettledRecovery()
-	detail := make(map[string]string)
-	nameSome(detail, "items", left.Items)
-	nameSome(detail, "recoveries", left.Recoveries)
-	if len(detail) == 0 {
+	left := env.UnsettledRecovery(ctx)
+	if len(left.Items) == 0 && len(left.Recoveries) == 0 {
 		return Result{Status: StatusOK}
 	}
-	return Result{Status: StatusDegraded, Code: CodeRecoveryUnsettled, Detail: detail}
+	var ids, names []string
+	for _, item := range left.Items {
+		ids = append(ids, item.ID)
+		if !slices.Contains(names, item.Name) {
+			names = append(names, item.Name)
+		}
+	}
+	detail, shown := make(map[string]string), make(map[string]string)
+	listSome(detail, "items", ids)
+	listSome(detail, "recoveries", left.Recoveries)
+	listSome(shown, "items", names)
+	return Result{Status: StatusDegraded, Code: CodeRecoveryUnsettled, Detail: detail, Names: shown}
 }
 
-// nameSome puts the first names under key and the number of the others under more_<key>.
-func nameSome(detail map[string]string, key string, names []string) {
+// listSome puts the first entries under key and the number of the others under more_<key>.
+func listSome(values map[string]string, key string, entries []string) {
 	const shown = 5
-	if len(names) == 0 {
-		return
-	}
-	detail[key] = strings.Join(names[:min(shown, len(names))], ", ")
-	if more := len(names) - shown; more > 0 {
-		detail["more_"+key] = strconv.Itoa(more)
+	values[key] = strings.Join(entries[:min(shown, len(entries))], ", ")
+	values["more_"+key] = ""
+	if more := len(entries) - shown; more > 0 {
+		values["more_"+key] = strconv.Itoa(more)
 	}
 }
 
