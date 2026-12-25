@@ -197,6 +197,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 				case workeroutcomes.StandingUnreadable:
 					unread = errors.Join(unread, row.StandingState.Err)
 					continue
+				case workeroutcomes.StandingKnown, workeroutcomes.StandingRunning:
 				}
 			}
 			readable = append(readable, row)

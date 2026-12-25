@@ -203,6 +203,7 @@ func ResultStandings(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[stri
 		switch state.Kind {
 		case StandingKnown:
 			out[jobID] = state.Standing
+		case StandingRunning:
 		case StandingGone:
 			unknown = append(unknown, fmt.Errorf("%w: job %s does not exist", ErrResultStandingUnknown, jobID))
 		case StandingUnreadable:
