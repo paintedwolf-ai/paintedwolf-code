@@ -244,14 +244,14 @@ func TestPricingHostApplySettingsDoesNotWaitForFetch(t *testing.T) {
 	on := true
 	done := make(chan error, 1)
 	go func() {
-		done <- host.ApplySettings(t.Context(), settings.PricingUserOverlay{
+		done <- host.ApplySettings(t.Context(), testutil.SetTo(settings.PricingUserOverlay{
 			CostTrackingEnabled: &on,
 			Sources: []settings.PricingSourcePref{
 				{ID: "models-dev", Enabled: false},
 				{ID: "litellm", Enabled: true},
 				{ID: "ai-pricing-fyi", Enabled: false},
 			},
-		})
+		}))
 	}()
 	select {
 	case err := <-done:

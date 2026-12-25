@@ -61,7 +61,12 @@ func (s *Trust) HandleUpdateProjectTrust(w http.ResponseWriter, r *http.Request)
 		projectview.PublishSettings(s.Events, s.Registry, r.Context(), wire.SettingsAreaProjectTrust, "project", p.ID, "updated")
 	}
 
-	httpio.WriteJSON(w, http.StatusOK, settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *p, scan))
+	dto, err := settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *p, scan)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 
 func (s *Trust) trustProject(w http.ResponseWriter, r *http.Request) (*project.Project, bool) {
@@ -88,11 +93,21 @@ func (s *Trust) writeProjectTrust(w http.ResponseWriter, r *http.Request, p *pro
 		s.WriteProjectInventoryError(w, r, p.ID, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *p, scan))
+	dto, err := settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *p, scan)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 
 func (s *Trust) HandleGetTrustSettings(w http.ResponseWriter, r *http.Request) {
-	httpio.WriteJSON(w, http.StatusOK, settings.TrustSettingsToDTO(s.Settings.TrustSurfaces))
+	dto, err := settings.TrustSettingsToDTO(s.Settings.TrustSurfaces)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 
 func (s *Trust) HandleUpdateTrustSettings(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +129,12 @@ func (s *Trust) HandleUpdateTrustSettings(w http.ResponseWriter, r *http.Request
 	}
 	s.Extensions.InvalidateEffectiveCatalog(r.Context(), "")
 	projectview.PublishSettings(s.Events, s.Registry, r.Context(), wire.SettingsAreaProjectTrust, "global", "", "updated")
-	httpio.WriteJSON(w, http.StatusOK, settings.TrustSettingsToDTO(s.Settings.TrustSurfaces))
+	dto, err := settings.TrustSettingsToDTO(s.Settings.TrustSurfaces)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 
 // Opening Trust acknowledges the shared comparison without replacing it.
@@ -129,7 +149,11 @@ func (s *Trust) HandleOpenProjectTrustReview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	records := settings.SeenRecordsFor(*p, scan)
-	current := settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *p, scan)
+	current, err := settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *p, scan)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if current.UnreadCount == 0 {
 		httpio.WriteJSON(w, http.StatusOK, current)
 		return
@@ -149,7 +173,12 @@ func (s *Trust) HandleOpenProjectTrustReview(w http.ResponseWriter, r *http.Requ
 	projectview.PublishEvent(s.Registry, s.Events, r.Context(), wire.ProjectEventUpdated, updated)
 	projectview.PublishSettings(s.Events, s.Registry, r.Context(), wire.SettingsAreaProjectTrust, "project", p.ID, "updated")
 	updated.TrustSeen = records
-	httpio.WriteJSON(w, http.StatusOK, settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *updated, scan))
+	dto, err := settings.ProjectTrustToDTO(s.Settings.TrustSurfaces, *updated, scan)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 
 func (s *Trust) WriteProjectInventoryError(w http.ResponseWriter, r *http.Request, projectID string, err error) {

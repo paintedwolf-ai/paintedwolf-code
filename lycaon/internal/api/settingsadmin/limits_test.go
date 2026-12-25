@@ -255,7 +255,10 @@ func TestLimitsResponsesMatchDispatchAndKeepStoredPreference(t *testing.T) {
 	globalSession := &wire.Session{ID: "global-session"}
 	projectSession := &wire.Session{ID: "project-session", ProjectID: f.project.ID}
 	dispatch := func(sess *wire.Session) settings.SessionLimits {
-		return f.deps.Sessions.Limits.Effective(t.Context(), sess)
+		t.Helper()
+		got, err := f.deps.Sessions.Limits.Effective(t.Context(), sess)
+		testutil.FailErr(t, "effective limits", err)
+		return got
 	}
 
 	globalCeiling, projectCeiling := dispatch(globalSession), dispatch(projectSession)
@@ -270,7 +273,9 @@ func TestLimitsResponsesMatchDispatchAndKeepStoredPreference(t *testing.T) {
 	if capped.MaxToolResultBytes != globalCeiling.MaxToolResultBytes {
 		t.Fatalf("override above the ceiling exposed %d, want ceiling %d", capped.MaxToolResultBytes, globalCeiling.MaxToolResultBytes)
 	}
-	if stored := f.deps.Settings.Limits.Get(llm.SettingsScopeGlobal, ""); stored.MaxToolResultBytes != above {
+	stored, err := f.deps.Settings.Limits.Get(llm.SettingsScopeGlobal, "")
+	testutil.FailErr(t, "get stored limits", err)
+	if stored.MaxToolResultBytes != above {
 		t.Fatalf("stored max_tool_result_bytes = %d want %d", stored.MaxToolResultBytes, above)
 	}
 	requireDispatchLimits(t, "global PATCH above ceiling", capped, dispatch(globalSession))
@@ -309,7 +314,8 @@ func TestProjectLimitsPatchRefusesDeviceOnlyFieldsWithoutSaving(t *testing.T) {
 			continue
 		}
 		t.Run(field, func(t *testing.T) {
-			before := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+			before, err := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+			testutil.FailErr(t, "get project limits before", err)
 			body, err := json.Marshal(map[string]any{field: nil, "spend_ceiling_enabled": true, "session_spend_ceiling_nano_usd": 1_000_000_000})
 			testutil.FailErr(t, "encode patch", err)
 			rec := f.serve(http.MethodPatch, target, string(body))
@@ -321,7 +327,9 @@ func TestProjectLimitsPatchRefusesDeviceOnlyFieldsWithoutSaving(t *testing.T) {
 			if fields, _ := refusal.Details["fields"].([]any); len(fields) != 1 || fields[0] != field {
 				t.Fatalf("refusal fields = %v, want [%s]", refusal.Details["fields"], field)
 			}
-			if after := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir); !reflect.DeepEqual(after, before) {
+			after, err := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+			testutil.FailErr(t, "get project limits after", err)
+			if !reflect.DeepEqual(after, before) {
 				t.Fatalf("refused patch changed project limits: before=%+v after=%+v", before, after)
 			}
 		})
@@ -341,14 +349,17 @@ func TestProjectSpendPatchesTheProjectCannotHoldAreRefused(t *testing.T) {
 	projectDir := f.project.Roots[0].Path
 	refuse := func(t *testing.T, body string, code wire.ApiErrorCode, field string) {
 		t.Helper()
-		before := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+		before, err := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+		testutil.FailErr(t, "get project limits before", err)
 		rec := f.serve(http.MethodPatch, target, body)
 		var refusal wire.ErrorResponse
 		testutil.FailErr(t, "decode refusal", json.Unmarshal(rec.Body.Bytes(), &refusal))
 		if rec.Code != http.StatusBadRequest || refusal.Code != code || refusal.Details["field"] != field {
 			t.Fatalf("%s: status=%d body=%s, want %s on %s", body, rec.Code, rec.Body.String(), code, field)
 		}
-		if after := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir); !reflect.DeepEqual(after, before) {
+		after, err := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+		testutil.FailErr(t, "get project limits after", err)
+		if !reflect.DeepEqual(after, before) {
 			t.Fatalf("%s: refused patch changed project limits: before=%+v after=%+v", body, before, after)
 		}
 	}

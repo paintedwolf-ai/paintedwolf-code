@@ -179,21 +179,24 @@ func TestLimitsStoreMerge(t *testing.T) {
 	_, globalLimits, projectDir := testSettingsPaths(t)
 	store, err := settings.NewLimitsStoreAt(globalLimits)
 	testutil.FailErr(t, "settings.NewLimitsStoreAt failed", err)
-	base := store.Get(llm.SettingsScopeGlobal, "")
+	base, err := store.Get(llm.SettingsScopeGlobal, "")
+	testutil.FailErr(t, "store.Get base failed", err)
 	if base.MaxIterations != 500 {
 		t.Fatalf("bundled max_iterations = %d", base.MaxIterations)
 	}
 	if err := store.UpdateGlobal(testutil.SetTo(settings.SessionLimits{MaxToolResultBytes: 12345})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal failed", err)
 	}
-	global := store.Get(llm.SettingsScopeGlobal, "")
+	global, err := store.Get(llm.SettingsScopeGlobal, "")
+	testutil.FailErr(t, "store.Get global failed", err)
 	if global.MaxToolResultBytes != 12345 {
 		t.Fatalf("global max_tool_result_bytes = %v", global.MaxToolResultBytes)
 	}
 	if err := store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3})); err != nil {
 		testutil.FailErr(t, "store.PutProject failed", err)
 	}
-	project := store.Get(llm.SettingsScopeProject, projectDir)
+	project, err := store.Get(llm.SettingsScopeProject, projectDir)
+	testutil.FailErr(t, "store.Get project failed", err)
 	if !project.SpendCeilingEnabled || project.SessionSpendCeilingUSD != 3 || project.MaxToolResultBytes != 12345 {
 		t.Fatalf("project limits = %+v, want the project ceiling over the device's limits", project)
 	}
@@ -206,7 +209,9 @@ func TestLimitsStoreClearsEmptyProjectOverlay(t *testing.T) {
 	testutil.FailErr(t, "store.PutProject", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3})))
 	testutil.FailErr(t, "store.PutProject clear", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{})))
 
-	if got := store.Get(llm.SettingsScopeProject, projectDir); got.SpendCeilingEnabled {
+	got, err := store.Get(llm.SettingsScopeProject, projectDir)
+	testutil.FailErr(t, "store.Get project after clear", err)
+	if got.SpendCeilingEnabled {
 		t.Fatalf("project ceiling after clear = %+v want none", got)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, ".paintedwolf", "limits.yaml")); !os.IsNotExist(err) {
@@ -230,10 +235,12 @@ func TestLimitsStoreProjectResetIsIdempotent(t *testing.T) {
 			}
 			for range 2 {
 				testutil.FailErr(t, "reset project ceiling", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{})))
-				if got := store.Get(llm.SettingsScopeProject, projectDir).SessionSpendCeilingUSD; got != 11 {
+				view, err := store.View(llm.SettingsScopeProject, projectDir)
+				testutil.FailErr(t, "store.View project", err)
+				if got := view.Effective.SessionSpendCeilingUSD; got != 11 {
 					t.Fatalf("effective ceiling = %v, want device ceiling 11", got)
 				}
-				for _, layer := range store.MergedFrom(llm.SettingsScopeProject, projectDir) {
+				for _, layer := range view.MergedFrom {
 					if layer == "project" {
 						t.Fatal("reset retained a project overlay")
 					}
