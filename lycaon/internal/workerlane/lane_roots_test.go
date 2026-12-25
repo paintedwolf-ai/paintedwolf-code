@@ -46,6 +46,33 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 		}
 	})
 
+	t.Run("zero_edit_lane_for_A_switches_to_new_lane_for_B", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		testbaseline.RecordBranch(t, "r1", dirA, prep.PreparationRef)
+
+		b, err := f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-zero-edit-b"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:      true,
+				HasLane:    true,
+				LastChange: workerlane.ChangeNone,
+			},
+			Roots:        rootsB,
+			ActiveRootID: "r1",
+		})
+		testutil.FailErr(t, "Admit zero-edit switch", err)
+		if b.Generation <= prep.BindingGeneration || b.Root == prep.PreparationRef {
+			t.Fatalf("Admit reused zero-edit lane A (%+v) instead of preparing new lane for B (%+v)", prep, b)
+		}
+	})
+
 	t.Run("unsettled_lane_for_A_refuses_round_for_B", func(t *testing.T) {
 		f := newRoundFixture(t)
 		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
@@ -60,9 +87,10 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 			Op:       workerrecords.Op{ID: "admit-unsettled-b"},
 			WorkerID: f.workerID,
 			Facts: workerlane.Facts{
-				Write:      true,
-				HasLane:    true,
-				LastChange: workerlane.ChangeNone,
+				Write:        true,
+				HasLane:      true,
+				LastChange:   workerlane.ChangeNone,
+				LastResultID: "result-1",
 			},
 			Roots:        rootsB,
 			ActiveRootID: "r1",

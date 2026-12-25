@@ -335,8 +335,6 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 	workerstate.AgentChangeOpenChanges: policycode.InstructWorkerAgentChangesOpen,
 }
 
-// workerToolReject maps operation errors to typed rejections. Unmapped errors
-// pass through unchanged.
 func checkLaneWorkspaceForNextRound(
 	ctx context.Context,
 	deps WorkerToolDeps,
@@ -361,12 +359,12 @@ func checkLaneWorkspaceForNextRound(
 	}
 	unsettled := prior != nil && prior.MergeStatus == api.WorkerMergeStatusPending
 	if !unsettled {
-		if _, disp, hasRes, err := deps.Ops.Reader.Records.LatestSettledResult(ctx, actor, w.ID); err == nil && hasRes {
-			switch disp.ChangeState {
-			case "", "none", "landed", "rejected":
-			default:
-				unsettled = true
-			}
+		res, disp, hasRes, err := deps.Ops.Reader.Records.LatestSettledResult(ctx, actor, w.ID)
+		if err != nil {
+			return err
+		}
+		if hasRes && strings.TrimSpace(res.CheckpointID) != "" && workerlane.ChangeState(disp.ChangeState).IsUnsettled() {
+			unsettled = true
 		}
 	}
 	if !unsettled {
@@ -387,6 +385,8 @@ func checkLaneWorkspaceForNextRound(
 	}
 }
 
+// workerToolReject maps operation errors to typed rejections. Unmapped errors
+// pass through unchanged.
 func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError

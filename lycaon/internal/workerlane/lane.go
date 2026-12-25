@@ -136,7 +136,8 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 			return Binding{}, ErrNotPrepared
 		}
 		if matched, laneRoots := laneMatchesRoots(current.Root, req.Roots); !matched {
-			if req.Facts.LastChange == ChangeLanded && req.Facts.RefreshDone {
+			if (req.Facts.LastChange == ChangeLanded && req.Facts.RefreshDone) ||
+				(req.Facts.LastChange == ChangeNone && strings.TrimSpace(req.Facts.LastResultID) == "") {
 				req.Facts.LastResultID = ""
 				return s.switchLane(ctx, req, Selection{Action: ActionRefresh})
 			}
