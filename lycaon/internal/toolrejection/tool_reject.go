@@ -41,7 +41,7 @@ type ToolReject struct {
 	FailureClass  string
 	Retryable     bool
 	OwnerRef      string
-	Cause         error `json:"-"`
+	cause         error
 }
 
 // ProtectedRedirect carries the already screened facts for a refused redirect.
@@ -201,7 +201,7 @@ func (e *ToolReject) Unwrap() error {
 	if e == nil {
 		return nil
 	}
-	return e.Cause
+	return e.cause
 }
 
 // FormatDecisionReject formats an OAR Decision code with template data.
@@ -219,7 +219,7 @@ func FormatDecisionRejectWithCause(code policycode.Code, data map[string]any, ca
 		data = map[string]any{}
 	}
 	// Preserve structured failure facts through rendering.
-	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data, Cause: cause}, formatter)
+	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data, cause: cause}, formatter)
 }
 
 // RenderReject formats a ToolReject and preserves it as the cause.
