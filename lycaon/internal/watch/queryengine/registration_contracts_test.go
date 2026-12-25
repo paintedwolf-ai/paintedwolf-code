@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -593,9 +594,8 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	sub, _ := eng.Subscription("w-park")
 
 	insert := func(id string) DeliveryEnvelope {
-		if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, session_id, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', ?2, '{}', '')`, id, route.SessionID); err != nil {
-			t.Fatal(err)
-		}
+		_, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, session_id, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', ?2, '{}', '')`, id, route.SessionID)
+		testutil.FailErr(t, "store delivery "+id, err)
 		return DeliveryEnvelope{
 			Handle: "w_park", WatchID: "w-park", Mode: sqlshape.ModeOccurrence, Reason: DeliveryOccurrences,
 			VisibilityFingerprint: route.VisibilityFingerprint,
