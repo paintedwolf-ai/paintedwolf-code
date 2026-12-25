@@ -53,9 +53,6 @@ func TestAWatchedFinishIsShownOnce(t *testing.T) {
 					})
 					testutil.FailErr(t, "register watch", err)
 					inTx(func(tx *sql.Tx) error {
-						if kind == owedresults.KindProcess {
-							return owedresults.OpenProcessTx(ctx, tx, owner.SessionID, source, 1, now)
-						}
 						return owedresults.OpenTx(ctx, tx, owner.SessionID, owedresults.Occurrence{Kind: kind, SourceID: source}, now)
 					})
 					input := finish
