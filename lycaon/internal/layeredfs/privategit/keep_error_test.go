@@ -26,6 +26,16 @@ func TestWhatKeepsAWorkersObjectsFromTheStoreIsNamed(t *testing.T) {
 			testutil.FailErr(h.t, "move the records away", os.Rename(leases, leases+"-away"))
 			testutil.FailErr(h.t, "put a file there", os.WriteFile(leases, nil, 0o600))
 		}, want: CauseStoreFailed},
+		"a pack that is none": {change: func(h *hostileRepo) {
+			pack := "objects/pack/pack-" + strings.Repeat("a", 40)
+			h.write(pack+".pack", strings.Repeat("not a pack ", 8))
+			h.write(pack+".idx", strings.Repeat("not an index ", 8))
+		}},
+		"a check that was stopped": {ctx: func(t *testing.T) context.Context {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx
+		}},
 		"no time left": {ctx: func(t *testing.T) context.Context {
 			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 			t.Cleanup(cancel)
@@ -52,6 +62,25 @@ func TestWhatKeepsAWorkersObjectsFromTheStoreIsNamed(t *testing.T) {
 	}
 	if cause := causeOf(because(CauseStoreFailed, errors.Join(&TooManyEntriesError{Kind: EntriesRefs}))); cause != "" {
 		t.Fatalf("a repository above a limit is given another cause: %q", cause)
+	}
+}
+
+type stoppedSyncer struct{ err error }
+
+func (s stoppedSyncer) SyncGitOverlayTo(string, string, string) error { return s.err }
+
+// What the layer still holds of the repository is part of its objects, not a file of the work tree.
+func TestARepositoryNotCarriedOverIsNotKept(t *testing.T) {
+	h := newHostileRepo(t)
+	_, finish, _, err := PrepareManagerViewOperation(gitexec.AgentEntry(t.Context()), h.mgr, h.trunk, "worker-"+h.viewID)
+	testutil.FailErr(t, "prepare", err)
+	view, err := getManagedView(h.mgr, h.viewID)
+	testutil.FailErr(t, "find view", err)
+	stopped := errors.New("no space left")
+	view.syncer = stoppedSyncer{err: stopped}
+	var kept *KeepError
+	if err := finish(); !errors.As(err, &kept) || !errors.Is(kept.Objects, stopped) || kept.Files != nil || kept.Cause != "" {
+		t.Fatalf("a repository that was not carried over: %+v", kept)
 	}
 }
 

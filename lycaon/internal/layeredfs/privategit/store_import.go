@@ -439,11 +439,11 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 				pInfo, pErr := dstObjRoot.Lstat(packRel)
 				iInfo, iErr := dstObjRoot.Lstat(idxRel)
 				if pErr != nil || iErr != nil {
-					return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, fmt.Errorf("%w: missing pack or index for %s", ErrCorruptObjectStore, base))
+					return added, packNames, addedPackBases, because(CauseStoreFailed, fmt.Errorf("%w: missing pack or index for %s", ErrCorruptObjectStore, base))
 				}
 				oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, s.rootDir, dstObjRoot, packRel, idxRel, pInfo.Size())
 				if err != nil {
-					return added, packNames, addedPackBases, because(CauseRepositoryUnreadable, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err))
+					return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
 				}
 				addedPackBases = append(addedPackBases, base)
 				recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)

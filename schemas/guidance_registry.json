@@ -1103,6 +1103,12 @@
       "emit": "guard:git_no_repository_on_write_leg",
       "summary": "A Git read in this command found no repository on this write leg."
     },
+    "GIT_OBJECTS_BORROWED": {
+      "branch_instruction": "Continue with work that needs no Git, such as reading and editing files.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{{ paintedwolf.command }} did not run."
+    },
     "GIT_OBJECTS_NOT_KEPT": {
       "branch_instruction": "Continue with work that needs no further commit.",
       "category": "recoverable",

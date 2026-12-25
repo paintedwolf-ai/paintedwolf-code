@@ -246,8 +246,10 @@ func prepareManagedViewOperation(
 	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
 	// A canceled command has already written its objects, so they are kept all the same.
 	finish := func() error {
-		files := errors.Join(syncViewGitOverlay(view), syncWorktreeMutationsToCore(view, ".", before))
-		objects := retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, ".")
+		// The overlay may hold refs and objects of this command, so without it an older repository is kept.
+		carried := syncViewGitOverlay(view)
+		files := syncWorktreeMutationsToCore(view, ".", before)
+		objects := errors.Join(carried, retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, "."))
 		if files == nil && objects == nil {
 			return nil
 		}

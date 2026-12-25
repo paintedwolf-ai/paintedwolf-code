@@ -236,7 +236,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	defer opened.close()
 	tipOIDs, _, err := opened.tips(ctx, mgr.store)
 	if err != nil {
-		return because(CauseRepositoryUnreadable, err)
+		return err
 	}
 	if len(tipOIDs) == 0 || slices.Equal(tipOIDs, kept) {
 		return nil

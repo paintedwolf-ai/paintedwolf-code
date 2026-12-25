@@ -1,7 +1,9 @@
 package gitcmd
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // A command's own error and the host's failure to keep its objects are both reported.
@@ -44,6 +47,39 @@ func TestObjectsNotKeptStandBesideTheCommandsOwnResult(t *testing.T) {
 				t.Fatalf("facts: %+v", reject.Data)
 			}
 		})
+	}
+}
+
+func TestTheCommandsOwnEndStandsBeforeObjectsNotKept(t *testing.T) {
+	t.Parallel()
+	lost := &privategit.KeepError{Head: "abc", Objects: errors.New("damaged object")}
+	p := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git merge"}}}
+	for name, own := range map[string]error{
+		"a refused path": &projectpaths.PathError{Code: policycode.GitPathDenied},
+		"a refusal":      &toolrejection.ToolReject{Code: policycode.GitMergeConflict},
+		"a stop":         context.Canceled,
+	} {
+		before, _ := settleMutationError(own, toolcontract.EffectUnknown)
+		result, err := p.settleNotKept(before, own, lost)
+		if result.Terminal != before.Terminal || result.StopCode != before.StopCode || result.Status != before.Status || !errors.Is(err, lost) || !errors.Is(err, own) {
+			t.Errorf("%s became %+v: %v", name, result, err)
+		}
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code != before.StopCode {
+			t.Errorf("%s: code %v beside %v", name, reject.Code, before.StopCode)
+		}
+	}
+}
+
+func TestABorrowingRepositoryNamesTheFolderToAttach(t *testing.T) {
+	t.Parallel()
+	borrowed := fmt.Errorf("prepare: %w", &privategit.BorrowedObjectsError{Folder: "/work/library/.git/objects"})
+	result, err := settle(0, refuseBorrowed("git status", borrowed), "git status")
+	reject := toolrejection.AsToolReject(err)
+	if result.Terminal != toolcontract.ProducerRefused || result.StopCode != policycode.GitObjectsBorrowed || reject.Data["path"] != "/work/library/.git/objects" || !errors.Is(err, borrowed) {
+		t.Fatalf("result %+v, error %v", result, err)
+	}
+	if other := errors.New("other"); refuseBorrowed("git status", other) != other { //nolint:errorlint // The same error comes back.
+		t.Fatal("another error was changed")
 	}
 }
 

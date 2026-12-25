@@ -24,7 +24,7 @@ type KeepError struct {
 	Head string
 	// Files is set when files the command wrote were not taken over.
 	Files error
-	// Objects is set when the repository's objects were not copied to the store, for Cause.
+	// Objects is set when objects the command wrote may be missing from the store, for Cause.
 	Objects error
 	Cause   KeepCause
 }
