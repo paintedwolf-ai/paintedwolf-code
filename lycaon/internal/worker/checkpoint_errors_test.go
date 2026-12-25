@@ -104,7 +104,7 @@ func TestAllCheckpointSentinelErrorsMapToToolRejectionCode(t *testing.T) {
 					t.Fatalf("ToolReject.Code = %q, want %q", tr.Code, tc.wantCode)
 				}
 				ref, ok := guidance.RefusalFromError(got)
-				if !ok || ref.Code != tc.wantCode {
+				if !ok || ref.Code() != tc.wantCode {
 					t.Fatalf("RefusalFromError = (%+v, %v), want code %q", ref, ok, tc.wantCode)
 				}
 			})
@@ -144,7 +144,7 @@ func TestPromoteOverlayReturnsCodedRejectionOnStalePreview(t *testing.T) {
 		t.Fatalf("ToolReject.Code = %q, want %q", tr.Code, policycode.OverlayPromotePreviewStale)
 	}
 	ref, ok := guidance.RefusalFromError(err)
-	if !ok || ref.Code != policycode.OverlayPromotePreviewStale {
+	if !ok || ref.Code() != policycode.OverlayPromotePreviewStale {
 		t.Fatalf("RefusalFromError = (%+v, %v), want %q", ref, ok, policycode.OverlayPromotePreviewStale)
 	}
 }
