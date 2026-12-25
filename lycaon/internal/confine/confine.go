@@ -401,6 +401,9 @@ func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, er
 	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
 		return "", err
 	}
+	if c.Browser {
+		writeBrowserTempAllows(&b)
+	}
 	if err := writeNetworkRules(&b, c); err != nil {
 		return "", err
 	}
@@ -439,12 +442,17 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow pseudo-tty)\n")
 }
 
-// writeBrowserAllows adds the two narrow allowances Chromium needs beyond a
-// command on macOS: its processes find each other through a port the first one
-// registers, and NSTemporaryDirectory() (_CS_DARWIN_USER_TEMP_DIR) ignores
-// TMPDIR when staging download files.
+// writeBrowserAllows adds the Mach rendezvous port Chromium processes use to
+// find each other on macOS.
 func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow mach-register (global-name-regex " + sbplString(`^[A-Za-z0-9.-]+\.MachPortRendezvousServer\.[0-9]+$`) + "))\n")
+}
+
+// writeBrowserTempAllows runs after writeFilesystemRules because
+// closeTemporaryCacheOverlap denies the user temp directory; on macOS
+// NSTemporaryDirectory() (_CS_DARWIN_USER_TEMP_DIR) ignores TMPDIR when
+// Chromium stages download files.
+func writeBrowserTempAllows(b *strings.Builder) {
 	if tmp := fspath.CanonicalPath(platformUserTemp()); tmp != "" {
 		pattern := "^" + regexp.QuoteMeta(strings.TrimRight(tmp, "/")) + `/\.org\.chromium\.Chromium\.[^/]+$`
 		b.WriteString("(allow file-write* (regex " + sbplString(pattern) + "))\n")
