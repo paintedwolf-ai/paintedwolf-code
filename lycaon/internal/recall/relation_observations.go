@@ -25,11 +25,13 @@ type observation struct {
 	handle, sessionID, rootSessionID, projectID string
 	kind, shape, fidelity, tool, path, url      string
 	sha, rootID, agentType, workerID            string
-	legID, runID, messageID, createdAt          string
-	outcome, code                               string
-	line, endLine                               int64
-	exitCode                                    sql.NullInt64
-	details                                     recordDetails
+	legID, runID, messageID                     string
+	// recordedAt is empty for a record of an earlier release.
+	recordedAt, createdAt string
+	outcome, code         string
+	line, endLine         int64
+	exitCode              sql.NullInt64
+	details               recordDetails
 
 	untrusted, truncated, verified bool
 	// removed: a tombstone names it. hostMade: the host recorded it itself,
@@ -46,7 +48,6 @@ type recordDetails struct {
 	MintedWith   string            `json:"minted_with"`
 	MintedIn     string            `json:"minted_in"`
 	Program      string            `json:"program"`
-	RecordedAt   string            `json:"recorded_at"`
 }
 
 func (o observation) resolution() string {
@@ -98,7 +99,7 @@ func (r relationReader) storedResults(ctx context.Context, req recordrelations.R
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT er.handle, er.session_id, er.project_id, er.kind, COALESCE(er.shape,''), er.fidelity, er.source_tool, er.path, er.url, er.line_ranges,
 			er.content_blob_sha256, er.root_id, s.root_session_id, COALESCE(s.agent_type,''), COALESCE(w.id,''), COALESCE(w.leg_id,''),
-			COALESCE(w.workflow_run_id,''), er.marks_untrusted, er.truncated
+			COALESCE(w.workflow_run_id,''), er.marks_untrusted, er.truncated, COALESCE(er.recorded_at,'')
 		FROM evidence_records er JOIN sessions s ON s.id = er.session_id
 		LEFT JOIN workers w ON w.child_session_id = er.session_id
 		WHERE `+strings.Join(where, " AND ")+`
@@ -116,7 +117,7 @@ func (r relationReader) storedResults(ctx context.Context, req recordrelations.R
 		var o observation
 		var details string
 		if err := rows.Scan(&o.handle, &o.sessionID, &o.projectID, &o.kind, &o.shape, &o.fidelity, &o.tool, &o.path, &o.url, &details,
-			&o.sha, &o.rootID, &o.rootSessionID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.untrusted, &o.truncated); err != nil {
+			&o.sha, &o.rootID, &o.rootSessionID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.untrusted, &o.truncated, &o.recordedAt); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
 		// A secret exposure marks the session; it is not a result.

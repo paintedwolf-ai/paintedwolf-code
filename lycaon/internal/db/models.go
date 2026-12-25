@@ -664,6 +664,7 @@ type EvidenceRecords struct {
 	Survey            int64          `json:"survey"`
 	SupersededBy      sql.NullString `json:"superseded_by"`
 	RootID            string         `json:"root_id"`
+	RecordedAt        sql.NullString `json:"recorded_at"`
 }
 
 type ExtensionOperations struct {

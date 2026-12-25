@@ -69,28 +69,29 @@ func (q *Queries) HasUntrustedEvidence(ctx context.Context, sessionID string) (i
 const insertEvidenceRecordIfAbsent = `-- name: InsertEvidenceRecordIfAbsent :execrows
 INSERT INTO evidence_records (
     session_id, project_id, handle, ordinal, kind, shape, fidelity, source_tool, marks_untrusted,
-    path, root_id, url, line_ranges, content_blob_sha256, truncated, survey, superseded_by
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+    path, root_id, url, line_ranges, content_blob_sha256, truncated, survey, superseded_by, recorded_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
 ON CONFLICT(session_id, handle) DO NOTHING
 `
 
 type InsertEvidenceRecordIfAbsentParams struct {
-	SessionID         string `json:"session_id"`
-	ProjectID         string `json:"project_id"`
-	Handle            string `json:"handle"`
-	Ordinal           int64  `json:"ordinal"`
-	Kind              string `json:"kind"`
-	Shape             string `json:"shape"`
-	Fidelity          string `json:"fidelity"`
-	SourceTool        string `json:"source_tool"`
-	MarksUntrusted    int64  `json:"marks_untrusted"`
-	Path              string `json:"path"`
-	RootID            string `json:"root_id"`
-	Url               string `json:"url"`
-	LineRanges        string `json:"line_ranges"`
-	ContentBlobSha256 string `json:"content_blob_sha256"`
-	Truncated         int64  `json:"truncated"`
-	Survey            int64  `json:"survey"`
+	SessionID         string         `json:"session_id"`
+	ProjectID         string         `json:"project_id"`
+	Handle            string         `json:"handle"`
+	Ordinal           int64          `json:"ordinal"`
+	Kind              string         `json:"kind"`
+	Shape             string         `json:"shape"`
+	Fidelity          string         `json:"fidelity"`
+	SourceTool        string         `json:"source_tool"`
+	MarksUntrusted    int64          `json:"marks_untrusted"`
+	Path              string         `json:"path"`
+	RootID            string         `json:"root_id"`
+	Url               string         `json:"url"`
+	LineRanges        string         `json:"line_ranges"`
+	ContentBlobSha256 string         `json:"content_blob_sha256"`
+	Truncated         int64          `json:"truncated"`
+	Survey            int64          `json:"survey"`
+	RecordedAt        sql.NullString `json:"recorded_at"`
 }
 
 // InsertEvidenceRecordIfAbsent reports rows-affected so callers can tell a fresh
@@ -113,6 +114,7 @@ func (q *Queries) InsertEvidenceRecordIfAbsent(ctx context.Context, arg InsertEv
 		arg.ContentBlobSha256,
 		arg.Truncated,
 		arg.Survey,
+		arg.RecordedAt,
 	)
 	if err != nil {
 		return 0, err

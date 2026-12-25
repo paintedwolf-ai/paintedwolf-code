@@ -96,9 +96,9 @@ func (f *statementFacts) settle(ctx context.Context, handle db.ReadHandle, o *ob
 		by, found = programs[o.details.Program]
 	}
 	mark := session.projected[as]
-	o.removed, o.verified, o.createdAt = mark.removed, mark.verified, firstNonEmpty(o.details.RecordedAt, mark.removedAt)
+	o.removed, o.verified, o.createdAt = mark.removed, mark.verified, firstNonEmpty(o.recordedAt, mark.removedAt)
 	if found {
-		o.messageID, o.createdAt = by.messageID, firstNonEmpty(o.details.RecordedAt, by.createdAt)
+		o.messageID, o.createdAt = by.messageID, firstNonEmpty(o.recordedAt, by.createdAt)
 		o.outcome, o.code, o.exitCode = by.outcome, by.code, by.exitCode
 		o.runID, o.tool = firstNonEmpty(by.runID, o.runID), firstNonEmpty(o.tool, by.tool)
 	}
