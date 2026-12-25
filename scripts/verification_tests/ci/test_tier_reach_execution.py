@@ -263,7 +263,7 @@ class TierReachTests(unittest.TestCase):
         self.assertEqual(found(run("plain"), paired), never)
         self.assertEqual(found(paired, named={f"sub/sub_test.go:{name}" for name in never}), set())
         self.assertEqual(found(run("other test", name="^TestSubtests$"), named=()),
-                         {"TestAlwaysSkips", "TestSubtestSkipsOnly", *found(run("plain"))} - never,
+                         {"TestAlwaysSkips", "TestSubtestSkipsOnly", *(found(run("plain")) - never)},
                          "a test no run selects is one finding, not one for each subtest")
 
     def test_a_named_list_declares_exactly_the_packages_of_its_tests(self):
