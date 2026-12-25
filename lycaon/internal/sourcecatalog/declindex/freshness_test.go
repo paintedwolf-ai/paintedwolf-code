@@ -1,0 +1,153 @@
+package declindex
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// Atomic rename replacement with identical size and preserved timestamps must
+// still produce a distinct FormatRevisionKey via device and inode identity.
+func TestFormatRevisionKeyDistinguishesSameSizeSameMtimeReplacement(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "a.go")
+	testutil.FailErr(t, "write original", os.WriteFile(target, []byte("package AAAA\n"), 0o600))
+	origInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat original", err)
+
+	// Keep the original inode alive in another link so the replacement cannot
+	// reuse the same inode number.
+	keep := filepath.Join(dir, "keep.go")
+	testutil.FailErr(t, "hardlink original", os.Link(target, keep))
+
+	repl := filepath.Join(dir, "repl.go")
+	testutil.FailErr(t, "write replacement", os.WriteFile(repl, []byte("package BBBB\n"), 0o600))
+	testutil.FailErr(t, "preserve mtime", os.Chtimes(repl, origInfo.ModTime(), origInfo.ModTime()))
+	testutil.FailErr(t, "rename replacement", os.Rename(repl, target))
+
+	newInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat replacement", err)
+
+	// Pass the exact same FileStamp (simulating a same-tick ctime collision) so
+	// only dev:ino distinguishes the two files.
+	sameStamp := FileStamp{Modified: origInfo.ModTime().UnixNano(), Changed: origInfo.ModTime().UnixNano()}
+	origKey := FormatRevisionKey(origInfo, sameStamp)
+	newKey := FormatRevisionKey(newInfo, sameStamp)
+	if origKey == newKey {
+		t.Fatalf("FormatRevisionKey collided across rename replacement: both %q", origKey)
+	}
+}
+
+// If a file is overwritten in place with identical size and timestamps between
+// scanOneFile and recheckFileBeforePublish, the bounded content digest check
+// rejects publication as concurrent_modification instead of storing stale rows.
+func TestRecheckFileBeforePublishRejectsSameMetadataContentEdit(t *testing.T) {
+	rootDir := t.TempDir()
+	target := filepath.Join(rootDir, "a.go")
+	testutil.FailErr(t, "write original", os.WriteFile(target, []byte("DECL function AlphaOne\n"), 0o600))
+	origInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat original", err)
+
+	osRoot, err := os.OpenRoot(rootDir)
+	testutil.FailErr(t, "open root", err)
+	defer func() { _ = osRoot.Close() }()
+	opener := newRootFileOpener(osRoot)
+	defer func() { _ = opener.Close() }()
+
+	// Use a fixed stamp callback so metadata checks alone cannot detect a
+	// same-size, same-tick in-place overwrite.
+	fixedStamp := func(info os.FileInfo) FileStamp {
+		return FileStamp{Modified: origInfo.ModTime().UnixNano(), Changed: origInfo.ModTime().UnixNano()}
+	}
+	u := scanOneFile(context.Background(), osRoot, opener, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, fixedStamp, 1, maxDeclarationFileBytes)
+	if u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty {
+		t.Fatalf("scanOneFile state = %q err=%q", u.state, u.errorMsg)
+	}
+
+	// Overwrite in place with the exact same byte length and preserved mtime.
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0)
+	testutil.FailErr(t, "open in-place", err)
+	_, err = f.WriteString("DECL function BravoTwo\n")
+	closeErr := f.Close()
+	testutil.FailErr(t, "write in-place", err)
+	testutil.FailErr(t, "close in-place", closeErr)
+	testutil.FailErr(t, "preserve mtime", os.Chtimes(target, origInfo.ModTime(), origInfo.ModTime()))
+
+	reason, recErr := recheckFileBeforePublish(osRoot, opener, u, fixedStamp)
+	if reason != ReasonConcurrentModification || recErr == nil {
+		t.Fatalf("recheckFileBeforePublish = (%q, %v), want (%q, non-nil)", reason, recErr, ReasonConcurrentModification)
+	}
+}
+
+// A verification sequence from a prior process must not suppress a watcher
+// invalidation in a restarted process, while reopening without any change
+// reuses persisted declarations without re-parsing.
+func TestRestartInvalidationDoesNotReusePreviousProcessSequence(t *testing.T) {
+	ctx := t.Context()
+	rootDir, dbDir := t.TempDir(), t.TempDir()
+	target := filepath.Join(rootDir, "a.go")
+	testutil.FailErr(t, "seed", os.WriteFile(target, []byte("DECL function AlphaOne\n"), 0o600))
+	origInfo, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat", err)
+
+	// Fixed timestamps isolate process-local invalidation sequencing from ctime/mtime bumps.
+	fixedStamp := func(info os.FileInfo) FileStamp {
+		dev, ino, _ := fspath.StatDevIno(info)
+		return FileStamp{
+			Modified: origInfo.ModTime().UnixNano(),
+			Changed:  origInfo.ModTime().UnixNano(),
+			Device:   dev,
+			Inode:    ino,
+		}
+	}
+	host := Host{
+		DirPath: func() (string, error) { return dbDir, nil },
+		StampOf: fixedStamp,
+	}
+
+	ext := &testVersionedExtractor{version: "restart-v1"}
+	first := NewManager(host)
+	q := Query{ProjectID: "p", RootID: "r", RootPath: rootDir, Extractor: ext}
+
+	// Load and advance invalidationSeq multiple times in the first process.
+	res, err := first.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "initial enumerate", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "AlphaOne" || res.FilesScanned != 1 {
+		t.Fatalf("initial enumerate = %+v", res)
+	}
+	for range 5 {
+		first.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+		_, err = first.Enumerate(ctx, "k", q)
+		testutil.FailErr(t, "advance first process seq", err)
+	}
+	testutil.FailErr(t, "close first process", first.Drain(ctx))
+
+	// Reopen in a fresh process with no change: parses nothing.
+	second := NewManager(host)
+	t.Cleanup(func() { testutil.FailErr(t, "close second process", second.Drain(context.Background())) })
+	reopened, err := second.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "reopen without change", err)
+	if len(reopened.Rows) != 1 || reopened.Rows[0].Name != "AlphaOne" || reopened.FilesScanned != 0 || reopened.FilesReused != 1 {
+		t.Fatalf("reopen without change = rows:%v scanned:%d reused:%d, want [AlphaOne] scanned=0 reused=1", reopened.Rows, reopened.FilesScanned, reopened.FilesReused)
+	}
+
+	// Write in place with identical size, inode, and timestamps, then report seq 1.
+	f, err := os.OpenFile(target, os.O_WRONLY|os.O_TRUNC, 0)
+	testutil.FailErr(t, "open in-place", err)
+	_, err = f.WriteString("DECL function BravoTwo\n")
+	closeErr := f.Close()
+	testutil.FailErr(t, "write in-place", err)
+	testutil.FailErr(t, "close in-place", closeErr)
+	testutil.FailErr(t, "preserve mtime", os.Chtimes(target, origInfo.ModTime(), origInfo.ModTime()))
+
+	second.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+	after, err := second.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "enumerate after restart invalidation", err)
+	if len(after.Rows) != 1 || after.Rows[0].Name != "BravoTwo" || after.FilesScanned != 1 {
+		t.Fatalf("after restart invalidation = rows:%v scanned:%d, want [BravoTwo] scanned=1", after.Rows, after.FilesScanned)
+	}
+}
