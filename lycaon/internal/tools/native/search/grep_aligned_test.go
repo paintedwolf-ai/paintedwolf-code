@@ -95,10 +95,11 @@ func TestGrepAlignedShortPipePreservesOlderOutputAndLargePipeMakesRoom(t *testin
 	for _, tc := range []struct {
 		name        string
 		input       string
+		wantStdout  string
 		wantEvicted int
 	}{
-		{name: "short_pipe_keeps_older", input: "yes\nno\n", wantEvicted: 0},
-		{name: "large_pipe_evicts_older", input: "yes\n" + strings.Repeat("no\n", 40), wantEvicted: 1},
+		{name: "short_pipe_keeps_older", input: "yes\nno\n", wantStdout: "1:\tyes\n", wantEvicted: 0},
+		{name: "large_pipe_evicts_older", input: "yes\n" + strings.Repeat("no\n", 40), wantStdout: "  1:\tyes\n", wantEvicted: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, nil)
@@ -110,7 +111,7 @@ func TestGrepAlignedShortPipePreservesOlderOutputAndLargePipeMakesRoom(t *testin
 			h.owners.Revisions.Memory = memory
 
 			result := h.exec(tc.input, "grep", "-T", "-n", "yes")
-			result.expect(t, "aligned prefixes", "1:\tyes\n", "", 0)
+			result.expect(t, "aligned prefixes", tc.wantStdout, "", 0)
 			if quota.evicted != tc.wantEvicted {
 				t.Fatalf("evicted = %d, want %d", quota.evicted, tc.wantEvicted)
 			}
