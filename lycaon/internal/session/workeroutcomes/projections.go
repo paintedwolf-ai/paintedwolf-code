@@ -34,6 +34,7 @@ type WorkProjection struct {
 	ApprovalWaitCount           int
 	AskingCount                 int
 	HeldOnPrerequisiteCount     int
+	RunPausedCount              int
 	ActionablePrerequisiteCount int
 	PendingDeliveryCount        int
 	UnaccountedCount            int
@@ -158,6 +159,11 @@ func (r ParentReading) Work() WorkProjection {
 			workerOutstanding = true
 			p.AskingCount++
 		case workerstate.Waiting:
+			if w.Reason == workerstate.ReasonRunPaused {
+				workerOutstanding = true
+				p.RunPausedCount++
+				break
+			}
 			p.HeldOnPrerequisiteCount++
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
 				p.ActionablePrerequisiteCount++
@@ -253,6 +259,11 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 			p.AskingWorkers = append(p.AskingWorkers, w.Key)
 			p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
 		case workerstate.Waiting:
+			if w.Reason == workerstate.ReasonRunPaused {
+				// It goes on with its run, so its result is still to come.
+				p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
+				break
+			}
 			// Held solely on prerequisite is excluded from runnable count;
 			// surface actionable producer failures so dependents never deadlock.
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
@@ -302,6 +313,10 @@ func (r ParentReading) Obligations() ObligationsProjection {
 				p.AskingJobIDs = append(p.AskingJobIDs, id)
 			}
 		case workerstate.Waiting:
+			if w.Reason == workerstate.ReasonRunPaused {
+				p.HasActiveWork = true
+				break
+			}
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
 				p.HasActionablePrerequisites = true
 				if id := strings.TrimSpace(w.Key.JobID); id != "" {

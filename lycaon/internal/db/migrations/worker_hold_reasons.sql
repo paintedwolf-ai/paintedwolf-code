@@ -29,3 +29,12 @@ BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = N
 CREATE TRIGGER worker_jobs_held_by_pause_update AFTER UPDATE OF status ON worker_jobs
 WHEN NEW.status = 'pending' AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = NEW.workflow_run_id AND holds_workers = 1)
 BEGIN UPDATE worker_jobs SET status = 'held', hold_reason = 'pause' WHERE id = NEW.id; END;
+-- Only a paused run holds its workers. Whatever ends the pause, the run going on
+-- or ending, lets them go in the same write.
+CREATE TRIGGER workflow_runs_release_workers AFTER UPDATE OF status, holds_workers ON workflow_runs
+WHEN NEW.holds_workers = 1 AND NEW.status != 'paused'
+BEGIN
+    UPDATE workflow_runs SET holds_workers = 0 WHERE id = NEW.id;
+    UPDATE worker_jobs SET status = 'pending', hold_reason = ''
+    WHERE workflow_run_id = NEW.id AND hold_reason = 'pause' AND cancel_requested_at IS NULL;
+END;

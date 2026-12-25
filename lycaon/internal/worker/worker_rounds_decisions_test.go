@@ -513,25 +513,36 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_PLANNED")
 	})
 
-	t.Run("INSTRUCT_WORKER_WAITING", func(t *testing.T) {
-		f := roundsNewRoundsFixture(t, 1)
-		f.insertChildSession(t, "child-wait", "implementer")
-		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
-			Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
+	for name, tc := range map[string]struct {
+		task   api.WorkerTask
+		reason string
+	}{
+		"prerequisite": {api.WorkerTask{Status: api.WorkerStatusPending, AfterWorkers: []string{"producer"}}, "prerequisite"},
+		"run paused":   {api.WorkerTask{Status: api.WorkerStatusHeld, HoldReason: workerstate.HeldByPause}, "run_paused"},
+	} {
+		t.Run("INSTRUCT_WORKER_WAITING "+name, func(t *testing.T) {
+			f := roundsNewRoundsFixture(t, 1)
+			f.insertChildSession(t, "child-wait", "implementer")
+			w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
+				Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
+			})
+			testutil.FailErr(t, "create waiting worker", err)
+			task := tc.task
+			task.ID, task.ProjectID, task.ParentSessionID, task.ChildSessionID = "job-wait", testdbseed.DefaultProjectID, "rounds-coord", "child-wait"
+			task.AgentType, task.ExecutionTarget, task.Prompt, task.Brief = "implementer", api.ExecutionTargetLocal, "wait", "wait"
+			testutil.FailErr(t, "insert waiting job", f.queue.store.InsertTask(t.Context(), task))
+			_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
+				JobID: "job-wait", ExecutionTarget: "local",
+			})
+			testutil.FailErr(t, "admit wait round", err)
+			_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
+			roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Data["reason"] != tc.reason {
+				t.Fatalf("refusal = %+v, want reason %q", reject, tc.reason)
+			}
 		})
-		testutil.FailErr(t, "create waiting worker", err)
-		testutil.FailErr(t, "insert held job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-wait", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-wait",
-			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
-			Prompt: "wait", Brief: "wait",
-		}))
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-wait"}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: "job-wait", ExecutionTarget: "local",
-		})
-		testutil.FailErr(t, "admit wait round", err)
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
-		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
-	})
+	}
 
 	t.Run("INSTRUCT_WORKER_ASKING", func(t *testing.T) {
 		f := roundsNewRoundsFixture(t, 1)

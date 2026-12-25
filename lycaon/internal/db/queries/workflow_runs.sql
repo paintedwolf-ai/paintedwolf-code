@@ -180,9 +180,10 @@ INSERT INTO workflow_commands(
 -- name: SetWorkflowRunEndMessageID :exec
 UPDATE workflow_runs SET end_message_id = ? WHERE id = ?;
 
--- SetWorkflowRunHoldsWorkers says whether the pause of a run holds its workers.
+-- SetWorkflowRunHoldsWorkers lets the pause of a run hold its workers. The
+-- schema takes it back when the pause ends.
 -- name: SetWorkflowRunHoldsWorkers :exec
-UPDATE workflow_runs SET holds_workers = ? WHERE id = ?;
+UPDATE workflow_runs SET holds_workers = 1 WHERE id = ?;
 
 -- name: HoldWorkflowWorkers :exec
 UPDATE worker_jobs SET status = 'held', hold_reason = 'pause'
@@ -229,10 +230,6 @@ WHERE id = ? AND status = 'pending';
 UPDATE workflow_teardown_operations
 SET attempts = attempts + 1, last_error = ?, updated_at = ?
 WHERE id = ? AND status = 'pending';
-
--- name: ReleaseWorkflowWorkers :exec
-UPDATE worker_jobs SET status = 'pending', hold_reason = ''
-WHERE workflow_run_id = ? AND hold_reason = 'pause' AND cancel_requested_at IS NULL;
 
 -- Re-approval clears the grant's revocation fields.
 -- name: UpsertBlueprintApproval :exec

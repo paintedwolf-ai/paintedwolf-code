@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -136,6 +137,23 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	testutil.FailErr(t, "read outcomes at release", recorder.readError)
 	if recorder.released != 1 || recorder.pending != 0 {
 		t.Fatalf("parent release: calls=%d pending outcomes=%d", recorder.released, recorder.pending)
+	}
+}
+
+// A job can be answered between the list of outcomes and its delivery. It then
+// has work left, so only a job that still waits for its answer is reported.
+func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
+	for reason, want := range map[workerstate.HoldReason]int{workerstate.HeldForDecision: 1, workerstate.HeldForRound: 0, workerstate.HeldByPause: 0} {
+		queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+		recorder := &cancellationOutcomeRecorder{}
+		poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
+		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), api.WorkerTask{
+			ID: "job", ParentSessionID: "parent", Status: api.WorkerStatusHeld, HoldReason: reason,
+			Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
+		}))
+		if len(recorder.results) != want {
+			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
+		}
 	}
 }
 

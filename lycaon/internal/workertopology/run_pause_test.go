@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -172,6 +173,74 @@ func TestPausedRunStartsNothingUntilItGoesOn(t *testing.T) {
 			f.requireHeld(jobID, "paused run")
 			f.resume()
 			f.requireStarts(jobID, "resumed run")
+		})
+	}
+}
+
+// pauseEnds is each way in which a pause ends without the run going on. None of
+// them cancels the workers.
+var pauseEnds = map[string]struct {
+	configure func(*workflow.RunManager)
+	end       func(f *canceledRun)
+}{
+	"the run completes": {end: func(f *canceledRun) { f.end(api.WorkflowRunStatusComplete) }},
+	"the run fails":     {end: func(f *canceledRun) { f.end(api.WorkflowRunStatusFailed) }},
+	"the run is stopped": {configure: keepWorkersOnStop, end: func(f *canceledRun) {
+		f.cancel()
+	}},
+	"the session is stopped": {configure: keepWorkersOnStop, end: func(f *canceledRun) { f.stopSession() }},
+}
+
+func keepWorkersOnStop(mgr *workflow.RunManager) {
+	entries := mgr.Resolver.Overlay.All()
+	key := workflowdef.ManifestKey("options", "1.0.1")
+	manifest := entries[key]
+	manifest.Controls.OnStop = &workflowdef.StopControls{CancelWorkers: false}
+	entries[key] = manifest
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(entries)
+}
+
+// end commits the end of the run as a phase or a failure does, with nothing
+// said about its workers.
+func (f *canceledRun) end(status api.WorkflowRunStatus) {
+	f.t.Helper()
+	run, err := f.mgr.Store.Runs.Get(f.t.Context(), f.run.ID)
+	testutil.FailErr(f.t, "read the run", err)
+	now := time.Now().UTC()
+	run.Status, run.CompletedAt, run.UpdatedAt = status, &now, now
+	testutil.FailErr(f.t, "end the run", f.mgr.Store.Commands.CommitCommand(f.t.Context(), run, runstate.CommandMutation{
+		OperationID: "end", Kind: "end", InputDigest: "end",
+	}))
+}
+
+// The end of a run ends its pause: a worker that the workflow does not cancel
+// starts, and one that becomes ready later is not held for a pause that is over.
+func TestRunThatEndsWhilePausedLetsItsWorkersGo(t *testing.T) {
+	for how, tc := range pauseEnds {
+		configure := []func(*workflow.RunManager){}
+		if tc.configure != nil {
+			configure = append(configure, tc.configure)
+		}
+		for _, ready := range readyBesideAPause {
+			t.Run(how+"/"+ready.name, func(t *testing.T) {
+				f := newCanceledRun(t, 1, configure...)
+				jobID := ready.job(f)
+				f.requireHeld(jobID, "paused run")
+				tc.end(f)
+				f.requireStarts(jobID, "ended run")
+			})
+		}
+		t.Run(how+"/repeat after the end", func(t *testing.T) {
+			f := newCanceledRun(t, 1, configure...)
+			jobID := f.dispatch()
+			claimed := f.claim()
+			f.pause()
+			tc.end(f)
+			won, err := f.sql.Retry(t.Context(), claimed, errors.New("provider failed"))
+			if err != nil || !won {
+				t.Fatalf("retry = %v, %v", won, err)
+			}
+			f.requireStarts(jobID, "ended run")
 		})
 	}
 }
