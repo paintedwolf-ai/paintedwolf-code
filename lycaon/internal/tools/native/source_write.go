@@ -32,6 +32,7 @@ import (
 type mutationTarget struct {
 	Abs      string
 	Location fseffect.Location
+	Link     string
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -619,7 +620,7 @@ func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, targe
 		Before: evidence.content, BeforeSHA256: evidence.sha256, BeforeSize: evidence.size,
 		After: evidence.content, AfterSHA256: evidence.sha256, AfterSize: evidence.size, IsDir: evidence.isDir, MetadataChange: metadataChange}
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true); err != nil {
-		return err
+		return tools.NamedThroughLink(err, target.Link)
 	}
 	journal, err := prepareAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true)
 	if err != nil {

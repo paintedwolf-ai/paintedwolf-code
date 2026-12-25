@@ -18,10 +18,11 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 	changes := make([]tools.FileChange, 0, len(files))
 	for _, file := range files {
 		absolute := filepath.Join(tools.HostWriteRoot(tc), file.Path)
-		if err := assertGitOperationPath(ctx, boundary, tc, absolute, tool); err != nil {
-			return err
-		}
 		resolved, err := projectpaths.ResolveWrite(ctx, boundary, tc, absolute)
+		if err == nil && file.IndexOnly {
+			// An index entry has no file for the review to judge.
+			err = assertGitOperationPath(ctx, boundary, tc, absolute, tool)
+		}
 		if err != nil {
 			return err
 		}

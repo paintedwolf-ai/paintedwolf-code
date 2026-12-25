@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,6 +29,14 @@ type ApprovalPolicyEngine struct {
 // NewApprovalPolicyEngine constructs a policy engine with profile and approval checks.
 func NewApprovalPolicyEngine(profile *toolprofiles.ProfilePolicyEngine, gate hitl.ApprovalGate) *ApprovalPolicyEngine {
 	return &ApprovalPolicyEngine{profile: profile, gate: gate}
+}
+
+// WriteBoundary delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) WriteBoundary() *sandbox.Boundary {
+	if p == nil {
+		return nil
+	}
+	return p.profile.WriteBoundary()
 }
 
 func (p *ApprovalPolicyEngine) WaitConditions(profileID string) []string {

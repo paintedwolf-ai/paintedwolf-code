@@ -7,11 +7,13 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 func turnReachKnown(tc tools.ToolContext) bool {
@@ -75,6 +77,7 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 	}
 	tc.Execution.ProcessReview = e.Process.processReviewer(qualifiedName, canonicalArgs, *tc)
 	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(qualifiedName, canonicalArgs, *tc)
+	tc.Files.WriteScope = e.Boundary.writeScopeCheck(qualifiedName)
 	if e.Rejections.blockPlane != nil {
 		for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {
 			var err error
@@ -89,4 +92,19 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 		}
 	}
 	return ctx, executionArgs, nil
+}
+
+// writeScopeCheck judges every place a prepared change reaches, so an operation
+// falls under the write scope without asking for it. Owners check the named
+// path earlier only to refuse before they prepare anything.
+func (e *Boundary) writeScopeCheck(tool string) tools.WriteScopeCheck {
+	source, ok := e.Metadata.policy.(interface{ WriteBoundary() *sandbox.Boundary })
+	if !ok {
+		return nil
+	}
+	boundary := source.WriteBoundary()
+	if boundary == nil {
+		return nil
+	}
+	return writescope.Check(boundary, tool)
 }

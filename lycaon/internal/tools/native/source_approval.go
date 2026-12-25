@@ -27,7 +27,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if err := checkProgress(); err != nil {
 		return err
 	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
+	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Entry: m.IsLink}); err != nil {
 		return err
 	}
 	if err := checkProgress(); err != nil {
@@ -58,7 +58,7 @@ func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentM
 	if err := checkProgress(); err != nil {
 		return err
 	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
+	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Entry: m.IsLink}); err != nil {
 		return err
 	}
 	if err := checkProgress(); err != nil {
