@@ -122,7 +122,7 @@ func (s *Removal) stillInUse(ctx context.Context, removal projectremoval.Removal
 		message = "The folder has in-flight dependents."
 		commands = slices.DeleteFunc(commands, func(command wire.ProjectBackgroundProcess) bool {
 			return !slices.ContainsFunc(dependents.BackgroundProcesses, func(kept projectcontrol.RootDependentBackgroundProcess) bool {
-				return kept.Handle == command.Handle && kept.SessionID == command.SessionID
+				return kept.Handle == command.ProcessID && kept.SessionID == command.SessionID
 			})
 		})
 	}
