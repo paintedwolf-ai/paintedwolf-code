@@ -36,6 +36,9 @@ func databaseBudget() (projectpaths.DatabaseBudget, error) {
 
 func (v databaseReviewer) sourcePlan(ctx context.Context, item workspace.Review) (wire.DatabasePlan, error) {
 	plan := wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: string(item.Operation()), State: string(item.State), Reason: string(item.Reason), Files: len(item.Bases)}
+	for _, file := range item.Outcomes() {
+		plan.Outcomes = append(plan.Outcomes, wire.DatabaseFileOutcome{Path: file.Path, Result: string(file.Result)})
+	}
 	var err error
 	plan.AllowedActions, err = v.actions(ctx, item.State, item.Intent.Origin)
 	return plan, err

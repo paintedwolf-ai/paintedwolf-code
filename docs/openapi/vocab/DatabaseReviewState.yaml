@@ -7,24 +7,25 @@ go_type: ReviewState
 go_const_prefix: Review
 description: How far a proposal has come.
 groups:
-  undecided: Nobody has settled the proposal yet, so it keeps its room.
   replacing: A proposal that got this far replaces an earlier one for the same target.
 values:
   - id: pending
     comment: is a stored request that has no proposal yet.
-    groups: [undecided]
   - id: ready
-    groups: [undecided, replacing]
+    groups: [replacing]
   - id: refused
     comment: is a request the host could not turn into a proposal.
   - id: canceled
     comment: is a proposal a person declined, or that a newer one for the same target replaced.
   - id: applying
-    groups: [undecided, replacing]
+    groups: [replacing]
   - id: applied
     groups: [replacing]
   - id: partial
-    comment: is a publication that saved some files, or that may have.
+    comment: is a publication that saved some of its files and not the others.
+    groups: [replacing]
+  - id: unconfirmed
+    comment: is a publication that may have saved more files than are known.
     groups: [replacing]
   - id: failed
     comment: is a proposal that changed no file.

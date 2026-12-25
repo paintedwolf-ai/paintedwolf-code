@@ -674,6 +674,8 @@ host_facts:
  - name: paintedwolf.database_lost_temporary
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_resume
+   type: string
  - name: paintedwolf.database_resume_line
    type: int
    diagnostic: true

@@ -163,11 +163,8 @@ func decidedKind(err error) ErrorKind {
 // storageKind reads a raw diagnostic from a database the lease admitted. One
 // failed read is not evidence of damage or of an uncertain commit.
 func storageKind(err error) ErrorKind {
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 		return Unreadable
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return Admission
 	}
 	var e *sqlite.Error
 	if errors.As(err, &e) {

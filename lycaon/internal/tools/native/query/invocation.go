@@ -83,8 +83,7 @@ func (inv *invocation) valueField(key string) (commandprogram.Field, bool) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
-		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
+	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
 
 // fail reports an ordinary input or query failure on stderr: jq's status 2.

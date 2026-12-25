@@ -9726,6 +9726,8 @@ export interface components {
             state: components["schemas"]["DatabaseReviewState"];
             files: number;
             reason?: components["schemas"]["DatabaseReviewReason"];
+            /** @description What became of each file, when some were not saved or it is not known whether they were. */
+            outcomes?: components["schemas"]["DatabaseFileOutcome"][];
             /** @description What this caller can do with the proposal now. The review route refuses anything else. */
             allowed_actions: components["schemas"]["DatabaseReviewAction"][];
             /** Format: int64 */
@@ -9738,6 +9740,11 @@ export interface components {
          * @enum {string}
          */
         DatabaseReviewAction: "inspect" | "apply" | "cancel" | "reconcile" | "authorize" | "decline";
+        /**
+         * @description What an approved proposal did to one of its files.
+         * @enum {string}
+         */
+        DatabaseFileResult: "saved" | "not_saved" | "unknown";
         /**
          * @description What a proposal waiting for a person would do.
          * @enum {string}
@@ -9752,7 +9759,7 @@ export interface components {
          * @description How far a proposal has come.
          * @enum {string}
          */
-        DatabaseReviewState: "pending" | "ready" | "refused" | "canceled" | "applying" | "applied" | "partial" | "failed" | "awaiting_approval" | "authorized" | "declined";
+        DatabaseReviewState: "pending" | "ready" | "refused" | "canceled" | "applying" | "applied" | "partial" | "unconfirmed" | "failed" | "awaiting_approval" | "authorized" | "declined";
         /**
          * @description What a statement does to one table.
          * @enum {string}
@@ -14764,6 +14771,10 @@ export interface components {
             last_revealed_at?: string | null;
             /** @description Successful authenticated human reveals retained for this capability. */
             reveal_count: number;
+        };
+        DatabaseFileOutcome: {
+            path: string;
+            result: components["schemas"]["DatabaseFileResult"];
         };
         /**
          * @description What holds a durable claim on an artifact. Each reference is a row written in the referrer's own transaction and cascaded by it, so retention and delete impact are the same question.
@@ -35678,6 +35689,7 @@ export type SessionDatabase = components["schemas"]["SessionDatabase"];
 export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
 export type DatabasePlan = components["schemas"]["DatabasePlan"];
 export type DatabaseReviewAction = components["schemas"]["DatabaseReviewAction"];
+export type DatabaseFileResult = components["schemas"]["DatabaseFileResult"];
 export type DatabaseReviewOperation = components["schemas"]["DatabaseReviewOperation"];
 export type DatabaseReviewReason = components["schemas"]["DatabaseReviewReason"];
 export type DatabaseReviewState = components["schemas"]["DatabaseReviewState"];
@@ -36157,6 +36169,7 @@ export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
 export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
 export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
+export type DatabaseFileOutcome = components["schemas"]["DatabaseFileOutcome"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
 export type QueueMutateOp = components["schemas"]["QueueMutateOp"];

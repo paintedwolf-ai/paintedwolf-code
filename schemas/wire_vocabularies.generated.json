@@ -1440,6 +1440,13 @@
         ]
       }
     },
+    "DatabaseFileResult": {
+      "values": [
+        "saved",
+        "not_saved",
+        "unknown"
+      ]
+    },
     "DatabaseGapReason": {
       "values": [
         "recovery",
@@ -1529,6 +1536,7 @@
         "applying",
         "applied",
         "partial",
+        "unconfirmed",
         "failed",
         "awaiting_approval",
         "authorized",
@@ -2666,6 +2674,7 @@
     "OperandReason": {
       "values": [
         "arguments",
+        "expected",
         "empty_or_nul",
         "not_utf8",
         "line_break",

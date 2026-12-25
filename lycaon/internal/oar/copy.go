@@ -29,7 +29,7 @@ func RenderRuleCopy(r *Rule, facts map[string]any) map[string]string {
 	if r == nil {
 		return map[string]string{}
 	}
-	facts = oarcopy.BindReasonWords(r.Reasons, facts)
+	facts = oarcopy.BindWords(r.Reasons, facts)
 	if r.document != nil {
 		out, err := r.document.RenderCopy(facts)
 		if err != nil {

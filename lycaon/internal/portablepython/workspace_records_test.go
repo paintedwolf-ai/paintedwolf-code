@@ -184,7 +184,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 			RawArgs: map[string]any{"code": code},
 			CallID:  "records-demo", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"records.db", "root.db"},
@@ -193,7 +193,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 					Budget:    p,
 					Validate:  func(ctx context.Context) error { return ctx.Err() },
 					Refusal:   testGuestRefusal,
-				}, nil
+				}
 			}},
 		})
 		testutil.FailErr(t, "execute records guest", err)
@@ -332,9 +332,6 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			},
 			Refusal: testGuestRefusal,
 		}, pythonruntime.NewStopLatch(nil), p)
-		if s == nil {
-			t.Fatal("newWorkspaceSession returned nil")
-		}
 		d := &workspaceDevice{session: s}
 		t.Cleanup(func() { _ = d.close() })
 		return d, revoked
@@ -478,7 +475,7 @@ except sqlite3.DatabaseError as e:
 				return nil
 			},
 		}},
-		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return Databases{
 				Namespace: "db",
 				Order:     []string{"records.db", "root.db"},
@@ -492,7 +489,7 @@ except sqlite3.DatabaseError as e:
 					return ctx.Err()
 				},
 				Refusal: testGuestRefusal,
-			}, nil
+			}
 		}},
 	})
 	testutil.FailErr(t, "execute revocation guest", err)

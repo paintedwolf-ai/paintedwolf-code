@@ -93,8 +93,7 @@ func (inv *invocation) fail(operand, reason string) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
-		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
+	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
 }
 
 // unsupportedForm refuses a catalogued spelling this frontend cannot perform

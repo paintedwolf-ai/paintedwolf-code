@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -177,17 +178,17 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 // receives its own durable operation identity. Applying an editor edit through
 // a second filesystem journal would bypass the document's accepted version.
 func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry workspace.Entry, enter func(string, []string) (func(), error)) workspace.Publish {
-	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (_ int, _ bool, err error) {
+	return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (_ []workspace.FileResult, err error) {
 		defer func() { err = publicationFailure(err) }()
 		if tc.Source.SourceMutations == nil || in.RootID != entry.Key || prepared == nil || enter == nil {
-			return 0, false, workspace.ErrUnavailable
+			return nil, workspace.ErrUnavailable
 		}
 		// Verify resolves writes. Its default recorder targets the currently open
 		// prompt, so capture the exact reviewed destinations in enter instead.
 		tc.Source.MutationRecorder = nil
 		edits, err := e.databaseEdits(ctx, tc, entry, p, bases)
 		if err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		defer func() {
 			for _, d := range edits {
@@ -201,7 +202,7 @@ func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry w
 			pins = append(pins, d.pin)
 			if d.editor != nil {
 				if err := tc.ReviewFileChanges(ctx, d.change); err != nil {
-					return 0, false, err
+					return nil, err
 				}
 				continue
 			}
@@ -210,36 +211,36 @@ func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry w
 				return verifyTextWriteBase(current, d.path.Abs, d.pin.DiskSHA256)
 			}})
 			if err != nil {
-				return 0, false, err
+				return nil, err
 			}
 			d.stream = stream
 			record, change, ok := agentCommitInputs(tc, stream.mutation)
 			if !ok || record.RootID != entry.RootID() || stream.mutation.AfterSHA256 != d.change.Preview.AfterSHA256 {
-				return 0, false, workspace.ErrUnavailable
+				return nil, workspace.ErrUnavailable
 			}
 			plans = append(plans, sourceeffect.Plan{Record: record, Change: change, Target: target.Location})
 		}
 		if err := e.Verify(ctx, tc, pins...); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		if err := validate(); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		// Acquire the same session gate as Undo only after every review.
 		if len(edits) == 0 {
-			return 0, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
 		dir := edits[0].path.Root.Path
 		paths := make([]string, len(edits))
 		for j, d := range edits {
 			if d.path.Root.Path != dir {
-				return 0, false, workspace.ErrStale
+				return nil, workspace.ErrStale
 			}
 			paths[j] = d.pin.Path
 		}
 		unlock, err := enter(dir, paths)
 		if err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		defer unlock()
 		journal := tc.Source.SourceMutations
@@ -248,7 +249,7 @@ func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry w
 		if len(plans) > 0 {
 			pending, err = journal.PrepareEffects(ctx, e.Memory, plans)
 			if err != nil {
-				return 0, false, err
+				return nil, err
 			}
 			defer pending.Close()
 			diskIDs = pending.IDs()
@@ -257,7 +258,7 @@ func (e ExecutionRevisions) PublishDatabaseChanges(tc tools.ToolContext, entry w
 	}
 }
 
-func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.ToolContext, edits []*databaseEdit, pending sourceeffect.PendingEffects, diskIDs []string, key string, prepared func([]string) error) (int, bool, error) {
+func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.ToolContext, edits []*databaseEdit, pending sourceeffect.PendingEffects, diskIDs []string, key string, prepared func([]string) error) ([]workspace.FileResult, error) {
 	ids := make([]string, len(edits))
 	index := 0
 	for i, d := range edits {
@@ -272,9 +273,9 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 	}
 	completions := make([]sourceeffect.Completion, index)
 	err := prepared(ids)
-	committed, uncertain := 0, false
+	results := slices.Repeat([]workspace.FileResult{workspace.FileNotSaved}, len(edits))
 	index = 0
-	for _, d := range edits {
+	for i, d := range edits {
 		if err != nil {
 			break
 		}
@@ -292,7 +293,9 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 			})
 			if applyErr != nil {
 				err = applyErr
-				uncertain = entered && !conflictsWithPin(err)
+				if entered && !conflictsWithPin(err) {
+					results[i] = workspace.FileUnknown
+				}
 				break
 			}
 			recordLandedDocument(tc, applied.Document)
@@ -301,8 +304,7 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 				observed = applied.HeldVersionID != "" && applied.Document.Text == d.proposed && applied.Document.BaseSHA256 == d.pin.DiskSHA256
 			}
 			if !observed || applied.PublicationError != nil {
-				err = workspace.ErrStale
-				uncertain = true
+				err, results[i] = workspace.ErrStale, workspace.FileUnknown
 				break
 			}
 		} else {
@@ -322,7 +324,7 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 			}
 			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, d.stream.mutation)
 		}
-		committed++
+		results[i] = workspace.FileSaved
 		tc.RecordModelAuthoredCredentials(ctx, d.path.Abs, []byte(d.proposed))
 		reportLandedEditorConfig(ctx, tc, d.path, d.original, d.proposed)
 	}
@@ -334,11 +336,20 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 			settlement = tc.Source.SourceMutations.SettleEffects(cleanup, []sourceeffect.PendingEffects{pending})
 		}
 		if settlement != nil {
-			uncertain = true
 			err = errors.Join(err, settlement)
+			// The record of these files is what a later check reads.
+			index = 0
+			for i, d := range edits {
+				if d.editor == nil {
+					if completions[index].Attempted {
+						results[i] = workspace.FileUnknown
+					}
+					index++
+				}
+			}
 		}
 	}
-	return committed, uncertain, err
+	return results, err
 }
 
 func ObserveReviewedPublication(tc tools.ToolContext, entry workspace.Entry) workspace.ObservePublication {

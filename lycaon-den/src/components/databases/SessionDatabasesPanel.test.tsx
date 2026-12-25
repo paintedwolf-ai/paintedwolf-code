@@ -7,7 +7,7 @@ import type {
   SessionDatabase,
 } from "../../api/types.ts";
 import {
-  DATABASE_REVIEW_OPERATION, DATABASE_REVIEW_REASON, DATABASE_REVIEW_STATE, DATABASE_WRITE_EFFECT,
+  DATABASE_FILE_RESULT, DATABASE_REVIEW_OPERATION, DATABASE_REVIEW_REASON, DATABASE_REVIEW_STATE, DATABASE_WRITE_EFFECT,
 } from "../../api/vocab.generated.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -41,20 +41,20 @@ function mount(read: () => Promise<DatabaseReviewResult>) {
 }
 const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
 
-it.each(["failed", "partial"] as const)("keeps a %s disposition visible after refresh", async (state) => {
+it.each(["failed", "unconfirmed"] as const)("keeps a %s disposition visible after refresh", async (state) => {
   const announce = vi.fn();
   onTestFinished(installLiveRegionBridge(document.body, announce));
   const { review, list } = mount(async () => preview);
   await click("Review source changes");
   await screen.findByRole("button", { name: /View diff/ });
   expect(review).toHaveBeenCalledTimes(1);
-  review.mockResolvedValueOnce({ plan: { ...plan, state, allowed_actions: state === "partial" ? ["reconcile"] : [] }, changes: [] });
+  review.mockResolvedValueOnce({ plan: { ...plan, state, allowed_actions: [] }, changes: [] });
   await click("Apply source changes");
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   expect(review).toHaveBeenLastCalledWith(sessionId, { root_id: row.root_id, proposal_id: plan.proposal_id, digest: plan.digest, action: "apply" });
   const status = screen.getByRole("status");
   await waitFor(() => expect(announce).toHaveBeenCalledWith(status.textContent, "polite"));
-  expect(status.textContent).toMatch(state === "partial" ? /may have applied/ : /failed/);
+  expect(status.textContent).toMatch(state === "unconfirmed" ? /may have applied/ : /failed/);
 });
 
 it("shows that a proposal ended when its review finds changed files", async () => {
@@ -68,6 +68,34 @@ it("shows that a proposal ended when its review finds changed files", async () =
   expect(screen.queryByRole("button", { name: "Apply source changes" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(review).toHaveBeenCalledTimes(1);
+});
+
+it("names what became of each file", async () => {
+  const outcomes = Object.values(DATABASE_FILE_RESULT).flatMap((result) =>
+    [1, 2].map((n) => ({ path: `src/${result}${n}.go`, result })));
+  const ended: DatabasePlan = { ...plan, state: "partial", outcomes, allowed_actions: [] };
+  const { review, list } = mount(async () => preview);
+  await click("Review source changes");
+  await screen.findByRole("button", { name: /View diff/ });
+  list.mockResolvedValueOnce({ entries: [{ ...row, plans: [ended] }], coverage: { gaps: [] } });
+  review.mockResolvedValueOnce({ plan: ended, changes: [] });
+  await click("Apply source changes");
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe(databaseReviewCopy(ended)));
+  const groups = databaseReviewCopy(ended).split(". ").filter((part) => part.includes("src/"));
+  expect(groups.map((group) => group.match(/src\/[a-z_]+\d\.go/g))).toEqual(
+    Object.values(DATABASE_FILE_RESULT).map((result) => [1, 2].map((n) => `src/${result}${n}.go`)));
+});
+
+it("shows how far a proposal came when its result may be saved", async () => {
+  const { review, list } = mount(async () => preview);
+  await click("Review source changes");
+  await screen.findByRole("button", { name: /View diff/ });
+  list.mockResolvedValueOnce({ entries: [{ ...row, plans: [{ ...plan, state: "applying", allowed_actions: ["reconcile"] }] }], coverage: { gaps: [] } });
+  review.mockRejectedValueOnce(new LycaonApiError("The result is not known.", 503, "database_commit_unconfirmed"));
+  await click("Apply source changes");
+  await screen.findByRole("button", { name: "Check file history" });
+  expect(screen.getByRole("alert").textContent).toBe("The result is not known.");
+  expect(screen.queryByRole("button", { name: "Apply source changes" })).toBeNull();
 });
 
 it("drops an obsolete inspect response across a root or policy transition", async () => {
@@ -146,12 +174,12 @@ it("words every value of a proposal", async () => {
 // The host offers these at most. A reader who may decide less is offered none.
 const offered: Record<DatabaseReviewState, DatabaseReviewAction[]> = {
   pending: [], refused: [], canceled: [], applied: [], failed: [], authorized: [], declined: [],
-  ready: ["inspect", "apply", "cancel"], applying: ["reconcile"], partial: ["reconcile"], awaiting_approval: ["authorize", "decline"],
+  ready: ["inspect", "apply", "cancel"], applying: ["reconcile"], partial: [], unconfirmed: ["reconcile"], awaiting_approval: ["authorize", "decline"],
 };
 
 it("advises only what a proposal in its state still accepts, whatever the reason", () => {
   const applies = databaseReviewNextStep({ state: "ready", allowed_actions: offered.ready });
-  const checks = databaseReviewNextStep({ state: "partial", allowed_actions: offered.partial });
+  const checks = databaseReviewNextStep({ state: "unconfirmed", allowed_actions: offered.unconfirmed });
   const asks = databaseReviewNextStep({ state: "refused", allowed_actions: [] });
   expect(new Set([applies, checks, asks, ""]).size).toBe(4);
   for (const state of Object.values(DATABASE_REVIEW_STATE)) {
@@ -160,7 +188,7 @@ it("advises only what a proposal in its state still accepts, whatever the reason
       const step = databaseReviewNextStep({ state, allowed_actions: actions });
       expect(step === applies, state).toBe(actions.includes("apply"));
       expect(step === checks, state).toBe(actions.includes("reconcile"));
-      expect(step === asks, state).toBe(state === "refused" || state === "failed");
+      expect(step === asks, state).toBe(["refused", "partial", "failed"].includes(state));
       expect(plain.endsWith(step)).toBe(true);
       for (const reason of Object.values(DATABASE_REVIEW_REASON)) {
         // The reason adds its fact and leaves the advice as it is.

@@ -84,6 +84,7 @@ import type {
   CostScope,
   CoverageDisposition,
   CredentialIndexingStepReason,
+  DatabaseFileResult,
   DatabaseGapReason,
   DatabaseGapScope,
   DatabaseReviewAction,
@@ -1401,6 +1402,12 @@ export const CREDENTIAL_INDEXING_STEP_REASON = {
   PUBLICATION_WAIT: "publication_wait",
 } as const satisfies Record<string, CredentialIndexingStepReason>;
 
+export const DATABASE_FILE_RESULT = {
+  SAVED: "saved",
+  NOT_SAVED: "not_saved",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, DatabaseFileResult>;
+
 export const DATABASE_GAP_REASON = {
   RECOVERY: "recovery",
   LIMIT: "limit",
@@ -1459,6 +1466,7 @@ export const DATABASE_REVIEW_STATE = {
   APPLYING: "applying",
   APPLIED: "applied",
   PARTIAL: "partial",
+  UNCONFIRMED: "unconfirmed",
   FAILED: "failed",
   AWAITING_APPROVAL: "awaiting_approval",
   AUTHORIZED: "authorized",

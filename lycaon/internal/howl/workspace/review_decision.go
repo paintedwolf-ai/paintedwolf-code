@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -69,8 +70,9 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 
 // Publish is called only by an authenticated reviewer after revalidation.
 // prepared must persist the source journal references before the first effect.
-// The result reports the number of observed commits and any uncertain effects.
-type Publish func(ctx context.Context, in relation.Intent, preview relation.Preview, bases []string, prepared func([]string) error) (committed int, uncertain bool, err error)
+// The results name every file in the order of bases, or none before the first
+// effect. An error says why a file was not saved.
+type Publish func(ctx context.Context, in relation.Intent, preview relation.Preview, bases []string, prepared func([]string) error) (results []FileResult, err error)
 
 // reviewed reads the exact proposal a person was shown.
 func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, error) {
@@ -118,7 +120,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		item.State = ReviewCanceled
 		return r.save(ctx, item, ReviewReady)
 	}
-	if item.State == ReviewApplied || item.State == ReviewPartial || item.State == ReviewFailed {
+	if slices.Contains([]ReviewState{ReviewApplied, ReviewPartial, ReviewUnconfirmed, ReviewFailed}, item.State) {
 		return item, nil
 	}
 	if !item.State.Offers(ActionApply) {
@@ -135,7 +137,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	if _, err := r.save(ctx, item, ReviewReady); err != nil {
 		return Review{}, err
 	}
-	committed, uncertain, pubErr := publish(ctx, fresh.Intent, fresh.Preview, fresh.Bases, func(ids []string) error {
+	results, pubErr := publish(ctx, fresh.Intent, fresh.Preview, fresh.Bases, func(ids []string) error {
 		if len(ids) != len(item.Bases) || len(item.JournalIDs) != 0 {
 			return ErrUnavailable
 		}
@@ -150,11 +152,13 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		_, err := r.save(ctx, item, ReviewApplying)
 		return err
 	})
+	if len(results) > 0 && (len(results) != len(item.Bases) || len(item.JournalIDs) != len(item.Bases)) {
+		// Files may have changed, and this answer does not say which.
+		results = slices.Repeat([]FileResult{FileUnknown}, len(item.Bases))
+	}
+	published := item.publish(results)
 	switch {
-	case !uncertain && pubErr == nil && committed == len(item.Bases) && len(item.JournalIDs) == committed:
-		item.State = ReviewApplied
-	case committed > 0 || uncertain:
-		item.State, item.Reason = ReviewPartial, relation.ReasonInspectSourceLedger
+	case published:
 	case errors.Is(pubErr, ErrSourceChanged):
 		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
 	case pubErr != nil:
@@ -167,7 +171,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	defer cancel()
 	settled, err := r.save(cleanup, item, ReviewApplying)
 	switch {
-	case err != nil && (committed > 0 || uncertain):
+	case err != nil && published:
 		return Review{}, Unconfirmed(errors.Join(pubErr, err))
 	case err != nil || settled.State == ReviewReady:
 		return Review{}, errors.Join(pubErr, err)

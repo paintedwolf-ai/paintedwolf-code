@@ -32,7 +32,7 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		return Review{}, err
 	}
 	from := item.State
-	if from == ReviewApplied || from == ReviewFailed {
+	if from == ReviewApplied || from == ReviewPartial || from == ReviewFailed {
 		return item, nil
 	}
 	if !from.Offers(ActionReconcile) {
@@ -44,7 +44,7 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		if len(item.JournalIDs) != len(item.Bases) {
 			return Review{}, corrupt("invalid publication references")
 		}
-		commits, unresolved := 0, false
+		var results []FileResult
 		seen := map[string]bool{}
 		for _, journal := range item.JournalIDs {
 			if journal == "" || seen[journal] {
@@ -52,17 +52,17 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 			}
 			seen[journal] = true
 			yes, settled := observe(ctx, journal)
-			if !settled {
-				unresolved = true
-			} else if yes {
-				commits++
+			switch {
+			case !settled:
+				results = append(results, FileUnknown)
+			case yes:
+				results = append(results, FileSaved)
+			default:
+				results = append(results, FileNotSaved)
 			}
 		}
-		switch {
-		case commits == len(item.Bases):
-			item.State, item.Reason = ReviewApplied, ""
-		case unresolved || commits > 0:
-			item.State, item.Reason = ReviewPartial, relation.ReasonInspectSourceLedger
+		if !item.publish(results) {
+			item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 		}
 	}
 	return r.save(ctx, item, from)

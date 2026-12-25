@@ -92,7 +92,8 @@ func TestWorkspaceValuesRoundTrip(t *testing.T) {
 	}
 }
 
-// A session binds only a valid frozen view of uniquely named databases.
+// A session serves only a valid frozen view of uniquely named databases, and
+// refuses every request on another one.
 func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	_, p := newDeviceProbe(t)
 	valid := func(context.Context) error { return nil }
@@ -104,7 +105,6 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	for name, d := range map[string]Databases{
 		"namespace": view(func(d *Databases) { d.Namespace = "a/b" }),
 		"validator": view(func(d *Databases) { d.Validate = nil }),
-		"refusal":   view(func(d *Databases) { d.Refusal = nil }),
 		"empty":     view(func(d *Databases) { d.Order = nil }),
 		"unmapped":  view(func(d *Databases) { d.Order = []string{"src.db", "other.db"} }),
 		"suffix":    view(func(d *Databases) { d.Order, d.Roots = []string{"src.txt"}, map[string]string{"src.txt": "private"} }),
@@ -117,16 +117,19 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 		}),
 		"invalid": view(func(d *Databases) { d.Validate = func(context.Context) error { return errors.New("revoked") } }),
 	} {
-		if s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p); s != nil {
-			s.cancel()
-			t.Errorf("%s view bound a session", name)
+		s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p)
+		for _, request := range []string{`{"action":"list","root":"@db"}`, `{"action":"stat","root":"@db/src.db"}`, `{"action":"connect","root":"@db/src.db"}`} {
+			data, _, refused := s.exchange([]byte(request))
+			var reply workspaceReply
+			testutil.FailErr(t, "decode", json.Unmarshal(data, &reply))
+			if !refused || reply.Error == "" || p.leases.Load() != 0 {
+				t.Errorf("%s view answered %s: %s", name, request, data)
+			}
 		}
+		s.cancel()
 	}
 	d := view(func(*Databases) {})
 	s := newWorkspaceSession(t.Context(), d, pythonruntime.NewStopLatch(nil), p)
-	if s == nil {
-		t.Fatal("valid view refused")
-	}
 	defer s.cancel()
 	d.Roots["src.db"] = "replaced"
 	resolves := func(public string) bool {

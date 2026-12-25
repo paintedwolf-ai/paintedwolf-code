@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,10 +219,10 @@ func TestNewerProposalOutlivesARefusedPublication(t *testing.T) {
 			failure = err
 			return
 		}
-		decided, failure = reviews.Decide(ctx, first.Intent.PlanID, first.Digest, true, func(context.Context, relation.Intent, relation.Preview, []string, func([]string) error) (int, bool, error) {
+		decided, failure = reviews.Decide(ctx, first.Intent.PlanID, first.Digest, true, func(context.Context, relation.Intent, relation.Preview, []string, func([]string) error) ([]workspace.FileResult, error) {
 			prepare()
 			<-asked
-			return 0, false, workspace.ErrBusy
+			return nil, workspace.ErrBusy
 		})
 	}()
 	out := w.run(t, renaming("Callee", "First")(t, w)+";"+renaming("Callee", "Second")(t, w))
@@ -352,35 +353,28 @@ var reviewProducers = map[relation.ReviewReason]struct {
 		// The host stops after the approval and before it changes a file.
 		after: func(t *testing.T, w reviewWorld) {
 			reviews, item := w.decide(t, func(workspace.Publish) workspace.Publish {
-				return func(context.Context, relation.Intent, relation.Preview, []string, func([]string) error) (int, bool, error) {
+				return func(context.Context, relation.Intent, relation.Preview, []string, func([]string) error) ([]workspace.FileResult, error) {
 					runtime.Goexit()
-					return 0, false, nil
+					return nil, nil
 				}
 			})
-			tc := *w.latest
-			tc.Source.SourceMutations = w.mutations
-			_, err := reviews.Reconcile(sandbox.WithSessionID(t.Context(), w.f.Session), item.Intent.PlanID, item.Digest, native.ObserveReviewedPublication(tc, w.entry))
-			testutil.FailErr(t, "reconcile", err)
+			w.reconcile(t, reviews, item)
 		},
 	},
 	relation.ReasonInspectSourceLedger: {
-		source: map[string]string{
-			"caller.go": "package src\nfunc Caller(){ Callee() }\n",
-			"source.go": "package src\nfunc Callee(){}\n",
-		},
-		request: renaming("Callee", "Next"), state: workspace.ReviewPartial,
-		// Another program edits the second file while the first is saved.
+		request: renaming("Callee", "Next"), state: workspace.ReviewUnconfirmed,
+		// The host stops after it announced the change to the source history.
 		after: func(t *testing.T, w reviewWorld) {
-			w.decide(t, func(publish workspace.Publish) workspace.Publish {
-				return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+			reviews, item := w.decide(t, func(publish workspace.Publish) workspace.Publish {
+				return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]workspace.FileResult, error) {
 					return publish(ctx, in, p, bases, func(ids []string) error {
-						if err := prepared(ids); err != nil {
-							return err
-						}
-						return os.WriteFile(filepath.Join(w.f.Dir, "source.go"), []byte("package src\nfunc Callee(){ return }\n"), 0o600)
+						testutil.FailErr(t, "announce", prepared(ids))
+						runtime.Goexit()
+						return nil
 					})
 				}
 			})
+			w.reconcile(t, reviews, item)
 		},
 	},
 }
@@ -395,6 +389,47 @@ type draftsBesideEdits struct {
 func (d *draftsBesideEdits) OpenDocument(ctx context.Context, project string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
 	d.looked()
 	return d.workspaceDrafts.OpenDocument(ctx, project, branch, rootID, path)
+}
+
+func (w reviewWorld) reconcile(t *testing.T, reviews *workspace.Reviews, item workspace.Review) {
+	t.Helper()
+	tc := *w.latest
+	tc.Source.SourceMutations = w.mutations
+	_, err := reviews.Reconcile(sandbox.WithSessionID(t.Context(), w.f.Session), item.Intent.PlanID, item.Digest, native.ObserveReviewedPublication(tc, w.entry))
+	testutil.FailErr(t, "reconcile", err)
+}
+
+// Another program edits the second file while the first is saved. The person
+// learns which file was changed, and the chat can propose the rest.
+func TestPartlySavedReviewNamesItsFiles(t *testing.T) {
+	w := newReviewWorld(t, map[string]string{
+		"caller.go": "package src\nfunc Caller(){ Callee() }\n",
+		"source.go": "package src\nfunc Callee(){}\n",
+	})
+	if out := w.run(t, renaming("Callee", "Next")(t, w)); out.Status != 0 {
+		t.Fatalf("request %+v refusal=%+v", out, out.Refusal)
+	}
+	reviews, _ := w.decide(t, func(publish workspace.Publish) workspace.Publish {
+		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]workspace.FileResult, error) {
+			return publish(ctx, in, p, bases, func(ids []string) error {
+				if err := prepared(ids); err != nil {
+					return err
+				}
+				return os.WriteFile(filepath.Join(w.f.Dir, "source.go"), []byte("package src\nfunc Callee(){ return }\n"), 0o600)
+			})
+		}
+	})
+	items, err := reviews.List(sandbox.WithSessionID(t.Context(), w.f.Session))
+	testutil.FailErr(t, "list", err)
+	want := []workspace.Outcome{{Path: "caller.go", Result: workspace.FileSaved}, {Path: "source.go", Result: workspace.FileNotSaved}}
+	if len(items) != 1 || items[0].State != workspace.ReviewPartial || !slices.Equal(items[0].Outcomes(), want) || len(items[0].State.Actions()) != 0 {
+		t.Fatalf("proposals %+v, want the outcomes %v", items, want)
+	}
+	repochangetest.Touch(t, w.f.Dir)
+	w.f.ResetProfile()
+	if out := w.run(t, renaming("Callee", "Next")(t, w)+"; SELECT state FROM catalog.edit_plans"); out.Status != 0 {
+		t.Fatalf("second request %+v refusal=%+v", out, out.Refusal)
+	}
 }
 
 // Each reason a proposal can carry comes out of the real request, proposal
