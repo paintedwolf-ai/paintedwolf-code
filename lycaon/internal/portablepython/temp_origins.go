@@ -76,7 +76,11 @@ func cutTempPathPrefix(path, fromSlash string) (string, bool) {
 	if pathSlash == fromSlash {
 		return "", true
 	}
-	return strings.CutPrefix(pathSlash, fromSlash+"/")
+	rel, ok := strings.CutPrefix(pathSlash, fromSlash+"/")
+	if !ok {
+		return "", false
+	}
+	return rel, true
 }
 
 func (o *tempOrigins) Removed(name string, folder bool) {
