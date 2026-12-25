@@ -522,10 +522,8 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 // meetsDeclaredNeeds checks what a skill's metadata declares: a tool that can
 // ask for host resources, one of its tools, and one of its tables.
 func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
-	if in.HostResources {
-		if tools, _ := reader.Facts()[prompts.ReaderFactRunnerHostResourcesTools.Name].([]string); len(tools) == 0 {
-			return false
-		}
+	if in.HostResources && !reader.CanRequestHostResources() {
+		return false
 	}
 	if len(in.AnyOfTools) > 0 {
 		held := reader.Held()
