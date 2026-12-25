@@ -1103,6 +1103,18 @@
       "emit": "guard:git_no_repository_on_write_leg",
       "summary": "A Git read in this command found no repository on this write leg."
     },
+    "GIT_OBJECTS_BORROWED": {
+      "branch_instruction": "Continue with work that needs no Git, such as reading and editing files.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{{ paintedwolf.command }} did not run."
+    },
+    "GIT_OBJECTS_NOT_KEPT": {
+      "branch_instruction": "Continue with work that needs no further commit.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}{% if paintedwolf.git_objects_not_copied %}The application could not copy the objects of {% if paintedwolf.git_repository %}the repository in {{ paintedwolf.git_repository }}{% else %}the repository{% endif %} to its own store.{% endif %}{% if paintedwolf.git_files_not_taken_over %}{% if paintedwolf.git_objects_not_copied %} {% endif %}The application could not take over every file the command changed.{% endif %}"
+    },
     "GIT_OPERATION_PRECONDITION": {
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",

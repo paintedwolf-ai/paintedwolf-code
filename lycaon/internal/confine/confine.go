@@ -275,7 +275,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 			ReadRoots:  append([]string(nil), prepared.GrantedReadRoots...),
 			ReadFiles:  append([]string(nil), prepared.GrantedReadFiles...),
 		},
-		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace},
+		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
 		View:                        prepared.View,

@@ -154,10 +154,20 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 
 	writeViewFile("README.md", "hello worker\n")
 	mutations := GitMutations{Git: gitMgr, Boundary: boundary, PrivateGit: mgr}
+	// The command around an operation prepares the view and keeps what the operation wrote.
+	asCommand := func(name string, run func() error) {
+		t.Helper()
+		_, finish, _, prepErr := privategit.PrepareManagerViewOperation(t.Context(), mgr, wtDir, workerID)
+		testutil.FailErr(t, "prepare the worker's view", prepErr)
+		testutil.FailErr(t, "git "+name, run())
+		testutil.FailErr(t, "keep the worker's objects", finish())
+	}
 	runOp := func(req git.OperationRequest) {
 		t.Helper()
-		_, opErr := mutations.Operate(t.Context(), tc, req)
-		testutil.FailErr(t, "git "+req.Kind, opErr)
+		asCommand(req.Kind, func() error {
+			_, opErr := mutations.Operate(t.Context(), tc, req)
+			return opErr
+		})
 	}
 
 	runOp(git.OperationRequest{Kind: "checkout", Branch: "worker-feature", Create: true})
@@ -175,18 +185,21 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	runOp(git.OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
 	runOp(git.OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"})
 
-	verifyCommitAndRestore(t, tc, mutations, writeViewFile)
+	verifyCommitAndRestore(t, tc, mutations, writeViewFile, asCommand)
 
 	if gotTrunkHead := strings.TrimSpace(gittest.Run(t, trunkDir, "rev-parse", "HEAD")); gotTrunkHead != trunkHead {
 		t.Fatalf("trunk HEAD mutated by worker write leg: got %s, want %s", gotTrunkHead, trunkHead)
 	}
 }
 
-func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMutations, writeViewFile func(string, string)) {
+func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMutations, writeViewFile func(string, string), asCommand func(string, func() error)) {
 	t.Helper()
 	writeViewFile("README.md", "worker commit line\n")
-	_, staging, err := mutations.Commit(t.Context(), tc, GitCommitRequest{Message: "worker commit", Paths: []string{"README.md"}})
-	testutil.FailErr(t, "commit", err)
+	var staging git.CommitStaging
+	asCommand("commit", func() (err error) {
+		_, staging, err = mutations.Commit(t.Context(), tc, GitCommitRequest{Message: "worker commit", Paths: []string{"README.md"}})
+		return err
+	})
 	if !slices.Contains(staging.Paths, "README.md") {
 		t.Fatalf("committed paths = %v, want README.md", staging.Paths)
 	}
@@ -195,8 +208,11 @@ func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMut
 	}
 
 	writeViewFile("README.md", "dirty before restore\n")
-	restored, err := mutations.Restore(t.Context(), tc, git.GitRestoreOpts{Paths: []string{"README.md"}})
-	testutil.FailErr(t, "restore", err)
+	var restored []string
+	asCommand("restore", func() (err error) {
+		restored, err = mutations.Restore(t.Context(), tc, git.GitRestoreOpts{Paths: []string{"README.md"}})
+		return err
+	})
 	if !slices.Contains(restored, "README.md") {
 		t.Fatalf("restored paths = %v, want README.md", restored)
 	}

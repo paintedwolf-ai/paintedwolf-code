@@ -247,9 +247,10 @@ func releaseHandleRef(c *Core, h *openHandle) error {
 	var unlinkOrphan string
 	var workDirFD = -1
 	if node != nil && node.flags.unlinked && !hasOpenHandlesForNodeLocked(c, node.id) {
-		unlinkOrphan = node.flags.backingName
-		if c.backing.workDirFile != nil {
-			workDirFD = int(c.backing.workDirFile.Fd())
+		if _, unrecorded := c.state.pendingNodes[node.id]; unrecorded {
+			c.state.orphanBacking(node)
+		} else if c.backing.workDirFile != nil {
+			unlinkOrphan, workDirFD = node.flags.backingName, int(c.backing.workDirFile.Fd())
 		}
 		reclaimNodeLocked(c, node)
 	}
@@ -263,6 +264,9 @@ func releaseHandleRef(c *Core, h *openHandle) error {
 		closeErr = h.roReader.Close()
 	}
 	if unlinkOrphan != "" && workDirFD >= 0 && node != nil {
+		// The record that drops its last name may still be on its way into the log.
+		c.wal.mu.Lock()
+		c.wal.mu.Unlock() //nolint:staticcheck // Waiting is the purpose.
 		node.flags.ioMu.Lock()
 		uErr := unlinkBackingFile(workDirFD, unlinkOrphan)
 		node.flags.ioMu.Unlock()

@@ -14,12 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
-// PrivateGitBinder is implemented by mounted adapters (such as nfsdarwin.Adapter)
-// that bind a PreparedView's mount to a privategit.Manager.
-type PrivateGitBinder interface {
-	BindPrivateGit(viewID, workerID string, mgr *privategit.Manager) error
-}
-
 func materializedPathForRoot(view *adapter.PreparedView, qp layeredfs.QualifiedPath) string {
 	if view == nil || view.Facts.PreparationKind != adapter.PreparationMaterialized {
 		return ""

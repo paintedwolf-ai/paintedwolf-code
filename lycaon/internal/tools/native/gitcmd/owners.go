@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -300,9 +302,15 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	}
 	finish, err := p.enterWorkerView(ctx, tc)
 	if err != nil {
-		return settle(0, err, p.command.spec.Name)
+		return settle(0, refuseBorrowed(p.command.spec.Name, err), p.command.spec.Name)
 	}
-	defer func() { _ = finish() }()
+	if _, mutates := mutateForms[p.command.spec.Name]; mutates && !p.readsOnly() {
+		defer func() {
+			if keepErr := finish(); keepErr != nil {
+				result, err = p.settleNotKept(result, err, keepErr)
+			}
+		}()
+	}
 	if p.owners.Launch == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, gitexec.ErrLaunchAuthorityRequired
 	}
@@ -344,6 +352,92 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	return settle(status, runErr, p.command.spec.Name)
 }
 
+// settleNotKept reports that the host could not keep what the command's Git wrote, beside whatever the
+// command itself reported.
+func (p Prepared) settleNotKept(result toolcontract.ProducerResult, err, keepErr error) (toolcontract.ProducerResult, error) {
+	facts := map[string]any{"command": p.command.spec.Name, "git_command_succeeded": err == nil && result.Status == 0}
+	maps.Copy(facts, p.keepFacts(keepErr))
+	if result.Status == 0 {
+		result.Status = 1
+	}
+	result.PublicationEligible = false
+	if result.Terminal == toolcontract.ProducerRefused || result.Terminal == toolcontract.ProducerInterrupted || toolrejection.AsToolReject(err) != nil {
+		// The command's own refusal stands first: the next command that writes reports objects that
+		// are still not kept.
+		return result, errors.Join(err, keepErr)
+	}
+	// Only a refused result has its message delivered.
+	result.Terminal, result.StopCode = toolcontract.ProducerRefused, policycode.GitObjectsNotKept
+	return result, errors.Join(err, keepErr, &toolrejection.ToolReject{Code: policycode.GitObjectsNotKept, Data: facts})
+}
+
+// keepCauseFacts and tooManyFacts name the fact by which GIT_OBJECTS_NOT_KEPT states each cause.
+var (
+	keepCauseFacts = map[privategit.KeepCause]string{
+		privategit.CauseCheckTimedOut:        "git_check_timed_out",
+		privategit.CauseCheckNotConfined:     "git_check_not_confined",
+		privategit.CauseCheckFailed:          "git_check_failed",
+		privategit.CauseStoreFailed:          "git_store_failed",
+		privategit.CauseRepositoryUnreadable: "git_repository_unreadable",
+	}
+	tooManyFacts = map[privategit.EntryKind]string{
+		privategit.EntriesRefs:         "git_too_many_refs",
+		privategit.EntriesRefNameParts: "git_too_many_ref_name_parts",
+		privategit.EntriesLooseObjects: "git_too_many_loose_objects",
+		privategit.EntriesPackFiles:    "git_too_many_pack_files",
+	}
+)
+
+// refuseBorrowed names the folder a repository borrows objects from, when the project does not hold it.
+func refuseBorrowed(command string, err error) error {
+	borrowed := (*privategit.BorrowedObjectsError)(nil)
+	if !errors.As(err, &borrowed) {
+		return err
+	}
+	return errors.Join(&toolrejection.ToolReject{
+		Code: policycode.GitObjectsBorrowed, Data: map[string]any{"command": command, "path": borrowed.Folder}, BeforeEffect: true,
+	}, err)
+}
+
+// keepFacts says what the host could not keep, of which repository and why.
+func (p Prepared) keepFacts(keepErr error) map[string]any {
+	facts := map[string]any{}
+	kept := (*privategit.KeepError)(nil)
+	if !errors.As(keepErr, &kept) {
+		return facts
+	}
+	facts["git_files_not_taken_over"], facts["git_objects_not_copied"] = kept.Files != nil, kept.Objects != nil
+	if dir := p.commandDir(); dir != "" {
+		if repo, found := gitrepo.Discover(dir); found && !sameFolder(repo.Root, kept.Worktree) {
+			facts["git_repository"] = kept.Worktree
+		} else {
+			facts["git_head"] = kept.Head
+		}
+	} else {
+		facts["git_head"] = kept.Head
+	}
+	if kept.Objects == nil {
+		return facts
+	}
+	tooMany := (*privategit.TooManyEntriesError)(nil)
+	switch {
+	case errors.As(kept.Objects, &tooMany):
+		facts[tooManyFacts[tooMany.Kind]], facts["limit"] = true, tooMany.Limit
+	case kept.Cause != "":
+		facts[keepCauseFacts[kept.Cause]] = true
+	}
+	return facts
+}
+
+func sameFolder(a, b string) bool {
+	first, firstErr := os.Stat(a)
+	second, secondErr := os.Stat(b)
+	return firstErr == nil && secondErr == nil && os.SameFile(first, second)
+}
+
+// readsOnly reports whether the command's declaration says that the form called only reads.
+func (p Prepared) readsOnly() bool { return p.operationMode.ReadOnly || p.command.spec.ReadsOnly() }
+
 // enterWorkerView prepares a write-leg worker's private view before any form runs, so a read sees the
 // view's own repository, initialized on first use. A branch with no managed view has no repository a
 // worker may touch, and the form is refused rather than run against whatever Git would discover.
@@ -352,7 +446,7 @@ func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (fu
 	if tc.Identity.WorkerJobID == "" || strings.TrimSpace(tc.Source.WorkerBranchRoot) == "" {
 		return noop, nil
 	}
-	_, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, p.owners.PrivateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
+	_, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, p.owners.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, privategit.ErrNoSourceRepository) {
 		// The view's sources hold no repository, which Git itself reports to the form.
 		return noop, nil

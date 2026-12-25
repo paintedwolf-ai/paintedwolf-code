@@ -50,7 +50,7 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 		}
 		cleanTarget := canonicalGitPath(target)
 		if !isPathUnderAllowed(cleanTarget, allowed) {
-			return nil, unauthorizedGitError("alternate object directory outside granted roots")
+			return nil, unauthorizedGit(&privategit.BorrowedObjectsError{Folder: cleanTarget})
 		}
 		dirs = append(dirs, cleanTarget)
 	}
@@ -119,7 +119,7 @@ func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (st
 		return "", err
 	}
 	_ = streamCopyIfPresent(filepath.Join(gitDir, "index"), filepath.Join(stageDir, "index"))
-	shared, err := privategit.SharedIndexNames(gitDir)
+	shared, err := privategit.SharedIndexNames(os.DirFS(gitDir))
 	if err != nil {
 		return "", err
 	}
@@ -253,4 +253,8 @@ func unauthorizedGitError(diag string) error {
 		Diagnostic: diag,
 		Cause:      privategit.ErrUnauthorizedGitTarget,
 	}
+}
+
+func unauthorizedGit(cause error) error {
+	return &AdapterError{AdapterID: AdapterEagerCopy, Op: "seed_git", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: cause.Error(), Cause: cause}
 }
