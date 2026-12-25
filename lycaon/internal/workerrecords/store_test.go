@@ -203,6 +203,8 @@ func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
 	_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
 	wantErr(t, "second unsettled round", err, workerrecords.ErrRoundUnsettled)
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-1-again"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	wantErr(t, "a second round for the job of the running one", err, workerrecords.ErrJobHasRound)
 	_, err = f.store.Close(t.Context(), f.coord, op("close-early"), w.WorkerID, "withdrawn")
 	wantErr(t, "close while working", err, workerrecords.ErrRoundUnsettled)
 

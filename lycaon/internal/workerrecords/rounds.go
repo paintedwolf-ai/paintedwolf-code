@@ -169,6 +169,12 @@ func AdmissionRefused(err error) bool {
 }
 
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
+	// Every later refusal says that the job has no round.
+	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
+		return RoundReceipt{}, ErrJobHasRound
+	} else if !db.IsNoRows(err) {
+		return RoundReceipt{}, err
+	}
 	w, err := admissionWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return RoundReceipt{}, err
@@ -196,11 +202,6 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	child := db.StringFromNull(job.ChildSessionID)
 	if db.StringFromNull(job.ParentSessionID) != w.SessionID || (child != "" && w.ChildSessionID.Valid && child != w.ChildSessionID.String) {
 		return RoundReceipt{}, ErrJobBinding
-	}
-	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
-		return RoundReceipt{}, ErrJobHasRound
-	} else if !db.IsNoRows(err) {
-		return RoundReceipt{}, err
 	}
 	if err := runstate.RequireOpenRun(ctx, q, db.StringFromNull(job.WorkflowRunID)); err != nil {
 		return RoundReceipt{}, err
