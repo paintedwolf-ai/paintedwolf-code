@@ -145,15 +145,23 @@ func (d *document) bases(scope, at int) []string {
 		return u.receiverBases(scope, b.name)
 	}
 	var list []string
-	if n.Damage&callform.Header != 0 {
+	if n.Damage&(callform.Header|callform.Split) != 0 {
 		list = append(list, elsewhere) // What could not be read may name a base.
 	}
 	if u.file.Lang == "swift" && u.extends(scope) {
 		list = append(list, u.leaves(u.field(scope, "name"))...)
 	}
-	method := has("method singleton_method", u.nodes[at].Kind)
-	if n.Kind == "module" && u.file.Lang == "ruby" && method || n.Kind == "do_block" && method {
-		list = append(list, elsewhere)
+	// Methods in a Ruby module or block belong to a class that is not known here.
+	// A Groovy closure with functions is the body of a form that was not read.
+	switch inside := u.nodes[at].Kind; u.file.Lang {
+	case "ruby":
+		if has("module do_block", n.Kind) && has("method singleton_method", inside) {
+			list = append(list, elsewhere)
+		}
+	case "groovy":
+		if n.Kind == "closure" && has("function_definition function_declaration", inside) {
+			list = append(list, elsewhere)
+		}
 	}
 	return append(list, u.written(scope, clauses)...)
 }
