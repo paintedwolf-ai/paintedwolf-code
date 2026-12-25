@@ -32,8 +32,7 @@ func cascadeOwnedBy(owner string) tableLifetime {
 var tableLifetimes = map[string]tableLifetime{
 	"projects":              {Class: lifetimeForever, Reason: "top-level project records"},
 	"people":                {Class: lifetimeForever, Reason: "identity and person records"},
-	"event_log_epochs":      {Class: lifetimeForever, Reason: "minted epoch identities are never reused"},
-	"event_log_state":       {Class: lifetimeForever, Reason: "the active event epoch"},
+	"event_log_state":       {Class: lifetimeForever, Reason: "the epoch of this store's event log"},
 	"schema_migrations":     {Class: lifetimeForever, Reason: "schema revision history"},
 	"store_meta":            {Class: lifetimeForever, Reason: "store initialization metadata"},
 	"history_storage_clock": {Class: lifetimeForever, Reason: "global monotonic storage clock"},

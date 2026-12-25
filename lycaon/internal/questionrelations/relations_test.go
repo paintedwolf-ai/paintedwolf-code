@@ -217,7 +217,7 @@ func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testi
 	}
 }
 
-func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
+func TestReadEventsKeepsToTheReadersEpoch(t *testing.T) {
 	ctx := context.Background()
 	store := openTestDB(t)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -234,29 +234,15 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin write tx", err)
 	}
-	if _, err := questionledgers.ResetEpochTx(ctx, wtx, "zzzz-old-epoch"); err != nil {
-		testutil.FailErr(t, "set old epoch", err)
-	}
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
-		Kind:           "worker_finished",
-		TaskID:         "job-1",
-		Round:          1,
-		SourceRecordID: "res-old",
-		TaskOutcome:    "succeeded",
-	}); err != nil {
-		testutil.FailErr(t, "append old event", err)
-	}
-	newEpoch, err := questionledgers.ResetEpochTx(ctx, wtx, "0000-new-epoch")
-	if err != nil {
-		testutil.FailErr(t, "reset new epoch", err)
-	}
+	epoch, err := questionledgers.CurrentEpochTx(ctx, wtx)
+	testutil.FailErr(t, "read the epoch of the store", err)
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-1",
 		Round:          1,
-		SourceRecordID: "notice-new",
+		SourceRecordID: "notice-1",
 	}); err != nil {
-		testutil.FailErr(t, "append new event", err)
+		testutil.FailErr(t, "append notice", err)
 	}
 	if err := wtx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
@@ -273,9 +259,9 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 		Guards: settledGuards(),
 	}
-	// ReadEvents must return only the active visibility epoch (1 row, seq=1), never spanning old epoch.
+	// ReadEvents returns the reader's own epoch and numbering, not those of the store.
 	fullBasis, _ := questionledgers.CanonicalBasis(nil)
-	wantVisEpoch := questionledgers.DeriveVisibilityEpoch(newEpoch, "coord-1", fullBasis)
+	wantVisEpoch := questionledgers.DeriveVisibilityEpoch(epoch, "coord-1", fullBasis)
 	evs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read events", err)
@@ -283,22 +269,22 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if len(evs) != 1 || evs[0].Epoch != wantVisEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
 		t.Fatalf("ReadEvents = %+v, want 1 row in visible_epoch %q at seq=1", evs, wantVisEpoch)
 	}
-	// Explicit old epoch equality must intersect the active view (return 0 rows, never override visible_epoch).
-	oldEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": "zzzz-old-epoch"}})
-	if err != nil || len(oldEvs) != 0 {
-		t.Fatalf("ReadEvents(epoch=old) = (%+v, %v), want 0 rows (intersection with active view)", oldEvs, err)
+	// Asking for another epoch narrows the view and never replaces it.
+	other, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": epoch}})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("events of the store's own epoch = (%+v, %v), want none", other, err)
 	}
 	// Unknown kind filter must be refused.
 	if _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "unknown_kind"}}); err == nil {
 		t.Fatal("ReadEvents accepted unknown kind filter, want error")
 	}
-	// Task watermarks must not pick up old-epoch events across reset.
+	// A notice neither starts nor settles a task.
 	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
 	}
 	if tasks[0].StartedSeq != nil || tasks[0].SettledSeq != nil {
-		t.Fatalf("bounds = (%v, %v), want none: the task finished before this epoch", tasks[0].StartedSeq, tasks[0].SettledSeq)
+		t.Fatalf("bounds = (%v, %v), want none: no event started or settled the task", tasks[0].StartedSeq, tasks[0].SettledSeq)
 	}
 }
 
@@ -382,6 +368,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
+	defer func() { _ = rtx.Rollback() }()
 	sessionOnlyRC := questionrelations.ReaderContext{
 		Tx: rtx,
 		Reach: recordrelations.Reach{
@@ -419,7 +406,21 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	if err != nil || len(tasks) != 1 || tasks[0].StartedSeq == nil || *tasks[0].StartedSeq != 1 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 4 {
 		t.Fatalf("job-1 watermarks = %+v, want started_seq=1 settled_seq=4", tasks)
 	}
-	_ = rtx.Rollback()
+
+	// Whether a finished worker carries on is the host's to say. Without its
+	// answer the row is refused instead of saying no.
+	for name, guards := range map[string]questionrelations.GuardFacts{
+		"no fact": {},
+		"no answer for the job": {ResultCarriesOn: func(context.Context, *sql.Tx, []string) (map[string]bool, error) {
+			return map[string]bool{}, nil
+		}},
+	} {
+		rc := fullRC
+		rc.Guards = guards
+		if rows, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}}); err == nil {
+			t.Fatalf("%s: finished worker = %+v, want an error", name, rows)
+		}
+	}
 }
 
 func TestElapsedAndCalendarTimeRelations(t *testing.T) {
@@ -437,55 +438,26 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 		t.Fatalf("subscription elapsed = %+v, want [{Ms:1500}]", sub)
 	}
 
-	badShapes := []questionrelations.CalendarQueryShape{
-		{Mode: "change", Times: []string{"09:00"}},
-		{Mode: "occurrence", TimeHasRange: true, Times: []string{"09:00"}},
-		{Mode: "occurrence", TimeUnconstrained: true},
-		{Mode: "occurrence", Zones: []string{"UTC", "Europe/Berlin"}, Times: []string{"09:00"}},
-		{Mode: "occurrence", Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00", "09:00"}},
-	}
-	for i, s := range badShapes {
-		_, _, _, err := questionrelations.ValidateCalendarShape(s, "UTC")
-		var ref *questionrelations.CalendarRefusalError
-		if !errors.As(err, &ref) || ref.Reason != questionrelations.RefusalTimeShape {
-			t.Fatalf("badShapes[%d] err = %v, want time_shape refusal", i, err)
+	// The repeated hour is due in its first pass, and the missing hour never shows.
+	for now, want := range map[string][2]string{
+		"2026-11-01T05:30:00Z": {"01:30", "2026-11-01T05:30:00Z"},
+		"2026-11-01T06:30:00Z": {"01:30", "2026-11-01T05:30:00Z"},
+		"2026-03-08T06:59:00Z": {"01:59", "2026-03-08T06:59:00Z"},
+		"2026-03-08T07:00:00Z": {"03:00", "2026-03-08T07:00:00Z"},
+	} {
+		at, err := time.Parse(time.RFC3339, now)
+		testutil.FailErr(t, "parse "+now, err)
+		rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{
+			Now: func() time.Time { return at }, DefaultZone: "America/New_York",
+		}, recordrelations.Request{})
+		testutil.FailErr(t, "read the calendar at "+now, err)
+		if len(rows) != 1 || rows[0].Time != want[0] || rows[0].At != want[1] || rows[0].Zone != "America/New_York" {
+			t.Errorf("calendar at %s = %+v, want %v", now, rows, want)
 		}
 	}
-	if _, _, _, err := questionrelations.ValidateCalendarShape(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00"},
-	}, "UTC"); err != nil {
-		t.Fatalf("8 time literals should be admitted, got %v", err)
-	}
-
-	gapRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Zones: []string{"America/New_York"},
-		Times: []string{"02:15", "02:45"},
-		DateFilter: func(d string) bool {
-			return d == "2026-03-08"
-		},
-	}, "UTC", time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC), time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC), 5)
-	if err != nil {
-		testutil.FailErr(t, "generate spring-forward gap", err)
-	}
-	if len(gapRows) != 1 || gapRows[0].Row.Time != "02:45" || gapRows[0].DueAt != time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC) {
-		t.Fatalf("spring-forward coalesced row = %+v, want single 02:45 due at 2026-03-08T07:00:00Z", gapRows)
-	}
-
-	fallRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Zones: []string{"America/New_York"},
-		Times: []string{"01:30"},
-		DateFilter: func(d string) bool {
-			return d == "2026-11-01"
-		},
-	}, "UTC", time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC), time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), 5)
-	if err != nil {
-		testutil.FailErr(t, "generate fall-back", err)
-	}
-	if len(fallRows) != 1 || fallRows[0].DueAt != time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC) {
-		t.Fatalf("fall-back row = %+v, want single fire at first instance 2026-11-01T05:30:00Z", fallRows)
+	if _, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{Now: func() time.Time { return base }},
+		recordrelations.Request{Equal: map[string]any{"zone": "Nowhere/Land"}}); err == nil {
+		t.Error("an unknown zone was read as another one")
 	}
 }
 
@@ -539,6 +511,7 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
+	defer func() { _ = rtx.Rollback() }()
 	coordReqs, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
@@ -660,6 +633,7 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
+	defer func() { _ = rtx.Rollback() }()
 	rc := questionrelations.ReaderContext{Tx: rtx, Reach: restrictedReach, Guards: settledGuards()}
 
 	// Unfiltered restricted read: seq = 1 (notice), 2 (worker_finished), 3 (result_published).

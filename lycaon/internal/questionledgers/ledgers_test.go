@@ -3,9 +3,11 @@ package questionledgers_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,67 +209,6 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	}
 }
 
-func TestEpochResetLowerOpaqueIDReusedSeq(t *testing.T) {
-	ctx := context.Background()
-	store := openLedgerTestDB(t)
-	seedSession(t, store, "coord-1", "")
-	seedSession(t, store, "worker-1", "coord-1")
-	seedWorkerJob(t, store, "job-1", "coord-1", "worker-1")
-
-	tx, err := store.BeginTx(ctx, nil)
-	if err != nil {
-		testutil.FailErr(t, "begin tx", err)
-	}
-	oldEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "zzzz-epoch-old")
-	if err != nil {
-		testutil.FailErr(t, "set old epoch", err)
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-1",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("old-settled-%d", i),
-		}); err != nil {
-			testutil.FailErr(t, "append old settled", err)
-		}
-	}
-
-	// Reset to a lexicographically LOWER opaque epoch ID.
-	newEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "0000-epoch-new")
-	if err != nil {
-		testutil.FailErr(t, "reset to lower epoch", err)
-	}
-	if newEpoch == oldEpoch || !(newEpoch < oldEpoch) {
-		t.Fatalf("epoch control failed: old=%q new=%q", oldEpoch, newEpoch)
-	}
-	// Control: reusing a previously active epoch (A -> B -> A) must be refused
-	// so prior cursors and dedup keys are never revived.
-	if _, err := questionledgers.ResetEpochTx(ctx, tx, oldEpoch); !errors.Is(err, questionledgers.ErrEpochAlreadyUsed) {
-		t.Fatalf("reusing old epoch %q err = %v, want ErrEpochAlreadyUsed", oldEpoch, err)
-	}
-
-	// New epoch reuses seq 1, 2, 3.
-	for i := 1; i <= 3; i++ {
-		ev, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-1",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("new-settled-%d", i),
-		})
-		if err != nil {
-			testutil.FailErr(t, "append new settled", err)
-		}
-		if ev.SessionSeqs["coord-1"] != int64(i) {
-			t.Fatalf("new epoch seq = %d, want %d", ev.SessionSeqs["coord-1"], i)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		testutil.FailErr(t, "commit", err)
-	}
-}
-
 func TestDecisionLogRollbackAtomicity(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
@@ -422,4 +363,61 @@ func TestATaskSettlesAfterTheEventsItStartedBehindAreGone(t *testing.T) {
 	_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'other'`)
 	testutil.FailErr(t, "delete the other session", err)
 	testutil.FailErr(t, "settle task", questionledgers.RecordTaskSettledTx(ctx, tx, "worker", "job-1"))
+}
+
+// A view that is added later, as an update with a new record kind adds one,
+// gives every task the bounds that a view from the beginning gives it.
+func TestALaterViewHasTheSameTaskBounds(t *testing.T) {
+	ctx := t.Context()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "coord-1", "")
+	seedWorkerJob(t, store, "job-1", "coord-1", "")
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+
+	kinds := questionledgers.CatalogPermissionKinds()
+	standing := strings.Join(kinds, ",")
+	slices.Reverse(kinds)
+	later := strings.Join(kinds, ",")
+	if later == standing {
+		t.Fatalf("one view for the kinds %q", standing)
+	}
+	events := 0
+	event := func() error {
+		events++
+		_, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: strconv.Itoa(events)})
+		return err
+	}
+	start := func() error { return questionledgers.RecordTaskStartedTx(ctx, tx, "worker", "job-1") }
+	settle := func() error { return questionledgers.RecordTaskSettledTx(ctx, tx, "worker", "job-1") }
+	for i, step := range []struct {
+		name string
+		run  func() error
+	}{
+		{"event", event}, {"start", start}, {"event", event}, {"start again", start}, {"event", event},
+		{"settle", settle}, {"event", event}, {"settle again", settle}, {"start after the end", start},
+	} {
+		testutil.FailErr(t, step.name, step.run())
+		epoch, err := questionledgers.CurrentEpochTx(ctx, tx)
+		testutil.FailErr(t, "epoch", err)
+		read := func(basis string) string {
+			bounds, recorded, err := questionledgers.ReadTaskBoundsTx(ctx, tx, "job-1", "coord-1", epoch, basis)
+			testutil.FailErr(t, "read bounds", err)
+			settled := "open"
+			if bounds.Settled != nil {
+				settled = strconv.FormatInt(*bounds.Settled, 10)
+			}
+			return fmt.Sprintf("recorded %t, %d to %s", recorded, bounds.Started, settled)
+		}
+		_, err = tx.ExecContext(ctx, `SAVEPOINT later_view`)
+		testutil.FailErr(t, "savepoint", err)
+		_, err = questionledgers.EnsureVisibilityBasisTx(ctx, tx, "coord-1", epoch, later)
+		testutil.FailErr(t, "add view", err)
+		if got, want := read(later), read(standing); got != want {
+			t.Errorf("step %d, %s: a later view gives %s, the standing one %s", i, step.name, got, want)
+		}
+		_, err = tx.ExecContext(ctx, `ROLLBACK TO later_view`)
+		testutil.FailErr(t, "forget view", err)
+	}
 }
