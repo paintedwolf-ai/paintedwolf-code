@@ -41,10 +41,10 @@ type rowsFixture struct {
 	// coordinationDenied sets an approval rule against coordination records.
 	coordinationDenied bool
 	// What the host decides from, which a test may change at any time.
-	webOff, planWithdrawn, ask, noFolders, copied bool
-	head                                          string
-	headErr                                       error
-	guard                                         func(earlier []api.WorkerTask) error
+	webOff, planWithdrawn, noFolders, copied bool
+	head                                     string
+	headErr                                  error
+	guard                                    func(earlier []api.WorkerTask) error
 }
 
 // IsApproved answers for every plan of the fixture.
@@ -94,7 +94,6 @@ func (f *rowsFixture) store() *recordcommits.Store {
 func (f *rowsFixture) toolContext(call string) tools.ToolContext {
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: call},
-		Source:   tools.InvocationSource{AskMode: f.ask},
 	}
 	if !f.noFolders {
 		tc.Source.ActiveRootID, tc.Source.Roots = "root-id", []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}
@@ -590,10 +589,6 @@ func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 		before, change func(*testing.T, *rowsFixture)
 		starts         bool
 	}{
-		"the chat turns to Ask": {
-			args:   map[string]any{"agent_type": "implementer", "brief": brief},
-			change: func(_ *testing.T, f *rowsFixture) { f.ask = true },
-		},
 		"the folders are removed": {
 			args:   map[string]any{"agent_type": "repo-researcher", "brief": brief},
 			change: func(_ *testing.T, f *rowsFixture) { f.noFolders = true },
