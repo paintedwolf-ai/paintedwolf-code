@@ -496,9 +496,9 @@ else:
         )
         self.assertEqual(cmp_run.returncode, 0, cmp_run.stdout + cmp_run.stderr)
         self.assertEqual(json.loads(cmp_run.stdout)["verdict"], "equivalent")
-        if str(tools) not in sys.path:
-            sys.path.append(str(tools))
-        executed = python_coverage.executed_lines(data, ["scripts/verification_lifecycle/comparison.py"])
+        patched_path = sys.path if str(tools) in sys.path else [*sys.path, str(tools)]
+        with patch.object(sys, "path", patched_path):
+            executed = python_coverage.executed_lines(data, ["scripts/verification_lifecycle/comparison.py"])
         self.assertTrue(executed["scripts/verification_lifecycle/comparison.py"],
                         "child comparison execution was not measured by coverage")
 
