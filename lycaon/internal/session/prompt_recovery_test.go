@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/cost/costtest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/recovery"
@@ -28,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/submissions"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/slash"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -892,5 +894,92 @@ func TestASentPromptIsStoredTogetherWithItsReceipts(t *testing.T) {
 			testutil.FailErr(t, "send again", err)
 			check([]string{strings.Join(texts, "\n\n")}, store.PromptSubmissionComplete)
 		})
+	}
+}
+
+// TestRecoveredTurnContinuesWhenWorkerWaitsForDecision checks that an
+// already-begun turn resumes after a restart when an open worker round waits on
+// the coordinator for a decision, while a prompt that never began still waits.
+func TestRecoveredTurnContinuesWhenWorkerWaitsForDecision(t *testing.T) {
+	ctx := t.Context()
+	before, st := newTestManager(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	dir := t.TempDir()
+	testdbseed.BindSessionWorkspace(t, st.DB(), sess.ID, dir)
+
+	// 1. Person's turn has begun: prompt admitted, claimed, turn opened, message stored.
+	begunIn := promptinput.Input{TurnKind: turnkind.User, Text: "Answer the worker and finish."}
+	begun, _, err := before.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), begunIn.Text, begunIn)
+	testutil.FailErr(t, "admit begun prompt", err)
+	_, _, err = st.Submissions.ClaimPromptSubmission(ctx, begun.ID)
+	testutil.FailErr(t, "claim begun prompt", err)
+	begunIn.SubmissionID = begun.ID
+	_, err = before.Runner.Turns.Begin(ctx, sess, begunIn)
+	testutil.FailErr(t, "begin user turn", err)
+	_, err = before.Runner.Instructions.Apply(ctx, sess.ID, begunIn)
+	testutil.FailErr(t, "store begun user message", err)
+
+	// 2. A second prompt was admitted behind it and never began.
+	unopenedIn := promptinput.Input{TurnKind: turnkind.User, Text: "Follow up after the round."}
+	unopened, _, err := before.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), unopenedIn.Text, unopenedIn)
+	testutil.FailErr(t, "admit unopened prompt", err)
+
+	// 3. Worker asked a question and is held waiting for the coordinator's decision.
+	childID := "child-asking-1"
+	jobID := "job-asking-1"
+	decisions := decisionstest.New(t, decisionstest.Job{ID: jobID, Child: childID})
+	testutil.FailErr(t, "record worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{
+		ChildSessionID: childID,
+		WorkerID:       jobID,
+		Question:       "Should I overwrite the config?",
+		Options:        []string{"Yes", "No"},
+	}))
+	workers := &queueRoundWorkerQueue{jobs: []api.WorkerTask{{
+		ID:              jobID,
+		ParentSessionID: sess.ID,
+		ChildSessionID:  childID,
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		Status:          api.WorkerStatusHeld,
+	}}}
+
+	// 4. Restart on the same SQLite store.
+	testutil.FailErr(t, "recover orphaned turns", before.Stops.Recovery.RecoverOrphanedTurns(ctx))
+	after := newTestManagerWithStore(t, st)
+	after.SetWorkerQueue(workers, nil)
+	after.SetDecisionStore(decisions)
+	after.SetWorkerFacts(workeroutcomes.WorkerFactsPort{Decisions: decisions})
+
+	ws, _, err := after.Coordinator.Runtime.CoordinatorLoop().Cycles.WholeSetWait(ctx, sess.ID, "")
+	testutil.FailErr(t, "whole-set wait", err)
+	if ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		t.Fatalf("WholeSetWait = %+v, want Satisfied=false InterruptReason=decision_pending", ws)
+	}
+	if after.Admission.RoundComplete(ctx, sess.ID) {
+		t.Fatal("RoundComplete = true while worker waits for decision")
+	}
+
+	recovered, err := after.Submissions.RecoverPromptSubmissions(ctx)
+	testutil.FailErr(t, "recover prompt submissions", err)
+	if !slices.Equal(recovered, []string{begun.ID, unopened.ID}) {
+		t.Fatalf("recovered = %v, want [%s %s]", recovered, begun.ID, unopened.ID)
+	}
+	testutil.FailErr(t, "drain prompt submissions", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+	// The already-begun turn must run and complete; the unopened prompt must wait as a draft.
+	gotBegun, err := st.Submissions.GetPromptSubmission(ctx, begun.ID)
+	testutil.FailErr(t, "read begun submission", err)
+	if gotBegun.Status != store.PromptSubmissionComplete {
+		t.Fatalf("begun prompt status = %s, want complete", gotBegun.Status)
+	}
+	gotUnopened, err := st.Submissions.GetPromptSubmission(ctx, unopened.ID)
+	testutil.FailErr(t, "read unopened submission", err)
+	if gotUnopened.Status != store.PromptSubmissionQueued {
+		t.Fatalf("unopened prompt status = %s, want queued while round waits for decision", gotUnopened.Status)
+	}
+	draft := after.Chats.Drafts.Snapshot(sess.ID)
+	if len(draft.QueueItems) != 1 || draft.QueueItems[0].ID != unopened.ID {
+		t.Fatalf("draft queue = %+v, want only unopened prompt %s", draft.QueueItems, unopened.ID)
 	}
 }

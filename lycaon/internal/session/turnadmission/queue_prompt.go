@@ -71,3 +71,19 @@ func (m *Service) RoundComplete(ctx context.Context, sessionID string) bool {
 	}
 	return cycles.WorkerCycleIsIdle(ctx, sessionID)
 }
+
+// RoundAdmitsResumedTurn reports whether an already-begun turn may run now
+// because the worker round is idle or waits on the coordinator to answer it.
+func (m *Service) RoundAdmitsResumedTurn(ctx context.Context, sessionID string) bool {
+	if m == nil {
+		return true
+	}
+	nudges, cycles := m.nudges, m.cycles
+	if nudges == nil || cycles == nil {
+		return true
+	}
+	if nudges.HasPendingLoopWakes(sessionID) && !m.Turns.HostTurnBlocked(ctx, sessionID) {
+		return false
+	}
+	return cycles.WorkerCycleAdmitsTurn(ctx, sessionID)
+}

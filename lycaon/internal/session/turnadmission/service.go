@@ -37,6 +37,7 @@ type Submissions interface {
 type Nudges interface{ HasPendingLoopWakes(string) bool }
 type Cycles interface {
 	WorkerCycleIsIdle(context.Context, string) bool
+	WorkerCycleAdmitsTurn(context.Context, string) bool
 }
 type Service struct {
 	Gate            *lifecycle.State

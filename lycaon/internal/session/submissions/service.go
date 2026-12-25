@@ -62,8 +62,9 @@ type Service struct {
 	operations      promptstate.MutexRegistry
 	execute         Execute
 	continueUser    ContinueUser
-	roundComplete   RoundComplete
-	hostBlocked     HostBlocked
+	roundComplete      RoundComplete
+	RoundAdmitsResumed RoundComplete
+	hostBlocked        HostBlocked
 	observeProcess  func(sessionID, handle string)
 }
 

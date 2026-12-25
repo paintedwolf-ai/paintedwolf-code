@@ -275,14 +275,20 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 		if err := m.routeWaitingQueueableSubmissions(ctx, drafts); err != nil {
 			return nil, err
 		}
+		head := &queued[0]
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
 		if !force && !m.roundComplete(ctx, sessionID) {
-			if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
+			admit, err := resumedTurnAdmittedByRound(ctx, m, head)
+			if err != nil {
 				return nil, err
 			}
-			return m.waitingPromptSubmissionResult(ctx, targetID)
+			if !admit {
+				if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
+					return nil, err
+				}
+				return m.waitingPromptSubmissionResult(ctx, targetID)
+			}
 		}
-		head := &queued[0]
 		if m.queue != nil && m.queue.Has(sessionID, head.ID) {
 			dispatchable, dispatchErr := m.HeadDispatchable(ctx, sessionID)
 			if dispatchErr != nil {
@@ -318,6 +324,17 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			return &promptresult.Result{}, nil
 		}
 	}
+}
+
+func resumedTurnAdmittedByRound(ctx context.Context, m *Service, head *store.PromptSubmission) (bool, error) {
+	if m.RoundAdmitsResumed == nil || !m.RoundAdmitsResumed(ctx, head.SessionID) {
+		return false, nil
+	}
+	opened, err := m.submissionStore.OpenedReceipts(ctx, head.SessionID, head.ID)
+	if err != nil {
+		return false, err
+	}
+	return len(opened) > 0, nil
 }
 
 func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID string) (*promptresult.Result, error) {
