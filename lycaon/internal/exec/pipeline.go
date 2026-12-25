@@ -58,7 +58,9 @@ func (s StageRun) ExpectedConsumerClosure() bool { return s.expectedConsumerClos
 type PipelineResult struct {
 	Stages   []StageRun
 	ExitCode int
-	Output   []byte
+	// Signal names the signal behind ExitCode, when one ended the deciding stage.
+	Signal string
+	Output []byte
 	// Stderr is separate only when requested.
 	Stderr   []byte
 	TimedOut bool

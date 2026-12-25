@@ -34,9 +34,6 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	if level == "" {
-		level = api.BoardDetailLevelCompact
-	}
 	snap := *snapshot
 	snap.DetailLevel = level
 	formatter := &CompactFormatter{}
@@ -64,7 +61,7 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 		GeneratedAt:       now.UTC().Format(time.RFC3339),
 		NowLine:           packboard.FormatNowLine(now),
 	}
-	if level != api.BoardDetailLevelStatus {
+	if level.IsListsWorkers() {
 		view.Workers = attachWorkerReservations(packboard.NamedWorkersFromSnapshot(snap), packboard.ReservationsFromSnapshot(snap))
 		view.PromotePaths = packboard.PromotePathsFromSnapshot(snap)
 		view.ActiveWorkflowRun = snap.ActiveWorkflowRun
@@ -86,7 +83,8 @@ func maxCharsForLevel(level api.BoardDetailLevel) int {
 	switch level {
 	case api.BoardDetailLevelFull:
 		return api.MaxBoardDetailChars
-	default:
+	case api.BoardDetailLevelStatus, api.BoardDetailLevelCompact, api.BoardDetailLevelForensic:
 		return api.MaxBoardCompactChars
 	}
+	return api.MaxBoardCompactChars
 }

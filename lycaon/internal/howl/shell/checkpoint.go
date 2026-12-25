@@ -169,7 +169,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
-	plan, err := s.store.policy.Compile(s.store.c, text, toks)
+	plan, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 	if err != nil {
 		return err
 	}

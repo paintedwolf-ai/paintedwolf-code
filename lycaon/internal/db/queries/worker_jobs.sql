@@ -271,10 +271,12 @@ SELECT worker_results.id
 FROM worker_results
 JOIN worker_attempts ON worker_attempts.id = worker_results.worker_attempt_id
   AND worker_attempts.worker_job_id = worker_results.worker_job_id
+LEFT JOIN worker_result_dispositions ON worker_result_dispositions.result_id = worker_results.id
 WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
   AND worker_results.status = sqlc.arg(result_status)
   AND worker_attempts.attempt = sqlc.arg(attempt)
-  AND worker_attempts.status = sqlc.arg(attempt_status);
+  AND worker_attempts.status = sqlc.arg(attempt_status)
+  AND COALESCE(worker_result_dispositions.change_state, '') <> CAST(sqlc.arg(rejected_state) AS TEXT);
 
 -- Terminal transitions use status and claim predicates.
 

@@ -193,15 +193,7 @@ func observeBackgroundOutput(
 	if confinement.Boundary.Applied {
 		stamped := confine.StampRefusal(
 			"command_output", tctx.Identity.SessionID, confinement.Boundary,
-			confine.RefusalContext{
-				MediatedNetwork:        network,
-				RemotePackageExecution: report.RemotePackageExecution,
-				Running:                out.Running,
-				TerminationReason:      string(terminationReason),
-				SettledProcesses:       settledProcesses,
-				Refusals:               refusals,
-				GitTransports:          confinement.GitTransports(),
-			},
+			confinement.RefusalContext(out.Running, terminationReason, settledProcesses),
 		)
 		stamped.Observation = confinement.MergedObservation(stamped.Observation)
 		if !out.Running {
