@@ -176,8 +176,9 @@ func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 			}
 		})
 	}
-	// A yes for once lasts until the call that asked ends, in every step of it. It
-	// lets none of them end the session's own job, which kill may end unasked.
+	// A yes for once lasts until the call that asked ends, in every step of it. No
+	// sandboxed step can end the session's own job after it: macOS refuses the
+	// signal, and on Linux the sandbox's own process numbers do not name the job.
 	self, err := os.Executable()
 	testutil.FailErr(t, "find test executable", err)
 	t.Run("several ports in one call", func(t *testing.T) {
