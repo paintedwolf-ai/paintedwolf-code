@@ -586,18 +586,28 @@ func (q *Queries) MarkInvocationReceiptStarted(ctx context.Context, id string) (
 
 const settleInvocationReceipt = `-- name: SettleInvocationReceipt :execrows
 UPDATE invocation_receipts
-SET status = ?,
-	owner_started = MAX(owner_started, ?),
-	invoked = ?, evidence_kind = ?, evidence_ref = ?, owner_ref = ?,
-	failure_code = ?, failure_class = ?, failure_retryable = ?, failure_owner_ref = ?,
-	isolation_code = ?, isolation_disposition = ?,
-	source_revision = ?, source_root_digest = ?, source_verdict = ?, settled_at = ?
-WHERE id = ? AND status = 'running'
+SET status = ?1,
+	owner_started = CASE WHEN owner_started = 1 OR CAST(?2 AS INTEGER) = 1 THEN 1 ELSE 0 END,
+	invoked = ?3,
+	evidence_kind = ?4,
+	evidence_ref = ?5,
+	owner_ref = ?6,
+	failure_code = ?7,
+	failure_class = ?8,
+	failure_retryable = ?9,
+	failure_owner_ref = ?10,
+	isolation_code = ?11,
+	isolation_disposition = ?12,
+	source_revision = ?13,
+	source_root_digest = ?14,
+	source_verdict = ?15,
+	settled_at = ?16
+WHERE id = ?17 AND status = 'running'
 `
 
 type SettleInvocationReceiptParams struct {
 	Status               string         `json:"status"`
-	MAX                  interface{}    `json:"MAX"`
+	OwnerStarted         int64          `json:"owner_started"`
 	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
@@ -618,7 +628,7 @@ type SettleInvocationReceiptParams struct {
 func (q *Queries) SettleInvocationReceipt(ctx context.Context, arg SettleInvocationReceiptParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, settleInvocationReceipt,
 		arg.Status,
-		arg.MAX,
+		arg.OwnerStarted,
 		arg.Invoked,
 		arg.EvidenceKind,
 		arg.EvidenceRef,
