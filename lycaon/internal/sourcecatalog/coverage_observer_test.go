@@ -68,6 +68,9 @@ func TestIndexIsNotCurrentWhileAChangeIsUnderWay(t *testing.T) {
 			deliver := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
 			t.Cleanup(deliver)
 
+			store.mu.Lock()
+			swept := store.swept
+			store.mu.Unlock()
 			writeIndexFile(t, root.Path, tc.path, "")
 			repochange.NotifyWorktreeDebounced(t.Context(), root.Path, []string{tc.path}, repochange.SourceWatcher)
 			repochange.Notify(t.Context(), repochange.Event{ProjectDir: root.Path, Kind: repochange.IndexChanged})
@@ -75,10 +78,10 @@ func TestIndexIsNotCurrentWhileAChangeIsUnderWay(t *testing.T) {
 			testutil.FailErr(t, "open while the change is under way", err)
 			testutil.FailErr(t, "close reader", reader.Close())
 			store.mu.Lock()
-			building := store.building
+			walking := store.refreshingLocked() || store.swept != swept
 			store.mu.Unlock()
-			if !status.Refreshing || building {
-				t.Fatalf("status = %+v building=%t, want a generation that waits for its change", status, building)
+			if !status.Refreshing || walking {
+				t.Fatalf("status = %+v walking=%t, want a generation that waits for its change", status, walking)
 			}
 
 			type opened struct {

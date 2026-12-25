@@ -51,7 +51,7 @@ func TestReadableRefreshFailureSurvivesAnotherAttempt(t *testing.T) {
 	catalog, root := indexFixture(t)
 	writeIndexFile(t, root.Path, "good.txt", "readable")
 	first := waitIndex(t, catalog, root)
-	release, err := catalog.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	release, err := catalog.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Lane: root.Path, Volume: catalog.Trees.volumesBelow(root.Path).Of(root.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
 	testutil.FailErr(t, "hold retry", err)
 	defer release()
 	store := first.store
@@ -76,7 +76,7 @@ func TestFileCountReturnsUnknownWhileDiscoveryContinues(t *testing.T) {
 	c, root := indexFixture(t)
 	writeIndexFile(t, root.Path, "file.txt", "source")
 	release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
-		Key: "held", Lane: root.Path, Priority: backgroundwork.PriorityInteractive,
+		Key: "held", Lane: root.Path, Volume: c.Trees.volumesBelow(root.Path).Of(root.Path), Priority: backgroundwork.PriorityInteractive,
 		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 	})
 	testutil.FailErr(t, "hold index preparation", err)

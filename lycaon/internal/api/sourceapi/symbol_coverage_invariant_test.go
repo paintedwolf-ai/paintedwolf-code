@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -53,7 +54,7 @@ func TestDeclarationCoverageSurvivesSymbolFederation(t *testing.T) {
 func TestCompletedSymbolForegroundStaysCompleteWhilePreparationWaits(t *testing.T) {
 	e, p, leg := symbolProgressFixture(t, 1)
 	root := p.Roots[0].Path
-	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: root, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: root, Volume: fspath.VolumesBelow(root).Of(root), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
 	testutil.FailErr(t, "hold background preparation", err)
 	defer release()
 	result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})

@@ -325,9 +325,6 @@ func acquireStructuralScanDirectory(ctx context.Context, dir string, options str
 	if broker == nil && options.store != nil {
 		broker = options.store.stores.broker
 	}
-	if broker == nil {
-		broker = backgroundwork.Process()
-	}
 	request := structuralScanRequest(dir, options)
 	return broker.Acquire(ctx, request)
 }
