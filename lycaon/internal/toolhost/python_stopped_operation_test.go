@@ -76,7 +76,7 @@ func bundledPythonService(t *testing.T) *portablepython.Service {
 		_, lookup := portablepython.DiscoverImageDir()
 		bundledpython.Missing(t, lookup == nil, err)
 	}
-	t.Cleanup(func() { testutil.FailErr(t, "close bundled Python", svc.Close(context.Background())) })
+	t.Cleanup(func() { testutil.FailErr(t, "close bundled Python", svc.Close(context.WithoutCancel(t.Context()))) })
 	return svc
 }
 
@@ -137,7 +137,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 		}
 		svc, err = portablepython.NewService(ctx, cfg)
 		testutil.FailErr(t, "open portable Python service", err)
-		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
+		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(ctx))) })
 	} else if bundledpython.Required() {
 		bundledpython.Missing(t, false, err)
 	}
