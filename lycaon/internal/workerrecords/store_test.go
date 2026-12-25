@@ -224,16 +224,10 @@ func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 	f.settle(t, "job-2", "")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-2-again"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local"})
 	wantErr(t, "a job in two rounds", err, workerrecords.ErrJobHasRound)
-	if workerrecords.AdmissionRefused(err) {
-		t.Fatal("a refused second round says that its job has none, which would end the first")
-	}
 	insertSession(t, f.db, "foreign-child", otherSession)
 	f.insertJob(t, "job-foreign", otherSession, "foreign-child", "pending")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-foreign"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-foreign", ExecutionTarget: "local"})
 	wantErr(t, "another session's job", err, workerrecords.ErrJobBinding)
-	if !workerrecords.AdmissionRefused(err) {
-		t.Fatal("a refused job that has no round stays queued")
-	}
 	f.insertJob(t, "job-sibling", coordSession, "", "pending")
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-range"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-sibling", ExecutionTarget: "local", InstructionFirstSeq: 1, InstructionLastSeq: 9})
 	wantErr(t, "instructions not yet written", err, workerrecords.ErrInvalidRound)

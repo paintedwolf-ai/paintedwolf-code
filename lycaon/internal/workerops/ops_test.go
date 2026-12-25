@@ -820,3 +820,18 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
 	}
 }
+
+// Canceling a job ends its round, so a job that already has one is left alone.
+func TestInstructLeavesTheRoundOfAnotherInstructionAlone(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(context.Context, workerops.RoundJob) (string, string, error) {
+		return "job-1", "local", nil
+	})
+	if !errors.Is(err, workerrecords.ErrJobHasRound) {
+		t.Fatalf("instruction on a job with a round = %v, want ErrJobHasRound", err)
+	}
+	if len(f.released) != 0 || len(f.canceled) != 0 {
+		t.Fatalf("released %v and canceled %v, want neither", f.released, f.canceled)
+	}
+}

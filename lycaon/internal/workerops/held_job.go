@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,14 +25,14 @@ type HeldJobs interface {
 
 // StartHeldJob records what ties a held job to its worker and then lets it
 // start. A job that is refused its record or its start is canceled: nothing
-// else would ever end it.
+// else would ever end it. A job that already has a round is that round's.
 func StartHeldJob(ctx context.Context, jobs HeldJobs, jobID string, record func() error) error {
 	err := record()
 	if err == nil {
 		err = jobs.ReleaseAdmitted(ctx, jobID)
 	}
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, workerrecords.ErrJobHasRound) {
+		return err
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heldJobCleanupTimeout)
 	defer cancel()

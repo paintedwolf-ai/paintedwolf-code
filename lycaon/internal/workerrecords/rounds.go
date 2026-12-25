@@ -157,19 +157,8 @@ func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID,
 	return s.admitRoundWithQueries(ctx, s.q.WithTx(tx), actor, opID, workerID, spec)
 }
 
-// AdmissionRefused reports an admission the records turned down, so the round
-// was not recorded and its job has none. A storage error does not say that.
-func AdmissionRefused(err error) bool {
-	var moved *RoundMovedError
-	if errors.As(err, &moved) {
-		return true
-	}
-	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrJobBinding)
-}
-
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
-	// Every later refusal says that the job has no round.
+	// Every later refusal leaves the job without a round.
 	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
 		return RoundReceipt{}, ErrJobHasRound
 	} else if !db.IsNoRows(err) {
