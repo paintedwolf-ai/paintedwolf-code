@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/planrows"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -134,9 +136,13 @@ func labels(s progress.Snapshot) []string {
 	return out
 }
 
+// reason is the refusal of a row, as one that the agent gets a sentence for.
 func reason(err error) string {
 	var refused *recordrelations.RequestInvalidError
 	if errors.As(err, &refused) {
+		if _, unexplained := toolhost.DatabaseStop(shell.PlanInvalid, refused, shell.Result{}).Data["plan_reason"]; unexplained {
+			return "without an explanation: " + refused.Reason
+		}
 		return refused.Reason
 	}
 	return ""

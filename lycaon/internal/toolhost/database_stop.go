@@ -2,10 +2,12 @@ package toolhost
 
 import (
 	"errors"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -33,6 +35,23 @@ var changeRefusals = map[recordrelations.WriteRefusalReason]string{
 	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
 	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
 	recordcommits.ReasonStopped:               "change_after_stop",
+
+	recordrelations.ReasonResultUnknown:                                    "change_row_unknown",
+	recordrelations.WriteRefusalReason(progress.WriteItemUnknown):          "change_row_unknown",
+	recordrelations.WriteRefusalReason(progress.WriteLabelInvalid):         "change_value_refused",
+	recordrelations.WriteRefusalReason(progress.WriteCheckInvalid):         "change_value_refused",
+	recordrelations.WriteRefusalReason(progress.WriteStaleBasis):           "change_from_old_rows",
+	recordrelations.WriteRefusalReason(progress.WriteReportTurn):           "change_on_report_turn",
+	recordrelations.WriteRefusalReason(progress.WriteTooManyRows):          "change_too_many_items",
+	recordrelations.WriteRefusalReason(progress.WriteNoOpenItem):           "change_without_open_item",
+	recordrelations.WriteRefusalReason(progress.WritePendingAfterOptional): "change_pending_after_optional",
+	recordrelations.WriteRefusalReason(progress.WriteNoWorkflow):           "change_without_workflow",
+}
+
+// changeLimits holds the numbers that the sentence of a reason names.
+var changeLimits = map[recordrelations.WriteRefusalReason]map[string]any{
+	recordrelations.WriteRefusalReason(progress.WriteTooManyRows):  {"max_rows": progress.MaxAuthorProgressRows},
+	recordrelations.WriteRefusalReason(progress.WriteLabelInvalid): {"max_chars": progress.MaxAuthorLabelRunes},
 }
 
 // DatabaseStop attributes only this invocation. No replay or target is
@@ -163,8 +182,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				}
 			}
 			if invalid.Reason != "" {
-				if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
+				reason := recordrelations.WriteRefusalReason(invalid.Reason)
+				if fact, ok := changeRefusals[reason]; ok {
 					data[fact] = true
+					maps.Copy(data, changeLimits[reason])
 				} else {
 					data["plan_reason"] = invalid.Reason
 				}

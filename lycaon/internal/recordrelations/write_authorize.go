@@ -74,6 +74,8 @@ const (
 	// A service refuses a changed worker that is gone, and a bound below zero.
 	ReasonWorkerNotFound      WriteRefusalReason = "worker_not_found"
 	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
+	// ReasonResultUnknown is a result that this session has no worker for.
+	ReasonResultUnknown WriteRefusalReason = "result_unknown"
 )
 
 // WriteAttempt is one row a statement wants to write. Policy lives on Reach;

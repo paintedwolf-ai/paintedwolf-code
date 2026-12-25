@@ -131,7 +131,7 @@ func acknowledged(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, r rec
 	}
 	at := slices.IndexFunc(results, func(w workerrecords.WorkerResultRow) bool { return w.ResultID != "" })
 	if at < 0 {
-		return workerrecords.WorkerResultRow{}, &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: "result_unknown", RowID: id}
+		return workerrecords.WorkerResultRow{}, &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonResultUnknown), RowID: id}
 	}
 	return results[at], nil
 }
