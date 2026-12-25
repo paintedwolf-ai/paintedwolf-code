@@ -13,16 +13,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 )
 
 func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *ToolResponse) {
 	t.Helper()
 	image, err := DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("required guest image unavailable: %v", err)
-		}
-		t.Skip("staged portable Python image unavailable")
+		bundledpython.Missing(t, false, err)
 	}
 	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
