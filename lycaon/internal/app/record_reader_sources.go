@@ -298,6 +298,8 @@ type appReviewSource struct {
 	roots       []projectroot.RootRef
 	// readable is the reader's path filter for one root.
 	readable func(projectroot.RootRef) sourcerelations.Readable
+	// scanFolder is the canonical folder a scan read, or "" for a scan that is gone.
+	scanFolder func(ctx context.Context, scanID string) (string, error)
 }
 
 func (s appReviewSource) listAllBindings(ctx context.Context, runID, phase string) ([]reviewcoverage.Binding, error) {
@@ -423,18 +425,16 @@ func (p *reviewPathPlaces) scanRoot(ctx context.Context, scanID string) (string,
 		return root, nil
 	}
 	root := "scan " + scanID
-	if coverage := p.source.assignments.Coverage; coverage != nil && coverage.Inventory != nil {
-		scan, err := coverage.Inventory.Scan(ctx, scanID)
+	if p.source.scanFolder != nil {
+		folder, err := p.source.scanFolder(ctx, scanID)
 		if err != nil {
 			return "", err
 		}
-		if scan != nil {
-			i := slices.IndexFunc(p.source.roots, func(ref projectroot.RootRef) bool {
-				return !ref.Outside && ref.ID != "" && scanRootPath(ref.Path) == scan.CanonicalPath
-			})
-			if i >= 0 {
-				root = p.source.roots[i].ID
-			}
+		i := slices.IndexFunc(p.source.roots, func(ref projectroot.RootRef) bool {
+			return folder != "" && !ref.Outside && ref.ID != "" && scanRootPath(ref.Path) == folder
+		})
+		if i >= 0 {
+			root = p.source.roots[i].ID
 		}
 	}
 	p.scanRoots[scanID] = root
@@ -473,7 +473,7 @@ func (p *reviewPathPlaces) place(ctx context.Context, fact reviewcoverage.Fact, 
 		scanned = append(scanned, root)
 	}
 	folders = append(folders, scanned...)
-	rootID, rel := resolveReviewPathRoot(raw, folders, p.source.roots)
+	rootID, rel := resolveReviewPathRoot(fact, raw, folders, p.source.roots)
 	if rel == "" {
 		return coordinationrecords.ReviewPath{Path: raw, Withheld: true}, nil
 	}
@@ -544,10 +544,15 @@ func projectReviewBindingSubject(ctx context.Context, binding reviewcoverage.Bin
 	}, nil
 }
 
-// resolveReviewPathRoot binds a review fact path to its root. A bare path
-// belongs to the one root all of folders name, or to none.
-func resolveReviewPathRoot(raw string, folders []string, roots []projectroot.RootRef) (rootID, rel string) {
-	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
+// resolveReviewPathRoot binds a review fact path to its root. Only workers write
+// labels: a fact of scans alone has none. A bare path belongs to the one root all
+// of folders name, or to none.
+func resolveReviewPathRoot(fact reviewcoverage.Fact, raw string, folders []string, roots []projectroot.RootRef) (rootID, rel string) {
+	bind := projectroot.BindRecordedPath
+	if len(fact.Scans) > 0 && len(fact.Tasks) == 0 {
+		bind = projectroot.BindUnlabeledPath
+	}
+	rootID, rel, bare := bind(roots, raw)
 	if !bare {
 		return rootID, rel
 	}

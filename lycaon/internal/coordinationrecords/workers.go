@@ -3,7 +3,6 @@ package coordinationrecords
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -291,11 +290,6 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			}
 			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
 			inReach := d.VisibleRoots == nil || projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw)
-			if filepath.Clean(raw) == "." {
-				// The task's folder itself.
-				rootID, rel = taskRootID, "."
-				inReach = d.VisibleRoots == nil || taskRootID == "" || d.VisibleRoots[taskRootID]
-			}
 			if !inReach {
 				hidden = true
 				continue

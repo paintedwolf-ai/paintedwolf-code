@@ -277,16 +277,6 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 	return out, nil
 }
 
-type stubScanInventory map[string]*api.CodeScan
-
-func (s stubScanInventory) RunScans(context.Context, string) ([]api.CodeScan, error) {
-	return nil, nil
-}
-
-func (s stubScanInventory) Scan(_ context.Context, id string) (*api.CodeScan, error) {
-	return s[id], nil
-}
-
 // TestAppReviewSourceRootProjectionCandidateAndKeyedLookup exercises
 // appReviewSource and resolveReviewPathRoot:
 //   - binds paths through canonical projectroot owner and positive task bindings;
@@ -317,7 +307,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		{{ID: "root-vis", Label: "vis", Path: childDir}, {ID: "root-parent", Label: "parent", Path: parentDir}},
 	}
 	for i, roots := range orders {
-		gotRoot, gotRel := resolveReviewPathRoot(childFile, nil, roots)
+		gotRoot, gotRel := resolveReviewPathRoot(reviewcoverage.Fact{}, childFile, nil, roots)
 		if gotRoot != "root-vis" || gotRel != "main.go" {
 			t.Fatalf("overlapping root order %d: got (%q, %q), want (root-vis, main.go)", i, gotRoot, gotRel)
 		}
@@ -384,10 +374,6 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 	byID[targetBinding.ID] = targetBinding
 
 	assigns := &workflowreview.Assignments{
-		Coverage: &workflowreview.Coverage{Inventory: stubScanInventory{
-			"scan-vis": {ID: "scan-vis", CanonicalPath: scanRootPath(childDir)},
-			"scan-hid": {ID: "scan-hid", CanonicalPath: scanRootPath(hidDir)},
-		}},
 		Runs:    stubWorkflowRunRepo{run: run},
 		Records: stubReviewAssignmentsRepo{bindings: bindings, byID: byID},
 		WorkerTasks: func(_ context.Context, _ string) ([]api.WorkerTask, error) {
@@ -411,6 +397,9 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			return func(context.Context) (func(string) bool, error) {
 				return func(rel string) bool { return rel != "denied.go" }, nil
 			}
+		},
+		scanFolder: func(_ context.Context, id string) (string, error) {
+			return map[string]string{"scan-vis": scanRootPath(childDir), "scan-hid": scanRootPath(hidDir)}[id], nil
 		},
 	}
 	allAssigns, err := revSrc.Assignments(ctx, "sess-coord")

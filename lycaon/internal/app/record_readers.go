@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/boards"
+	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -35,13 +36,14 @@ type recordReaders struct {
 	boards    *boards.Runtime
 	security  *security.Runtime
 	workflows *workflows.Runtime
+	scanning  *scanning.Runtime
 	costs     cost.CostTracker
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
-		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
+		boards: b.boards, security: b.security, workflows: b.workflows, scanning: b.scanning, costs: b.providers.Costs,
 	}
 }
 
@@ -196,13 +198,17 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 			}
 		}
 		if r.workflows.Manager != nil && r.workflows.Manager.Assignments != nil {
-			deps.Reviews = appReviewSource{
+			reviews := appReviewSource{
 				assignments: r.workflows.Manager.Assignments,
 				roots:       tctx.Source.Roots,
 				readable: func(root projectroot.RootRef) sourcerelations.Readable {
 					return rootReadable(r.host, tctx, root)
 				},
 			}
+			if r.scanning != nil && r.scanning.Store != nil {
+				reviews.scanFolder = r.scanning.Store.Reads.Folder
+			}
+			deps.Reviews = reviews
 		}
 	}
 	coordinationrecords.Bind(readers, deps)
