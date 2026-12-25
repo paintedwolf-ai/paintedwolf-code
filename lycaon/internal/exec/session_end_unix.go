@@ -72,7 +72,8 @@ type sessionEnd struct {
 	// known members stay known by incarnation, whatever session they move to.
 	known   []osprocess.Incarnation
 	refused map[osprocess.Incarnation]error
-	killed  []osprocess.Incarnation
+	// asked took a request to exit, killed a SIGKILL.
+	asked, killed []osprocess.Incarnation
 	// halted is the keeper that was sent SIGSTOP.
 	halted osprocess.Incarnation
 	// unlisted says why the last listing failed, unproven whom the last listing
@@ -153,18 +154,14 @@ func (e *sessionEnd) giveUp() {
 	e.signalAll(e.live(), syscall.SIGKILL)
 }
 
-// finishing reports whether a member asked to exit may still be running. A
-// member it has not seen before is asked now, and no member is asked twice: many
-// programs take a second request as an order to drop their work.
+// finishing reports whether a member asked to exit may still be running. Whoever
+// was not asked before is asked now, and no member twice: many programs take a
+// second request as an order to drop their work.
 func (e *sessionEnd) finishing() bool {
+	keeper, kept := e.keeper(e.live())
+	listed := !e.held && !kept || e.list(keeper)
 	members := e.live()
-	keeper, kept := e.keeper(members)
-	if !e.held && !kept {
-		return len(members) > 0
-	}
-	asked := len(e.known)
-	listed := e.list(keeper)
-	e.signalAll(slices.Clone(e.known[asked:]), syscall.SIGTERM)
+	e.signalAll(slices.DeleteFunc(members, func(inc osprocess.Incarnation) bool { return slices.Contains(e.asked, inc) }), syscall.SIGTERM)
 	return !listed || len(e.live()) > 0
 }
 
@@ -243,8 +240,8 @@ func (e *sessionEnd) mayRun(inc osprocess.Incarnation) bool {
 	return e.ops.phase(inc).MayRun()
 }
 
-// list adds the session's members if the listing counts, and reports whether the
-// process table could be read. Members of an incomplete listing count as well.
+// list adds the session's members if the listing counts, and reports whether it
+// does and is complete. Members of an incomplete listing count as well.
 func (e *sessionEnd) list(keeper osprocess.Incarnation) bool {
 	members, err := e.ops.sessionMembers(e.leader.PID)
 	reserved := e.held || e.ops.inSession(keeper, e.leader.PID)
@@ -258,7 +255,7 @@ func (e *sessionEnd) list(keeper osprocess.Incarnation) bool {
 	if reserved || err != nil {
 		e.unlisted = err
 	}
-	return err == nil
+	return err == nil && reserved
 }
 
 func (e *sessionEnd) signalAll(members []osprocess.Incarnation, sig syscall.Signal) {
@@ -272,7 +269,13 @@ func (e *sessionEnd) signal(inc osprocess.Incarnation, sig syscall.Signal) {
 	if errors.Is(err, syscall.EPERM) {
 		e.refused[inc] = fmt.Errorf("stop process %d: %w", inc.PID, err)
 	}
-	if err == nil && sig == syscall.SIGKILL {
+	if err != nil {
+		return
+	}
+	switch sig {
+	case syscall.SIGTERM:
+		e.asked = appendIncarnation(e.asked, inc)
+	case syscall.SIGKILL:
 		e.killed = appendIncarnation(e.killed, inc)
 	}
 }

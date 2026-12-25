@@ -3,7 +3,10 @@
 package session
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -94,6 +98,52 @@ func TestFailedScratchMigrationProtectsLegacyAndDestination(t *testing.T) {
 	for _, path := range []string{legacy.Scratch, legacy.Output, destination} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed migration lost %q: %v", path, err)
+		}
+	}
+}
+
+// Whoever deletes a chat or a project gets that at the first try. A program that
+// could not be ended keeps only the scratch folder of its own chat.
+func TestADeletedChatLeavesOnlyTheScratchThatAProgramMayUse(t *testing.T) {
+	for name, remove := range map[string]func(*testing.T, scratchFixture){
+		"chat": func(t *testing.T, f scratchFixture) {
+			testutil.FailErr(t, "delete the chat", f.mgr.Chats.Delete(t.Context(), f.root.ID))
+		},
+		"project": func(t *testing.T, f scratchFixture) {
+			testutil.FailErr(t, "stop the project", f.mgr.ProjectControl.StopProjectBackground(t.Context(), f.root.ProjectID))
+			testutil.FailErr(t, "delete its chats", f.mgr.Chats.RetireForProjectDelete(t.Context(), f.root.ProjectID, nil))
+		},
+	} {
+		for _, complete := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/its programs ended %t", name, complete), func(t *testing.T) {
+				f := newScratchFixture(t)
+				used, other := f.toolContext(t, f.root).Host.SessionScratchDir, f.toolContext(t, f.worker).Host.SessionScratchDir
+				registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+				t.Cleanup(func() { _ = registry.Lifecycle.Close(context.WithoutCancel(t.Context())) })
+				f.mgr.SetBackgroundRegistry(registry)
+				_, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+					SessionID: f.root.ID, ProjectID: f.root.ProjectID, CommandLine: "job", Cwd: used, Continued: true,
+					Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+						<-ctx.Done()
+						if complete {
+							return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
+						}
+						return bgprocess.ProgramJobResult{ExitCode: -1}, fmt.Errorf("stop the job: %w", exec.ErrStopIncomplete)
+					},
+				})
+				testutil.FailErr(t, "start a job", err)
+
+				remove(t, f)
+				if _, err := f.store.Sessions.Get(t.Context(), f.root.ID); !errors.Is(err, store.ErrSessionNotFound) {
+					t.Errorf("the deleted chat reads as %v", err)
+				}
+				if _, err := os.Stat(used); errors.Is(err, os.ErrNotExist) != complete {
+					t.Errorf("its scratch folder reads as %v", err)
+				}
+				if _, err := os.Stat(other); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the scratch folder of a chat without a program reads as %v", err)
+				}
+			})
 		}
 	}
 }

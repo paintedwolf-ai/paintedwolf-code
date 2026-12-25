@@ -36,7 +36,16 @@ func StartDetached(cmd *exec.Cmd, grace time.Duration) (*Detached, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	leader, _ := osprocess.IncarnationOf(cmd.Process.Pid)
+	leader, ok := platformOps().incarnationOf(cmd.Process.Pid)
+	if !ok {
+		// Stop could not signal it, but its process handle still reaches it.
+		err := errors.New("the started program cannot be identified")
+		if killErr := cmd.Process.Kill(); killErr != nil {
+			return nil, errors.Join(err, killErr)
+		}
+		_ = cmd.Wait()
+		return nil, err
+	}
 	started := &Detached{cmd: cmd, leader: leader, grace: grace, exited: make(chan error, 1), done: make(chan struct{}),
 		observed: make(chan struct{}), reapAllowed: make(chan struct{}), signalGroup: procsignal.SignalGroup}
 	go started.wait()

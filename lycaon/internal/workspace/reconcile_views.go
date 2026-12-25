@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -173,8 +175,23 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 
 // RecoverWorkerViews runs once at engine startup, before any worker can run: it settles every
 // recorded mount and writer left by an earlier process, preserves interrupted work and marks
-// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine.
+// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine: its
+// report holds it, and the reports count beside an error too. The programs of every folder are ended
+// first, so that no later failure leaves one running.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
+	trees, treesErr := ListJobTrees(ctx, m.branchRoot)
+	reports := m.endLeftPrograms(ctx, trees)
+	held := make(map[string]struct{}, len(reports))
+	for _, report := range reports {
+		held[report.WorkerID] = struct{}{}
+	}
+	recorded, recordedErr := m.recoverRecordedViews(ctx, held)
+	offerErr := m.offerMaterializedBranchesForRecovery(ctx, trees, held)
+	return append(reports, recorded...), errors.Join(treesErr, recordedErr, offerErr)
+}
+
+// recoverRecordedViews settles the views of every worker that is not held already.
+func (m *Manager) recoverRecordedViews(ctx context.Context, held map[string]struct{}) ([]recovery.WorkerRuntimeReport, error) {
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
 		return nil, nil
@@ -183,7 +200,11 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	if err != nil {
 		return nil, err
 	}
-	refused := make(map[string]struct{}, len(reports))
+	reports = slices.DeleteFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
+		_, skip := held[report.WorkerID]
+		return skip
+	})
+	refused := maps.Clone(held)
 	for _, report := range reports {
 		refused[report.WorkerID] = struct{}{}
 	}
@@ -220,7 +241,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		logWorkerRecovery(ctx, report)
 		reports = append(reports, report)
 	}
-	return reports, m.offerMaterializedBranchesForRecovery(ctx)
+	return reports, nil
 }
 
 func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport) {

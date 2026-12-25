@@ -103,12 +103,12 @@ func TestAnIncompleteStopRecordsThePrograms(t *testing.T) {
 			testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
 			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
 			var mu sync.Mutex
-			var recorded []int
+			var recorded []osprocess.Incarnation
 			plan := HostLaunch("exec test")
-			plan.RecordStart = func(pid int) error {
+			plan.RecordStart = func(first osprocess.Incarnation) error {
 				mu.Lock()
 				defer mu.Unlock()
-				recorded = append(recorded, pid)
+				recorded = append(recorded, first)
 				return nil
 			}
 			reported := filepath.Join(dir, "program.pid")
@@ -133,8 +133,8 @@ func TestAnIncompleteStopRecordsThePrograms(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if !slices.Contains(recorded, program.PID) {
-				t.Errorf("recorded %v, want program %d among them", recorded, program.PID)
+			if !slices.Contains(recorded, program) {
+				t.Errorf("recorded %v, want program %v among them", recorded, program)
 			}
 		})
 	}

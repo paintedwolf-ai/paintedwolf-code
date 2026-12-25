@@ -36,6 +36,18 @@ func settleRecordedProcesses(ctx context.Context, c *Coordinator, ident MountIde
 	return rec, nil
 }
 
+// EndWorkerPrograms ends the recorded writers of each view of a worker. It leaves the
+// views as they are, so a worker whose view cannot be recovered runs nothing either.
+func (c *Coordinator) EndWorkerPrograms(ctx context.Context, workerID string) error {
+	idents, err := c.ListMountIdentities(workerID)
+	errs := []error{err}
+	for _, ident := range idents {
+		_, err := settleRecordedProcesses(ctx, c, ident)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 func settleRecordedMount(ctx context.Context, c *Coordinator, ident MountIdentityRecord) error {
 	_, err := reconcileRecordedMount(ctx, c, ident)
 	return err

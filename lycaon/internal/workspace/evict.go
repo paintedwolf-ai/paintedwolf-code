@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 
@@ -19,6 +18,16 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 	if err != nil {
 		return err
 	}
+	return evictUnusedBranch(ctx, branchRoot, func() error { return removeEvictedTree(ctx, branchRoot) })
+}
+
+// evictUnusedBranch runs evict for a branch that nobody reads, with the device
+// locked, once its programs have ended. They are ended before that lock is taken,
+// which every other branch and upload of the device needs.
+func evictUnusedBranch(ctx context.Context, branchRoot string, evict func() error) error {
+	if err := endUnreadBranch(ctx, branchRoot); err != nil {
+		return err
+	}
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
@@ -27,7 +36,23 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 		return err
 	}
 	defer releaseUse()
-	return removeEvictedTree(ctx, branchRoot)
+	if err := refuseUsedBranch(branchRoot); err != nil {
+		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
+	}
+	return evict()
+}
+
+// endUnreadBranch ends the programs of a branch, unless somebody reads it.
+func endUnreadBranch(ctx context.Context, branchRoot string) error {
+	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+	if err != nil {
+		return err
+	}
+	defer releaseUse()
+	if err := endBranchWriters(ctx, branchRoot); err != nil {
+		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
+	}
+	return nil
 }
 
 // removeEvictedTree requires the caller's exclusive use lease.
@@ -37,9 +62,6 @@ func removeEvictedTree(ctx context.Context, branchRoot string) error {
 		return err
 	}
 	defer releaseProvision()
-	if err := errors.Join(endBranchWriters(ctx, branchRoot), RefuseMountedBranch(branchRoot)); err != nil {
-		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
-	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {

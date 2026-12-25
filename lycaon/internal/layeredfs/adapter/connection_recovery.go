@@ -39,8 +39,13 @@ func CurrentProcessIdentity(pid int) (ProcessIdentity, error) {
 	if !ok {
 		return ProcessIdentity{}, fmt.Errorf("adapter: process %d has no readable start time", pid)
 	}
+	return IdentityOf(incarnation), nil
+}
+
+// IdentityOf is the durable form of a process identified in this boot.
+func IdentityOf(incarnation osprocess.Incarnation) ProcessIdentity {
 	boot, _ := osprocess.BootID()
-	return ProcessIdentity{PID: incarnation.PID, Started: incarnation.Start, BootID: boot}, nil
+	return ProcessIdentity{PID: incarnation.PID, Started: incarnation.Start, BootID: boot}
 }
 
 // Ended requires positive evidence that the recorded process is gone. A record from

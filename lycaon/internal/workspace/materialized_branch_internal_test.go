@@ -3,8 +3,10 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -420,6 +422,36 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 	}
 	if bare := withIndexFacts(t.Context(), "", []adapter.RootGrant{{RootID: "primary", SourcePath: source}}); bare[0].Estimate != nil {
 		t.Fatalf("no project should mean no facts: %+v", bare[0].Estimate)
+	}
+}
+
+// A copied folder is offered for reopening only once the programs started there are
+// known to have ended, and its worker is held until then.
+func TestAFolderIsOfferedOnlyWithoutPrograms(t *testing.T) {
+	branches := t.TempDir()
+	first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	for _, known := range []bool{true, false} {
+		binding, err := first.CreateWorkerWorkspace(t.Context(), materializedSource(t), fmt.Sprintf("job-known-%t", known))
+		testutil.FailErr(t, "create", err)
+		if !known {
+			testutil.FailErr(t, "damage the record of its programs", os.WriteFile(branchWritersPath(binding.Root), []byte("{"), 0o600))
+		}
+		releaseBranchClaimState(binding.Root)
+		sharedBranchViews.Delete(filepath.Clean(binding.Root))
+		reports, err := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil).RecoverWorkerViews(t.Context())
+		testutil.FailErr(t, "start the next engine", err)
+		held := slices.ContainsFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
+			return report.WorkerID == binding.ID && !report.Deletable()
+		})
+		branchClaimsMu.RLock()
+		_, offered := branchClaimStates[filepath.Clean(binding.Root)]
+		branchClaimsMu.RUnlock()
+		if offered != known || held == known {
+			t.Errorf("programs known %t: the folder is offered %t and its worker held %t", known, offered, held)
+		}
+		if !first.ProgramsLeft(binding.ID, binding.Root) != known {
+			t.Errorf("programs known %t: the worker's record says otherwise", known)
+		}
 	}
 }
 

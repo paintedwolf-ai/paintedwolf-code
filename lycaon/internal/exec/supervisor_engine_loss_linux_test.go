@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -97,15 +98,20 @@ func TestSupervisorEngineSIGKILLRemovesOnlyItsOwnCommands(t *testing.T) {
 }
 
 // Without an engine nobody hears what a supervisor could not end. It stays until
-// that has ended, and the companion keeps the directories as long as it does.
+// that has ended, and the companion keeps the directories as long as it does. So it
+// does when the engine goes before it has taken the supervisor's last report.
 func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
 	const program = `echo $$; exec tail -f "$FAILS/ready"`
 	for name, script := range map[string]string{
 		"a program with a session of its own": "setsid sh -c '" + program + "' & wait",
 		"the command itself":                  program,
 	} {
-		for _, way := range []string{stopRefused, stopIgnored} {
-			t.Run(name+"/"+way, func(t *testing.T) {
+		for _, fault := range []struct {
+			way      string
+			reported bool
+		}{{way: stopRefused}, {way: stopIgnored}, {way: stopRefused, reported: true}} {
+			way := fault.way
+			t.Run(fmt.Sprintf("%s/%s/after its report %t", name, way, fault.reported), func(t *testing.T) {
 				t.Parallel()
 				dir, scratch := filepath.Join(t.TempDir(), way), filepath.Join(t.TempDir(), "scratch")
 				testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o700))
@@ -120,8 +126,11 @@ func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
 				testutil.FailErr(t, "pipe the command's output", err)
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 				testutil.FailErr(t, "start supervisor", cmd.Start())
-				_, _, err = supervisorLaunch(cmd)
-				testutil.FailErr(t, "launch", err)
+				value, _ := supervisorStarts.LoadAndDelete(cmd)
+				start := value.(supervisorStart)
+				testutil.FailErr(t, "close the supervisor's end of its reports", start.write.Close())
+				reports := json.NewDecoder(start.read)
+				testutil.FailErr(t, "launch", reports.Decode(&supervisorLaunchResult{}))
 				supervisor, ok := osprocess.IncarnationOf(cmd.Process.Pid)
 				lines := bufio.NewScanner(out)
 				if !ok || !lines.Scan() {
@@ -136,6 +145,12 @@ func TestSupervisorOutlivesEveryProgramOnceTheEngineIsGone(t *testing.T) {
 				}
 				defer func() { _ = procsignal.Signal(inc, syscall.SIGKILL) }()
 
+				if fault.reported {
+					testutil.FailErr(t, "tell the supervisor to end", cmd.Process.Signal(syscall.SIGUSR2))
+					if left := supervisorLeft(reports); !slices.Contains(leftPrograms(left), inc) {
+						t.Fatalf("the supervisor reported %v", left)
+					}
+				}
 				cleanup() // the engine's end of the lifetime pipe closes
 				reapLines(fmt.Sprintf("+s%d:%d\n", supervisor.PID, supervisor.Start), "+d"+scratch+"\n")
 				if _, err := os.Stat(scratch); err != nil {

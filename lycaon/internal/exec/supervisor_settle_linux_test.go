@@ -167,21 +167,58 @@ func TestSupervisorLaunchReportReachesTheParent(t *testing.T) {
 	}
 }
 
-func TestAwaitEngineLossFollowsTheLifetimePipe(t *testing.T) {
-	read, write, err := os.Pipe()
-	testutil.FailErr(t, "open lifetime pipe", err)
-	gone := awaitEngineLoss(read)
-	runtime.Gosched()
-	select {
-	case <-gone:
-		t.Fatal("reported engine loss while the engine held the pipe")
-	default:
+// A supervisor's report may name only some of the programs that it left, so the
+// companion goes on looking after every incomplete one.
+func TestTheCompanionForgetsASupervisorOnlyWithACompleteReport(t *testing.T) {
+	for name, left := range map[string]error{
+		"it left nobody":         nil,
+		"it named a program":     &unended{cause: syscall.EPERM, programs: []osprocess.Incarnation{{PID: os.Getpid(), Start: 1}}},
+		"it could not name them": &unended{cause: syscall.EMFILE},
+		"it sent no report":      io.EOF,
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := newRunGuard(ProcessPriorityNormal)
+			testutil.FailErr(t, "newRunGuard", err)
+			guard, forgotten := raw.(*unixGuard), false
+			guard.supervised, guard.reaped, guard.launchLeft = true, true, left
+			guard.untrack = func() { forgotten = true }
+			if err := guard.release(); errors.Is(err, ErrStopIncomplete) != (left != nil) || forgotten != (left == nil) {
+				t.Errorf("the release returned %v and the companion forgot the supervisor: %t", err, forgotten)
+			}
+		})
 	}
-	_ = write.Close()
-	select {
-	case <-gone:
-	case <-t.Context().Done():
-		t.Fatal("engine loss was not observed")
+}
+
+func TestTheLifetimePipeTellsAnAnswerFromALoss(t *testing.T) {
+	for _, answers := range []bool{true, false} {
+		read, write, err := os.Pipe()
+		testutil.FailErr(t, "open lifetime pipe", err)
+		taken, gone := watchEngine(read)
+		runtime.Gosched()
+		select {
+		case <-taken:
+			t.Fatal("reported an answer that the engine did not give")
+		case <-gone:
+			t.Fatal("reported engine loss while the engine held the pipe")
+		default:
+		}
+		if answers {
+			_, err := write.Write([]byte{1})
+			testutil.FailErr(t, "answer", err)
+		}
+		_ = write.Close()
+		select {
+		case <-taken:
+			if !answers {
+				t.Error("an engine that is gone reads as an answer")
+			}
+		case <-gone:
+			if answers {
+				t.Error("an answer reads as an engine that is gone")
+			}
+		case <-t.Context().Done():
+			t.Fatal("the supervisor learned nothing")
+		}
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 type windowsGuard struct {
@@ -62,7 +64,7 @@ func (g *windowsGuard) terminate(cmd *exec.Cmd) {
 	g.kill(cmd)
 }
 
-func (g *windowsGuard) onStarted(cmd *exec.Cmd, record func(pid int) error) error {
+func (g *windowsGuard) onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error {
 	if g == nil || g.job == 0 || cmd == nil || cmd.Process == nil {
 		return nil
 	}
@@ -74,10 +76,7 @@ func (g *windowsGuard) onStarted(cmd *exec.Cmd, record func(pid int) error) erro
 	if err := windows.AssignProcessToJobObject(g.job, handle); err != nil {
 		return fmt.Errorf("assign process to job: %w", err)
 	}
-	if record == nil {
-		return nil
-	}
-	return record(cmd.Process.Pid)
+	return recordStarted(cmd, record)
 }
 
 func (g *windowsGuard) wait(cmd *exec.Cmd) error {

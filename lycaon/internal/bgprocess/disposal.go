@@ -199,7 +199,7 @@ func (r *processTable) failStart(proc *Process, cause error) error {
 	r.mu.Lock()
 	reason := proc.reason
 	proc.running, proc.hasExit, proc.exitCode = false, true, -1
-	proc.noteStopLocked(cause)
+	r.noteStopLocked(proc, cause)
 	close(proc.done)
 	r.mu.Unlock()
 	if proc.screen != nil {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -13,13 +14,13 @@ import (
 // durable, so the record always sees no file, and a refused record means the target never runs.
 func TestRecordStartHoldsTheTargetUntilTheProcessIsNamed(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
-	var recorded []int
+	var recorded []osprocess.Incarnation
 	plan := HostLaunch("record start")
-	plan.RecordStart = func(pid int) error {
+	plan.RecordStart = func(first osprocess.Incarnation) error {
 		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("target ran before its record: %v", err)
 		}
-		recorded = append(recorded, pid)
+		recorded = append(recorded, first)
 		return nil
 	}
 	started := 0
@@ -27,7 +28,7 @@ func TestRecordStartHoldsTheTargetUntilTheProcessIsNamed(t *testing.T) {
 		Launch: plan, Started: func(int) { started++ },
 	})
 	testutil.FailErr(t, "run", err)
-	if code != 0 || len(recorded) != 1 || recorded[0] <= 0 || started != 1 {
+	if code != 0 || len(recorded) != 1 || recorded[0].Start <= 0 || started != 1 {
 		t.Fatalf("code=%d recorded=%v started=%d", code, recorded, started)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -39,7 +40,7 @@ func TestRefusedRecordKillsTheProcessBeforeItsTargetRuns(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	refused := errors.New("no record")
 	plan := HostLaunch("record start")
-	plan.RecordStart = func(int) error { return refused }
+	plan.RecordStart = func(osprocess.Incarnation) error { return refused }
 
 	_, _, err := Run(t.Context(), "/bin/sh", []string{"-c", `: > "$0"`, marker}, ExecOpts{Launch: plan})
 	if !errors.Is(err, refused) {

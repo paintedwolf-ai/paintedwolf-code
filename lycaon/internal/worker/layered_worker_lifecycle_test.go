@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -622,6 +623,16 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 	}
 }
 
+// startedAs identifies a started command, which stays in the table until it is waited for.
+func startedAs(t *testing.T, cmd *osexec.Cmd) osprocess.Incarnation {
+	t.Helper()
+	inc, known := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !known {
+		t.Fatalf("process %d has no identity", cmd.Process.Pid)
+	}
+	return inc
+}
+
 // Fixture evidence: the view has no kernel mount, but the process and its settlement are real.
 func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
@@ -632,7 +643,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	go func() { waited <- writer.Wait() }()
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
-	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
+	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, writer)))
 	coordinator := openFixtureRecovery(t, fixture.branches)
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
@@ -657,7 +668,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	for range 3 {
 		ended := osexec.Command("/usr/bin/true")
 		testutil.FailErr(t, "start", ended.Start())
-		testutil.FailErr(t, "record", record(ended.Process.Pid))
+		testutil.FailErr(t, "record", record(startedAs(t, ended)))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
 	identity, _, err := openFixtureRecovery(t, fixture.branches).LoadMountIdentity(task.ID, task.ID)

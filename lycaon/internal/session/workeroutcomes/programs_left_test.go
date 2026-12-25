@@ -30,10 +30,12 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 	testutil.FailErr(t, "load policy", err)
 	for name, tc := range map[string]struct {
 		stop          error
+		recorded      bool // by the folder's own record
 		named, failed bool
 	}{
 		"every program ended":     {},
 		"a program may be left":   {stop: fmt.Errorf("job 1: %w", exec.ErrStopIncomplete), named: true},
+		"a delivery is repeated":  {recorded: true, named: true},
 		"the stop did not settle": {stop: context.Canceled, failed: true},
 	} {
 		for _, status := range []api.WorkerSummaryStatus{api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusNeedsDecision} {
@@ -61,6 +63,7 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 					}})
 				}
 				summaries.SetEvaluation(nil, hints, nil)
+				summaries.SetProgramsLeft(func(*api.WorkerTask) bool { return tc.recorded })
 				_, err = summaries.Append(ctx, parent.ID, SummaryInput{
 					JobID: "job-1", Attempt: 1, ChildSessionID: child.ID, AgentType: "implementer", Status: string(status), Summary: "Done.", ReportEvaluated: true,
 				})

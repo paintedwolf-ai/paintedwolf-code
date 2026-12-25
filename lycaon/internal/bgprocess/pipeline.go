@@ -240,7 +240,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	proc.exitCode = exitCode
 	proc.settledProcesses = settledProcesses
 	proc.failure = failure
-	proc.noteStopLocked(runErr)
+	r.jobs.noteStopLocked(proc, runErr)
 	proc.finishedAt = finishedAt
 	if res != nil && res.TimedOut {
 		proc.reason = TerminationTimedOut

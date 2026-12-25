@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"syscall"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // TerminateGrace is how long a terminated process tree has to exit on its
@@ -16,12 +19,42 @@ const TerminateGrace = 2 * time.Second
 // or could not find out whether it did.
 var ErrStopIncomplete = errors.New("a program of the stopped command may still be running")
 
+// OnlyProgramsLeft reports that err says nothing but that programs may be left:
+// whatever was stopped is settled apart from them.
+func OnlyProgramsLeft(err error) bool {
+	if err == ErrStopIncomplete { //nolint:errorlint // The walk below looks at every link by itself.
+		return true
+	}
+	switch wrapped := err.(type) { //nolint:errorlint // as above
+	case interface{ Unwrap() error }:
+		return OnlyProgramsLeft(wrapped.Unwrap())
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
+		return slices.Contains(causes, ErrStopIncomplete) || // with its cause beside it
+			len(causes) > 0 && !slices.ContainsFunc(causes, func(cause error) bool { return !OnlyProgramsLeft(cause) })
+	}
+	return false
+}
+
 // stopIncomplete marks cause, if there is one, as what a stop left running.
 func stopIncomplete(cause error) error {
 	if cause == nil {
 		return nil
 	}
 	return fmt.Errorf("%w: %w", ErrStopIncomplete, cause)
+}
+
+// recordStarted hands the identity of a started command to record, if there is one.
+// The command has not been collected yet, so its ID names no other process.
+func recordStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error {
+	if record == nil {
+		return nil
+	}
+	first, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		return fmt.Errorf("record process %d: it has no readable start time", cmd.Process.Pid)
+	}
+	return record(first)
 }
 
 // runGuard configures subprocess isolation and tears down process trees on cancel/timeout.
@@ -32,7 +65,7 @@ type runGuard interface {
 	configure(*exec.Cmd)
 	// onStarted takes over a started command and hands its process to record, if
 	// there is one. release hands over what a stop has left running.
-	onStarted(cmd *exec.Cmd, record func(pid int) error) error
+	onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error
 	// wait snapshots surviving session members before reaping the leader. After a
 	// stop it first gives them the rest of TerminateGrace and ends what remains.
 	// Its error is the command's own outcome; release tells what a stop left.

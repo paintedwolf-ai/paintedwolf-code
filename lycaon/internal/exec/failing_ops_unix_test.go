@@ -21,6 +21,8 @@ const (
 	stopRefused  = "stop-is-refused"
 	stopIgnored  = "stop-is-ignored"
 	stopUnlisted = "stop-finds-no-table"
+	// A program that names this one cannot be identified.
+	unidentified = "has-no-identity"
 )
 
 // Every end in this test binary runs on these operations, the re-executed
@@ -40,6 +42,13 @@ func instrumentPlatform() bool {
 			return observed
 		}
 		ops.sessionMembers = failingTable(members)
+		identify := ops.incarnationOf
+		ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+			if argumentsName(osprocess.Incarnation{PID: pid}, unidentified) {
+				return osprocess.Incarnation{}, false
+			}
+			return identify(pid)
+		}
 		ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 			switch {
 			case argumentsName(inc, stopRefused):

@@ -18,6 +18,7 @@ import (
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -46,8 +47,8 @@ func TestAgentSSHBindsFromNetworkStartHookAndCleansUp(t *testing.T) {
 
 	var recordedPID atomic.Int32
 	plan := execpkg.HostLaunch("git")
-	plan.RecordStart = func(pid int) error {
-		recordedPID.Store(int32(pid))
+	plan.RecordStart = func(first osprocess.Incarnation) error {
+		recordedPID.Store(int32(first.PID))
 		return nil
 	}
 

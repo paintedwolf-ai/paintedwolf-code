@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -138,7 +139,7 @@ func TestManagedTempDeclaredAtLaunchPin(t *testing.T) {
 					if configure != nil {
 						configure(tctx)
 					}
-					tctx.Source.RecordViewProcess = func(int) error {
+					tctx.Source.RecordViewProcess = func(osprocess.Incarnation) error {
 						launches.Add(1)
 						return nil
 					}

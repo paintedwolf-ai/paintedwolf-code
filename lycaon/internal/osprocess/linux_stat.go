@@ -17,7 +17,9 @@ type LinuxStat struct {
 	PID       int
 	ParentPID int
 	SessionID int
+	// State is that of the first thread, which can end before the others.
 	State     byte
+	Threads   int
 	StartTime uint64
 	Command   string
 }
@@ -52,11 +54,16 @@ func ParseLinuxStat(raw []byte) (LinuxStat, error) {
 	if err != nil {
 		return LinuxStat{}, err
 	}
+	threads, err := linuxStatNumber(fields[17], strconv.IntSize-1, "threads")
+	if err != nil {
+		return LinuxStat{}, err
+	}
 	start, err := linuxStatNumber(fields[19], 64, "start time")
 	if err != nil {
 		return LinuxStat{}, err
 	}
 	return LinuxStat{PID: int(pid), ParentPID: int(parent), SessionID: int(session), State: fields[0][0], // #nosec G115 -- parsed with strconv.IntSize-1 bits
+		Threads:   int(threads), // #nosec G115 -- as above
 		StartTime: start, Command: string(raw[open+1 : close])}, nil
 }
 

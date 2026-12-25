@@ -18,14 +18,15 @@ func Signal(inc osprocess.Incarnation, sig syscall.Signal) error {
 }
 
 // SignalGroup delivers sig to the process group led by leader under the same
-// conditions as Signal. Once the leader is reaped or replaced, callers must
-// signal surviving members individually.
+// conditions as Signal. It sends by number, so the caller must not have reaped the
+// leader, which until then keeps the number from any other group. Afterwards
+// surviving members are signalled individually.
 func SignalGroup(leader osprocess.Incarnation, sig syscall.Signal) error {
 	return whileHeld(leader, func(int) error { return syscall.Kill(-leader.PID, sig) })
 }
 
-// whileHeld sends once inc is identified. Opening the pidfd before that pins the
-// kernel task_struct, so the PID names no other process until send returns.
+// whileHeld sends once inc is identified. The pidfd is opened before that and keeps
+// naming the same process, whoever gets the PID later.
 func whileHeld(inc osprocess.Incarnation, send func(pidfd int) error) error {
 	if inc.PID <= 0 {
 		return refusal(inc, osprocess.PhaseUnknown)

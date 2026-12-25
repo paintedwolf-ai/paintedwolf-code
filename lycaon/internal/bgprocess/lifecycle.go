@@ -243,11 +243,11 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 	sessionID = strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
 	var stopping []*Process
-	var discard []string
+	var discard []*Process
 	for _, proc := range r.jobs.sessions[sessionID] {
 		if proc.silent {
 			proc.discarded = true
-			discard = append(discard, proc.Handle)
+			discard = append(discard, proc)
 		} else if !stopPromoted || (proc.mode != JobModeAwaited && !proc.continued) {
 			continue
 		}
@@ -257,13 +257,26 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 	}
 	r.jobs.mu.Unlock()
 	left := r.stopAll(ctx, stopping, reason)
-	if ctx.Err() != nil {
-		return left
-	}
-	for _, handle := range discard {
-		r.jobs.remove(sessionID, handle)
+	for _, proc := range discard {
+		r.jobs.mu.Lock()
+		settled := proc.settledLocked()
+		r.jobs.mu.Unlock()
+		if settled { // otherwise the wait was given up, and the next one finds it
+			r.jobs.remove(sessionID, proc.Handle)
+		}
 	}
 	return left
+}
+
+// ProgramsLeft reports whether the stop of any job of a session was incomplete. It
+// still says so once the session's jobs are gone.
+func (r *ProcessLifecycle) ProgramsLeft(sessionID string) bool {
+	if r == nil {
+		return false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	return r.jobs.leftPrograms[strings.TrimSpace(sessionID)]
 }
 
 // StopUnderRoot stops and awaits live background jobs matching handles or running under rootPath.

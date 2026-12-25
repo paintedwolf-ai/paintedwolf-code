@@ -171,3 +171,55 @@ func TestAProgramIsForgottenOnlyWhenItHasEnded(t *testing.T) {
 		t.Errorf("a command that was not stopped reported %v", err)
 	}
 }
+
+// A listing counts only if the session was still reserved after it. When that
+// cannot be told, whom it found is looked for again and not taken for a stranger.
+func TestAListingThatMayNotCountIsRepeated(t *testing.T) {
+	leader, keeper := osprocess.Incarnation{PID: 100, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	started := osprocess.Incarnation{PID: 102, Start: 3}
+	table := newMortalProcesses()
+	table.sessions[keeper] = leader.PID
+	ops := table.companion().sessionOps
+	members, inSession, missed := ops.sessionMembers, ops.inSession, false
+	ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		if table.phases[keeper] == osprocess.PhaseStopped && !missed {
+			table.sessions[started] = leader.PID // before the keeper stopped
+		}
+		return members(sid)
+	}
+	ops.inSession = func(inc osprocess.Incarnation, sid int) bool {
+		if _, there := table.sessions[started]; there && !missed {
+			missed = true
+			return false
+		}
+		return inSession(inc, sid)
+	}
+	if err := ops.newSessionEnd(leader, false, []osprocess.Incarnation{keeper}).run(); err != nil || len(table.sessions) != 0 {
+		t.Errorf("the end returned %v and left %v", err, table.sessions)
+	}
+	if !missed {
+		t.Error("no look at the keeper failed")
+	}
+}
+
+// Whoever stops a command goes on only if its programs alone are what is left.
+func TestOnlyProgramsLeftHidesNoOtherFailure(t *testing.T) {
+	left := stopIncomplete(syscall.EPERM)
+	for name, tc := range map[string]struct {
+		err  error
+		only bool
+	}{
+		"nothing":                   {nil, false},
+		"another failure":           {syscall.ENOSPC, false},
+		"a program":                 {left, true},
+		"the bare mark":             {ErrStopIncomplete, true},
+		"several jobs":              {errors.Join(left, fmt.Errorf("job 2: %w", left)), true},
+		"a wrapped stop":            {fmt.Errorf("cancel worker: %w", errors.Join(left)), true},
+		"a program and a deadline":  {errors.Join(left, syscall.ETIMEDOUT), false},
+		"another failure in a wrap": {fmt.Errorf("cancel worker: %w", errors.Join(left, syscall.ENOSPC)), false},
+	} {
+		if got := OnlyProgramsLeft(tc.err); got != tc.only {
+			t.Errorf("%s: only programs are left: %t, want %t", name, got, tc.only)
+		}
+	}
+}

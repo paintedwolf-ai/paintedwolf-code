@@ -55,3 +55,14 @@ func TestStoppingKeepsTheExitedLeaderUntilItsStubbornChildIsKilled(t *testing.T)
 	}
 	testutil.WaitFor(t, "the group ends", func() bool { return syscall.Kill(-started.PID(), 0) == syscall.ESRCH })
 }
+
+// Nobody could stop a program that has no identity, so it is not started.
+func TestAProgramWithoutAnIdentityDoesNotStayStarted(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "exec sleep 30 # "+unidentified)
+	started, err := StartDetached(cmd, time.Hour)
+	if err == nil {
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		t.Fatalf("program %d started without an identity", started.PID())
+	}
+	waitForProcessGone(t, cmd.Process.Pid)
+}

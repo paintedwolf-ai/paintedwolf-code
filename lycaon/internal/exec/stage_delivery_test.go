@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -48,7 +49,7 @@ func TestNativeStageRequiresConfirmedExecAfterHelperRelease(t *testing.T) {
 	}
 	plan := HostLaunch("failed exec receipt fixture")
 	var starts, prepared, confirmed int
-	plan.RecordStart = func(int) error { starts++; return nil }
+	plan.RecordStart = func(osprocess.Incarnation) error { starts++; return nil }
 	plan.PrepareStage = func(context.Context, int) (confine.ProcessDelivery, error) {
 		prepared++
 		return countedStage(func() { confirmed++ }), nil

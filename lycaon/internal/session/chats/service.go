@@ -94,8 +94,22 @@ func (m *Service) scratchNames(ctx context.Context, ids []string) ([]string, err
 	return names, nil
 }
 
-func (m *Service) removeScratch(ctx context.Context, names []string) {
-	if m.scratch == nil || len(names) == 0 {
+// removeScratch removes the scratch folders of deleted sessions, named in the same
+// order. The folder of a session whose programs may still run stays.
+func (m *Service) removeScratch(ctx context.Context, ids, names []string) {
+	if m.scratch == nil {
+		return
+	}
+	if m.processes != nil {
+		var unused []string
+		for i, name := range names {
+			if !m.processes.Lifecycle.ProgramsLeft(ids[i]) {
+				unused = append(unused, name)
+			}
+		}
+		names = unused
+	}
+	if len(names) == 0 {
 		return
 	}
 	if err := m.scratch.Remove(names...); err != nil {

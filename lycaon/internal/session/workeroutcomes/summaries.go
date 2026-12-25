@@ -164,8 +164,13 @@ func (m *Summaries) completeWorkerSummary(
 	proof := draft.proof
 	// The round's programs end before its record is written, which names what is left.
 	ending := bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted)
-	if err := m.resources.StopPrograms(ending, draft.input.ChildSessionID); err != nil {
-		risk, err := m.programsLeftRisk(err)
+	// A repeated delivery has nothing to stop any more, so the folder's record is asked too.
+	stopErr := m.resources.StopPrograms(ending, draft.input.ChildSessionID)
+	if stopErr == nil && draft.task != nil && m.programsLeft != nil && m.programsLeft(draft.task) {
+		stopErr = exec.ErrStopIncomplete
+	}
+	if stopErr != nil {
+		risk, err := m.programsLeftRisk(stopErr)
 		if err != nil {
 			return "", err
 		}

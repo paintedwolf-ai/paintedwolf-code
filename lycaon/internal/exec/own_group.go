@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // ProcessGroup retains the executor's actual supervisor, native Wait, and tree
@@ -15,7 +16,7 @@ import (
 type ProcessGroup struct {
 	command  *exec.Cmd
 	guard    runGuard
-	record   func(pid int) error
+	record   func(osprocess.Incarnation) error
 	cleanup  func()
 	waitOnce sync.Once
 	done     chan struct{}

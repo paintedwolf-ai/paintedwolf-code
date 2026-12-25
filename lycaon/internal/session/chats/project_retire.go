@@ -59,8 +59,8 @@ func (m *Service) retireSessionForProjectDelete(
 		if m.workers != nil && strings.TrimSpace(id) == strings.TrimSpace(sess.ID) {
 			_ = m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "project deleted")
 		}
-		if err := m.DisposeRuntime(ctx, id); err != nil {
-			return fmt.Errorf("dispose session runtime: %w", err)
+		if err := m.disposeDeleted(ctx, id); err != nil {
+			return err
 		}
 		if m.queue != nil {
 			m.queue.Clear(id)
@@ -70,7 +70,7 @@ func (m *Service) retireSessionForProjectDelete(
 	if err := m.sessionStore.Delete(ctx, sess.ID); err != nil && !errors.Is(err, store.ErrSessionNotFound) {
 		return err
 	}
-	m.removeScratch(ctx, scratchNames)
+	m.removeScratch(ctx, tree, scratchNames)
 	for _, id := range tree {
 		m.Gate.Forget(id)
 	}

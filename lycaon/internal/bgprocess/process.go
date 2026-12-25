@@ -69,11 +69,17 @@ type processRuntimeState struct {
 	stopLeft error
 }
 
-// noteStopLocked keeps what a stop of the job reported as incomplete.
-func (p *Process) noteStopLocked(err error) {
-	if errors.Is(err, exec.ErrStopIncomplete) {
-		p.stopLeft = err
+// noteStopLocked keeps what a stop of the job reported as incomplete, and for its
+// session longer than the job itself.
+func (r *processTable) noteStopLocked(p *Process, err error) {
+	if !errors.Is(err, exec.ErrStopIncomplete) {
+		return
 	}
+	p.stopLeft = err
+	if r.leftPrograms == nil {
+		r.leftPrograms = make(map[string]bool)
+	}
+	r.leftPrograms[p.SessionID] = true
 }
 
 func (p *Process) settledLocked() bool {

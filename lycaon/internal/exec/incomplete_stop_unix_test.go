@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -141,7 +142,7 @@ func startRefused(err error) bool { return errors.Is(err, errStageRefused) }
 // one has started its program. leading stages start before them.
 func brokenPipe(first Stage, run *stoppedRun, leading int, refuse func() error) []Stage {
 	started, last := run.started, leading+1
-	run.opts.Launch.RecordStart = func(int) error {
+	run.opts.Launch.RecordStart = func(osprocess.Incarnation) error {
 		if last--; last >= 0 {
 			return nil
 		}

@@ -130,7 +130,7 @@ func (r *Output) noteStopFailure(proc *Process, err error) {
 	}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
-	proc.noteStopLocked(err)
+	r.jobs.noteStopLocked(proc, err)
 	if proc.failure == nil {
 		proc.failure = hostcmd.ExecFailureOf(err)
 	}

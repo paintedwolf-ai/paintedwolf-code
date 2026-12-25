@@ -47,7 +47,10 @@ type supervisorEndResult struct {
 // supervisorStart is the parent's view of one supervisor's reports.
 type supervisorStart struct {
 	read, write *os.File
-	target      string
+	// lifetime is the engine's end of the pipe that tells a supervisor when the
+	// engine is gone. A byte on it says that its report has arrived.
+	lifetime *os.File
+	target   string
 }
 
 // supervisorLaunch reads a supervised start's report: the supervisor's PID in
@@ -62,15 +65,31 @@ func supervisorLaunch(cmd *exec.Cmd) (served int, end func() error, err error) {
 	start := value.(supervisorStart)
 	_ = start.write.Close()
 	reports := json.NewDecoder(start.read)
-	end = func() error { return supervisorLeft(reports) }
 	var result supervisorLaunchResult
-	if err := reports.Decode(&result); err != nil {
-		return 0, end, fmt.Errorf("command supervisor startup: %w", err)
-	}
-	if result.Errno != 0 {
+	if err = reports.Decode(&result); err != nil {
+		err = fmt.Errorf("command supervisor startup: %w", err)
+	} else if result.Errno != 0 {
 		return 0, nil, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
 	}
-	return max(result.PID, 0), end, nil
+	left := make(chan error, 1)
+	go func() { left <- start.takeEnd(cmd, reports) }()
+	return max(result.PID, 0), func() error { return <-left }, err
+}
+
+// takeEnd awaits the supervisor's last report. The companion learns the programs
+// that it names before the supervisor may go, so that somebody always knows them.
+func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
+	left := supervisorLeft(reports)
+	if left == nil {
+		return nil
+	}
+	if cmd.Process != nil {
+		trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
+	}
+	if s.lifetime != nil {
+		_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
+	}
+	return left
 }
 
 func supervisorLeft(reports *json.Decoder) error {
@@ -120,7 +139,7 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	}
 	resolveRelayedProgram(cmd, protectedState())
 	cmd.ExtraFiles = append(cmd.ExtraFiles, read, statusWrite)
-	supervisorStarts.Store(cmd, supervisorStart{read: statusRead, write: statusWrite, target: cmd.Path})
+	supervisorStarts.Store(cmd, supervisorStart{read: statusRead, write: statusWrite, lifetime: write, target: cmd.Path})
 	cmd.Args = append([]string{self, supervisorCommand, layout, string(priority), cmd.Path}, cmd.Args...)
 	cmd.Path = self
 	// Under the protected launch nothing the engine starts executes inside
@@ -251,17 +270,20 @@ func reportEnd(reports *json.Encoder, left error) {
 	_ = reports.Encode(result) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
 }
 
-// awaitEngineLoss closes the returned channel once the engine's end of the
-// lifetime pipe closes, which also happens when the engine dies.
-func awaitEngineLoss(monitor *os.File) <-chan struct{} {
-	gone := make(chan struct{})
+// watchEngine closes taken once the engine says that it has the last report, and
+// gone once its end of the lifetime pipe closes, as it does when the engine dies.
+func watchEngine(monitor *os.File) (taken, gone <-chan struct{}) {
+	received, lost := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer func() { _ = monitor.Close() }()
 		var b [1]byte
-		_, _ = monitor.Read(b[:])
-		_ = monitor.Close()
-		close(gone)
+		if n, _ := monitor.Read(b[:]); n > 0 {
+			close(received)
+			return
+		}
+		close(lost)
 	}()
-	return gone
+	return received, lost
 }
 
 func notifySupervisorSignals(events chan<- os.Signal, terminal bool) func() {
@@ -303,7 +325,7 @@ func runCommandSupervisor(args []string) int {
 	// Exec cleared close-on-exec on the supervisor's own pipes; keep them from the target.
 	syscall.CloseOnExec(lifetime)
 	syscall.CloseOnExec(status)
-	gone := awaitEngineLoss(os.NewFile(uintptr(lifetime), "engine-lifetime"))
+	taken, gone := watchEngine(os.NewFile(uintptr(lifetime), "engine-lifetime"))
 	cmd := target.command()
 	started := startSupervisorTarget(cmd, target.priority)
 	reports := json.NewEncoder(os.NewFile(uintptr(status), "supervisor-reports"))
@@ -327,6 +349,13 @@ func runCommandSupervisor(args []string) int {
 		grace: TerminateGrace, ops: treeOps(),
 	}.settle()
 	reportEnd(reports, left)
+	if left != nil {
+		select {
+		case <-taken:
+		case <-gone:
+			reapChildren(0) // nobody else knows them, as in settle
+		}
+	}
 	code, sig := supervisorExit(result)
 	if sig != 0 {
 		exitWithSignal(sig)

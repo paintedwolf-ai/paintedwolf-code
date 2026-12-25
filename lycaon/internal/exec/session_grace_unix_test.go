@@ -368,3 +368,55 @@ func waitForSessionEmpty(t *testing.T, sid int) {
 		return err == nil && !slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.Phase().MayRun() })
 	})
 }
+
+// A shell's own trap can start a program while the shell stops. That program has
+// not been asked, so it is, once, and it has the rest of the time.
+func TestAProgramStartedByTheStopIsAskedToo(t *testing.T) {
+	late := filepath.Join(t.TempDir(), "late.pid")
+	guard, cmd, _ := startStoppable(t, reportPID+"exec sleep 30\n",
+		fmt.Sprintf("trap 'sleep 30 & echo $! > %[1]s.tmp && mv %[1]s.tmp %[1]s; exit 0' TERM; wait", strconv.Quote(late)))
+	signals := recordSignals(&guard.ops.sessionOps)
+	testutil.FailErr(t, "stop", stopAndSettle(guard, cmd, true))
+	if got := signals.to(waitForPIDFile(t, late)); !slices.Equal(got, []syscall.Signal{syscall.SIGTERM}) {
+		t.Errorf("the program that the trap started got %v", got)
+	}
+}
+
+// A command that could not be identified at first is identified by the next stop.
+func TestAStopReachesACommandThatWasNotIdentifiedAtFirst(t *testing.T) {
+	raw, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	guard := raw.(*unixGuard)
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sleep", "30")
+	guard.configure(cmd)
+	identify, members := guard.ops.incarnationOf, guard.ops.sessionMembers
+	listed := make(chan struct{})
+	guard.ops.awaitExit = func(int) bool { return false }
+	guard.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+		select {
+		case <-listed:
+			return identify(pid)
+		default:
+			return osprocess.Incarnation{}, false
+		}
+	}
+	guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		defer sync.OnceFunc(func() {
+			select {
+			case <-listed:
+			default:
+				close(listed)
+			}
+		})()
+		return members(sid)
+	}
+	testutil.FailErr(t, "start", cmd.Start())
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+	settled := make(chan struct{})
+	go func() { _ = guard.wait(cmd); close(settled) }()
+	t.Cleanup(func() { _ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL); <-settled })
+	testutil.AwaitClosed(t, "the guard lists the session", listed)
+	guard.terminate(cmd)
+	testutil.AwaitClosed(t, "the command ends", settled)
+	testutil.FailErr(t, "release", guard.release())
+}

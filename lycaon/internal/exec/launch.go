@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
@@ -48,19 +49,19 @@ type LaunchPlan struct {
 	CurrentAuthority   func(context.Context) error
 	// RecordStart durably names each started process while the launch helper still holds it, before
 	// its target runs. A failure kills the process, so nothing runs unrecorded.
-	RecordStart func(pid int) error
+	RecordStart func(osprocess.Incarnation) error
 }
 
-var viewProcessRecorders atomic.Pointer[func(dir string) func(pid int) error]
+var viewProcessRecorders atomic.Pointer[func(dir string) func(osprocess.Incarnation) error]
 
 // SetViewProcessRecorder installs the lookup naming the recorder for a working directory inside a
 // worker's view, so every process started there is recorded whatever launched it.
-func SetViewProcessRecorder(lookup func(dir string) func(pid int) error) {
+func SetViewProcessRecorder(lookup func(dir string) func(osprocess.Incarnation) error) {
 	viewProcessRecorders.Store(&lookup)
 }
 
 // startRecorder is the plan's own recorder, or the one for the view holding the working directory.
-func (p LaunchPlan) startRecorder(dir string) func(pid int) error {
+func (p LaunchPlan) startRecorder(dir string) func(osprocess.Incarnation) error {
 	if p.RecordStart != nil || dir == "" {
 		return p.RecordStart
 	}

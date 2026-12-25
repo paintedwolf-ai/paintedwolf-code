@@ -334,19 +334,38 @@ func adoptGitView(ctx context.Context, services *layeredServices, gitView materi
 	return services.privateGit.BindViewBranch(gitView.ViewID, gitView.BranchDir)
 }
 
-// offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
-// be reopened, and ends what that process left running there. Nothing is read until a worker's
-// completion or a capture asks, because that re-derives the worker's changes with the same
-// stat-and-hash capture any other capture uses.
-func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) error {
-	trees, err := ListJobTrees(ctx, m.branchRoot)
-	if err != nil {
-		return err
-	}
+// endLeftPrograms ends what an earlier process left running in each worker's folder,
+// and reports every worker whose copied folder a program may still write into. A worker
+// with a mounted view is held by the recovery of that view, which asks once more.
+func (m *Manager) endLeftPrograms(ctx context.Context, trees []JobTree) []recovery.WorkerRuntimeReport {
+	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	var held []recovery.WorkerRuntimeReport
 	for _, tree := range trees {
-		// A program the earlier engine left writes into the tree until it is ended.
+		if coord != nil {
+			if err := coord.EndWorkerPrograms(ctx, tree.JobID); err != nil {
+				slog.WarnContext(ctx, "end the programs of a mounted worker view", "job_id", tree.JobID, "err", err)
+			}
+		}
 		if err := endBranchWriters(ctx, tree.Root); err != nil {
-			slog.WarnContext(ctx, "programs of an earlier engine may still use a worker's folder", "job_id", tree.JobID, "err", err)
+			report := recovery.WorkerRuntimeReport{
+				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonUnresolvedSettlement, Err: err,
+			}
+			logWorkerRecovery(ctx, report)
+			held = append(held, report)
+		}
+	}
+	return held
+}
+
+// offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
+// be reopened, unless its worker is held. Nothing is read until a worker's completion or a capture asks,
+// because that re-derives the worker's changes with the same stat-and-hash capture any other capture
+// uses. A branch that fails does not keep the others from being offered.
+func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context, trees []JobTree, held map[string]struct{}) error {
+	var errs []error
+	for _, tree := range trees {
+		if _, skip := held[tree.JobID]; skip {
+			continue
 		}
 		if !tree.Present || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
 			continue
@@ -371,10 +390,10 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		branchClaimsMu.Unlock()
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
-			return err
+			errs = append(errs, fmt.Errorf("republish the checkpoint of worker %s: %w", tree.JobID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // republishLostCheckpoint serves a branch whose metadata names a checkpoint no store holds: if the
