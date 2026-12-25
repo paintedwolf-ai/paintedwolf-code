@@ -150,7 +150,7 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 		},
 	}))
 
-	routes, err := reg.RequireExactActive([]hardening.RouteID{hardening.RouteSQLite3, hardening.RouteSavedView})
+	routes, err := reg.RequireExactActive(hardeningtest.ActiveRouteIDs())
 	testutil.FailErr(t, "require exact active route coverage", err)
 
 	for _, route := range routes {

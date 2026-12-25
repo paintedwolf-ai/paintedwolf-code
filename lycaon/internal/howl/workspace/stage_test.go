@@ -48,7 +48,7 @@ func (b *stageBudget) Reserve(_ context.Context, _ string, n int64) (func(), err
 type noSource struct{}
 
 func (noSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{"snapshot": {{int64(1), "epoch", "visible"}}}}, nil
+	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{"snapshot": {{int64(1), "epoch", "visible", nil, int64(0)}}}}, nil
 }
 func (noSource) Close() error { return nil }
 

@@ -29,7 +29,7 @@ func (r hardeningTestRegistry) WithInventory(_ context.Context, fn func(workspac
 type hardeningTestSource struct{}
 
 func (hardeningTestSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "hardening", Tables: map[string][][]any{"snapshot": {{int64(1), "hardening", "visible"}}}}, nil
+	return relation.Snapshot{ID: "hardening", Tables: map[string][][]any{"snapshot": {{int64(1), "hardening", "visible", nil, int64(0)}}}}, nil
 }
 
 func (hardeningTestSource) Close() error { return nil }

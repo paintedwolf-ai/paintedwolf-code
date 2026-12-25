@@ -95,7 +95,9 @@ func TestARefusedCopyStopsAnOpenStagedWrite(t *testing.T) {
 					testutil.FailErr(t, "write", execute(writer, write))
 				}
 				if refused {
-					testutil.FailErr(t, "attach", execute(copier, "ATTACH 'records.db' AS records"))
+					attached, err := copier.Execute("ATTACH ? AS records", Parameters{Positional: []any{"records.db"}})
+					testutil.FailErr(t, "attach", err)
+					testutil.FailErr(t, "end attach", attached.Close())
 					if err := c.copy(copier); Kind(err) != RecordsCopyRefused {
 						t.Fatalf("copy: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
 					}
