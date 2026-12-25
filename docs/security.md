@@ -169,7 +169,7 @@ A file card names exactly the path requested, and the person may widen it to any
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
-**A file keeps its origin wherever a command puts it.** The operation that writes, joins, moves or removes a file reports it (`evidence.FileChange`), and the command's record holds the origins of each path. "No outside origin" is written down like any other origin, and an origin that cannot be known counts as outside. Content stored in a Git repository joins the origins of that repository, so what Git puts back carries them.
+**A file keeps its origin wherever a command puts it.** Each write, append, move, or removal reports an `evidence.FileChange`, and the command record stores per-path origins. "No outside origin" is recorded explicitly; unknown origins count as outside. Content stored in Git joins the repository's origins, which Git checkouts carry back.
 
 ### Rule of two
 
