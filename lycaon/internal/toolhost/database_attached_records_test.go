@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -139,6 +140,8 @@ func versionedFixture(t *testing.T) *programtest.Fixture {
 	t.Helper()
 	f, _, _, _ := recordsFixture(t, []string{"root"})
 	ledger := f.AttachLedger(t, sourceledger.Timing{})
+	// A chat's changes are counted from its start.
+	testutil.FailErr(t, "start of the chat", ledger.Checkpoints.EnsureSessionStart(t.Context(), testdbseed.DefaultProjectID, f.Session))
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)

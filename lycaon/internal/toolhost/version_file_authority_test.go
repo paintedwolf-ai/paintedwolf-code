@@ -44,7 +44,8 @@ import (
 //     a prior successful materialization), and
 //   - path read-scope denial inside a visible root withholds on every surface.
 func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
-	ctx := t.Context()
+	// The caller of every tool puts the chat in the context.
+	ctx := sandbox.WithSessionID(t.Context(), "s1")
 	tmp := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(tmp, "state.db"))
 
