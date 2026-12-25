@@ -26,10 +26,9 @@ type RegistryDeps struct {
 	BlueprintContent func(ctx context.Context, projectDir, relPath string) (string, error)
 }
 
-// NewDefaultRegistry registers bundled workflow and rule conditions.
-func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
-	reg := NewRegistry()
-	core := CoreDeps{
+// core selects what the core and scan conditions read.
+func (deps RegistryDeps) core() CoreDeps {
+	return CoreDeps{
 		SessionWorkIDs:          deps.SessionWorkIDs,
 		Evidence:                deps.Evidence,
 		PlanCloseout:            deps.PlanCloseout,
@@ -41,7 +40,12 @@ func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
 		SecurityScannersEnabled: deps.SecurityScannersEnabled,
 		ApprovalDenied:          deps.ApprovalDenied,
 	}
-	if err := RegisterCoreConditions(reg, core); err != nil {
+}
+
+// NewDefaultRegistry registers bundled workflow and rule conditions.
+func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
+	reg := NewRegistry()
+	if err := RegisterCoreConditions(reg, deps.core()); err != nil {
 		return nil, err
 	}
 	if err := RegisterPlanDomain(reg, deps); err != nil {
