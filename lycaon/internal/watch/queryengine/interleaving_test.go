@@ -140,12 +140,12 @@ func (j *journey) boot() {
 		Name: "elapsed", Watchable: true, Kind: sqlshape.RelationState, RevisionScope: sqlshape.ScopeSession, SubscriptionScoped: true,
 		Columns: []string{"ms"}, ClockColumns: []sqlshape.ClockColumnSpec{{Column: "ms", Clock: sqlshape.ClockWall}},
 	}
-	retained := NewSQLRetainedBodyStore(j.database, nil, nil)
+	retained := NewSQLRetainedBodyStore(j.database, j.clock, unscreened)
 	j.arbiter = NewSQLDeliveryArbiter(j.database, retained, nil)
 	j.engine = NewEngine(Config{
 		BootID: fmt.Sprint("boot-", j.boots), Clock: j.clock, KeyProvider: staticKeyProvider{key: []byte("k")},
 		Catalog:   &mockCatalog{rels: map[string]sqlshape.RelationSpec{"source": relation, "elapsed": elapsed}},
-		Store:     steppedStore{NewSQLStoreWithRetained(j.database, retained), j},
+		Store:     steppedStore{NewSQLStore(j.database, retained), j},
 		Arbiter:   steppedArbiter{j},
 		Evaluator: steppedEvaluator{j},
 		LiveRouteResolver: func(context.Context, *Subscription) (RouteContext, error) {

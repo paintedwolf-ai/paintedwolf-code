@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -11,7 +12,16 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/watch"
 )
+
+// unscreened keeps text as it is.
+func unscreened(_ context.Context, text string) (string, error) { return text, nil }
+
+// storeOn keeps everything in database, and rows by the engine's clock.
+func storeOn(database *db.Store, clk watch.Clock) *SQLStore {
+	return NewSQLStore(database, NewSQLRetainedBodyStore(database, clk, unscreened))
+}
 
 // openQueryEngineTestDB opens the host's store with the sessions the tests use.
 func openQueryEngineTestDB(t *testing.T) *db.Store {
@@ -134,8 +144,8 @@ func TestAdvanceDuringRegistrationIsPreservedWithoutSleeps(t *testing.T) {
 // restart before/after presentation commit, and nonpersistable content never persisted.
 func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	store := NewSQLStore(database)
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	store := storeOn(database, clk)
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 
 	bigSecret := "TOP_SECRET_NONPERSISTABLE_" + strings.Repeat("x", 1500)
@@ -254,8 +264,8 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 // and RestoreFromStore fails closed on missing bindings or revoked authority.
 func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	store := NewSQLStore(database)
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	store := storeOn(database, clk)
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 
 	makeEval := func(revoked bool) *mockEvaluator {

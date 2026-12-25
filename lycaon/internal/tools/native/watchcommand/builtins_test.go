@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
 
@@ -101,6 +102,9 @@ func testWatchCatalog() sqlshape.CatalogView {
 	})
 }
 
+// unscreened keeps text as it is.
+func unscreened(_ context.Context, text string) (string, error) { return text, nil }
+
 func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EnginePort, *queryengine.Engine, *stubWatchEval) {
 	t.Helper()
 	database := testdbfixture.Open(t, "watches.db")
@@ -108,8 +112,8 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EnginePort,
 		testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
 	}
 	eval := &stubWatchEval{snap: snap}
-	retained := queryengine.NewSQLRetainedBodyStore(database, nil, nil)
-	store := queryengine.NewSQLStoreWithRetained(database, retained)
+	retained := queryengine.NewSQLRetainedBodyStore(database, watch.RealClock{}, unscreened)
+	store := queryengine.NewSQLStore(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, nil)
 	eng := queryengine.NewEngine(queryengine.Config{
 		BootID:      "boot-cmd",

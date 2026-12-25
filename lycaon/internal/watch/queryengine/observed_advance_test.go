@@ -27,7 +27,7 @@ func TestObservedStoreWakesItsWatches(t *testing.T) {
 		},
 	}
 	config := Config{BootID: "b1", Clock: clk, Catalog: catalog, Evaluator: eval,
-		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: NewSQLStore(openQueryEngineTestDB(t))}
+		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: storeOn(openQueryEngineTestDB(t), clk)}
 	eng := NewEngine(config)
 	for _, session := range []string{"s1", "s2"} {
 		_, refusal, err := eng.Register(t.Context(), RegisterInput{

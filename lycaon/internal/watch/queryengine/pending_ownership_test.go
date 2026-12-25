@@ -128,7 +128,7 @@ func TestCompletedOneShotNarrowedAcrossRestart(t *testing.T) {
 	dbConn := openQueryEngineTestDB(t)
 	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)}
 	retained := newMemoryRetainedStore(clk.Now)
-	store := NewSQLStoreWithRetained(dbConn, retained)
+	store := NewSQLStore(dbConn, retained)
 	cat := baseCatalog()
 
 	curSnap := EvalSnapshot{
@@ -243,7 +243,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	dbConn := openQueryEngineTestDB(t)
 	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 10, 0, 0, time.UTC)}
 	retained := newMemoryRetainedStore(clk.Now)
-	store := NewSQLStoreWithRetained(dbConn, retained)
+	store := NewSQLStore(dbConn, retained)
 	fs := &faultyStore{inner: store}
 	cat := baseCatalog()
 
@@ -449,7 +449,7 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	ctx := context.Background()
 	dbConn := openQueryEngineTestDB(t)
 	clk := &manualClock{now: time.Date(2026, 12, 22, 2, 20, 0, 0, time.UTC)}
-	store := NewSQLStore(dbConn)
+	store := storeOn(dbConn, clk)
 	fs := &faultyStore{inner: store}
 	cat := baseCatalog()
 

@@ -75,12 +75,12 @@ func (x *exchange) boot() {
 	}
 	x.watches = watch.NewStore(database, x.clock, watch.ProjectRootAuthority(database))
 	x.watches.SetAmbientWakeGate(watch.AmbientWakeGate{DispatchTurn: x.turn})
-	retained := NewSQLRetainedBodyStore(database, nil, nil)
+	retained := NewSQLRetainedBodyStore(database, x.clock, unscreened)
 	arbiter := NewSQLDeliveryArbiter(database, retained, func(env DeliveryEnvelope) { x.watches.OfferAmbientWake(env.RecipientSessionID) })
 	x.watches.SetQueryFires(arbiter.OwesTurn)
 	x.engine = NewEngine(Config{
 		Clock: x.clock, KeyProvider: staticKeyProvider{key: []byte("k")}, Catalog: &mockCatalog{rels: relations},
-		Store: NewSQLStoreWithRetained(database, retained), Arbiter: arbiter,
+		Store: NewSQLStore(database, retained), Arbiter: arbiter,
 		Evaluator: &mockEvaluator{
 			validateOK: true,
 			authFn: func(_ RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {

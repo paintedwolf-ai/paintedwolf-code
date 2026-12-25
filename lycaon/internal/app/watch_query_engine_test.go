@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -88,17 +89,17 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		security:  &security.Runtime{Matcher: nil},
 		execution: execution.Runtime{Host: &toolhost.Runtime{Boundary: boundary}},
 	}
-	strictStore := queryengine.NewSQLRetainedBodyStoreStrict(store, nil, func(c context.Context, s string) (string, error) {
+	retained := queryengine.NewSQLRetainedBodyStore(store, watch.RealClock{}, func(c context.Context, s string) (string, error) {
 		return recipients(b).screen(c, s)
 	})
-	if _, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-1", []queryengine.Row{{
+	if _, err := retained.StoreRetainedRows(ctx, store, "w-1", "r-1", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234")},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour)); !errors.Is(err, queryengine.ErrScreeningUnavailable) {
 		t.Fatalf("expected ErrScreeningUnavailable when Matcher is nil, got %v", err)
 	}
 
-	testutil.FailErr(t, "store the subscription whose rows are kept", queryengine.NewSQLStore(store).RegisterAtomic(ctx, &queryengine.Subscription{
+	testutil.FailErr(t, "store the subscription whose rows are kept", queryengine.NewSQLStore(store, retained).RegisterAtomic(ctx, &queryengine.Subscription{
 		WatchID: "w-1", Handle: "w_1", State: queryengine.StateArmed,
 		Route:    queryengine.RouteContext{ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID},
 		Request:  sqlshape.AnalyzeRequest{SQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
@@ -106,14 +107,14 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	}, nil))
 	b.security.Matcher = matcher
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
-	rh, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-2", []queryengine.Row{{
+	rh, err := retained.StoreRetainedRows(ctx, store, "w-1", "r-2", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("token=" + secret)},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("StoreRetainedRows with matcher: %v", err)
 	}
-	loaded, err := strictStore.LoadRetainedRows(ctx, rh)
+	loaded, err := retained.LoadRetainedRows(ctx, rh)
 	if err != nil || len(loaded) != 1 || loaded[0].Values[0].Text == "token="+secret {
 		t.Fatalf("expected redacted text, got %+v err=%v", loaded, err)
 	}

@@ -21,38 +21,19 @@ var ErrRetainedStoreRequired = errors.New("retained body store is required for p
 // SQLRetainedBodyStore persists screened persistable watch row payloads in
 // watch_query_retained_bodies with explicit lifetime enforcement.
 type SQLRetainedBodyStore struct {
-	db        db.Handle
-	clock     watch.Clock
-	screen    func(string) string
-	screenErr func(context.Context, string) (string, error)
-	seq       atomic.Int64
+	db     db.Handle
+	clock  watch.Clock
+	screen func(context.Context, string) (string, error)
+	seq    atomic.Int64
 }
 
 var _ RetainedBodyStore = (*SQLRetainedBodyStore)(nil)
 
-// NewSQLRetainedBodyStore constructs a durable retained-body store backed by db.
-// screen is applied to every text field before persistence.
-func NewSQLRetainedBodyStore(database db.Handle, clk watch.Clock, screen func(string) string) *SQLRetainedBodyStore {
-	if clk == nil {
-		clk = watch.RealClock{}
-	}
+// NewSQLRetainedBodyStore keeps rows in database. Every text value passes screen
+// first; a value it cannot screen is not kept. clk is the clock of the engine,
+// by which the rows expire.
+func NewSQLRetainedBodyStore(database db.Handle, clk watch.Clock, screen func(context.Context, string) (string, error)) *SQLRetainedBodyStore {
 	return &SQLRetainedBodyStore{db: database, clock: clk, screen: screen}
-}
-
-// NewSQLRetainedBodyStoreStrict constructs a durable retained-body store that
-// requires screen to succeed for every persisted text value; missing screening
-// authority fails closed with ErrScreeningUnavailable instead of storing
-// unscreened text.
-func NewSQLRetainedBodyStoreStrict(database db.Handle, clk watch.Clock, screen func(context.Context, string) (string, error)) *SQLRetainedBodyStore {
-	if clk == nil {
-		clk = watch.RealClock{}
-	}
-	if screen == nil {
-		screen = func(context.Context, string) (string, error) {
-			return "", ErrScreeningUnavailable
-		}
-	}
-	return &SQLRetainedBodyStore{db: database, clock: clk, screenErr: screen}
 }
 
 func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, tx Execer, watchID, refID string, rows []Row, expiresAt time.Time) (string, error) {
@@ -65,15 +46,11 @@ func (s *SQLRetainedBodyStore) StoreRetainedRows(ctx context.Context, tx Execer,
 		cp.Values = make([]sqlshape.ParamValue, len(r.Values))
 		for j, v := range r.Values {
 			if v.Type == sqlshape.ParamText {
-				if s.screenErr != nil {
-					redacted, err := s.screenErr(ctx, v.Text)
-					if err != nil {
-						return "", err
-					}
-					v.Text = redacted
-				} else if s.screen != nil {
-					v.Text = s.screen(v.Text)
+				text, err := s.screen(ctx, v.Text)
+				if err != nil {
+					return "", err
 				}
+				v.Text = text
 			}
 			cp.Values[j] = v
 		}

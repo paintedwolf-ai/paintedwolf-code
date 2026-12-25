@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,14 +71,14 @@ func newFireFixture(t *testing.T) *fireFixture {
 func (f *fireFixture) start(t *testing.T) {
 	t.Helper()
 	database := f.sessions.DB()
-	retained := NewSQLRetainedBodyStore(database, nil, nil)
+	retained := NewSQLRetainedBodyStore(database, watch.RealClock{}, unscreened)
 	position := func() PositionVector {
 		return PositionVector{Entries: map[StoreKey]int64{{Database: "$db/records.db", Store: "main", Table: "scan_findings"}: f.revision}}
 	}
 	f.arbiter = NewSQLDeliveryArbiter(database, retained, nil)
 	f.engine = NewEngine(Config{
 		Catalog: contractCatalog(), KeyProvider: contractKey(), Arbiter: f,
-		Store: NewSQLStoreWithRetained(database, retained),
+		Store: NewSQLStore(database, retained),
 		Evaluator: &mockEvaluator{
 			validateOK: true,
 			authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {

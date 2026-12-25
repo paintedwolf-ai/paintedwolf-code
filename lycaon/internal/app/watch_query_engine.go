@@ -49,9 +49,10 @@ func (b *serveBuilder) wireWatchQueries() *queryengine.Engine {
 // turn of a fire, within its wake budget: once the fire is offered, when a wait
 // that held it ends, and when its subscription starts to wake.
 func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchRecipients, watches *watch.Store) *watchQueries {
+	clock := watch.RealClock{}
 	catalog := queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{})
-	retained := queryengine.NewSQLRetainedBodyStoreStrict(database, nil, recipients.screen)
-	store := queryengine.NewSQLStoreWithRetained(database, retained)
+	retained := queryengine.NewSQLRetainedBodyStore(database, clock, recipients.screen)
+	store := queryengine.NewSQLStore(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, func(env queryengine.DeliveryEnvelope) { watches.OfferAmbientWake(env.RecipientSessionID) })
 	arbiter.OnRelease(watches.OfferAmbientWake)
 	watches.SetQueryFires(arbiter.OwesTurn)
@@ -67,7 +68,7 @@ func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchR
 	queries.engine = queryengine.NewEngine(queryengine.Config{
 		OnScheduled:       queries.signal,
 		OnDeliverWake:     watches.OfferAmbientWake,
-		Clock:             watch.RealClock{},
+		Clock:             clock,
 		Catalog:           catalog,
 		Evaluator:         evaluator,
 		KeyProvider:       &watchKeys{directory: keyDirectory},

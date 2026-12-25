@@ -99,11 +99,11 @@ func (w *endingWatch) ValidateBasis(context.Context, queryengine.RouteContext, q
 func (w *endingWatch) boot(t *testing.T) {
 	t.Helper()
 	route := queryengine.RouteContext{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"}
-	retained := queryengine.NewSQLRetainedBodyStore(w.database, nil, nil)
+	retained := queryengine.NewSQLRetainedBodyStore(w.database, w, unscreened)
 	arbiter := queryengine.NewSQLDeliveryArbiter(w.database, retained, nil)
 	engine := queryengine.NewEngine(queryengine.Config{
 		Clock: w, Catalog: testWatchCatalog(), Evaluator: w, KeyProvider: stubWatchKey{},
-		Store: queryengine.NewSQLStoreWithRetained(w.database, retained), Arbiter: arbiter,
+		Store: queryengine.NewSQLStore(w.database, retained), Arbiter: arbiter,
 		LiveRouteResolver: func(context.Context, *queryengine.Subscription) (queryengine.RouteContext, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()

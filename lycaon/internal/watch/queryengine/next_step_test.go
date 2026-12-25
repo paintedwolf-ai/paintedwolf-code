@@ -63,7 +63,7 @@ func TestEveryFailureIsFollowedByANamedInstant(t *testing.T) {
 				pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = revision
 				return EvalSnapshot{Columns: []string{"id"}, Rows: rows, Complete: true, Position: pos, WallClock: clk.Now()}, nil
 			}
-			store := &faultyStore{inner: NewSQLStore(openQueryEngineTestDB(t))}
+			store := &faultyStore{inner: storeOn(openQueryEngineTestDB(t), clk)}
 			delivered := map[string]int{}
 			eng := NewEngine(Config{
 				BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,

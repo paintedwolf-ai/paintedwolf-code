@@ -120,17 +120,9 @@ type SQLStore struct {
 	retained RetainedBodyStore
 }
 
-// NewSQLStore wraps an existing db.Handle (*sql.DB or *db.Store) containing the
-// watch_query_* and watch_wake_work tables, using a default SQLRetainedBodyStore
-// backed by watch_query_retained_bodies so raw row JSON never enters the delivery table.
-func NewSQLStore(database db.Handle) *SQLStore {
-	return &SQLStore{db: database, retained: NewSQLRetainedBodyStore(database, nil, nil)}
-}
-
-// NewSQLStoreWithRetained wraps database and routes persistable delivery row
-// bodies through retained (with screening and lifetime). Passing
-// nil retained causes persisting persistable rows to fail with ErrRetainedStoreRequired.
-func NewSQLStoreWithRetained(database db.Handle, retained RetainedBodyStore) *SQLStore {
+// NewSQLStore keeps subscriptions and fires in database, and the rows of the
+// fires in retained.
+func NewSQLStore(database db.Handle, retained RetainedBodyStore) *SQLStore {
 	return &SQLStore{db: database, retained: retained}
 }
 

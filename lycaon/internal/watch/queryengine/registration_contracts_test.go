@@ -7,9 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 func contractKey() staticKeyProvider {
@@ -90,12 +90,12 @@ func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t
 		},
 	}
 
-	retained := NewSQLRetainedBodyStore(database, nil, nil)
+	retained := NewSQLRetainedBodyStore(database, watch.RealClock{}, unscreened)
 	var delivered []DeliveryEnvelope
 	arbiter := NewSQLDeliveryArbiter(database, retained, func(env DeliveryEnvelope) {
 		delivered = append(delivered, env)
 	})
-	store := NewSQLStoreWithRetained(database, retained)
+	store := NewSQLStore(database, retained)
 
 	route := RouteContext{
 		ProjectID:             "proj-1",
@@ -526,20 +526,11 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	ctx := t.Context()
 	database := openQueryEngineTestDB(t)
 	cat := contractCatalog()
-	retained := NewSQLRetainedBodyStore(database, nil, nil)
-	store := NewSQLStoreWithRetained(database, retained)
+	retained := NewSQLRetainedBodyStore(database, watch.RealClock{}, unscreened)
+	store := NewSQLStore(database, retained)
 
-	// 1. Strict retained store must fail closed when screening authority is missing.
-	strictNoScreen := NewSQLRetainedBodyStoreStrict(database, nil, nil)
-	if _, err := strictNoScreen.StoreRetainedRows(ctx, database, "w-noscreen", "r1", []Row{{
-		Values:      []sqlshape.ParamValue{sqlshape.TextParam("secret")},
-		Persistable: true,
-	}}, time.Now().UTC().Add(time.Hour)); err != ErrScreeningUnavailable {
-		t.Fatalf("expected ErrScreeningUnavailable when screening authority missing, got %v", err)
-	}
-
-	// 2. An outage and a failed delivery keep the fire, recovery delivers it once,
-	//    and a revoked reader never sees it.
+	// An outage and a failed delivery keep the fire, recovery delivers it once,
+	// and a revoked reader never sees it.
 	var liveErr error
 	var failDelivery atomic.Bool
 	var delivered []DeliveryEnvelope

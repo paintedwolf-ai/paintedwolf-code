@@ -120,9 +120,9 @@ func (f *faultyStore) DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWo
 // and RestoreFromStore never ignores CancelAtomic errors.
 func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	sqlStore := NewSQLStore(database)
-	fStore := &faultyStore{inner: sqlStore}
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	sqlStore := storeOn(database, clk)
+	fStore := &faultyStore{inner: sqlStore}
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 
 	// Case A: a one-shot watch whose fire could not be stored stays armed and tries again.
@@ -269,9 +269,9 @@ func (k *toggleKeyProvider) HostWatchKey(context.Context) ([]byte, error) {
 // fresh engine, and does not re-present once acknowledged.
 func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	sqlStore := NewSQLStore(database)
-	fStore := &faultyStore{inner: sqlStore}
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	sqlStore := storeOn(database, clk)
+	fStore := &faultyStore{inner: sqlStore}
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 
 	rev := int64(1)
@@ -366,9 +366,9 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 // between validation and persistence is never overwritten by a stale evaluation.
 func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	sqlStore := NewSQLStore(database)
-	fStore := &faultyStore{inner: sqlStore}
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	sqlStore := storeOn(database, clk)
+	fStore := &faultyStore{inner: sqlStore}
 	routeV1 := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 	routeV2 := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v2"}
 
@@ -444,8 +444,8 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 // prior baseline and position intact and recoverable when key access succeeds.
 func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	sqlStore := NewSQLStore(database)
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	sqlStore := storeOn(database, clk)
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 	keys := &toggleKeyProvider{key: []byte("secret-watch-key")}
 
