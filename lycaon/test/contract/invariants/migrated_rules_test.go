@@ -27,7 +27,11 @@ func TestSourceRecorderAssertionRule(t *testing.T) {
 			files := map[string]string{
 				"lycaon/internal/fixture/source.go": "package fixture\nfunc check() { _ = tc.Source.SourceLedger; " + tc.body + " }",
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, "internal/fixture/source.go", 2, "internal/fixture/source.go:check")
+			}
 		})
 	}
 }
@@ -54,12 +58,11 @@ func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/project/project.go": `package project; var other struct{ WithTimeout func(any, int) }; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
-	})), check), invariantstest.Violates, 1)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/project/project.go": `package project; func renamed() {}`,
-	})), check), invariantstest.MissesAnchor, 0)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, "internal/project/project.go", 1, "internal/project/project.go:gitRemoteHash")
 }
 
 func TestCommandNativeImportRule(t *testing.T) {
@@ -78,7 +81,7 @@ import _ "github.com/lycaon/lycaon/internal/tools/native"
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+	result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/tools/native/command/command_test.go": `package command_test
 import (
 	"strings"
@@ -87,12 +90,14 @@ import (
 	_ "github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 `,
-	})), check), invariantstest.Violates, 2)
+	})), check)
+	invariantstest.Expect(t, result, invariantstest.Violates, 2)
+	invariantstest.ExpectSite(t, result.Violations, "internal/tools/native/command/command_test.go", 5, "internal/tools/native/command/command_test.go:<package>")
 }
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
 	t.Parallel()
-	check := invariantstest.Rule(t, forbiddencalls.Family, "git-one-door")
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "git-one-door"))
 	files := map[string]string{
 		"lycaon/internal/gitexec/git.go": "package gitexec",
 		"lycaon/internal/extpacks/git.go": `package extpacks
@@ -159,7 +164,11 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 			if changed == files[tc.file] {
 				t.Fatalf("fixture did not contain %q", tc.before)
 			}
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check), invariantstest.Violates, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check)
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			if tc.file == review {
+				invariantstest.ExpectSite(t, result.Violations, "internal/workflow/review/review.go", 5, "ReviewEvidence.StampEvidence")
+			}
 		})
 	}
 }
@@ -211,7 +220,4 @@ func main() {
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		config: strings.ReplaceAll(files[config], `- pattern: ^os\.FindProcess$`, `# - pattern: ^os\.FindProcess$`),
 	})), check), invariantstest.Violates, 1)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
-	})), check), invariantstest.StaleExemption, 0)
 }

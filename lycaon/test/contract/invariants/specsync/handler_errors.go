@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
 )
 
 // lycaonHandlers is the handler layer of the lycaon module.
@@ -32,6 +33,7 @@ const (
 
 var handlerErrorRules = []invariants.Invariant{{
 	Name:    "handlers-emit-only-declared-errors",
+	Claim:   "Handler errors and details match operation declarations and notice contexts.",
 	Anchors: []invariants.Anchor{openAPI, routeDoor, invariants.Dir(userNoticesDir)},
 	Check:   handlersEmitOnlyDeclaredErrors,
 }}
@@ -43,7 +45,7 @@ func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, de
 		handlers     []*handlerErrors
 		details      detailEmissions
 		guardedCodes map[string]bool
-		problems     []string
+		problems     []handlerIssue
 	}
 	s := invariants.Part(r.Corpus, "handler errors", func() (scan, error) {
 		prog := tree.load(r.Types(), r.Go().ModuleDir)
@@ -56,7 +58,7 @@ func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, de
 		return scan{handlers: handlers, details: details, guardedCodes: prog.sentinels.guardedCodes, problems: problems}, nil
 	})
 	for _, problem := range s.problems {
-		r.Report("registration %s", problem)
+		r.ReportAt(problem.pos, problem.key, "registration: %s", problem.message)
 	}
 	return s.handlers, s.details, s.guardedCodes
 }
@@ -73,46 +75,49 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 		declared[route.OperationID] = route.DocumentedStatuses
 		declaredCodes[route.OperationID] = route.DocumentedErrorCodes
 	}
-	unresolved := map[string][]string{}
+	unresolved := map[handlerIssue][]string{}
 	for _, h := range handlers {
 		id := operations[h.operation].OperationID
 		if id == "" {
-			r.Report("%s: registered with no generated operation", h.operation)
+			r.ReportAt(h.site, h.operation, "%s: registered with no generated operation", h.operation)
 			continue
 		}
-		for _, site := range h.unresolved {
+		for site := range h.unresolved {
 			unresolved[site] = append(unresolved[site], id)
 		}
-		reportAll(r, undeclaredErrorViolationsWithCodes(id, h, declared[id], declaredCodes[id], guardedCodes, vocabularyStatus))
+		for _, message := range undeclaredErrorViolationsWithCodes(id, h, declared[id], declaredCodes[id], guardedCodes, vocabularyStatus) {
+			r.ReportAt(h.site, id, "%s", message)
+		}
 	}
 	for site, ids := range unresolved {
-		r.Report("%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site, len(ids))
+		r.ReportAt(site.pos, "code:"+site.key, "%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site.message, len(ids))
 	}
 	cfg, err := usernotice.LoadNoticeDir(r.Path(userNoticesDir))
 	must(r, "load the platform notice catalog", err)
-	reportAll(r, undeclaredDetailViolations(emitted, noticeContextSchema(cfg)))
-	reportAll(r, unansweredContextViolations(emitted, cfg))
+	for _, issue := range undeclaredDetailViolations(emitted, noticeContextSchema(cfg)) {
+		r.ReportAt(issue.pos, issue.key, "%s", issue.message)
+	}
+	checkUnansweredContext(r, emitted, cfg)
 }
 
-// unansweredContextViolations reports each render variable an HTTP-only notice
+// checkUnansweredContext reports each render variable an HTTP-only notice
 // declares that no handler answers its code with: handler details are that
 // notice's only producer.
-func unansweredContextViolations(emitted detailEmissions, cfg *usernotice.Config) []string {
+func checkUnansweredContext(r *invariants.Run, emitted detailEmissions, cfg *usernotice.Config) {
 	schema := noticeContextSchema(cfg)
-	var out []string
 	for code, entry := range cfg.UserNotices {
 		if len(entry.Surfaces) != 1 || !entry.HasSurface("http") {
 			continue
 		}
 		keys, _ := schema(code)
 		for key := range keys {
-			if !emitted.keys[code][key] {
-				out = append(out, fmt.Sprintf("%s: context_schema key %s is never answered in details", code, key))
+			if !emitted.keys[code][key].IsValid() {
+				site := catalogload.NoticeSite(r, code)
+				site.Key = code + "." + key
+				r.ReportInput(site, "%s: context_schema key %s is never answered in details", code, key)
 			}
 		}
 	}
-	sort.Strings(out)
-	return out
 }
 
 // noticeContextSchema answers the render variables a code's notice declares.

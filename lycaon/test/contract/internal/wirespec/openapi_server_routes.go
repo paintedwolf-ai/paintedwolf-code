@@ -87,6 +87,7 @@ func collectServerRoutes(body *ast.BlockStmt, prefix string, operations map[stri
 				continue
 			}
 			if route, ok := operations[operation.Name]; ok {
+				route.Registration = call.Pos()
 				*routes = append(*routes, route)
 			}
 			continue
@@ -108,8 +109,9 @@ func collectServerRoutes(body *ast.BlockStmt, prefix string, operations map[stri
 			segment := strings.Trim(pathLit.Value, `"`)
 			full := joinRoutePath(prefix, segment)
 			*routes = append(*routes, Route{
-				Method: method,
-				Path:   full,
+				Method:       method,
+				Path:         full,
+				Registration: call.Pos(),
 			})
 		case "ROUTE":
 			if len(call.Args) < 2 {

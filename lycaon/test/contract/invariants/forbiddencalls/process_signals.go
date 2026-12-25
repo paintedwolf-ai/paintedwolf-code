@@ -5,13 +5,14 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"gopkg.in/yaml.v3"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const signalLintConfig = "lycaon/.golangci.yml"
 
 var processSignals = []invariants.Invariant{{
-	Name: "raw-process-signals-stay-in-platform-adapters",
+	Name:  "raw-process-signals-stay-in-platform-adapters",
+	Claim: "Platform adapters isolate raw process signals so portable callers retain platform semantics.",
 	Anchors: []invariants.Anchor{
 		invariants.Package("internal/osprocess"),
 		invariants.File(signalLintConfig),
@@ -28,9 +29,14 @@ var processSignals = []invariants.Invariant{{
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if !rawSignalAdapter(r, f) {
-					r.ReportAt(ref.Pos, "raw %s outside a process adapter; use osprocess", ref.Object)
+				key := f.Site(ref.Pos)
+				for _, adapter := range rawSignalAdapters {
+					if invariants.Under(f, adapter.Key) {
+						key = adapter.Key
+						break
+					}
 				}
+				r.ReportAt(ref.Pos, key, "raw %s outside a process adapter; use osprocess", ref.Object)
 			}, targets...)
 		}
 	},
@@ -46,15 +52,6 @@ var rawSignalAdapters = []invariants.Exemption{
 	{Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
 }
 
-func rawSignalAdapter(r *invariants.Run, f *invariants.GoFile) bool {
-	for _, adapter := range rawSignalAdapters {
-		if invariants.Under(f, adapter.Key) {
-			return r.Exempt(adapter.Key)
-		}
-	}
-	return false
-}
-
 func checkSignalLintConfig(r *invariants.Run) {
 	var config struct {
 		Linters struct {
@@ -66,11 +63,12 @@ func checkSignalLintConfig(r *invariants.Run) {
 			}
 		}
 	}
-	if err := yaml.Unmarshal(r.Bytes(signalLintConfig), &config); err != nil {
+	doc := invariants.YAML(r, signalLintConfig)
+	if err := doc.Node.Decode(&config); err != nil {
 		r.Fatal(fmt.Errorf("decode %s: %w", signalLintConfig, err))
 	}
 	if !slices.Contains(config.Linters.Enable, "forbidigo") {
-		r.Report("%s must enable forbidigo", signalLintConfig)
+		r.ReportInput(snib.InputSite{File: doc.File, Line: doc.Node.Line, Key: "forbidigo"}, "%s must enable forbidigo", signalLintConfig)
 	}
 	for _, pattern := range []string{
 		`^syscall\.Kill$`,
@@ -80,7 +78,7 @@ func checkSignalLintConfig(r *invariants.Run) {
 		if !slices.ContainsFunc(config.Linters.Settings.Forbidigo.Forbid, func(rule struct{ Pattern string }) bool {
 			return rule.Pattern == pattern
 		}) {
-			r.Report("%s is missing forbidigo pattern %q", signalLintConfig, pattern)
+			r.ReportInput(snib.InputSite{File: doc.File, Line: doc.Node.Line, Key: pattern}, "%s is missing forbidigo pattern %q", signalLintConfig, pattern)
 		}
 	}
 }
