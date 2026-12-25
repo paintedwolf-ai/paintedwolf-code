@@ -1,18 +1,26 @@
 package command_test
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/literal"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 const roomLimit = int64(16 << 20)
@@ -21,7 +29,26 @@ const roomLimit = int64(16 << 20)
 // and stores all of its output, also after the engine restarted. It never keeps
 // more than that, and says so when it is asked for what made room.
 func TestCommandOutputNeverBlocksTheNextCommand(t *testing.T) {
-	f := programtest.New(t, programtest.Options{})
+	f := programtest.New(t, programtest.Options{
+		Tools: []string{"wc"},
+		Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+			literalOwners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: ports.Boundary}, ports.Recorder, literal.DomainOwners{})
+			testutil.FailErr(t, "literal owners", err)
+			return func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+				programLiteral := literalOwners.ForProgram(memory)
+				tool, _ := programLiteral.Operation("wc")
+				return command.ProgramOwners{Natives: map[string]command.NativeOperation{
+					"wc": {Tool: tool, ClosedForms: programLiteral.ClosedForms("wc"), Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+						prepared, err := programLiteral.Prepare(frame, request)
+						if err != nil {
+							return command.NativePrepared{}, err
+						}
+						return command.NativePrepared{Review: prepared.Review, CheckAdmission: prepared.CheckAdmission, Invoke: prepared.InvokeOwner}, nil
+					}},
+				}}, nil
+			}
+		},
+	})
 	command.LimitSessionSpill(f.Runtime, f.Session, roomLimit)
 	printed := int64(0)
 	var paths []string
