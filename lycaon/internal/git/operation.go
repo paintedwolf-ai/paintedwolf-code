@@ -246,29 +246,15 @@ func operationStatus(before, after RepositoryState, code int, err error) Operati
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
 	state := RepositoryState{Conflicts: []string{}}
 	repo, _ := gitrepo.Discover(dir)
-	headContent, err := readRestoreContent(filepath.Join(repo.GitDir, "HEAD"))
+	var err error
+	state.Branch, state.Head, err = headFromFiles(repo)
 	if err != nil {
 		return state, err
 	}
-	headLine := strings.TrimSpace(string(headContent.Bytes))
-	if ref, ok := strings.CutPrefix(headLine, "ref:"); ok {
-		ref = strings.TrimSpace(ref)
-		state.Branch = strings.TrimPrefix(ref, "refs/heads/")
-		loose, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(ref)))
-		if oid := strings.TrimSpace(string(loose.Bytes)); validObjectID(oid) {
-			state.Head = oid
-		} else if oid, packedErr := resolvePackedRef(repo.CommonDir, ref); packedErr == nil && validObjectID(oid) {
-			state.Head = oid
-		} else if packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs")); loose.Exists || bytes.Contains(packed.Bytes, []byte(ref)) {
-			state.Head, err = ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+	if state.Head == "" {
+		if state.Head, err = resolveOptionalObjectWithGit(ctx, dir, "HEAD^{commit}"); err != nil {
+			return state, err
 		}
-	} else if validObjectID(headLine) {
-		state.Head = headLine
-	} else {
-		state.Head, err = ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
-	}
-	if err != nil {
-		return state, err
 	}
 	index, err := readRestoreContent(filepath.Join(repo.GitDir, "index"))
 	if err != nil {
@@ -285,14 +271,8 @@ func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, e
 		return state, err
 	}
 	state.StashLog = stashLog.SHA256
-	stashRef, _ := readRestoreContent(filepath.Join(repo.CommonDir, "refs", "stash"))
-	if oid := strings.TrimSpace(string(stashRef.Bytes)); validObjectID(oid) {
-		state.Stash = oid
-	} else if oid, packedErr := resolvePackedRef(repo.CommonDir, "refs/stash"); packedErr == nil && validObjectID(oid) {
-		state.Stash = oid
-	} else if packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs")); stashLog.Exists || stashRef.Exists || bytes.Contains(packed.Bytes, []byte("refs/stash")) {
-		state.Stash, err = ResolveOptionalObject(ctx, dir, "refs/stash")
-		if err != nil {
+	if state.Stash = referenceFromFiles(repo, "refs/stash"); state.Stash == "" {
+		if state.Stash, err = resolveOptionalObjectWithGit(ctx, dir, "refs/stash"); err != nil {
 			return state, err
 		}
 	}
@@ -334,91 +314,6 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 		}
 	}
 	return state, string(raw), err
-}
-
-// ResolveOptionalObject reads an object selector. An absent selector returns
-// an empty identity; failures other than Git's exact absence status remain errors.
-func ResolveOptionalObject(ctx context.Context, dir, ref string) (string, error) {
-	if ctx.Err() == nil {
-		oid, handled, err := resolveOptionalObjectFast(ctx, dir, ref)
-		if err != nil {
-			return "", err
-		}
-		if handled {
-			return oid, nil
-		}
-	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"rev-parse", "--verify", "--quiet", "--end-of-options", ref}, hermeticOpts(0))
-	if err != nil {
-		return "", err
-	}
-	if code == 1 {
-		return "", nil
-	}
-	if code != 0 {
-		return "", fmt.Errorf("resolve Git selector failed: %s", out)
-	}
-	oid := strings.TrimSpace(string(out))
-	if !validObjectID(oid) {
-		return "", fmt.Errorf("malformed Git selector identity")
-	}
-	return oid, nil
-}
-
-func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bool, error) {
-	base, commitOnly := strings.CutSuffix(ref, "^{commit}")
-	if base == "HEAD" {
-		if state, err := readRepositoryMetadata(ctx, dir); err == nil && validObjectID(state.Head) {
-			kind, _, ok, lErr := readLooseGitObject(dir, state.Head)
-			if lErr != nil {
-				return "", false, lErr
-			}
-			if ok && kind == "commit" {
-				return state.Head, true, nil
-			}
-		}
-		return "", false, nil
-	}
-	if validObjectID(base) {
-		kind, _, ok, lErr := readLooseGitObject(dir, base)
-		if lErr != nil {
-			return "", false, lErr
-		}
-		if ok && (!commitOnly || kind == "commit") {
-			return base, true, nil
-		}
-		return "", false, nil
-	}
-	if strings.HasPrefix(base, "refs/") && !strings.Contains(base, "..") {
-		repo, ok := gitrepo.Discover(dir)
-		if !ok || repo.CommonDir == "" {
-			return "", false, nil
-		}
-		looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))
-		looseCommon, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(base)))
-		oid := strings.TrimSpace(string(looseGit.Bytes))
-		if !validObjectID(oid) {
-			oid = strings.TrimSpace(string(looseCommon.Bytes))
-		}
-		if !validObjectID(oid) {
-			oid, _ = resolvePackedRef(repo.CommonDir, base)
-		}
-		if validObjectID(oid) {
-			kind, _, ok, lErr := readLooseGitObject(dir, oid)
-			if lErr != nil {
-				return "", false, lErr
-			}
-			if ok && (!commitOnly || kind == "commit") {
-				return oid, true, nil
-			}
-			return "", false, nil
-		}
-		packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs"))
-		if !looseGit.Exists && !looseCommon.Exists && !bytes.Contains(packed.Bytes, []byte(base)) {
-			return "", true, nil
-		}
-	}
-	return "", false, nil
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

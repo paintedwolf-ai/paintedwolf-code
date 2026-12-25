@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 const MaxOperationCopyBytes int64 = 1 << 30
@@ -233,6 +235,9 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 		var err error
 		if strings.HasPrefix(ref, "refs/heads/") {
 			current, err = ResolveOptionalObject(ctx, dir, ref)
+			if err != nil {
+				return err
+			}
 		} else {
 			current, err = resolveCommit(ctx, dir, ref)
 		}
@@ -241,7 +246,11 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 		}
 	}
 	if p.stashEntry != "" {
-		selector, err := stashSelector(ctx, dir, p.stashOID, p.request.Ref)
+		entries, err := readStashes(ctx, dir)
+		if err != nil {
+			return err
+		}
+		selector, err := selectStash(entries, p.stashOID, p.request.Ref)
 		if err != nil || selector != p.stashEntry {
 			return operationRefusal("stash_changed_during_review")
 		}
@@ -332,5 +341,31 @@ func readStashes(ctx context.Context, dir string, window ...string) ([]StashEntr
 	if len(fields) != 0 {
 		return nil, fmt.Errorf("malformed stash records")
 	}
-	return entries, nil
+	switch {
+	case len(entries) > 0:
+		return entries, nil
+	case len(window) > 0:
+		// The page can lie behind the last entry.
+		_, err := readStashes(ctx, dir)
+		return entries, err
+	default:
+		return entries, requireEmptyStashLog(dir)
+	}
+}
+
+// requireEmptyStashLog confirms that the list has no entry. Git prints nothing
+// for a log that it cannot read.
+func requireEmptyStashLog(dir string) error {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return ErrNotRepository
+	}
+	log, err := readRestoreContent(filepath.Join(repo.CommonDir, "logs", "refs", "stash"))
+	if err != nil {
+		return fmt.Errorf("read the list of stashes: %w", err)
+	}
+	if log.Size > 0 {
+		return errors.New("the list of stashes is damaged")
+	}
+	return nil
 }

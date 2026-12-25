@@ -454,7 +454,10 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	}
 	for path, expected := range p.nestedHeads {
 		actual, err := ResolveOptionalObject(ctx, filepath.Join(repo.Root, path), "HEAD^{commit}")
-		if err != nil || actual != expected {
+		if err != nil {
+			return err
+		}
+		if actual != expected {
 			return operationRefusal("repository_changed_during_review", path)
 		}
 	}
