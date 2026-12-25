@@ -38,10 +38,11 @@ func watchedCatalog(t *testing.T) (*sourcecatalog.Catalog, projectroot.RootRef) 
 	writeInventoryTree(t, root.Path, "a.go")
 	repochangetest.Acquire(t)
 	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
-	t.Cleanup(repochange.UseDebounce(t.Context(), time.Hour))
 	repochange.EnsureRoot(t.Context(), root.Path)
 	t.Cleanup(func() { repochange.CloseRoot(root.Path) })
 	testutil.WaitFor(t, "root watch is complete", func() bool { return repochange.Coverage(root.Path).Complete })
+	// The opening of a watch is itself a delayed change, so the delay is held only now.
+	t.Cleanup(repochange.UseDebounce(t.Context(), time.Hour))
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.WithoutCancel(t.Context()))) })
