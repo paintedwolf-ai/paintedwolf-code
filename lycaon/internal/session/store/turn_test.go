@@ -172,7 +172,7 @@ func TestFinalizingTurnCompletesDuringRecovery(t *testing.T) {
 	if submission.Status != PromptSubmissionComplete || submission.ResultJSON == "" {
 		t.Fatalf("recovered submission = %+v", submission)
 	}
-	queued, err := st.Submissions.RecoverPromptSubmissions(ctx)
+	queued, err := st.Submissions.RecoverPromptSubmissions(ctx, nil)
 	testutil.FailErr(t, "recover prompt submissions", err)
 	if len(queued) != 0 {
 		t.Fatalf("completed finalizing submission requeued = %v", queued)

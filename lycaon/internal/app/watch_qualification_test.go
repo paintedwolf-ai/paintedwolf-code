@@ -319,7 +319,7 @@ func TestAC04StandingWatchColdRestartAtCheckpoint(t *testing.T) {
 	for range 2 {
 		current := testdbfixture.OpenPath(t, path)
 		repos := sessionstore.NewSQL(current)
-		queued, err := repos.Submissions.RecoverPromptSubmissions(ctx)
+		queued, err := repos.Submissions.RecoverPromptSubmissions(ctx, nil)
 		if err != nil || len(queued) > 0 {
 			t.Fatalf("queued after restart %v: %v", queued, err)
 		}

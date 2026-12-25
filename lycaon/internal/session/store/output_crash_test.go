@@ -60,7 +60,7 @@ func TestOutputCrashBoundary(t *testing.T) {
 			s.SetEventOutbox(eventoutbox.New(db, events.NewMemoryHub()), &events.Publisher{})
 			var eventCount int
 			testutil.FailErr(t, "read existing outbox", db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&eventCount))
-			queued, err := s.Submissions.RecoverPromptSubmissions(ctx)
+			queued, err := s.Submissions.RecoverPromptSubmissions(ctx, nil)
 			testutil.FailErr(t, "submission recovery", err)
 			if len(queued) != 0 {
 				t.Fatalf("automatic redispatch: %v", queued)

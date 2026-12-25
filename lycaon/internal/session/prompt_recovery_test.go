@@ -251,7 +251,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 					testutil.FailErr(t, "open the turn", err)
 					_, err = sqlStore.Turns.RecoverTurns(ctx)
 					testutil.FailErr(t, "recover the turn", err)
-					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx)
+					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx, promptinput.ClearQueuedContinuation)
 					testutil.FailErr(t, "recover the prompts", err)
 					if !slices.Equal(waiting, ids) {
 						t.Fatalf("recovered %v, want %v", waiting, ids)
@@ -296,7 +296,7 @@ func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
 				}
 				_, err = sqlStore.Turns.RecoverTurns(ctx)
 				testutil.FailErr(t, "recover the turns", err)
-				if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx); err != nil || len(waiting) != 0 {
+				if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx, promptinput.ClearQueuedContinuation); err != nil || len(waiting) != 0 {
 					t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
 				}
 				var open int
@@ -1031,5 +1031,35 @@ func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
 				t.Fatalf("Continuation survived restart at step %q: %s", step, stored.InputJSON)
 			}
 		})
+	}
+}
+
+func TestRecoverPromptSubmissionsFailsClosedOnUnreadableInput(t *testing.T) {
+	ctx := t.Context()
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Device-bound reentry sentinels have no readable payload and must leave recovery intact.
+	if got, changed, err := promptinput.ClearQueuedContinuation(store.RecoveryReentryJSON); err != nil || changed || got != store.RecoveryReentryJSON {
+		t.Fatalf("ClearQueuedContinuation(reentry) = (%q, %v, %v), want unchanged nil error", got, changed, err)
+	}
+
+	// Corrupt stored input must fail recovery rather than silently counting as nothing to clear.
+	corruptID := uuid.NewString()
+	_, _, err = repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
+		ID:          corruptID,
+		SessionID:   sess.ID,
+		ProjectID:   sess.ProjectID,
+		InputDigest: corruptID,
+		InputJSON:   `"not-a-prompt-input"`,
+		Origin:      store.PromptSubmissionOriginUser,
+		SubmittedBy: sess.OwnerPersonID,
+	})
+	testutil.FailErr(t, "put corrupt submission", err)
+
+	after := newTestManagerWithStore(t, repos)
+	if _, err := after.Submissions.RecoverPromptSubmissions(ctx); err == nil {
+		t.Fatal("RecoverPromptSubmissions silently accepted unreadable prompt input, want error")
 	}
 }

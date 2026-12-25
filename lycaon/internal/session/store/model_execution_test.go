@@ -174,7 +174,7 @@ func TestSealedCloseoutRecoversWithoutRequeueingTheModel(t *testing.T) {
 	if got.MessageID != response.MessageID {
 		t.Fatalf("recovered response=%+v want=%+v", got, response)
 	}
-	queued, err := st.Submissions.RecoverPromptSubmissions(ctx)
+	queued, err := st.Submissions.RecoverPromptSubmissions(ctx, nil)
 	testutil.FailErr(t, "recover prompt queue", err)
 	if len(queued) != 0 {
 		t.Fatalf("completed prompt requeued: %v", queued)

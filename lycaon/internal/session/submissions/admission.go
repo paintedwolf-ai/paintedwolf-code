@@ -542,7 +542,7 @@ func (m *Service) RecoverPromptSubmissions(ctx context.Context) ([]string, error
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, fmt.Errorf("prompt manager unavailable")
 	}
-	return m.submissionStore.RecoverPromptSubmissions(ctx)
+	return m.submissionStore.RecoverPromptSubmissions(ctx, promptinput.ClearQueuedContinuation)
 }
 
 func (m *Service) GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error) {

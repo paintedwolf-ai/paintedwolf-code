@@ -32,7 +32,7 @@ type Submissions interface {
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in store.PromptSubmission) (*store.PromptSubmission, bool, error)
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
-	RecoverPromptSubmissions(ctx context.Context) ([]string, error)
+	RecoverPromptSubmissions(ctx context.Context, clearContinuation func(inputJSON string) (string, bool, error)) ([]string, error)
 }
 
 type People interface {

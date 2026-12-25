@@ -2,13 +2,11 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/session/turnkind"
 )
 
 // ListOperationPromptAttachmentRetentions returns one operation's claims.
@@ -188,11 +186,11 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 }
 
 // RecoverPromptSubmissions returns runnable queued user turns.
-func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context) ([]string, error) {
-	return recoverPromptSubmissionsSQL(ctx, sub.core)
+func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context, clearContinuation func(inputJSON string) (string, bool, error)) ([]string, error) {
+	return recoverPromptSubmissionsSQL(ctx, sub.core, clearContinuation)
 }
 
-func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, error) {
+func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore, clearContinuation func(inputJSON string) (string, bool, error)) ([]string, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -213,55 +211,37 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("list queued prompt submissions: %w", err)
 	}
-	for _, id := range ids {
-		row, err := q.GetPromptSubmission(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("read recovered prompt submission %s: %w", id, err)
-		}
-		opened, err := s.openJournal(ctx, "submission", row.ID, row.ProjectID, row.SessionID, row.InputJson)
-		if err != nil {
-			return nil, fmt.Errorf("open recovered prompt submission %s: %w", id, err)
-		}
-		cleared, changed := clearQueuedContinuation(opened)
-		if !changed {
-			continue
-		}
-		protected, err := s.protectJournal(ctx, "submission", row.ID, row.ProjectID, row.SessionID, cleared)
-		if err != nil {
-			return nil, fmt.Errorf("protect recovered prompt submission %s: %w", id, err)
-		}
-		if _, err := q.UpdateQueuedPromptSubmissionInput(ctx, db.UpdateQueuedPromptSubmissionInputParams{
-			InputJson: protected,
-			ID:        row.ID,
-		}); err != nil {
-			return nil, fmt.Errorf("clear continuation on recovered prompt submission %s: %w", id, err)
+	if clearContinuation != nil {
+		for _, id := range ids {
+			row, err := q.GetPromptSubmission(ctx, id)
+			if err != nil {
+				return nil, fmt.Errorf("read recovered prompt submission %s: %w", id, err)
+			}
+			opened, err := s.openJournal(ctx, "submission", row.ID, row.ProjectID, row.SessionID, row.InputJson)
+			if err != nil {
+				return nil, fmt.Errorf("open recovered prompt submission %s: %w", id, err)
+			}
+			cleared, changed, err := clearContinuation(opened)
+			if err != nil {
+				return nil, fmt.Errorf("clear continuation on recovered prompt submission %s: %w", id, err)
+			}
+			if !changed {
+				continue
+			}
+			protected, err := s.protectJournal(ctx, "submission", row.ID, row.ProjectID, row.SessionID, cleared)
+			if err != nil {
+				return nil, fmt.Errorf("protect recovered prompt submission %s: %w", id, err)
+			}
+			if _, err := q.UpdateQueuedPromptSubmissionInput(ctx, db.UpdateQueuedPromptSubmissionInputParams{
+				InputJson: protected,
+				ID:        row.ID,
+			}); err != nil {
+				return nil, fmt.Errorf("clear continuation on recovered prompt submission %s: %w", id, err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit prompt recovery: %w", err)
 	}
 	return ids, nil
-}
-
-// clearQueuedContinuation drops the in-memory send-into-running-turn mark when
-// recovery returns a user prompt to the queue, leaving recovery turns intact.
-func clearQueuedContinuation(raw string) (string, bool) {
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return raw, false
-	}
-	cont, _ := payload["continuation"].(bool)
-	if !cont {
-		return raw, false
-	}
-	kind, _ := payload["turn_kind"].(string)
-	if turnkind.Kind(kind) != "" && turnkind.Kind(kind) != turnkind.User {
-		return raw, false
-	}
-	delete(payload, "continuation")
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return raw, false
-	}
-	return string(encoded), true
 }
