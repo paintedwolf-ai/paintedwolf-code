@@ -32,6 +32,7 @@ func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
 	testutil.FailErr(t, "create workflow run", runstatetest.Start(t.Context(), store, run, "", nil))
+	notifier.calls = 0
 	run.Status, run.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
 	err := store.Commands.CommitCommand(t.Context(), run, runstate.CommandMutation{
 		OperationID: "release-operation", Kind: "resume", InputDigest: "release-digest",
