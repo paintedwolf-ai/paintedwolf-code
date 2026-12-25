@@ -4,6 +4,7 @@ package viewstate
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -105,6 +106,18 @@ func (s *Service) Visible(projectID, personID string) []Report {
 		return strings.Compare(a.ClientID, b.ClientID)
 	})
 	return out[:min(len(out), MaxWindows)]
+}
+
+// Live lists every report that still holds, by project.
+func (s *Service) Live() map[string][]Report {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(s.now())
+	live := make(map[string][]Report, len(s.reports))
+	for projectID, windows := range s.reports {
+		live[projectID] = slices.Collect(maps.Values(windows))
+	}
+	return live
 }
 
 func (s *Service) pruneLocked(now time.Time) {

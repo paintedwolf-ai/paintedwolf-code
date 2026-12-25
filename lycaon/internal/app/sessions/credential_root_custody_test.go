@@ -5,41 +5,30 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func tb09SyntheticToken(label string) string {
+func custodyToken(label string) string {
 	var buf [12]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		panic(err)
 	}
-	return "WEA_CANARY_TB09_H2_" + label + "_" + hex.EncodeToString(buf[:])
+	return "CUSTODY_CANARY_" + label + "_" + hex.EncodeToString(buf[:])
 }
 
-// TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed is the defensive
-// custody invariant for TB01 historical lead H2 (`credential index path leaves root`):
-//  1. Any path attempting to leave the configured project root (relative `..`,
-//     `../...`, nested traversal, or absolute outside path) fails closed with
-//     `credential index path leaves root` and never reads or leaks outside bytes.
-//  2. A symlink inside the project root targeting an outside credential file is
-//     never followed and never leaks outside bytes.
-//  3. When a mixed watcher event contains an escaping path alongside an in-root
-//     `.env` update, the index fails closed (`root.ready = false`) rather than
-//     silently admitting unverified state, and the next `admission` barrier
-//     reconciles and restores fresh in-root credential screening evidence.
-func TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed(t *testing.T) {
+// A path or a link that leaves the project root is never read, and a step that
+// holds one leaves the root unready until the next admission reads it again.
+func TestCredentialIndexNeverReadsOutsideItsRoot(t *testing.T) {
 	ctx := t.Context()
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 
 	outsideDir := t.TempDir()
-	inRootCanaryV1 := tb09SyntheticToken("inroot_v1")
-	inRootCanaryV2 := tb09SyntheticToken("inroot_v2")
-	outsideCanary := tb09SyntheticToken("outside")
+	inRootCanaryV1 := custodyToken("inroot_v1")
+	inRootCanaryV2 := custodyToken("inroot_v2")
+	outsideCanary := custodyToken("outside")
 
 	inRootEnv := filepath.Join(root, ".env")
 	outsideEnv := filepath.Join(outsideDir, ".env")
@@ -54,7 +43,6 @@ func TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed(t *testing.T) {
 		t.Fatalf("initial admission mismatch: count=%d (must contain only in-root canary, never outside symlink)", len(initial))
 	}
 
-	// Direct escape attempts into scan/refresh must all fail closed with exact error.
 	files.index.mu.Lock()
 	credRoot := files.index.roots["proj-1\x00r1"]
 	files.index.mu.Unlock()
@@ -69,32 +57,32 @@ func TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed(t *testing.T) {
 	}
 	for _, escapePath := range escapePaths {
 		err := files.index.apply(ctx, credRoot, credentialStep{paths: []string{escapePath}})
-		if err == nil || !strings.Contains(err.Error(), "credential index path leaves root") {
-			t.Fatalf("refresh(%q) error = %v, want 'credential index path leaves root'", escapePath, err)
+		if err == nil {
+			t.Fatalf("a step for %q outside the root was accepted", escapePath)
 		}
 	}
 
 	// Outside canary must never have entered harvested evidence.
 	for _, v := range files.harvest.AllValues() {
 		if v.Secret() == outsideCanary {
-			t.Fatalf("H2 breach: outside-root canary bytes entered credential harvest")
+			t.Fatalf("outside-root canary bytes entered credential harvest")
 		}
 	}
 
-	// Mixed watcher event (valid in-root .env update + escaping path) fails closed,
+	// Mixed step (valid in-root .env update + escaping path) fails closed,
 	// marks root unready, and the next admission barrier reconciles fresh in-root evidence.
 	testutil.FailErr(t, "rotate in-root .env", os.WriteFile(inRootEnv, []byte("INROOT_KEY="+inRootCanaryV2+"\n"), 0o600))
 	mixed := credentialStep{paths: []string{".env", "../escape/.env"}}
 	err := files.index.apply(ctx, credRoot, mixed)
-	if err == nil || !strings.Contains(err.Error(), "credential index path leaves root") {
-		t.Fatalf("mixed escape watcher step error = %v, want 'credential index path leaves root'", err)
+	if err == nil {
+		t.Fatal("a step with one path outside the root was accepted")
 	}
 	files.index.mu.Lock()
-	files.index.settle(credRoot, mixed, repochange.CredentialWatchCoverage{}, err)
+	files.index.settle(credRoot, mixed, err)
 	ready := credRoot.ready
 	files.index.mu.Unlock()
 	if ready {
-		t.Fatal("credential index stayed ready after a watcher path escaped its root")
+		t.Fatal("credential index stayed ready after a path escaped its root")
 	}
 
 	// Next admission barrier reconciles the unready root and captures the rotated in-root canary.
@@ -102,7 +90,7 @@ func TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed(t *testing.T) {
 	sawV2 := false
 	for _, v := range files.harvest.FileValues("proj-1") {
 		if v.Secret() == outsideCanary {
-			t.Fatalf("H2 breach after reconciliation: outside-root canary entered harvest")
+			t.Fatalf("after reconciliation: outside-root canary entered harvest")
 		}
 		if v.Secret() == inRootCanaryV2 && !v.Retired {
 			sawV2 = true

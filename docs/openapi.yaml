@@ -33423,8 +33423,6 @@ components:
         - cold_admit
         - delta_refresh
         - full_refresh
-        - coverage_repair
-        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object

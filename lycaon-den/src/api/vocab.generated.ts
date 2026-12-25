@@ -1383,8 +1383,6 @@ export const CREDENTIAL_INDEXING_STEP_REASON = {
   COLD_ADMIT: "cold_admit",
   DELTA_REFRESH: "delta_refresh",
   FULL_REFRESH: "full_refresh",
-  COVERAGE_REPAIR: "coverage_repair",
-  PUBLICATION_WAIT: "publication_wait",
 } as const satisfies Record<string, CredentialIndexingStepReason>;
 
 export const DETECTION_PACK_REJECT_CODE = {
