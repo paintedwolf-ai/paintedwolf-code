@@ -19,6 +19,9 @@ type stagedRow struct {
 	alias string
 	rowID int64
 	form  recordrelations.WriteFormKind
+	// fromSaved says that a statement that wrote the row had read saved rows of
+	// its relation, so its text may be theirs.
+	fromSaved bool
 	recordrelations.WriteRequest
 }
 
@@ -463,6 +466,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		}
 		mut.Columns, mut.Values = merged, after
 		mut.Copied = mut.Copied || t.mayCopy()
+		mut.fromSaved = mut.fromSaved || t.m.ReadSavedRows(t.rel.object.Name)
 		mut.WriteRequest = t.settledBy(mut.WriteRequest, op)
 		return nil
 	}
@@ -517,7 +521,7 @@ func (t *table) mayCopy() bool {
 
 func (t *table) stage(rowID int64, r recordrelations.WriteRequest, form recordrelations.WriteFormKind) {
 	r.Copied = t.mayCopy()
-	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, WriteRequest: r})
+	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, fromSaved: t.m.ReadSavedRows(t.rel.object.Name), WriteRequest: r})
 }
 
 func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
@@ -582,7 +586,7 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 		if mut.alias != t.alias || string(mut.Relation) != t.rel.object.Name {
 			continue
 		}
-		if mut.Copied {
+		if mut.fromSaved {
 			t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
 		}
 		switch mut.Op {
@@ -700,7 +704,7 @@ func copyAnySlice(in []any) []any {
 func cloneStaged(in []stagedRow) []stagedRow {
 	out := make([]stagedRow, len(in))
 	for i, r := range in {
-		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, form: r.form, WriteRequest: r.Clone()}
+		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, form: r.form, fromSaved: r.fromSaved, WriteRequest: r.Clone()}
 	}
 	return out
 }

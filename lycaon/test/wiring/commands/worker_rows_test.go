@@ -11,11 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/promptinput"
-	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/turnkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -172,8 +171,8 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 			TurnKind: turnkind.User, Text: "edit with " + id, ToolProfile: boundary.ToolProfile, WritePinGlobs: boundary.WritePins("notes.txt"),
 		})
 		testutil.FailErr(t, id, err)
-		if got := s.toolTextOf(t, id); !strings.Contains(got, string(recordrelations.ReasonOperationDenied)) {
-			t.Errorf("%s is not refused as an operation this turn does not have: %s", id, got)
+		if got := s.toolTextOf(t, id); !strings.Contains(got, policycode.CommandPlanInvalid.String()) {
+			t.Errorf("%s is not refused: %s", id, got)
 		}
 	}
 	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
@@ -200,7 +199,7 @@ func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 			change: func(t *testing.T, s *commandProgramSession) {
 				testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: [task]\n"), 0o600))
 			},
-			code: string(recordrelations.ReasonOperationDenied),
+			code: policycode.CommandPlanInvalid.String(),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
