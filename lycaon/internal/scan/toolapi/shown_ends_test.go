@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Every scan tool names the scans whose end its result states, and no scan that
@@ -41,47 +42,62 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 		out, err := reg.Run(t.Context(), tool, args, tctx)
 		return out, tctx.Effects.Out, err
 	}
-	start := func(source string) string {
+	write := func(source string) {
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0o600))
+	}
+	pack := func() string {
 		raw, _, err := run("scan_pack", packArgs)
 		testutil.FailErr(t, "start a scan", err)
-		var pack scantoolapi.ScanPackToolResult
-		testutil.FailErr(t, "decode the pack", json.Unmarshal([]byte(raw), &pack))
-		if len(pack.ScanIDs) != 1 {
-			t.Fatalf("the pack started %v, want one scan", pack.ScanIDs)
+		var result scantoolapi.ScanPackToolResult
+		testutil.FailErr(t, "decode the pack", json.Unmarshal([]byte(raw), &result))
+		if len(result.ScanIDs) != 1 {
+			t.Fatalf("the pack started %v, want one scan", result.ScanIDs)
 		}
-		return pack.ScanIDs[0]
+		return result.ScanIDs[0]
 	}
 	finish := func(id string) {
 		_, err := store.Runs.MarkComplete(t.Context(), claimScan(t, store, id), &scanoutput.Result{})
 		testutil.FailErr(t, "finish the scan", err)
 	}
-	earlier := start("package main\n")
-	finish(earlier)
-	scan := start("package main\n\nconst changed = true\n")
-	calls := map[string]map[string]any{
-		"scan_pack":    packArgs,
-		"scan_list":    {},
-		"scan_summary": {"scan_ids": []any{scan}},
-		"scan_query":   {"scan_ids": []any{scan}},
-		"scan_compare": {"old_scan_id": earlier, "new_scan_id": scan},
+	// Only scans of the whole project compare.
+	whole := func(delegation string) string {
+		created, err := coord.Enqueue(t.Context(), scanbase.EnqueueRequest{
+			ProjectDir: dir, Categories: []api.ScanCategory{api.ScanCategorySecurity}, DelegationID: delegation,
+		})
+		testutil.FailErr(t, "start a scan of the project", err)
+		return created.ID
 	}
-	end := owedresults.KindScan.End(scan)
+	write("package main\n")
+	earlier := whole("earlier")
+	finish(earlier)
+	write("package main\n\nconst changed = true\n")
+	scan, later := pack(), whole("later")
+	calls := map[string]struct {
+		args  map[string]any
+		reads string
+	}{
+		"scan_pack":    {packArgs, scan},
+		"scan_list":    {map[string]any{}, scan},
+		"scan_summary": {map[string]any{"scan_ids": []any{scan}}, scan},
+		"scan_query":   {map[string]any{"scan_ids": []any{scan}}, scan},
+		"scan_compare": {map[string]any{"old_scan_id": earlier, "new_scan_id": later}, later},
+	}
 	for _, ended := range []bool{false, true} {
 		if ended {
 			finish(scan)
+			finish(later)
 		}
 		for _, tool := range reg.List() {
-			args, known := calls[tool.Name]
+			call, known := calls[tool.Name]
 			if !known {
 				t.Errorf("no call reads a scan with %s", tool.Name)
 				continue
 			}
-			_, out, err := run(tool.Name, args)
+			_, out, err := run(tool.Name, call.args)
 			if ended {
 				testutil.FailErr(t, tool.Name, err)
 			}
-			if named := slices.Contains(out.RecordDeliveries.Ends, end); named != ended {
+			if named := slices.Contains(out.RecordDeliveries.Ends, owedresults.KindScan.End(call.reads)); named != ended {
 				t.Errorf("%s names the end of the scan: %t, ended: %t", tool.Name, named, ended)
 			}
 		}

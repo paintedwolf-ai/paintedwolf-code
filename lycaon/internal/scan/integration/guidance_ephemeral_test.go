@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -45,14 +46,17 @@ func TestScanGuidancePrependDoesNotPersistMessages(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorCoordinatorCloseoutCheck)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(nil, nil))
 	mgr.SetScanGuidance(adapter)
-	mgr.Coordinator.Owed.Scan = scanStore.Reads.Get
 
 	ctx := context.Background()
 	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
 	testutil.FailErr(t, "mgr.Create failed", err)
-	_ = seedScanWithGuidance(t, scanStore, sess.ID, []api.ScanGuidanceSummary{
+	scanID := seedScanWithGuidance(t, scanStore, sess.ID, []api.ScanGuidanceSummary{
 		{Code: "SCAN_SQL_INJECTION", Message: "fix sql", RuleID: "lycaon.ruby.sql-string-concat", Severity: "ERROR"},
 	})
+
+	// Nothing about the scan's end is left to say when the prompt opens.
+	testutil.FailErr(t, "settle the scan's end", owedresults.CloseGone(ctx, sqlDB, sess.ID,
+		owedresults.Occurrence{Kind: owedresults.KindScan, SourceID: scanID}))
 
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "next"}}
 	out := adapter.PrependGuidance(ctx, sess.ID, history)
