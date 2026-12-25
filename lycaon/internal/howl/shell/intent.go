@@ -436,7 +436,7 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 			if err == nil || IsDurableOutcome(err) {
 				done = append(done, intent.PlanID)
 			}
-			if err != nil && (intent.OperationID == s.in.OperationID || IsDurableOutcome(err)) {
+			if err != nil && intent.OperationID == s.in.OperationID {
 				own = append(own, err)
 			}
 		}

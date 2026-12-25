@@ -127,7 +127,7 @@ func meter(ctx context.Context, c *sql.Conn, limit time.Duration, ticks int32, f
 			} else if e := ctx.Err(); e != nil && interrupted(err) {
 				err = errors.Join(e, err)
 			} else if limited.Err() != nil && ctx.Err() == nil {
-				err = errors.Join(&Limit{Time: StatementDeadline}, err)
+				err = errors.Join(&Limit{Time: limit}, err)
 			}
 		}
 		if clearErr != nil {

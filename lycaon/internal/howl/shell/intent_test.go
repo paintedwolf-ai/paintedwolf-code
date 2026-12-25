@@ -214,13 +214,14 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 	}
 
 	// Retry on reopen with all-durable wrapped join: outbox drains cleanly
-	// without blocking an unrelated operation.
+	// without leaking the earlier operation's durable refusal into an
+	// unrelated subsequent write.
 	q.err = fmt.Errorf("delivery: %w", errors.Join(durableA, durableB))
-	_, err = Run(t.Context(), Invocation{
-		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "all-durable", Previews: q, AdmitWrite: admit,
+	r, err := Run(t.Context(), Invocation{
+		Args: []string{mainPath, "CREATE TABLE later_write(n);"}, Broker: h, Budget: h, OperationID: "all-durable", Previews: q, AdmitWrite: admit,
 	})
-	if err != nil {
-		t.Fatalf("all-durable wrapped join = %v, want nil for unrelated operation", err)
+	if err != nil || len(r.Commits) != 1 {
+		t.Fatalf("unrelated write while draining all-durable outbox = %+v %v, want 1 commit and nil error", r, err)
 	}
 	if n := countOutbox(); n != 0 {
 		t.Fatalf("howl_outbox not drained on all-durable wrapped join: count=%d", n)
