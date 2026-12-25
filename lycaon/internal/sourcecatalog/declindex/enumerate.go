@@ -21,6 +21,13 @@ var (
 	declFilesReused  = workcount.For("catalog_declaration_files_reused")
 )
 
+func (m *Manager) nextMetadataEntry(ctx context.Context, path string) error {
+	if m != nil && m.host.NextMetadataEntry != nil {
+		return m.host.NextMetadataEntry(ctx, path)
+	}
+	return ctx.Err()
+}
+
 // Warm starts or coalesces a lazy background declaration scan for the given
 // root. It returns immediately and never blocks the caller.
 func (m *Manager) Warm(
@@ -241,7 +248,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		declTreeWalks.Add(store.rootID, 1)
 		skipRegularLstat := meta.totalFiles == 0
 		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, err = discoverFilesFromRoot(
-			ctx, osRoot, req.Boundary.Path, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
+			ctx, osRoot, req.Boundary.Path, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, m.nextMetadataEntry, skipRegularLstat,
 		)
 		if err != nil {
 			return DeclarationResult{}, err

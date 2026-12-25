@@ -38,6 +38,7 @@ type literalIndexCache struct {
 	available    chan struct{}
 	drained      bool
 	versionOf    func(string, Entry) fspath.FileObservation
+	places       *rootPlaces
 }
 
 type literalFileRead struct {
@@ -80,7 +81,7 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 		return
 	}
 	prefixesFor := func(targetRoot string) ([]string, bool) {
-		changed, relevant := treeChangesForRoot(rootPath, targetRoot, paths)
+		changed, relevant := c.places.treeChangesForRoot(rootPath, targetRoot, paths)
 		if !relevant {
 			return nil, false
 		}
@@ -192,6 +193,7 @@ func (c *literalIndexCache) probeBloom(rootPath string, entry Entry) (literalBlo
 }
 
 func (c *literalIndexCache) fileBloom(ctx context.Context, rootPath string, entry Entry, open func(Entry) (io.ReadCloser, error)) error {
+	c.places.register(rootPath)
 	var read *literalFileRead
 	for {
 		if err := ctx.Err(); err != nil {

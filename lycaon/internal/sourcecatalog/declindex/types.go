@@ -177,12 +177,13 @@ type CleanIndex interface {
 
 // Host supplies repository-level integration callbacks owned by sourcecatalog.
 type Host struct {
-	DirPath         func() (string, error)
-	IsRootFenced    func(projectID, rootPath string) bool
-	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
-	StampOf         func(os.FileInfo) FileStamp
-	PathAllowed     func(rel string, scope Scope) bool
-	MaxOpenStores   int
+	DirPath           func() (string, error)
+	IsRootFenced      func(projectID, rootPath string) bool
+	AdmitBackground   func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
+	NextMetadataEntry func(ctx context.Context, path string) error
+	StampOf           func(os.FileInfo) FileStamp
+	PathAllowed       func(rel string, scope Scope) bool
+	MaxOpenStores     int
 }
 
 // Query selects declarations from a root's declaration inventory.

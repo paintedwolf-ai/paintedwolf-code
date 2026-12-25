@@ -194,6 +194,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
+	c.places.registerRoot(root)
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err

@@ -105,6 +105,51 @@ func TestRuntimeLockFiresOnlyWhileHeld(t *testing.T) {
 	}
 }
 
+// Filesystem calls made while TreeStores.mu is held (directly or through a
+// same-package helper) are reported; calls outside the lock are not.
+func TestTreeStoresMuForbidsFileIO(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"lycaon/internal/sourcecatalog/stores.go": `package sourcecatalog
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+)
+
+type TreeStores struct{ mu sync.Mutex }
+
+func resolveHelper(p string) string {
+	r, _ := filepath.EvalSymlinks(p)
+	return r
+}
+
+func (c *TreeStores) BadDirect(p string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, _ = filepath.EvalSymlinks(p)
+}
+
+func (c *TreeStores) BadTransitive(ctx context.Context, p string) {
+	c.mu.Lock()
+	_ = resolveHelper(p)
+	c.mu.Unlock()
+}
+
+func (c *TreeStores) Good(p string) {
+	_ = resolveHelper(p)
+	c.mu.Lock()
+	c.mu.Unlock()
+}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "tree-stores-mu-forbids-file-io"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 2)
+	invariantstest.ExpectSite(t, res, "internal/sourcecatalog/stores.go:19")
+	invariantstest.ExpectSite(t, res, "internal/sourcecatalog/stores.go:24")
+}
+
 // A direct field read fails. The same method may use the accessor.
 func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	t.Parallel()

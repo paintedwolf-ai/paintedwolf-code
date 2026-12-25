@@ -469,6 +469,12 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 	}
 	for {
 		if err == nil {
+			core.mu.Lock()
+			isFull := core.full
+			core.mu.Unlock()
+			if isFull {
+				trees.places.refresh(core.root.Path)
+			}
 			if indexed {
 				core.mu.Lock()
 				start := core.coverageLocked()
@@ -530,11 +536,11 @@ func (s *storeCore) settleEpoch(epoch repochange.Epoch) {
 
 // sweptThrough reports whether a whole-tree pass of rootPath began at or after
 // the change accepted at through.
-func (s *storeCore) sweptThrough(rootPath string, through repochange.Epoch) bool {
+func (s *storeCore) sweptThrough(places *rootPlaces, rootPath string, through repochange.Epoch) bool {
 	if through.Value == 0 || through.BootID != s.swept.BootID || through.Value > s.swept.Value {
 		return false
 	}
-	return canonicalCatalogDir(rootPath) == canonicalCatalogDir(s.root.Path)
+	return places.lookup(rootPath) == places.lookup(s.root.Path)
 }
 
 // invalidateTrees records changes accepted at through; zero means unknown.
@@ -547,7 +553,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 	defer c.mu.Unlock()
 	for _, s := range c.trees {
 		core := s.core()
-		changed, relevant := treeChangesForRoot(rootPath, core.root.Path, paths)
+		changed, relevant := c.places.treeChangesForRoot(rootPath, core.root.Path, paths)
 		if !relevant {
 			continue
 		}
@@ -565,7 +571,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 			changed = filtered
 		}
 		core.mu.Lock()
-		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
+		swept := len(changed) == 0 && core.sweptThrough(c.places, rootPath, through)
 		if index, ok := s.(*indexStore); ok && !swept {
 			index.invalidateObservationsLocked(changed)
 		}
@@ -590,7 +596,7 @@ func (c *TreeStores) adoptTreeEpoch(rootPath string) {
 	c.mu.Lock()
 	for _, s := range c.trees {
 		core := s.core()
-		if _, relevant := treeChangesForRoot(rootPath, core.root.Path, []string{"."}); !relevant {
+		if _, relevant := c.places.treeChangesForRoot(rootPath, core.root.Path, []string{"."}); !relevant {
 			continue
 		}
 		core.mu.Lock()
@@ -626,28 +632,6 @@ func (s *storeCore) adoptEpochLocked() bool {
 
 // Drain cancels catalog discovery, checkpoints, and content indexing and joins
 // their workers. Existing generation pins remain readable until released.
-
-func treeChangesForRoot(eventRoot, indexRoot string, paths []string) ([]string, bool) {
-	if out, ok := treeChangesBetweenCleaned(cleanAbs(eventRoot), cleanAbs(indexRoot), paths); ok {
-		return out, true
-	}
-	evCanon, idxCanon := canonicalCatalogDir(eventRoot), canonicalCatalogDir(indexRoot)
-	if evCanon == "" || idxCanon == "" {
-		return nil, false
-	}
-	return treeChangesBetweenCleaned(evCanon, idxCanon, paths)
-}
-
-func canonicalCatalogDir(value string) string {
-	cleaned := cleanAbs(value)
-	if cleaned == "" {
-		return ""
-	}
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return cleaned
-}
 
 func treeChangesBetweenCleaned(eventRoot, indexRoot string, paths []string) ([]string, bool) {
 	if eventRoot == "" || indexRoot == "" {

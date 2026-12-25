@@ -40,6 +40,7 @@ func (c *Catalog) InvalidateProject(projectID string) {
 		c.Trees.invalidateTrees(root, nil, repochange.Epoch{})
 		c.Literals.cache.invalidate(root, nil)
 		c.Trees.invalidateContent(root)
+		c.Trees.places.forget(root)
 	}
 }
 
@@ -138,11 +139,15 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 	if rootPath == "" {
 		return ""
 	}
+	var places *rootPlaces
+	if c.Trees != nil {
+		places = c.Trees.places
+	}
 	c.mu.Lock()
 	for _, rec := range c.records {
 		for _, root := range rec.roots {
 			// A subtree generation hears its attached root's changes below it.
-			changed, relevant := treeChangesForRoot(rootPath, root.Path, paths)
+			changed, relevant := places.treeChangesForRoot(rootPath, root.Path, paths)
 			if !relevant {
 				continue
 			}

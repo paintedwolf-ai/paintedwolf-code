@@ -192,6 +192,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
+	c.places.clear()
 	c.clearDeclarationStores(ctx)
 	if clearStorage == nil {
 		return nil
@@ -219,7 +220,9 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
 	c.releaseDeclarationRoot(ctx, rootPath)
-	return retirement.finish(ctx)
+	err := retirement.finish(ctx)
+	c.places.forget(rootPath)
+	return err
 }
 
 // beginRootRetirement runs with the tree lifecycle locked. Physical checkpoint
@@ -555,6 +558,7 @@ type TreeStores struct {
 	volumes func(string) fspath.Volumes
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string) error
+	places          *rootPlaces
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider

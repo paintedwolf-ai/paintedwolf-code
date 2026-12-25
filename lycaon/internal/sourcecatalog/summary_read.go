@@ -393,6 +393,7 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		return nil, err
 	}
 	root = cleaned[0]
+	c.places.registerRoot(root)
 	policy := c.policyFor(ctx, root.Path)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err

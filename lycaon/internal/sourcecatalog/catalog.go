@@ -137,15 +137,18 @@ func (c *Catalog) SetScopes(scopes ScopeProvider) func(context.Context) error {
 }
 
 func New() *Catalog {
+	places := newRootPlaces()
+	litCache := newLiteralIndexCache()
+	litCache.places = places
 	catalog := &Catalog{
 		records:     make(map[string]*record),
 		rootLimit:   defaultRootRecordLimit,
 		scopedLimit: defaultScopedRecordLimit,
 		byteBudget:  defaultByteBudget,
 		now:         time.Now, build: buildSnapshot,
-		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
+		Literals: &LiteralSearch{cache: litCache, broker: backgroundwork.Process()},
 	}
-	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
+	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit, places: places}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
 	return catalog
@@ -319,6 +322,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 				}, c.volumesBelow(rootPath), rootPath)
 			},
+			NextMetadataEntry: nextMetadataEntry,
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)
 				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
@@ -561,12 +565,13 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		return declindex.DeclarationResult{}, err
 	}
 	root := cleaned[0]
+	c.places.registerRoot(root)
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
 	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
-		return treeChangesForRoot(rootPath, storeRootPath, paths)
+		return c.places.treeChangesForRoot(rootPath, storeRootPath, paths)
 	})
 }
 

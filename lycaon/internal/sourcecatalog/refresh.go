@@ -127,6 +127,9 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 }
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
+	if c.Trees != nil {
+		c.Trees.places.registerRoots(roots)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
