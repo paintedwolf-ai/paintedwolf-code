@@ -119,7 +119,7 @@ func (d *Delivery) prepareWorkerMessages(ctx context.Context, sess *api.Session,
 	return out, addedBytes, len(out.Lines) > 0 || out.More, nil
 }
 
-func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Session, pending []workerrecords.Worker, maxLines, maxBytes int) (assembly.MessageDelivery, int, bool, error) {
+func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Session, pending []workerrecords.PendingMessageWorker, maxLines, maxBytes int) (assembly.MessageDelivery, int, bool, error) {
 	actor := coordinatorActor(sess)
 	out := assembly.MessageDelivery{Recipient: inject.RecipientCoordinator}
 	usedBytes := 0
