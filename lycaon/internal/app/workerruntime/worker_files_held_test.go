@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -89,9 +90,15 @@ func (w *keptWorker) start() {
 	}
 }
 
-// useLanes gives the engine's queue the worker's lanes, as the product does.
+// useLanes gives the engine's queue the worker's lanes and each settled round its own checkpoint, as
+// the product does.
 func (w *keptWorker) useLanes() {
 	engine := w.engine
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		round, ok, err := engine.Records.RoundByJob(context.Background(), jobID)
+		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
+	})
+	w.t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	lanes := &worker.WorkerLanes{
 		Lanes: workerlane.New(engine.Workspace, engine.Records), Records: engine.Records,
 		State: workerlane.NewM14State(engine.Tasks), Checkpoints: engine.Recovery,
