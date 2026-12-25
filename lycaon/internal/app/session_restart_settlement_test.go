@@ -83,7 +83,7 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 
 	waitTerminal := func(submissionID string) (status store.PromptSubmissionStatus, errMsg string) {
 		t.Helper()
-		testutil.WaitUntil(t, 15*time.Second, func() bool {
+		testutil.WaitFor(t, "wait for "+submissionID, func() bool {
 			var s string
 			err := host.DB.QueryRowContext(t.Context(),
 				`SELECT status, error FROM prompt_submissions WHERE id = ?`, submissionID,
@@ -93,7 +93,7 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 			}
 			status = store.PromptSubmissionStatus(s)
 			return status == store.PromptSubmissionComplete || status == store.PromptSubmissionFailed
-		}, "wait for "+submissionID)
+		})
 		return status, errMsg
 	}
 
