@@ -48,6 +48,7 @@ type overlayNode struct {
 	writeOriginFrame   *pythonruntime.DeclaredFrame
 	flushCloseFrame    *pythonruntime.DeclaredFrame
 	hostPath           string
+	keptHostContent    bool
 	originURLs         []string
 	originTracked      bool
 }

@@ -163,8 +163,9 @@ type PublishWriteRequest struct {
 	Bytes         []byte
 	Mode          fs.FileMode
 	Create        bool
-	OriginURLs    []string
-	HasOriginURLs bool
+	OriginURLs          []string
+	HasOriginURLs       bool
+	PreservedOriginPath string
 }
 
 // PublishDeleteRequest removes an existing file or directory through the host
@@ -185,8 +186,9 @@ type PublishMoveRequest struct {
 	HasModifiedBytes   bool
 	Bytes              []byte
 	Mode               fs.FileMode
-	OriginURLs         []string
-	HasOriginURLs      bool
+	OriginURLs          []string
+	HasOriginURLs       bool
+	PreservedOriginPath string
 }
 
 // PublishMkdirRequest creates a directory through the host write door.

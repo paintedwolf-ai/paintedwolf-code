@@ -201,6 +201,7 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	f.node.contentModified = true
 	if f.currentOrigins != nil {
 		if size == 0 {
+			f.node.keptHostContent = false
 			f.node.originURLs = appendUniqueOrigins(nil, f.currentOrigins()...)
 		} else {
 			f.node.originURLs = appendUniqueOrigins(f.node.originURLs, f.currentOrigins()...)

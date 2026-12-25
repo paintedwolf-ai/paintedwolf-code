@@ -27,8 +27,9 @@ type survivingMutation struct {
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	flushCloseFrame  *pythonruntime.DeclaredFrame
-	originURLs       []string
-	originTracked    bool
+	originURLs          []string
+	originTracked       bool
+	preservedOriginPath string
 }
 
 // Settle publishes surviving net workspace mutations in stable recorded
@@ -223,6 +224,10 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		fcFrame := n.flushCloseFrame
 		originURLs := append([]string(nil), n.originURLs...)
 		originTracked := n.originTracked
+		var preservedOriginPath string
+		if n.keptHostContent && n.hostPath != "" {
+			preservedOriginPath = n.hostPath
+		}
 		n.mu.Unlock()
 
 		switch kind {
@@ -283,8 +288,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
-					originURLs:       originURLs,
-					originTracked:    originTracked,
+					originURLs:          originURLs,
+					originTracked:       originTracked,
+					preservedOriginPath: preservedOriginPath,
 				})
 			} else if modified || created {
 				op := pythonruntime.WorkspaceWrite
@@ -302,8 +308,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
-					originURLs:       originURLs,
-					originTracked:    originTracked,
+					originURLs:          originURLs,
+					originTracked:       originTracked,
+					preservedOriginPath: preservedOriginPath,
 				})
 			}
 		}
@@ -344,8 +351,9 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			Bytes:         m.data,
 			Mode:          m.mode,
 			Create:        m.op == pythonruntime.WorkspaceCreate,
-			OriginURLs:    m.originURLs,
-			HasOriginURLs: m.originTracked,
+			OriginURLs:          m.originURLs,
+			HasOriginURLs:       m.originTracked,
+			PreservedOriginPath: m.preservedOriginPath,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceDelete:
@@ -374,8 +382,9 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			HasModifiedBytes:   m.hasModifiedBytes,
 			Bytes:              m.data,
 			Mode:               m.mode,
-			OriginURLs:         m.originURLs,
-			HasOriginURLs:      m.originTracked,
+			OriginURLs:          m.originURLs,
+			HasOriginURLs:       m.originTracked,
+			PreservedOriginPath: m.preservedOriginPath,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMkdir:

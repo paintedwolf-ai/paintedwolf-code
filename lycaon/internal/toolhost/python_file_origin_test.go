@@ -78,6 +78,14 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 			`os.rename('page.txt', 'moved.txt'); open('moved.txt', 'a').write('extra')`,
 			map[string]string{"page.txt": "", "moved.txt": pageURL},
 		},
+		"append does not taint another file": {
+			`open('page.txt', 'a').write('extra'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": pageURL, "own.txt": ""},
+		},
+		"rename then append does not taint another file": {
+			`os.rename('page.txt', 'moved.txt'); open('moved.txt', 'a').write('extra'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": "", "moved.txt": pageURL, "own.txt": ""},
+		},
 		"rename then read then write": {
 			`os.rename('page.txt', 'moved.txt'); open('copy.txt', 'w').write(open('moved.txt').read())`,
 			map[string]string{"page.txt": "", "moved.txt": pageURL, "copy.txt": pageURL},

@@ -152,22 +152,15 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
-	if req.Flags&pythonruntime.OpenTruncate == 0 && ov.hostPath != "" {
+	if (req.Flags&pythonruntime.OpenRead != 0 || !isWrite) && ov.hostPath != "" && ov.keptHostContent {
 		evidence.ReportContentRead(ctx, ov.hostPath)
-		if isWrite {
-			ov.mu.Lock()
-			if !ov.originTracked {
-				ov.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
-				ov.originTracked = true
-			}
-			ov.mu.Unlock()
-		}
 	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
 		ov.data = nil
 		ov.dataShared = false
 		ov.contentModified = true
+		ov.keptHostContent = false
 		ov.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
 		ov.originTracked = true
 		ov.modTime = a.now().UTC()
@@ -212,8 +205,9 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 		modTime:    baseMt,
 		dev:        snap.Dev,
 		inode:      inode,
-		linkTarget: snap.LinkTarget,
-		hostPath:   snap.HostPath,
+		linkTarget:      snap.LinkTarget,
+		hostPath:        snap.HostPath,
+		keptHostContent: kind == nodeFile,
 	}
 }
 
@@ -256,7 +250,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID 
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
-	if req.Flags&pythonruntime.OpenTruncate == 0 {
+	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
 		evidence.ReportContentRead(ctx, snap.HostPath)
 	}
 	var readOpID string
@@ -312,7 +306,13 @@ func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID 
 		node.writeOriginFrame = req.OriginFrame
 	}
 	node.mu.Lock()
-	node.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
+	if req.Flags&pythonruntime.OpenTruncate != 0 {
+		node.keptHostContent = false
+		node.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
+	} else {
+		node.keptHostContent = true
+		node.originURLs = nil
+	}
 	node.originTracked = true
 	node.mu.Unlock()
 	a.overlay[k] = node
