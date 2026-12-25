@@ -104,16 +104,6 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
-// LatestOpenChange returns the newest settled round whose changes are open.
-func (s Snapshot) LatestOpenChange() (workerrecords.Round, bool) {
-	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if s.Rounds[i].SettledAt != "" && s.Rounds[i].ResultID != "" && s.RoundChange(s.Rounds[i]) == workerstate.ResultChangeOpen {
-			return s.Rounds[i], true
-		}
-	}
-	return workerrecords.Round{}, false
-}
-
 // LatestOpenChange finds w's newest settled round whose file changes are open
 // and derives whether workerstate.DeriveResult currently admits promoting it.
 // Rounds already disposed in worker_result_dispositions are skipped without
