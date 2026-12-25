@@ -44,12 +44,12 @@ func TestRefusalEndsTheProcessWaitWithItsReport(t *testing.T) {
 		ProjectID: testdbseed.DefaultProjectID}})
 	testutil.FailErr(t, "park process wait", err)
 
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusalDigest: "other job"})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated", anchor.Envelope{CommandRefusal: func(context.Context) string { return "other job" }})
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("another job's refusal ended the wait")
 	}
 	report := "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/u.sock (limactl) count=1 recovery=host_execution"
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusalDigest: report})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string { return report }})
 	testutil.WaitFor(t, "the refusal report is delivered", func() bool { return len(delivered()) == 1 })
 	loop.Turns.WaitForAsyncTurns(t.Context())
 	winner := delivered()[0]

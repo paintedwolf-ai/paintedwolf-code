@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -52,6 +53,10 @@ func (f *completionFixture) Emit(_ context.Context, _ string, id anchor.ID, env 
 	f.emitted = append(f.emitted, id)
 	f.envelopes = append(f.envelopes, env)
 }
+func (f *completionFixture) EmitQueued(ctx context.Context, sessionID string, id anchor.ID, env anchor.Envelope) bool {
+	f.Emit(ctx, sessionID, id, env)
+	return true
+}
 func (f *completionFixture) DropSubject(_ string, _ anchor.ID, subject string) bool {
 	kept := f.envelopes[:0]
 	keptIDs := f.emitted[:0]
@@ -80,8 +85,15 @@ func (f *completionFixture) SessionSleepingOnRefusal(sessionID, handle string) b
 func (f *completionFixture) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {
 	f.wakes = append(f.wakes, anchor.ProcessFinished)
 }
-func (f *completionFixture) NudgeProcessRefused(context.Context, string, string, anchor.Envelope) {
+func (f *completionFixture) NudgeProcessRefused(ctx context.Context, sessionID, handle string, _ anchor.Envelope) *actionoutcome.Ticket {
+	if !f.SessionSleepingOnRefusal(sessionID, handle) {
+		return nil
+	}
 	f.wakes = append(f.wakes, anchor.ProcessRefused)
+	s := &actionoutcome.Session{Wakes: actionoutcome.NewHistory[actionoutcome.WakeRecord](1)}
+	ticket := s.Receive(ctx, sessionID, 1, string(anchor.ProcessRefused))
+	ticket.Record(api.WakeStateRoutedToWait, "", "", "lease-1")
+	return ticket
 }
 
 func newCompletionFixtureService(t *testing.T, f *completionFixture) *Service {
@@ -697,12 +709,19 @@ func TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait(t *testing.T)
 	if len(baseWait.wakes) != 1 || baseWait.wakes[0] != anchor.ProcessRefused {
 		t.Fatalf("wakes = %v, want [process.refused]", baseWait.wakes)
 	}
-	if !strings.Contains(wokenEnv.CommandRefusalDigest, "sandbox_refusals:") || strings.Contains(wokenEnv.CommandRefusalDigest, "policy guidance") {
-		t.Fatalf("wait refusal digest without chat = %q", wokenEnv.CommandRefusalDigest)
+	if wokenEnv.CommandRefusal == nil {
+		t.Fatal("wait refusal envelope omitted CommandRefusal")
+	}
+	wokenDigest := wokenEnv.CommandRefusal(ctx)
+	if !strings.Contains(wokenDigest, "sandbox_refusals:") || strings.Contains(wokenDigest, "policy guidance") {
+		t.Fatalf("wait refusal digest without chat = %q", wokenDigest)
+	}
+	if !strings.Contains(wokenDigest, "state=unknown") {
+		t.Fatalf("refusal without background registry should report state=unknown, got %q", wokenDigest)
 	}
 
 	// 2. Without a wait and unreadable chat once: queues refusal; at delivery when
-	// chat is readable again, CommandRefusalRender includes the added advice.
+	// chat is readable again, CommandRefusal includes the added advice.
 	baseQueue := &completionFixture{waiting: false}
 	storeQueue := &failOnceSessionStore{failOnce: true, sess: &api.Session{ID: "worker-session"}}
 	svcQueue := New(testdbfixture.Open(t, "refusal-queue.db"), storeQueue, baseQueue, baseQueue, baseQueue)
@@ -714,13 +733,14 @@ func TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait(t *testing.T)
 		t.Fatalf("emitted = %v, want [process.refused]", baseQueue.emitted)
 	}
 	env := baseQueue.envelopes[0]
-	if !strings.Contains(env.CommandRefusalDigest, "sandbox_refusals:") || strings.Contains(env.CommandRefusalDigest, "policy guidance") {
-		t.Fatalf("initial queued digest without chat = %q", env.CommandRefusalDigest)
+	if env.CommandRefusal == nil {
+		t.Fatal("queued refusal envelope omitted live CommandRefusal")
 	}
-	if env.CommandRefusalRender == nil {
-		t.Fatal("queued refusal envelope omitted live CommandRefusalRender")
+	firstRender := env.CommandRefusal(ctx)
+	if !strings.Contains(firstRender, "sandbox_refusals:") || strings.Contains(firstRender, "policy guidance") {
+		t.Fatalf("initial queued digest without chat = %q", firstRender)
 	}
-	delivered := env.CommandRefusalRender(ctx)
+	delivered := env.CommandRefusal(ctx)
 	if !strings.Contains(delivered, "sandbox_refusals:") || !strings.Contains(delivered, "policy guidance") {
 		t.Fatalf("delivered refusal after chat recovered = %q", delivered)
 	}
@@ -730,6 +750,41 @@ func TestHandleCommandRefusalDeliversWithoutChatWithAndWithoutWait(t *testing.T)
 	if svcNone.HandleCommandRefusal(ctx, notice) {
 		t.Fatal("HandleCommandRefusal returned true when neither wait nor queue took it")
 	}
+
+	// 4. Wait drops the wake because the wait ended in between: falls back to Guidance.EmitQueued.
+	baseEnded := &completionFixture{waiting: false}
+	svcEnded := New(testdbfixture.Open(t, "refusal-ended.db"), storeQueue, baseEnded, baseEnded, baseEnded)
+	svcEnded.SetLoop(baseEnded, staticRefusalNudge{state: api.WakeStateHeld, reason: api.WakeReasonActiveHold})
+	if !svcEnded.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned false when wait ended in between and queue accepted")
+	}
+	if len(baseEnded.emitted) != 1 || baseEnded.emitted[0] != anchor.ProcessRefused {
+		t.Fatalf("emitted after wait ended = %v, want [process.refused]", baseEnded.emitted)
+	}
+
+	// 5. Wait drops the wake because the user stopped the session: does not queue and returns false.
+	baseStopped := &completionFixture{waiting: false}
+	svcStopped := New(testdbfixture.Open(t, "refusal-stopped.db"), storeQueue, baseStopped, baseStopped, baseStopped)
+	svcStopped.SetLoop(baseStopped, staticRefusalNudge{state: api.WakeStateDropped, reason: api.WakeReasonUserStopped})
+	if svcStopped.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned true when session was stopped by user")
+	}
+	if len(baseStopped.emitted) != 0 {
+		t.Fatalf("stopped session queued refusal = %v, want none", baseStopped.emitted)
+	}
+}
+
+type staticRefusalNudge struct {
+	state  api.WakeState
+	reason api.WakeReason
+}
+
+func (staticRefusalNudge) NudgeProcessFinished(context.Context, string, string, anchor.Envelope) {}
+func (n staticRefusalNudge) NudgeProcessRefused(ctx context.Context, sessionID, _ string, _ anchor.Envelope) *actionoutcome.Ticket {
+	s := &actionoutcome.Session{Wakes: actionoutcome.NewHistory[actionoutcome.WakeRecord](1)}
+	ticket := s.Receive(ctx, sessionID, 1, string(anchor.ProcessRefused))
+	ticket.Record(n.state, n.reason, "", "")
+	return ticket
 }
 
 type captureRefusalNudge struct {
@@ -741,9 +796,10 @@ func (c captureRefusalNudge) NudgeProcessFinished(ctx context.Context, s, h stri
 	c.base.NudgeProcessFinished(ctx, s, h, env)
 }
 
-func (c captureRefusalNudge) NudgeProcessRefused(ctx context.Context, s, h string, env anchor.Envelope) {
-	c.base.NudgeProcessRefused(ctx, s, h, env)
+func (c captureRefusalNudge) NudgeProcessRefused(ctx context.Context, s, h string, env anchor.Envelope) *actionoutcome.Ticket {
+	ticket := c.base.NudgeProcessRefused(ctx, s, h, env)
 	if c.onRefused != nil {
 		c.onRefused(env)
 	}
+	return ticket
 }

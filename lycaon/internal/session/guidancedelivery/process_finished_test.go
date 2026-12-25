@@ -71,7 +71,7 @@ func TestDeliverPendingObservesOneExitAndKeepsSeparateRefusals(t *testing.T) {
 		t.Fatal("completed job retention did not evict the older observed job")
 	}
 	svc.Emit(t.Context(), session, anchor.ProcessRefused, anchor.Envelope{
-		Subject: jobs[0], CommandRefusalDigest: "unshown_refusals=1",
+		Subject: jobs[0], CommandRefusal: func(context.Context) string { return "unshown_refusals=1" },
 	})
 	for range 2 {
 		testutil.FailErr(t, "deliver queued guidance", svc.DeliverPending(t.Context(), session))

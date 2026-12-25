@@ -72,8 +72,7 @@ type kickMeta struct {
 	workerAttempt         int
 	evidenceDigest        string
 	commandCompletion     string
-	commandRefusal        string
-	commandRefusalRender  func(context.Context) string
+	commandRefusal        func(context.Context) string
 	observation           DeliveryObservation
 	topologyOutput        string
 	promotedPaths         []string
@@ -136,18 +135,11 @@ func WithDeliveryObservation(observation DeliveryObservation) KickOption {
 	return func(m *kickMeta) { m.observation = observation }
 }
 
-// WithCommandRefusal passes a job's refusal report into process-refused guidance.
-func WithCommandRefusal(report string) KickOption {
+// WithCommandRefusal evaluates the refusal report at delivery time so
+// delivered guidance reflects current command state and policy advice.
+func WithCommandRefusal(render func(context.Context) string) KickOption {
 	return func(m *kickMeta) {
-		m.commandRefusal = strings.TrimSpace(report)
-	}
-}
-
-// WithCommandRefusalRender evaluates the refusal report at delivery time so
-// the job's state reflects what is known when the turn opens.
-func WithCommandRefusalRender(render func(context.Context) string) KickOption {
-	return func(m *kickMeta) {
-		m.commandRefusalRender = render
+		m.commandRefusal = render
 	}
 }
 
@@ -393,7 +385,6 @@ func cloneKickMeta(m kickMeta) kickMeta {
 		evidenceDigest:       m.evidenceDigest,
 		commandCompletion:    m.commandCompletion,
 		commandRefusal:       m.commandRefusal,
-		commandRefusalRender: m.commandRefusalRender,
 		observation:          m.observation,
 		topologyOutput:       m.topologyOutput,
 		scanID:               m.scanID,

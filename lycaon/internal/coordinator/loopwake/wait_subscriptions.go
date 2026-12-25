@@ -150,7 +150,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 			NeedsDecision:     env.HasWorkerDecision(),
 		})
-		if report := processWakeReport(wake, env); report != "" {
+		if report := processWakeReport(ctx, wake, env); report != "" {
 			condition.Report = report
 		}
 		if condition.Outcome == "" {
@@ -168,7 +168,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				return true, false
 			}
 			l.settleRefreshLease(lease)
-			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+			pending.ticket.Record(api.WakeStateRoutedToWait, "", "", lease.ID)
 			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 			return true, false
 		}

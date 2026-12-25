@@ -54,12 +54,10 @@ func buildKickRenderData(ctx context.Context, meta kickMeta, live CoordinatorKic
 	if meta.commandCompletion != "" {
 		data["command_completion"] = meta.commandCompletion
 	}
-	if meta.commandRefusalRender != nil {
-		if rendered := strings.TrimSpace(meta.commandRefusalRender(ctx)); rendered != "" {
+	if meta.commandRefusal != nil {
+		if rendered := strings.TrimSpace(meta.commandRefusal(ctx)); rendered != "" {
 			data["command_refusal"] = rendered
 		}
-	} else if meta.commandRefusal != "" {
-		data["command_refusal"] = meta.commandRefusal
 	}
 	if meta.topologyOutput != "" {
 		data["topology_output"] = meta.topologyOutput

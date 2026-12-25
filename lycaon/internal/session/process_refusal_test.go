@@ -73,6 +73,22 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create waiting session", err)
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+	mgr.SetBackgroundRegistry(bg)
+	handle, err := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+		SessionID:  sess.ID,
+		ProjectID:  testdbseed.DefaultProjectID,
+		Mode:       bgprocess.JobModeBackground,
+		OriginTool: "command",
+		Runner:     hostcmd.NewRunner(),
+		Request: hostcmd.Request{
+			Launch:     hostexec.HostLaunch("refusal wake fixture"),
+			ProjectDir: t.TempDir(),
+			Stages:     []hostexec.Stage{{Name: "sh", Args: []string{"-c", "sleep 30"}}},
+		},
+	})
+	testutil.FailErr(t, "start background command", err)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	reports := make(chan anchor.Envelope, 1)
 	deps := mgr.Coordinator.Loop.Build()
@@ -84,13 +100,13 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	}
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(t.Context(), sess.ID, time.Time{}, "waiting for command",
-		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{handle}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	ctx := t.Context()
 	if offered != nil {
 		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
-		SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
+		SessionID: sess.ID, Handle: handle, OriginTool: "command", Mode: bgprocess.JobModeBackground,
 		StartedAt: time.Now(), Unshown: 2, Stages: []hostcmd.StageResult{{Command: "vm start"}}, Observation: refusalObservation(),
 	})
 	if loop.Waits.IsSleeping(sess.ID) {
@@ -98,7 +114,11 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	}
 	select {
 	case env := <-reports:
-		assertRefusalDigest(t, env.CommandRefusalDigest)
+		if env.CommandRefusal == nil {
+			t.Fatal("refusal envelope omitted CommandRefusal")
+		}
+		digest := env.CommandRefusal(ctx)
+		assertRefusalDigest(t, digest)
 		profiles, err := sandbox.LoadToolProfiles()
 		testutil.FailErr(t, "LoadToolProfiles", err)
 		reader, err := prompts.NewReader(prompts.HostFacts{
@@ -111,7 +131,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		})
 		testutil.FailErr(t, "NewReader coordinator", err)
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
+		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": digest})
 		testutil.FailErr(t, "render process refusal wake", err)
 		for _, control := range []string{"command_output", "command_stop"} {
 			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
@@ -132,8 +152,8 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		if strings.Contains(text, "and rerun it") {
 			t.Errorf("wake bypassed observed exit: %s", text)
 		}
-		if !strings.Contains(env.CommandRefusalDigest, "state=running") || !strings.Contains(env.CommandRefusalDigest, "unshown_refusals=2") {
-			t.Fatalf("refusal lost running state: %s", env.CommandRefusalDigest)
+		if !strings.Contains(digest, "state=running") || !strings.Contains(digest, "unshown_refusals=2") {
+			t.Fatalf("refusal lost running state: %s", digest)
 		}
 	case <-t.Context().Done():
 		t.Fatal("refusal wake omitted the report")
@@ -576,5 +596,88 @@ func TestQueuedRefusalReflectsLiveCommandExitAtWorkerDelivery(t *testing.T) {
 			}
 			loop.Turns.WaitForAsyncTurns(ctx)
 		})
+	}
+}
+
+// TestHandleCommandRefusalStoppedByPersonStaysUnshownUntilResume verifies that
+// when a person stops the session while a refusal arrives, HandleCommandRefusal
+// reports false (neither wait nor queue took it) so the refusal remains unshown
+// when the session resumes.
+func TestHandleCommandRefusalStoppedByPersonStaysUnshownUntilResume(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+	loop.Waits.EnterSleep(ctx, sess.ID, time.Time{}, "waiting for command",
+		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"cmd-1"},
+		loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+	// Person stops the session before the refusal arrives.
+	loop.Waits.StopSleep(ctx, sess.ID)
+
+	notice := bgprocess.RefusalNotice{
+		SessionID: sess.ID, Handle: "cmd-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
+		StartedAt: time.Now(), Unshown: 1, Observation: refusalObservation(),
+	}
+	if mgr.Processes.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned true while session was stopped by person")
+	}
+	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 0 {
+		t.Fatalf("stopped session queued refusal guidance: %v", pending)
+	}
+
+	// Person resumes the session; the unshown refusal is now accepted and queued.
+	loop.Waits.InterruptSleep(ctx, sess.ID)
+	if !mgr.Processes.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned false after person resumed session")
+	}
+	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 1 {
+		t.Fatalf("resumed session pending guidance = %v, want 1", pending)
+	}
+}
+
+// TestHandleCommandRefusalWaitEndingInBetweenQueuesRefusal verifies that if a
+// wait ends before NudgeProcessRefused claims it, HandleCommandRefusal does not
+// falsely count it as taken by the wait and instead queues it for the next turn.
+func TestHandleCommandRefusalWaitEndingInBetweenQueuesRefusal(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+	loop.Waits.EnterSleep(ctx, sess.ID, time.Time{}, "waiting for command",
+		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"cmd-1"},
+		loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+	// Wait ends just before the refusal reaches NudgeProcessRefused.
+	loop.Waits.InterruptSleep(ctx, sess.ID)
+
+	notice := bgprocess.RefusalNotice{
+		SessionID: sess.ID, Handle: "cmd-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
+		StartedAt: time.Now(), Unshown: 1, Observation: refusalObservation(),
+	}
+	if !mgr.Processes.HandleCommandRefusal(ctx, notice) {
+		t.Fatal("HandleCommandRefusal returned false after wait ended in between")
+	}
+	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, sess.ID); len(pending) != 1 {
+		t.Fatalf("pending guidance after wait ended = %v, want 1", pending)
+	}
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+	msgs, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "get transcript", err)
+	found := false
+	for _, m := range msgs {
+		if strings.Contains(m.Content, "sandbox_refusals:") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("queued refusal after wait ended was not delivered; transcript=%+v", msgs)
 	}
 }

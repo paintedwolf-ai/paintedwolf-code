@@ -30,13 +30,6 @@ func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string
 	if waits == nil || nudges == nil {
 		return false
 	}
-	if wake == anchor.ProcessRefused {
-		if !waits.SessionSleepingOnRefusal(sessionID, handle) {
-			return false
-		}
-		nudges.NudgeProcessRefused(ctx, sessionID, handle, env)
-		return true
-	}
 	if !waits.SessionSleepingOnProcess(sessionID, handle) {
 		return false
 	}
@@ -219,27 +212,30 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
 		return false
 	}
-	render := func(renderCtx context.Context) string {
-		return m.renderCommandRefusal(renderCtx, notice)
-	}
 	env := anchor.Envelope{
-		Subject:              strings.TrimSpace(notice.Handle),
-		CommandRefusalDigest: render(ctx),
-		CommandRefusalRender: render,
+		Subject: strings.TrimSpace(notice.Handle),
+		CommandRefusal: func(renderCtx context.Context) string {
+			return m.renderCommandRefusal(renderCtx, notice)
+		},
 	}
-	if m.nudgeProcessWait(ctx, notice.SessionID, notice.Handle, anchor.ProcessRefused, env) {
-		return true
-	}
-	if enqueuer, ok := m.Guidance.(interface {
-		EmitQueued(context.Context, string, anchor.ID, anchor.Envelope) bool
-	}); ok {
-		return enqueuer.EmitQueued(ctx, notice.SessionID, anchor.ProcessRefused, env)
+	if m.nudges != nil {
+		if ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, env); ticket != nil {
+			if state, reason, ok := ticket.State(); ok {
+				switch state {
+				case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
+					return true
+				case api.WakeStateDropped:
+					if reason == api.WakeReasonUserStopped || reason == api.WakeReasonSessionClosed {
+						return false
+					}
+				}
+			}
+		}
 	}
 	if m.Guidance == nil {
 		return false
 	}
-	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
-	return true
+	return m.Guidance.EmitQueued(ctx, notice.SessionID, anchor.ProcessRefused, env)
 }
 
 func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) string {
@@ -258,7 +254,7 @@ func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.Ref
 
 func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
 	if m == nil || m.Background == nil {
-		return bgprocess.JobStatus{Running: true}, true
+		return bgprocess.JobStatus{}, false
 	}
 	return m.Background.JobStatus(sessionID, handle)
 }
