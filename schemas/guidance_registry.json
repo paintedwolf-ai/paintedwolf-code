@@ -3826,6 +3826,12 @@
       "category": "recoverable",
       "summary": "The worker round ended with a result that declared no status the host recognizes."
     },
+    "WORKER_ROUND_CANCELED": {
+      "branch_instruction": "Do not repeat the same call.",
+      "category": "recoverable",
+      "emit": "guard:instruct_worker",
+      "summary": "The round this call opened was canceled."
+    },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",
       "category": "recoverable",

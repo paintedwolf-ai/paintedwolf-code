@@ -85,6 +85,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.CopySymlinkEscape.String():                    "path_escape",
 	policycode.WorkerNameUnknown.String():                    "worker_name_unknown",
 	policycode.WorkerCancelNotRunning.String():               "worker_cancel_not_running",
+	policycode.WorkerRoundCanceled.String():                  "worker_round_canceled",
 	policycode.TaskWorkerNameTaken.String():                  "task_worker_name_taken",
 	policycode.ResultHandleUnknown.String():                  "result_handle_unknown",
 	policycode.InstructWorkerAsking.String():                 "instruct_worker_asking",

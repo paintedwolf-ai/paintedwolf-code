@@ -195,7 +195,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		task.ID = enqueuedID
 		if err := startTaskJob(ctx, deps, tctx, task, &created, subject, discardOnFail); err != nil {
-			return "", runstate.RefuseToolCall("task", err)
+			return "", taskStartReject(created.Name, err)
 		}
 		var reviewed api.ResultWorkerState
 		if subject != nil {
