@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -47,10 +48,13 @@ func TestBranchRootScopeAcrossRemovalAndEviction(t *testing.T) {
 					branches := enginepaths.WorkerBranchesRootUnder(state)
 					privateGit, err := workspace.OpenPrivateGit(branches)
 					testutil.FailErr(t, "open private git", err)
+					cpStore, err := checkpoint.NewStore(filepath.Join(state, "checkpoints"))
+					testutil.FailErr(t, "new checkpoint store", err)
 					coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
-						RootDir:    enginepaths.WorkerRecoveryRootUnder(state),
-						GitStore:   privateGit.Store(),
-						GitManager: privateGit,
+						RootDir:         enginepaths.WorkerRecoveryRootUnder(state),
+						CheckpointStore: cpStore,
+						GitStore:        privateGit.Store(),
+						GitManager:      privateGit,
 					})
 					testutil.FailErr(t, "new coordinator", err)
 					var moved []*recovery.InterruptedWorkingRecord
