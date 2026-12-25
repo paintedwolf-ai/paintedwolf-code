@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -177,5 +179,34 @@ func TestCommandSnapshotCaptureUnderControlPlaneSessionScratch(t *testing.T) {
 	testutil.FailErr(t, "run snapshot capture in session scratch", err)
 	if tctx.Effects.Out.Visual == nil {
 		t.Fatal("expected captured visual artifact")
+	}
+}
+
+func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
+	for _, written := range []bool{false, true} {
+		t.Run(strconv.FormatBool(written), func(t *testing.T) {
+			cmd, reg := newCommandTool(t)
+			root := t.TempDir()
+			tctx := commandToolContext(root, "sess-1", "")
+			tctx.Effects.Out = &tools.ToolInvocationOut{}
+			t.Cleanup(func() {
+				_ = reg.Lifecycle.DisposeSession(context.Background(), "sess-1", bgprocess.TerminationChatDeleted)
+			})
+			line, wait := "sleep 30", float64(50)
+			if written {
+				line, wait = `printf image > "$APP_SNAPSHOT"; sleep 30`, 1000
+			}
+			_, err := cmd.Run(t.Context(), map[string]any{
+				"command": line, "wait_ms": wait, "snapshot_capture": map[string]any{},
+			}, tctx)
+			testutil.FailErr(t, "run snapshot command", err)
+			if !tctx.Effects.Out.Facts.HasCode(policycode.SnapshotPending) {
+				t.Fatalf("a running snapshot command reported nothing about its image: %+v", tctx.Effects.Out.Facts.Codes)
+			}
+			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
+			if details["snapshot_env_var"] != "APP_SNAPSHOT" || details["snapshot_file_present"] != written {
+				t.Fatalf("snapshot state = %+v, want image present=%t", details, written)
+			}
+		})
 	}
 }
