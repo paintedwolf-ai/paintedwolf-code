@@ -184,7 +184,11 @@ func coverageCheckBlockedRecipients(t *testing.T, files *credentialFiles, rt *se
 			t.Fatalf("unexpected tool failure %T", err)
 		}
 		message, _ := rejected.Data["reason"].(string)
-		if strings.Contains(message, "protected-fixture") || strings.Contains(message, ".env") {
+		if reason == projectroot.CoverageReasonOversizedFile {
+			if !strings.Contains(message, "protected-fixture/.env") {
+				t.Fatalf("oversized tool rejection did not name the file: %q", message)
+			}
+		} else if strings.Contains(message, "protected-fixture") || strings.Contains(message, ".env") {
 			t.Fatal("tool rejection exposed the candidate")
 		}
 	}
