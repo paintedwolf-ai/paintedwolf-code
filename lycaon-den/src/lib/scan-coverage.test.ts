@@ -24,7 +24,7 @@ const baseOverview: SecurityOverview = {
     snapshot_id: "snap-1",
     created_at: "2026-09-09T09:41:00Z",
     file_count: 12_702,
-    unobserved_directories: 2,
+    unobserved_paths: 2,
   },
   scanners: [
     { id: "sast", label: "Static analysis", categories: ["sast"], available: true, running: false, watching: true, pass_superseded: false },

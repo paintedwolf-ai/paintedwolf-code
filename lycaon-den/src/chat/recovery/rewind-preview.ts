@@ -10,6 +10,7 @@ const ISSUE_COPY: Record<string, string> = {
   intervening_change: "Another contributor changed this file between the selected turns. Review its file history first.",
   later_change: "This file has newer recorded changes. Review its file history first.",
   working_file_changed: "The file has changed since this turn. Preserve or resolve those edits first.",
+  file_unreadable: "This file cannot be read, so its state is unknown. Restore access to it before rewinding.",
   workspace_unavailable: "The original workspace is unavailable. Reattach it before rewinding.",
   destination_occupied: "The original name is occupied by another file. Resolve that file before rewinding.",
   document_has_unsaved_changes: "The open document has unsaved or conflicting edits. Save or resolve them first.",

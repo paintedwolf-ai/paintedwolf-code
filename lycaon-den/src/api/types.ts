@@ -8087,7 +8087,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             file_count: number;
-            unobserved_directories: number;
+            /** @description Folders and files this generation could not observe. */
+            unobserved_paths: number;
         };
         /** @description One requested full pass. Every member reads every admitted file of the same source generation, so members start together once each scanner has finished earlier work. The pass is finished when no member is waiting and every started member's scan is terminal. */
         SecurityFullPass: {

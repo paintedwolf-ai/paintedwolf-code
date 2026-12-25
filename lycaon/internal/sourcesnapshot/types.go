@@ -172,8 +172,10 @@ func (b Boundary) Budgeted() bool {
 // Snapshot is an atomically published source generation whose entries stream
 // from the store.
 type Snapshot struct {
-	ID           string
-	RootsKey     string
+	// ID names this observation: the content found and what was left out.
+	ID       string
+	RootsKey string
+	// MerkleSHA256 names the content alone.
 	MerkleSHA256 string
 	FileCount    int
 	TotalBytes   int64
@@ -190,7 +192,7 @@ type Snapshot struct {
 	ComparisonOnly bool `json:"-"`
 }
 
-// Unobserved returns coverage gaps from observation caps or unreadable directories.
+// Unobserved returns coverage gaps from observation caps or from files and directories that could not be read.
 func (s Snapshot) Unobserved() []Boundary {
 	var out []Boundary
 	for _, b := range s.Boundaries {

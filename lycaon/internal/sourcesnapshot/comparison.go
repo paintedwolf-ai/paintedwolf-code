@@ -11,6 +11,8 @@ import (
 // Comparison tells a file that was looked for from one that was not.
 type Comparison struct {
 	before, after Gaps
+	// hides is set when end could not observe a path that start may hold.
+	hides bool
 }
 
 // Gaps are the paths one generation left out.
@@ -20,8 +22,16 @@ type treePath struct{ root, rel string }
 
 // Compare reads what each generation left out.
 func Compare(start, end Snapshot) Comparison {
-	return Comparison{before: start.Gaps(), after: end.Gaps()}
+	c := Comparison{before: start.Gaps(), after: end.Gaps()}
+	for _, gap := range end.Unobserved() {
+		_, covered := c.before.Over(gap.RootPath, gap.Path)
+		c.hides = c.hides || !covered
+	}
+	return c
 }
+
+// Hides reports that end leaves unanswered whether a path of start changed.
+func (c Comparison) Hides() bool { return c.hides }
 
 func (s Snapshot) Gaps() Gaps { return gapsOf(s.Boundaries) }
 

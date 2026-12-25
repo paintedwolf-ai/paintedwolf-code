@@ -93,7 +93,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 		if snapshot, err := store.Get(ctx, baselineID); err == nil {
 			out.Baseline = &api.SecurityBaseline{
 				SnapshotID: snapshot.ID, CreatedAt: snapshot.CreatedAt, FileCount: snapshot.FileCount,
-				UnobservedDirectories: len(snapshot.Unobserved()),
+				UnobservedPaths: len(snapshot.Unobserved()),
 			}
 		}
 	}

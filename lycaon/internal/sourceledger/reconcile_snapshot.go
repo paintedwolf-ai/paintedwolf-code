@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -205,7 +206,7 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(rel)
-	if sourcesnapshot.Gone(err) {
+	if fspath.Gone(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -215,7 +216,7 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 		return nil, nil
 	}
 	text, err := root.Readlink(rel)
-	if sourcesnapshot.Gone(err) {
+	if fspath.Gone(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -296,7 +297,8 @@ func (s *Inventory) versionFacts(ctx context.Context, entry sourcesnapshot.Entry
 // admitUnclaimed records what registered windows saw but none may claim, as
 // outside changes: untracked drift has no head for a pass to find, so without
 // this it would never reach history. Moving each start past it keeps a window
-// that claims again later from taking it.
+// that claims again later from taking it; a start stays while this pass could
+// not observe what it holds.
 func (s *Inventory) admitUnclaimed(
 	ctx context.Context,
 	projectID, batchID string,
@@ -333,7 +335,10 @@ func (s *Inventory) admitUnclaimed(
 		return recorded, err
 	}
 	for _, window := range windows {
-		window.moveStart(snapshot.ID)
+		start, held := window.startSnapshot(ctx, s.snapshots)
+		if !held || !sourcesnapshot.Compare(start, snapshot).Hides() {
+			window.moveStart(snapshot.ID)
+		}
 	}
 	return recorded, nil
 }

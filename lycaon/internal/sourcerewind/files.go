@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,17 +26,37 @@ func location(root, path string) (fseffect.Location, error) {
 	return fseffect.Location{Root: root, Rel: rel}, nil
 }
 
+// pathIssue names why a path is not in the state a rewind needs.
+func pathIssue(err error, otherwise string) string {
+	var unread *sourcesnapshot.TreeError
+	if errors.As(err, &unread) {
+		return "file_unreadable"
+	}
+	return otherwise
+}
+
+// matchState reports a path that is not in state v. A path that could not be
+// read returns a TreeError, because its state is not known.
 func matchState(root string, v sourceledger.RestorableVersion) error {
 	loc, err := location(root, v.Path)
 	if err != nil {
 		return err
 	}
+	unread := func(err error) error {
+		if fspath.Gone(err) {
+			return err
+		}
+		return &sourcesnapshot.TreeError{Path: filepath.Join(root, loc.Rel), Cause: err}
+	}
 	rootHandle, err := os.OpenRoot(root)
 	if err != nil {
-		return err
+		return unread(err)
 	}
 	defer func() { _ = rootHandle.Close() }()
 	info, statErr := rootHandle.Lstat(loc.Rel)
+	if statErr != nil && !fspath.Gone(statErr) {
+		return unread(statErr)
+	}
 	if v.State == api.SourceVersionStateLink {
 		if statErr != nil {
 			return statErr
@@ -54,7 +76,7 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("rewind refuses a replaced symlink: %s", v.Path)
 	}
-	if v.State == api.SourceVersionStateAbsent && errors.Is(statErr, os.ErrNotExist) {
+	if v.State == api.SourceVersionStateAbsent && statErr != nil {
 		return nil
 	}
 	if statErr != nil {
@@ -71,19 +93,19 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 		return fmt.Errorf("rewind expected absent path %s", v.Path)
 	}
 	if err != nil {
-		return err
+		return unread(err)
 	}
 	defer func() { _ = f.Close() }()
 	info, err = f.Stat()
 	if err != nil {
-		return err
+		return unread(err)
 	}
 	if !info.Mode().IsRegular() || v.State != api.SourceVersionStateContent {
 		return fmt.Errorf("rewind requires a retained regular file: %s", v.Path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, int64(len(v.Content))+1))
 	if err != nil {
-		return err
+		return unread(err)
 	}
 	if textfile.SHA256(raw) != v.SHA256 {
 		return fmt.Errorf("rewind content changed: %s", v.Path)

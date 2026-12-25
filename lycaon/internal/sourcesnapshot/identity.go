@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceobservation"
 )
@@ -151,7 +152,7 @@ func (i *identifier) lookup(ctx context.Context, rel string) (string, bool) {
 func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, ref fileRef, verify Verify) (Entry, error) {
 	info, err := ref.stat()
 	if err != nil {
-		if Gone(err) {
+		if fspath.Gone(err) {
 			return Entry{}, errVanished
 		}
 		return Entry{}, treeError(ref.Abs, err)
@@ -191,7 +192,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			base.reads++
 			info, err = os.Lstat(ref.Abs)
 			if err != nil {
-				if Gone(err) {
+				if fspath.Gone(err) {
 					return Entry{}, errVanished
 				}
 				return Entry{}, treeError(ref.Abs, err)
@@ -206,7 +207,7 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				}, nil
 			}
 			continue
-		case Gone(err):
+		case fspath.Gone(err):
 			return Entry{}, errVanished
 		case err != nil:
 			return Entry{}, treeError(ref.Abs, err)
