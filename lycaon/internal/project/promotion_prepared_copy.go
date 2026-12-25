@@ -55,10 +55,12 @@ func stageRecordPath(promotion *Promotion) string {
 }
 
 func saveStageRecord(promotion *Promotion, rec *stageRecord) error {
-	path := stageRecordPath(promotion)
-	if path == "" {
-		return fmt.Errorf("stage record path unavailable for project %q", promotion.ProjectID)
+	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
+	dir, err := EnsureHostDataDir(dataDir, promotion.ProjectID)
+	if err != nil {
+		return err
 	}
+	path := filepath.Join(dir, stageRecordFilename)
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
