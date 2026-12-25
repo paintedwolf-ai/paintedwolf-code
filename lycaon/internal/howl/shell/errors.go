@@ -18,42 +18,16 @@ import (
 	lib "modernc.org/sqlite/lib"
 )
 
-// ErrorKind is host-facing. It is intentionally independent of SQLite's
-// localized diagnostic strings and the shell's human-readable output.
-type ErrorKind string
-
-const (
-	ReadOnly         ErrorKind = "read_only"
-	Unsupported      ErrorKind = "unsupported"
-	Syntax           ErrorKind = "syntax"
-	UnknownObject    ErrorKind = "unknown_object"
-	UnknownName      ErrorKind = "unknown_name"
-	AttachRefused    ErrorKind = "attach_refused"
-	Missing          ErrorKind = "missing"
-	Recovery         ErrorKind = "recovery"
-	Stale            ErrorKind = "stale"
-	ReviewDenied     ErrorKind = "review_denied"
-	Admission        ErrorKind = "admission"
-	EditRefused      ErrorKind = "edit_request_refused"
-	Execution        ErrorKind = "execution"
-	Uncertain        ErrorKind = "uncertain"
-	Interrupted      ErrorKind = "interrupted"
-	BudgetExceeded   ErrorKind = "budget_exceeded"
-	AlreadyPublished ErrorKind = "already_published"
-	// RecordsReadOnly is a write to a record relation or into the records
-	// database. RecordsFilterRequired is a record read without a value its
-	// relation requires. RecordsNotAvailable is a read of a withheld relation
-	// or a refused scope widening.
-	RecordsReadOnly       ErrorKind = "records_read_only"
-	RecordsFilterRequired ErrorKind = "records_filter_required"
-	RecordsNotAvailable   ErrorKind = "records_not_available"
-	RecordsCopyRefused    ErrorKind = "records_copy_refused"
-	RecordsCoded          ErrorKind = "records_coded"
-)
-
+// Limit is the bound of the host that ended a statement.
+type Limit = sqlconn.Limit
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
+
+// ErrUnmanagedOperand reports an operand outside the session's database
+// namespace. It is one kind of unknown name; ATTACH refuses it as an address
+// it can never accept.
+var ErrUnmanagedOperand = fmt.Errorf("%w: not a session database address", ErrUnknownName)
 
 // RecordsWrite returns the object a refused records write named.
 func RecordsWrite(err error) (string, bool) {
@@ -104,9 +78,13 @@ func RecordsCodedReject(err error) (recordrelations.CodedError, bool) {
 	return nil, false
 }
 
+// StatementError locates a failed statement in the submitted script. Resume is
+// nil when nothing came before it.
 type StatementError struct {
-	Index int
-	Err   error
+	Index  int
+	At     Position
+	Resume *Resume
+	Err    error
 }
 
 func (e *StatementError) Error() string { return string(Kind(e.Err)) }
@@ -211,19 +189,50 @@ func (e *IntentOutcomeError) Cause() EditCause {
 // unmatched reports a request whose rows named nothing that exists now.
 func unmatched(reason string) error { return &IntentOutcomeError{State: "refused", Reason: reason} }
 
+// Classify gives a broker or lease error its kind where it is decided.
+func Classify(kind ErrorKind, err error) error { return classify(kind, err) }
+
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
+
+// Decided reports whether an error already carries a meaning, rather than a
+// raw storage diagnostic that only the operation that met it can classify.
+func Decided(err error) bool { return decidedKind(err) != "" }
+
+// Kind says what ended an operation. A saved state that is not known outranks
+// what stopped the work, and the host's own limit is not an interruption.
 func Kind(err error) ErrorKind {
+	if kind := decidedKind(err); kind != "" || err == nil {
+		return kind
+	}
+	return storageKind(err)
+}
+
+func decidedKind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
+	kind := causeKind(err)
+	var limit *Limit
+	switch {
+	case kind == Uncertain:
+		return kind
+	case errors.As(err, &limit):
+		return BudgetExceeded
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.ErrClosedPipe):
 		return Interrupted
 	}
-	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, ErrReviewLimit) || errors.Is(err, graph.ErrLimit) {
+	return kind
+}
+
+func causeKind(err error) ErrorKind {
+	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
 	if errors.Is(err, graphsql.ErrGeneration) || errors.Is(err, ErrContended) {
 		return Stale
+	}
+	if errors.Is(err, graph.ErrRevoked) {
+		return SourceChanged
 	}
 	if errors.Is(err, ErrUnknownName) {
 		return UnknownName
@@ -246,7 +255,7 @@ func Kind(err error) ErrorKind {
 	}
 	var outcome *IntentOutcomeError
 	if errors.As(err, &outcome) {
-		if outcome.State == "partial" {
+		if outcome.State == "partial" || outcome.State == "unconfirmed" {
 			return Uncertain
 		}
 		return EditRefused
@@ -255,11 +264,14 @@ func Kind(err error) ErrorKind {
 	if errors.As(err, &wrapped) {
 		return wrapped.kind
 	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return Missing
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return Admission
+	return ""
+}
+
+// storageKind reads a raw diagnostic from a database the lease admitted. One
+// failed read is not evidence of damage or of an uncertain commit.
+func storageKind(err error) ErrorKind {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return Unreadable
 	}
 	var e *sqlite.Error
 	if errors.As(err, &e) {
@@ -270,14 +282,16 @@ func Kind(err error) ErrorKind {
 			return ReadOnly
 		case lib.SQLITE_NOTADB, lib.SQLITE_CORRUPT:
 			return Recovery
-		case lib.SQLITE_BUSY, lib.SQLITE_LOCKED, lib.SQLITE_SCHEMA:
+		case lib.SQLITE_BUSY, lib.SQLITE_LOCKED:
+			return Busy
+		case lib.SQLITE_SCHEMA:
 			return Stale
 		case lib.SQLITE_INTERRUPT:
 			return Interrupted
 		case lib.SQLITE_FULL, lib.SQLITE_TOOBIG, lib.SQLITE_NOMEM:
 			return BudgetExceeded
-		case lib.SQLITE_IOERR:
-			return Uncertain
+		case lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN:
+			return Unreadable
 		}
 	}
 	return Execution
@@ -335,6 +349,24 @@ func prepareError(tokens []string, err error) error {
 type diagnostic struct{ cause error }
 
 func (e *diagnostic) Unwrap() error { return e.cause }
+
+// stopped adds the caller's cancellation to an error. What fails because the
+// caller left does not always say so. Every operation of the package returns
+// its error through it.
+func stopped(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	return errors.Join(ctx.Err(), err)
+}
+
+// report makes an operation's error a public diagnostic.
+func report(ctx context.Context, err *error) {
+	if *err != nil {
+		*err = &diagnostic{stopped(ctx, *err)}
+	}
+}
+
 func (e *diagnostic) Error() string {
 	var stmt *StatementError
 	if errors.As(e.cause, &stmt) {
@@ -371,13 +403,6 @@ func Discovery(err error) (string, bool) {
 	return e.relation, true
 }
 
-// RecoverySafeAfterCommit reports whether recovery for this stop kind cannot
-// replay or extend an earlier committed write in the same batch (for example,
-// a prose-only refusal or a read-only example query).
-func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable || k == RecordsCopyRefused || k == RecordsCoded
-}
-
 // RecoveryTarget extracts the public relation name, if any, that recovery
 // should target for this stop error, and reports whether recovery may be
 // attached for this stop kind.
@@ -395,12 +420,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		relation, _ := coded.RejectData()["database_relation"].(string)
 		return relation, true
 	}
-	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
-		return "", true
-	default:
-		return "", false
-	}
+	return "", reason == ReadOnly || reason.IsRecoverySafe()
 }
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer

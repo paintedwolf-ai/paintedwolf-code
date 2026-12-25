@@ -42,7 +42,7 @@ func (t *table) Open() (vtab.Cursor, error) {
 	return &cursor{t: t, s: s}, nil
 }
 func (t *table) Disconnect() error { return nil }
-func (t *table) Destroy() error    { return errors.New("protected graph table") }
+func (t *table) Destroy() error    { return nil }
 
 type cursor struct {
 	t       *table

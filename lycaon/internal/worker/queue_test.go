@@ -108,7 +108,10 @@ func TestDatabaseWorkerEligibility(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	s := SQLStore{now: func() time.Time { return now }}
 	job := db.WorkerJobs{ID: "id", ProjectID: "proj", ParentSessionID: db.NullString("parent"), ChildSessionID: db.NullString("child"), Attempt: 1, ClaimToken: db.NullString("token"), LeaseExpiresAt: db.NullString(now.AddDate(0, 0, 1).Format(time.RFC3339Nano))}
-	valid := func(row db.WorkerJobs) bool { return s.validDatabaseJob(row, "proj", "parent", "child") }
+	valid := func(row db.WorkerJobs) bool {
+		ok, err := s.validDatabaseJob(row, "proj", "parent", "child")
+		return ok && err == nil
+	}
 	for _, status := range api.AllWorkerStatusValues() {
 		job.Status = string(status)
 		want := status == api.WorkerStatusRunning || status == api.WorkerStatusComplete

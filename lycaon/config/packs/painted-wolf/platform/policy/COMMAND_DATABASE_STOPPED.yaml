@@ -6,26 +6,75 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_admission, paintedwolf.database_attach, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_denied, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_execution, paintedwolf.database_interrupted, paintedwolf.database_invalid, paintedwolf.database_limit, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_partial, paintedwolf.database_readonly, paintedwolf.database_relation, paintedwolf.database_replay, paintedwolf.database_review, paintedwolf.database_statement, paintedwolf.database_unresolved_calls, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_generation, paintedwolf.database_limit_instructions, paintedwolf.database_limit_seconds, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: Session database operation stopped
 what: >-
-  The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}.
+  The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }}{% endif %}{% endif %}.
 cause: >-
-  {% if paintedwolf.database_conflict %}The session database changed after this program read it.{% else %}{% if paintedwolf.database_discarded %}The program did not finish cleanly or left a transaction open, so its database changes were discarded.{% else %}{% if paintedwolf.database_attach %}ATTACH accepts only another listed session database, by its address.{% else %}{% if paintedwolf.database_readonly %}The invocation was read-only and could not save changes.{% else %}{% if paintedwolf.database_invalid %}The requested option, statement or object could not be used in this view.{% else %}{% if paintedwolf.database_review %}The change lacked approval. Removing or replacing saved rows requires a person to authorize one exact retry in Database reviews. Do not replay earlier commits.{% else %}{% if paintedwolf.database_replay %}A commit was already recorded for this operation.{% else %}{% if paintedwolf.database_limit %}The operation reached a resource limit.{% else %}{% if paintedwolf.database_denied %}Saving changes was not allowed for this invocation.{% else %}{% if paintedwolf.database_admission %}This session's access did not allow the requested attachment, write or metadata read.{% else %}{% if paintedwolf.database_execution %}A statement failed while it ran.{% else %}{% if paintedwolf.database_interrupted %}The operation was interrupted before it finished.{% else %}The invocation did not finish normally.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.database_conflict %}The session database changed after this program read it.{% else %}{% if paintedwolf.database_discarded %}The program did not finish cleanly or left a transaction open, so its database changes were discarded.{% else %}{{ paintedwolf.reason_cause }}{% endif %}{% endif %}
 why: >-
-  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. {% endif %}{% if paintedwolf.database_partial %}The result was incomplete. {% endif %}{% if paintedwolf.database_unresolved_calls %}Call sites without a unique callee, listed in unresolved_calls and not in calls: {{ paintedwolf.database_unresolved_calls }}. {% endif %}{% if paintedwolf.database_limited_files %}Files left out at the resource limit: {{ paintedwolf.database_limited_files }}. {% if paintedwolf.database_limited_prefix %}A statement with `WHERE path LIKE 'dir/%'` analyzes only the files under dir. {% endif %}{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %}Completed program effects remain.{% if paintedwolf.program_uncertain_effects %} {% endif %}{% endif %}{% if paintedwolf.program_uncertain_effects %}Uncertain program effects may remain.{% endif %}{% else %}Earlier program effects may remain.{% endif %}
+  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}{% if paintedwolf.database_generation %}, saved as generation {{ paintedwolf.database_generation }}{% endif %}. {% endif %}{% if paintedwolf.database_partial %}The result was incomplete. {% endif %}{% if paintedwolf.database_unresolved_calls %}Call sites without a unique callee, listed in unresolved_calls and not in calls: {{ paintedwolf.database_unresolved_calls }}. {% endif %}{% if paintedwolf.database_limited_files %}{{ paintedwolf.database_limited_files }} files were left out at the resource limit. {% if paintedwolf.database_limited_prefix %}A statement with `WHERE path LIKE 'dir/%'` analyzes only the files under dir. {% endif %}{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %}Completed program effects remain.{% if paintedwolf.program_uncertain_effects %} {% endif %}{% endif %}{% if paintedwolf.program_uncertain_effects %}Uncertain program effects may remain.{% endif %}{% else %}Earlier program effects may remain.{% endif %}
 fix: >-
-  {% if paintedwolf.database_readonly %}{% if paintedwolf.database_commits %}Keep confirmed effects and do not replay them. {% endif %}Saved data can be queried; TEMP tables last for this command.{% else %}{% if paintedwolf.database_replay %}Check the recorded outcome and avoid replay.{% else %}{% if paintedwolf.database_commits %}Keep confirmed effects and do not replay them.{% else %}{% if paintedwolf.database_conflict %}Read the current tables, then apply the changes again.{% else %}{% if paintedwolf.database_discarded %}Correct the program and commit before it exits.{% else %}Report the failed step and any confirmed effects.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% if paintedwolf.database_attach %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %}{% endif %} {{ paintedwolf.next_steps }}
+  {% if paintedwolf.database_commits %}Keep confirmed effects and do not replay them. {% endif %}{% if paintedwolf.database_conflict %}Read the current tables, then apply the changes again.{% else %}{% if paintedwolf.database_discarded %}Correct the program and commit before it exits.{% else %}{{ paintedwolf.reason_fix }}{% endif %}{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
 instead: ''
+x-paintedwolf-reasons:
+  fact: paintedwolf.database_reason
+  values: [read_only, unsupported, syntax, unknown_object, attach_refused, review_required, reviews_full, review_denied, admission, incomplete_selection, execution, busy, source_changed, interrupted, budget_exceeded] # codegen:DatabaseErrorKind.stopped
+  words:
+    read_only:
+      cause: The invocation was read-only and could not save changes.
+      fix: Saved data can be queried. TEMP tables last for this command.
+    unsupported:
+      cause: The view does not support this option, statement or value.
+      fix: Report the failed step and any confirmed effects.
+    syntax:
+      cause: The SQL is incomplete, or its parameters do not match their values.
+      fix: Correct the statement.
+    unknown_object:
+      cause: The command names a database, table or column that this view does not have, or its SQL is not valid.
+      fix: Correct the name or the statement.
+    attach_refused:
+      cause: ATTACH accepts only another listed session database, by its address.
+      fix: "Report the failed step and any confirmed effects.{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %}"
+    review_required:
+      cause: The change lacked approval. Removing or replacing saved rows requires a person to authorize one exact retry in Database reviews.
+      fix: Report that the change waits for that decision.
+    reviews_full:
+      cause: This database has no room for another change to review until a person decides an earlier one. The change was not saved.
+      fix: Tell the person which change is waiting, and that deciding an earlier one in Database reviews makes room. Do not repeat the request before that.
+    review_denied:
+      cause: Saving changes was not allowed for this invocation.
+      fix: Report the failed step and any confirmed effects.
+    admission:
+      cause: This session's access did not allow the requested attachment, write or metadata read.
+      fix: Report the failed step and any confirmed effects.
+    incomplete_selection:
+      cause: The edit request comes from an incomplete reading of the project, from more than one database or reading, names more than one definition to rename, or names one call twice or more than 256 calls.
+      fix: Select one change from one database in one statement. The diagnostics table lists what the reading left out.
+    execution:
+      cause: A statement failed while it ran.
+      fix: Report the failed step and any confirmed effects.
+    busy:
+      cause: Another operation was using the database.
+      fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
+    source_changed:
+      cause: The project's files, or this session's access to them, changed during the read. That statement returned nothing.
+      fix: "{% if not paintedwolf.database_commits %}Run it again.{% endif %}"
+    interrupted:
+      cause: The operation was interrupted before it finished.
+      fix: Report the failed step and any confirmed effects.
+    budget_exceeded:
+      cause: "{% if paintedwolf.database_limit_seconds %}The statement reached its limit of {{ paintedwolf.database_limit_seconds }} seconds. Each statement has its own limit.{% else %}{% if paintedwolf.database_limit_instructions %}The statement reached its limit of {{ paintedwolf.database_limit_instructions }} SQLite instructions. Each statement has its own limit.{% else %}The operation reached a resource limit.{% endif %}{% endif %}"
+      fix: Report the failed step and any confirmed effects.
 x-paintedwolf-scenarios:
   - id: attach-refused
     vars:
       tool: command
-      database_attach: true
+      database_reason: attach_refused
       database_visible: ['"$db/app.db"', '"$db/lib.db"']
       program_effects_final: true
       program_completed_effects: 0
@@ -36,34 +85,39 @@ x-paintedwolf-scenarios:
   - id: list-relations
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`SELECT body FROM drafts`'
       database_discovery: '"$db/app.db"'
   - id: inspect-relation
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`SELECT body FROM drafts`'
       database_discovery: '"$db/app.db"'
       database_relation: notes
   - id: protected
     vars:
       tool: command
-      database_readonly: true
-      database_statement: 2
+      database_reason: read_only
+      database_line: 2
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
   - id: read-without-effects
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
   - id: after-completed-effects
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       program_effects_final: true
       program_completed_effects: 2
       program_uncertain_effects: 0
@@ -72,8 +126,9 @@ x-paintedwolf-scenarios:
   - id: completed-and-uncertain-effects
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       program_effects_final: true
       program_completed_effects: 2
       program_uncertain_effects: 1
@@ -82,18 +137,40 @@ x-paintedwolf-scenarios:
   - id: resource-limit
     vars:
       tool: command
-      database_limit: true
-      database_statement: 1
+      database_reason: budget_exceeded
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
     expect_contains:
       - "The operation reached a resource limit."
+  - id: time-limit
+    vars:
+      tool: command
+      database_reason: budget_exceeded
+      database_limit_seconds: 15
+      database_line: 1
+      database_text: '`SELECT count(*) FROM n`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: work-limit
+    vars:
+      tool: command
+      database_reason: budget_exceeded
+      database_limit_instructions: 25000000
+      database_line: 1
+      database_text: '`SELECT count(*) FROM n`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: unresolved-calls
     vars:
       tool: command
-      database_execution: true
-      database_statement: 2
+      database_reason: execution
+      database_line: 2
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       database_unresolved_calls: 14
       program_effects_final: true
@@ -104,8 +181,9 @@ x-paintedwolf-scenarios:
   - id: committed-prefix
     vars:
       tool: command
-      database_invalid: true
-      database_statement: 2
+      database_reason: unknown_object
+      database_line: 2
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_commits: 1
       program_effects_final: true
       program_completed_effects: 1
@@ -113,11 +191,27 @@ x-paintedwolf-scenarios:
     expect_contains:
       - "Confirmed database commits in this invocation: 1."
       - "Keep confirmed effects and do not replay them."
+  - id: attach-refused-after-commits
+    vars:
+      tool: command
+      database_reason: attach_refused
+      database_visible: ['"$db/app.db"']
+      database_commits: 1
+      database_generation: 47
+      database_line: 2
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0
+    expect_contains:
+      - "47"
+      - '"$db/app.db"'
   - id: review-denied
     vars:
       tool: command
-      database_denied: true
-      database_statement: 1
+      database_reason: review_denied
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
@@ -126,8 +220,9 @@ x-paintedwolf-scenarios:
   - id: partial-without-limited-files
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       program_effects_final: true
       program_completed_effects: 0
@@ -135,8 +230,9 @@ x-paintedwolf-scenarios:
   - id: unresolved-without-limited-files
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       program_effects_final: true
       program_completed_effects: 0
@@ -145,8 +241,9 @@ x-paintedwolf-scenarios:
   - id: limited-files-narrowed-by-prefix
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       program_effects_final: true
       program_completed_effects: 0
@@ -156,8 +253,9 @@ x-paintedwolf-scenarios:
   - id: limited-files-with-unresolved-calls
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       program_effects_final: true
       program_completed_effects: 0
@@ -168,8 +266,9 @@ x-paintedwolf-scenarios:
   - id: limited-files-not-narrowed-by-prefix
     vars:
       tool: command
-      database_execution: true
-      database_statement: 1
+      database_reason: execution
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       program_effects_final: true
       program_completed_effects: 0
@@ -178,18 +277,19 @@ x-paintedwolf-scenarios:
   - id: limited-files-at-resource-limit
     vars:
       tool: command
-      database_statement: 1
+      database_line: 1
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       database_partial: true
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
       database_limited_files: 3
       database_limited_prefix: true
-      database_limit: true
+      database_reason: budget_exceeded
   - id: staged-conflict
     vars:
       tool: python
-      database_kind: stale_generation
+      database_reason: execution
       database_conflict: true
       database_objects: ["notes"]
       program_effects_final: true
@@ -198,8 +298,78 @@ x-paintedwolf-scenarios:
   - id: discarded-staging
     vars:
       tool: python
-      database_kind: discarded
+      database_reason: execution
       database_discarded: true
       program_effects_final: true
       program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: reviews-full
+    vars:
+      tool: command
+      database_reason: reviews_full
+      database_line: 1
+      database_text: '`INSERT INTO rename_requests SELECT snapshot_id, id, ''load'' FROM picked`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: busy
+    vars:
+      tool: command
+      database_reason: busy
+      database_line: 1
+      database_text: '`INSERT INTO notes VALUES(1)`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: source-changed
+    vars:
+      tool: command
+      database_reason: source_changed
+      database_line: 1
+      database_text: '`SELECT caller FROM calls`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: incomplete-selection
+    vars:
+      tool: command
+      database_reason: incomplete_selection
+      database_line: 1
+      database_text: "`INSERT INTO rename_requests SELECT snapshot_id, id, 'Next' FROM snapshot, definitions`"
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: continue-from-rolled-back-transaction
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 5
+      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
+      database_commits: 1
+      database_generation: 47
+      database_resume_line: 3
+      database_resume_text: '`BEGIN`'
+      database_lost_attachments: true
+      database_lost_temporary: true
+      database_lost_parameters: true
+      database_lost_functions: ['changes() = 1', 'last_insert_rowid() = 7']
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0
+    expect_contains:
+      - "`BEGIN`"
+  - id: continue-after-saved-statement
+    vars:
+      tool: command
+      database_reason: interrupted
+      database_line: 2
+      database_text: '`INSERT INTO notes VALUES(1)`'
+      database_commits: 2
+      database_generation: 47
+      database_resume_line: 2
+      database_resume_repeat: 1
+      database_resume_saved: true
+      database_resume_text: '`INSERT INTO notes VALUES(1)`'
+      program_effects_final: true
+      program_completed_effects: 1
       program_uncertain_effects: 0

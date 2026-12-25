@@ -3,6 +3,7 @@
 
 The verified package includes this dispatch at assembly. Ordinary opens always go
 through CPython. Reserved spellings go exclusively through the guest device.
+The host puts _words, the text of each exception, in front of this module.
 """
 import base64 as _base64
 import json as _json
@@ -75,11 +76,11 @@ def connect(database, *args, **kwargs):
         if path.startswith("//localhost/"):
             path = path[len("//localhost"):]
         if _reserved.match(path.lstrip("/")):
-            raise ProgrammingError("managed databases do not accept URIs")
+            raise ProgrammingError(_words["uri"])
     if not _reserved.match(name):
         return _connect(filename, *args, **kwargs)
     if args or type(filename) is not str or any(k not in ("isolation_level", "autocommit") for k in kwargs):
-        raise ProgrammingError("unsupported managed connection options")
+        raise ProgrammingError(_words["options"])
     iso = _validate_isolation(kwargs.get("isolation_level", ""))
     ac = _validate_autocommit(kwargs.get("autocommit", LEGACY_TRANSACTION_CONTROL))
     return _Connection(name, isolation_level=iso, autocommit=ac)
@@ -95,15 +96,15 @@ _error_classes = {
 
 def _raise_host_error(result):
     kind = result.get("error_class")
-    if kind == "partial":
-        raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
-    code = result.get("code") or result["error"]
-    if code == "edit_request_refused":
+    if kind == "partial" or result.get("error") == "partial":
+        raise PartialResultError(_words["partial"])
+    code = result.get("code") or ""
+    if code == "edit_request_refused" or result["error"] == "edit_request_refused":
         exc = OperationalError("The edit request changed no file. If it matched a row, its state and reason are in catalog.edit_plans.")
-        exc.host_code = code
+        exc.host_code = code or result["error"]
         raise exc
-    exc = _error_classes.get(kind, OperationalError)(result["error"])
-    exc.host_code = code
+    exc = _error_classes.get(kind, OperationalError)(_words.get(result["error"], result["error"]))
+    exc.host_code = code or result["error"]
     raise exc
 
 
@@ -112,11 +113,11 @@ def _request(action, **fields):
         payload = _json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
         with open(_device, "r+b", buffering=0) as channel:
             if channel.write(payload) != len(payload):
-                raise DatabaseError("incomplete request")
+                raise DatabaseError(_words["request_cut"])
             channel.seek(0)
             result = _json.loads(channel.read().decode())
     except (OSError, UnicodeError, _json.JSONDecodeError):
-        raise DatabaseError("workspace unavailable") from None
+        raise DatabaseError(_words["no_answer"]) from None
     if result.get("error"):
         _raise_host_error(result)
     return result
@@ -133,7 +134,7 @@ def _encode(value):
         return {"t": "s", "v": str(value)}
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"t": "b", "v": _base64.b64encode(bytes(value)).decode()}
-    raise TypeError("unsupported SQLite parameter")
+    raise TypeError(_words["parameter"])
 
 
 def _encode_params(parameters):
@@ -156,7 +157,7 @@ def _decode(cell):
 class _Resource:
     def __getattr__(self, name):
         if not name.startswith("_") and hasattr(self._native_type, name):
-            raise NotSupportedError("unsupported managed database operation")
+            raise NotSupportedError(_words["operation"])
         raise AttributeError(name)
 
     def __enter__(self):
@@ -278,7 +279,7 @@ class _Connection(_Resource):
 
     def rollback(self):
         if not self._id:
-            raise ProgrammingError("closed connection")
+            raise ProgrammingError(_words["closed_connection"])
         if self._autocommit is True:
             return
         self._retire()
@@ -294,7 +295,7 @@ class _Connection(_Resource):
 
     def cursor(self):
         if not self._id:
-            raise ProgrammingError("closed connection")
+            raise ProgrammingError(_words["closed_connection"])
         return _Cursor(self)
 
     def execute(self, sql, parameters=()):
@@ -328,7 +329,7 @@ class _Row(tuple):
             for i, name in enumerate(self._names):
                 if key == name or (key.isascii() and name.isascii() and key.lower() == name.lower()):
                     return super().__getitem__(i)
-            raise IndexError("No item with that key")
+            raise IndexError(_words["no_column"])
         return super().__getitem__(key)
 
 
@@ -350,7 +351,7 @@ class _Cursor(_Resource):
     def _note(self, reply):
         if reply.get("incomplete") and not self.incomplete:
             self.incomplete = True
-            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+            _warnings.warn(_words["incomplete_rows"],
                            PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def __del__(self):
@@ -362,9 +363,9 @@ class _Cursor(_Resource):
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
-            raise ProgrammingError("closed cursor")
+            raise ProgrammingError(_words["closed_cursor"])
         if type(sql) is not str:
-            raise TypeError("expected SQL string")
+            raise TypeError(_words["sql_text"])
         args = _encode_params(parameters)
         self.connection._retire()
         self._closed = False
@@ -438,7 +439,7 @@ class _Cursor(_Resource):
 
     def _check(self):
         if self._closed or not self.connection._id:
-            raise ProgrammingError("cursor closed")
+            raise ProgrammingError(_words["closed_cursor"])
 
     def _finish(self):
         self._id = None
@@ -479,7 +480,7 @@ class _Cursor(_Resource):
         self._check()
         size = self.arraysize if size is None else size
         if type(size) is not int or size < 0:
-            raise ValueError("expected nonnegative batch size")
+            raise ValueError(_words["batch_size"])
         out = []
         while len(out) < size and self._receive(size - len(out)):
             out.append(self._take())

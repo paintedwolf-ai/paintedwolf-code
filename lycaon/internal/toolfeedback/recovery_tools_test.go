@@ -363,7 +363,7 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 				}
 				gc.ObserveToolCall(tool, nil)
 				steps := oar.ResolveNextSteps(t.Context(), rule, gc)
-				facts := oarcopy.FactsFromData(vars)
+				facts := oarcopy.BindWords(entry.Reasons, oarcopy.FactsFromData(vars))
 				withPlaceholder := maps.Clone(facts)
 				withPlaceholder[oar.NextStepsFact] = "NEXT_STEP_PLACEHOLDER"
 				facts[oar.NextStepsFact] = steps.Text

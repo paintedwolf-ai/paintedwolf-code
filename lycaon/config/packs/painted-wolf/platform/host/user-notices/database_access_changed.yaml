@@ -1,0 +1,8 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Database access changed
+message: This chat's access to the database changed.
+suggested_action: Refresh to see what is available.
+scenarios:
+  - id: default
+    vars: {}

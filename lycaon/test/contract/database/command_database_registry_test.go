@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -318,7 +320,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		testutil.FailErr(t, "typed refusal", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
-		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != policycode.CommandDatabaseStopped.String() || denied.Refusal.Details["database_reason"] != string(shell.ReadOnly) {
 			t.Fatalf("read-only %s: %s", route, raw)
 		}
 	}
@@ -327,6 +329,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	if route == "readonly" {
 		testutil.FailErr(t, "nested cwd", os.Mkdir(filepath.Join(f.Dir, "nested"), 0700))
 		testutil.FailErr(t, "peer fact", os.WriteFile(filepath.Join(peer, "source.go"), []byte("package peer\nfunc Other() {}\n"), 0600))
+		testutil.FailErr(t, "peer namesake", os.WriteFile(filepath.Join(peer, "namesake.go"), []byte("package peer\nfunc Callee() {}\n"), 0600))
 		raw, err = f.Call(t, ctx, `cd nested && sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT a.path,a.name,b.name FROM main.definitions a JOIN peer.definitions b USING(path) WHERE a.kind='function' AND b.kind='function' ORDER BY a.name"`)
 		testutil.FailErr(t, "join in nested cwd", err)
 		var joined command.ProgramOutcome
@@ -335,6 +338,12 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 			t.Fatalf("cross-root facts: %+v", joined)
 		}
 		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", primary.RootID(), other.RootID(), joined.Stdout)
+		// The peer's other file spells a definition like the callee. The call still
+		// leads only to the definition it resolved to.
+		leads := callComposedProgram(t, f, `sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.name=c.callee), (SELECT count(*) FROM calls c JOIN main.definitions d ON d.id=c.callee_id), (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.id=c.callee_id)"`)
+		if leads.Status != 0 || leads.Stdout != "1|1|0\n" {
+			t.Fatalf("calls across equal spellings: %+v", leads)
+		}
 		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
 		testutil.FailErr(t, "query saved data", err)
 		var read command.ProgramOutcome
@@ -354,7 +363,7 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 	testutil.FailErr(t, "submit restricted destination", err)
 	var proposed command.ProgramOutcome
 	testutil.FailErr(t, "restricted request", json.Unmarshal([]byte(raw), &proposed))
-	if proposed.Status == 0 || proposed.CompletedEffects != 1 {
+	if proposed.Status != 0 || proposed.CompletedEffects != 1 {
 		t.Fatalf("request receipt %s", raw)
 	}
 	raw, err = f.Call(t, ctx, `sqlite3 "$db/peer.db" "SELECT state,reason,changed_files,(SELECT count(*) FROM catalog.edit_hunks) FROM catalog.edit_plans"`)
@@ -462,6 +471,7 @@ func (j *databaseJourney) publication(t *testing.T, ctx context.Context, sess *a
 	review := databaseReviewJourney{j, sess, tc, entry, revisions, ledger, mutations, run, verify, source}
 	in := review.stdinConsent(t, ctx)
 	review.applyAndUndo(t, ctx, in)
+	checkSourceAnswers(t, review.tc, revisions, entry, f.Dir)
 	exerciseDatabaseJournal(t, review.tc, revisions, entry, f.Dir, func(revoke bool) {
 		mode := api.SessionModeAgent
 		if revoke {
@@ -502,7 +512,7 @@ func (j *databaseReviewJourney) stdinConsent(t *testing.T, ctx context.Context) 
 	testutil.FailErr(t, "review generation", err)
 	pending, err := frame.PendingWrites(ctx, entry, meta.Generation, projectpaths.DatabaseBudget{Memory: memory})
 	testutil.FailErr(t, "review pending", err)
-	if len(pending) != 1 || len(pending[0].Impacts) != 1 || pending[0].Impacts[0].Table != "saved" || pending[0].Impacts[0].Effect != "drop table" || pending[0].Impacts[0].Rows != 2 {
+	if len(pending) != 1 || len(pending[0].Impacts) != 1 || pending[0].Impacts[0].Table != "saved" || pending[0].Impacts[0].Effect != schema.EffectDropTable || pending[0].Impacts[0].Rows != 2 {
 		t.Fatalf("drop challenge %+v", pending)
 	}
 	c := pending[0]
@@ -536,7 +546,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 		t.Fatal("missing preview")
 	}
 	item := stored[0]
-	owner, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions)
+	owner, err := toolhost.PersonDatabaseReviews(tc, entry, revisions)
 	testutil.FailErr(t, "reopen", err)
 	defer owner.Close()
 	preview, err := owner.Inspect(ctx, item.Intent.PlanID, item.Digest)
@@ -556,7 +566,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 	}
 	var journalID string
 	for range 2 {
-		applied, err := owner.Decide(ctx, item.Intent.PlanID, item.Digest, true, revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), bool) { return func() {}, true }))
+		applied, err := owner.Decide(ctx, item.Intent.PlanID, item.Digest, true, revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), error) { return func() {}, nil }))
 		if err != nil || applied.State != "applied" || len(applied.JournalIDs) != 1 {
 			t.Fatalf("bad disposition %+v: %v", applied, err)
 		}
@@ -624,7 +634,7 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 		testutil.FailErr(t, "graph generation", err)
 		queue, err := frame.PendingWrites(ctx, entry, m.Generation, budget)
 		testutil.FailErr(t, "graph receipt", err)
-		if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "names" || !strings.HasPrefix(queue[0].Impacts[0].Effect, "update") {
+		if len(queue) != 1 || len(queue[0].Impacts) != 1 || queue[0].Impacts[0].Table != "names" || queue[0].Impacts[0].Effect != schema.EffectUpdateAll {
 			t.Fatalf("graph challenges %+v", queue)
 		}
 		_, err = frame.DecideWrite(ctx, entry, m.Generation, queue[0].ID, queue[0].Digest, true, budget)

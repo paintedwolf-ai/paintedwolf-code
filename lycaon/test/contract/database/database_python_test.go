@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -81,8 +82,8 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		var renders, checks int
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
 			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context, ...string) error { checks++; return nil }}, nil
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
+				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context, ...string) error { checks++; return nil }}
 			},
 				Help: func(_ context.Context, namespace, basename string, _ bool) (string, error) {
 					renders++
@@ -186,6 +187,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	if result.Stdout != "source.go\n" || result.Workspace.Rows != 3 || result.Workspace.Refused == 0 {
 		t.Fatalf("guest disagrees with command %+v", result)
 	}
+	verifyPythonLimits(t, ctx, f)
 	verifyPythonCollision(t, f, run, ordinaryHelp.Stdout)
 	verifyPythonDrafts(t, f, run, renderedPythonFolder(t, renderPrompt()))
 	verifyPythonStandardLibrary(t, f, run)
@@ -210,6 +212,38 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	profile.Tools["python"] = false
 	if strings.Contains(renderPrompt(), "`os.environ[") {
 		t.Fatal("revoked Python route remained visible")
+	}
+}
+
+// verifyPythonLimits runs a query without an end through the agent's own tool.
+// The result names the limit that ended it, whether the program handles the
+// error or not. The speed of the machine decides which limit comes first.
+func verifyPythonLimits(t *testing.T, ctx context.Context, f *databaseFixture) {
+	t.Helper()
+	const query = `import sqlite3
+with sqlite3.connect("$db/root.db") as db:
+    db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n").fetchall()
+`
+	handled := "try:\n    " + strings.ReplaceAll(strings.TrimSpace(query), "\n", "\n    ") + "\nexcept sqlite3.DatabaseError as e:\n    print(e)\n"
+	limits := []string{pythoncatalog.DatabaseLimit(15, 0), pythoncatalog.DatabaseLimit(0, 25_000_000)}
+	for _, tc := range []struct {
+		code   string
+		exit   int
+		answer func(portablepython.ToolResponse) string
+	}{
+		{query, 1, func(out portablepython.ToolResponse) string {
+			_, message, _ := strings.Cut(out.Stderr, "QuotaExceededError: ")
+			return message
+		}},
+		{handled, 0, func(out portablepython.ToolResponse) string { return out.Stdout }},
+	} {
+		raw, err := f.Invoke(t, ctx, "python", map[string]any{"code": tc.code})
+		testutil.FailErr(t, "query without an end", err)
+		var out portablepython.ToolResponse
+		testutil.FailErr(t, "decode the limited query", json.Unmarshal([]byte(raw), &out))
+		if out.ExitCode != tc.exit || !slices.Contains(limits, strings.TrimSpace(tc.answer(out))) {
+			t.Fatalf("the agent does not see which limit ended the query, exit %d: %s", out.ExitCode, raw)
+		}
 	}
 }
 
@@ -253,7 +287,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 	stage("unicode/utf16/utf16.go")
 	partial := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='EncodeRune' ORDER BY line"`)
-	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: statement=1 incomplete_evidence=") || partial.CompletedEffects != 0 {
+	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: status=3 incomplete_evidence=true") || partial.CompletedEffects != 0 {
 		t.Fatalf("Go utf16 command %+v", partial)
 	}
 	uncertain := run(map[string]any{"code": `import os, sqlite3
@@ -282,6 +316,11 @@ type workspaceDrafts struct {
 	mu      sync.Mutex
 	docs    map[string]*tools.EditorDocumentText
 	applied int
+}
+
+// VisitAgentPublications offers nothing: these drafts are never published.
+func (*workspaceDrafts) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
 }
 
 func newWorkspaceDrafts() *workspaceDrafts {

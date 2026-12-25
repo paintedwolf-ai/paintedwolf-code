@@ -2,37 +2,140 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
-func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error {
-	required := map[string]string{}
-	version, err := s.catalogVersion(ctx, alias)
-	if err != nil {
-		return err
+// storedLayout is the host tables that hold data in a saved database: its own
+// records and the edit request tables. It is what a database is known by, so a
+// change here needs an upgrade step in openCatalog once it was released.
+func (s *workspaceStore) storedLayout(alias string) map[string]string {
+	layout := map[string]string{}
+	for _, ddl := range strings.Split(privateSchema, ";") {
+		if ddl = strings.TrimSpace(ddl); ddl != "" {
+			name, _, _ := strings.Cut(strings.TrimPrefix(ddl, "CREATE TABLE "), "(")
+			layout[name] = ddl
+		}
 	}
-	if version == catalogVersion {
-		required["howl_affected"] = affectedSchema
+	for _, o := range s.policy.Objects {
+		if o.Kind == schema.Intent && !o.Records && !s.leases[alias].Records {
+			layout[o.Name] = o.PhysicalSQL()
+		}
 	}
+	return layout
+}
+
+func (s *workspaceStore) layoutDigest(alias string) string {
+	layout := s.storedLayout(alias)
+	hash := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(layout)) {
+		_, _ = fmt.Fprintf(hash, "%s\x00", layout[name])
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+// derivedLayout is the relations and views the host declares in a database.
+// They hold no data. A writable open brings them up to date, and until then a
+// reader sees the ones the database was last given.
+func (s *workspaceStore) derivedLayout(alias string) map[string]string {
+	layout := map[string]string{}
 	for _, o := range s.policy.Objects {
 		if s.leases[alias].Records {
 			if o.Kind == schema.Record && o.Records {
-				required[o.Name] = o.PhysicalSQL()
+				layout[o.Name] = o.PhysicalSQL()
 			}
-		} else if !o.Records && (o.Kind == schema.Graph || o.Kind == schema.Record || o.Kind == schema.Intent || o.Kind == schema.View) {
-			required[o.Name] = o.PhysicalSQL()
+		} else if !o.Records && (o.Kind == schema.Graph || o.Kind == schema.Record || o.Kind == schema.View) {
+			layout[o.Name] = o.PhysicalSQL()
 		}
 	}
-	for _, ddl := range strings.Split(privateSchema, ";") {
-		ddl = strings.TrimSpace(ddl)
-		if ddl == "" {
+	return layout
+}
+
+// hostRelation reports a virtual table of the host's own modules.
+func hostRelation(name, sql string) bool {
+	for _, kind := range []schema.Kind{schema.Graph, schema.Record} {
+		if sql == (schema.Object{Name: name, Kind: kind}).PhysicalSQL() {
+			return true
+		}
+	}
+	return false
+}
+
+// refreshDerived replaces the host's declarations by the current ones.
+func (s *workspaceStore) refreshDerived(ctx context.Context) error {
+	present, err := s.presentDerived(ctx, "main")
+	if err != nil {
+		return err
+	}
+	current := s.derivedLayout("main")
+	for _, name := range slices.Sorted(maps.Keys(present)) {
+		if current[name] == present[name] {
 			continue
 		}
-		name, _, _ := strings.Cut(strings.TrimPrefix(ddl, "CREATE TABLE "), "(")
-		required[name] = ddl
+		kind := "TABLE"
+		if !hostRelation(name, present[name]) {
+			kind = "VIEW"
+		}
+		if _, err := s.c.ExecContext(ctx, "DROP "+kind+" main."+quote(name)); err != nil {
+			return err
+		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(current)) {
+		if current[name] == present[name] {
+			continue
+		}
+		if _, err := s.c.ExecContext(ctx, qualifyDDL("main", current[name])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *workspaceStore) presentDerived(ctx context.Context, alias string) (map[string]string, error) {
+	// #nosec G202 -- Only the quoted schema alias varies.
+	rows, err := s.c.QueryContext(ctx, "SELECT name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL AND name NOT IN (SELECT name FROM "+quote(alias)+".howl_objects)")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	stored, present := s.storedLayout(alias), map[string]string{}
+	for rows.Next() {
+		var name, sql string
+		if err := rows.Scan(&name, &sql); err != nil {
+			return nil, err
+		}
+		if _, ok := stored[name]; !ok && (hostRelation(name, sql) || strings.HasPrefix(sql, "CREATE VIEW ")) {
+			present[name] = sql
+		}
+	}
+	return present, rows.Err()
+}
+
+func (s *workspaceStore) derivedCurrent(ctx context.Context) (bool, error) {
+	present, err := s.presentDerived(ctx, "main")
+	return err == nil && maps.Equal(present, s.derivedLayout("main")), err
+}
+
+// qualifyDDL names the schema a host declaration is created in.
+func qualifyDDL(alias, ddl string) string {
+	for _, prefix := range []string{"CREATE TABLE ", "CREATE VIRTUAL TABLE ", "CREATE VIEW "} {
+		if rest, ok := strings.CutPrefix(ddl, prefix); ok {
+			return prefix + quote(alias) + "." + rest
+		}
+	}
+	return ""
+}
+
+func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error {
+	if err := s.checkVersion(ctx, alias); err != nil {
+		return err
+	}
+	required := s.storedLayout(alias)
 	if err := s.checkpointLayout(ctx, alias, required); err != nil {
 		return err
 	}
@@ -42,7 +145,7 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	users := map[string]string{}
+	users, views := map[string]string{}, map[string]bool{}
 	for rows.Next() {
 		var kind, name, table, sql string
 		if err := rows.Scan(&kind, &name, &table, &sql); err != nil {
@@ -55,10 +158,14 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 			delete(required, name)
 			continue
 		}
-		if name == "sqlite_sequence" && kind == "table" {
+		if name == "sqlite_sequence" && kind == "table" || kind == "table" && hostRelation(name, sql) {
 			continue
 		}
-		if (kind != "table" && kind != "view" && kind != "index" && kind != "trigger") || s.policy.Reserved(name) || s.policy.Reserved(table) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
+		if kind == "view" {
+			// Either the host's or one with a record of its evidence.
+			views[name] = true
+		}
+		if (kind != "table" && kind != "view" && kind != "index" && kind != "trigger") || kind != "view" && (s.policy.Reserved(schema.Fold(name)) || s.policy.Reserved(table)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
 			return fail(Recovery, "invalid workspace declaration")
 		}
 		users[name] = kind
@@ -91,8 +198,11 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 	if err := metadata.Err(); err != nil {
 		return err
 	}
-	if len(users) != 0 {
-		return fail(Recovery, "missing investigation evidence")
+	for name := range users {
+		// A view without a record is one an earlier or later host declared.
+		if !views[name] {
+			return fail(Recovery, "missing investigation evidence")
+		}
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -134,7 +135,7 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 		"folder is missing":  {func(string) error { return nil }, os.ErrNotExist},
 		"file is not the chat's": {func(dir string) error {
 			return errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, ledgerName), 0o700))
-		}, ErrUnavailable},
+		}, ErrUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
@@ -149,7 +150,7 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			testutil.FailErr(t, "capture", openChat(t, d))
 			err := saveIn(t.Context(), d)
-			if !errors.Is(err, ErrUnavailable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
+			if !errors.Is(err, ErrUnreadable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
 				t.Fatalf("save while the cause lasts = %v, want one that names the file and keeps %v", err, tc.cause)
 			}
 			if info, err := os.Lstat(filepath.Join(dir, ledgerName)); err == nil && info.IsDir() {
@@ -170,16 +171,16 @@ func TestSaveNamesAMissingFolder(t *testing.T) {
 	testutil.FailErr(t, "move the folder away", os.Rename(dir, dir+".away"))
 	err := saveIn(t.Context(), d)
 	testutil.FailErr(t, "move it back", os.Rename(dir+".away", dir))
-	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), ledgerName) {
-		t.Fatalf("save without the folder = %v, want one that names the file and what is missing", err)
+	if shell.Kind(err) != shell.Unreadable || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), ledgerName) {
+		t.Fatalf("save without the folder = %v, want unreadable error naming the file and what is missing", err)
 	}
 	testutil.FailErr(t, "next save", saveIn(t.Context(), d))
 }
 
 // A process can end at any moment while a chat's first file is created. What is
-// then on disk is no file, or the unfinished copy of one. The chat starts anew
-// from each. A ledger that is unreadable, or lost beside saved work, is refused,
-// and the refusal names it.
+// then on disk is no file, or the unfinished copy beside it, and the chat starts
+// anew from each. Any other ledger that holds nothing usable is refused, because
+// it had content once.
 func TestRestartAfterUnfinishedCreation(t *testing.T) {
 	whole := filepath.Join(t.TempDir(), "whole")
 	testutil.FailErr(t, "chat folder", os.Mkdir(whole, 0o700))
@@ -189,18 +190,20 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 	unfinished := "." + ledgerName + ".0123456789abcdef.tmp"
 	for name, tc := range map[string]struct {
 		files   map[string][]byte
-		refused bool
+		refused shell.ErrorKind
 	}{
-		"folder only":               {nil, false},
-		"empty copy":                {map[string][]byte{unfinished: {}}, false},
-		"part of the copy":          {map[string][]byte{unfinished: content[:len(content)/2]}, false},
-		"whole copy, not published": {map[string][]byte{unfinished: content}, false},
-		"published":                 {map[string][]byte{ledgerName: content}, false},
-		"empty file":                {map[string][]byte{ledgerName: {}}, true},
-		"missing beside a database": {map[string][]byte{"a.sqlite": content}, true},
-		"missing beside a journal":  {map[string][]byte{ledgerName + "-journal": {1}}, true},
-		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, true},
-		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, true},
+		"folder only":               {nil, ""},
+		"empty copy":                {map[string][]byte{unfinished: {}}, ""},
+		"part of the copy":          {map[string][]byte{unfinished: content[:len(content)/2]}, ""},
+		"whole copy, not published": {map[string][]byte{unfinished: content}, ""},
+		"published":                 {map[string][]byte{ledgerName: content}, ""},
+		"empty file":                {map[string][]byte{ledgerName: {}}, shell.Recovery},
+		"empty file and a copy":     {map[string][]byte{ledgerName: {}, unfinished: content}, shell.Recovery},
+		"empty beside a database":   {map[string][]byte{ledgerName: {}, "a.sqlite": content}, shell.Recovery},
+		"missing beside a database": {map[string][]byte{"a.sqlite": content}, shell.Unreadable},
+		"empty with a journal":      {map[string][]byte{ledgerName: {}, ledgerName + "-journal": {1}}, shell.Recovery},
+		"no database":               {map[string][]byte{ledgerName: []byte("not a database")}, shell.Unreadable},
+		"cut off":                   {map[string][]byte{ledgerName: content[:len(content)/2]}, shell.Unreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
@@ -210,14 +213,10 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 			}
 			d := NewDirectory(dir, nil)
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
-			// A start reads the chat's reserved name before it opens the chat.
-			_, err := RestoreDirectory(t.Context(), dir, "project", "chat")
-			if err == nil {
-				err = openChat(t, d)
-			}
-			if tc.refused {
-				if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), ledgerName) {
-					t.Fatalf("refusal = %v, want one that names the file", err)
+			err := openChat(t, d)
+			if tc.refused != "" {
+				if shell.Kind(err) != tc.refused {
+					t.Fatalf("%q refusal = %v, want %q", shell.Kind(err), err, tc.refused)
 				}
 				return
 			}

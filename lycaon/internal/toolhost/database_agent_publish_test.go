@@ -116,7 +116,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 					entry = e
 				}
 			}
-			personRev, err := PersonDatabaseReviews(ctx, tc, entry, revisions)
+			personRev, err := PersonDatabaseReviews(tc, entry, revisions)
 			testutil.FailErr(t, "person reviews", err)
 			if personRev.CanApply() {
 				t.Fatal("PersonDatabaseReviews must not attach an unconditional agent publisher")
@@ -125,7 +125,8 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 
 			broker, err := databaseBroker(ctx, tc, f.Boundary, nil, memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: memory}, "exec-"+route, true)
 			testutil.FailErr(t, "broker", err)
-			rev, err := databaseReviews(tc, entry, broker, revisions, true, route)
+			read := func(context.Context, string) (shell.Broker, error) { return broker, nil }
+			rev, err := databaseReviews(tc, entry, read, revisions, true, route)
 			testutil.FailErr(t, "databaseReviews", err)
 			defer rev.Close()
 			if !rev.CanApply() {
@@ -154,7 +155,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 				} else {
 					tcDenied.Source.ReadOnly = true
 				}
-				revDenied, err := databaseReviews(tcDenied, entry, broker, revisions, false, route)
+				revDenied, err := databaseReviews(tcDenied, entry, read, revisions, false, route)
 				testutil.FailErr(t, "denied reviews", err)
 				if err := execDatabaseRoute(ctx, route, operand, tcDenied, revDenied, broker, f.Boundary, memory, "deny-"+denyMode+"-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Blocked_"+route+"' FROM definitions d CROSS JOIN snapshot s WHERE d.name='"+newSym+"' AND d.path='"+name+"'", nil); err == nil {
 					t.Fatalf("%s route allowed %s request", route, denyMode)
@@ -167,7 +168,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			tcReviewDeny.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
 				return errors.New("exact path approval denied")
 			}
-			revReviewDeny, err := databaseReviews(tcReviewDeny, entry, broker, revisions, true, route)
+			revReviewDeny, err := databaseReviews(tcReviewDeny, entry, read, revisions, true, route)
 			testutil.FailErr(t, "review-deny reviews", err)
 			if err := execDatabaseRoute(ctx, route, operand, tcReviewDeny, revReviewDeny, broker, f.Boundary, memory, "review-deny-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'BlockedReview_"+route+"' FROM definitions d CROSS JOIN snapshot s WHERE d.name='"+newSym+"' AND d.path='"+name+"'", nil); err == nil {
 				t.Fatalf("%s route bypassed exact-path review denial", route)

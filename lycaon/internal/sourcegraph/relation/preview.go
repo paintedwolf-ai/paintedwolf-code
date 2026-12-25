@@ -75,11 +75,13 @@ type Planner interface {
 // intent. Each hunk has the SHA-256 of the original source file and a half-open
 // byte interval. Review must separately acquire actual editor bases.
 type Preview struct {
-	Digest, Reason string
+	Digest         string
+	Reason         ReviewReason
 	Hunks          []Hunk
 	MovedSources   []string `json:",omitempty"`
 	RefusedTargets []string `json:",omitempty"`
 }
+
 type Hunk struct {
 	Path, EvidenceID, Replacement, Original, Digest string
 	Start, End                                      int

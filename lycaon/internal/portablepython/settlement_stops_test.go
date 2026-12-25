@@ -389,7 +389,7 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 		}
 		return frame.Guard(ctx, consumed, func() error { return nil })
 	}
-	e.request.Databases.Open = func(context.Context, string) (portablepython.Databases, error) { return e.databases, nil }
+	e.request.Databases.Open = func(context.Context, string) portablepython.Databases { return e.databases }
 }
 
 func (e *changedEngine) stop(t *testing.T) {
@@ -795,6 +795,77 @@ func TestStopWaitsForARunningSettlement(t *testing.T) {
 		testutil.FailErr(t, "load", err)
 		if got.Outcome != portablepython.DatabasePublished {
 			t.Fatalf("a finished settlement became %s", got.Outcome)
+		}
+	})
+}
+
+// A transient read error while finding a session's files leaves decided steps
+// open with their content so the next healthy start finishes them; only a
+// proven-gone destination gives up.
+func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	shape := change{files: "open('old.txt', 'w').write('after')", before: map[string]string{"old.txt": "before"}, after: map[string]string{"old.txt": "after"}}
+	t.Run("transient_read_error_then_healthy_start", func(t *testing.T) {
+		chat := newChangedChat(t, svc, shape)
+		first := chat.start(t, &interruption{at: 2, stopped: true})
+		_, _ = first.runChange(t)
+		first.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected 1 open step with content after stop, got %d", n)
+		}
+
+		// A single failed read must NOT give up or clear step content.
+		broken := chat.start(t, &interruption{})
+		broken.store.SetPlaces(portablepython.SettlementPlaces{
+			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
+				return broken.directory, nil
+			},
+			Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
+				return nil, errors.New("temporary session store read failure")
+			},
+		})
+		testutil.FailErr(t, "resume with transient error", broken.store.Resume(t.Context(), ""))
+		broken.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("transient read error cleared or finished open step: count=%d", n)
+		}
+		rec, ok, err := broken.store.Load(t.Context(), stopsProgram)
+		testutil.FailErr(t, "load after transient error", err)
+		if !ok || rec.Outcome != portablepython.DatabaseDecided {
+			t.Fatalf("expected settlement to stay decided after transient read error, got ok=%t outcome=%q", ok, rec.Outcome)
+		}
+
+		// Next healthy start finishes the decided file change.
+		healthy := chat.start(t, &interruption{})
+		defer healthy.stop(t)
+		testutil.FailErr(t, "healthy resume", healthy.store.Resume(t.Context(), ""))
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
+			t.Fatalf("expected all step content cleared after healthy finish, got %d", n)
+		}
+		healthy.requireWhole(t, true)
+	})
+
+	t.Run("proven_gone_gives_up", func(t *testing.T) {
+		chat := newChangedChat(t, svc, shape)
+		first := chat.start(t, &interruption{at: 2, stopped: true})
+		_, _ = first.runChange(t)
+		first.stop(t)
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
+			t.Fatalf("expected 1 open step with content after stop, got %d", n)
+		}
+		gone := chat.start(t, &interruption{})
+		defer gone.stop(t)
+		gone.store.SetPlaces(portablepython.SettlementPlaces{
+			Databases: func(context.Context, portablepython.SettlementRecord) (workspace.Placer, error) {
+				return gone.directory, nil
+			},
+			Files: func(context.Context, portablepython.SettlementRecord) (pythondocuments.DocumentStore, error) {
+				return nil, fmt.Errorf("session deleted: %w", portablepython.ErrSettlementPlaceGone)
+			},
+		})
+		testutil.FailErr(t, "resume when destination gone", gone.store.Resume(t.Context(), ""))
+		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
+			t.Fatalf("expected proven-gone resume to clear step content, got %d", n)
 		}
 	})
 }

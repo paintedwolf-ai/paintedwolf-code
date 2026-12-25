@@ -16,13 +16,25 @@ import (
 const (
 	MaxSQL            = hardening.MaxSQL
 	MaxValue          = hardening.MaxValue
-	MaxTicks          = hardening.MaxTicks // One tick per 1,000 VM instructions.
+	MaxTicks          = hardening.MaxTicks // Calls of the driver's progress hook.
 	MaxAttached       = hardening.MaxAttached
 	StorageDeadline   = hardening.StorageDeadline
 	StatementDeadline = hardening.StatementDeadline
 )
 
-var ErrBudget = errors.New("SQLite instruction budget exhausted")
+// Limit is the bound of the host that ended a statement: its time, or its work
+// in SQLite instructions. One of the two is set.
+type Limit struct {
+	Time         time.Duration
+	Instructions int64
+}
+
+func (l *Limit) Error() string {
+	if l.Time > 0 {
+		return fmt.Sprintf("SQLite statement reached its limit of %v", l.Time)
+	}
+	return fmt.Sprintf("SQLite statement reached its limit of %d instructions", l.Instructions)
+}
 
 // Control is used only while inside Conn.Raw. It requires the staged driver.
 type Control interface {
@@ -75,13 +87,22 @@ func LimitRows(c *sql.Conn, limit int) error {
 	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
 }
 
-// Meter covers preparation, reprepare, every fetch and finalization. The
-// callback must close every result set before returning the connection.
-func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, fn)
+// Meter bounds one statement by time and by work. It covers preparation,
+// reprepare, every fetch and finalization. The callback must close every result
+// set before returning the connection.
+//
+// A transfer of a table the person asked for is not metered. The size of what it
+// copies bounds it, and it ends when its caller leaves.
+func Meter(ctx context.Context, c *sql.Conn, fn func(context.Context) error) error {
+	return meter(ctx, c, StatementDeadline, MaxTicks, fn)
 }
 
-func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, fn func(context.Context) error) (err error) {
+// MeterLimit bounds one statement with an explicit time limit.
+func MeterLimit(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
+	return meter(ctx, c, limit, MaxTicks, fn)
+}
+
+func meter(ctx context.Context, c *sql.Conn, limit time.Duration, ticks int32, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -97,17 +118,30 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		// A limit names why the work stopped. Work that finished stays done.
-		if err != nil && spent.Load() >= ticks {
-			err = ErrBudget
-		} else if e := limited.Err(); err != nil && e != nil {
-			err = e
+		// A limit names why the work stopped, and so does a caller that left
+		// first. A finished statement keeps its result, and a caller that left
+		// after a statement's own error does not overwrite it.
+		if err != nil {
+			if spent.Load() >= ticks {
+				err = errors.Join(&Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
+			} else if e := ctx.Err(); e != nil && interrupted(err) {
+				err = errors.Join(e, err)
+			} else if limited.Err() != nil && ctx.Err() == nil {
+				err = errors.Join(&Limit{Time: StatementDeadline}, err)
+			}
 		}
 		if clearErr != nil {
 			err = errors.Join(err, clearErr)
 		}
 	}()
 	return fn(limited)
+}
+
+// interrupted reports the error of a statement that did not end by itself.
+func interrupted(err error) bool {
+	var code *sqlite.Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &code) && code.Code()&0xff == lib.SQLITE_INTERRUPT
 }
 
 // Change runs a statement that changes the connection itself: its transaction,

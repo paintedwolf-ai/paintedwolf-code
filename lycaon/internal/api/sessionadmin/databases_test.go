@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/people"
@@ -90,8 +91,8 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 	frame, err := dir.Capture(ctx, &reviewRegistry{scope: scope}, scope)
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
-	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]string{"work": "update (filtered)"}, Destructive: true}
-	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+	write := shell.Write{RootID: entry.Key, SQL: "UPDATE work SET x=:secret_binding WHERE value='secret_literal'", Digest: "opaque", Generation: 3, Objects: []string{"work"}, Parameters: map[string]any{":secret_binding": "secret_value"}, PriorRows: map[string]int64{"work": 6}, Effects: map[string]schema.WriteEffect{"work": schema.EffectUpdateFiltered}, Destructive: true}
+	if err := frame.WriteGate(entry, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
 	requests, err := frame.PendingWrites(ctx, entry, 3, nil)
@@ -99,8 +100,9 @@ func TestDatabaseReviewDisclosesOnlyTableEffects(t *testing.T) {
 		t.Fatal("challenge", err)
 	}
 	c := requests[0]
-	plan := writePlan(c, "approval")
-	if plan.Reason != "" || plan.Generation != 3 || plan.ParameterCount != 1 || len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 6 || plan.Impacts[0].Effect != "update (filtered)" || plan.Impacts[0].Table != "work" {
+	plan, err := databaseReviewer{decides: true}.writePlan(ctx, c, workspace.ReviewAwaitingApproval)
+	testutil.FailErr(t, "plan", err)
+	if plan.Reason != "" || plan.Generation != 3 || plan.ParameterCount != 1 || len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 6 || plan.Impacts[0].Effect != string(schema.EffectUpdateFiltered) || plan.Impacts[0].Table != "work" {
 		t.Fatal("review scope", plan)
 	}
 	_, failure := frame.DecideWrite(ctx, entry, 4, c.ID, c.Digest, true, nil)
@@ -125,24 +127,25 @@ func TestDatabaseListReportsFailedRead(t *testing.T) {
 	frame, err := dir.Capture(ctx, registry, registry.scope)
 	testutil.FailErr(t, "capture", err)
 	entry := frame.Entries()[0]
-	write := shell.Write{RootID: entry.Key, Digest: "opaque", Objects: []string{"work"}, Effects: map[string]string{"work": "delete (all)"}, Destructive: true}
-	if err := frame.WriteGate(entry, nil).Admit(ctx, write); err == nil {
+	write := shell.Write{RootID: entry.Key, Digest: "opaque", Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteAll}, Destructive: true}
+	if err := frame.WriteGate(entry, nil, nil).Admit(ctx, write); err == nil {
 		t.Fatal("unreviewed change")
 	}
 	budget, err := databaseBudget()
 	testutil.FailErr(t, "budget", err)
+	open := func() (*workspace.Frame, error) { return dir.Capture(ctx, registry, registry.scope) }
 	registry.failure = errors.New("project store busy")
-	if rows, err := listDatabases(ctx, frame, budget); !errors.Is(err, registry.failure) || len(rows) != 0 {
-		t.Fatal("failed read listed as empty", rows, err)
+	if out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true}); !errors.Is(err, registry.failure) || len(out.Entries) != 0 {
+		t.Fatal("failed read listed as empty", out, err)
 	}
 	registry.failure = nil
-	rows, err := listDatabases(ctx, frame, budget)
-	if err != nil || len(rows) != 1 || len(rows[0].Plans) != 1 {
-		t.Fatal("lost waiting approval", rows, err)
+	out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true})
+	if err != nil || len(out.Entries) != 1 || len(out.Entries[0].Plans) != 1 || len(out.Coverage.Gaps) != 0 {
+		t.Fatal("lost waiting approval", out, err)
 	}
 	registry.hidden = true
-	if rows, err := listDatabases(ctx, frame, budget); err != nil || len(rows) != 0 {
-		t.Fatal("withdrawn database blocked the list", rows, err)
+	if out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true}); err != nil || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+		t.Fatal("withdrawn database blocked the list", out, err)
 	}
 }
 
@@ -184,7 +187,7 @@ func newStagedReviewTestWrite(
 		Objects:       []string{"docs"},
 		PriorRows:     map[string]int64{"docs": 2},
 		ResultingRows: map[string]int64{"docs": 1},
-		Effects:       map[string]string{"docs": "update"},
+		Effects:       map[string]schema.WriteEffect{"docs": schema.EffectUpdate},
 		Destructive:   true,
 		Peers:         map[string]int64{peer.Key: peerMeta.Generation},
 		Review: &shell.StagedReviewRecord{
@@ -256,7 +259,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	const reviewDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	stagedWrite := newStagedReviewTestWrite(t, sessCtx, frame, entry, peer, reviewDigest)
 
-	admitErr := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite)
+	admitErr := frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite)
 	if !errors.Is(admitErr, shell.ErrReviewPending) {
 		t.Fatalf("first destructive admit = %v, want ErrReviewPending", admitErr)
 	}
@@ -319,7 +322,7 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	}
 
 	plan := listAsOwner()
-	if plan.ProposalID == "" || plan.State != "approval" || plan.Files != 1 {
+	if plan.ProposalID == "" || plan.State != "awaiting_approval" || plan.Files != 1 {
 		t.Fatalf("unexpected pending plan: %+v", plan)
 	}
 	if len(plan.Impacts) != 1 || plan.Impacts[0].ExistingRows != 2 || plan.Impacts[0].ResultingRows != 1 {
@@ -331,24 +334,24 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 
 	// Decline removes the pending challenge; retrying posts a fresh pending challenge.
 	declined := reviewAsOwner(plan.ProposalID, plan.Digest, "decline")
-	if declined.Plan.State != "Declined" || declined.Plan.Review.Digest != reviewDigest {
+	if declined.Plan.State != "declined" || declined.Plan.Review.Digest != reviewDigest {
 		t.Fatalf("unexpected declined result: %+v", declined)
 	}
 	if afterDecline := listAsOwner(); afterDecline.ProposalID != "" {
 		t.Fatalf("expected no pending plans after decline, got %+v", afterDecline)
 	}
-	if err := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
+	if err := frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
 		t.Fatalf("retry after decline = %v, want ErrReviewPending", err)
 	}
 
 	// Authorize grants one matching retry and preserves the review on response.
 	plan2 := listAsOwner()
 	granted := reviewAsOwner(plan2.ProposalID, plan2.Digest, "authorize")
-	if granted.Plan.State != "Authorized one matching retry" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileChanges) != 1 {
+	if granted.Plan.State != "authorized" || granted.Plan.Review.Digest != reviewDigest || len(granted.Plan.Review.FileChanges) != 1 {
 		t.Fatalf("unexpected authorized result: %+v", granted)
 	}
-	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite))
-	if err := frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
+	testutil.FailErr(t, "authorized matching retry", frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite))
+	if err := frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, stagedWrite); !errors.Is(err, shell.ErrReviewPending) {
 		t.Fatalf("second retry after single-use grant = %v, want ErrReviewPending", err)
 	}
 
@@ -356,7 +359,31 @@ func TestStagedReviewRecipientFlowAndAuthorization(t *testing.T) {
 	nonDestructive := stagedWrite
 	nonDestructive.Destructive = false
 	nonDestructive.Digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testutil.FailErr(t, "non-destructive write unnecessary", frame.WriteGate(entry, []string{"python"}).Admit(sessCtx, nonDestructive))
+	testutil.FailErr(t, "non-destructive write unnecessary", frame.WriteGate(entry, []string{"python"}, nil).Admit(sessCtx, nonDestructive))
+}
+
+// In every state, a reviewer is offered only what that state accepts: nothing
+// in a chat that decides nothing, and no source change whose command is gone.
+func TestReviewerIsOfferedOnlyWhatItMayDecide(t *testing.T) {
+	offered := 0
+	for _, state := range workspace.AllReviewStateValues() {
+		none, err := databaseReviewer{}.actions(t.Context(), state, relation.Origin{})
+		testutil.FailErr(t, "actions of a chat that asks", err)
+		if len(none) != 0 {
+			t.Errorf("%s: a chat that decides nothing is offered %v", state, none)
+		}
+		kept, err := databaseReviewer{decides: true}.actions(t.Context(), state, relation.Origin{})
+		testutil.FailErr(t, "actions without the command", err)
+		offered += len(kept)
+		for _, action := range kept {
+			if !state.Offers(workspace.ReviewAction(action)) || action == string(workspace.ActionInspect) || action == string(workspace.ActionApply) {
+				t.Errorf("%s: offered %s without the command", state, action)
+			}
+		}
+	}
+	if offered == 0 {
+		t.Fatal("no state offers an action that needs no command")
+	}
 }
 
 func TestDatabasePlanNamesItsOperation(t *testing.T) {

@@ -207,7 +207,8 @@ WHERE worker_attempts.worker_job_id = sqlc.arg(worker_job_id)
 ON CONFLICT(worker_job_id) DO NOTHING;
 
 -- The assignment and its attempt own settlement. Round cards are optional
--- projections and may not exist when delivery is lost.
+-- projections and may not exist when delivery is lost. A later round neither
+-- changes nor contains this one; only a rejection withdraws it.
 -- name: GetWorkerAttemptResultID :one
 SELECT worker_results.id
 FROM worker_results

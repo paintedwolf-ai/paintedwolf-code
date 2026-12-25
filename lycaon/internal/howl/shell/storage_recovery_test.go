@@ -121,7 +121,7 @@ func TestProcessLossAtPublication(t *testing.T) {
 			before := tc.exit == interruptBefore
 			first, e := Receipt(t.Context(), in)
 			if before {
-				if Kind(e) != Recovery || len(first) != 0 {
+				if Kind(e) != Busy || len(first) != 0 {
 					t.Fatalf("read-only hot journal %+v %v", first, e)
 				}
 			} else if e != nil || len(first) != 1 || first[0].Generation != 2 {

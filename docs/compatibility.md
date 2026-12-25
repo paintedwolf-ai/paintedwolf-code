@@ -52,7 +52,7 @@ Confirmed damage offers recovery actions; capacity, permission and I/O failures 
 
 ### Chat databases
 
-Files under `session-databases` are `durable-db`: nothing rebuilds a saved [investigation](chat-databases.md). Each records its own layout, independent of `SchemaVersion`; an unrecognized one is refused unchanged. Changing a released layout requires an upgrade step for existing files, including those in backups; an exported table with another layout is refused on import.
+Files under `session-databases` are `durable-db`: nothing rebuilds a saved [investigation](chat-databases.md). Each records its own layout, independent of `SchemaVersion`; an unrecognized one is refused unchanged. Changing a released layout requires an upgrade step for existing files, including those in backups.
 
 Their name history is `durable-db` in the main store: `store_meta` rows under `workspace-bindings/v1/`, where `v1` is the format. A new format takes a new prefix and converts old rows in a schema step. Unreadable history makes that chat's databases unavailable and is never dropped, because a name could then reach another folder.
 

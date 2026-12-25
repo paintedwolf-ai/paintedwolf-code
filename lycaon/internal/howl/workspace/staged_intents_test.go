@@ -137,7 +137,7 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 		}
 		dig := s.digest(d.path)
 		if d.end > len(raw) || string(raw[d.start:d.end]) != d.name {
-			return relation.Preview{Reason: "stale_source:" + d.path}, nil
+			return relation.Preview{Reason: relation.ReviewReason("stale_source:" + d.path)}, nil
 		}
 		hunks = append(hunks, relation.Hunk{
 			Path: d.path, EvidenceID: d.id, Original: d.name, Replacement: rn.NewName, Digest: dig, Start: d.start, End: d.end,
@@ -161,7 +161,7 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 			return relation.Preview{Reason: "missing_file"}, nil
 		}
 		if c.end > len(raw) || string(raw[c.start:c.end]) != c.callee {
-			return relation.Preview{Reason: "stale_source:" + c.path}, nil
+			return relation.Preview{Reason: relation.ReviewReason("stale_source:" + c.path)}, nil
 		}
 		hunks = append(hunks, relation.Hunk{
 			Path: c.path, EvidenceID: c.siteID, Original: c.callee, Replacement: rep.name, Digest: s.digest(c.path), Start: c.start, End: c.end,
@@ -177,36 +177,44 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 	return relation.Preview{Digest: hex.EncodeToString(sum[:]), Hunks: hunks}, nil
 }
 
-func (s *intentTestSource) applyHunks(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+func (s *intentTestSource) applyHunks(_ context.Context, _ relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 	if err := prepared(bases); err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	byFile := map[string][]relation.Hunk{}
 	for _, h := range p.Hunks {
 		byFile[h.Path] = append(byFile[h.Path], h)
 	}
-	committed := 0
-	for _, rel := range slices.Sorted(maps.Keys(byFile)) {
+	files := slices.Sorted(maps.Keys(byFile))
+	results := make([]FileResult, len(files))
+	for i, rel := range files {
 		full := filepath.Join(s.rootDir, rel)
 		raw, err := os.ReadFile(full)
 		if err != nil {
-			return committed, false, err
+			results[i] = FileNotSaved
+			return results, err
 		}
 		hs := byFile[rel]
-		for i := len(hs) - 1; i >= 0; i-- {
-			h := hs[i]
+		for j := len(hs) - 1; j >= 0; j-- {
+			h := hs[j]
 			if string(raw[h.Start:h.End]) != h.Original {
-				return committed, false, ErrStale
+				results[i] = FileNotSaved
+				return results, ErrSourceChanged
 			}
 			raw = append(append(append([]byte(nil), raw[:h.Start]...), []byte(h.Replacement)...), raw[h.End:]...)
 		}
 		if err := os.WriteFile(full, raw, 0o600); err != nil {
-			return committed, false, err
+			results[i] = FileUnknown
+			return results, err
 		}
 		s.files[rel] = string(raw)
-		committed++
+		results[i] = FileSaved
 	}
-	return committed, false, nil
+	return results, nil
+}
+
+func enqueueOne(ctx context.Context, r *Reviews, in relation.Intent) error {
+	return r.Enqueue(ctx, []relation.Intent{in})[in.PlanID]
 }
 
 type stagedIntentHarness struct {
@@ -302,15 +310,15 @@ func newStagedIntentHarness(t *testing.T, publishHook func(Publish) Publish) *st
 		}
 		return p, bases, nil
 	}
-	h.pub = func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+	h.pub = func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 		h.applies++
-		n, unc, err := src.applyHunks(ctx, in, p, bases, prepared)
-		if err == nil && n == len(bases) {
+		results, err := src.applyHunks(ctx, in, p, bases, prepared)
+		if err == nil && len(results) == len(bases) {
 			for _, b := range bases {
 				h.observed[b] = true
 			}
 		}
-		return n, unc, err
+		return results, err
 	}
 	if publishHook != nil {
 		h.pub = publishHook(h.pub)
@@ -503,7 +511,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	id, _, err := in.Outbox()
 	testutil.FailErr(t, "outbox", err)
 	in.PlanID = id
-	testutil.FailErr(t, "persist pending before crash", h1.reviews.insertPending(t.Context(), in))
+	testutil.FailErr(t, "persist pending before crash", h1.reviews.queue(t.Context(), []relation.Intent{in}, map[string]ReviewState{}))
 	h1.reopen(t, true) // full durable restart on fresh Directory/Reviews
 	_, _, err = h1.runShell(t, "reopen-discover-pending", "SELECT 1")
 	testutil.FailErr(t, "production reopen discovers pending", err)
@@ -512,7 +520,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 	// Identical replay after another restart is a no-op with original disposition.
 	h1.reopen(t, true)
-	testutil.FailErr(t, "identical replay after restart", h1.reviews.Enqueue(t.Context(), in))
+	testutil.FailErr(t, "identical replay after restart", enqueueOne(t.Context(), h1.reviews, in))
 	if h1.applies != 1 {
 		t.Fatalf("identical replay applied %d times, want 1", h1.applies)
 	}
@@ -521,12 +529,12 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	// including an abandoned Python stage: production reopen discovers & reconciles
 	// without caller resubmission or live stage.
 	h2 := newStagedIntentHarness(t, func(base Publish) Publish {
-		return func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
-			n, unc, err := base(ctx, intent, p, bases, prepared)
-			if err == nil && n == len(bases) {
+		return func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
+			results, err := base(ctx, intent, p, bases, prepared)
+			if err == nil && len(results) == len(bases) {
 				panic("simulated crash after effect before ack")
 			}
-			return n, unc, err
+			return results, err
 		}
 	})
 	st2, r2 := h2.openStaged(t, "crash-after-effect")
@@ -549,7 +557,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	if h2.applies != 1 {
 		t.Fatalf("effect should have landed once before crash, got %d", h2.applies)
 	}
-	h2.pub = func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+	h2.pub = func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 		h2.applies++
 		return h2.src.applyHunks(ctx, intent, p, bases, prepared)
 	}
@@ -609,7 +617,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a2ID, _, err := applyA2.Outbox()
 	testutil.FailErr(t, "a2 outbox", err)
 	applyA2.PlanID = a2ID
-	if err := h3.reviews.Enqueue(t.Context(), applyA2); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), h3.reviews, applyA2); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("contender A2 while A1 claimed must be refused: %v", err)
 	}
 	// Restart and let production reopen discover & resume demonstrably unstarted A1/p2 with ZERO caller resubmission!
@@ -621,7 +629,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 	// Identical replay of A1 after restart succeeds without re-applying.
 	h3.reopen(t, true)
-	testutil.FailErr(t, "replay A1", h3.reviews.Enqueue(t.Context(), applyA1))
+	testutil.FailErr(t, "replay A1", enqueueOne(t.Context(), h3.reviews, applyA1))
 	if h3.applies != 1 {
 		t.Fatalf("apply_requests replay applied %d times, want 1", h3.applies)
 	}
@@ -631,7 +639,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a3ID, _, err := applyA3.Outbox()
 	testutil.FailErr(t, "a3 outbox", err)
 	applyA3.PlanID = a3ID
-	if err := h3.reviews.Enqueue(t.Context(), applyA3); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), h3.reviews, applyA3); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("independent apply against settled plan err = %v, want admission refusal", err)
 	}
 }
@@ -689,7 +697,7 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	applyID, _, err := applyIn.Outbox()
 	testutil.FailErr(t, "apply outbox", err)
 	applyIn.PlanID = applyID
-	applyErr := h2.reviews.Enqueue(t.Context(), applyIn)
+	applyErr := enqueueOne(t.Context(), h2.reviews, applyIn)
 	var applyOut *shell.IntentOutcomeError
 	if !errors.As(applyErr, &applyOut) || applyOut.State != "failed" || !slices.Equal(applyOut.MovedSources, []string{"main.go"}) {
 		t.Fatalf("apply after move err = %v, want failed with MovedSources=[main.go]", applyErr)
@@ -702,7 +710,7 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	}
 	// Identical replay of applyIn after restart preserves MovedSources=[main.go].
 	h2.reopen(t, true)
-	replayErr := h2.reviews.Enqueue(t.Context(), applyIn)
+	replayErr := enqueueOne(t.Context(), h2.reviews, applyIn)
 	var replayOut *shell.IntentOutcomeError
 	if !errors.As(replayErr, &replayOut) || replayOut.State != "failed" || !slices.Equal(replayOut.MovedSources, []string{"main.go"}) {
 		t.Fatalf("replayed apply err = %v, want failed with MovedSources=[main.go]", replayErr)
@@ -743,7 +751,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	directID, _, err := direct.Outbox()
 	testutil.FailErr(t, "direct outbox", err)
 	direct.PlanID = directID
-	if err := hNoPub.reviews.Enqueue(t.Context(), direct); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), hNoPub.reviews, direct); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("Reviews.Enqueue must refuse default request with nil publisher: %v", err)
 	}
 
@@ -764,19 +772,19 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans) != 1 || plans[0].State != "refused" || !slices.Equal(plans[0].MovedSources, []string{"main.go"}) {
 		t.Fatalf("drifted plan = %+v, want refused MovedSources=[main.go]", plans)
 	}
-	if err := h.reviews.Enqueue(t.Context(), plans[0].Intent); err == nil || shell.Kind(err) != shell.EditRefused {
+	if err := enqueueOne(t.Context(), h.reviews, plans[0].Intent); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("replayed refused intent err = %v, want admission refusal", err)
 	}
 
 	// 3. Partial and failed publication outcomes surface typed IntentOutcomeError at commit().
 	for _, mode := range []string{"partial", "failed"} {
 		hp := newStagedIntentHarness(t, func(Publish) Publish {
-			return func(_ context.Context, _ relation.Intent, _ relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
+			return func(_ context.Context, _ relation.Intent, _ relation.Preview, bases []string, prepared func([]string) error) ([]FileResult, error) {
 				_ = prepared(bases)
 				if mode == "partial" {
-					return 0, true, errors.New("partial write")
+					return slices.Repeat([]FileResult{FileUnknown}, len(bases)), errors.New("partial write")
 				}
-				return 0, false, errors.New("publish failed")
+				return nil, ErrSourceChanged
 			}
 		})
 		stp, rp := hp.openStaged(t, "outcome-"+mode)
@@ -785,11 +793,13 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 		err := rp.Commit()
 		var out *shell.IntentOutcomeError
 		wantKind := shell.EditRefused
+		wantState := mode
 		if mode == "partial" {
 			wantKind = shell.Uncertain
+			wantState = string(ReviewUnconfirmed)
 		}
-		if !errors.As(err, &out) || out.State != mode || shell.Kind(err) != wantKind {
-			t.Fatalf("%s commit err = %v (kind=%s), want state=%s kind=%s", mode, err, shell.Kind(err), mode, wantKind)
+		if !errors.As(err, &out) || out.State != wantState || shell.Kind(err) != wantKind {
+			t.Fatalf("%s commit err = %v (kind=%s), want state=%s kind=%s", mode, err, shell.Kind(err), wantState, wantKind)
 		}
 		closeReader(t, rp)
 		testutil.FailErr(t, "close stage", stp.Close())
@@ -843,7 +853,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	}
 	// Simulate crash after publication wrote JournalIDs on P, before terminal save.
 	claim.target.JournalIDs = []string{"j-apply-reconcile"}
-	testutil.FailErr(t, "save applying with journal", h.reviews.save(t.Context(), claim.target, "applying"))
+	_, err = h.reviews.save(t.Context(), claim.target, ReviewApplying)
+	testutil.FailErr(t, "save applying with journal", err)
 	h.observed["j-apply-reconcile"] = true
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending applyReconcile", h.reviews.RecoverPending(t.Context()))
@@ -861,7 +872,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	// 2. Failed receipt save: P reached terminal applied while winning A stayed applying.
 	// RecoverPending syncs A to applied without replaying publish.
 	gotA.State = "applying"
-	testutil.FailErr(t, "revert A to applying", h.reviews.save(t.Context(), gotA, "applied"))
+	_, err = h.reviews.save(t.Context(), gotA, ReviewApplied)
+	testutil.FailErr(t, "revert A to applying", err)
 	h.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending terminal sync", h.reviews.RecoverPending(t.Context()))
 	gotA, err = h.reviews.get(t.Context(), applyIn.PlanID)
@@ -880,7 +892,8 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	plans2, err := h2.reviews.List(t.Context())
 	testutil.FailErr(t, "list plans2", err)
 	plans2[0].State = "applying"
-	testutil.FailErr(t, "mark applying", h2.reviews.save(t.Context(), plans2[0], "ready"))
+	_, err = h2.reviews.save(t.Context(), plans2[0], ReviewReady)
+	testutil.FailErr(t, "mark applying", err)
 	h2.reopen(t, true)
 	testutil.FailErr(t, "RecoverPending standalone applying", h2.reviews.RecoverPending(t.Context()))
 	if h2.applies != 1 {
@@ -900,7 +913,7 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	badID, _, err := badApply.Outbox()
 	testutil.FailErr(t, "bad outbox", err)
 	badApply.PlanID = badID
-	if err := h2.reviews.Enqueue(t.Context(), badApply); err == nil {
+	if err := enqueueOne(t.Context(), h2.reviews, badApply); err == nil {
 		t.Fatal("empty Apply must be refused")
 	}
 }
@@ -1012,7 +1025,7 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	h := newStagedIntentHarness(t, func(base Publish) Publish {
-		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, record func([]string) error) (int, bool, error) {
+		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, record func([]string) error) ([]FileResult, error) {
 			close(started)
 			<-release
 			return base(ctx, in, p, bases, record)
@@ -1034,12 +1047,12 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 	applyIn.PlanID = applyID
 
 	winnerDone := make(chan error, 1)
-	go func() { winnerDone <- h.reviews.Enqueue(t.Context(), applyIn) }()
+	go func() { winnerDone <- enqueueOne(t.Context(), h.reviews, applyIn) }()
 	<-started
 
 	// Concurrent replay of the SAME winning request A1 must get transient ErrBusy
 	// and MUST NOT overwrite A1 with failed.
-	overlapErr := h.reviews.Enqueue(t.Context(), applyIn)
+	overlapErr := enqueueOne(t.Context(), h.reviews, applyIn)
 	if !errors.Is(overlapErr, ErrBusy) || shell.IsDurableOutcome(overlapErr) {
 		t.Fatalf("same-request overlap err = %v, want non-durable ErrBusy", overlapErr)
 	}
@@ -1058,7 +1071,7 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 		t.Fatalf("post-overlap state = P:%s A:%s applies=%d", gotP.State, gotA.State, h.applies)
 	}
 	h.reopen(t, true)
-	testutil.FailErr(t, "reopen replay A1", h.reviews.Enqueue(t.Context(), applyIn))
+	testutil.FailErr(t, "reopen replay A1", enqueueOne(t.Context(), h.reviews, applyIn))
 	if h.applies != 1 {
 		t.Fatalf("reopen replay duplicated effect: applies=%d", h.applies)
 	}
@@ -1130,12 +1143,12 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 			}
 			gotTarget, err := h2.reviews.get(t.Context(), ps[0].Intent.PlanID)
 			testutil.FailErr(t, "get target", err)
-			if gotTarget.State != tc.wantState || gotTarget.ClaimedBy == "" {
+			if string(gotTarget.State) != tc.wantState || gotTarget.ClaimedBy == "" {
 				t.Fatalf("target final state = %+v, want state=%s with ClaimedBy", gotTarget, tc.wantState)
 			}
 			gotApply, err := h2.reviews.get(t.Context(), gotTarget.ClaimedBy)
 			testutil.FailErr(t, "get apply receipt", err)
-			if gotApply.State != tc.wantState {
+			if string(gotApply.State) != tc.wantState {
 				t.Fatalf("apply receipt final state = %s, want %s", gotApply.State, tc.wantState)
 			}
 		})
