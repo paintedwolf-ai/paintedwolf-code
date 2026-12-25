@@ -158,8 +158,10 @@ func TestRunnerRecordsWhoStoppedARunningScan(t *testing.T) {
 			runner.Settings = settingsStore
 
 			done := make(chan struct{})
+			execCtx, execution := runner.registerExecution(t.Context(), &rec)
 			go func() {
-				runner.execute(t.Context(), &rec)
+				defer runner.unregisterExecution(rec.ID, execution)
+				runner.execute(execCtx, &rec)
 				close(done)
 			}()
 			select {
