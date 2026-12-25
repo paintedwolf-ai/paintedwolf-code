@@ -174,6 +174,21 @@ func (b *RingBuffer) lastEvicted() uint64 {
 	return b.evicted
 }
 
+// unfinished counts the bytes held of incomplete characters, or none when more
+// was recorded after next.
+func (b *RingBuffer) unfinished(next int64) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.nextCursor != next {
+		return 0
+	}
+	held := 0
+	for _, text := range b.partial {
+		held += len(text)
+	}
+	return int64(held)
+}
+
 // Overflowing reports whether the next append will evict retained bytes.
 func (b *RingBuffer) Overflowing() bool {
 	b.mu.Lock()

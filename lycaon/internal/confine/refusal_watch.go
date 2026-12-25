@@ -9,22 +9,23 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/lineage"
-	"github.com/lycaon/lycaon/internal/socketref"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
 	// refusalTagBytes is the random tag length each action's deny rules carry.
 	refusalTagBytes = 16
-	// maxActionRefusals bounds the distinct refusals one action retains.
+	// maxActionRefusals bounds the distinct refusals one action lists.
 	maxActionRefusals = 32
-	// maxOmittedRefusalKeys bounds the distinct refusals counted past the cap.
-	maxOmittedRefusalKeys = 1024
+	// maxOmittedRefusals bounds the distinct refusals held past the listed ones.
+	maxOmittedRefusals = 1024
 	// refusalSettleTimeout bounds the wait for an action's last reports.
 	refusalSettleTimeout = 2 * time.Second
 	// refusalReadyInterval spaces the markers that prove the stream is live.
@@ -243,7 +244,10 @@ func (w *refusalWatchT) deliver(line streamLine) (becameLive bool) {
 		feed := w.feeds[line.refusal.Tag]
 		w.mu.Unlock()
 		if line.refusal.Tag == "" {
-			feed = w.feedOfProcess(line.refusal.PID)
+			var known bool
+			if feed, known = w.feedOfProcess(line.refusal.PID); !known {
+				w.loseUnattributed(line.refusal.PID)
+			}
 		}
 		if feed != nil {
 			feed.record(line.refusal)
@@ -280,15 +284,32 @@ func (w *refusalWatchT) degradeLocked() {
 	}
 }
 
-// feedOfProcess attributes a live descendant through its lineage.
-func (w *refusalWatchT) feedOfProcess(pid int) *refusalFeed {
+// feedOfProcess attributes a descendant through its lineage. known without a
+// feed is a descendant of an action that is over.
+func (w *refusalWatchT) feedOfProcess(pid int) (feed *refusalFeed, known bool) {
 	line, ok := lineage.Of(pid)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.lineages[string(line.ID())]
+	return w.lineages[string(line.ID())], true
+}
+
+// loseUnattributed takes an untagged report whose process no lineage names. A
+// process older than this one belongs to another app. Any other, also one that
+// is gone, may belong to any running action, so each of them lost a report.
+func (w *refusalWatchT) loseUnattributed(pid int) {
+	if started, ok := osprocess.StartTime(pid); ok {
+		if own, ok := osprocess.StartTime(os.Getpid()); ok && started < own {
+			return
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, feed := range w.feeds {
+		feed.degrade(WitnessIncomplete)
+	}
 }
 
 // bindLineage lets reports that lost their tag reach the action by process.
@@ -303,7 +324,7 @@ func (w *refusalWatchT) bindLineage(tag, lineageID string) {
 
 // register opens the feed an action's tagged refusals reach.
 func (w *refusalWatchT) register(tag string, rules FilesystemRules) *refusalFeed {
-	feed := &refusalFeed{rules: rules, witness: WitnessKernel, keys: map[refusalIdentity]int{}}
+	feed := newRefusalFeed(rules)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch w.state {
@@ -311,12 +332,12 @@ func (w *refusalWatchT) register(tag string, rules FilesystemRules) *refusalFeed
 		if w.supervised {
 			// Linux reports mediated refusals. Direct kernel denials, including
 			// Landlock denials, have no refusal stream.
-			feed.witness = WitnessIncomplete
+			feed.ledger.Witness = WitnessIncomplete
 		}
 	case watchStarting:
-		feed.witness = WitnessIncomplete
+		feed.degrade(WitnessIncomplete)
 	default:
-		feed.witness = WitnessUnavailable
+		feed.degrade(WitnessUnavailable)
 	}
 	w.feeds[tag] = feed
 	return feed
@@ -380,19 +401,14 @@ type refusalFeed struct {
 	mu         sync.Mutex
 	rules      FilesystemRules
 	ownSockets map[string]string
-	witness    RefusalWitness
-	refusals   []SandboxRefusal
-	keys       map[refusalIdentity]int
-	omitted    int
+	ledger     refusalLedger
 	listeners  []func()
 	// lineage is the action's descendant lineage, once bound.
 	lineage string
 }
 
-type refusalIdentity struct {
-	operation, target string
-	createsDirectory  bool
-	peerRefusal       socketref.PeerRefusalReason
+func newRefusalFeed(rules FilesystemRules) *refusalFeed {
+	return &refusalFeed{rules: rules, ledger: refusalLedger{SandboxRefusals: SandboxRefusals{Witness: WitnessKernel}}}
 }
 
 // record folds one report into the feed; listeners hear each new refusal.
@@ -401,20 +417,8 @@ func (f *refusalFeed) record(k kernelRefusal) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
-	key := refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}
 	f.mu.Lock()
-	if i, seen := f.keys[key]; seen {
-		if i >= 0 {
-			f.refusals[i].Count += k.Count
-		}
-		f.mu.Unlock()
-		return
-	}
-	if len(f.refusals) >= maxActionRefusals {
-		if len(f.keys) < maxActionRefusals+maxOmittedRefusalKeys {
-			f.keys[key] = -1
-			f.omitted++
-		}
+	if f.ledger.repeat(refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}, k.Count) != nil {
 		f.mu.Unlock()
 		return
 	}
@@ -436,9 +440,16 @@ func (f *refusalFeed) record(k kernelRefusal) {
 			refusal.OwnSocketReference = ref
 		}
 	}
-	f.keys[key] = len(f.refusals)
-	f.refusals = append(f.refusals, refusal)
-	listeners := append([]func(){}, f.listeners...)
+	f.addLocked(refusal)
+}
+
+// addLocked records refusal, releases the feed's lock and tells the listeners
+// of one that is newly listed.
+func (f *refusalFeed) addLocked(refusal SandboxRefusal) {
+	var listeners []func()
+	if f.ledger.add(refusal) {
+		listeners = slices.Clone(f.listeners)
+	}
 	f.mu.Unlock()
 	for _, listen := range listeners {
 		listen()
@@ -465,29 +476,23 @@ func (f *refusalFeed) awaitReports(ctx context.Context) {
 func (f *refusalFeed) snapshot() SandboxRefusals {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return SandboxRefusals{
-		Witness:  f.witness,
-		Refusals: append([]SandboxRefusal(nil), f.refusals...),
-		Omitted:  f.omitted,
-	}
+	out := f.ledger.SandboxRefusals
+	out.Refusals, out.Omitted = slices.Clone(out.Refusals), slices.Clone(out.Omitted)
+	return out
 }
 
 func (f *refusalFeed) currentWitness() RefusalWitness {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.witness
+	return f.ledger.Witness
 }
 
-// degrade lowers the witness; it never restores completeness.
+// degrade records lost reports and lowers the witness; it never restores
+// completeness.
 func (f *refusalFeed) degrade(to RefusalWitness) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.witness == WitnessUnavailable {
-		return
-	}
-	if to == WitnessUnavailable || f.witness == WitnessKernel {
-		f.witness = to
-	}
+	f.ledger.SandboxRefusals = f.ledger.Losing(to)
 }
 
 func (f *refusalFeed) listen(fn func()) {

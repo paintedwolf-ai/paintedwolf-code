@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 func outputRegistry(t *testing.T, ringBytes int, mono func() time.Duration) *Registry {
@@ -43,6 +46,11 @@ func endOutput(reg *Registry, proc *Process) {
 	reg.jobs.mu.Unlock()
 }
 
+func allRows(ctx context.Context, reg *Registry) (OutputRows, error) {
+	last := reg.Output.LastNumber("s1")
+	return reg.Output.Rows(ctx, "s1", last)
+}
+
 // outputReader takes the rows after its cursor, as an occurrence subscription does.
 type outputReader struct {
 	reg     *Registry
@@ -59,7 +67,7 @@ func newOutputReader(reg *Registry) *outputReader {
 
 func (r *outputReader) read(t *testing.T) {
 	t.Helper()
-	got, err := r.reg.Output.Rows(t.Context(), "s1")
+	got, err := allRows(t.Context(), r.reg)
 	if err != nil {
 		t.Fatalf("read rows: %v", err)
 	}
@@ -198,6 +206,56 @@ func TestOutputRowsAreContinuousAndScreenedInEverySchedule(t *testing.T) {
 	}
 }
 
+// What a job writes while a read is under way belongs to the next read, for
+// every task alike, and is neither delivered nor called held back.
+func TestOutputWrittenDuringAReadBelongsToTheNext(t *testing.T) {
+	reg := newTestRegistry(t, Config{RingBufferBytes: DefaultRingBufferBytes}, Hooks{})
+	var during func()
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		if write := during; write != nil {
+			during = nil
+			write()
+		}
+		return []secretmatch.HarvestedValue{{
+			Secret: projectionSecret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
+		}}
+	})
+	reg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+	procs := []*Process{outputProcess(t, reg, "a"), outputProcess(t, reg, "b"), outputProcess(t, reg, "c")}
+	for _, proc := range procs[:2] {
+		proc.buffer.Append("stdout", []byte("before\n"))
+	}
+	during = func() {
+		for _, proc := range procs {
+			proc.buffer.Append("stdout", []byte("during\n"))
+		}
+	}
+	for read, want := range []struct {
+		rows int
+		end  []int64
+	}{{2, []int64{7, 7, 0}}, {5, []int64{14, 14, 7}}} {
+		got, err := allRows(t.Context(), reg)
+		if err != nil {
+			t.Fatalf("read rows: %v", err)
+		}
+		for _, view := range []OutputRows{got, got.ByNumber()} {
+			if len(view.Rows) != want.rows {
+				t.Fatalf("read %d: rows = %+v, want %d", read, view.Rows, want.rows)
+			}
+			for i, task := range view.Tasks {
+				if task.End != want.end[i] || task.Held != task.End || task.HeldSeq != 0 {
+					t.Fatalf("read %d: task %+v, want it whole to %d", read, task, want.end[i])
+				}
+			}
+		}
+	}
+	if during != nil {
+		t.Fatal("nothing was written during the read")
+	}
+}
+
 // However many writes land before the first is screened, eviction never leaves
 // the end of a protected value behind.
 func TestEvictionWaitsForScreening(t *testing.T) {
@@ -226,7 +284,7 @@ func TestEvictionWaitsForScreening(t *testing.T) {
 				write("stderr", strings.Repeat("y", 1+random.IntN(24))+"\n")
 			}
 			screen()
-			got, err := reg.Output.Rows(t.Context(), "s1")
+			got, err := allRows(t.Context(), reg)
 			if err != nil {
 				t.Fatalf("read rows: %v", err)
 			}
@@ -325,7 +383,8 @@ func TestLastWriteFollowsTheProgram(t *testing.T) {
 				want = &at
 			}
 			reg.Output.publishStream(t.Context(), proc, "stdout", 0)
-			got := reg.LiveRuns("s1")["a"].LastWrite
+			live, _ := reg.LiveRuns("s1")
+			got := live["a"].LastWrite
 			if (got == nil) != (want == nil) || got != nil && *got != *want {
 				t.Fatalf("seed %d: last write = %v, want %v", seed, got, want)
 			}
@@ -338,7 +397,7 @@ func TestOutputRowsRefuseOutputThatCannotBeScreened(t *testing.T) {
 	proc := outputProcess(t, reg, "a")
 	proc.buffer.Append("stdout", []byte("text"))
 	reg.Output.SetCaptureProjector(nil)
-	if rows, err := reg.Output.Rows(context.WithoutCancel(t.Context()), "s1"); err == nil {
+	if rows, err := allRows(context.WithoutCancel(t.Context()), reg); err == nil {
 		t.Fatalf("read unscreened rows: %+v", rows)
 	}
 }

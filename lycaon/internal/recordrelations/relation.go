@@ -77,6 +77,10 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Above holds a lower bound per integer column: the statement keeps only
+	// rows whose value is greater. SQLite still filters, so a reader uses it
+	// only to tell whether rows it lost were asked for.
+	Above map[string]int64
 	// Stated names the columns of Equal whose value the statement itself
 	// contains, instead of only taking it from another relation's row.
 	Stated []string

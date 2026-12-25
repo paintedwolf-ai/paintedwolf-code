@@ -123,8 +123,9 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	}
 	// A stop from here on finds nothing to stop, so the recorded reason stands.
 	proc.settling, proc.onStop = true, nil
+	proc.program.endLocked()
 	if exit.observation != nil {
-		observation := *exit.observation
+		observation := exit.observation.WithoutStageReports()
 		proc.settledObservation = &observation
 		proc.boundary.Applied = proc.boundary.Applied || observation.Applied
 	}
@@ -149,8 +150,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 		end.ExitCode = &exit.code
 	}
 	end.Signal, end.At = exit.signal, exit.at
-	refusals := confinement.SettledRefusals(ctx)
-	end.Refusals = len(refusals.Refusals) + refusals.Omitted
+	end.Refusals = confinement.SettledRefusals(ctx).Counted()
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}

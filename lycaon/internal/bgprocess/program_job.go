@@ -57,10 +57,12 @@ type UnstartedStatements struct {
 // ProgramJobResult carries host notice facts separately from command bytes.
 // The producing program collects them before releasing its lifetime hold.
 type ProgramJobResult struct {
-	ExitCode            int
-	ActivityState       api.CommandActivityState
-	ProgramStop         ProgramStop
-	ProgramReceipt      *ProgramReceipt
+	ExitCode       int
+	ActivityState  api.CommandActivityState
+	ProgramStop    ProgramStop
+	ProgramReceipt *ProgramReceipt
+	// Observation is how the program ended. The job has its refusals and Git
+	// transports from the stages.
 	Observation         *confine.Observation
 	FinishedAt          time.Time
 	ExitAlreadyObserved bool

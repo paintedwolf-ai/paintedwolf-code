@@ -330,7 +330,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	if refusals.Witness != wantWitness {
 		t.Fatalf("refusal witness = %q, want %q", refusals.Witness, wantWitness)
 	}
-	if len(refusals.Refusals) != 0 || refusals.Omitted != 0 {
+	if len(refusals.Refusals) != 0 || len(refusals.Omitted) != 0 {
 		t.Fatalf("expected zero settled refusals, got %+v", refusals)
 	}
 
