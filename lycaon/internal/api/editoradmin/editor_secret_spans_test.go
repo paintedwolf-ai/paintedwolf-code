@@ -234,10 +234,7 @@ func TestEditorDocumentEventsNeverRegressDuringBackgroundScreen(t *testing.T) {
 	t.Cleanup(func() { pauseHub.releaseOnce.Do(func() { close(pauseHub.release) }) })
 	f.h.Events = pauseHub
 	f.h.EditorDocuments.SetOnChange(func(ctx context.Context, change editordoc.Change) {
-		if change.Document == nil {
-			return
-		}
-		f.h.PublishEditorDocument(ctx, change.Document.ProjectID, change.Document.ID, change.ContentChanged)
+		f.h.PublishEditorDocumentChange(ctx, change)
 	})
 
 	updates, unsubscribe, err := f.h.Events.Subscribe(t.Context(), events.Subscription{Project: f.project.ID, Viewer: f.owner})
