@@ -116,7 +116,7 @@ var compiled = []Relation{
 	{Name: SystemInfo, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"os", "arch", "os_version", "cpu_count", "memory_bytes"}, Arguments: nil},
 	{Name: WorkerPaths, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"task_id", "root_id", "path", "kind"}, Arguments: nil},
 	{Name: WorkerReports, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "failure", "error"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "declared_leg_status", "report_evaluated", "hint_code", "brief", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "finding_dispositions", "coverage_gaps", "coverage_review", "cited_urls", "cited_results", "evidence_obligations", "verification", "grounding", "policy_feedback", "workspace_dirty", "mutation_tools", "survey_tools", "receipt_count", "failure", "error"}, Arguments: nil},
-	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "result_handle", "created_at"}, Arguments: nil},
+	{Name: WorkerRounds, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"text"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "round", "seq", "agent_type", "scope_mode", "from_actor", "text", "settled", "changed", "overlay_id", "needs_reply", "reply_to", "reply_state", "result_handle", "created_at"}, Arguments: nil},
 	{Name: Workers, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"about", "parked_reason"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"worker_id", "name", "agent_type", "role", "state", "reason", "workspace_state", "about", "parked_reason", "parked_until", "latest_task_id", "child_session_id", "blueprint_path", "unread_messages", "attention_rank", "started_at", "updated_at", "ended_at"}, Arguments: nil},
 	{Name: WorkflowPhases, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"run_id", "phase_id", "ordinal", "is_current", "terminal", "next_phase", "human_approval", "advances_automatically"}, Arguments: nil},
 	{Name: WorkflowRunDetails, Database: "records", Kind: "session", Owner: "workflows", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"pause_reason", "failure_message"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "workflow_id", "workflow_version", "current_phase", "parent_run_id", "revision", "pause_reason", "attach_policy", "blueprint_path", "start_message_id", "end_message_id", "failure_code", "failure_phase", "failure_stage", "failure_retryable", "failure_message"}, Arguments: nil},
@@ -1129,6 +1129,7 @@ type WorkerRoundsRow struct {
 	OverlayId    *string
 	NeedsReply   int64
 	ReplyTo      *string
+	ReplyState   *string
 	ResultHandle *string
 	CreatedAt    string
 	// RowUntrusted marks whether this row carries untrusted content.
@@ -1136,7 +1137,7 @@ type WorkerRoundsRow struct {
 }
 
 func (r WorkerRoundsRow) values() []any {
-	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ResultHandle), r.CreatedAt}
+	return []any{r.WorkerId, r.Round, r.Seq, text(r.AgentType), text(r.ScopeMode), r.FromActor, text(r.Text), r.Settled, r.Changed, text(r.OverlayId), r.NeedsReply, text(r.ReplyTo), text(r.ReplyState), text(r.ResultHandle), r.CreatedAt}
 }
 func (r WorkerRoundsRow) isUntrusted() bool { return r.RowUntrusted }
 
