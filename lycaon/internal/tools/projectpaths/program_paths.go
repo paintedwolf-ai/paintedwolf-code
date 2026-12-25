@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // PathError carries a catalog diagnostic without deriving control from its text.
@@ -247,6 +248,12 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	var resolved Resolved
 	var err error
 	modelPath := p.rootAddress(addressed)
+	// A read binds without rules, which admitRead applies to the file that opens.
+	// A version's file is written when it binds, so its rules apply here.
+	var rules *sandbox.Boundary
+	if _, version := sourcerelations.StoredVersionRel(p.context.Host.SessionOutputDir, modelPath); version {
+		rules = p.boundary
+	}
 	if write {
 		resolved, err = resolveMutationScope(ctx, p.boundary, p.context, modelPath)
 	} else if observeEntry != nil {
@@ -254,9 +261,9 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 			return BoundPath{}, reject
 		}
 		observeEntry(addressed, modelPath)
-		resolved, err = resolveUnderAdmittedRoots(ctx, nil, p.context, modelPath, sandbox.PathOpRead)
+		resolved, err = resolveUnderAdmittedRoots(ctx, rules, p.context, modelPath, sandbox.PathOpRead)
 	} else {
-		resolved, err = ResolveRead(ctx, nil, p.context, modelPath)
+		resolved, err = ResolveRead(ctx, rules, p.context, modelPath)
 	}
 	if err != nil {
 		if inCommand {

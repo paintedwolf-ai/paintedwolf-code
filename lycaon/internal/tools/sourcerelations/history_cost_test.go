@@ -65,7 +65,7 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID: "p1", SessionID: "s1", Root: tctx.Source.Roots[0], AllRoots: tctx.Source.Roots,
-		Branch: sourcebranch.Trunk, History: history, Readable: everyPath,
+		Branch: sourcebranch.Trunk, OutputDir: t.TempDir(), History: history, Readable: everyPath,
 	})
 
 	rows, _, err := readers.SourceChanges(t.Context(), recordrelations.Request{Columns: map[string]bool{"seq": true}})

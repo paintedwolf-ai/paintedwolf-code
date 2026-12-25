@@ -1,11 +1,16 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +27,15 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/page"
+	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -42,7 +50,8 @@ import (
 //     a prior successful materialization), and
 //   - path read-scope denial inside a visible root withholds on every surface.
 func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
-	ctx := t.Context()
+	// The caller of every tool puts the chat in the context.
+	ctx := sandbox.WithSessionID(t.Context(), "s1")
 	tmp := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(tmp, "state.db"))
 
@@ -71,6 +80,16 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 		After: []byte("package secret\n"), TS: now.Add(time.Second),
 	}))
 
+	var picture bytes.Buffer
+	testutil.FailErr(t, "encode picture", png.Encode(&picture, image.NewGray(image.Rect(0, 0, 3, 2))))
+	for _, path := range []string{"src/allowed/view.png", "src/view.png"} {
+		testutil.FailErr(t, "record picture", ledgerStore.Record(ctx, sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: path, EntryKind: sourceledger.EntryKindFile},
+			ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
+			After: picture.Bytes(), TS: now,
+		}))
+	}
+
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID: "p1",
@@ -90,6 +109,7 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 				Files:      ledgerStore.History,
 				Comparison: ledgerStore.Comparisons,
 				Git:        ledgerStore.Git,
+				Authorship: ledgerStore.Walk,
 			},
 		},
 	}
@@ -128,38 +148,69 @@ func TestVersionFileEffectiveApprovalRulesAcrossAllSurfaces(t *testing.T) {
 	testutil.FailErr(t, "create approval store", err)
 	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
 
-	// 2a. Allowed: all three surfaces succeed for src/allowed/a.go.
-	resolved, err := projectpaths.ResolveRead(ctx, boundary, tc, allowedVersionPath)
-	testutil.FailErr(t, "shell/allowed", err)
-	if _, err := os.Stat(resolved.Abs); err != nil {
-		t.Fatalf("shell materialized file missing: %v", err)
+	// 2a. Allowed: all three surfaces succeed for src/allowed/a.go,
+	//     whether the path is typed or comes from a records row.
+	for _, path := range []string{allowedVersionPath, filepath.Join(outputDir, "versions/head/app/src/allowed/a.go")} {
+		resolved, err := projectpaths.ResolveRead(ctx, boundary, tc, path)
+		testutil.FailErr(t, "shell "+path, err)
+		if _, err := os.Stat(resolved.Abs); err != nil {
+			t.Fatalf("shell materialized file missing: %v", err)
+		}
+		argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", path})
+		testutil.FailErr(t, "installed "+path, err)
+		_, err = os.Stat(argv[1])
+		cleanup()
+		if err != nil || argv[1] == path {
+			t.Fatalf("installed program was given %q: %v", argv[1], err)
+		}
 	}
 	testutil.FailErr(t, "python/allowed", pyMat(ctx, allowedVersionPath))
-	argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", allowedVersionPath})
-	testutil.FailErr(t, "installed/allowed", err)
-	if _, err := os.Stat(argv[1]); err != nil {
-		cleanup()
-		t.Fatalf("installed staged file missing: %v", err)
-	}
-	cleanup()
 
 	// 2b. Path denied by real Boundary.AssertReadScope inside visible root:
 	//     withheld across shell, Python, and installed launch.
 	_, err = projectpaths.ResolveRead(ctx, boundary, tc, deniedVersionPath)
-	var deniedTR *toolrejection.ToolReject
-	if !errors.As(err, &deniedTR) || deniedTR.Code != policycode.ReadPathNotFound {
-		t.Fatalf("shell/denied-path: expected READ_PATH_NOT_FOUND, got %v", err)
+	assertRuleRefusal := func(surface string, err error) {
+		t.Helper()
+		var refused *toolrejection.ToolReject
+		if !errors.As(err, &refused) || refused.Code != policycode.SurveyPathEscape {
+			t.Fatalf("%s: got %v, want the read rule's refusal", surface, err)
+		}
 	}
-	if err := pyMat(ctx, deniedVersionPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("python/denied-path: expected os.ErrNotExist, got %v", err)
+	assertRuleRefusal("shell/denied-path", err)
+	err = pyMat(ctx, deniedVersionPath)
+	assertRuleRefusal("python/denied-path", err)
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("python/denied-path: got %v, want a permission error", err)
 	}
-	argvDenied, cleanupDenied, err := sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", deniedVersionPath})
-	testutil.FailErr(t, "installed/denied-path stage", err)
-	if _, statErr := os.Stat(argvDenied[1]); !os.IsNotExist(statErr) {
-		cleanupDenied()
-		t.Fatalf("installed/denied-path unexpectedly created staged file: %v", statErr)
+	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, boundary, tc, []string{"cat", deniedVersionPath})
+	assertRuleRefusal("installed/denied-path", err)
+
+	// 2c. The host's own tools open the path a records row returns, or say why not.
+	summarizer := &surveytools.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}
+	for _, tool := range []struct {
+		name, allowed, denied, want string
+		args                        map[string]any
+		run                         tools.ToolHandler
+	}{
+		{"source_history", "src/allowed/a.go", "src/secret.go", `"op":"create"`, map[string]any{"mode": "effects"}, (&surveytools.SourceHistoryTool{Boundary: boundary}).Run},
+		{"summarize", "src/allowed/a.go", "src/secret.go", "package allowed", map[string]any{"task": "explain"}, summarizer.Run},
+		{"view_image", "src/allowed/view.png", "src/view.png", `"width":3`, map[string]any{}, page.ViewImageHandler(page.ViewImageDeps{Boundary: boundary})},
+	} {
+		open := func(version, rel string) (string, error) {
+			args := maps.Clone(tool.args)
+			args["path"] = sourcerelations.VersionPath(outputDir, version, "app", rel)
+			return tool.run(ctx, args, tc)
+		}
+		if out, err := open("head", tool.allowed); err != nil || !strings.Contains(out, tool.want) {
+			t.Errorf("%s of a stored version = %s, %v, want %s", tool.name, out, err, tool.want)
+		}
+		_, err := open("head", tool.denied)
+		assertRuleRefusal(tool.name+"/denied-path", err)
+		var refused *toolrejection.ToolReject
+		if _, err := open("gone", tool.allowed); !errors.As(err, &refused) {
+			t.Errorf("%s of a version that is gone = %v, want the reason", tool.name, err)
+		}
 	}
-	cleanupDenied()
 
 	// 3. Real deny and ask rules in ApprovalStore withhold across ALL three surfaces
 	//    even after the earlier successful materialization.
@@ -291,7 +342,8 @@ func TestDatabaseBrokerFailsClosedOnUnavailableApprovalRules(t *testing.T) {
 	}
 }
 
-func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
+// Python opens the path a records row returns, and learns why it cannot.
+func TestPythonOpensAStoredVersionOrLearnsWhy(t *testing.T) {
 	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
 	if imageDir == "" {
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; the guest needs the staged image")
@@ -306,11 +358,13 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "s1", testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "r1", rootDir)
 	ledger := sourceledger.New(sqlDB, filepath.Join(tmp, "blobs"), sourceledger.Timing{})
-	testutil.FailErr(t, "record file", ledger.Record(ctx, sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "a.go", EntryKind: sourceledger.EntryKindFile},
-		ProjectID:      testdbseed.DefaultProjectID, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
-		After: []byte("package kept\n"), TS: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC),
-	}))
+	for _, name := range []string{"a.go", "secret.go"} {
+		testutil.FailErr(t, "record file", ledger.Record(ctx, sourceledger.RecordInput{
+			RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: name, EntryKind: sourceledger.EntryKindFile},
+			ProjectID:      testdbseed.DefaultProjectID, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginUser,
+			After: []byte("package kept\n"), TS: time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC),
+		}))
+	}
 	rules, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "approvals.yaml"))
 	testutil.FailErr(t, "approval store", err)
 
@@ -319,12 +373,12 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	runner := &portablePythonRunner{}
 	runner.SetService(svc)
-	runner.boundary = sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "default", Tools: map[string]bool{"python": true}, ReadGlobs: []string{"**"}}})
+	runner.boundary = sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "default", Tools: map[string]bool{"python": true}, ReadGlobs: []string{"a.go"}}})
 
-	run := func(code string) guidance.ToolResultFacts {
+	run := func(code string) (string, guidance.ToolResultFacts) {
 		t.Helper()
 		out := &tools.ToolInvocationOut{}
-		_, err := runner.Run(ctx, map[string]any{"code": code}, tools.ToolContext{
+		raw, err := runner.Run(ctx, map[string]any{"code": code}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", Agent: "default", ToolCallID: "call-1"},
 			Host: tools.InvocationHost{
 				SessionOutputDir: outputDir, SessionScratchDir: t.TempDir(),
@@ -338,16 +392,21 @@ func TestPythonLearnsWhichVersionHasNoFile(t *testing.T) {
 			Effects: tools.InvocationEffects{Out: out},
 		})
 		testutil.FailErr(t, "run python", err)
-		return out.Facts
+		return raw, out.Facts
 	}
-	open := func(version string) string {
-		return "import os\nprint(open(os.environ['output'] + '/versions/" + version + "/app/a.go').read())\n"
+	open := func(version, name string) string {
+		path := sourcerelations.VersionPath(outputDir, version, "app", name)
+		return "try:\n    print(open(" + strconv.Quote(path) + ").read())\nexcept PermissionError:\n    print('refused')\n"
 	}
-	if got := run(open("head")).LostVersion; got != nil {
-		t.Fatalf("a retained version was reported lost: %+v", got)
+	raw, facts := run(open("head", "a.go"))
+	if facts.LostVersion != nil || !strings.Contains(raw, "package kept") {
+		t.Fatalf("a retained version read %s, reported lost: %+v", raw, facts.LostVersion)
 	}
-	want := &guidance.LostVersion{Path: "a.go", VersionPath: "@output/versions/gone/app/a.go"}
-	if got := run(open("gone")).LostVersion; !reflect.DeepEqual(got, want) {
-		t.Fatalf("lost version = %+v, want %+v", got, want)
+	if raw, _ := run(open("head", "secret.go")); !strings.Contains(raw, "refused") || strings.Contains(raw, "package kept") {
+		t.Fatalf("a version of a file the rules withhold read %s, want a permission error", raw)
+	}
+	want := &guidance.LostVersion{Path: "a.go", VersionPath: sourcerelations.VersionPath(outputDir, "gone", "app", "a.go")}
+	if _, facts := run(open("gone", "a.go")); !reflect.DeepEqual(facts.LostVersion, want) {
+		t.Fatalf("lost version = %+v, want %+v", facts.LostVersion, want)
 	}
 }

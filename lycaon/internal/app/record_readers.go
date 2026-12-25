@@ -114,6 +114,7 @@ func (r recordReaders) bindSource(_ context.Context, tctx tools.ToolContext, roo
 			BranchRoot:   tctx.Source.WorkerBranchRoot,
 			Roots:        tctx.Source.Roots,
 		},
+		OutputDir:     tctx.Host.SessionOutputDir,
 		History:       tctx.Source.History,
 		Readable:      rootReadable(r.host, tctx, root),
 		WorkerRecords: r.workerRecordsByJob,
