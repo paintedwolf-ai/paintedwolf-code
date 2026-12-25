@@ -203,7 +203,7 @@ func TestReceiptRevisionCoversEveryVisibleChange(t *testing.T) {
 		attachStream(t, f, lifetime, store, quota, child.Invocation().Identity.ExecutionID, "stdout", "output:stdout", "body", 16)
 	})
 	advance("statement begun", func() {
-		testutil.FailErr(t, "begin statement", f.recorder.BeginStatement(t.Context(), f.program, "untaken-node"))
+		testutil.FailErr(t, "begin statement", f.recorder.ReachNode(t.Context(), f.program, "untaken-node"))
 	})
 	advance("progress refusal", func() {
 		testutil.FailErr(t, "refuse progress", f.recorder.RecordProgressRefusal(t.Context(), f.program, "output:progress-refused"))

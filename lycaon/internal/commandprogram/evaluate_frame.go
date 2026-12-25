@@ -58,6 +58,8 @@ type frame struct {
 	state  *frameState
 	parent toolcontract.OperationInvocation
 	starts *StatementStarts
+	// start is the statement this frame is in.
+	start *statementStart
 	// rest is what the statement being run could still come to; a conditional
 	// or case narrows it as it decides.
 	rest       *[]commandsurface.Statement
