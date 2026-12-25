@@ -150,11 +150,18 @@ func WithOwnRevisions(files []ShownFile, written map[string]string) []ShownFile 
 	return out
 }
 
+// isFolderOver reports whether the shown command names a folder that stands for
+// file: one it reads there, or one it creates. Replacing or removing a file that
+// exists is another question, because the card did not show that file.
+func (s ShownFile) isFolderOver(file ShownFile) bool {
+	return s.Result == "" && (s.Revision == fspath.FolderRevision || s.Revision == fspath.AbsentRevision) &&
+		s.Path != file.Path && confine.PathAtOrUnder(file.Path, s.Path) &&
+		(file.Change == FileRead || file.Revision == fspath.AbsentRevision)
+}
+
 // covers reports whether a file still is what was shown.
 func (s ShownFile) covers(file ShownFile) bool {
-	// A folder the shown command names stands for the files in it, for the same
-	// kind of effect. A prepared change stands for itself alone.
-	if s.Result == "" && s.Path != file.Path && confine.PathAtOrUnder(file.Path, s.Path) {
+	if s.isFolderOver(file) {
 		s.Path, s.Revision = file.Path, file.Revision
 	}
 	if s.Path != file.Path || s.Revision != file.Revision || file.RecoveryLoss && !s.RecoveryLoss {

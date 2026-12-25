@@ -13,6 +13,12 @@ import (
 // identified by its allocation, size and change time.
 const maxHashedRevision = 8 << 20
 
+// Revisions of what holds no content of its own.
+const (
+	FolderRevision = "folder"
+	AbsentRevision = "absent"
+)
+
 // ContentRevision is the revision of a regular file with the given SHA-256.
 func ContentRevision(sha string) string { return "sha256:" + sha }
 
@@ -21,7 +27,7 @@ func ContentRevision(sha string) string { return "sha256:" + sha }
 func Revision(path string) string {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		return "absent"
+		return AbsentRevision
 	}
 	if err != nil {
 		return "unreadable"
@@ -31,7 +37,7 @@ func Revision(path string) string {
 		return "link:" + target
 	}
 	if info.IsDir() {
-		return "folder"
+		return FolderRevision
 	}
 	if info.Mode().IsRegular() && info.Size() <= maxHashedRevision {
 		if sha, ok := hashFile(path, info); ok {
