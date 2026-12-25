@@ -52,23 +52,60 @@ func TestEmbeddedJSONMarshalerNeverHidesStructFields(t *testing.T) {
 
 import "encoding/json"
 
-type Result struct{ Code int }
-
-func (r Result) MarshalJSON() ([]byte, error) {
-	return json.Marshal(r.Code)
+type Wire struct {
+	Items []string ` + "`json:\"items\"`" + `
 }
 
-type Saved struct {
-	Result
+func (w Wire) MarshalJSON() ([]byte, error) { return json.Marshal(w.Items) }
+
+type Decoder struct {
+	Code int
+}
+
+func (d *Decoder) UnmarshalJSON(data []byte) error { return json.Unmarshal(data, &d.Code) }
+
+type Plain struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+
+type Extended struct {
+	Wire
 	FollowUp string ` + "`json:\"follow_up\"`" + `
 }
 
-func writeAny(v any) ([]byte, error) {
-	return json.Marshal(v)
+type Pointer struct {
+	*Wire
+	Extra bool ` + "`json:\"extra\"`" + `
 }
 
-func encode(s Saved) ([]byte, error) {
-	return writeAny(s)
+type Sibling struct {
+	Wire
+	Plain
+}
+
+type Unmarshaled struct {
+	Decoder
+	Extra string ` + "`json:\"extra\"`" + `
+}
+
+type Untagged struct {
+	Wire
+	Extra bool
+}
+
+func writeAny(v any) ([]byte, error) { return json.Marshal(v) }
+
+func encodeUntagged(u Untagged) ([]byte, error) { return json.Marshal(u) }
+
+func use() ([]byte, error) {
+	_, _ = encodeUntagged(Untagged{})
+	return writeAny([]any{
+		Extended{}, Pointer{}, Sibling{}, Unmarshaled{},
+		struct {
+			Wire
+			Extra bool ` + "`json:\"extra\"`" + `
+		}{},
+	})
 }
 `,
 	}
@@ -77,29 +114,57 @@ func encode(s Saved) ([]byte, error) {
 
 import "encoding/json"
 
-type Result struct{ Code int }
-
-func (r Result) MarshalJSON() ([]byte, error) {
-	return json.Marshal(r.Code)
+type Wire struct {
+	Items []string ` + "`json:\"items\"`" + `
 }
 
-type Saved struct {
-	Result   Result ` + "`json:\"result\"`" + `
+func (w Wire) MarshalJSON() ([]byte, error) { return json.Marshal(w.Items) }
+
+type Plain struct {
+	Name string ` + "`json:\"name\"`" + `
+}
+
+type NamedField struct {
+	Wire     Wire   ` + "`json:\"wire\"`" + `
 	FollowUp string ` + "`json:\"follow_up\"`" + `
 }
 
-func writeAny(v any) ([]byte, error) {
-	return json.Marshal(v)
+// A struct that declares its own MarshalJSON decides its encoding.
+type Decided struct {
+	Wire
+	Extra bool ` + "`json:\"extra\"`" + `
 }
 
-func encode(s Saved) ([]byte, error) {
-	return writeAny(s)
+func (d Decided) MarshalJSON() ([]byte, error) { return json.Marshal(d.Extra) }
+
+// Without exported JSON fields of its own, the struct has nothing to lose.
+type Composed struct {
+	Wire
+	count int
+}
+
+type Promoted struct {
+	Plain
+	Extra bool ` + "`json:\"extra\"`" + `
+}
+
+func writeAny(v any) ([]byte, error) { return json.Marshal(v) }
+
+func use() ([]byte, error) {
+	var p Promoted
+	_ = json.Unmarshal(nil, &p)
+	return writeAny([]any{NamedField{}, Decided{}, Composed{count: 1}, p})
 }
 `,
 	}
 
 	res := invariants.Evaluate(invariantstest.Fixture(t, failing), check)
-	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 11, "")
+	invariantstest.Expect(t, res, invariantstest.Violates, 6)
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 21, "Extended")
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 26, "Pointer")
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 31, "Sibling")
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 36, "Unmarshaled")
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 48, "Untagged")
+	invariantstest.ExpectSite(t, res.Violations, "internal/fixture/example.go", 54, "MarshalJSON")
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, passing), check), invariantstest.Passes, 0)
 }
