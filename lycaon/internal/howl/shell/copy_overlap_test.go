@@ -81,3 +81,20 @@ func TestACommitBeforeTheRefusalStands(t *testing.T) {
 		t.Fatalf("notes = %q, %v, want the row committed before the refusal", out, err)
 	}
 }
+
+// A program that only reads has nothing to save, so a refusal beside it leaves
+// its rows as they are.
+func TestARefusedCopyLeavesAnOverlappingReadAlone(t *testing.T) {
+	b := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
+	_, _, err := runSQL(t, b, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT); INSERT INTO notes VALUES ('kept')")
+	testutil.FailErr(t, "seed", err)
+	cs := NewCopyState()
+	if err := cs.CheckWrite("elsewhere", []string{"messages"}); err == nil {
+		t.Fatal("control failed: the copy was not refused")
+	}
+	for _, sql := range []string{"SELECT val FROM notes", "BEGIN; SELECT val FROM notes; COMMIT"} {
+		if _, out, err := runSQL(t, b, cs, "read", "root.db", sql); err != nil || out != "kept\n" {
+			t.Errorf("%s: out=%q err=%v, want the saved row", sql, out, err)
+		}
+	}
+}

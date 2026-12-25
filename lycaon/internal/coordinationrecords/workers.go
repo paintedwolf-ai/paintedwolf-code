@@ -285,7 +285,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	hidden := false
 	add := func(taskID, taskRootID, kind string, paths []string) {
 		for _, raw := range paths {
-			rootID, rel := resolveWorkerPathRoot(raw, taskRootID, d.Roots)
+			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
 			if rel == "" {
 				continue
 			}
@@ -340,20 +340,6 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
 }
 
-// resolveWorkerPathRoot binds one worker path to its actual containing root
-// rather than stamping a blanket task root across multi-root entries.
-func resolveWorkerPathRoot(raw, taskRootID string, roots []projectroot.RootRef) (rootID, rel string) {
-	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
-	if !bare {
-		return rootID, rel
-	}
-	taskRootID = strings.TrimSpace(taskRootID)
-	if _, ok := projectroot.RootRefByID(roots, taskRootID); len(roots) > 0 && !ok {
-		return "", ""
-	}
-	return taskRootID, rel
-}
-
 func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, []recordrelations.Incomplete, error) {
 	entries, err := d.Workers.Reservations(ctx, d.effectiveRootSession())
 	if err != nil {
@@ -374,7 +360,7 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 		if filterTaskID != "" && e.JobID != filterTaskID {
 			continue
 		}
-		rootID, _ := resolveWorkerPathRoot(e.Path, taskRoots[e.JobID], d.Roots)
+		rootID, _ := projectroot.BindWorkerPath(d.Roots, taskRoots[e.JobID], e.Path)
 		if d.VisibleRoots != nil && !d.VisibleRoots[rootID] {
 			hidden = true
 			continue

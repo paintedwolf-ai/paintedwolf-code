@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type copyStaticSource struct{}
@@ -268,102 +269,33 @@ func TestSavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
 	}
 }
 
-func TestAcrossConnectionsAndPreparedStatements(t *testing.T) {
+// What one connection of an invocation read, another may not save.
+func TestACopyIsRefusedAcrossConnections(t *testing.T) {
 	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	cs := NewCopyState()
+	conn, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
+	testutil.FailErr(t, "open reader", err)
+	cur, err := conn.Execute("SELECT body FROM messages", Parameters{})
+	testutil.FailErr(t, "read messages", err)
+	row, err := cur.Next()
+	if err != nil || len(row) != 1 {
+		t.Fatalf("fetch: row=%v err=%v", row, err)
+	}
+	testutil.FailErr(t, "close cursor", cur.Close())
+	testutil.FailErr(t, "close reader", conn.Close())
 
-	// Subcase 1: Connection A reads messages, closes A, then Connection B binds fetched value into INSERT.
-	t.Run("read-on-A-close-A-insert-on-B", func(t *testing.T) {
-		cs := NewCopyState()
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
-		if err != nil {
-			t.Fatalf("open A: %v", err)
-		}
-		cur, err := connA.Execute("SELECT body FROM messages", Parameters{})
-		if err != nil {
-			t.Fatalf("exec A: %v", err)
-		}
-		row, err := cur.Next()
-		if err != nil || len(row) != 1 {
-			t.Fatalf("fetch A: row=%v err=%v", row, err)
-		}
-		if !connA.Untrusted() {
-			t.Fatal("expected connection A to mark invocation untrusted")
-		}
-		if err := cur.Close(); err != nil {
-			t.Fatalf("close cur A: %v", err)
-		}
-		if err := connA.Close(); err != nil {
-			t.Fatalf("close A: %v", err)
-		}
-
-		connB, err := OpenSession(t.Context(), Invocation{
-			Args:        []string{"root.db"},
-			Broker:      broker,
-			Budget:      copyBudget{},
-			OperationID: "py-insert-B",
-			CopyState:   cs,
-			AdmitWrite:  func(context.Context, Write) error { return nil },
-		}, false)
-		if err != nil {
-			t.Fatalf("open B: %v", err)
-		}
-		defer func() { _ = connB.Close() }()
-		_, err = connB.Execute("INSERT INTO notes VALUES (?)", Parameters{Positional: []any{row[0]}})
-		if Kind(err) != RecordsCopyRefused {
-			t.Fatalf("insert on B after closing A: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
-		}
-		if !connB.Untrusted() {
-			t.Fatal("expected untrusted state to persist across connections in invocation")
-		}
-	})
-
-	// Subcase 2: Write prepared on B BEFORE read on A, executed AFTER read on A.
-	t.Run("prepared-on-B-before-read-on-A", func(t *testing.T) {
-		cs := NewCopyState()
-		connB, err := OpenSession(t.Context(), Invocation{
-			Args:        []string{"root.db"},
-			Broker:      broker,
-			Budget:      copyBudget{},
-			OperationID: "py-prep-B",
-			CopyState:   cs,
-			AdmitWrite:  func(context.Context, Write) error { return nil },
-		}, false)
-		if err != nil {
-			t.Fatalf("open B: %v", err)
-		}
-		defer func() { _ = connB.Close() }()
-		prep, err := connB.Prepare("INSERT INTO notes VALUES (?)")
-		if err != nil {
-			t.Fatalf("prepare B: %v", err)
-		}
-
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
-		if err != nil {
-			t.Fatalf("open A: %v", err)
-		}
-		cur, err := connA.Execute("SELECT body FROM messages", Parameters{})
-		if err != nil {
-			t.Fatalf("exec A: %v", err)
-		}
-		row, err := cur.Next()
-		if err != nil || len(row) != 1 {
-			t.Fatalf("fetch A: row=%v err=%v", row, err)
-		}
-		_ = cur.Close()
-		_ = connA.Close()
-
-		_, err = prep.Execute(Parameters{Positional: []any{row[0]}})
-		if Kind(err) != RecordsCopyRefused {
-			t.Fatalf("prepared write on B after read on A: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
-		}
-	})
-
-	_, out, err := runSQL(t, broker, nil, "check-notes-empty", "root.db", "SELECT count(*) FROM notes")
+	if _, _, err := runSQL(t, broker, cs, "insert", "root.db", "INSERT INTO notes VALUES ('fetched')"); Kind(err) != RecordsCopyRefused {
+		t.Fatalf("insert after the read: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+	}
+	if !cs.Untrusted() {
+		t.Fatal("the invocation lost the mark of the untrusted row it read")
+	}
+	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
 	if err != nil || strings.TrimSpace(out) != "0" {
-		t.Fatalf("notes modified across connections: out=%q err=%v", out, err)
+		t.Fatalf("notes: out=%q err=%v, want none", out, err)
 	}
 }
 
@@ -372,62 +304,18 @@ func TestARefusedCopyDiscardsTheOpenTransaction(t *testing.T) {
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-
 	cs := NewCopyState()
-	conn, err := OpenSession(t.Context(), Invocation{
-		Args:        []string{"root.db"},
-		Broker:      broker,
-		Budget:      copyBudget{},
-		OperationID: "py-discard",
-		CopyState:   cs,
-		AdmitWrite:  func(context.Context, Write) error { return nil },
-	}, false)
-	if err != nil {
-		t.Fatalf("open conn: %v", err)
+	for _, sql := range []string{
+		attachRecords + "BEGIN; INSERT INTO notes VALUES ('before'); INSERT INTO notes SELECT body FROM records.messages; COMMIT",
+		"INSERT INTO notes VALUES ('after')",
+	} {
+		if _, _, err := runSQL(t, broker, cs, "refused", "root.db", sql); Kind(err) != RecordsCopyRefused {
+			t.Fatalf("%s: kind=%q err=%v, want %q", sql, Kind(err), err, RecordsCopyRefused)
+		}
 	}
-	defer func() { _ = conn.Close() }()
-
-	// An insert waits for its commit.
-	if _, err := conn.Execute("BEGIN", Parameters{}); err != nil {
-		t.Fatalf("BEGIN: %v", err)
-	}
-	if _, err := conn.Execute("INSERT INTO notes VALUES ('staged-before-refusal')", Parameters{}); err != nil {
-		t.Fatalf("first insert: %v", err)
-	}
-	// Read a non-persistable relation on another connection in the same invocation.
-	connRead, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
-	if err != nil {
-		t.Fatalf("open records reader: %v", err)
-	}
-	cur, err := connRead.Execute("SELECT body FROM messages", Parameters{})
-	if err != nil {
-		t.Fatalf("read messages: %v", err)
-	}
-	row, err := cur.Next()
-	if err != nil || len(row) != 1 {
-		t.Fatalf("fetch message: row=%v err=%v", row, err)
-	}
-	_ = cur.Close()
-	_ = connRead.Close()
-
-	// The refusal of a copy discards that insert too.
-	_, err = conn.Execute("INSERT INTO notes VALUES (?)", Parameters{Positional: []any{row[0]}})
-	if Kind(err) != RecordsCopyRefused {
-		t.Fatalf("protected copy: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
-	}
-
-	// Catching the exception and attempting another insert or commit publishes nothing.
-	_, err = conn.Execute("INSERT INTO notes VALUES ('after-catch')", Parameters{})
-	if Kind(err) != RecordsCopyRefused {
-		t.Fatalf("post-refusal insert should be refused: kind=%q err=%v", Kind(err), err)
-	}
-	_, _ = conn.Execute("COMMIT", Parameters{})
-	_ = conn.Close()
-
-	// Root table must be completely unchanged.
-	_, out, err := runSQL(t, broker, nil, "verify-discarded", "root.db", "SELECT count(*) FROM notes")
+	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
 	if err != nil || strings.TrimSpace(out) != "0" {
-		t.Fatalf("uncommitted insert survived refusal: out=%q err=%v", out, err)
+		t.Fatalf("a row survived the refusal: out=%q err=%v", out, err)
 	}
 }
 

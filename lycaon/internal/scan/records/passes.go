@@ -148,8 +148,8 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 }
 
 // readScanStatus returns session-level pass status and the open findings of
-// each severity, authorized by session and project authority independently of
-// root mounting. A pass still missing a scanner's result has no counts, only
+// each severity that the reader may see, authorized by session and project
+// authority independently of root mounting. A pass still missing a scanner's result has no counts, only
 // NULL, and a running one is reported as settling.
 func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
 	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
@@ -167,7 +167,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	var rows []recordrelations.ScanStatusRow
 	var unrooted int64
 	for _, folder := range scope.Folders {
-		ids, err := p.Passes.PassIDsWithoutRoots(ctx, folder)
+		ids, err := p.Passes.PassIDsWithoutRoots(ctx, folder.RootPath)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -187,9 +187,11 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		if missing > 0 && pass.State == scanbase.PassStateRunning {
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: missing})
 		}
-		counts, known := openCounts(scans)
+		visible, withheld := scope.narrow(scans)
+		counts, known := openCounts(visible)
 		if req.Reads("open_count") {
-			gaps = append(gaps, scanGap(recordrelations.ReasonNotRetained, pass.PassID, scans, countsUnchecked)...)
+			gaps = append(gaps, scanGap(recordrelations.ReasonNotRetained, pass.PassID, visible, countsUnchecked)...)
+			gaps = append(gaps, withheldGap(pass.PassID, withheld)...)
 		}
 		for _, level := range closedSeverities {
 			sev := string(level)

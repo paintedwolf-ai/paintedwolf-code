@@ -181,8 +181,7 @@ class _Cursor(_Resource):
         if reply.get("incomplete") and not self.incomplete:
             self.incomplete = True
             _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
-                           PartialResultWarning, stacklevel=4)
-        return reply
+                           PartialResultWarning, skip_file_prefixes=(__file__,))
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
@@ -202,11 +201,12 @@ class _Cursor(_Resource):
         self._received.clear()
         self.description = None
         self.incomplete = False
-        result = self._note(_request("execute", connection=self.connection._id, sql=sql, **args))
+        result = _request("execute", connection=self.connection._id, sql=sql, **args)
         self.connection._cursor = self
         self._id = result.get("cursor")
         names = result.get("columns")
         self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
+        self._note(result)
         return self
 
     def close(self):

@@ -192,15 +192,10 @@ SELECT project_id, branch_id, file_id, version_id, root_id,
 FROM source_branch_heads WHERE project_id = ? AND branch_id = ? AND root_id = ?
 ORDER BY path;
 
--- Files whose present lines have a recorded author.
--- name: ListSourceAttributedPaths :many
-SELECT h.path FROM source_branch_heads h
-WHERE h.project_id = ? AND h.branch_id = ? AND h.root_id = ? AND h.state != 'absent'
-  AND (EXISTS (
-        SELECT 1 FROM source_line_attr a
-        WHERE a.project_id = h.project_id AND a.branch_id = h.branch_id AND a.file_id = h.file_id
-    ) OR EXISTS (SELECT 1 FROM source_version_text_states s WHERE s.version_id = h.version_id))
-ORDER BY h.path;
+-- name: ListSourcePresentFiles :many
+SELECT path FROM source_branch_heads
+WHERE project_id = ? AND branch_id = ? AND root_id = ? AND state = 'content'
+ORDER BY path;
 
 -- name: ListSourceBranchHeadsUnderPath :many
 WITH RECURSIVE location(id, rest) AS (

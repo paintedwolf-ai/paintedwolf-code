@@ -468,6 +468,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		ProjectID:  "proj-1",
 		SessionID:  "sess-unmounted",
 		Authorized: true,
+		Folders:    []scanfindings.InventoryScope{{RootPath: "/repo/a"}},
 	}))
 	out, err := runSQL(t.Context(), readers, true, "SELECT pass_id, severity, open_count, current_assessment, latest_attempt FROM scan_status WHERE pass_id = 'pass-1' ORDER BY severity")
 	testutil.FailErr(t, "scan_status pass-1", err)

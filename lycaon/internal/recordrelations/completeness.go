@@ -24,6 +24,9 @@ const (
 	ReasonNotRetained IncompleteReason = "not_retained"
 	// ReasonUnreadable says that a stored record could not be parsed.
 	ReasonUnreadable IncompleteReason = "unreadable"
+	// ReasonNotCompleted says that the work behind an answer ended without a
+	// result.
+	ReasonNotCompleted IncompleteReason = "not_completed"
 )
 
 var incompleteReasons = []IncompleteReason{
@@ -36,6 +39,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonWithheld,
 	ReasonNotRetained,
 	ReasonUnreadable,
+	ReasonNotCompleted,
 }
 
 // ValidIncompleteReason reports whether r is in the closed reason set.
@@ -55,13 +59,13 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	case DeliveryOnly:
 		return false
 	case RetainedBody:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable
+		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted
 	case LedgerWindow:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
-		return r == ReasonInventoryRevisionMoved || r == ReasonWithheld
+		return r == ReasonInventoryRevisionMoved || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted
 	default:
 		return false
 	}

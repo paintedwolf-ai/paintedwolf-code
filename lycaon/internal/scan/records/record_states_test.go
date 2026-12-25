@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -44,11 +45,18 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	running, failed := scan("running", unfinished(api.CodeScanStatusRunning)), scan("failed", unfinished(api.CodeScanStatusFailed))
 
 	wanted := []string{"opengrep"}
-	provider := answerProvider([]api.CodeScan{hidden},
-		answerPass{"pass-done", "settled", wanted, []api.CodeScan{done}}, answerPass{"pass-failed", "settled", wanted, []api.CodeScan{failed}},
-		answerPass{"pass-pruned", "settled", wanted, []api.CodeScan{pruned}}, answerPass{"pass-hidden", "settled", wanted, []api.CodeScan{hidden}},
-		answerPass{"pass-running", "running", wanted, []api.CodeScan{running}},
-	)
+	ended := map[string]api.CodeScanStatus{
+		"timed-out": api.CodeScanStatusTimedOut, "canceled": api.CodeScanStatusCanceled, "superseded": api.CodeScanStatusSuperseded,
+	}
+	passes := []answerPass{
+		{"pass-done", "settled", wanted, []api.CodeScan{done}}, {"pass-failed", "settled", wanted, []api.CodeScan{failed}},
+		{"pass-pruned", "settled", wanted, []api.CodeScan{pruned}}, {"pass-hidden", "settled", wanted, []api.CodeScan{hidden}},
+		{"pass-running", "running", wanted, []api.CodeScan{running}},
+	}
+	for id, status := range ended {
+		passes = append(passes, answerPass{"pass-" + id, "settled", wanted, []api.CodeScan{scan(id, unfinished(status))}})
+	}
+	provider := answerProvider([]api.CodeScan{hidden}, passes...)
 	coordinator := provider.Coordinator.(*stubCoordinator)
 	coordinator.compareResp["scan-done->scan-hidden"] = &scanbase.Comparison{NewFindings: hidden.Findings}
 	coordinator.compareResp["scan-hidden->scan-done"] = &scanbase.Comparison{ResolvedFindings: done.Findings, Truncated: true}
@@ -63,10 +71,14 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 
 	const (
 		settling = recordrelations.ReasonSettling
+		noResult = recordrelations.ReasonNotCompleted
 		gone     = recordrelations.ReasonNotRetained
 		withheld = recordrelations.ReasonWithheld
 	)
 	incomplete, missing, uncompared := policycode.ScanNotComplete, policycode.ScanNotFound, policycode.ScanCompareNotComplete
+	joined := func(relation, state string) string {
+		return "SELECT x.scan_id FROM scan_runs r JOIN " + relation + " x ON x.scan_id = r.scan_id WHERE r.state = '" + state + "'"
+	}
 	var cases []recordtest.Answer
 	for _, relation := range []string{"scan_findings", "scan_groups", "scan_coverage"} {
 		of := func(state string) string {
@@ -80,9 +92,16 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 			recordtest.Answer{State: "detail not kept", SQL: of("pruned"), Lacks: gone},
 			recordtest.Answer{State: "hidden", SQL: of("hidden"), Rows: 1, Lacks: withheld},
 			recordtest.Answer{State: "every scan", SQL: "SELECT scan_id FROM " + relation, Rows: 2, Lacks: settling},
-			// A scan reached through a join was not named: its state is in the scans.
-			recordtest.Answer{State: "failed, joined", SQL: "SELECT x.scan_id FROM scan_runs r JOIN " + relation + " x ON x.scan_id = r.scan_id WHERE r.state = 'failed'"},
+			recordtest.Answer{State: "running, joined", SQL: joined(relation, "running"), Lacks: settling},
+			recordtest.Answer{State: "failed, joined", SQL: joined(relation, "failed"), Lacks: noResult},
+			recordtest.Answer{State: "failed, from a subquery",
+				SQL: "SELECT scan_id FROM " + relation + " WHERE scan_id = (SELECT scan_id FROM scan_runs WHERE state = 'failed')", Lacks: noResult},
 		)
+		for id, status := range ended {
+			cases = append(cases,
+				recordtest.Answer{State: id, SQL: of(id), Refused: incomplete},
+				recordtest.Answer{State: id + ", joined", SQL: joined(relation, string(status)), Lacks: noResult})
+		}
 	}
 	of := func(form, state string) string { return fmt.Sprintf(form, state) }
 	const (
@@ -94,12 +113,13 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	cases = append(cases,
 		recordtest.Answer{State: "complete", SQL: of(totals, "done"), Rows: 1, First: "1"},
 		recordtest.Answer{State: "running", SQL: of(totals, "running"), Lacks: settling},
-		recordtest.Answer{State: "failed", SQL: "SELECT DISTINCT state, scope_complete FROM scan_totals('scan-failed')", Rows: 1, First: "failed|0"},
+		recordtest.Answer{State: "failed", SQL: "SELECT DISTINCT state, scope_complete FROM scan_totals('scan-failed')", Rows: 1, First: "failed|0", Lacks: noResult},
 		recordtest.Answer{State: "unknown", SQL: of(totals, "unknown"), Refused: missing},
 		recordtest.Answer{State: "detail not kept", SQL: of(totals, "pruned"), Rows: 1, First: "1", Lacks: gone},
 		recordtest.Answer{State: "hidden", SQL: of(totals, "hidden"), Rows: 1, First: "1", Lacks: withheld},
 		recordtest.Answer{State: "complete", SQL: of(forPass, "done"), Rows: 1, First: "1"},
 		recordtest.Answer{State: "running", SQL: of(forPass, "running"), Lacks: settling},
+		recordtest.Answer{State: "failed", SQL: of(forPass, "failed"), Lacks: noResult},
 		recordtest.Answer{State: "unknown", SQL: of(forPass, "unknown"), Refused: policycode.ScanPassNotFound},
 		recordtest.Answer{State: "detail not kept", SQL: of(forPass, "pruned"), Rows: 1, First: "1", Lacks: gone},
 		recordtest.Answer{State: "hidden", SQL: of(forPass, "hidden"), Rows: 1, First: "1", Lacks: withheld},
@@ -118,6 +138,9 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	recordtest.CheckAnswers(t, readers, false, cases)
 	recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
 		{State: "complete", SQL: of(status, "done"), Rows: 1, First: "1"},
+		// The pass's own state says why a count is not known.
+		{State: "failed", SQL: "SELECT DISTINCT state, complete, open_count IS NULL FROM scan_status WHERE pass_id = 'pass-failed'", Rows: 1, First: "settled|0|1"},
+		{State: "hidden", SQL: of(status, "hidden"), Rows: 1, First: "1", Lacks: withheld},
 		{State: "running", SQL: of(status, "running"), Rows: 1, First: "unknown", Lacks: settling},
 		{State: "detail not kept", SQL: of(status, "pruned"), Rows: 1, First: "unknown", Lacks: gone},
 	})
@@ -127,4 +150,158 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 		{State: "list cut short", SQL: "SELECT state FROM scan_runs", Rows: 1, Lacks: recordrelations.ReasonBudget},
 		{State: "list cut short", SQL: "SELECT rule_id FROM scan_findings", Rows: 1, Lacks: recordrelations.ReasonBudget},
 	})
+}
+
+// Without a named scan, a folder's findings lack a result where the newest scan
+// of a scanner ended without one. An older failure is made good by a later scan.
+func TestScanFindingsOfAFolderSayWhichScannersHaveNoResult(t *testing.T) {
+	at := func(scanner string, status api.CodeScanStatus, hour int) api.CodeScan {
+		s := answerScan(fmt.Sprintf("%s-%d", scanner, hour), "pass-1", scanner)
+		s.Status, s.CreatedAt = status, s.CreatedAt.Add(time.Duration(hour)*time.Hour)
+		return s
+	}
+	const complete, failed, canceled, running = api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusCanceled, api.CodeScanStatusRunning
+	for state, tc := range map[string]struct {
+		scans []api.CodeScan
+		lacks recordrelations.IncompleteReason
+	}{
+		"complete":                 {[]api.CodeScan{at("opengrep", complete, 1)}, ""},
+		"only a failure":           {[]api.CodeScan{at("opengrep", failed, 1)}, recordrelations.ReasonNotCompleted},
+		"failure, then complete":   {[]api.CodeScan{at("opengrep", failed, 1), at("opengrep", complete, 2)}, ""},
+		"complete, then canceled":  {[]api.CodeScan{at("opengrep", complete, 1), at("opengrep", canceled, 2)}, recordrelations.ReasonNotCompleted},
+		"failure, then running":    {[]api.CodeScan{at("opengrep", failed, 1), at("opengrep", running, 2)}, recordrelations.ReasonSettling},
+		"another scanner's result": {[]api.CodeScan{at("opengrep", failed, 1), at("gitleaks", complete, 2)}, recordrelations.ReasonNotCompleted},
+	} {
+		readers := answerReaders(answerProvider(nil, answerPass{"pass-1", "settled", []string{"gitleaks", "opengrep"}, tc.scans}), allPaths)
+		var cases []recordtest.Answer
+		for _, relation := range []string{"scan_findings", "scan_groups", "scan_coverage"} {
+			cases = append(cases, recordtest.Answer{State: state, SQL: "SELECT scan_id FROM " + relation, Lacks: tc.lacks})
+		}
+		recordtest.CheckAnswers(t, readers, false, cases)
+	}
+}
+
+// Every scan relation says something about a folder in every state its scans
+// can be in. An empty answer without a gap means that there is nothing.
+func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
+	const (
+		nothing, running, failed, canceled = "nothing recorded", "running", "failed", "canceled"
+		pruned, hidden                     = "detail not kept", "partly hidden"
+		settling, noResult                 = recordrelations.ReasonSettling, recordrelations.ReasonNotCompleted
+		gone, withheld                     = recordrelations.ReasonNotRetained, recordrelations.ReasonWithheld
+	)
+	scans := map[string]api.CodeScan{}
+	for state, status := range map[string]api.CodeScanStatus{
+		running: api.CodeScanStatusRunning, failed: api.CodeScanStatusFailed, canceled: api.CodeScanStatusCanceled,
+		pruned: api.CodeScanStatusComplete, hidden: api.CodeScanStatusComplete,
+	} {
+		scan := answerScan("scan-1", "pass-1", "opengrep")
+		scan.Status = status
+		if status != api.CodeScanStatusComplete {
+			scan.CoverageStatus = ""
+		}
+		scans[state] = scan
+	}
+	old := scans[pruned]
+	old.DetailPrunedAt, old.FindingsCount, old.FindingsByLevel = "2026-12-22T01:00:00Z", 1, map[string]int{"high": 1}
+	scans[pruned] = old
+	part := answerScan("scan-1", "pass-1", "opengrep",
+		findingstest.Finding("r.open", api.FindingLevelHigh, "m", "a.go", 1), findingstest.Finding("r.secret", api.FindingLevelHigh, "m", "private/key.go", 1))
+	part.TargetPaths = []string{"a.go", "private/key.go"}
+	part.Warnings = []api.ScanWarning{{Kind: api.ScanWarningRuleParseError, File: "a.go"}, {Kind: api.ScanWarningRuleParseError, File: "private/key.go"}}
+	scans[hidden] = part
+	public := func(rel string) bool { return !strings.HasPrefix(rel, "private/") }
+
+	readers := func(relation recordrelations.Name, state string) *recordrelations.Readers {
+		scan, recorded := scans[state]
+		if !recorded {
+			empty := answerProvider(nil)
+			empty.Accounting = nil
+			return answerReaders(empty, allPaths)
+		}
+		passState := "settled"
+		if state == running {
+			passState = "running"
+		}
+		passes := []answerPass{{"pass-1", passState, []string{"opengrep"}, []api.CodeScan{scan}}}
+		if relation == recordrelations.ScanComparison {
+			passes = append(passes, answerPass{"pass-0", "settled", []string{"opengrep"}, []api.CodeScan{answerScan("scan-0", "pass-0", "opengrep")}})
+		}
+		provider := answerProvider([]api.CodeScan{scan}, passes...)
+		coordinator := provider.Coordinator.(*stubCoordinator)
+		if scan.Status != api.CodeScanStatusComplete {
+			coordinator.compareErr = map[string]error{"scan-0->scan-1": &scanbase.CompareReject{Code: policycode.ScanCompareNotComplete}}
+		} else {
+			provider.Passes.(*stubPassStore).passes[0].Complete = true
+		}
+		return answerReaders(provider, func(context.Context) (func(string) bool, error) { return public, nil })
+	}
+	accounting := func(state string) string {
+		run, err := runAccounting{scans: []api.CodeScan{scans[state]}}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot, Readable: public})
+		testutil.FailErr(t, "revision", err)
+		return "SELECT status FROM scan_accounting('', '" + run.Revision + "')"
+	}
+	table := map[recordrelations.Name]map[string]recordtest.Answer{}
+	for _, relation := range []recordrelations.Name{recordrelations.ScanFindings, recordrelations.ScanGroups, recordrelations.ScanCoverage} {
+		sql := "SELECT scan_id FROM " + string(relation)
+		table[relation] = map[string]recordtest.Answer{
+			nothing: {SQL: sql}, running: {SQL: sql, Lacks: settling}, failed: {SQL: sql, Lacks: noResult}, canceled: {SQL: sql, Lacks: noResult},
+			pruned: {SQL: sql, Lacks: gone}, hidden: {SQL: sql, Rows: 1, Lacks: withheld},
+		}
+	}
+	const (
+		runs       = "SELECT state, target_paths FROM scan_runs"
+		passes     = "SELECT state, complete FROM scan_passes"
+		latest     = "SELECT state, complete FROM scan_latest_attempt"
+		current    = "SELECT state, complete FROM scan_current_assessment"
+		totals     = "SELECT DISTINCT state FROM scan_totals('scan-1')"
+		forPass    = "SELECT DISTINCT state FROM scan_totals_for_pass('pass-1')"
+		comparison = "SELECT rule_id FROM scan_comparison('scan-1', 'scan-0')"
+		status     = "SELECT DISTINCT state, open_count IS NULL FROM scan_status"
+	)
+	table[recordrelations.ScanRuns] = map[string]recordtest.Answer{
+		nothing: {SQL: runs}, running: {SQL: runs, Rows: 1, First: "running|"}, failed: {SQL: runs, Rows: 1, First: "failed|"},
+		canceled: {SQL: runs, Rows: 1, First: "canceled|"}, pruned: {SQL: runs, Rows: 1, First: "complete|"},
+		hidden: {SQL: runs, Rows: 1, First: `complete|["a.go"]`, Lacks: withheld},
+	}
+	for relation, sql := range map[recordrelations.Name]string{recordrelations.ScanPasses: passes, recordrelations.ScanLatestAttempt: latest} {
+		table[relation] = map[string]recordtest.Answer{
+			nothing: {SQL: sql}, running: {SQL: sql, Rows: 1, First: "running|0"}, failed: {SQL: sql, Rows: 1, First: "settled|0"},
+			canceled: {SQL: sql, Rows: 1, First: "settled|0"}, pruned: {SQL: sql, Rows: 1, First: "settled|1"}, hidden: {SQL: sql, Rows: 1, First: "settled|1"},
+		}
+	}
+	// Only a complete pass is an assessment, so there is none in the first states.
+	table[recordrelations.ScanCurrentAssessment] = map[string]recordtest.Answer{
+		nothing: {SQL: current}, running: {SQL: current}, failed: {SQL: current}, canceled: {SQL: current},
+		pruned: {SQL: current, Rows: 1, First: "settled|1"}, hidden: {SQL: current, Rows: 1, First: "settled|1"},
+	}
+	table[recordrelations.ScanTotals] = map[string]recordtest.Answer{
+		nothing: {SQL: totals, Refused: policycode.ScanNotFound}, running: {SQL: totals, Rows: 1, First: "running", Lacks: settling},
+		failed: {SQL: totals, Rows: 1, First: "failed", Lacks: noResult}, canceled: {SQL: totals, Rows: 1, First: "canceled", Lacks: noResult},
+		pruned: {SQL: totals, Rows: 1, First: "complete", Lacks: gone}, hidden: {SQL: totals, Rows: 1, First: "complete", Lacks: withheld},
+	}
+	table[recordrelations.ScanTotalsForPass] = map[string]recordtest.Answer{
+		nothing: {SQL: forPass, Refused: policycode.ScanPassNotFound}, running: {SQL: forPass, Rows: 1, First: "running", Lacks: settling},
+		failed: {SQL: forPass, Rows: 1, First: "failed", Lacks: noResult}, canceled: {SQL: forPass, Rows: 1, First: "canceled", Lacks: noResult},
+		pruned: {SQL: forPass, Rows: 1, First: "complete", Lacks: gone}, hidden: {SQL: forPass, Rows: 1, First: "complete", Lacks: withheld},
+	}
+	uncompared := policycode.ScanCompareNotComplete
+	table[recordrelations.ScanComparison] = map[string]recordtest.Answer{
+		nothing: {SQL: comparison, Refused: policycode.ScanCompareNewNotFound}, running: {SQL: comparison, Refused: uncompared},
+		failed: {SQL: comparison, Refused: uncompared}, canceled: {SQL: comparison, Refused: uncompared},
+		pruned: {SQL: comparison, Lacks: gone}, hidden: {SQL: comparison, Lacks: withheld},
+	}
+	table[recordrelations.ScanAccounting] = map[string]recordtest.Answer{
+		nothing: {SQL: "SELECT status FROM scan_accounting()", Refused: policycode.ScanAccountingNotInWorkflow},
+		running: {Never: "a workflow run is accounted for only once its scans have ended"},
+		failed:  {SQL: accounting(failed), Lacks: noResult}, canceled: {SQL: accounting(canceled), Lacks: noResult},
+		pruned: {SQL: accounting(pruned), Lacks: gone}, hidden: {SQL: accounting(hidden), Rows: 1, Lacks: withheld},
+	}
+	// A count that is not known is NULL, and the pass's own state says why.
+	table[recordrelations.ScanStatus] = map[string]recordtest.Answer{
+		nothing: {SQL: status}, running: {SQL: status, Rows: 1, First: "running|1", Lacks: settling}, failed: {SQL: status, Rows: 1, First: "settled|1"},
+		canceled: {SQL: status, Rows: 1, First: "settled|1"}, pruned: {SQL: status, Rows: 1, First: "settled|1", Lacks: gone},
+		hidden: {SQL: status, Rows: 1, First: "settled|0", Lacks: withheld},
+	}
+	recordtest.CheckEveryState(t, []string{"scans"}, []string{nothing, running, failed, canceled, pruned, hidden}, table, readers)
 }

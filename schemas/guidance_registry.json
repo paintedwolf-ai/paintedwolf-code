@@ -2779,7 +2779,7 @@
       "branch_instruction": "Branch on Code; {% if paintedwolf.database_kind %}query findings only on complete scans{% else %}drill down only on complete scans{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; {% if paintedwolf.database_kind %}reading findings or totals requires successful completion.{% else %}drill-down requires successful completion.{% endif %}"
+      "summary": "Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; {% if paintedwolf.database_kind %}its findings can be read only once it has completed successfully.{% else %}drill-down requires successful completion.{% endif %}"
     },
     "SCAN_NOT_FOUND": {
       "branch_instruction": "Preserve bound scan_ids; {% if paintedwolf.database_kind %}resolve unbound ids from scan_runs before querying.{% else %}resolve unbound ids before drill-down.{% endif %}",

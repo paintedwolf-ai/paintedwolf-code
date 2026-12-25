@@ -24,17 +24,17 @@ type AttributionInterval struct {
 	EffectID           string
 }
 
-// AttributedPaths lists the present files of one root whose lines have a
-// recorded author, in path order.
-func (s *History) AttributedPaths(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error) {
+// PresentFiles lists the recorded files of one root that exist, in path order.
+func (s *History) PresentFiles(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error) {
 	if s == nil {
 		return nil, nil
 	}
-	return s.queries.ListSourceAttributedPaths(ctx, db.ListSourceAttributedPathsParams{ProjectID: projectID, BranchID: branch.String(), RootID: rootID})
+	return s.queries.ListSourcePresentFiles(ctx, db.ListSourcePresentFilesParams{ProjectID: projectID, BranchID: branch.String(), RootID: rootID})
 }
 
 type AttributionResult struct {
 	FileID     string
+	VersionID  string
 	HeadSHA256 string
 	Intervals  []AttributionInterval
 }
@@ -67,7 +67,7 @@ func (s *History) VersionAttribution(ctx context.Context, projectID, versionID s
 	if err != nil || state == nil {
 		return AttributionResult{}, false, err
 	}
-	out, err := s.comparisons.savedTextAttribution(ctx, projectID, versionID, AttributionResult{FileID: version.FileID, HeadSHA256: version.ContentSha256})
+	out, err := s.comparisons.savedTextAttribution(ctx, projectID, versionID, AttributionResult{FileID: version.FileID, VersionID: versionID, HeadSHA256: version.ContentSha256})
 	return out, err == nil, err
 }
 
@@ -88,7 +88,7 @@ func (s *History) QueryAttribution(
 	if err != nil {
 		return out, err
 	}
-	out.FileID, out.HeadSHA256 = head.FileID, head.ContentSha256
+	out.FileID, out.VersionID, out.HeadSHA256 = head.FileID, head.VersionID, head.ContentSha256
 	attrs, err := s.queries.ListSourceLineAttrForFile(ctx, db.ListSourceLineAttrForFileParams{
 		ProjectID: projectID, BranchID: branch.String(), FileID: head.FileID,
 	})

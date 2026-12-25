@@ -196,7 +196,6 @@ func (b *rootBinder) loadRootEffects(ctx context.Context, pathFilter string) (so
 		Branch:    b.cfg.Branch,
 		RootID:    b.cfg.Root.ID,
 		Path:      pathFilter,
-		PageSize:  0, // full retained range within one snapshot
 	})
 }
 

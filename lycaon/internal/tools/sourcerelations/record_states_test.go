@@ -93,6 +93,17 @@ func (h *sourceHistory) record(op api.SourceChangeOp, session, from, path, befor
 	testutil.FailErr(h.t, string(op)+" "+path, h.store.Record(h.t.Context(), in))
 }
 
+// recordOutside is a change that another program made to the file.
+func (h *sourceHistory) recordOutside(path, before, after string) {
+	h.t.Helper()
+	h.clock = h.clock.Add(time.Second)
+	testutil.FailErr(h.t, "change outside "+path, h.store.Record(h.t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: path, EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      "p1", Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, TS: h.clock,
+		Before: []byte(before), After: []byte(after),
+	}))
+}
+
 func (h *sourceHistory) startSession() {
 	h.t.Helper()
 	testutil.FailErr(h.t, "newest change", h.db.QueryRowContext(h.t.Context(), "SELECT MAX(ordinal) FROM source_effects").Scan(&h.floor.ordinal))
@@ -126,6 +137,7 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 	for path, text := range map[string]string{
 		"src/plain.go": "one\ntwo\n", "src/old.go": "one\ntwo\n", "src/again.go": "one\n", "src/newline.txt": "one",
 		"src/pruned.go": "one\n", "private/key.go": "one\n", "src/long.txt": long + "tail\n",
+		"src/outside.go": "one\ntwo\n", "src/partly.go": "one\ntwo\n", "src/lost.go": "one\n", "src/gone.go": "one\n", "src/image.bin": "\x00\x01\n",
 	} {
 		h.record(create, "", "", path, "", text)
 	}
@@ -141,9 +153,14 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 	h.record(write, "s1", "", "private/key.go", "one\n", "1\n")
 	h.record(write, "s1", "", "src/long.txt", long+"tail\n", long+"end\n")
 
+	h.recordOutside("src/outside.go", "one\ntwo\n", "one\n2\n")
+	h.recordOutside("src/partly.go", "one\ntwo\n", "one\n2\n")
+	h.record(write, "s1", "", "src/partly.go", "one\n2\n", "one\nthree\n")
+	h.record(remove, "s1", "", "src/gone.go", "one\n", "")
+
 	plain, pruned, private := h.versions("src/plain.go"), h.versions("src/pruned.go"), ""
 	testutil.FailErr(t, "hidden version", h.db.QueryRowContext(t.Context(), "SELECT id FROM source_versions WHERE path = 'private/key.go' LIMIT 1").Scan(&private))
-	h.exec("UPDATE source_versions SET capture_state = 'metadata_only' WHERE id = ?1", pruned[0])
+	h.exec("UPDATE source_versions SET capture_state = 'metadata_only' WHERE id IN (?1, ?2)", pruned[0], h.versions("src/lost.go")[0])
 	diff := func(path, base, head string) string {
 		return fmt.Sprintf("SELECT op, text, actor FROM source_diff('%s', '%s', '%s')", path, base, head)
 	}
@@ -165,6 +182,17 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		// Authors follow the newest version; those of an older one are not known.
 		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]), Rows: 2, First: "-|two|"},
 		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]) + " WHERE op = '+' AND actor IS NULL", Rows: 1},
+		{State: "changed outside", SQL: files("src/outside.go"), Rows: 1, First: "1|@output/versions/baseline/app/src/outside.go"},
+		{State: "changed outside", SQL: changes("src/outside.go"), Rows: 2},
+		{State: "changed outside", SQL: lines("src/outside.go"), Rows: 1, First: "1|2|unknown"},
+		{State: "changed outside", SQL: diff("src/outside.go", "baseline", "head") + " ORDER BY op", Rows: 2, First: "+|2|unknown"},
+		{State: "partly changed outside", SQL: lines("src/partly.go") + " ORDER BY start_line", Rows: 2, First: "1|1|unknown"},
+		{State: "deleted", SQL: files("src/gone.go"), Rows: 1},
+		{State: "deleted", SQL: changes("src/gone.go"), Rows: 2},
+		{State: "deleted", SQL: lines("src/gone.go")},
+		{State: "deleted", SQL: diff("src/gone.go", "baseline", "head"), Rows: 1, First: "-|one|"},
+		{State: "binary", SQL: lines("src/image.bin")},
+		{State: "binary", SQL: diff("src/image.bin", "baseline", "head"), Lacks: recordrelations.ReasonLedgerUnavailable},
 		{State: "no history", SQL: files("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
 		{State: "no history", SQL: changes("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
 		{State: "no history", SQL: lines("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
@@ -173,13 +201,15 @@ func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
 		{State: "version of another file", SQL: diff("src/plain.go", pruned[1], "head"), Refused: unreadable},
 		{State: "version of a hidden file", SQL: diff("src/plain.go", private, "head"), Refused: unreadable},
 		{State: "text not kept", SQL: files("src/pruned.go"), Rows: 1, First: "1|"},
+		{State: "text not kept", SQL: lines("src/lost.go"), Rows: 1, First: "1|1|user", Lacks: recordrelations.ReasonLedgerUnavailable},
 		{State: "text not kept", SQL: diff("src/pruned.go", "baseline", "head"), Lacks: recordrelations.ReasonLedgerUnavailable},
 		{State: "text not kept", SQL: diff("src/pruned.go", pruned[0], "head"), Refused: unreadable},
 		{State: "hidden", SQL: files("private/key.go"), Lacks: recordrelations.ReasonWithheld},
 		{State: "hidden", SQL: changes("private/key.go"), Lacks: recordrelations.ReasonWithheld},
 		{State: "hidden", SQL: lines("private/key.go"), Lacks: recordrelations.ReasonWithheld},
 		{State: "hidden", SQL: diff("private/key.go", "baseline", "head"), Lacks: recordrelations.ReasonWithheld},
-		{State: "hidden", SQL: "SELECT path FROM source_files", Rows: 6, Lacks: recordrelations.ReasonWithheld},
+		{State: "hidden", SQL: "SELECT path FROM source_files", Rows: 9, Lacks: recordrelations.ReasonWithheld},
+		{State: "hidden", SQL: "SELECT DISTINCT path FROM source_lines", Rows: 9, Lacks: recordrelations.ReasonWithheld},
 		{State: "last newline", SQL: files("src/newline.txt"), Rows: 1},
 		{State: "last newline", SQL: diff("src/newline.txt", "baseline", "head"), Rows: 2, First: "-|one|"},
 		{State: "moved", SQL: files("src/moved.go"), Rows: 1, First: "2|@output/versions/" + h.versions("src/old.go")[0] + "/app/src/old.go"},

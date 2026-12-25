@@ -136,9 +136,6 @@ func (tx *transaction) mark(deps proof) {
 }
 
 func (s *session) finish(ctx context.Context, sql string) error {
-	if ref, refused := s.copyState.Refused(); refused {
-		return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
-	}
 	if !s.store.tx.dirty {
 		if err := s.store.boundary(ctx, sql); err != nil {
 			return err

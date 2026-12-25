@@ -95,16 +95,6 @@ func (s *session) askAhead(ctx context.Context, text string, toks []string) erro
 	return f.ask.request(ctx)
 }
 
-// askPlan requests the approvals of one compiled statement.
-func (s *session) askPlan(ctx context.Context, p *admit.Plan) error {
-	if !s.store.autocommit() {
-		return nil
-	}
-	var ask askDemand
-	ask.add(s.records, s.store.policy, p)
-	return ask.request(ctx)
-}
-
 // requireApproval refuses a read that nobody approved, without asking: the
 // statement's time is running and a transaction may be open.
 func (s *session) requireApproval(p *admit.Plan) error {
@@ -191,7 +181,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	}
 	var p *admit.Plan
 	err = sqlconn.Meter(ctx, f.s.store.c, sqlconn.StatementDeadline, func(context.Context) (err error) {
-		p, err = f.s.compile(ctx, text, toks)
+		p, err = f.s.store.policy.Compile(ctx, f.s.store.c, text, toks)
 		return err
 	})
 	if ctx.Err() != nil {

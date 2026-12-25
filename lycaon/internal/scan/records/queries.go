@@ -3,6 +3,7 @@ package records
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -285,12 +286,27 @@ func withheldGap(subject string, withheld bool) []recordrelations.Incomplete {
 	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonWithheld, Subject: subject, Count: 1}}
 }
 
+// notCompletedGap counts the scanners whose newest of these scans ended without
+// a result. An older one says nothing about a scanner that completed since.
+func notCompletedGap(subject string, scans []api.CodeScan) []recordrelations.Incomplete {
+	newest := map[string]api.CodeScan{}
+	for _, s := range scans {
+		if last, ok := newest[s.ScannerID]; !ok || s.CreatedAt.After(last.CreatedAt) {
+			newest[s.ScannerID] = s
+		}
+	}
+	return scanGap(recordrelations.ReasonNotCompleted, subject, slices.Collect(maps.Values(newest)), func(s api.CodeScan) bool {
+		return s.Status != api.CodeScanStatusComplete && !running(s)
+	})
+}
+
 // scanGaps reports what findings of these scans an answer lacks: those of
-// scans that still run, those no longer kept, and those the reader may not
-// see. A failed scan stored none, which its state says.
+// scans that still run or ended without a result, those no longer kept, and
+// those the reader may not see.
 func scanGaps(subject string, withheld bool, scans ...api.CodeScan) []recordrelations.Incomplete {
 	return slices.Concat(
 		scanGap(recordrelations.ReasonSettling, subject, scans, running),
+		notCompletedGap(subject, scans),
 		scanGap(recordrelations.ReasonNotRetained, subject, scans, countsUnchecked),
 		withheldGap(subject, withheld),
 	)
@@ -298,7 +314,8 @@ func scanGaps(subject string, withheld bool, scans ...api.CodeScan) []recordrela
 
 // completeScans returns the root's complete scans, or only the one the read
 // pinned. A scan the statement itself names must exist and be complete; one
-// joined from another relation's row may be neither.
+// reached from another relation's row may be neither, and leaves a gap when it
+// has no result.
 func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]api.CodeScan, []recordrelations.Incomplete, error) {
 	if p.Coordinator == nil || scope.CanonicalPath == "" {
 		return nil, nil, nil
@@ -327,6 +344,7 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 		}
 	}
 	incomplete = append(incomplete, scanGap(recordrelations.ReasonSettling, scope.RootID, scans, running)...)
+	incomplete = append(incomplete, notCompletedGap(scope.RootID, scans)...)
 	scans = slices.DeleteFunc(scans, func(s api.CodeScan) bool { return s.Status != api.CodeScanStatusComplete })
 	unrecorded, err := p.unrecordedScanRoots(ctx, scope, scans)
 	if err != nil {

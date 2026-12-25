@@ -172,31 +172,65 @@ func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableErr
 	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
 }
 
-// findSaved returns the saved and TEMP objects that carry the name of a
-// relation only the records database declares. SQLite looks a name up in TEMP,
-// then in main, then in the attached databases. A table or view is the row that
-// names itself; an index or trigger names the table it belongs to.
+// findSaved returns the objects a program made under the name of a relation only
+// the records database declares, where an unqualified use means them. A table or
+// view is the row that names itself; an index or trigger names its table.
 func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]string, err error) {
 	if !slices.Contains(slices.Collect(maps.Values(a.Sourceless)), true) {
 		return nil, nil
 	}
-	rows, err := c.QueryContext(ctx, "SELECT 'temp',name FROM temp.sqlite_schema WHERE name=tbl_name UNION ALL SELECT 'main',name FROM main.sqlite_schema WHERE name=tbl_name")
+	databases, err := a.beforeRecords(ctx, c)
+	if err != nil || len(databases) == 0 {
+		return nil, err
+	}
+	parts := make([]string, len(databases))
+	for i, db := range databases {
+		parts[i] = fmt.Sprintf(`SELECT %d,name FROM "%s".sqlite_schema WHERE name=tbl_name`, i, strings.ReplaceAll(db, `"`, `""`))
+	}
+	rows, err := c.QueryContext(ctx, strings.Join(parts, " UNION ALL ")+" ORDER BY 1")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	found = map[string]string{}
 	for rows.Next() {
-		var db, name string
-		if err := rows.Scan(&db, &name); err != nil {
+		var at int
+		var name string
+		if err := rows.Scan(&at, &name); err != nil {
 			return nil, err
 		}
 		name = Fold(name)
 		if found[name] == "" && a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record && a.Objects[name].Kind == 0 {
-			found[name] = db
+			found[name] = databases[at]
 		}
 	}
 	return found, rows.Err()
+}
+
+// beforeRecords lists the databases in which SQLite looks an unqualified name
+// up before it reaches the records database: TEMP, main, then the attached ones
+// in the order of their attachment.
+func (a Policy) beforeRecords(ctx context.Context, c *sql.Conn) (out []string, err error) {
+	rows, err := c.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	out = []string{"temp"}
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if err := rows.Scan(&seq, &name, &file); err != nil {
+			return nil, err
+		}
+		if name = Fold(name); a.Sourceless[name] {
+			break
+		}
+		if name != "temp" {
+			out = append(out, name)
+		}
+	}
+	return out, rows.Err()
 }
 
 // Reserved reports a name saved and TEMP objects may not take. The records

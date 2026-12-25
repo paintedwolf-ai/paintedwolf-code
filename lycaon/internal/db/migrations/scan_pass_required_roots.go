@@ -12,10 +12,13 @@ import (
 //go:embed scan_pass_required_roots.sql
 var scanPassRequiredRootsSQL []byte
 
+//go:embed scan_pass_required_roots.go
+var scanPassRequiredRootsImplementation []byte
+
 // ScanPassRequiredRoots freezes required roots and incarnations on scan passes
 // at creation and stores per-root proof completion records.
 func ScanPassRequiredRoots() Part {
-	return Part{Source: scanPassRequiredRootsSQL, Apply: migrateScanPassRequiredRoots, Writes: scanPassRequiredRootsWrites}
+	return Part{Source: append(append([]byte(nil), scanPassRequiredRootsSQL...), scanPassRequiredRootsImplementation...), Apply: migrateScanPassRequiredRoots, Writes: scanPassRequiredRootsWrites}
 }
 
 // passRoot is the frozen root of a pass in this revision's encoding.

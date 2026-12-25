@@ -172,7 +172,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		case stmtEmpty, stmtSQL:
 		}
-		p, err := s.compile(ctx, text, toks)
+		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -185,18 +185,6 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
-}
-
-// compile prepares one statement. On first connect SQLite also authorizes
-// primary key reads from the module's trusted schema declaration, so it
-// prepares again once declarations settle, to tell those from the statement's own.
-func (s *session) compile(ctx context.Context, text string, toks []string) (*admit.Plan, error) {
-	before := s.module.Declarations()
-	p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
-	if err == nil && before != s.module.Declarations() {
-		p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
-	}
-	return p, err
 }
 
 // executePlan runs one compiled statement for the command and the guest reader.

@@ -393,7 +393,7 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, withheldGap(scope.RootID, preview.Withheld), nil
+	return rows, scanGaps(scope.RootID, preview.Withheld, preview.Scans...), nil
 }
 
 // AccountingNotInWorkflowError is a typed coded error for scan_accounting()

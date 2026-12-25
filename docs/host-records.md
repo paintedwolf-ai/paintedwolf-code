@@ -15,7 +15,7 @@ Relations are declared in one catalog, [`record-relations.yaml`](../lycaon/confi
 One decision covers every program that reads records: `sqlite3`, Python and recorded versions of files. It is taken from the tool profile, the approval rules, and the reader's place in the session.
 
 - **The kind decides whether a relation can be read.** A profile or a rule can withhold a kind or require approval for it. A profile or rule that cannot be read withholds everything.
-- **The reader's place decides the rows.** A worker reads its own rounds, reports and paths, and what workers share. A coordinator reads its whole chat. Nobody reads another chat's records.
+- **The reader's place decides the rows.** A worker reads its own rounds, reports and paths, and what workers share. A coordinator reads its whole chat. Only a coordinator may ask for more, and only of `observations`: with `scope` it can read those of the whole project or of every project. Nobody else reads another chat's records.
 - **Files decide the rest.** A row about a path that the profile may not read is left out before SQL sees it, so a count, a join or a view reveals no more than a list.
 
 A relation is recognized by the database that serves it, never by its name. A person's table that happens to be called `messages` is an ordinary table.
@@ -24,11 +24,11 @@ A relation is recognized by the database that serves it, never by its name. A pe
 
 An empty answer means that there is nothing. When an answer lacks something, the statement ends with status 3, and the `coverage` relation of `records.db` holds the reason for the statement before it. The reasons are a closed set in [`completeness.go`](../lycaon/internal/recordrelations/completeness.go), and each relation can report only those its declaration allows.
 
-The distinction is between a gap and a refusal. A gap accompanies the rows that could be read: a command is still running, a file has no recorded history, detail is no longer kept, rows are hidden from the reader, or the work limit was reached. A refusal has no rows, because any answer would be about something else: an unknown version of a file is never replaced by another version, and a scan that has not finished is not answered with an empty list of findings when the statement names it.
+The distinction is between a gap and a refusal. A gap accompanies the rows that could be read: a command is still running, a file has no recorded history, a scan ended without a result, detail is no longer kept, rows are hidden from the reader, or the work limit was reached. A refusal has no rows, because any answer would be about something else: an unknown version of a file is never replaced by another version, and a scan that has not finished is not answered with an empty list of findings when the statement names it.
 
-A hidden row is reported as withheld, never as which row or how many. A scan that a statement reaches through a join was not named: a running one is a gap, and a failed one adds no findings, which its own row in the scans states.
+A hidden row is reported as withheld, never as which row or how many. A scan that a statement reaches through a join or a subquery was not named, so one without a result is a gap. A statement about all scans of a folder has that gap for each scanner whose newest scan ended without a result. An older failure is no gap once the scanner has completed a scan.
 
-A NULL is a statement too. An unknown author is NULL and not a guess. A removed line has no author, because the version compared does not contain it. A last line that only gained or lost its newline appears as removed and added with the same text.
+A NULL is a statement too. An unknown author is NULL and not a guess. Where a relation lists the lines of a file, the lines without a recorded author are rows too, with the author `unknown`: they were written before the history began, or a change from outside the app replaced them. A removed line has no author, because the version compared does not contain it. A last line that only gained or lost its newline appears as removed and added with the same text.
 
 ## Evidence and trust
 

@@ -58,7 +58,7 @@ func (r runAccounting) PreviewAccounting(ctx context.Context, sessionID string, 
 		return scanrecords.AccountingPreview{}, &toolrejection.ToolReject{Code: policycode.ScanInventoryStale}
 	}
 	kept, withheld := scope.Scans(r.scans)
-	out := scanrecords.AccountingPreview{InventoryRevision: run.Revision, Withheld: withheld, ScopeComplete: !withheld, IsSubtotal: withheld}
+	out := scanrecords.AccountingPreview{InventoryRevision: run.Revision, Withheld: withheld, ScopeComplete: !withheld, IsSubtotal: withheld, Scans: kept}
 	for _, g := range scanfindings.InventoryGroups(scanfindings.InventoryFindings(kept)) {
 		out.Rows = append(out.Rows, scanrecords.AccountingRow{GroupID: g.ID, Status: "unaccounted", Selected: selector.Covers(g)})
 	}
@@ -93,7 +93,13 @@ func answerReaders(prov *scanrecords.Provider, readable scanrecords.Readable) *r
 	prov.BindRoot(readers, scanrecords.RootScope{
 		Readable: readable, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: answerRoot, Audience: "coord",
 	}, "sess-1")
-	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: "proj-a", SessionID: "sess-1", Authorized: true}))
+	prov.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+		visible, err := readable(ctx)
+		return scanrecords.SessionSummaryScope{
+			ProjectID: "proj-a", SessionID: "sess-1", Authorized: true,
+			Folders: []scanfindings.InventoryScope{{RootPath: answerRoot, Readable: visible}},
+		}, err
+	})
 	return readers
 }
 
