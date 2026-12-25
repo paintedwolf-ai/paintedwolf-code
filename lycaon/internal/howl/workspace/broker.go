@@ -26,14 +26,15 @@ type broker struct {
 	acquire OpenSource
 	dir     string
 	disk    bool
-	reach   *recordrelations.Reach
+	reach   func(context.Context) (*recordrelations.Reach, error)
 	readers func(Entry) *recordrelations.Readers
 }
 
 // BindRecords returns the stored broker with reach and record readers on every
-// lease it opens. The readers see the entry, so a root relation is bound by its
-// logical root and never by its storage key.
-func BindRecords(stored shell.Broker, reach *recordrelations.Reach, readers func(Entry) *recordrelations.Readers) (shell.Broker, error) {
+// lease it opens. reach is called per opened lease so rule changes take effect
+// on the next connection, while readers see the entry so a root relation is
+// bound by its logical root and never by its storage key.
+func BindRecords(stored shell.Broker, reach func(context.Context) (*recordrelations.Reach, error), readers func(Entry) *recordrelations.Readers) (shell.Broker, error) {
 	b, ok := stored.(*broker)
 	if !ok || b == nil || reach == nil || readers == nil {
 		return nil, ErrUnavailable
@@ -69,6 +70,13 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	}
 	if e.records {
 		return b.openRecords(ctx, e)
+	}
+	var reach *recordrelations.Reach
+	if b.reach != nil {
+		reach, err = b.reach(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var lease *shell.Lease
 	var closed atomic.Bool
@@ -106,7 +114,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 		}
 		lease = candidate
 		lease.Source = source
-		lease.Reach = b.reach
+		lease.Reach = reach
 		lease.RecordReaders = b.recordReaders(e)
 		lease.Close = sync.OnceValue(func() error { closed.Store(true); defer release(); return hold.Close() })
 		return nil
@@ -126,6 +134,14 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 // openRecords never touches session storage. The lease is memory only and
 // read-only, so the connection can hold TEMP objects and nothing else.
 func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error) {
+	var reach *recordrelations.Reach
+	if b.reach != nil {
+		var err error
+		reach, err = b.reach(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var closed atomic.Bool
 	validate := func(ctx context.Context, key string) error {
 		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
@@ -141,7 +157,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 		if err != nil {
 			return err
 		}
-		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: b.reach, RecordReaders: b.recordReaders(e),
+		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: reach, RecordReaders: b.recordReaders(e),
 			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
 			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil

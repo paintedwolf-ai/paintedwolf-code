@@ -157,7 +157,13 @@ func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) er
 	if len(pending) == 0 {
 		return nil
 	}
-	rels = slices.DeleteFunc(slices.Clone(rels), func(rel Name) bool { return rel == "" })
+	rels = slices.DeleteFunc(slices.Clone(rels), func(rel Name) bool {
+		if rel == "" {
+			return true
+		}
+		meta, ok := Lookup(string(rel))
+		return !ok || !slices.Contains(pending, meta.Kind)
+	})
 	slices.Sort(rels)
 	rels = slices.Compact(rels)
 	var first Name

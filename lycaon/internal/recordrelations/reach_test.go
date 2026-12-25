@@ -2,7 +2,10 @@ package recordrelations_test
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -206,16 +209,18 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 	// 3. Approved first decision covers the reviewed kinds for the whole call;
 	// ordinary non-ask kinds never prompt, repeating an approved kind never re-prompts,
-	// and a subsequent unreviewed ask kind asks once for only the new kind.
+	// and a subsequent unreviewed ask kind asks once for only the new kind and its relations.
 	var seenKinds [][]recordrelations.Kind
+	var seenRels [][]recordrelations.Name
 	approvedAsk := recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
 		AskKinds: map[recordrelations.Kind]bool{
 			recordrelations.ReviewKind:  true,
 			recordrelations.SandboxKind: true,
 		},
-		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
 			seenKinds = append(seenKinds, slices.Clone(kinds))
+			seenRels = append(seenRels, slices.Clone(rels))
 			return nil
 		},
 	}
@@ -236,6 +241,23 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 	if len(seenKinds) != 2 || !slices.Equal(seenKinds[1], []recordrelations.Kind{recordrelations.SandboxKind}) {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want [[review] [sandbox]]", seenKinds)
+	}
+	if len(seenRels) != 2 || !slices.Equal(seenRels[1], []recordrelations.Name{recordrelations.Processes}) {
+		t.Fatalf("ask rels after unreviewed follow-up = %v, want [[review_runs] [processes]]", seenRels)
+	}
+	// When pending is a strict subset and AdmitAsk refuses, the error names only the pending relation.
+	subsetDeny := approvedAsk
+	subsetDeny.AskKinds = map[recordrelations.Kind]bool{
+		recordrelations.ReviewKind:       true,
+		recordrelations.CoordinationKind: true,
+	}
+	subsetDeny.AdmitAsk = func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
+		return recordrelations.ErrAskDenied
+	}
+	err := subsetDeny.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.CoordinationKind}, []recordrelations.Name{recordrelations.ReviewRuns, recordrelations.Workers})
+	var notAvail *recordrelations.NotAvailableError
+	if !errors.As(err, &notAvail) || notAvail.Kind != recordrelations.CoordinationKind || notAvail.Relation != recordrelations.Workers {
+		t.Fatalf("subset deny error = %v, want NotAvailableError{Kind: coordination, Relation: workers}", err)
 	}
 	// Shared AskDecision carries approved and denied decisions across separate Reach instances.
 	shared := &recordrelations.AskDecision{}
@@ -258,5 +280,61 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 	if sharedCalls != 1 {
 		t.Fatalf("shared ask calls = %d, want 1", sharedCalls)
+	}
+}
+
+func TestAskDecisionSerializesConcurrentCallers(t *testing.T) {
+	shared := &recordrelations.AskDecision{}
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var calls atomic.Int32
+
+	makeReach := func() recordrelations.Reach {
+		return recordrelations.Reach{
+			Kinds:    recordrelations.AllKinds(),
+			AskKinds: map[recordrelations.Kind]bool{recordrelations.ReviewKind: true},
+			Ask:      shared,
+			AdmitAsk: func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
+				calls.Add(1)
+				entered <- struct{}{}
+				<-release
+				return nil
+			},
+		}
+	}
+
+	r1 := makeReach()
+	r2 := makeReach()
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs[0] = r1.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns})
+	}()
+
+	<-entered
+	secondDone := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(secondDone)
+		errs[1] = r2.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns})
+	}()
+
+	select {
+	case <-secondDone:
+		t.Fatal("second caller returned while first AdmitAsk was still in flight")
+	default:
+	}
+
+	close(release)
+	wg.Wait()
+
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("concurrent CheckAskScope errors = %v, want [nil nil]", errs)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("AdmitAsk calls = %d, want 1", got)
 	}
 }
