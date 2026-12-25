@@ -1,0 +1,21 @@
+{
+  "category": "go_struct_fields",
+  "artifact": "lycaon/internal/resultlanding/resultlanding.MergeService",
+  "kind": "runtime_service",
+  "workstream": "worker-promotion",
+  "disposition": "retain",
+  "reason": "Retain 1228 receiver lines, 46 methods and 19 fields for landing a result. What reads, merges and orders results is resultReader, which holds nothing that can write. What is left shares the project lock and the landing claim: the check of the reviewed files, the transaction and its journal, publication, rollback, recovery and cleanup. The worker package commits the resulting statuses. The apply, claim, rollback, restart and branch retention contracts exercise this boundary.",
+  "reviewed_commit": "2746015d8ad221b1e5ee197ad0070801c6f809ab",
+  "ceiling": 19,
+  "boundaries": {
+    "lycaon/internal/resultlanding/promote_atomic_test.go": "4b8e34c7740e9d781429de90220dc251497a8919f624685d33e9148e2aca429b",
+    "lycaon/internal/resultlanding/promote_transaction_crash_test.go": "2bf07be4ffc0b0e9efd8157aba28c0a5a1e865177f0178157ef23a53ae15ac5a",
+    "lycaon/internal/resultlanding/promote_source_feed_test.go": "e0fd3edadaeea6ca37434a8227e5bdb310b3dcece8a983be26758e1f4415eb3f",
+    "lycaon/internal/resultlanding/merge_service_test.go": "fdb48233a413c3f24184fcb5527be71eb5fd76716167d17d8b3291881fe69b84",
+    "lycaon/internal/resultlanding/landing_claim_test.go": "4e3928483b886282edcffa0a70deebd5fb9d72ba959f747cab7d72ab9466efb3",
+    "lycaon/internal/worker/merge_apply_claim_test.go": "a6bf7bea67742ed8e39360fef7364cb8e5a3ac2bd3eb52f3d6fc96a03f974ffe",
+    "lycaon/internal/worker/branch_retention_e2e_test.go": "302b118ecec2e104086b6ed6ba96d49c396d6ddde53a04cd8ccb8208fd7d649a",
+    "lycaon/internal/worker/recovered_source_conflict_test.go": "e3b7f96e2d30b5c25982b02d140f644cb1c5ebaf9e66164d5d068814de49646c"
+  },
+  "reviewed_shape": "c92195947009fa2c6bfa56838068fd1c1e9adad566d5f928c8c479a588b56f8a"
+}
