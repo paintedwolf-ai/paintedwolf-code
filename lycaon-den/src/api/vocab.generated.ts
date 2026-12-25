@@ -2127,7 +2127,6 @@ export const NAVIGATION_STATUS = {
 export const NAVIGATION_UNAVAILABLE_REASON = {
   WORKSPACE_CLEARED: "workspace_cleared",
   WORKSPACE_GONE: "workspace_gone",
-  VOLUME_UNAVAILABLE: "volume_unavailable",
 } as const satisfies Record<string, NavigationUnavailableReason>;
 
 export const NOTICE_ACTION = {

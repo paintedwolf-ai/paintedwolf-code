@@ -1836,47 +1836,6 @@ func (q *Queries) ListWorkerDependents(ctx context.Context, prerequisiteID strin
 	return items, nil
 }
 
-const listWorkerJobIDsInSessionFamily = `-- name: ListWorkerJobIDsInSessionFamily :many
-WITH RECURSIVE family(id) AS (
-    SELECT sessions.id FROM sessions WHERE sessions.id = ?2
-    UNION
-    SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id
-)
-SELECT w.id
-FROM worker_jobs w
-JOIN family f ON f.id = w.parent_session_id
-WHERE w.project_id = ?1
-ORDER BY w.created_at, w.id
-`
-
-type ListWorkerJobIDsInSessionFamilyParams struct {
-	ProjectID     string `json:"project_id"`
-	RootSessionID string `json:"root_session_id"`
-}
-
-func (q *Queries) ListWorkerJobIDsInSessionFamily(ctx context.Context, arg ListWorkerJobIDsInSessionFamilyParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listWorkerJobIDsInSessionFamily, arg.ProjectID, arg.RootSessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWorkerJobs = `-- name: ListWorkerJobs :many
 
 WITH filter AS (SELECT CAST(?1 AS TEXT) AS statuses)
@@ -1997,6 +1956,54 @@ func (q *Queries) ListWorkerJobsForBranchRetention(ctx context.Context) ([]ListW
 			&i.WorkspaceOverlayID,
 			&i.WorkspaceRelpath,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerJobsInSessionFamily = `-- name: ListWorkerJobsInSessionFamily :many
+WITH RECURSIVE family(id) AS (
+    SELECT sessions.id FROM sessions WHERE sessions.id = ?2
+    UNION
+    SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id
+)
+SELECT w.id, CAST(COALESCE(r.worker_id, '') AS TEXT) AS worker_record_id
+FROM worker_jobs w
+JOIN family f ON f.id = w.parent_session_id
+LEFT JOIN worker_rounds r ON r.job_id = w.id
+WHERE w.project_id = ?1
+ORDER BY w.created_at, w.id
+`
+
+type ListWorkerJobsInSessionFamilyParams struct {
+	ProjectID     string `json:"project_id"`
+	RootSessionID string `json:"root_session_id"`
+}
+
+type ListWorkerJobsInSessionFamilyRow struct {
+	ID             string `json:"id"`
+	WorkerRecordID string `json:"worker_record_id"`
+}
+
+// Each job names its worker, so that a job that cannot be read still belongs to one.
+func (q *Queries) ListWorkerJobsInSessionFamily(ctx context.Context, arg ListWorkerJobsInSessionFamilyParams) ([]ListWorkerJobsInSessionFamilyRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerJobsInSessionFamily, arg.ProjectID, arg.RootSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerJobsInSessionFamilyRow
+	for rows.Next() {
+		var i ListWorkerJobsInSessionFamilyRow
+		if err := rows.Scan(&i.ID, &i.WorkerRecordID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
