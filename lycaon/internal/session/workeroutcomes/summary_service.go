@@ -23,6 +23,7 @@ type SummaryVerification interface {
 	WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 type SummaryResources interface {
+	StopPrograms(context.Context, string) error
 	DisposeRuntime(context.Context, string) error
 }
 type SummaryDelivery interface {

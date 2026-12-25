@@ -646,6 +646,7 @@ var (
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
+	WorkerProgramsLeftRunning                   = Code{"WORKER_PROGRAMS_LEFT_RUNNING", api.ToolResultUiVisibilityNormal}
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}

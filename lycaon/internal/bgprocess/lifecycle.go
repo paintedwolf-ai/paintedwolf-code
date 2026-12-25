@@ -2,6 +2,9 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -239,7 +242,7 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
-	var processes []*Process
+	var stopping []*Process
 	var discard []string
 	for _, proc := range r.jobs.sessions[sessionID] {
 		if proc.silent {
@@ -248,21 +251,19 @@ func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID st
 		} else if !stopPromoted || (proc.mode != JobModeAwaited && !proc.continued) {
 			continue
 		}
-		processes = append(processes, proc)
+		if !proc.settledLocked() {
+			stopping = append(stopping, proc)
+		}
 	}
 	r.jobs.mu.Unlock()
-	for _, proc := range processes {
-		r.killProcess(proc, reason)
-	}
-	for _, proc := range processes {
-		if err := r.awaitSettled(ctx, proc); err != nil {
-			return err
-		}
+	left := r.stopAll(ctx, stopping, reason)
+	if ctx.Err() != nil {
+		return left
 	}
 	for _, handle := range discard {
 		r.jobs.remove(sessionID, handle)
 	}
-	return nil
+	return left
 }
 
 // StopUnderRoot stops and awaits live background jobs matching handles or running under rootPath.
@@ -326,15 +327,25 @@ func (r *ProcessLifecycle) StopUnderRoot(
 		}
 	}
 	r.jobs.mu.Unlock()
-	for _, proc := range seen {
+	return r.stopAll(ctx, slices.Collect(maps.Values(seen)), reason)
+}
+
+// stopAll stops jobs that have not settled and waits for all of them. It returns
+// exec.ErrStopIncomplete with what their stops could not end.
+func (r *ProcessLifecycle) stopAll(ctx context.Context, procs []*Process, reason TerminationReason) error {
+	for _, proc := range procs {
 		r.killProcess(proc, reason)
 	}
-	for _, proc := range seen {
+	var left []error
+	for _, proc := range procs {
 		if err := r.awaitSettled(ctx, proc); err != nil {
-			return err
+			return errors.Join(append(left, err)...)
 		}
+		r.jobs.mu.Lock()
+		left = append(left, proc.stopLeft)
+		r.jobs.mu.Unlock()
 	}
-	return nil
+	return errors.Join(left...)
 }
 
 // awaitSettled waits for process exit and output drain under the caller's deadline.

@@ -2,11 +2,16 @@ package workeroutcomes
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -157,6 +162,16 @@ func (m *Summaries) completeWorkerSummary(
 		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
 	}
 	proof := draft.proof
+	// The round's programs end before its record is written, which names what is left.
+	ending := bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted)
+	if err := m.resources.StopPrograms(ending, draft.input.ChildSessionID); err != nil {
+		risk, err := m.programsLeftRisk(err)
+		if err != nil {
+			return "", err
+		}
+		// First, since a long list of risks is shown cut.
+		draft.report.RemainingRisk = slices.Insert(slices.Clone(draft.report.RemainingRisk), 0, risk)
+	}
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)
 	if decisionReq == nil {
 		draft.status = string(m.overlayStatus(
@@ -247,12 +262,27 @@ func (m *Summaries) completeWorkerSummary(
 		return "", fmt.Errorf("merge worker secret-exposure state: %w", err)
 	}
 	// Completed child transcripts remain durable; turn state does not.
-	_ = m.resources.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID)
+	if err := m.resources.DisposeRuntime(ending, draft.input.ChildSessionID); err != nil {
+		slog.WarnContext(ctx, "release the runtime of a completed worker", "session_id", draft.input.ChildSessionID, "err", err)
+	}
 	// Worker events refresh the parent without a session-status edge.
 	if m.grounding != nil && draft.input.DelegationID != "" {
 		m.grounding.Reset(parentID)
 	}
 	return draft.status, nil
+}
+
+// programsLeftRisk is what the worker's record says about an incomplete stop. An
+// error that is no such stop is returned.
+func (m *Summaries) programsLeftRisk(stopErr error) (string, error) {
+	if !errors.Is(stopErr, exec.ErrStopIncomplete) {
+		return "", fmt.Errorf("stop the worker's programs: %w", stopErr)
+	}
+	code := policycode.WorkerProgramsLeftRunning.String()
+	if m.workflowHints == nil {
+		return "", fmt.Errorf("copy for %s unavailable: %w", code, stopErr)
+	}
+	return guidance.NormalizeRejectCodeView(code, m.workflowHints.HintCodes[code]).What, nil
 }
 
 // Tags returns tagged worker summaries without prose for grounding.

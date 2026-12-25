@@ -211,6 +211,15 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// StopPrograms ends every program that the session's commands started, and returns
+// exec.ErrStopIncomplete if one may be left.
+func (m *Service) StopPrograms(ctx context.Context, id string) error {
+	if m == nil || m.processes == nil {
+		return nil
+	}
+	return m.processes.Lifecycle.DisposeSession(ctx, id, bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted))
+}
+
 func (m *Service) DisposeRuntime(ctx context.Context, id string) error {
 	if m == nil || m.resources == nil {
 		return nil

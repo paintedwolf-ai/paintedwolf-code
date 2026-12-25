@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 )
 
@@ -47,6 +48,9 @@ func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	r.mu.Lock()
 	owned := make([]completionResources, 0, len(drain.procs))
 	for _, proc := range drain.procs {
+		if proc.stopLeft != nil {
+			slog.Warn("a job of a session that is gone left programs running", "session_id", sessionID, "handle", proc.Handle, "err", proc.stopLeft)
+		}
 		owned = append(owned, proc.resources.take())
 	}
 	r.mu.Unlock()
@@ -74,16 +78,12 @@ func (proc *Process) pendingDrainLocked() bool {
 	if !proc.discarded {
 		return false
 	}
-	select {
-	case <-proc.done:
-		return false
-	default:
-		return true
-	}
+	return !proc.settledLocked()
 }
 
 // DisposeSession hides handles, closes admission and joins their physical drain.
 // A canceled wait leaves the same drain owned for retry until every job settles.
+// It returns what the jobs' stops could not end, once: the jobs are gone then.
 func (r *ProcessLifecycle) DisposeSession(ctx context.Context, sessionID string, reason TerminationReason) error {
 	if r == nil {
 		return nil
@@ -124,19 +124,25 @@ func (r *ProcessLifecycle) Close(ctx context.Context) error {
 }
 
 func (r *ProcessLifecycle) settleDrains(ctx context.Context, drains []*sessionDrain, reason TerminationReason) error {
+	var stopping []*Process
+	r.jobs.mu.Lock()
 	for _, drain := range drains {
 		for _, proc := range drain.procs {
-			r.killProcess(proc, reason)
+			if !proc.settledLocked() {
+				stopping = append(stopping, proc)
+			}
 		}
 	}
+	r.jobs.mu.Unlock()
+	left := r.stopAll(ctx, stopping, reason)
 	for _, drain := range drains {
 		select {
 		case <-drain.done:
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(left, ctx.Err())
 		}
 	}
-	return nil
+	return left
 }
 
 // failStart settles an admitted job that never acquired a child. A concurrent
@@ -145,6 +151,7 @@ func (r *processTable) failStart(proc *Process, cause error) error {
 	r.mu.Lock()
 	reason := proc.reason
 	proc.running, proc.hasExit, proc.exitCode = false, true, -1
+	proc.noteStopLocked(cause)
 	close(proc.done)
 	r.mu.Unlock()
 	if proc.screen != nil {
