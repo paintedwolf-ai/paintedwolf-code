@@ -142,7 +142,7 @@ func (m *Manager) HoldBranch(branchRoot string) {
 		return
 	}
 	held := &heldBranch{stopTried: !errors.Is(err, recovery.ErrRecordUnreadable)}
-	held.recover = func(ctx context.Context) error { return m.releaseInUseBranch(ctx, root, held) }
+	held.recover = func(ctx context.Context) error { return releaseInUseBranch(ctx, m, root, held) }
 	held.waitsFor(err)
 	if actual, loaded := heldBranches.LoadOrStore(root, held); loaded {
 		actual.(*heldBranch).waitsFor(err)
@@ -161,7 +161,7 @@ func refuseRunning(coord *recovery.Coordinator, root string) error {
 // settleHeldWriters runs a stop for a held branch whose stop was never tried once
 // its record can be read; otherwise it only checks whether recorded programs still
 // run and clears the record once they have ended.
-func (m *Manager) settleHeldWriters(ctx context.Context, coord *recovery.Coordinator, root string, held *heldBranch) error {
+func settleHeldWriters(ctx context.Context, coord *recovery.Coordinator, root string, held *heldBranch) error {
 	if !held.stopTried {
 		var stopErr error
 		if coord != nil {
@@ -186,7 +186,7 @@ func (m *Manager) settleHeldWriters(ctx context.Context, coord *recovery.Coordin
 
 // releaseInUseBranch frees a folder held at the end of a round once every program
 // recorded in it has ended.
-func (m *Manager) releaseInUseBranch(ctx context.Context, root string, held *heldBranch) error {
+func releaseInUseBranch(ctx context.Context, m *Manager, root string, held *heldBranch) error {
 	if err := branchVolumeAvailable(root); err != nil {
 		return err
 	}
@@ -194,11 +194,11 @@ func (m *Manager) releaseInUseBranch(ctx context.Context, root string, held *hel
 		return nil
 	}
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	return m.settleHeldWriters(ctx, coord, root, held)
+	return settleHeldWriters(ctx, coord, root, held)
 }
 
 // recoverHeldBranch finishes for one branch what engine start could not.
-func (m *Manager) recoverHeldBranch(ctx context.Context, root string, held *heldBranch) error {
+func recoverHeldBranch(ctx context.Context, m *Manager, root string, held *heldBranch) error {
 	if err := branchVolumeAvailable(root); err != nil {
 		return err // whether the folder is there shows once its volume is back
 	}
@@ -206,7 +206,7 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string, held *held
 		return nil // it has gone with its job
 	}
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if err := m.settleHeldWriters(ctx, coord, root, held); err != nil {
+	if err := settleHeldWriters(ctx, coord, root, held); err != nil {
 		return err
 	}
 	view, mounted, err := recordedViewForBranch(m.branchRoot, root)

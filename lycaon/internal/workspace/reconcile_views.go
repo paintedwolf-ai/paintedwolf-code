@@ -190,7 +190,9 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	offerErr := m.offerMaterializedBranchesForRecovery(ctx, trees, held)
 	reports = append(reports, recorded...)
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	holdUnrecovered(trees, reports, coord, m.recoverHeldBranch)
+	holdUnrecovered(trees, reports, coord, func(ctx context.Context, root string, held *heldBranch) error {
+		return recoverHeldBranch(ctx, m, root, held)
+	})
 	return reports, errors.Join(treesErr, recordedErr, offerErr)
 }
 
