@@ -47,7 +47,6 @@ var bindingRules = map[string]bindingRule{
 			{kind: "catch_declaration", target: "name", reach: reachBlock},
 			{kind: "declaration_expression", target: "name", reach: reachBlock},
 			{kind: "declaration_pattern", target: "name", reach: reachBlock},
-			{kind: "var_pattern", target: "", reach: reachBlock},
 			{kind: "let_clause", target: "name", reach: reachBlock},
 			{kind: "property_declaration", target: "name", reach: reachScope},
 			{kind: "assignment_expression", target: "left", reach: reachAfterBlock, assign: true},

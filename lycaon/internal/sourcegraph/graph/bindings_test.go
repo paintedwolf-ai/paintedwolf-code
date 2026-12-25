@@ -181,7 +181,6 @@ var bindingFormSamples = map[string]map[string]string{
 		"catch_declaration":     "class A { static int seed() => 1; void go() { try {} catch (System.Exception seed) { seed(); } } }",
 		"declaration_expression": "class A { static int seed() => 1; void go() { f(out var seed); seed(); } }",
 		"declaration_pattern":   "class A { static int seed() => 1; void go(object x) { if (x is int seed) { seed(); } } }",
-		"var_pattern":           "class A { static int seed() => 1; int go(object x) => x switch { var seed => seed() }; }",
 		"let_clause":            "class A { static int seed() => 1; void go(int[] xs) { var q = from x in xs let seed = x select seed(); } }",
 		"property_declaration":  "class A { static int seed() => 1; class B { int seed { get; set; } void go() { seed(); } } }",
 		"assignment_expression": "class A { static int seed() => 1; void go() { seed = 1; seed(); } }",
