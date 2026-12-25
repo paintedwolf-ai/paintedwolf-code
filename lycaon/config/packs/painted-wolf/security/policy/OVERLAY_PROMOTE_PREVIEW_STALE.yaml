@@ -12,7 +12,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} could not be landed because {% if paintedwolf.rejection_reason == "checkpoint_changed" %}the worker published a newer checkpoint since the last preview{% else %}the project changed since the last preview{% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview'
-cause: '{% if paintedwolf.rejection_reason == "checkpoint_changed" %}The worker published a newer checkpoint after the preview was taken.{% else %}Files in the project changed after the preview was taken.{% endif %}'
+cause: 'The project files or the worker checkpoint changed after the preview was taken.'
 why: 'Landing against a stale preview would overwrite unseen project edits or miss newer worker changes.'
 fix: '{{ paintedwolf.next_steps }}'
 instead: 'Preview the result again against the current project state, then land it.'
