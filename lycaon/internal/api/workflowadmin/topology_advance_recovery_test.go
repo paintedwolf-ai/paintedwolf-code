@@ -90,7 +90,14 @@ func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, err
 	return false, nil
 }
 
-func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
+type topologyAdvanceFixture struct {
+	*routesFixture
+	sess *wire.Session
+	rec  *recordingTopologyWorkers
+}
+
+func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvanceFixture {
+	t.Helper()
 	f := newRoutesFixture(t, nil)
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
@@ -114,7 +121,6 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		},
 	}
 
-	rawErrText := "synthetic-secret-storage-failure-xyz"
 	spyTopo := &failOnceAdvanceTopology{
 		inner:           wfMgr.Phases,
 		failNextAdvance: errors.New(rawErrText),
@@ -124,7 +130,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	agentReg := orchestration.NewMemoryAgentRegistry()
 	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
 
-	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+	f.handler.Topology.Orchestrator = orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
 		Workers: rec,
 		Agents:  agentReg,
 		Workflows: &orchestration.WorkflowRunLifecycle{
@@ -136,7 +142,16 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 		},
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
-	f.handler.Topology.Orchestrator = orch
+	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+}
+
+func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
+	rawErrText := "synthetic-secret-storage-failure-xyz"
+	f := newTopologyAdvanceFixture(t, rawErrText)
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+	rec := f.rec
 
 	var (
 		mu             sync.Mutex
