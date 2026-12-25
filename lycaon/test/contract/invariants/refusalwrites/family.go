@@ -46,7 +46,7 @@ var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.I
 				markDeps(imp)
 			}
 		}
-		for _, pkg := range r.Types() {
+		for _, pkg := range r.Types().Packages {
 			if pkg != nil && pkg.Types != nil && pkg.Info != nil && importsRefusal(pkg.Types) {
 				needed[pkg.Types] = true
 				markDeps(pkg.Types)
