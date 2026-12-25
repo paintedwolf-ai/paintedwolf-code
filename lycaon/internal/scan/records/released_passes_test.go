@@ -79,8 +79,9 @@ func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrel
 	return got, gaps
 }
 
-// A pass without a known project is not summed up for any one project.
-const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status"
+// A pass without a known project is not summed up for any one project. Its
+// folder was scanned, so the counts lack only that history.
+const releasedStatusQuery = "SELECT count(DISTINCT pass_id) FROM scan_status WHERE open_count >= 0"
 
 var releasedPassQueries = []string{
 	"SELECT pass_id FROM scan_passes",
@@ -192,7 +193,8 @@ func TestReleasedPassStaysInItsFolder(t *testing.T) {
 	for _, query := range releasedPassQueries[:4] {
 		out, res, err := recordtest.Query(t.Context(), readers, false, query)
 		testutil.FailErr(t, query, err)
-		if strings.TrimSpace(out) != "" || len(res.Coverage) != 0 {
+		// All that is known about that folder is that nothing scanned it.
+		if strings.TrimSpace(out) != "" || slices.ContainsFunc(res.Coverage, func(gap recordrelations.CoverageEntry) bool { return gap.Reason != recordrelations.ReasonNotStarted }) {
 			t.Fatalf("%s = %q with %+v in another folder", query, out, res.Coverage)
 		}
 	}

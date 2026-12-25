@@ -67,12 +67,13 @@ type RestorableVersion struct {
 	BranchID                                    sourcebranch.ID
 }
 
-// Text decodes a retained text state.
-func (v RestorableVersion) Text() (string, bool) {
+// Text decodes a retained text state. It fails with textfile.ErrBinary for a
+// binary file, and otherwise for text that cannot be decoded.
+func (v RestorableVersion) Text() (string, error) {
 	if v.State != api.SourceVersionStateContent {
-		return "", false
+		return "", ErrVersionUnavailable
 	}
-	return decodeTextSnapshot(v.Content)
+	return openTextSnapshot(v.Content)
 }
 
 // ReadRestorableVersion resolves one retained state and its exact bytes.

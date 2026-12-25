@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -92,6 +93,25 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 	}
 	if len(seen) != files || counted.files != files || counted.texts != files {
 		t.Fatalf("lines of %d files from %d reads and %d texts, want %d files each read once", len(seen), counted.files, counted.texts, files)
+	}
+
+	for sql, want := range map[string]struct {
+		answer string
+		texts  int
+	}{
+		"SELECT path FROM source_lines LIMIT 1":                                         {"p/00.go", 1},
+		"SELECT DISTINCT path FROM source_lines ORDER BY path DESC LIMIT 1":             {"p/11.go", files},
+		"SELECT path, start_line FROM source_lines ORDER BY path, start_line LIMIT 1":   {"p/00.go|1", 1},
+		"SELECT path FROM source_lines ORDER BY path DESC LIMIT 1":                      {"p/11.go", files},
+		"SELECT path FROM source_lines WHERE start_line = 3 ORDER BY path LIMIT 1":      {"p/00.go", files},
+		"SELECT count(*) FROM source_lines WHERE path = 'p/11.go' AND actor = 'nobody'": {"0", 1},
+	} {
+		counted.texts = 0
+		out, _, err := recordtest.Query(t.Context(), readers, false, sql)
+		testutil.FailErr(t, sql, err)
+		if out != want.answer || counted.texts != want.texts {
+			t.Errorf("%s: %q from %d texts, want %q from %d", sql, out, counted.texts, want.answer, want.texts)
+		}
 	}
 }
 
