@@ -617,6 +617,76 @@ func TestARecoveredPromptIsEitherADraftOrAlreadyAsked(t *testing.T) {
 	}
 }
 
+// A worker that asks holds its round open until the coordinator answers. The host
+// turn that a restart cut off is where it answers, so that turn runs again within
+// the round, while what the person sent before or after it waits for the round.
+func TestARecoveredHostTurnRunsWithinTheOpenRound(t *testing.T) {
+	const asked = "What did you find?"
+	for _, status := range []api.WorkerStatus{api.WorkerStatusHeld, api.WorkerStatusRunning} {
+		for _, personFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/personFirst=%v", status, personFirst), func(t *testing.T) {
+				ctx := t.Context()
+				before, repos := newTestManager(t)
+				sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create session", err)
+				dir := t.TempDir()
+				testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, dir)
+				ask := func() string {
+					row, _, err := before.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), asked, promptinput.Input{TurnKind: turnkind.User, Text: asked})
+					testutil.FailErr(t, "admit the person's prompt", err)
+					return row.ID
+				}
+				var person string
+				if personFirst {
+					person = ask()
+				}
+				in := promptinput.Input{
+					TurnKind: turnkind.HostSignal, SubmissionID: uuid.NewString(), Text: "A worker asks which file to read.",
+					HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"},
+				}
+				input, err := json.Marshal(in)
+				testutil.FailErr(t, "encode the host turn", err)
+				_, _, err = repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
+					ID: in.SubmissionID, SessionID: sess.ID, ProjectID: sess.ProjectID, InputDigest: "wake", InputJSON: string(input),
+					Origin: store.PromptSubmissionOriginLoopWake,
+				})
+				testutil.FailErr(t, "admit the host turn", err)
+				_, _, err = repos.Submissions.ClaimPromptSubmission(ctx, in.SubmissionID)
+				testutil.FailErr(t, "claim the host turn", err)
+				_, err = before.Runner.Turns.Begin(ctx, sess, in)
+				testutil.FailErr(t, "open the host turn", err)
+				if !personFirst {
+					person = ask()
+				}
+
+				_, err = repos.Turns.RecoverTurns(ctx)
+				testutil.FailErr(t, "recover the turn", err)
+				after := newTestManagerWithStore(t, repos)
+				workers := &queueRoundWorkerQueue{jobs: []api.WorkerTask{{
+					ID: "job", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, Status: status,
+				}}}
+				after.SetWorkerQueue(workers, nil, nil, nil)
+				_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+				testutil.FailErr(t, "recover the prompts", err)
+				check := func(when string, ofPerson store.PromptSubmissionStatus) {
+					t.Helper()
+					testutil.FailErr(t, "drain "+when, after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+					for id, want := range map[string]store.PromptSubmissionStatus{in.SubmissionID: store.PromptSubmissionComplete, person: ofPerson} {
+						row, err := repos.Submissions.GetPromptSubmission(ctx, id)
+						testutil.FailErr(t, "read the receipt", err)
+						if row.Status != want {
+							t.Errorf("%s the %s prompt is %s, want %s", when, row.Origin, row.Status, want)
+						}
+					}
+				}
+				check("in the open round", store.PromptSubmissionQueued)
+				workers.jobs = nil
+				check("after the round", store.PromptSubmissionComplete)
+			})
+		}
+	}
+}
+
 // userTexts are the prompts of a session's transcript.
 func userTexts(t *testing.T, repos *store.Repositories, session string) []string {
 	t.Helper()

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -276,13 +277,19 @@ func (m *Service) dispatchPromptSubmissions(ctx context.Context, sessionID, targ
 			return nil, err
 		}
 		force := m.queue != nil && m.queue.Snapshot(sessionID).Sending
-		if !force && !m.roundComplete(ctx, sessionID) {
-			if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
-				return nil, err
-			}
-			return m.waitingPromptSubmissionResult(ctx, targetID)
-		}
 		head := &queued[0]
+		if !force && !m.roundComplete(ctx, sessionID) {
+			// An interrupted host turn is part of the open round, which may wait for
+			// what that turn does. Only what the person sent waits for the round.
+			host := slices.IndexFunc(queued, func(row store.PromptSubmission) bool { return row.Origin.HostInitiated() })
+			if host < 0 {
+				if err := m.routeWaitingQueueableSubmissions(ctx, queued); err != nil {
+					return nil, err
+				}
+				return m.waitingPromptSubmissionResult(ctx, targetID)
+			}
+			head = &queued[host]
+		}
 		if m.queue != nil && m.queue.Has(sessionID, head.ID) {
 			dispatchable, dispatchErr := m.HeadDispatchable(ctx, sessionID)
 			if dispatchErr != nil {
