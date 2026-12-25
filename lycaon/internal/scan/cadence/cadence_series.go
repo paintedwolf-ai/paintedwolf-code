@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -181,37 +182,56 @@ func (p seriesPlanner) resume(ctx context.Context) error {
 	if p.c.resumed {
 		return nil
 	}
+	return p.reconcileSelectionLocked(ctx, true)
+}
+
+// reconcileSelectionLocked runs one pass over every attached folder to match
+// the saved selection. It marks the schedule open at entry and only sets
+// resumed when the entire pass completes without unresolved roots or faults.
+func (p seriesPlanner) reconcileSelectionLocked(ctx context.Context, keepHeld bool) error {
+	p.c.resumed = false
 	roots, unresolved, err := p.rootsLocked(ctx)
 	if err != nil {
 		return err
 	}
 	now := nowUTC(p.c)
 	var held []*scanbase.SeriesRow
+	var faults []error
 	for _, root := range roots {
 		if _, err := p.syncLocked(ctx, root); err != nil {
 			var unread *scancatalog.UnreadSelectionError
-			if !errors.As(err, &unread) {
+			if errors.As(err, &unread) {
+				unresolved = true
+				if keepHeld {
+					rows, listErr := p.c.series.ListSeriesForPath(ctx, root)
+					if listErr != nil {
+						return listErr
+					}
+					for i := range rows {
+						if p.keepDue(&rows[i], now) {
+							held = append(held, &rows[i])
+						}
+					}
+				} else {
+					faults = append(faults, fmt.Errorf("%s: %w", root, err))
+				}
+				continue
+			}
+			if keepHeld {
 				return err
 			}
-			unresolved = true
-			rows, listErr := p.c.series.ListSeriesForPath(ctx, root)
-			if listErr != nil {
-				return listErr
-			}
-			for i := range rows {
-				if p.keepDue(&rows[i], now) {
-					held = append(held, &rows[i])
-				}
-			}
+			faults = append(faults, fmt.Errorf("%s: %w", root, err))
 		}
 	}
-	if err := p.storeLocked(ctx, held...); err != nil {
-		return err
+	if keepHeld {
+		if err := p.storeLocked(ctx, held...); err != nil {
+			return err
+		}
 	}
-	if !unresolved {
+	if !unresolved && len(faults) == 0 {
 		p.c.resumed = true
 	}
-	return nil
+	return errors.Join(faults...)
 }
 
 // retireLocked deletes a deselected scanner's row, also while its scan runs: that

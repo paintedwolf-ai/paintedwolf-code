@@ -667,3 +667,53 @@ func TestResumeRetriesUnreadableAttachedRoot(t *testing.T) {
 	}
 	requireNextChangeScanned(t, cadence, store, clock, missing)
 }
+
+// When listing attached folders fails once during ApplySelection on an already
+// started service, resumed is cleared so the next healthy tick creates the new
+// scanner's baseline without any write and the next edit scans as a delta.
+func TestApplySelectionRootsFailureRetriesOnNextTickWithoutWrite(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, registry := newProjectCadence(t, clock)
+	if len(registry.Scanners) < 2 {
+		t.Fatalf("fixture has %d scanners, want at least 2", len(registry.Scanners))
+	}
+	first, second := registry.Scanners[0], registry.Scanners[1]
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	var rootsErr error
+	cadence.AttachedRoots = func(context.Context) ([]string, error) {
+		if rootsErr != nil {
+			return nil, rootsErr
+		}
+		return []string{dir}, nil
+	}
+	registry.Scanners = []scanbase.CodeScanner{first}
+	testutil.FailErr(t, "baseline first", cadence.BaselineRoot(t.Context(), dir))
+	cadence.Tick(t.Context())
+	if !cadence.resumed {
+		t.Fatal("cadence.resumed = false after initial tick")
+	}
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+
+	registry.Scanners = []scanbase.CodeScanner{first, second}
+	rootsErr = errors.New("projects store temporarily unavailable")
+	if err := cadence.ApplySelection(t.Context()); err == nil || !strings.Contains(err.Error(), "projects store temporarily unavailable") {
+		t.Fatalf("ApplySelection err = %v, want projects store error", err)
+	}
+	if cadence.resumed {
+		t.Fatal("cadence.resumed = true after failed ApplySelection")
+	}
+
+	rootsErr = nil
+	clock.Advance(time.Minute)
+	cadence.Tick(t.Context())
+	if !cadence.resumed {
+		t.Fatal("cadence.resumed = false after healthy retry tick")
+	}
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+	requireNextChangeScanned(t, cadence, store, clock, dir)
+}
