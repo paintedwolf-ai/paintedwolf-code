@@ -174,7 +174,11 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   };
 
   const blueprintChangedWarning = () => awaitingApproval() && revisionChangedAtReview();
-  const warning = () => blueprintChangedWarning() ? "Blueprint changed — approve again to implement." : null;
+  const warning = () => {
+    if (blueprintChangedWarning()) return "Blueprint changed — approve again to implement.";
+    const missing = blueprintRun()?.ui?.blueprint_missing ?? [];
+    return missing.length > 0 ? `Blueprint cannot be approved yet — it still needs ${missing.join(", ")}.` : null;
+  };
 
   const composerPlaceholder = () => {
     if (!awaitingApproval()) return undefined;

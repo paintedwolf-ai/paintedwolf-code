@@ -604,6 +604,22 @@ func (tc ToolContext) ChatSessionID() string {
 	return strings.TrimSpace(tc.Identity.SessionID)
 }
 
+// ApprovalScope says where an action of this call takes place. The approval
+// rules of a project are read from its folder, so an action without one is
+// judged by the device's rules alone. The roots of a worker with its own branch
+// are the project's folders, so its copy of the rules judges nothing.
+func (tc ToolContext) ApprovalScope(grantedWriteRoots ...string) hitl.ActionScope {
+	return hitl.ActionScope{
+		ProjectID:          tc.Identity.ProjectID,
+		ProjectDir:         tc.ActiveRootPath(),
+		SessionID:          tc.Identity.SessionID,
+		RootSessionID:      tc.ChatSessionID(),
+		SessionScratchRoot: tc.Host.SessionScratchDir,
+		SessionOutputRoot:  tc.Host.SessionOutputDir,
+		GrantedWriteRoots:  append([]string(nil), grantedWriteRoots...),
+	}
+}
+
 // ProfileID is the calling agent's tool profile, defaulting an unspecified
 // agent to the shared tool profile.
 func (c ToolContext) ProfileID() string {

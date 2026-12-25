@@ -7370,7 +7370,7 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
-	// The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty.
+	// A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside.
 	LeftoverDraftPath string `json:"leftover_draft_path,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`
@@ -13918,10 +13918,12 @@ type WorkflowRunUi struct {
 	// Selected workflow definition, including versions retired from the start catalog.
 	Definition *WorkflowSummary `json:"definition,omitempty"`
 	// Host-projected activity label from the active workflow manifest phase.
-	CurrentPhaseLabel     string                `json:"current_phase_label"`
-	HumanApprovalAwaiting bool                  `json:"human_approval_awaiting,omitempty"`
-	Request               *WorkflowRequestSpec  `json:"request,omitempty"`
-	RequestState          *WorkflowRequestState `json:"request_state,omitempty"`
+	CurrentPhaseLabel     string `json:"current_phase_label"`
+	HumanApprovalAwaiting bool   `json:"human_approval_awaiting,omitempty"`
+	// What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval.
+	BlueprintMissing []string              `json:"blueprint_missing,omitempty"`
+	Request          *WorkflowRequestSpec  `json:"request,omitempty"`
+	RequestState     *WorkflowRequestState `json:"request_state,omitempty"`
 	// Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`.
 	ReportAvailable bool `json:"report_available,omitempty"`
 	// The current phase is the workflow's last. A run rests here with status still "running" until the next advance finds no target, so a client that paints activity from the phase label must stop when this is true.

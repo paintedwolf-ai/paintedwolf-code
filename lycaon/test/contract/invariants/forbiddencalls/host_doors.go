@@ -56,7 +56,6 @@ var hostDoors = []invariants.Invariant{{
 		{Key: "internal/conditions/vars.go:DotPathSet", Reason: "walks to the parent before writing a key"},
 		{Key: "internal/conditions/vars.go:SetDotPath", Reason: "creates missing maps before writing a key"},
 		{Key: "internal/conditions/vars.go:DeleteDotPath", Reason: "walks to the parent before deleting a key"},
-		{Key: "internal/conditions/human_approval_domain.go:dotPathString", Reason: "string-only lookup with literal keys, unlike DotPathGet it neither trims the path nor rejects an empty key"},
 		{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"},
 		{Key: "internal/toolschema/path_arguments.go:DeclaredArgument", Reason: "resolves a declared argument path through a JSON Schema's properties and items, not a value map"},
 	},

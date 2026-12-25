@@ -147,7 +147,7 @@ func (e *Capabilities) preflightSocketCapability(
 		confInputs.DirectIPDeclared = capReq.DirectIP.DeclaredDestinations
 	}
 	confReq := hitl.ActionConfineRequest(confInputs)
-	action := socketCapabilityProposedAction(tool, args, tc, chatSession, merged, confReq)
+	action := socketCapabilityProposedAction(tool, args, tc, merged, confReq)
 	actionDigest := hitl.GrantKey(action).String()
 	if actionDigest == "" {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
@@ -244,7 +244,6 @@ func socketCapabilityProposedAction(
 	tool string,
 	args map[string]any,
 	tc tools.ToolContext,
-	chatSession string,
 	merged []confine.SocketGrant,
 	confReq confine.Request,
 ) hitl.ProposedAction {
@@ -264,15 +263,7 @@ func socketCapabilityProposedAction(
 		Presentation: hitl.ActionPresentation{
 			Command: commandsurface.PrimaryCommandLine(args, nil),
 		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      chatSession,
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
+		Scope: tc.ApprovalScope(confReq.GrantedWriteRoots...),
 		Sockets: hitl.ActionSockets{
 			SocketGrants: append([]confine.SocketGrant(nil), merged...),
 		},

@@ -4,6 +4,7 @@ package backgroundwork
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"sort"
 	"sync"
@@ -39,12 +40,15 @@ var ErrSuperseded = errors.New("background work superseded")
 // proactive request forever.
 const AgingInterval = 750 * time.Millisecond
 
-// Limits bound one resource. Total is the host-wide ceiling; PerLane, when
-// positive, additionally bounds each distinct Request.Lane — one traversal per
-// tree without making separate trees queue for each other.
+// Limits bound one resource. Total is its ceiling; PerLane, when positive,
+// additionally bounds each distinct Request.Lane — one traversal per tree
+// without making separate trees queue for each other.
 type Limits struct {
 	Total   int
 	PerLane int
+	// PerVolume counts both for each Request.Volume on its own. A volume that
+	// stopped answering then holds only its own capacity.
+	PerVolume bool
 	// InteractiveReserve keeps capacity available while long background jobs run.
 	InteractiveReserve int
 }
@@ -57,7 +61,10 @@ type Request struct {
 	// Interests tracks the most urgent current consumer of shared work.
 	Interests *PriorityGroup
 	// Lane isolates per-lane capacity. Empty shares one default lane.
-	Lane      string
+	Lane string
+	// Volume is the mounted volume the work reads. A resource counted per
+	// volume needs it.
+	Volume    string
 	Resources []Resource
 	// Units reserves weighted capacity for internal parallelism.
 	Units map[Resource]int
@@ -89,13 +96,27 @@ func (w *waiter) effectivePriority(now time.Time) Priority {
 	return priority - Priority(bands) //nolint:gosec // G115 — bands < priority
 }
 
+// pool is the capacity a request draws from: a resource, for each volume where
+// its limits say so.
+type pool struct {
+	resource Resource
+	volume   string
+}
+
+func (b *Broker) pool(req Request, resource Resource) pool {
+	if !b.limits[resource].PerVolume {
+		return pool{resource: resource}
+	}
+	return pool{resource: resource, volume: req.Volume}
+}
+
 // Broker coordinates metadata traversal, disk streaming, and CPU-heavy work.
 type Broker struct {
 	mu             sync.Mutex
 	limits         map[Resource]Limits
-	used           map[Resource]int
-	backgroundUsed map[Resource]int
-	laneUsed       map[Resource]map[string]int
+	used           map[pool]int
+	backgroundUsed map[pool]int
+	laneUsed       map[pool]map[string]int
 	// requesters counts requests per resource from Acquire until release or failure.
 	requesters map[Resource]int
 	pending    []*waiter
@@ -116,15 +137,15 @@ func New(limits map[Resource]Limits) *Broker {
 		}
 	}
 	return &Broker{
-		limits: copied, used: make(map[Resource]int), backgroundUsed: make(map[Resource]int),
-		laneUsed: make(map[Resource]map[string]int), requesters: make(map[Resource]int), now: time.Now,
+		limits: copied, used: make(map[pool]int), backgroundUsed: make(map[pool]int),
+		laneUsed: make(map[pool]map[string]int), requesters: make(map[Resource]int), now: time.Now,
 	}
 }
 
 var process = New(map[Resource]Limits{
-	// One metadata traversal per source root, four across the host.
-	ResourceMetadata:  {Total: 4, PerLane: 1},
-	ResourceDirectory: {Total: 8, PerLane: 4},
+	// One metadata traversal per source root, four on each volume.
+	ResourceMetadata:  {Total: 4, PerLane: 1, PerVolume: true},
+	ResourceDirectory: {Total: 8, PerLane: 4, PerVolume: true},
 	ResourceIO:        {Total: 1},
 	ResourceCPU:       {Total: processCPUCapacity(), InteractiveReserve: 1},
 })
@@ -154,7 +175,8 @@ var (
 // Capacity reports each enabled resource's configured capacity: the total
 // under the resource's name, the share background requests compete for under
 // "<resource>.background" where an interactive reserve holds some back, and
-// each lane's bound under "<resource>.per_lane" where lanes are bounded.
+// each lane's bound under "<resource>.per_lane" where lanes are bounded. Where
+// limits count per volume, the figures are those of one volume.
 func (b *Broker) Capacity() map[string]int64 {
 	capacity := make(map[string]int64, len(b.limits))
 	for resource, limit := range b.limits {
@@ -179,6 +201,11 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		return func() {}, nil
 	}
 	req.Resources = normalizeResources(req.Resources)
+	for _, resource := range req.Resources {
+		if req.Volume == "" && b.limits[resource].PerVolume {
+			return nil, fmt.Errorf("background work on %s names no volume", resource)
+		}
+	}
 	b.mu.Lock()
 	b.seq++
 	w := &waiter{req: req, seq: b.seq, queued: b.now(), ready: make(chan struct{})}
@@ -243,11 +270,12 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 			for _, resource := range req.Resources {
 				brokerReleased.Inc(string(resource))
 				units := b.requestUnits(req, resource)
-				b.used[resource] -= units
+				from := b.pool(req, resource)
+				giveBack(b.used, from, units)
 				if w.background {
-					b.backgroundUsed[resource] -= units
+					giveBack(b.backgroundUsed, from, units)
 				}
-				b.releaseLaneLocked(resource, req.Lane, units)
+				b.releaseLaneLocked(from, req.Lane, units)
 			}
 			b.leaveLocked(req)
 			b.dispatchLocked()
@@ -279,11 +307,12 @@ func (b *Broker) dispatchLocked() {
 		}
 		for _, resource := range w.req.Resources {
 			units := b.requestUnits(w.req, resource)
-			b.used[resource] += units
+			from := b.pool(w.req, resource)
+			b.used[from] += units
 			if background {
-				b.backgroundUsed[resource] += units
+				b.backgroundUsed[from] += units
 			}
-			b.claimLaneLocked(resource, w.req.Lane, units)
+			b.claimLaneLocked(from, w.req.Lane, units)
 		}
 		w.granted = true
 		w.background = background
@@ -318,39 +347,51 @@ func (b *Broker) availableLocked(req Request, background bool) bool {
 	for _, resource := range req.Resources {
 		limit := b.limits[resource]
 		units := b.requestUnits(req, resource)
-		if limit.Total <= 0 || b.used[resource]+units > limit.Total {
+		from := b.pool(req, resource)
+		if limit.Total <= 0 || b.used[from]+units > limit.Total {
 			return false
 		}
-		if background && b.backgroundUsed[resource]+units > limit.Total-limit.InteractiveReserve {
+		if background && b.backgroundUsed[from]+units > limit.Total-limit.InteractiveReserve {
 			return false
 		}
-		if limit.PerLane > 0 && b.laneUsed[resource][req.Lane]+units > limit.PerLane {
+		if limit.PerLane > 0 && b.laneUsed[from][req.Lane]+units > limit.PerLane {
 			return false
 		}
 	}
 	return true
 }
 
-func (b *Broker) claimLaneLocked(resource Resource, lane string, units int) {
-	if b.limits[resource].PerLane <= 0 {
+func (b *Broker) claimLaneLocked(from pool, lane string, units int) {
+	if b.limits[from.resource].PerLane <= 0 {
 		return
 	}
-	lanes := b.laneUsed[resource]
+	lanes := b.laneUsed[from]
 	if lanes == nil {
 		lanes = make(map[string]int)
-		b.laneUsed[resource] = lanes
+		b.laneUsed[from] = lanes
 	}
 	lanes[lane] += units
 }
 
-func (b *Broker) releaseLaneLocked(resource Resource, lane string, units int) {
-	lanes := b.laneUsed[resource]
+// giveBack returns units to a pool and forgets an empty one, because volumes
+// come and go.
+func giveBack(used map[pool]int, from pool, units int) {
+	if used[from] -= units; used[from] <= 0 {
+		delete(used, from)
+	}
+}
+
+func (b *Broker) releaseLaneLocked(from pool, lane string, units int) {
+	lanes := b.laneUsed[from]
 	if lanes == nil {
 		return
 	}
 	lanes[lane] -= units
 	if lanes[lane] <= 0 {
 		delete(lanes, lane)
+	}
+	if len(lanes) == 0 {
+		delete(b.laneUsed, from)
 	}
 }
 

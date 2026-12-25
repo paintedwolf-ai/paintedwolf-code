@@ -51,7 +51,7 @@ func TestPromotionAndReleaseKeepReservationAccountingStable(t *testing.T) {
 	release()
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	if broker.used[ResourceCPU] != 0 || broker.backgroundUsed[ResourceCPU] != 0 {
-		t.Fatalf("release changed its admitted weight: total=%d background=%d", broker.used[ResourceCPU], broker.backgroundUsed[ResourceCPU])
+	if broker.used[pool{resource: ResourceCPU}] != 0 || broker.backgroundUsed[pool{resource: ResourceCPU}] != 0 {
+		t.Fatalf("release changed its admitted weight: total=%d background=%d", broker.used[pool{resource: ResourceCPU}], broker.backgroundUsed[pool{resource: ResourceCPU}])
 	}
 }

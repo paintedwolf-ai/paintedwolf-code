@@ -77,9 +77,10 @@ func TestRecordObligationTerminalAdvancesPhase(t *testing.T) {
 	ctx := context.Background()
 	run, err := startRun(ctx, mgr, "sess-1", "obligationtest", "1.0.0")
 	testutil.FailErr(t, "start run", err)
-	state := mgr.Policy.ActivePhaseGuardState(ctx, "sess-1")
-	if !state.PhaseObligationPending || len(state.PendingObligationKinds) != 1 || state.PendingObligationKinds[0] != "scan" {
-		t.Fatalf("phase guard state = %#v", state)
+	pending, err := mgr.Policy.PendingObligations(ctx, "sess-1")
+	testutil.FailErr(t, "read pending obligations", err)
+	if len(pending.Kinds) != 1 || pending.Kinds[0] != "scan" {
+		t.Fatalf("pending obligations = %#v", pending)
 	}
 
 	obligation.status = api.WorkflowRunObligation{

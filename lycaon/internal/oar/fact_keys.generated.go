@@ -391,7 +391,6 @@ var (
 	KeyMaxInFlight                              = NewFactKey[string]("paintedwolf.max_in_flight", oarcore.TypeString)
 	KeyMaxLen                                   = NewFactKey[string]("paintedwolf.max_len", oarcore.TypeString)
 	KeyMaxPages                                 = NewFactKey[string]("paintedwolf.max_pages", oarcore.TypeString)
-	KeyMaxPairs                                 = NewFactKey[int64]("paintedwolf.max_pairs", oarcore.TypeInt)
 	KeyMaxPaths                                 = NewFactKey[string]("paintedwolf.max_paths", oarcore.TypeString)
 	KeyMaxReadWorkers                           = NewFactKey[int64]("paintedwolf.max_read_workers", oarcore.TypeInt)
 	KeyMaxRenderBytes                           = NewFactKey[int64]("paintedwolf.max_render_bytes", oarcore.TypeInt)

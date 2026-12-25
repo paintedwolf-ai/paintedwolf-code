@@ -186,19 +186,17 @@ func workflowDomainFixture(v any) *WorkflowDomains {
 
 type phaseGuardWorkflowView struct {
 	stubWorkflowManifest
-	state workflowfacts.WorkflowPhaseGuardState
+	state workflowfacts.ReportPhase
 }
 
-func (v phaseGuardWorkflowView) ActivePhaseGuardState(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-	return v.state
+func (v phaseGuardWorkflowView) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
+	return v.state, nil
 }
 
-// AC-COMPAT-09: WORKFLOW_REPORT_PHASE_REQUIRED_BEFORE_CLOSEOUT fires on Markdown.
 func TestCloseoutBlocksCompletionReportBeforeReportPhase(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.WorkflowPhaseGuardState{
-		Phase:                 "ingest",
-		ReportCloseoutPending: true,
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{
+		Phase: "ingest", Declared: true, Ahead: true,
 	}}))
 
 	reject, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
@@ -214,16 +212,15 @@ func TestCloseoutBlocksCompletionReportBeforeReportPhase(t *testing.T) {
 
 func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.WorkflowPhaseGuardState{
-		Phase:                 "ingest",
-		ReportCloseoutPending: true,
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{
+		Phase: "ingest", Declared: true, Ahead: true,
 	}}))
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, guidance.CloseoutDraft{}, "implement_synthesis", true,
 	); blocked {
 		t.Fatal("a draft with no answer is no completion report")
 	}
-	// D3: the honest blocked report is the working escape.
+	// The honest blocked report is the way out.
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, phaseGuardDraft("Done.\n[verify: blocked - The scanner is unavailable]"), "implement_synthesis", true,
 	); blocked {
@@ -235,7 +232,7 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 		t.Fatal("only blocked is the escape")
 	}
 
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.WorkflowPhaseGuardState{Phase: "report"}}))
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{Phase: "report"}}))
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, phaseGuardDraft("Done."), "implement_synthesis", true,
 	); blocked {
@@ -246,10 +243,10 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 	sess := &api.Session{ID: "session-1", AgentType: "coordinator"}
 	gc := oartest.ToolCallContext("task", nil)
-	deps := workeradmission.WorkerCycleGuardDeps{PhaseGuardState: func(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-		return workflowfacts.WorkflowPhaseGuardState{
-			Phase: "ingest", PhaseObligationPending: true, PendingObligationKinds: []string{"scan"},
-		}
+	deps := workeradmission.WorkerCycleGuardDeps{PendingObligations: func(context.Context, string) (workflowfacts.PendingObligations, error) {
+		return workflowfacts.PendingObligations{
+			Phase: "ingest", Kinds: []string{"scan"},
+		}, nil
 	}}
 	if err := workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, workeradmission.TaskIdentity{}, gc); err != nil {
 		t.Fatalf("workeradmission.ObserveTaskDispatch: %v", err)
@@ -264,10 +261,10 @@ func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 
 func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
-	deps := workeradmission.WorkerCycleGuardDeps{PhaseGuardState: func(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
-		return workflowfacts.WorkflowPhaseGuardState{
-			Phase: "ingest", PhaseObligationPending: true, PendingObligationKinds: []string{"scan"},
-		}
+	deps := workeradmission.WorkerCycleGuardDeps{PendingObligations: func(context.Context, string) (workflowfacts.PendingObligations, error) {
+		return workflowfacts.PendingObligations{
+			Phase: "ingest", Kinds: []string{"scan"},
+		}, nil
 	}}
 	reject, blocked, err := mgr.ToolPolicy.Block(
 		context.Background(), oar.AnchorCoordinatorPreInvoke, sess, "task",

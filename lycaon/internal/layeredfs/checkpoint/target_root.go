@@ -4,38 +4,28 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"sync"
 	"syscall"
 )
 
-// A promotion's target root is often on a remote volume, where every operation is a round trip.
-// targetRoot counts each one by kind, and a transaction holds one validated root per root ID for
-// its whole run instead of opening and checking the root again for every path.
+// A promotion's target root is often on a remote volume, where every operation is a round trip. A
+// transaction holds one validated root per root ID for its whole run instead of opening and checking
+// the root again for every path.
 
-// SourceOps counts the operations a promotion made on its target roots, by kind.
-type SourceOps struct {
-	mu     sync.Mutex
-	counts map[string]int64
-}
-
-func (o *SourceOps) add(kind string) {
-	if o == nil {
-		return
-	}
-	o.mu.Lock()
-	if o.counts == nil {
-		o.counts = map[string]int64{}
-	}
-	o.counts[kind]++
-	o.mu.Unlock()
-}
-
-// targetRoot is an open target root whose operations are counted. A held root stays open for the
-// transaction, so closing it here does nothing.
+// targetRoot is an open target root. A held root stays open for the transaction, so closing it here
+// does nothing.
 type targetRoot struct {
-	root *os.Root
-	held bool
-	ops  *SourceOps
+	root    *os.Root
+	held    bool
+	observe operationObserver
+}
+
+// operationObserver is told the kind of each operation on a target root. The zero value tells nobody.
+type operationObserver func(kind string)
+
+func (o operationObserver) saw(kind string) {
+	if o != nil {
+		o(kind)
+	}
 }
 
 func (r *targetRoot) Close() error {
@@ -50,22 +40,22 @@ func (r *targetRoot) Name() string { return r.root.Name() }
 func (r *targetRoot) FS() fs.FS { return r.root.FS() }
 
 func (r *targetRoot) Lstat(name string) (fs.FileInfo, error) {
-	r.ops.add("lstat")
+	r.observe.saw("lstat")
 	return r.root.Lstat(name)
 }
 
 func (r *targetRoot) Stat(name string) (fs.FileInfo, error) {
-	r.ops.add("stat")
+	r.observe.saw("stat")
 	return r.root.Stat(name)
 }
 
 func (r *targetRoot) Open(name string) (*os.File, error) {
-	r.ops.add("open")
+	r.observe.saw("open")
 	return r.root.Open(name)
 }
 
 func (r *targetRoot) OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error) {
-	r.ops.add("open")
+	r.observe.saw("open")
 	return r.root.OpenFile(name, flag, perm)
 }
 
@@ -87,41 +77,41 @@ func (r *targetRoot) names(folder string) ([]string, error) {
 }
 
 func (r *targetRoot) ReadFile(name string) ([]byte, error) {
-	r.ops.add("open")
+	r.observe.saw("open")
 	return r.root.ReadFile(name)
 }
 
 func (r *targetRoot) Readlink(name string) (string, error) {
-	r.ops.add("readlink")
+	r.observe.saw("readlink")
 	return r.root.Readlink(name)
 }
 
 func (r *targetRoot) Mkdir(name string, perm fs.FileMode) error {
-	r.ops.add("mkdir")
+	r.observe.saw("mkdir")
 	return r.root.Mkdir(name, perm)
 }
 
 func (r *targetRoot) Remove(name string) error {
-	r.ops.add("remove")
+	r.observe.saw("remove")
 	return r.root.Remove(name)
 }
 
 func (r *targetRoot) RemoveAll(name string) error {
-	r.ops.add("remove")
+	r.observe.saw("remove")
 	return r.root.RemoveAll(name)
 }
 
 func (r *targetRoot) Rename(oldname, newname string) error {
-	r.ops.add("rename")
+	r.observe.saw("rename")
 	return r.root.Rename(oldname, newname)
 }
 
 func (r *targetRoot) Link(oldname, newname string) error {
-	r.ops.add("link")
+	r.observe.saw("link")
 	return r.root.Link(oldname, newname)
 }
 
 func (r *targetRoot) Symlink(oldname, newname string) error {
-	r.ops.add("symlink")
+	r.observe.saw("symlink")
 	return r.root.Symlink(oldname, newname)
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
@@ -550,6 +551,8 @@ type TreeStores struct {
 	// outside the tree locks. Guarded by treeLifecycle.
 	gates  treeGates
 	broker *backgroundwork.Broker
+	// volumes reads the mounts below a root; nil reads the system's.
+	volumes func(string) fspath.Volumes
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string) error
 	Directories     *Directories
@@ -562,4 +565,11 @@ type TreeStores struct {
 	coverage        atomic.Pointer[func(CoverageChange)]
 	declOnce        sync.Once
 	decl            *declindex.Manager
+}
+
+func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {
+	if c.volumes != nil {
+		return c.volumes(dir)
+	}
+	return fspath.VolumesBelow(dir)
 }

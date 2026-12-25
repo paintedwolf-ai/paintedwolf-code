@@ -1363,6 +1363,7 @@ type ProjectPromotions struct {
 	CreatedAt           string `json:"created_at"`
 	UpdatedAt           string `json:"updated_at"`
 	DestinationIdentity string `json:"destination_identity"`
+	CancelRequested     int64  `json:"cancel_requested"`
 	RecoveryCode        string `json:"recovery_code"`
 }
 

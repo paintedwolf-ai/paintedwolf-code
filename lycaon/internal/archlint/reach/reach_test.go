@@ -33,6 +33,8 @@ func TestRunReportsUnreachableFunctionsKeysAndTables(t *testing.T) {
 		"dead-func example.com/fixture/store.unusedLinux@platform_linux.go",
 		"dead-func example.com/fixture/orphan.Unused",
 		"unset-context-key example.com/fixture/store.tenantKey",
+		"write-only-column cache.stamp",
+		"write-only-column tags.note",
 		"write-only-table audit",
 		"write-only-table events",
 	}

@@ -8,77 +8,88 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func TestApprovePlanHTTPRejectsWhenNotReady(t *testing.T) {
+// Approval is decided from the plan as it is when asked: a plan that lacks
+// something, or that cannot be read, is refused, and the same run accepts it
+// once it is corrected or readable again. Each change of the plan shows in the
+// run view without another write to the run.
+func TestApprovalFollowsThePlanAsItIsNow(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithoutCoordinatorLoop())
-	srv := h.Server
-	proj := CreateProjectHTTP(t, srv, t.TempDir())
-	sess := CreateSessionForProjectHTTP(t, srv, proj.ID, wire.SessionPostureBuild)
-	ctx := context.Background()
+	proj := CreateProjectHTTP(t, h.Server, t.TempDir())
+	sess := CreateSessionForProjectHTTP(t, h.Server, proj.ID, wire.SessionPostureBuild)
+	ctx := t.Context()
+	run := planAtApprovalHTTP(t, h, sess)
 
-	startBody := planStartBody
-	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+sess.ID+"/workflow-runs", strings.NewReader(startBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("start status = %d body = %s", w.Code, w.Body.String())
+	requireRefused := func(why string) {
+		t.Helper()
+		if code, body := approvePlanHTTP(t, h, run.ID); code == http.StatusOK {
+			t.Fatalf("approved a plan that %s: %s", why, body)
+		}
+		current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "read run", err)
+		plan, err := h.Workflows.Blueprints.Get(ctx, proj.ID, current.BlueprintPath)
+		testutil.FailErr(t, "read plan", err)
+		if current.CurrentPhase != "approve" || plan.Status != wire.BlueprintStatusDraft {
+			t.Fatalf("refused approval left phase %q, plan %q", current.CurrentPhase, plan.Status)
+		}
 	}
-	var run wire.WorkflowRun
-	if err := json.Unmarshal(w.Body.Bytes(), &run); err != nil {
-		testutil.FailErr(t, "unmarshal start run", err)
+	requireRefused("was never written")
+
+	lacking := strings.Replace(conditionstest.PlanWithTasks, "## Goal", "## Notes", 1)
+	view := writePlanHTTP(t, h, run.ID, lacking)
+	if view.HumanApprovalAwaiting || len(view.BlueprintMissing) == 0 {
+		t.Fatalf("run view of a plan that lacks a section = %+v", view)
 	}
-	run = completePlanIntakeHTTP(t, h, run.ID)
-	run = completePlanDepthAtNoneHTTP(t, h, run.ID, "research")
+	requireRefused("lacks a section")
+
+	view = writePlanHTTP(t, h, run.ID, conditionstest.PlanWithTasks)
+	if !view.HumanApprovalAwaiting || len(view.BlueprintMissing) != 0 {
+		t.Fatalf("run view of a corrected plan = %+v", view)
+	}
+
 	current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get run before forcing approve", err)
-	run = *current
-
+	testutil.FailErr(t, "read run", err)
+	plan, err := h.Workflows.Blueprints.Get(ctx, proj.ID, current.BlueprintPath)
+	testutil.FailErr(t, "read plan", err)
+	folder := filepath.Dir(filepath.Join(sess.WorkspacePath, current.BlueprintPath))
+	testutil.FailErr(t, "move plan folder away", os.Rename(folder, folder+".away"))
+	testutil.FailErr(t, "block plan folder", os.WriteFile(folder, nil, 0o600))
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
-	run.CurrentPhase = "approve"
-	testutil.FailErr(t, "CommitState", h.Workflows.Manager.Store.State.CommitState(ctx, &run, sess.WorkspacePath, vars))
+	testutil.FailErr(t, "read run variables", err)
+	if approval, err := h.Workflows.Manager.Approvals.CurrentApproval(ctx, current, vars); err == nil || approval.Awaiting() {
+		t.Fatalf("approval of an unreadable plan = %+v, %v", approval, err)
+	}
+	if code, body := postApprovalHTTP(t, h, proj.ID, plan.ID, wire.BlueprintApproveRequest{
+		WorkflowRunID: run.ID, ExpectedRevision: current.Revision, ContentDigest: workflowdef.HashBlueprintContent(plan.Content),
+	}); code == http.StatusOK {
+		t.Fatalf("approved an unreadable plan: %s", body)
+	}
+	testutil.FailErr(t, "unblock plan folder", os.Remove(folder))
+	testutil.FailErr(t, "restore plan folder", os.Rename(folder+".away", folder))
 
-	plan, err := h.Workflows.Blueprints.Get(ctx, run.ProjectID, run.BlueprintPath)
-	testutil.FailErr(t, "Get plan before reject", err)
-	approveURL := "/v1/projects/" + url.PathEscape(proj.ID) + "/blueprints/" + url.PathEscape(plan.ID) + "/approve"
-	req = AuthedRequest(t, http.MethodPost, approveURL, strings.NewReader(blueprintApprovalJSON(t, run, plan.Content)))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("approve status = %d body = %s want 409", w.Code, w.Body.String())
+	if code, body := approvePlanHTTP(t, h, run.ID); code != http.StatusOK {
+		t.Fatalf("approve a corrected, readable plan = %d %s", code, body)
 	}
-	var resp wire.ErrorResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-		testutil.FailErr(t, "unmarshal approve error", err)
-	}
-	if resp.Code != "human_approval_not_ready" {
-		t.Fatalf("code = %q want human_approval_not_ready (body = %s)", resp.Code, w.Body.String())
-	}
-
-	plan, err = h.Workflows.Blueprints.Get(ctx, run.ProjectID, run.BlueprintPath)
-	testutil.FailErr(t, "Get plan after reject", err)
-	if plan.Status != wire.BlueprintStatusDraft {
-		t.Fatalf("plan status = %q want draft", plan.Status)
-	}
-	active, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get run after reject", err)
-	if active.CurrentPhase != "approve" {
-		t.Fatalf("phase = %q want approve", active.CurrentPhase)
+	current, err = h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "read approved run", err)
+	if current.CurrentPhase == "approve" {
+		t.Fatal("the approved run stayed in its approval phase")
 	}
 }
 
@@ -234,4 +245,95 @@ func blueprintApprovalJSON(t *testing.T, run wire.WorkflowRun, content string) s
 	})
 	testutil.FailErr(t, "marshal blueprint approval", err)
 	return string(raw)
+}
+
+// planAtApprovalHTTP starts a plan and moves it to its approval phase before
+// the plan is written.
+func planAtApprovalHTTP(t *testing.T, h *wiring.Harness, sess wire.Session) wire.WorkflowRun {
+	t.Helper()
+	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+sess.ID+"/workflow-runs", strings.NewReader(planStartBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Server.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("start status = %d body = %s", w.Code, w.Body.String())
+	}
+	var run wire.WorkflowRun
+	testutil.FailErr(t, "read started run", json.Unmarshal(w.Body.Bytes(), &run))
+	run = completePlanIntakeHTTP(t, h, run.ID)
+	run = completePlanDepthAtNoneHTTP(t, h, run.ID, "research")
+	current, err := h.Workflows.Manager.Store.Runs.Get(t.Context(), run.ID)
+	testutil.FailErr(t, "read run", err)
+	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+	testutil.FailErr(t, "read run variables", err)
+	manifest, err := h.Workflows.Manager.Resolver.ForRun(t.Context(), current)
+	testutil.FailErr(t, "resolve workflow", err)
+	phase, _ := manifest.PhaseByID("approve")
+	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
+	vars = runstate.StampHumanApprovalPhase(vars, phase.HumanApproval, current.BlueprintPath)
+	current.CurrentPhase = phase.ID
+	testutil.FailErr(t, "enter the approval phase", h.Workflows.Manager.Store.State.CommitState(t.Context(), current, sess.WorkspacePath, vars))
+	return *current
+}
+
+// writePlanHTTP saves the plan as Den does and returns the run view that the
+// save publishes.
+func writePlanHTTP(t *testing.T, h *wiring.Harness, runID, content string) wire.WorkflowRunUi {
+	t.Helper()
+	run, err := h.Workflows.Manager.Store.Runs.Get(t.Context(), runID)
+	testutil.FailErr(t, "read run", err)
+	plan, err := h.Workflows.Blueprints.Get(t.Context(), run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "read plan", err)
+	stream, unsubscribe, err := h.Events.Subscribe(t.Context(), events.Subscription{Project: run.ProjectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe to run updates", err)
+	defer unsubscribe()
+	body, err := json.Marshal(wire.UpdateBlueprintRequest{Content: &content})
+	testutil.FailErr(t, "encode plan", err)
+	req := AuthedRequest(t, http.MethodPatch, "/v1/projects/"+url.PathEscape(run.ProjectID)+"/blueprints/"+url.PathEscape(plan.ID), bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Server.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save plan = %d %s", w.Code, w.Body.String())
+	}
+	saved, err := h.Workflows.Blueprints.Get(t.Context(), run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "read saved plan", err)
+	for {
+		select {
+		case event := <-stream:
+			raw, err := json.Marshal(event.Data)
+			testutil.FailErr(t, "encode run event", err)
+			var update wire.WorkflowEvent
+			if json.Unmarshal(raw, &update) != nil || update.WorkflowRunID != runID || update.Run == nil || update.Run.UI == nil {
+				continue
+			}
+			if at := update.Run.UI.PlanRevisionAt; at != nil && !at.Before(saved.UpdatedAt) {
+				return *update.Run.UI
+			}
+		case <-t.Context().Done():
+			t.Fatal("saving the plan published no run view")
+		}
+	}
+}
+
+func approvePlanHTTP(t *testing.T, h *wiring.Harness, runID string) (int, string) {
+	t.Helper()
+	run, err := h.Workflows.Manager.Store.Runs.Get(t.Context(), runID)
+	testutil.FailErr(t, "read run", err)
+	plan, err := h.Workflows.Blueprints.Get(t.Context(), run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "read plan", err)
+	return postApprovalHTTP(t, h, run.ProjectID, plan.ID, wire.BlueprintApproveRequest{
+		WorkflowRunID: run.ID, ExpectedRevision: run.Revision, ContentDigest: workflowdef.HashBlueprintContent(plan.Content),
+	})
+}
+
+func postApprovalHTTP(t *testing.T, h *wiring.Harness, projectID, planID string, approval wire.BlueprintApproveRequest) (int, string) {
+	t.Helper()
+	body, err := json.Marshal(approval)
+	testutil.FailErr(t, "encode approval", err)
+	req := AuthedRequest(t, http.MethodPost, "/v1/projects/"+url.PathEscape(projectID)+"/blueprints/"+url.PathEscape(planID)+"/approve", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Server.ServeHTTP(w, req)
+	return w.Code, w.Body.String()
 }
