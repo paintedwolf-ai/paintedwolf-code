@@ -129,9 +129,18 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 
 	// 1. Edit in place keeping byte size unchanged ("AlphaOne" -> "BravoTwo", both 8 bytes).
 	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
-	waitNames("in-place edit with unchanged size", "BravoTwo", "SteadySym")
+	waitNames("in-place edit renaming symbol with unchanged size", "BravoTwo", "SteadySym")
 	if ext.count("unchanged.go") != 1 {
 		t.Fatalf("unchanged.go parsed %d times after same-size in-place edit, want 1", ext.count("unchanged.go"))
+	}
+
+	// 1b. Edit in place adding a new symbol and then removing a symbol.
+	writeInPlace(t, targetPath, "DECL function BravoTwo\nDECL function AddedNine\n")
+	waitNames("in-place edit adding new symbol", "AddedNine", "BravoTwo", "SteadySym")
+	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
+	waitNames("in-place edit removing symbol", "BravoTwo", "SteadySym")
+	if ext.count("unchanged.go") != 1 {
+		t.Fatalf("unchanged.go parsed %d times after add/remove in-place edits, want 1", ext.count("unchanged.go"))
 	}
 
 	// 2. Edit in place changing byte size.
@@ -257,15 +266,24 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 		t.Fatalf("reopen without change parsed target=%d unchanged=%d, want 0, 0", ext2.count("target.go"), ext2.count("unchanged.go"))
 	}
 
-	// Write in place with same byte length and restored mtime, reported through the real watcher.
+	// Write in place with same byte length and restored mtime (renamed symbol),
+	// then add a new symbol and remove a symbol, all through the real watcher.
 	origInfo, err := os.Lstat(targetPath)
 	testutil.FailErr(t, "lstat before restart edit", err)
 	writeInPlace(t, targetPath, "DECL function DeltaSix\n")
 	testutil.FailErr(t, "restore mtime", os.Chtimes(targetPath, origInfo.ModTime(), origInfo.ModTime()))
-	testutil.WaitFor(t, "restarted process same-time in-place edit", func() bool {
+	testutil.WaitFor(t, "restarted process renamed symbol in-place edit", func() bool {
 		return slices.Equal(query(second, ext2), []string{"DeltaSix", "SteadySym"})
 	})
+	writeInPlace(t, targetPath, "DECL function DeltaSix\nDECL function RestartNew\n")
+	testutil.WaitFor(t, "restarted process new symbol in-place edit", func() bool {
+		return slices.Equal(query(second, ext2), []string{"DeltaSix", "RestartNew", "SteadySym"})
+	})
+	writeInPlace(t, targetPath, "DECL function RestartNew\n")
+	testutil.WaitFor(t, "restarted process removed symbol in-place edit", func() bool {
+		return slices.Equal(query(second, ext2), []string{"RestartNew", "SteadySym"})
+	})
 	if ext2.count("unchanged.go") != 0 {
-		t.Fatalf("unchanged.go parsed %d times after restart edit, want 0", ext2.count("unchanged.go"))
+		t.Fatalf("unchanged.go parsed %d times after restart edits, want 0", ext2.count("unchanged.go"))
 	}
 }
