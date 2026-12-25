@@ -1,6 +1,7 @@
 package project
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -92,12 +93,12 @@ func dirIsEmpty(dir string) (bool, error) {
 // commit the old draft path unless the folder there is known to be gone or
 // empty; then the place the draft was moved to is named. The folders themselves
 // are the record. While a save goes on, they only wait for its next step.
-func leftoverDraft(p *Project) (string, error) {
+func leftoverDraft(ctx context.Context, p *Project) (string, error) {
 	if p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.CancelRequested && !p.Promotion.Outcome.StoreFailed {
 		return "", nil
 	}
 	if p.IsDraft {
-		return strandedCopy(p.Promotion), nil
+		return strandedCopy(ctx, p.Promotion), nil
 	}
 	base, err := configdir.Root()
 	if err != nil {
@@ -115,8 +116,9 @@ func leftoverDraft(p *Project) (string, error) {
 }
 
 // strandedCopy returns the prepared copy of a stopped or canceling save when it
-// may hold files the host did not write.
-func strandedCopy(promotion *Promotion) string {
+// may hold files the host did not write, reading the recorded refusal state
+// instead of re-hashing the copy on every Get/List.
+func strandedCopy(_ context.Context, promotion *Promotion) string {
 	if promotion == nil {
 		return ""
 	}
@@ -125,6 +127,9 @@ func strandedCopy(promotion *Promotion) string {
 		return ""
 	}
 	if promotion.CancelRequested {
+		return promotion.StagePath
+	}
+	if promotion.RecoveryCode == PromotionRecoveryStepFailed && stageRemovalRefused(promotion) {
 		return promotion.StagePath
 	}
 	_, reservation := os.Lstat(promotion.ReservationPath)

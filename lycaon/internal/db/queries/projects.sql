@@ -224,7 +224,7 @@ INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
     created_at, updated_at, destination_identity, cancel_requested, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '');
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, ?, 0, '');
 
 -- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,

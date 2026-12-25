@@ -197,19 +197,20 @@ INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
     created_at, updated_at, destination_identity, cancel_requested, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '')
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, ?, 0, '')
 `
 
 type CreateProjectPromotionParams struct {
-	ProjectID       string `json:"project_id"`
-	RootID          string `json:"root_id"`
-	SourcePath      string `json:"source_path"`
-	DestinationPath string `json:"destination_path"`
-	StagePath       string `json:"stage_path"`
-	ReservationPath string `json:"reservation_path"`
-	InitGit         int64  `json:"init_git"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
+	ProjectID           string `json:"project_id"`
+	RootID              string `json:"root_id"`
+	SourcePath          string `json:"source_path"`
+	DestinationPath     string `json:"destination_path"`
+	StagePath           string `json:"stage_path"`
+	ReservationPath     string `json:"reservation_path"`
+	InitGit             int64  `json:"init_git"`
+	CreatedAt           string `json:"created_at"`
+	UpdatedAt           string `json:"updated_at"`
+	DestinationIdentity string `json:"destination_identity"`
 }
 
 func (q *Queries) CreateProjectPromotion(ctx context.Context, arg CreateProjectPromotionParams) error {
@@ -223,6 +224,7 @@ func (q *Queries) CreateProjectPromotion(ctx context.Context, arg CreateProjectP
 		arg.InitGit,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.DestinationIdentity,
 	)
 	return err
 }
