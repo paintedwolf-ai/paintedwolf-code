@@ -133,7 +133,7 @@ func (s *session) deliver(ctx context.Context, to Invocation, h Handoff) (Result
 				return e
 			}
 			if target == name {
-				return dest.restoreImage(ctx, s.store.c, imageManifest{Table: name}, projected)
+				return dest.restoreTable(ctx, s.store.c, name, projected)
 			}
 			plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
 			if e == nil {
