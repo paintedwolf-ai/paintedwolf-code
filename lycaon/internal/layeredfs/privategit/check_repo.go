@@ -148,7 +148,7 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 	out, code, err := gitexec.RunTo(ctx, r.dir, args, opts, stdout)
 	if err != nil {
 		err = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
-		if errors.Is(err, exec.ErrTimeout) {
+		if errors.Is(err, context.DeadlineExceeded) {
 			return because(CauseCheckTimedOut, err)
 		}
 		return err
