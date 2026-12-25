@@ -55,6 +55,8 @@ type Opts struct {
 	// Offline refuses every Git transport, local paths included, whatever the
 	// subcommand or repository configuration.
 	Offline bool
+	// EnglishMessages keeps Git's messages untranslated, for a caller that reads one.
+	EnglishMessages bool
 }
 
 // hostConfigReader reads user transport and signing configuration.

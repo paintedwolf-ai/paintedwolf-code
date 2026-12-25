@@ -501,7 +501,7 @@ func TestGitStashPopSaysThatItAppliedAnEntryItCouldNotDrop(t *testing.T) {
 	pop := contractfixture.PostWorktreeJSON(t, srv, contractfixture.GitRepoURL(projectID, repoID, "stash"), map[string]any{"action": "pop"})
 	var refused wire.ErrorResponse
 	testutil.FailErr(t, "decode the answer", json.Unmarshal(pop.Body.Bytes(), &refused))
-	if refused.Code != wire.ApiErrorCodeGitStashFailed || refused.Details["applied"] != true {
+	if refused.Code != wire.ApiErrorCodeGitStashFailed || refused.Details["step"] != "applied" {
 		t.Fatalf("stash pop with a locked stash = %d body=%s", pop.Code, pop.Body.String())
 	}
 	text, err := os.ReadFile(readme)

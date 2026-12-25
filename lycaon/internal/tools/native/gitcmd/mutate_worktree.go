@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -30,6 +31,9 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	case "apply", "drop", "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
+		if (res.Attempted || err == nil) && (err != nil || !res.Status.Succeeded()) {
+			stateStash(tc, sub, res.Stash)
+		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	default:
 		includeUntracked := has(p.Argv, "-u")
@@ -54,6 +58,31 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	}
+}
+
+// stateStash puts what an unfinished stash command did on the call's result.
+func stateStash(tc tools.ToolContext, action string, done git.StashResult) {
+	out := tc.Effects.Out
+	if out == nil {
+		return
+	}
+	var restore []string
+	for _, command := range done.StoreCommands() {
+		// The native stash command has no store action.
+		restore = append(restore, "external -- "+command)
+	}
+	dropped, unknown := done.Step == git.StashDropped, done.Step == git.StashDropUnknown
+	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
+		"git_stash_unfinished":   true,
+		"git_stash_pop":          action == "pop",
+		"git_stash_drop":         action == "drop",
+		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
+		"git_stash_applied":      action != "drop" && (dropped || unknown || done.Step == git.StashApplied),
+		"git_stash_dropped":      dropped,
+		"git_stash_drop_unknown": unknown,
+		"git_stash_put_back":     done.PutBack,
+		"git_stash_restore":      restore,
+	}, nil)
 }
 
 func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {

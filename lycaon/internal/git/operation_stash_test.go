@@ -1,0 +1,297 @@
+//go:build integration
+
+package git
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	lyexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+)
+
+// gitStep acts before the first Git command that contains before and starts
+// later than the command of the previous step. A nil act only waits for it. An
+// error keeps the command from running.
+type gitStep struct {
+	before string
+	act    func() error
+}
+
+// operateWithSteps runs an operation with work of others between its commands.
+// The launch helper holds each Git process until its step has ended. The
+// rehearsal precedes the review, so the steps do not see it.
+func operateWithSteps(ctx context.Context, t *testing.T, dir string, req OperationRequest, steps ...gitStep) (OperationResult, error) {
+	t.Helper()
+	live := false
+	plan := lyexec.HostLaunch("git")
+	plan.RecordStart = func(pid int) error {
+		if !live || len(steps) == 0 {
+			return nil
+		}
+		command, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			t.Errorf("read the command of a Git process: %v", err)
+			return err
+		}
+		if !strings.Contains(string(command), steps[0].before) {
+			return nil
+		}
+		act := steps[0].act
+		steps = steps[1:]
+		if act == nil {
+			return nil
+		}
+		return act()
+	}
+	req.Review = func(context.Context, []OperationFile) error {
+		live = true
+		return nil
+	}
+	result, err := NewManager().Operate(gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan}), dir, req)
+	if len(steps) != 0 {
+		t.Fatalf("no command %q was run: %+v %v", steps[0].before, result, err)
+	}
+	return result, err
+}
+
+func stashPath(t *testing.T, dir, path, body string) string {
+	t.Helper()
+	operationWrite(t, dir, path, body)
+	gittest.Run(t, dir, "stash", "push", "-m", strings.TrimSpace(body), "--", path)
+	return strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "stash@{0}"))
+}
+
+func listStashes(t *testing.T, dir string) []StashEntry {
+	t.Helper()
+	entries, err := readStashes(t.Context(), dir)
+	testutil.FailErr(t, "list stashes", err)
+	return entries
+}
+
+func stashObjects(entries []StashEntry) []string {
+	oids := []string{}
+	for _, entry := range entries {
+		oids = append(oids, entry.OID)
+	}
+	return oids
+}
+
+func requireFile(t *testing.T, dir, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(dir, path))
+	testutil.FailErr(t, "read "+path, err)
+	if string(got) != want {
+		t.Fatalf("%s = %q, want %q", path, got, want)
+	}
+}
+
+// Git commands outside the host take no lease. Whatever one does to the shared
+// list, an operation takes only its own entry off it.
+func TestStashOperationKeepsWhatAnotherCommandDoesToTheList(t *testing.T) {
+	t.Parallel()
+	outside := map[string]func(t *testing.T, dir string){
+		"save":  func(t *testing.T, dir string) { stashPath(t, dir, "unrelated.txt", "outside\n") },
+		"drop":  func(t *testing.T, dir string) { gittest.Run(t, dir, "stash", "drop") },
+		"clear": func(t *testing.T, dir string) { gittest.Run(t, dir, "stash", "clear") },
+	}
+	const apply, list, drop = "stash apply", "reflog show", "stash drop"
+	// The other command acts before the last command of each sequence.
+	gaps := map[string][][]string{
+		"pop":  {{apply}, {apply, list}, {drop}},
+		"drop": {{list, list}, {drop}},
+	}
+	for action, moments := range gaps {
+		for _, gap := range moments {
+			for name, act := range outside {
+				t.Run(action+"/"+name+" before "+strings.Join(gap, " then "), func(t *testing.T) {
+					t.Parallel()
+					dir := operationFixture(t)
+					stashPath(t, dir, "unrelated.txt", "older\n")
+					own := stashPath(t, dir, "shared.txt", "stashed\n")
+					var left []StashEntry
+					var steps []gitStep
+					for _, command := range gap {
+						steps = append(steps, gitStep{before: command})
+					}
+					last := gap[len(gap)-1]
+					steps[len(steps)-1].act = func() error {
+						act(t, dir)
+						left = listStashes(t, dir)
+						return nil
+					}
+					result, err := operateWithSteps(t.Context(), t, dir, OperationRequest{Kind: "stash", Action: action, Ref: "stash@{0}"}, steps...)
+					testutil.FailErr(t, action, err)
+					want := StashResult{Step: StashDropped}
+					status := OperationCompleted
+					switch {
+					case last == drop && name == "save":
+						// Git finds the entry of the other command at the place looked up.
+						want, status = StashResult{PutBack: left[0].OID}, OperationFailed
+						if action == "pop" {
+							want.Step = StashApplied
+						}
+					case last == drop && name == "drop":
+						want.PutBack = left[0].OID
+					}
+					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || len(result.Stash.Lost) != 0 {
+						t.Fatalf("result = %s %+v, want %s %+v: %s", result.Status, result.Stash, status, want, result.Diagnostics)
+					}
+					if want.Step == StashDropped {
+						left = slices.DeleteFunc(left, func(entry StashEntry) bool { return entry.OID == own })
+					}
+					after := listStashes(t, dir)
+					if !slices.Equal(stashObjects(after), stashObjects(left)) {
+						t.Fatalf("entries = %+v, want %+v", after, left)
+					}
+					for i := range after {
+						if after[i].Subject != left[i].Subject {
+							t.Fatalf("entry %d = %+v, want the text of %+v", i, after[i], left[i])
+						}
+					}
+					if action == "pop" {
+						requireFile(t, dir, "shared.txt", "stashed\n")
+					}
+				})
+			}
+		}
+	}
+}
+
+// The result says how far the operation came, whatever failed.
+func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
+	t.Parallel()
+	pop := OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"}
+	refused := errors.New("refused")
+	cases := map[string]struct {
+		// prepare runs with the entry stashed and returns the work of others.
+		prepare func(t *testing.T, dir, own string) []gitStep
+		status  OperationStatus
+		step    StashStep
+		kept    bool
+		text    string
+	}{
+		"conflict": {
+			prepare: func(t *testing.T, dir, _ string) []gitStep {
+				operationWrite(t, dir, "shared.txt", "committed\n")
+				gittest.Run(t, dir, "commit", "-qam", "Change")
+				return nil
+			},
+			status: OperationConflicts, step: StashPartlyApplied, kept: true,
+		},
+		"an ignored file is in the way": {
+			prepare: func(t *testing.T, dir, _ string) []gitStep {
+				gittest.Run(t, dir, "stash", "pop", "--index")
+				operationWrite(t, dir, "kept.txt", "stashed\n")
+				gittest.Run(t, dir, "stash", "push", "-u")
+				operationWrite(t, dir, ".git/info/exclude", "kept.txt\n")
+				operationWrite(t, dir, "kept.txt", "ignored\n")
+				return nil
+			},
+			status: OperationFailed, step: StashPartlyApplied, kept: true, text: "stashed\n",
+		},
+		"apply never ran": {
+			prepare: func(*testing.T, string, string) []gitStep {
+				return []gitStep{{before: "stash apply", act: func() error { return refused }}}
+			},
+			status: OperationFailed, step: StashUntouched, kept: true, text: "base\n",
+		},
+		"the entry is listed twice": {
+			prepare: func(t *testing.T, dir, own string) []gitStep {
+				return []gitStep{{before: "stash apply"}, {before: "reflog show", act: func() error {
+					stashPath(t, dir, "unrelated.txt", "later\n")
+					gittest.Run(t, dir, "stash", "store", "-m", "again", own)
+					stashPath(t, dir, "unrelated.txt", "last\n")
+					return nil
+				}}}
+			},
+			status: OperationFailed, step: StashApplied, kept: true, text: "stashed\n",
+		},
+		"drop was cut off": {
+			prepare: func(*testing.T, string, string) []gitStep {
+				return []gitStep{{before: "stash drop", act: func() error { return refused }}}
+			},
+			status: OperationFailed, step: StashDropUnknown, kept: true, text: "stashed\n",
+		},
+		"a restored file is edited at once": {
+			prepare: func(t *testing.T, dir, _ string) []gitStep {
+				return []gitStep{{before: "stash drop"}, {before: "status --porcelain", act: func() error {
+					operationWrite(t, dir, "shared.txt", "edited\n")
+					return nil
+				}}}
+			},
+			status: OperationFailed, step: StashDropped, text: "edited\n",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := operationFixture(t)
+			own := stashPath(t, dir, "shared.txt", "stashed\n")
+			steps := tc.prepare(t, dir, own)
+			own = strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "stash@{0}"))
+			result, err := operateWithSteps(t.Context(), t, dir, pop, steps...)
+			testutil.FailErr(t, "pop", err)
+			if !result.Attempted || result.Status != tc.status || result.Stash.Step != tc.step || len(result.Stash.Lost) != 0 {
+				t.Fatalf("result = attempted %t, %s %+v, want %s %q: %s", result.Attempted, result.Status, result.Stash, tc.status, tc.step, result.Diagnostics)
+			}
+			if kept := slices.Contains(stashObjects(listStashes(t, dir)), own); kept != tc.kept {
+				t.Fatalf("the entry is listed: %t, want %t", kept, tc.kept)
+			}
+			if tc.text != "" {
+				requireFile(t, dir, "shared.txt", tc.text)
+			}
+		})
+	}
+}
+
+func TestStashResultStandsWhenHistoryCannotRecordIt(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	stashPath(t, dir, "shared.txt", "stashed\n")
+	unrecorded := errors.New("no history")
+	ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
+		return func(context.Context) error { return unrecorded }, nil
+	})
+	result, err := NewManager().Operate(ctx, dir, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"})
+	if !errors.Is(err, unrecorded) || result.Stash.Step != StashDropped {
+		t.Fatalf("result = %+v, err = %v", result.Stash, err)
+	}
+}
+
+// Git dropped the entry of another command, and the list cannot be written any
+// more. The commands of the result bring the entry back.
+func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	stashPath(t, dir, "shared.txt", "stashed\n")
+	lock, other := filepath.Join(dir, ".git", "refs", "stash.lock"), ""
+	result, err := operateWithSteps(t.Context(), t, dir, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"},
+		gitStep{before: "stash drop", act: func() error {
+			other = stashPath(t, dir, "unrelated.txt", "other\n")
+			return nil
+		}},
+		gitStep{before: "stash store", act: func() error { return os.WriteFile(lock, nil, 0o644) }},
+	)
+	testutil.FailErr(t, "drop", err)
+	if result.Status != OperationFailed || result.Stash.Step != StashUntouched || !slices.Equal(result.Stash.Lost, []string{other}) {
+		t.Fatalf("result = %s %+v, want %s lost", result.Status, result.Stash, other)
+	}
+	testutil.FailErr(t, "unlock the list", os.Remove(lock))
+	for _, command := range result.Stash.StoreCommands() {
+		gittest.Run(t, dir, strings.Fields(command)[1:]...)
+	}
+	if !slices.Contains(stashObjects(listStashes(t, dir)), other) {
+		t.Fatalf("%s is not listed after %q", other, result.Stash.StoreCommands())
+	}
+}

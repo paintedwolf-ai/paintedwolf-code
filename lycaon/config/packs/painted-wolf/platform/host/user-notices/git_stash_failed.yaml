@@ -3,21 +3,45 @@ notification: { tier: non_catastrophic, scope: session }
 context_schema:
   optional:
     - action
-    - applied
+    - step
+    - put_back
+    - restore
 title: Git stash did not finish
 message: >-
-  {% if applied -%}
-  Git applied the stash, but could not finish dropping its entry.
+  {% if step == "dropped" and action == "drop" -%}
+  The stash entry was dropped, but a later step failed.
+  {%- elif step == "dropped" -%}
+  The stash was applied and its entry dropped, but a later step failed.
+  {%- elif step == "drop_unknown" and action == "drop" -%}
+  Git did not say whether it dropped the stash entry.
+  {%- elif step == "drop_unknown" -%}
+  The stash was applied. Git did not say whether it dropped the entry.
+  {%- elif step == "applied" and action == "pop" -%}
+  The stash was applied, but its entry was not dropped.
+  {%- elif step == "applied" -%}
+  The stash was applied, but a later step failed.
+  {%- elif step == "partly_applied" -%}
+  The stash was not applied completely, and files may have changed. Its entry was not dropped.
   {%- elif action == "drop" -%}
-  Git could not remove the stash entry.
+  The stash entry was not dropped.
   {%- elif action == "apply" or action == "pop" -%}
-  Git could not apply the stash.
+  The stash was not applied. Its entry was not dropped.
   {%- else -%}
   Git could not save the working changes in a stash.
   {%- endif %}
+  {%- if put_back %} Git dropped the entry {{ put_back }} of another command instead. It is listed again.
+  {%- elif restore %} Entries of other commands are not listed any more.
+  {%- endif %}
 suggested_action: >-
-  {% if applied -%}
-  Do not apply it again. Check the list of stashes, and drop the entry if it is still there.
+  {% if restore %}If nobody dropped those entries on purpose, bring them back in a terminal with {{ restore }}. {% endif %}
+  {%- if step == "dropped" -%}
+  Look at the files and continue from there.
+  {%- elif step == "applied" and action == "apply" -%}
+  Do not apply it again. Look at the files and continue from there.
+  {%- elif action == "pop" and step and step != "partly_applied" -%}
+  Do not apply it again. Drop the entry if the list of stashes still shows it.
+  {%- elif step == "partly_applied" -%}
+  Resolve or undo what is in the files. Drop the entry only when nothing from it is missing.
   {%- elif action == "drop" -%}
   Check the list of stashes and the repository access, then try again.
   {%- else -%}
@@ -25,18 +49,26 @@ suggested_action: >-
   {%- endif %}
 scenarios:
   - id: save
-    vars:
-      action: push
-      applied: false
-  - id: apply
-    vars:
-      action: apply
-      applied: false
-  - id: drop
-    vars:
-      action: drop
-      applied: false
-  - id: applied_not_dropped
-    vars:
-      action: pop
-      applied: true
+    vars: { action: push }
+  - id: not_applied
+    vars: { action: apply }
+  - id: partly_applied
+    vars: { action: pop, step: partly_applied }
+  - id: applied
+    vars: { action: apply, step: applied }
+  - id: pop_not_dropped
+    vars: { action: pop, step: applied }
+  - id: pop_dropped
+    vars: { action: pop, step: dropped }
+  - id: pop_put_back
+    vars: { action: pop, step: applied, put_back: 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a }
+  - id: pop_drop_unknown
+    vars: { action: pop, step: drop_unknown }
+  - id: drop_refused
+    vars: { action: drop }
+  - id: drop_done
+    vars: { action: drop, step: dropped }
+  - id: drop_lost
+    vars: { action: drop, restore: git stash store 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a }
+  - id: drop_unknown
+    vars: { action: drop, step: drop_unknown }

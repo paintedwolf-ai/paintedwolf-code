@@ -1091,6 +1091,42 @@ host_facts:
  - name: paintedwolf.git_addressed_session_required
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_stash_applied
+   type: bool
+   observation: A git stash apply or pop put all files of the stash back.
+   diagnostic: true
+ - name: paintedwolf.git_stash_drop
+   type: bool
+   observation: The stash command is git stash drop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_drop_unknown
+   type: bool
+   observation: Git may have dropped a stash entry without naming it.
+   diagnostic: true
+ - name: paintedwolf.git_stash_dropped
+   type: bool
+   observation: The entry of the stash command is not listed any more.
+   diagnostic: true
+ - name: paintedwolf.git_stash_in_part
+   type: bool
+   observation: A git stash apply or pop failed after it changed files.
+   diagnostic: true
+ - name: paintedwolf.git_stash_pop
+   type: bool
+   observation: The stash command is git stash pop.
+   diagnostic: true
+ - name: paintedwolf.git_stash_put_back
+   type: string
+   observation: Object of the entry of another command that Git dropped instead and that is listed again.
+   diagnostic: true
+ - name: paintedwolf.git_stash_restore
+   type: list<string>
+   observation: Commands that list again the stash entries that a drop took or may have taken.
+   diagnostic: true
+ - name: paintedwolf.git_stash_unfinished
+   type: bool
+   observation: A git stash apply, pop or drop did not end as asked.
+   diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
    diagnostic: true

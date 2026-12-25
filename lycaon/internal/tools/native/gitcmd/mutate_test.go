@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -478,9 +479,14 @@ func TestStashPopReportsAnEntryItCouldNotDrop(t *testing.T) {
 	h.git("stash", "push", "-q", "-u")
 	entry := h.git("rev-parse", "stash@{0}")
 	testutil.FailErr(t, "lock the stash", os.WriteFile(filepath.Join(h.root, ".git", "refs", "stash.lock"), nil, 0o644))
+	h.tc.Effects.Out = &tools.InvocationOutput{}
 	pop := h.exec("git", "stash", "pop")
 	if pop.err != nil || pop.result.Status == 0 || pop.result.EffectCertainty != toolcontract.EffectCompleted {
 		t.Fatalf("stash pop with a locked stash: %+v %v %s", pop.result, pop.err, pop.stderr)
+	}
+	told := h.tc.Effects.Out.Facts.FeedbackFor(policycode.GitStashUnfinished).Details
+	if told["git_stash_applied"] != true || told["git_stash_dropped"] != false || told["git_stash_in_part"] != false {
+		t.Fatalf("the agent is told %+v", told)
 	}
 	_, err := os.Stat(filepath.Join(h.root, "new.txt"))
 	testutil.FailErr(t, "find the applied file", err)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -449,80 +448,5 @@ func TestOperationRefusesReplacementHistory(t *testing.T) {
 	var refusal *OperationError
 	if !errors.As(err, &refusal) || refusal.Reason != "replacement_history_unsupported" {
 		t.Fatalf("replacement history accepted: %v", err)
-	}
-}
-
-// Git commands outside the host take no lease, so an entry can move between the
-// two halves of a pop.
-func TestStashPopFindsItsEntryAfterItMoved(t *testing.T) {
-	t.Parallel()
-	dir := operationFixture(t)
-	operationWrite(t, dir, "shared.txt", "popped\n")
-	gittest.Run(t, dir, "stash", "push", "--", "shared.txt")
-	plan, err := planOperation(t.Context(), dir, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"})
-	testutil.FailErr(t, "plan pop", err)
-	operationWrite(t, dir, "unrelated.txt", "stashed later\n")
-	gittest.Run(t, dir, "stash", "push", "--", "unrelated.txt")
-	later := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "stash@{0}"))
-	out, code, err := plan.run(t.Context(), dir)
-	testutil.FailErr(t, "pop", err)
-	if code != 0 || !plan.stashApplied {
-		t.Fatalf("pop ended with %d: %s", code, out)
-	}
-	entries, err := NewManager().ListStashes(t.Context(), dir, 0, 20)
-	testutil.FailErr(t, "list", err)
-	if len(entries) != 1 || entries[0].OID != later {
-		t.Fatalf("entries after pop = %+v, want only %s", entries, later)
-	}
-}
-
-// The same stash can be listed twice. Once the entries have moved, nothing says
-// which of the two was applied.
-func TestStashPopKeepsAnEntryItCannotIdentify(t *testing.T) {
-	t.Parallel()
-	dir := operationFixture(t)
-	operationWrite(t, dir, "shared.txt", "popped\n")
-	gittest.Run(t, dir, "stash", "push", "--", "shared.txt")
-	plan, err := planOperation(t.Context(), dir, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"})
-	testutil.FailErr(t, "plan pop", err)
-	operationWrite(t, dir, "unrelated.txt", "stashed later\n")
-	gittest.Run(t, dir, "stash", "push", "--", "unrelated.txt")
-	gittest.Run(t, dir, "stash", "store", plan.stashOID)
-	operationWrite(t, dir, "unrelated.txt", "stashed last\n")
-	gittest.Run(t, dir, "stash", "push", "--", "unrelated.txt")
-	before, err := NewManager().ListStashes(t.Context(), dir, 0, 20)
-	testutil.FailErr(t, "list before pop", err)
-	if _, _, err := plan.run(t.Context(), dir); err == nil || !plan.stashApplied {
-		t.Fatalf("pop of an entry listed twice: applied=%t err=%v", plan.stashApplied, err)
-	}
-	after, err := NewManager().ListStashes(t.Context(), dir, 0, 20)
-	testutil.FailErr(t, "list after pop", err)
-	if !slices.Equal(after, before) {
-		t.Fatalf("entries after pop = %+v, want %+v", after, before)
-	}
-}
-
-// The other command stashes after the entry was looked up, so Git finds the
-// other entry at that place.
-func TestDroppingAStashPutsBackTheEntryOfAnotherCommand(t *testing.T) {
-	t.Parallel()
-	dir := operationFixture(t)
-	operationWrite(t, dir, "shared.txt", "to drop\n")
-	gittest.Run(t, dir, "stash", "push", "--", "shared.txt")
-	plan, err := planOperation(t.Context(), dir, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"})
-	testutil.FailErr(t, "plan drop", err)
-	seen, err := readStashes(t.Context(), dir)
-	testutil.FailErr(t, "look up the entry", err)
-	operationWrite(t, dir, "unrelated.txt", "someone else's work\n")
-	gittest.Run(t, dir, "stash", "push", "-m", "someone else's", "--", "unrelated.txt")
-	before, err := readStashes(t.Context(), dir)
-	testutil.FailErr(t, "list before the drop", err)
-	if out, _, err := plan.dropSelectedStash(t.Context(), dir, seen, plan.stashEntry); err == nil {
-		t.Fatalf("drop of another entry succeeded: %s", out)
-	}
-	after, err := readStashes(t.Context(), dir)
-	testutil.FailErr(t, "list after the drop", err)
-	if !slices.Equal(after, before) {
-		t.Fatalf("entries after the drop = %+v, want %+v", after, before)
 	}
 }

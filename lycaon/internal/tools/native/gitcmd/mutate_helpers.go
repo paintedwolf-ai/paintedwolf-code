@@ -20,7 +20,7 @@ import (
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		return settleGitError(err, stderr, toolcontract.EffectNone)
+		return settleGitError(err, stderr, failedEffect(res))
 	}
 	reportObjectFlow(ctx, p, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
@@ -36,11 +36,7 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	case git.OperationFailed:
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		certainty := toolcontract.EffectNone
-		if res.StashApplied {
-			certainty = toolcontract.EffectCompleted
-		}
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: failedEffect(res)}, nil
 	case git.OperationNoOp:
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)
@@ -60,6 +56,17 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	default:
 		return settleMutationError(fmt.Errorf("git operation ended with undeclared status %q", res.Status), toolcontract.EffectUnknown)
 	}
+}
+
+// failedEffect is what an operation that failed is known to have done.
+func failedEffect(res git.OperationResult) toolcontract.EffectCertainty {
+	switch res.Stash.Step {
+	case git.StashPartlyApplied, git.StashApplied, git.StashDropped:
+		return toolcontract.EffectCompleted
+	case git.StashDropUnknown:
+		return toolcontract.EffectUnknown
+	}
+	return toolcontract.EffectNone
 }
 
 func settleRestoreError(err error, stderr io.Writer) (toolcontract.ProducerResult, error) {

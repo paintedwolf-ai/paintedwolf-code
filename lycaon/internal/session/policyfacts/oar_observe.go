@@ -368,6 +368,14 @@ func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.Tool
 	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
 }
 
+// ObserveGitStashUnfinished publishes what an unfinished stash command did.
+func ObserveGitStashUnfinished(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.GitStashUnfinished) {
+		return
+	}
+	gc.PutRejectData(policycode.GitStashUnfinished.String(), raised.FeedbackFor(policycode.GitStashUnfinished).Details)
+}
+
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

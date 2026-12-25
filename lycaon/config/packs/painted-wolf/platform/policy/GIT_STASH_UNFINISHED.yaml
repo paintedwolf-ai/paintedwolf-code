@@ -1,0 +1,37 @@
+spec_version: "1.0"
+id: GIT_STASH_UNFINISHED
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command]
+requires_facts: [paintedwolf.git_stash_applied, paintedwolf.git_stash_drop, paintedwolf.git_stash_drop_unknown, paintedwolf.git_stash_dropped, paintedwolf.git_stash_in_part, paintedwolf.git_stash_pop, paintedwolf.git_stash_put_back, paintedwolf.git_stash_restore, paintedwolf.git_stash_unfinished]
+when: paintedwolf.git_stash_unfinished
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:git_stash_unfinished
+message: The stash command did not finish
+what: '{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped, but a later step failed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}Git did not say whether it dropped the stash entry.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped, but a later step failed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. Git did not say whether it dropped the entry.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
+cause: '{% if paintedwolf.git_stash_put_back %}Another command changed the stashes at that moment. Git dropped its entry {{ paintedwolf.git_stash_put_back }} instead, and that entry is listed again.{% else %}{% if paintedwolf.git_stash_restore %}Entries of other commands are not listed any more.{% else %}The error output names the step that failed.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.git_stash_restore %}Tell the user, and unless they dropped those entries on purpose, bring them back with {{ paintedwolf.git_stash_restore }}. {% endif %}{% if paintedwolf.git_stash_in_part %}Resolve or undo what is in the files. Drop the entry only when nothing from it is missing.{% else %}{% if paintedwolf.git_stash_applied %}Continue from the files as they are now.{% if paintedwolf.git_stash_pop %}{% if not paintedwolf.git_stash_dropped %} If `git stash list` still shows the entry, drop it.{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_dropped %}Continue; the entry is gone.{% else %}Find the entry with `git stash list`, and run the command again once the named cause is gone.{% endif %}{% endif %}{% endif %}'
+instead: '{% if paintedwolf.git_stash_applied %}Do not apply the stash again{% else %}Do not repeat the command unchanged{% endif %}'
+x-paintedwolf-scenarios:
+  - id: conflict
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_pop: true, git_stash_in_part: true}
+  - id: not_applied
+    vars: {tool: command, profile: implement, git_stash_unfinished: true}
+  - id: applied
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_applied: true}
+  - id: pop_not_dropped
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_pop: true, git_stash_applied: true}
+  - id: pop_dropped
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_pop: true, git_stash_applied: true, git_stash_dropped: true}
+  - id: pop_put_back
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_pop: true, git_stash_applied: true, git_stash_put_back: 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a}
+  - id: pop_drop_unknown
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_pop: true, git_stash_applied: true, git_stash_drop_unknown: true}
+  - id: drop_not_dropped
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_drop: true}
+  - id: drop_done
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_drop: true, git_stash_dropped: true}
+  - id: drop_lost
+    vars: {tool: command, profile: implement, git_stash_unfinished: true, git_stash_drop: true, git_stash_restore: ["external -- git stash store 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a"]}

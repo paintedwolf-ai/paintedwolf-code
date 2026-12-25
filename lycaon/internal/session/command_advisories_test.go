@@ -55,6 +55,19 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 	}
 }
 
+func TestAnUnfinishedStashSaysHowToBringBackALostEntry(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-stash-unfinished"}
+	const output, restore = `{"status":1}`, "external -- git stash store 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a"
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitStashUnfinished, map[string]any{
+		"git_stash_unfinished": true, "git_stash_drop": true, "git_stash_restore": []string{restore},
+	}, nil)
+	out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", map[string]any{"command": "git stash drop"}, output, 1, raised)
+	if !facts.HasCode(policycode.GitStashUnfinished) || !strings.Contains(out, restore) {
+		t.Fatalf("facts = %+v, out = %q", facts, out)
+	}
+}
+
 func outsidePathSample(p string) pythonruntime.OutsidePathSample {
 	return pythonruntime.OutsidePathSample{Path: p, PathID: sha256.Sum256([]byte(p))}
 }

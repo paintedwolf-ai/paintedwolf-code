@@ -21,9 +21,8 @@ type operationPlan struct {
 	opts     gitexec.Opts
 	stashOID string
 	// stashEntry is the reflog selector of the entry to drop.
-	stashEntry string
-	// stashApplied says that a pop has put the files of its stash back.
-	stashApplied bool
+	stashEntry  string
+	stashResult StashResult
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {
@@ -200,9 +199,12 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 
 func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error) {
 	if p.request.Kind == "stash" {
+		p.stashResult = StashResult{}
 		switch p.request.Action {
-		case "save", "apply":
+		case "save":
 			return p.runStash(ctx, dir)
+		case "apply":
+			return p.applyStash(ctx, dir)
 		case "pop":
 			return p.popStash(ctx, dir)
 		case "drop":
@@ -321,6 +323,10 @@ func readStashes(ctx context.Context, dir string, window ...string) ([]StashEntr
 		return nil
 	})
 	if err != nil {
+		// Another command can empty the list meanwhile.
+		if current, resolveErr := ResolveOptionalObject(ctx, dir, "refs/stash"); resolveErr == nil && current == "" {
+			return []StashEntry{}, nil
+		}
 		return nil, err
 	}
 	if len(fields) != 0 {

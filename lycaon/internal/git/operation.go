@@ -41,6 +41,10 @@ type OperationRequest struct {
 	BeforeWorktree func(context.Context) error
 }
 
+func (r OperationRequest) appliesStash() bool {
+	return r.Kind == "stash" && (r.Action == "apply" || r.Action == "pop")
+}
+
 // RepositoryState is observed even when Git reports a failed or partial effect.
 type RepositoryState struct {
 	Branch    string   `json:"branch"`
@@ -80,9 +84,8 @@ type OperationResult struct {
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
 	Diagnostics   string          `json:"diagnostics,omitempty"`
-	// StashApplied says that a stash pop put the files back, also when it could
-	// not drop the entry.
-	StashApplied bool `json:"-"`
+	// Stash is what a stash operation did once it was attempted.
+	Stash StashResult `json:"-"`
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.
@@ -184,7 +187,10 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	}()
 	result.Attempted = true
 	out, code, runErr := p.run(ctx, repo.Root)
-	result.ExitCode, result.StashApplied = code, p.stashApplied
+	result.ExitCode, result.Stash = code, p.stashResult
+	if p.request.appliesStash() && result.Stash.Step == StashUntouched && p.partlyApplied(repo.Root) {
+		result.Stash.Step = StashPartlyApplied
+	}
 	result.Diagnostics = string(out)
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
@@ -202,7 +208,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	result.AfterObserved = true
 	result.Status = operationStatus(result.Before, result.After, code, runErr)
 	if result.Status.Succeeded() || result.Status == OperationConflicts {
-		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.Stash != p.expectedState.Stash {
+		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || p.stashListDiffers(result.After) {
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
@@ -212,6 +218,16 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 		}
 	}
 	return result, nil
+}
+
+// stashListDiffers compares the top of the stash list with the reviewed one. An
+// operation on one entry says itself what became of it, and what another command
+// stashed meanwhile is no fault of it.
+func (p *preparedOperation) stashListDiffers(after RepositoryState) bool {
+	if p.request.Kind == "stash" && p.request.Action != "save" {
+		return false
+	}
+	return after.Stash != p.expectedState.Stash
 }
 
 func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
