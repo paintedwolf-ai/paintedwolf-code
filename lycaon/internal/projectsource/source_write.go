@@ -40,7 +40,7 @@ type SourceWriteRequest struct {
 	SessionID  string
 	Turn       int
 	// AfterStage sees each step of the replacement; its error stops it there.
-	AfterStage func(fseffect.Stage) error
+	AfterStage func(fseffect.Stage) error `json:"-"`
 }
 
 // SourceWriteResult reports a completed save.

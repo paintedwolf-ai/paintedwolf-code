@@ -68,8 +68,10 @@ func TestAChangeEndsTheMoveOfItsFileAndFollowsIt(t *testing.T) {
 		"stopped before it changed the file": {func(t *testing.T, f *movedFile) { f.stopMove(t) }, "a.txt"},
 		"done, the document not told":        {func(t *testing.T, f *movedFile) { testutil.FailErr(t, "move", f.move(t.Context())) }, "b.txt"},
 		"done after a save stopped": {func(t *testing.T, f *movedFile) {
-			ctx, resume := saveSteps()["recording the write"](t, f.agentFixture)
-			if _, err := f.service.Save(ctx, f.project, f.document.ID, "window", uuid.NewString(), "", 0, f.document.Revision); err == nil {
+			// The save records its intent, and the record of its write is refused.
+			refuseFrom, _, resume := saveWrites(t, f.agentFixture, []string{"editor_mutations"})
+			refuseFrom(2)
+			if _, err := f.service.Save(t.Context(), f.project, f.document.ID, "window", uuid.NewString(), "", 0, f.document.Revision); err == nil {
 				t.Fatal("the save did not stop")
 			}
 			resume()
