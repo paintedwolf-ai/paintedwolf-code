@@ -95,3 +95,24 @@ func launchMarkMembers(t *testing.T, cmd *exec.Cmd) []osprocess.Incarnation {
 func addressesPID(members []osprocess.Incarnation, pid int) bool {
 	return slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == pid })
 }
+
+// endByMark ends a program that has left the session of its sandboxed command.
+func endByMark(t *testing.T, want answer) (int, error) {
+	testutil.RequireConfinement(t, confine.Available())
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	cmd, reported := prepareConfinedDaemon(t, t.Context(), false)
+	mark, program := launchMark(cmd), 0
+	if want != nobody {
+		group, err := StartInOwnGroup(t.Context(), cmd)
+		testutil.FailErr(t, "start the command", err)
+		group.guard.(*unixGuard).mark = sandboxmark.Launch{} // so that this end is the only one
+		testutil.FailErr(t, "run the command", group.Wait())
+		program = waitForPIDFile(t, reported)
+	}
+	if want == couldNotLook {
+		mark = sandboxmark.At(mark.Path())
+	}
+	_, left := defaultReaperOps().endMarked(mark)
+	return program, left
+}
