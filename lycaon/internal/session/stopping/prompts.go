@@ -4,21 +4,40 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/usernotice"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Transcript keeps the text of a prompt that a stop cancels.
 type Transcript interface {
-	PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error
+	PreserveStoppedPrompt(ctx context.Context, sessionID, messageID string, inputs []promptinput.Input, notice *api.Message) error
+}
+
+// PromptNotRestoredCode is the notice of a canceled prompt whose text is lost.
+const PromptNotRestoredCode = "PROMPT_NOT_RESTORED"
+
+// NoticeCodes lists every notice a stop leaves in the chat.
+func NoticeCodes() []string { return []string{PromptNotRestoredCode} }
+
+// SetNotices binds the copy of the notices and refuses a catalog without them.
+func (m *Service) SetNotices(catalog *usernotice.Catalog) error {
+	rendered, ok := catalog.Render(PromptNotRestoredCode, nil)
+	if !ok {
+		return fmt.Errorf("stop notice %s has no visible user notice", PromptNotRestoredCode)
+	}
+	m.promptNotRestored = rendered.Message
+	return nil
 }
 
 // stoppedPrompts are the prompts that still wait after a stop, all of them
-// drafts, and those among them that the stop took back from a turn.
+// drafts, and those that the stop took back from a turn, which hold the draft.
 type stoppedPrompts struct {
 	drafts   []store.PromptSubmission
 	returned []string
@@ -26,14 +45,15 @@ type stoppedPrompts struct {
 
 // settlePrompts closes the prompts of a stopped session, so that each one's text
 // stands either in the chat or in the draft. A prompt whose turn had not opened
-// counts as still waiting.
+// counts as still waiting. After an error the open prompts stay open, for the
+// next stop or start to settle with their text.
 func (m *Service) settlePrompts(ctx context.Context, sessionID string, keepDrafts bool) (stoppedPrompts, error) {
 	kept, err := m.settleWaiting(ctx, sessionID, keepDrafts)
 	switch {
-	case submissionstate.AsksForStop(ctx, sessionID):
+	case err != nil || submissionstate.AsksForStop(ctx, sessionID):
 		return kept, err
-	case keepDrafts || err != nil:
-		return kept, errors.Join(err, m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sessionID))
+	case keepDrafts:
+		return kept, m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sessionID)
 	default:
 		return kept, m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sessionID)
 	}
@@ -41,30 +61,34 @@ func (m *Service) settlePrompts(ctx context.Context, sessionID string, keepDraft
 
 func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDrafts bool) (stoppedPrompts, error) {
 	var kept stoppedPrompts
-	returned, err := m.submissionStore.ReturnUnopenedPromptSubmissions(ctx, sessionID, func(inputJSON string) bool {
+	asked := submissionstate.AsksForStop(ctx, sessionID)
+	var err error
+	if kept.returned, err = m.submissionStore.ReturnStoppedPromptSubmissions(ctx, sessionID, func(inputJSON string) bool {
 		return keepDrafts && promptinput.JournalRidesQueue(inputJSON)
-	})
-	if err != nil {
+	}); err != nil {
 		return kept, err
 	}
 	waiting, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
 	if err != nil {
 		return kept, err
 	}
-	kept.returned = returned
 	var canceled []store.PromptSubmission
+	var errs []error
 	for i := range waiting {
 		draft, draftErr := m.drafts.WaitsAsDraft(ctx, &waiting[i])
-		if draftErr != nil {
-			return kept, draftErr
-		}
-		if keepDrafts && draft {
+		switch {
+		case draftErr != nil:
+			errs = append(errs, draftErr)
+		case keepDrafts && draft:
 			kept.drafts = append(kept.drafts, waiting[i])
-		} else {
+		case asked:
+			// Sent behind the prompt that asks for the stop, it is the next request.
+		default:
 			canceled = append(canceled, waiting[i])
+			kept.returned = slices.DeleteFunc(kept.returned, func(id string) bool { return id == waiting[i].ID })
 		}
 	}
-	if err := m.keepText(ctx, sessionID, canceled); err != nil {
+	if err := errors.Join(append(errs, m.keepText(ctx, sessionID, canceled))...); err != nil {
 		return kept, err
 	}
 	ids := make([]string, len(canceled))
@@ -75,7 +99,7 @@ func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDraft
 }
 
 // keepText stores the prompts in the chat, those of one interrupted turn as the
-// one message they were sent as.
+// one message they were sent as, and says there which text it cannot restore.
 func (m *Service) keepText(ctx context.Context, sessionID string, prompts []store.PromptSubmission) error {
 	var kept []string
 	for i := range prompts {
@@ -91,25 +115,28 @@ func (m *Service) keepText(ctx context.Context, sessionID string, prompts []stor
 		}
 		kept = append(kept, turn...)
 		var inputs []promptinput.Input
-		for j := range prompts {
-			var in promptinput.Input
-			if !slices.Contains(turn, prompts[j].ID) || in.ReadJournal(prompts[j].InputJSON) != nil {
+		var notice *api.Message
+		for _, id := range turn {
+			at := slices.IndexFunc(prompts, func(row store.PromptSubmission) bool { return row.ID == id })
+			if at < 0 {
 				continue
 			}
-			in.SubmissionID, in.AuthorPersonID = prompts[j].ID, prompts[j].SubmittedBy
+			var in promptinput.Input
+			if err := in.ReadJournal(prompts[at].InputJSON); err != nil {
+				slog.ErrorContext(ctx, "the input of a stopped prompt is unreadable, so its text is not in the chat",
+					"session_id", sessionID, "submission_id", id, "error", err)
+				notice = &api.Message{
+					Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+					Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+					Kind: api.MessageKindPromptNotRestored, HostSignalID: PromptNotRestoredCode,
+					Visibility: api.MessageVisibilityTranscript, Content: m.promptNotRestored,
+				}
+				continue
+			}
+			in.SubmissionID, in.AuthorPersonID = id, prompts[at].SubmittedBy
 			inputs = append(inputs, in)
 		}
-		if len(inputs) == 0 {
-			continue
-		}
-		in := inputs[0]
-		if len(inputs) > 1 {
-			in = promptinput.Coalesce(inputs)
-		}
-		if strings.TrimSpace(in.Text) == "" && len(in.ContentParts) == 0 && len(in.ArtifactIDs) == 0 {
-			continue
-		}
-		if err := m.transcript.PreserveAcceptedPrompt(ctx, sessionID, in); err != nil {
+		if err := m.transcript.PreserveStoppedPrompt(ctx, sessionID, turn[0], inputs, notice); err != nil {
 			return fmt.Errorf("keep the text of a stopped prompt: %w", err)
 		}
 	}
@@ -117,13 +144,13 @@ func (m *Service) keepText(ctx context.Context, sessionID string, prompts []stor
 }
 
 // settleDraft shows the prompts that still wait, or empties the draft.
-func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, waiting stoppedPrompts) {
+func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, waiting stoppedPrompts) error {
 	if m.queue == nil {
-		return
+		return nil
 	}
 	if !keep {
 		m.drafts.Publish(ctx, sessionID, m.queue.CancelAll(sessionID).Revision)
-		return
+		return nil
 	}
 	for i := range waiting.drafts {
 		row := &waiting.drafts[i]
@@ -133,5 +160,5 @@ func (m *Service) settleDraft(ctx context.Context, sessionID string, keep bool, 
 		}
 		m.queue.AppendOrdered(sessionID, row.ID, row.SubmittedBy, strings.TrimSpace(in.Text), row.AdmissionSeq, row.CreatedAt, nil)
 	}
-	m.drafts.Publish(ctx, sessionID, m.queue.ReturnTurn(sessionID, waiting.returned).Revision)
+	return m.drafts.TakeBack(ctx, sessionID, waiting.returned)
 }

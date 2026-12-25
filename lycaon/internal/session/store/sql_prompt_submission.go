@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -104,24 +105,24 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 }
 
 // OpenedReceipts lists the waiting receipts an interrupted turn or a stored
-// message opened with, the given one among them. A receipt that opened nothing
-// yet has none.
+// message opened with, in its order, the given one among them. A receipt that
+// opened nothing yet has none.
 func (sub *sqlSubmissions) OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error) {
-	receipts, err := sub.core.queries.ListRecoveringTurnReceipts(ctx, submissionID)
+	pending, err := sub.core.queries.ListPendingPromptOpenings(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("list the receipts of an interrupted turn: %w", err)
+		return nil, fmt.Errorf("list what the pending prompts opened: %w", err)
 	}
-	if len(receipts) > 0 {
-		return receipts, nil
-	}
-	_, err = sub.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: submissionID})
-	if db.IsNoRows(err) {
+	at := slices.IndexFunc(pending, func(row db.ListPendingPromptOpeningsRow) bool { return row.ID == submissionID })
+	if at < 0 || pending[at].Opening == "" {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("find the message of a prompt submission: %w", err)
+	var receipts []string
+	for _, row := range pending {
+		if row.Opening == pending[at].Opening && row.Status == string(PromptSubmissionQueued) {
+			receipts = append(receipts, row.ID)
+		}
 	}
-	return []string{submissionID}, nil
+	return receipts, nil
 }
 
 func (sub *sqlSubmissions) ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error) {

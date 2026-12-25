@@ -20,15 +20,23 @@ FROM turns
 JOIN turn_submissions ON turn_submissions.turn_id = turns.id
 WHERE turn_submissions.submission_id = ? AND turns.status = 'recovering';
 
--- An interrupted turn runs again with every receipt it opened with.
--- name: ListRecoveringTurnReceipts :many
-SELECT receipt.id
-FROM turn_submissions member
-JOIN turns ON turns.id = member.turn_id
-JOIN turn_submissions opening ON opening.turn_id = member.turn_id
-JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
-WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
-ORDER BY opening.position;
+-- What each pending prompt opened: its turn, which every message of several
+-- prompts has, or the message stored under its own id. Empty when it opened
+-- nothing yet.
+-- name: ListPendingPromptOpenings :many
+SELECT receipt.id, receipt.status, receipt.input_json,
+       CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
+       CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
+FROM prompt_submissions receipt
+LEFT JOIN turn_submissions member ON member.submission_id = receipt.id
+LEFT JOIN turns ON turns.id = member.turn_id
+LEFT JOIN messages message ON message.session_id = receipt.session_id AND message.id = receipt.id
+WHERE receipt.session_id = ? AND receipt.status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND receipt.origin = 'user'
+ORDER BY member.position, receipt.admission_seq;
 
 -- name: InsertTurn :exec
 INSERT INTO turns (

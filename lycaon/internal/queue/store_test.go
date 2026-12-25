@@ -2,6 +2,8 @@ package queue
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -210,6 +212,54 @@ func TestTakeNextTurnLinkedCoalesces(t *testing.T) {
 	testutil.FailErr(t, "take remaining turn", err)
 	if !ok || len(rest) != 1 || rest[0].Text != "c" {
 		t.Fatalf("remaining take: ok=%v items=%+v", ok, rest)
+	}
+}
+
+// Linked prompts are asked together, but a slash command always alone: whatever
+// stands beside it is a request before or after it, in the same order.
+func TestALinkedCommandIsARequestOfItsOwn(t *testing.T) {
+	texts := []string{"a", "/plan b", "c", "/exit"}
+	for _, reserve := range []bool{false, true} {
+		for n := range 4 * 4 * 4 {
+			linked := []string{texts[n%4], texts[n/4%4], texts[n/16]}
+			t.Run(fmt.Sprintf("%q reserved=%v", linked, reserve), func(t *testing.T) {
+				s := New()
+				var ids []string
+				for i, text := range linked {
+					ids = append(ids, fmt.Sprint(i))
+					appendQueueItem(s, "sess", ids[i], text)
+				}
+				_, err := s.Link("sess", s.Snapshot("sess").Revision, ids)
+				testutil.FailErr(t, "link", err)
+				var want, got [][]string
+				for _, text := range linked {
+					last := len(want) - 1
+					if last < 0 || text[0] == '/' || want[last][0][0] == '/' {
+						want = append(want, []string{text})
+					} else {
+						want[last] = append(want[last], text)
+					}
+				}
+				for len(s.Snapshot("sess").QueueItems) > 0 {
+					take := s.TakeNextTurn
+					if reserve {
+						_, err := s.RequestSend("sess", s.Snapshot("sess").Revision, commitQueueTurn)
+						testutil.FailErr(t, "reserve", err)
+						take = s.TakeSendTurn
+					}
+					items, _, err := take("sess", commitQueueTurn)
+					testutil.FailErr(t, "take", err)
+					var request []string
+					for _, item := range items {
+						request = append(request, item.Text)
+					}
+					got = append(got, request)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("requests = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
 

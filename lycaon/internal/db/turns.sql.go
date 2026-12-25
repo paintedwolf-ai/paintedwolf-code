@@ -563,30 +563,52 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 	return items, nil
 }
 
-const listRecoveringTurnReceipts = `-- name: ListRecoveringTurnReceipts :many
-SELECT receipt.id
-FROM turn_submissions member
-JOIN turns ON turns.id = member.turn_id
-JOIN turn_submissions opening ON opening.turn_id = member.turn_id
-JOIN prompt_submissions receipt ON receipt.id = opening.submission_id
-WHERE member.submission_id = ? AND turns.status = 'recovering' AND receipt.status = 'queued'
-ORDER BY opening.position
+const listPendingPromptOpenings = `-- name: ListPendingPromptOpenings :many
+SELECT receipt.id, receipt.status, receipt.input_json,
+       CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
+       CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
+FROM prompt_submissions receipt
+LEFT JOIN turn_submissions member ON member.submission_id = receipt.id
+LEFT JOIN turns ON turns.id = member.turn_id
+LEFT JOIN messages message ON message.session_id = receipt.session_id AND message.id = receipt.id
+WHERE receipt.session_id = ? AND receipt.status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND receipt.origin = 'user'
+ORDER BY member.position, receipt.admission_seq
 `
 
-// An interrupted turn runs again with every receipt it opened with.
-func (q *Queries) ListRecoveringTurnReceipts(ctx context.Context, submissionID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRecoveringTurnReceipts, submissionID)
+type ListPendingPromptOpeningsRow struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	InputJson  string `json:"input_json"`
+	Opening    string `json:"opening"`
+	TurnStatus string `json:"turn_status"`
+}
+
+// What each pending prompt opened: its turn, which every message of several
+// prompts has, or the message stored under its own id. Empty when it opened
+// nothing yet.
+func (q *Queries) ListPendingPromptOpenings(ctx context.Context, sessionID string) ([]ListPendingPromptOpeningsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingPromptOpenings, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListPendingPromptOpeningsRow
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ListPendingPromptOpeningsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.InputJson,
+			&i.Opening,
+			&i.TurnStatus,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

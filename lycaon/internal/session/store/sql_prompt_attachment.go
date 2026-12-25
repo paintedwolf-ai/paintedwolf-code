@@ -157,23 +157,34 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 	return nil
 }
 
-// ReturnUnopenedPromptSubmissions lets the prompts wait again that a stop met
-// between their claim and their turn, and returns them. When one of them holds
-// the queue, the same write stores that.
-func (sub *sqlSubmissions) ReturnUnopenedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error) {
+// ReturnStoppedPromptSubmissions lets every claimed prompt wait again that a stop
+// met before its turn was at work. It returns those that had opened nothing; the
+// others wait to run an interrupted turn again. When one of the unopened prompts
+// holds the queue, the same write stores that.
+func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error) {
 	tx, err := sub.core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin the return of stopped prompts: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := sub.core.queries.WithTx(tx)
-	rows, err := queries.ReturnUnopenedPromptSubmissions(ctx, sessionID)
+	pending, err := queries.ListPendingPromptOpenings(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("return the prompts that opened no turn: %w", err)
+		return nil, fmt.Errorf("list what the stopped prompts opened: %w", err)
 	}
-	ids, held := make([]string, len(rows)), false
-	for i, row := range rows {
-		ids[i], held = row.ID, held || holds(row.InputJson)
+	var unopened []string
+	held := false
+	for _, row := range pending {
+		if row.Status != string(PromptSubmissionRunning) || row.Opening != "" && row.TurnStatus != string(TurnStatusRecovering) {
+			continue
+		}
+		if err := queries.ReturnPromptSubmission(ctx, row.ID); err != nil {
+			return nil, fmt.Errorf("return stopped prompt %s: %w", row.ID, err)
+		}
+		if row.Opening == "" {
+			unopened = append(unopened, row.ID)
+			held = held || (holds != nil && holds(row.InputJson))
+		}
 	}
 	if held {
 		if err := queries.HoldSessionQueue(ctx, db.HoldSessionQueueParams{SessionID: sessionID, HeldBy: string(queue.HeldByStop)}); err != nil {
@@ -183,7 +194,7 @@ func (sub *sqlSubmissions) ReturnUnopenedPromptSubmissions(ctx context.Context, 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit the return of stopped prompts: %w", err)
 	}
-	return ids, nil
+	return unopened, nil
 }
 
 // QueueHeld reports whether the session's queue waits for the person.

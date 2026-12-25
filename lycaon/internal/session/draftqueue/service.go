@@ -208,6 +208,16 @@ func (m *Service) CancelSend(ctx context.Context, id string, expectedRevision ui
 	return draft, nil
 }
 
+// TakeBack makes the prompts that a stopped session had begun to send, and those
+// of a turn that never opened, ordinary drafts of the next turn.
+func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) error {
+	draft, err := m.queue.TakeBack(id, unopened, func(begun []api.QueueItem) error {
+		return m.setContinuation(context.WithoutCancel(ctx), begun, false)
+	})
+	m.Publish(ctx, id, draft.Revision)
+	return err
+}
+
 func (m *Service) setContinuation(ctx context.Context, items []api.QueueItem, continuation bool) error {
 	updates := make([]store.PromptSubmissionInputUpdate, 0, len(items))
 	for _, item := range items {
