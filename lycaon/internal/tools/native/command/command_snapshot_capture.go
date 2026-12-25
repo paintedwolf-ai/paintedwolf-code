@@ -109,6 +109,7 @@ func runCommandSnapshotCapture(
 		return RunOutcome{}, err
 	}
 	if !outcome.Finished {
+		stateSnapshotPending(tctx, envVar, outPath)
 		return outcome, nil
 	}
 	if outcome.Snapshot.ExitCode != 0 || outcome.Snapshot.TerminationReason != bgprocess.TerminationExited {
@@ -179,4 +180,18 @@ func runCommandSnapshotCapture(
 	}
 
 	return outcome, nil
+}
+
+// stateSnapshotPending records whether a still-running command has written its image.
+func stateSnapshotPending(tctx tools.ToolContext, envVar, path string) {
+	out := tctx.Effects.Out
+	if out == nil {
+		return
+	}
+	info, err := os.Stat(path)
+	out.Facts = out.Facts.WithFeedback(policycode.SnapshotPending, map[string]any{
+		"snapshot_env_var":      envVar,
+		"snapshot_path":         path,
+		"snapshot_file_present": err == nil && info.Mode().IsRegular() && info.Size() > 0,
+	}, nil)
 }
