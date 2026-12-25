@@ -13,7 +13,7 @@ import (
 const advanceProjectPromotion = `-- name: AdvanceProjectPromotion :execrows
 UPDATE project_promotions
 SET phase = ?, source_sha256 = ?, manifest_sha256 = ?, recovery_code = ?, updated_at = ?
-WHERE project_id = ? AND phase = ?
+WHERE project_id = ? AND phase = ? AND cancel_requested = 0
 `
 
 type AdvanceProjectPromotionParams struct {
@@ -80,7 +80,7 @@ func (q *Queries) ClearProjectPrimary(ctx context.Context, projectID string) err
 const commitProjectPromotion = `-- name: CommitProjectPromotion :execrows
 UPDATE project_promotions
 SET phase = 'committed', destination_identity = ?, recovery_code = '', updated_at = ?
-WHERE project_id = ? AND phase = 'installed'
+WHERE project_id = ? AND phase = 'installed' AND cancel_requested = 0
 `
 
 type CommitProjectPromotionParams struct {
@@ -196,8 +196,8 @@ const createProjectPromotion = `-- name: CreateProjectPromotion :exec
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    created_at, updated_at, destination_identity, recovery_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', '')
+    created_at, updated_at, destination_identity, cancel_requested, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', ?, ?, '', 0, '')
 `
 
 type CreateProjectPromotionParams struct {
@@ -366,7 +366,7 @@ func (q *Queries) GetProjectOutsideRootID(ctx context.Context, projectID string)
 const getProjectPromotion = `-- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, destination_identity, recovery_code
+       created_at, updated_at, destination_identity, cancel_requested, recovery_code
 FROM project_promotions
 WHERE project_id = ?
 `
@@ -388,6 +388,7 @@ func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (Pr
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DestinationIdentity,
+		&i.CancelRequested,
 		&i.RecoveryCode,
 	)
 	return i, err
@@ -635,7 +636,7 @@ func (q *Queries) ListProjectOutsideRoots(ctx context.Context) ([]ListProjectOut
 const listProjectPromotions = `-- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       created_at, updated_at, destination_identity, recovery_code
+       created_at, updated_at, destination_identity, cancel_requested, recovery_code
 FROM project_promotions
 ORDER BY created_at
 `
@@ -663,6 +664,7 @@ func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotion
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DestinationIdentity,
+			&i.CancelRequested,
 			&i.RecoveryCode,
 		); err != nil {
 			return nil, err
@@ -883,6 +885,51 @@ func (q *Queries) ReassignSessionsWorkspaceRoot(ctx context.Context, arg Reassig
 		arg.WorkspaceRootID_2,
 	)
 	return err
+}
+
+const recordProjectPromotionStop = `-- name: RecordProjectPromotionStop :execrows
+UPDATE project_promotions
+SET recovery_code = ?, updated_at = ?
+WHERE project_id = ? AND phase = ?
+`
+
+type RecordProjectPromotionStopParams struct {
+	RecoveryCode string `json:"recovery_code"`
+	UpdatedAt    string `json:"updated_at"`
+	ProjectID    string `json:"project_id"`
+	Phase        string `json:"phase"`
+}
+
+func (q *Queries) RecordProjectPromotionStop(ctx context.Context, arg RecordProjectPromotionStopParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordProjectPromotionStop,
+		arg.RecoveryCode,
+		arg.UpdatedAt,
+		arg.ProjectID,
+		arg.Phase,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const requestProjectPromotionCancel = `-- name: RequestProjectPromotionCancel :execrows
+UPDATE project_promotions
+SET cancel_requested = 1, updated_at = ?
+WHERE project_id = ? AND phase != 'committed'
+`
+
+type RequestProjectPromotionCancelParams struct {
+	UpdatedAt string `json:"updated_at"`
+	ProjectID string `json:"project_id"`
+}
+
+func (q *Queries) RequestProjectPromotionCancel(ctx context.Context, arg RequestProjectPromotionCancelParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requestProjectPromotionCancel, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setProjectCover = `-- name: SetProjectCover :exec
