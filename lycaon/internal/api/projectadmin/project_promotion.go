@@ -88,6 +88,9 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, err error) {
 	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
+		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
+			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{StoreFailed: true})
+		}
 		return nil, err
 	}
 	if before.Promotion == nil {
