@@ -141,7 +141,10 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	} else if !db.IsNoRows(decErr) {
 		return false, settlementOutcome{}, decErr
 	}
-	if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusCanceled, result.Status, false, settledMergeStatus(keptCheckpoint, alreadyOrphaned)); err != nil {
+	if err := questionledgers.RecordWorkerFinishedTx(ctx, tx, questionledgers.WorkerFinish{
+		JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusCanceled, ResultStatus: result.Status,
+		MergeStatus: settledMergeStatus(keptCheckpoint, alreadyOrphaned),
+	}); err != nil {
 		return false, settlementOutcome{}, err
 	}
 	var mergeStatus api.WorkerMergeStatus
