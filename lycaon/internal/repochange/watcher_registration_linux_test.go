@@ -141,7 +141,7 @@ func TestUnopenableRootStopsAfterOnePassAndCompletesWhenReopened(t *testing.T) {
 		t.Fatalf("coverage = %+v, want incomplete until the next reading", cov)
 	}
 
-	fixture.registry.SeedExisting(t.Context(), fixture.root, nil)
+	fixture.registry.SeedExisting(t.Context(), fixture.root, []WatchDirectory{{Path: fixture.root}})
 	fixture.waitComplete()
 	fixture.requireReported(nested)
 }
