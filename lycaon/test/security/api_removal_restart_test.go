@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -280,7 +279,12 @@ func (w *restartWorld) refuseNotice() (allow func()) {
 	w.t.Helper()
 	w.exec("refuse the notice", `CREATE TRIGGER refuse_notice BEFORE INSERT ON messages
 		WHEN NEW.session_id = '`+w.otherChat+`' BEGIN SELECT RAISE(ABORT, 'notice refused'); END`)
-	allow = sync.OnceFunc(func() { w.exec("allow the notice", `DROP TRIGGER refuse_notice`) })
+	allow = func() {
+		w.t.Helper()
+		// The context of a test has ended when its cleanup runs.
+		_, err := w.h.Store.DB().ExecContext(context.WithoutCancel(w.t.Context()), `DROP TRIGGER IF EXISTS refuse_notice`)
+		testutil.FailErr(w.t, "allow the notice", err)
+	}
 	w.t.Cleanup(allow)
 	return allow
 }
