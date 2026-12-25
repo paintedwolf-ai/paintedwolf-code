@@ -185,11 +185,12 @@ func (s *source) outputMissing(req recordrelations.Request) func(taskID string) 
 }
 
 // confinementReader reads one relation of the retained jobs. omitted counts
-// what the host saw of a job and had no room to keep.
+// what the host saw of a job and had no room to keep. A job whose text could
+// not be screened is a gap of its own.
 func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		seen, err := s.look(ctx)
-		if err := cmp.Or(err, seen.confinementErr); err != nil {
+		if err != nil {
 			return nil, nil, err
 		}
 		wanted := pinned(req, "task_id")
@@ -201,6 +202,10 @@ func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement)
 				continue
 			}
 			retained = append(retained, task.TaskID)
+			if task.Unscreened != nil {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.TaskID, Count: 1})
+				continue
+			}
 			rows = append(rows, project(task)...)
 			if count := omitted(task); count > 0 {
 				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.TaskID, Count: int64(count)})

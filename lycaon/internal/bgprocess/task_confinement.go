@@ -24,9 +24,12 @@ type TaskConfinement struct {
 	Refusals *int
 	// SettledProcesses counts processes the host ended with the job.
 	SettledProcesses int
+	// Unscreened says why the job's text could not be screened. Its text is
+	// left out then; what the host counted stands.
+	Unscreened error
 }
 
-// Confinements reads the session's retained jobs.
+// Confinements reads the session's retained jobs. It fails only when ctx ends.
 func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConfinement, error) {
 	var out []TaskConfinement
 	for _, job := range r.jobs.outputJobs(sessionID, nil) {
@@ -52,7 +55,10 @@ func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConf
 		task.Refusals, task.Report = refusals.Counted(), confinement.Report.WithSandboxRefusals(refusals)
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
 		if err := screen.confinement(ctx, &task); err != nil {
-			return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
+			}
+			task.Unscreened, task.Network, task.Report.SandboxRefusals = err, nil, nil
 		}
 		// Masking can make two rows name the same thing, so it comes first.
 		task.Network, task.Report.SandboxRefusals = foldNetwork(task.Network), foldRefusals(task.Report.SandboxRefusals)

@@ -20,8 +20,7 @@ type look struct {
 	// live has the commands this host held a job of.
 	live map[string]processruns.Live
 	// confinements is what the held commands reached and were refused.
-	confinements   []bgprocess.TaskConfinement
-	confinementErr error
+	confinements []bgprocess.TaskConfinement
 	// output is the number of the last output the statement reads.
 	output uint64
 }
@@ -60,7 +59,9 @@ func (s *source) look(ctx context.Context) (look, error) {
 	// What a command writes, reaches or is refused is whole before its end can be
 	// seen, so these follow the ends.
 	seen.output = s.Jobs.Output.LastNumber(s.SessionID)
-	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
+	if seen.confinements, err = s.Jobs.Output.Confinements(ctx, s.SessionID); err != nil {
+		return look{}, err
+	}
 	// A running command's number is that of the rows read here.
 	for i := range seen.details {
 		if d := &seen.details[i]; d.EndedAt == nil {

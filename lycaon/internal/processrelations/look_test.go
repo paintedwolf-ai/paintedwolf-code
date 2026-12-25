@@ -12,8 +12,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -151,6 +154,71 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 	rows, _, err := readers.SandboxRefusals(statement, recordrelations.Request{})
 	if err != nil || len(details) != 1 || details[0].Refusals == nil || *details[0].Refusals != int64(len(rows)) || len(rows) == 0 {
 		t.Fatalf("details = %+v, rows = %+v, err = %v", details, rows, err)
+	}
+}
+
+// A command whose text cannot be screened yet hides its own rows and says so.
+// Both commands' numbers of refusals and the other's rows stand.
+func TestACommandThatCannotBeScreenedHidesOnlyItsOwnRows(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	f.jobs.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, func(_ context.Context, _, root string) error {
+		if root == "locked" {
+			return errors.New("protected values are locked")
+		}
+		return nil
+	}))
+	release := make(chan struct{})
+	defer close(release)
+	start := func(root string) string {
+		task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+			SessionID: "session", RootSessionID: root, ProjectID: testdbseed.DefaultProjectID, CommandLine: "make",
+			Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+				<-release
+				return bgprocess.ProgramJobResult{}, nil
+			},
+		})
+		testutil.FailErr(t, "start program", err)
+		f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
+			Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
+			Lease: &stageLease{refusals: refused(2), hosts: []confine.EgressHost{{Host: "a.example", Port: 443, Allowed: true, Attempts: 1}}},
+		})
+		return task
+	}
+	locked, open := start("locked"), start("open")
+	readers := f.readers("session")
+	details, gaps, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
+	if err != nil || len(details) != 2 || len(gaps) != 0 {
+		t.Fatalf("details = %+v, gaps = %+v, err = %v", details, gaps, err)
+	}
+	for _, row := range details {
+		if row.Refusals == nil || *row.Refusals != 2 {
+			t.Errorf("refusals of %s = %v, want 2", row.Id, row.Refusals)
+		}
+	}
+	for name, rows := range map[recordrelations.Name]int{recordrelations.Network: 1, recordrelations.Confinement: 1, recordrelations.SandboxRefusals: 2, recordrelations.Output: 0} {
+		for _, asked := range []string{"", locked, open} {
+			req := recordrelations.Request{Equal: map[string]any{}}
+			if asked != "" {
+				req.Equal["task_id"] = asked
+			}
+			got, gaps, err := readers.Read(t.Context(), name, req)
+			testutil.FailErr(t, string(name), err)
+			want, hidden := rows, 0
+			if asked == locked {
+				want = 0
+			}
+			if asked != open && rows > 0 {
+				hidden = 1
+			}
+			if len(got) != want || len(gaps) != hidden {
+				t.Errorf("%s of %q: %d rows and gaps %+v, want %d rows and %d gap", name, asked, len(got), gaps, want, hidden)
+			}
+			for _, gap := range gaps {
+				if gap.Subject != locked {
+					t.Errorf("%s names %q, want %q", name, gap.Subject, locked)
+				}
+			}
+		}
 	}
 }
 
