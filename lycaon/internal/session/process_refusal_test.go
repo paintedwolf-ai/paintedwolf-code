@@ -821,7 +821,7 @@ func TestRefusalWhileFirstIsStagedStaysUnshownUntilLaterDelivery(t *testing.T) {
 					mu.Unlock()
 					return accepted
 				},
-				Completed: func(cctx context.Context, completion bgprocess.Completion) {
+				Complete: func(cctx context.Context, completion bgprocess.Completion) {
 					mgr.Processes.HandleCommandCompletion(cctx, completion)
 					completedCount.Add(1)
 				},
