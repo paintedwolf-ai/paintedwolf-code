@@ -64,7 +64,7 @@ describe("createQueueController with real store and queue actions", () => {
           return { queue_items: [], hold: entry.hold || entry.arranging, sending: false, revision: entry.revision };
         }
         if (body.expected_revision !== entry.revision) {
-          throw new LycaonApiError(409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT, "stale revision");
+          throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
         }
         if (body.op === "hold") {
           entry.hold = Boolean(body.hold);
