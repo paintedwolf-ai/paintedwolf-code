@@ -24,9 +24,11 @@ import (
 type readStateWorker struct {
 	id, child string
 	actor     workerrecords.Actor
-	job       string
-	jobs      int
-	sent      map[int64]*readStateMessage
+	// coord is the chat that started the worker.
+	coord workerrecords.Actor
+	job   string
+	jobs  int
+	sent  map[int64]*readStateMessage
 }
 
 type readStateMessage struct {
@@ -48,46 +50,62 @@ func (m readStateMessage) state() string {
 	return "unread"
 }
 
-// readStateWorld is one coordinator with its workers, their store and what the
-// generated steps did to each message.
+// readStateWorld is one chat with its workers, one of which has a worker of its
+// own, their store and what the generated steps did to each message.
 type readStateWorld struct {
-	t           *testing.T
-	db          *db.Store
-	store       *workerrecords.Store
-	rng         *rand.Rand
-	clock       time.Time
-	step        int
-	coord, host workerrecords.Actor
-	workers     []*readStateWorker
+	t       *testing.T
+	db      *db.Store
+	store   *workerrecords.Store
+	rng     *rand.Rand
+	clock   time.Time
+	step    int
+	coord   workerrecords.Actor
+	workers []*readStateWorker
 
 	// states and laterOpenings count what the relations showed.
 	states        map[string]int
 	laterOpenings int
 	// unsettledQueries counts the queries that changed no message.
 	unsettledQueries int
+	// nestedQueries counts the queries by which a worker read its own worker.
+	nestedQueries int
 }
 
 func newReadStateWorld(t *testing.T) *readStateWorld {
 	t.Helper()
 	w := &readStateWorld{t: t, db: testdbfixture.Open(t, "read-state.db"), rng: rand.New(rand.NewPCG(43, 13)),
 		clock: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC), states: map[string]int{},
-		coord: workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-coord"},
-		host:  workerrecords.Actor{SessionID: "sess-coord", Role: workerrecords.RoleHost, PrincipalID: "settlement"}}
+		coord: coordinating("sess-coord")}
 	testdbseed.InsertSession(t, w.db, "sess-coord", testdbseed.DefaultProjectID)
 	w.store = workerrecords.New(w.db)
-	for i := range 3 {
-		child := fmt.Sprintf("sess-child-%d", i)
-		testdbseed.InsertChildSession(t, w.db, child, "sess-coord")
-		made, err := w.store.CreateWorker(t.Context(), w.coord, workerrecords.Op{ID: "create-" + child}, workerrecords.WorkerSpec{
+	for i, parent := range []string{"sess-coord", "sess-coord", "sess-coord", "sess-child-0"} {
+		child, coord := fmt.Sprintf("sess-child-%d", i), coordinating(parent)
+		testdbseed.InsertChildSession(t, w.db, child, parent)
+		made, err := w.store.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-" + child}, workerrecords.WorkerSpec{
 			Name: child, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
 		})
 		testutil.FailErr(t, "create worker", err)
-		worker := &readStateWorker{id: made.WorkerID, child: child, sent: map[int64]*readStateMessage{},
+		worker := &readStateWorker{id: made.WorkerID, child: child, coord: coord, sent: map[int64]*readStateMessage{},
 			actor: workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child}}
 		w.workers = append(w.workers, worker)
 		w.admit(worker)
 	}
 	return w
+}
+
+func coordinating(session string) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: session, Role: workerrecords.RoleCoordinator, PrincipalID: session}
+}
+
+// own are the workers that the main chat started.
+func (w *readStateWorld) own() []*readStateWorker {
+	var out []*readStateWorker
+	for _, worker := range w.workers {
+		if worker.coord == w.coord {
+			out = append(out, worker)
+		}
+	}
+	return out
 }
 
 func (w *readStateWorld) admit(worker *readStateWorker) {
@@ -97,12 +115,13 @@ func (w *readStateWorld) admit(worker *readStateWorker) {
 	worker.job = fmt.Sprintf("%s-job-%d", worker.child, worker.jobs)
 	_, err := w.db.ExecContext(ctx, `INSERT INTO worker_jobs (
 		id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-	) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'pending', 'p', 'b', ?)`, worker.job, testdbseed.DefaultProjectID, worker.child, timelayout.Format(w.clock))
+	) VALUES (?, ?, ?, ?, 'implementer', 'pending', 'p', 'b', ?)`, worker.job, testdbseed.DefaultProjectID, worker.coord.SessionID, worker.child, timelayout.Format(w.clock))
 	testutil.FailErr(w.t, "insert job", err)
 	tx, err := w.db.BeginTx(ctx, nil)
 	testutil.FailErr(w.t, "begin admit", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = w.store.AdmitRoundTx(ctx, tx, w.host, "admit-"+worker.job, worker.id, workerrecords.RoundSpec{
+	host := workerrecords.Actor{SessionID: worker.coord.SessionID, Role: workerrecords.RoleHost, PrincipalID: "settlement"}
+	_, err = w.store.AdmitRoundTx(ctx, tx, host, "admit-"+worker.job, worker.id, workerrecords.RoundSpec{
 		JobID: worker.job, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local",
 	})
 	testutil.FailErr(w.t, "admit "+worker.job, err)
@@ -113,7 +132,7 @@ func (w *readStateWorld) admit(worker *readStateWorker) {
 func (w *readStateWorld) roster() appWorkerRosterSource {
 	return appWorkerRosterSource{rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, _ string) ([]api.BoardWorker, error) {
 		var out []api.BoardWorker
-		for _, worker := range w.workers {
+		for _, worker := range w.own() {
 			unread, err := w.store.Messages.UnreadCoordinatorCount(ctx, w.coord, worker.id)
 			if err != nil {
 				return nil, err
@@ -177,20 +196,24 @@ func (w *readStateWorld) act() {
 	}
 }
 
-// query reads a message in a command's output, whole or screened, as the
-// coordinator or as the message's worker. It settles only what the coordinator
-// receives; an instruction waits for its worker's round.
+// query reads a message in a command's output, whole or screened, in the chat
+// that started its worker or in any other. It settles only what the first one
+// receives as a coordinator; an instruction waits for its worker's round.
 func (w *readStateWorld) query(worker *readStateWorker, seq int64) {
 	w.t.Helper()
 	delivery := &workermessaging.Delivery{Records: w.store}
-	m, session, outcome := worker.sent[seq], worker.child, assembly.MessageQueried
+	m, session, outcome := worker.sent[seq], worker.coord.SessionID, assembly.MessageQueried
 	if w.rng.IntN(2) == 0 {
-		session = w.coord.SessionID
+		others := []string{w.coord.SessionID}
+		for _, other := range w.workers {
+			others = append(others, other.child)
+		}
+		session = others[w.rng.IntN(len(others))]
 	}
 	if w.rng.IntN(2) == 0 {
 		outcome = assembly.MessageScreened
 	}
-	settles := session == w.coord.SessionID && m.toCoordinator && m.readAt == ""
+	settles := session == worker.coord.SessionID && m.toCoordinator && m.readAt == ""
 	unread, err := delivery.Unread(w.t.Context(), session, []api.CommandMessageRead{{WorkerID: worker.id, Round: m.round, Seq: seq}})
 	testutil.FailErr(w.t, "unread", err)
 	if (len(unread) == 1) != settles {
@@ -198,6 +221,9 @@ func (w *readStateWorld) query(worker *readStateWorker, seq int64) {
 	}
 	err = delivery.CommitMessages(w.t.Context(), session, "answer", []assembly.PendingMessageRead{{WorkerID: worker.id, Seq: seq, Recipient: inject.RecipientCoordinator, Outcome: outcome}})
 	testutil.FailErr(w.t, "commit query", err)
+	if settles && worker.coord != w.coord {
+		w.nestedQueries++
+	}
 	switch {
 	case !settles:
 		w.unsettledQueries++
@@ -219,7 +245,7 @@ func (w *readStateWorld) send(worker *readStateWorker, seqs []int64) {
 	w.t.Helper()
 	toCoordinator := w.rng.IntN(2) == 0
 	spec := workerrecords.MessageSpec{Body: fmt.Sprintf("message %d", w.step), NeedsReply: toCoordinator && w.rng.IntN(2) == 0}
-	sender := w.coord
+	sender := worker.coord
 	if toCoordinator {
 		sender = worker.actor
 	} else {
@@ -238,7 +264,7 @@ func (w *readStateWorld) send(worker *readStateWorker, seqs []int64) {
 
 func (w *readStateWorld) recipient(worker *readStateWorker, seq int64) workerrecords.Actor {
 	if worker.sent[seq].toCoordinator {
-		return w.coord
+		return worker.coord
 	}
 	return worker.actor
 }
@@ -260,14 +286,14 @@ func (w *readStateWorld) block(worker *readStateWorker, seq int64) {
 	worker.sent[seq].blocked = true
 }
 
-// check compares the relations with the messages for the coordinator and for
-// each worker, which sees only itself.
+// check compares the relations with the messages of the main chat's own workers,
+// for that chat and for each of them, which sees itself.
 func (w *readStateWorld) check() {
 	w.t.Helper()
 	openings := w.openings()
 	deps := coordinationrecords.Deps{SessionID: "sess-coord", RootSessionID: "sess-coord", Workers: w.roster()}
-	w.checkReader("coordinator", deps, w.workers, openings)
-	for _, worker := range w.workers {
+	w.checkReader("coordinator", deps, w.own(), openings)
+	for _, worker := range w.own() {
 		deps.SessionID, deps.IsWorker, deps.WorkerID = worker.child, true, worker.id
 		w.checkReader(worker.child, deps, []*readStateWorker{worker}, openings)
 	}
@@ -348,14 +374,15 @@ func (w *readStateWorld) checkRow(name string, row recordrelations.WorkerRoundsR
 // For every reader of a generated topology the read columns of worker_rounds
 // and the message counts of workers equal what was sent, read, blocked,
 // opened and answered, and unread rows are exactly the outstanding messages.
-// A query settles only messages that its reader receives as a coordinator.
+// A query settles only messages that its reader receives as a coordinator, at
+// every depth.
 func TestReadStateRelationsAgreeWithTheStoreForEveryReader(t *testing.T) {
 	w := newReadStateWorld(t)
-	for w.step = 1; w.step <= 160; w.step++ {
+	for w.step = 1; w.step <= 320; w.step++ {
 		w.act()
 		w.check()
 	}
-	if w.states["unread"] == 0 || w.states["read"] == 0 || w.states["blocked"] == 0 || w.laterOpenings == 0 || w.unsettledQueries == 0 {
-		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times, %d queries without effect", w.states, w.laterOpenings, w.unsettledQueries)
+	if w.states["unread"] == 0 || w.states["read"] == 0 || w.states["blocked"] == 0 || w.laterOpenings == 0 || w.unsettledQueries == 0 || w.nestedQueries == 0 {
+		t.Fatalf("generated sequence never reached every state: %v, opened in a later round %d times, %d queries without effect, %d of a worker for its own worker", w.states, w.laterOpenings, w.unsettledQueries, w.nestedQueries)
 	}
 }

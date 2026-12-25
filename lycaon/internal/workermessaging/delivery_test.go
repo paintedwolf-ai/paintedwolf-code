@@ -246,6 +246,7 @@ func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
 		{WorkerID: own.WorkerID, Seq: report.Seq, Recipient: inject.RecipientCoordinator, Outcome: assembly.MessageQueried},
 		{WorkerID: f.workerID, Seq: instruction.Seq, Recipient: inject.RecipientWorker, Outcome: assembly.MessagePresented},
 	}
+	kept := 0
 	for refused := range received {
 		_, err := f.db.ExecContext(t.Context(), `DELETE FROM worker_message_reads`)
 		testutil.FailErr(t, "forget the reads", err)
@@ -262,13 +263,29 @@ func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
 		if _, read := reads[missing.seq]; read {
 			t.Errorf("the refused %s read stands: %+v", refused, reads)
 		}
+		first := map[workerrecords.ReadSource]workerrecords.MessageRead{}
+		for source, message := range received {
+			reads, err := f.records.Messages.Reads(t.Context(), message.actor, message.worker, "child")
+			testutil.FailErr(t, "reads of the first answer", err)
+			if read, ok := reads[message.seq]; ok {
+				first[source] = read
+				kept++
+			}
+		}
 		testutil.FailErr(t, "record the next answer", f.delivery.CommitMessages(t.Context(), "child", "second", pending))
 		for source, message := range received {
 			reads, err := f.records.Messages.Reads(t.Context(), message.actor, message.worker, "child")
 			testutil.FailErr(t, "reads", err)
-			if got := reads[message.seq].Source; got != source {
-				t.Errorf("after a refused %s read, message %d was read by %q, want %q", refused, message.seq, got, source)
+			got := reads[message.seq]
+			if got.Source != source {
+				t.Errorf("after a refused %s read, message %d was read by %q, want %q", refused, message.seq, got.Source, source)
+			}
+			if was, ok := first[source]; ok && got != was {
+				t.Errorf("the next answer changed the read %+v to %+v", was, got)
 			}
 		}
+	}
+	if kept == 0 {
+		t.Error("no answer was recorded in part")
 	}
 }

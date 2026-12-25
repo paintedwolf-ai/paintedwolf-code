@@ -162,7 +162,7 @@ func AdmissionRefused(err error) bool {
 }
 
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
-	w, err := admissionWorker(ctx, q, actor, workerID)
+	w, err := coordinatorWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -273,26 +273,6 @@ func jobEnded(job db.WorkerJobs) bool {
 	case api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting:
 	}
 	return job.CancelRequestedAt.Valid
-}
-
-func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
-	if actor.Role == RoleHost {
-		w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
-		if db.IsNoRows(err) {
-			return db.Workers{}, ErrWorkerNotFound
-		}
-		if err != nil {
-			return db.Workers{}, err
-		}
-		if w.SessionID != actor.SessionID {
-			return db.Workers{}, ErrWorkerNotFound
-		}
-		if w.ClosedAt.Valid {
-			return db.Workers{}, ErrWorkerClosed
-		}
-		return w, nil
-	}
-	return coordinatorWorker(ctx, q, actor, workerID)
 }
 
 func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (string, error) {

@@ -396,10 +396,13 @@ func (s *Store) Discard(ctx context.Context, actor Actor, created Op, workerID s
 	return tx.Commit()
 }
 
-// Self returns the worker whose child session the actor runs in.
+// Self returns the worker that the actor is.
 func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
+	}
+	if actor.Role != RoleWorker {
+		return Worker{}, ErrWorkerNotFound
 	}
 	w, err := s.q.GetWorkerByChildSession(ctx, nullString(actor.SessionID))
 	if db.IsNoRows(err) {

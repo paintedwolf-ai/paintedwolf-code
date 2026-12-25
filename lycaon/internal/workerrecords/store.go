@@ -267,7 +267,8 @@ func coordinatorWorkerAnyState(ctx context.Context, q *db.Queries, actor Actor, 
 	return w, nil
 }
 
-// coordinatorWorker returns an open worker for its coordinator.
+// coordinatorWorker returns an open worker for its coordinator, or for the host
+// that settles its rounds.
 func coordinatorWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
 	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {

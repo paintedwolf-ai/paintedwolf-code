@@ -151,8 +151,11 @@ func TestCrossSessionDenial(t *testing.T) {
 	if self.ID != w.WorkerID {
 		t.Fatalf("self = %+v", self)
 	}
-	_, err = f.store.Self(t.Context(), f.coord)
-	wantErr(t, "coordinator is no worker", err, workerrecords.ErrWorkerNotFound)
+	coordinating := workerrecords.Actor{SessionID: child.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: child.PrincipalID}
+	for _, actor := range []workerrecords.Actor{f.coord, coordinating} {
+		_, err = f.store.Self(t.Context(), actor)
+		wantErr(t, "coordinator is no worker", err, workerrecords.ErrWorkerNotFound)
+	}
 
 	// The worker's own session may message its coordinator but not act for it.
 	_, err = f.store.AppendMessage(t.Context(), child, op("c-msg"), w.WorkerID, workerrecords.MessageSpec{Body: "note"})
