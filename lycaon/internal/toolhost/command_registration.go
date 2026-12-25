@@ -413,13 +413,9 @@ func buildPortablePythonRequest(
 	}
 	editorBridge := newEditorDocumentsBridge(tc)
 
-	var workspaceHelp func(context.Context, string, string) (string, error)
-	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
-		workspaceHelp = renderWorkspaceHelp
-	}
 	http.Tool = tc
 	return portablepython.ToolRequest{
-		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool), Help: workspaceHelp},
+		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool), Help: databaseHelp(tc.Host.Databases)},
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,

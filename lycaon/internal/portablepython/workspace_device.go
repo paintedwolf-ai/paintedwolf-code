@@ -22,7 +22,8 @@ type DatabaseAccess struct {
 	// Open admits the databases for one execution. A failure is the Fault of
 	// what it returns.
 	Open func(ctx context.Context, execution string) Databases
-	// Help describes how to connect to one of them.
+	// Help describes how to connect to one of them. It is empty for a database
+	// this run cannot open now.
 	Help func(ctx context.Context, namespace, basename string) (string, error)
 }
 
