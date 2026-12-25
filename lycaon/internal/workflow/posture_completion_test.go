@@ -98,6 +98,11 @@ func TestChildTerminalRestoresParentPosture(t *testing.T) {
 			testutil.FailErr(t, "start parent", err)
 			child, err := mgr.Children.InvokeChild(t.Context(), parent.ID, workflowdef.InvokeWorkflowSpec{WorkflowID: childManifest.ID, Version: childManifest.Version, Blueprint: workflowdef.ChildBlueprintNone})
 			testutil.FailErr(t, "start child", err)
+			// The chat goes on with the parent as soon as the child has ended.
+			mgr.Recovery.Busy = func(ctx context.Context, _ string) (bool, error) {
+				ended, err := mgr.Store.Runs.Get(ctx, child.ID)
+				return err == nil && ended.Status.IsTerminal(), err
+			}
 			finishPostureJourney(t, mgr, child, mode)
 			sess, err := sessions.Sessions.Get(t.Context(), "sess-1")
 			testutil.FailErr(t, "read resumed parent posture", err)

@@ -180,13 +180,13 @@ func TestARunKeepsGoingWhileItsChatHasWorkLeft(t *testing.T) {
 	const at = "2026-01-02T03:04:05Z"
 	for name, left := range map[string]struct{ insert, settle string }{
 		"a wait": {
-			insert: `INSERT INTO wait_leases (id, session_id, project_id, tool_call_id, profile_id, status, created_at, updated_at)
-				VALUES ('left', ?1, ?2, 'call', 'plan', 'armed', ?3, ?3)`,
+			insert: `INSERT INTO wait_leases (id, session_id, project_id, tool_call_id, profile_id, status, until_complete, conditions_json, created_at, updated_at)
+				VALUES ('left', ?1, ?2, 'call', 'plan', 'armed', 0, '[]', ?3, ?3)`,
 			settle: `UPDATE wait_leases SET status = 'canceled'`,
 		},
 		"a wait that ended but was not told": {
-			insert: `INSERT INTO wait_leases (id, session_id, project_id, tool_call_id, profile_id, status, created_at, updated_at)
-				VALUES ('left', ?1, ?2, 'call', 'plan', 'resolved', ?3, ?3)`,
+			insert: `INSERT INTO wait_leases (id, session_id, project_id, tool_call_id, profile_id, status, until_complete, conditions_json, created_at, updated_at)
+				VALUES ('left', ?1, ?2, 'call', 'plan', 'resolved', 0, '[]', ?3, ?3)`,
 			settle: `UPDATE wait_leases SET resume_delivered_at = '` + at + `'`,
 		},
 		"a message": {

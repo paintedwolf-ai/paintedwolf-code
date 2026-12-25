@@ -108,10 +108,11 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 	if m == nil || m.Runs == nil {
 		return nil
 	}
-	if goesOn, err := m.sessionGoesOn(ctx, sessionID); err != nil || goesOn {
-		return err
-	}
 	for {
+		// A parent runs again once its child ended, and may have work from that end.
+		if goesOn, err := m.sessionGoesOn(ctx, sessionID); err != nil || goesOn {
+			return err
+		}
 		runs, err := m.Runs.ListBySession(ctx, sessionID, 32, []api.WorkflowRunStatus{api.WorkflowRunStatusRunning})
 		if err != nil {
 			return err
@@ -125,7 +126,6 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 				unsettled = append(unsettled, fmt.Errorf("workflow run %s: %w", runs[i].ID, err))
 			}
 		}
-		// A parent runs again once its child ended.
 		if !ended {
 			return errors.Join(unsettled...)
 		}
