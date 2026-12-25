@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -437,7 +438,7 @@ func flushBackingState(c *Core) error {
 		hookErr := runJournalSyncHook(c, "dirty_backing:"+p)
 		f, openErr := os.Open(p)
 		if openErr != nil {
-			if errors.Is(openErr, os.ErrNotExist) {
+			if _, dirErr := os.Lstat(filepath.Dir(p)); errors.Is(openErr, os.ErrNotExist) && dirErr == nil {
 				flushErr = errors.Join(flushErr, hookErr)
 				if hookErr == nil {
 					flushedOK[p] = dirtyGenSnap[p]

@@ -497,8 +497,14 @@ func (s *Service) classifyLaneState(
 	if branchRoot != "" && !volumePresent(branchRoot) {
 		return StateVolumeUnavailable, ""
 	}
-	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
-		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+	if branchRoot != "" {
+		present, err := workspace.BranchTreePresent(branchRoot)
+		if err != nil {
+			return StateVolumeUnavailable, ""
+		}
+		if present {
+			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
+		}
 	}
 	if worker.BranchRecoverable(bindingTask) {
 		return StateCleared, ""

@@ -113,7 +113,7 @@ func TestBackupCarriesAPlacedUnsealedTreeToItsLogicalAddress(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(tree, "pkg", "alias.go")); err != nil || target != "edit.go" {
 		t.Fatalf("restored link = %q, %v", target, err)
 	}
-	if !workspace.BranchTreePresent(tree) {
+	if !treePresent(t, tree) {
 		t.Fatal("the real layout record did not travel with the tree")
 	}
 	var baselineID string
@@ -155,4 +155,12 @@ func TestRecoveryPointLeavesAPlacedTreeWhereItIs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(job.tree, "pkg", "edit.go")); err != nil {
 		t.Fatalf("placed tree changed: %v", err)
 	}
+}
+
+// treePresent reads whether a branch's tree is there.
+func treePresent(t *testing.T, root string) bool {
+	t.Helper()
+	present, err := workspace.BranchTreePresent(root)
+	testutil.FailErr(t, "look for the tree", err)
+	return present
 }

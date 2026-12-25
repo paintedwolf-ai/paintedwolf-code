@@ -17,7 +17,7 @@ import (
 
 // SandboxSettler proves nothing recorded can still reach a worker's data. An error
 // keeps the sandbox, and the settler retains the state a later retry resumes from.
-type SandboxSettler func(ctx context.Context, jobID, root string) error
+type SandboxSettler func(ctx context.Context, root string) error
 
 // ReconcileStaleSandboxes removes branch trees whose directory name current state does not
 // retain, settling each one first. A blocked candidate is kept and reported; the rest proceed.
@@ -143,7 +143,7 @@ func reconcileStaleSandboxCandidate(
 
 func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) error {
 	if settle != nil {
-		if err := settle(ctx, jobID, root); err != nil {
+		if err := settle(ctx, root); err != nil {
 			return fmt.Errorf("settle worker %s before removal: %w", jobID, err)
 		}
 	}

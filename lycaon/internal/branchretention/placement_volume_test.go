@@ -39,8 +39,8 @@ func TestRetentionAndInventoryFindABranchOnAnotherVolume(t *testing.T) {
 	volume.Eject(t)
 	deps := Deps{
 		BranchRoot: branchRoot,
-		Jobs: func(context.Context) (map[string]JobState, error) {
-			return map[string]JobState{"job": {Sealed: true}}, nil
+		Sealed: func(context.Context) (map[string]bool, error) {
+			return map[string]bool{"job": true}, nil
 		},
 		Evict: workspace.EvictJobTree,
 		Now:   time.Now,

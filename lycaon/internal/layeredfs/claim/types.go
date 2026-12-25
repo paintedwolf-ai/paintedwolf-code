@@ -146,14 +146,12 @@ type ClaimMaterialization struct {
 	Progress func(adapter.MaterializeProgress)
 }
 
-// ClaimHooks groups the retention, confinement, private-git, barrier and fault-injection services.
+// ClaimHooks groups the retention, confinement, private-git and fault-injection services.
 type ClaimHooks struct {
 	Retention RetentionRegistrar
 	// VerifyConfinement is required for a mounted view: nothing else establishes enforcement.
 	VerifyConfinement ConfinementValidator
 	PrivateGit        *privategit.Manager
-	Quiesce           func(ctx context.Context, viewID string) error
-	FlushClient       func(ctx context.Context, viewID string) error
 	Observations      layeredfs.ObservationSink
 	Fault             FaultHook
 }

@@ -154,6 +154,8 @@ type branchViewState struct {
 	views     []*adapter.PreparedView
 	// writers records processes for a mounted view, whose settlement names them.
 	writers *recovery.Coordinator
+	// servedBy is the manager whose engine serves the views.
+	servedBy *Manager
 }
 
 // Filesystem supplies effects for workspace placement and preparation.
@@ -242,6 +244,7 @@ func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySele
 	st := branchViewState{
 		selection: sel,
 		views:     append([]*adapter.PreparedView(nil), views...),
+		servedBy:  m,
 	}
 	if sel.Facts.PreparationKind == adapter.PreparationMounted {
 		st.writers = m.recovery
@@ -261,6 +264,28 @@ func (m *Manager) lookupBranchViews(branchRoot string) (WorkspaceStrategySelecti
 		return WorkspaceStrategySelection{}, nil, false
 	}
 	return st.selection, st.views[0], true
+}
+
+// branchViewServed reports whether an engine in this process serves a branch's view from the storage
+// it was opened on. A drive that was pulled out and came back holds the branch without its mount.
+func branchViewServed(branchRoot string) bool {
+	raw, ok := sharedBranchViews.Load(filepath.Clean(branchRoot))
+	if !ok {
+		return false
+	}
+	st := raw.(branchViewState)
+	return len(st.views) > 0 && st.views[0] != nil && st.views[0].Core != nil && st.views[0].Core.BackingCurrent()
+}
+
+// dropUnservedViews forgets the views an earlier engine in this process recorded under this
+// manager's branch root. That engine has stopped, so nothing serves them.
+func (m *Manager) dropUnservedViews() {
+	sharedBranchViews.Range(func(key, raw any) bool {
+		if st := raw.(branchViewState); st.servedBy != nil && st.servedBy != m && st.servedBy.branchRoot == m.branchRoot {
+			sharedBranchViews.Delete(key)
+		}
+		return true
+	})
 }
 
 // forgetBranchViews drops the record of views a claim settlement already released.
@@ -355,7 +380,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 	}
 	viewID := strings.TrimSpace(meta.PreparedViewID)
 	if viewID == "" {
-		viewID = jobIDForBranch(clean)
+		viewID = BranchName(clean)
 	}
 	return nil, *meta.AdapterFacts, viewID, true
 }

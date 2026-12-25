@@ -146,3 +146,53 @@ func TestRoundsWithoutChangesDoNotHideARejection(t *testing.T) {
 		t.Fatalf("a rejected lane was kept: %+v", sel)
 	}
 }
+
+// A lost lane is replaced once from what it held, and a later landing or rejection of its result
+// still switches the new one.
+func TestALostLaneIsReplacedFromWhatItHeld(t *testing.T) {
+	write := workerlane.Assignment{Write: true}
+	for state, from := range map[string]string{"": "cp-job-1", workerrecords.ChangeShelved: "cp-job-1", workerrecords.ChangeRejected: ""} {
+		t.Run("change="+state, func(t *testing.T) {
+			f := newRoundFixture(t)
+			prepare := func(job string) workerlane.Binding {
+				t.Helper()
+				binding, err := f.lanes.Admit(t.Context(), workerlane.Request{
+					Actor: f.actor, Op: workerrecords.Op{ID: "lane:" + job}, WorkerID: f.workerID, Facts: f.facts(t, fakeState{}, write),
+				})
+				testutil.FailErr(t, "prepare the lane of "+job, err)
+				return binding
+			}
+			set := func(state string) {
+				t.Helper()
+				change := workerrecords.Change{State: state}
+				if state == workerrecords.ChangeShelved {
+					change.ShelveReason = "later"
+				}
+				_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "set-" + state}, "result-1", change)
+				testutil.FailErr(t, "decide on the result", err)
+			}
+			if state != "" {
+				set(state)
+			}
+			held := prepare("job-2")
+			f.ws.lost = map[string]bool{held.Root: true}
+			created := len(f.ws.created)
+
+			// The round that prepared the lost lane prepares its replacement as the same operation.
+			replaced := prepare("job-2")
+			if replaced.Root == held.Root || len(f.ws.created) != created+1 || f.ws.created[created].parent != from {
+				t.Fatalf("lane after the loss = %+v, created %+v", replaced, f.ws.created)
+			}
+			if again := prepare("job-3"); again.Root != replaced.Root {
+				t.Fatalf("the lane moved again: %+v", again)
+			}
+			if state == workerrecords.ChangeRejected {
+				return
+			}
+			set(workerrecords.ChangeRejected)
+			if reset := prepare("job-4"); reset.Root == replaced.Root || reset.Action != workerlane.ActionReset {
+				t.Fatalf("a rejected result stayed in the new lane: %+v", reset)
+			}
+		})
+	}
+}

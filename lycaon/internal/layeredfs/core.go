@@ -93,6 +93,38 @@ func (b *backingWorkspace) unpark() error {
 	return nil
 }
 
+// current reports whether the backing directories are still the ones this workspace opened. A volume
+// that left, also one that came back since, answers false.
+func (b *backingWorkspace) current() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	held := b.parkedAs
+	if !b.parked {
+		for i, f := range []*os.File{b.workDirFile, b.baseDirFile, b.journalDirFile} {
+			if f == nil {
+				return false
+			}
+			info, err := f.Stat()
+			if err != nil {
+				return false
+			}
+			held[i] = info
+		}
+	}
+	for i, dir := range []string{b.workDir, b.baseDir, b.journalDir} {
+		info, err := os.Lstat(dir)
+		if err != nil || held[i] == nil || !os.SameFile(info, held[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// BackingCurrent reports whether the view can still reach the storage it was opened on.
+func (c *Core) BackingCurrent() bool {
+	return c.backing.current()
+}
+
 type rootTable struct {
 	specs        []RootSpec
 	byID         map[string]RootSpec

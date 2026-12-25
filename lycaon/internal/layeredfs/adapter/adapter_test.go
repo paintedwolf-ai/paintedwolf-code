@@ -163,7 +163,9 @@ func TestMountedFixturePrepareCommandAccessBarrierAndRelease(t *testing.T) {
 		},
 	})
 
+	held := func(context.Context, string) error { return nil }
 	view, err := adp.Prepare(ctx, adapter.PrepareRequest{
+		QuiesceHook: held, FlushClientHook: held,
 		ViewID:     "view-mounted-1",
 		RuntimeDir: filepath.Join(tmp, "runtime"),
 		Grants: []adapter.RootGrant{

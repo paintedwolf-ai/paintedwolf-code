@@ -75,12 +75,16 @@ type engineFixture struct {
 	dataRoot  string
 	project   string
 	script    *connectionScript
-	writeHook func(dir, name string, raw []byte) error
-	faults    recovery.FaultInjector
-	engine    *Runtime
-	views     *adapter.ActiveViewRegistry
+	// recoveries settles the mounts an earlier engine left; nil means script.
+	recoveries map[adapter.AdapterID]adapter.ConnectionRecovery
+	writeHook  func(dir, name string, raw []byte) error
+	faults     recovery.FaultInjector
+	engine     *Runtime
+	views      *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
+	// files is how the engine copies files; a test with a second volume sets it.
+	files workspace.Filesystem
 }
 
 func newEngineFixture(t *testing.T) *engineFixture {
@@ -106,6 +110,10 @@ func newEngineFixtureOn(t *testing.T, database *db.Store) *engineFixture {
 
 func (f *engineFixture) boot() *Runtime {
 	f.t.Helper()
+	recoveries := f.recoveries
+	if recoveries == nil {
+		recoveries = map[adapter.AdapterID]adapter.ConnectionRecovery{adapter.AdapterFUSELinux: f.script}
+	}
 	engine := New(f.database, nil, worker.WorkersConfig{})
 	engine.BranchRoot = enginepaths.WorkerBranchesRootUnder(f.dataRoot)
 	root := enginepaths.WorkerRecoveryRootUnder(f.stateRoot)
@@ -114,7 +122,7 @@ func (f *engineFixture) boot() *Runtime {
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, CurrentBootID: "test-boot",
 		ProcessCtrl:     recovery.RecordedProcessController{},
-		MountReconciler: recovery.ConnectionReconciler{Recoveries: map[adapter.AdapterID]adapter.ConnectionRecovery{adapter.AdapterFUSELinux: f.script}},
+		MountReconciler: recovery.ConnectionReconciler{Recoveries: recoveries},
 		WriteHook:       f.writeHook,
 		FaultInjector:   f.faults,
 	})
@@ -132,18 +140,24 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.views = selector.Registry
-	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
+	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, f.files).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
 
 // mountedSelector makes the ordinary claim path prepare a mounted view without a kernel mount.
 func mountedSelector() *adapter.Selector {
+	return mountedSelectorReleasing(nil)
+}
+
+// mountedSelectorReleasing also decides whether a view's mount can be released.
+func mountedSelectorReleasing(unmount func(context.Context, string, string) error) *adapter.Selector {
 	mounted := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterFUSELinux, TargetOS: runtime.GOOS,
 		MountProbeFn: func(context.Context, string, string) (adapter.ReasonCode, string, error) {
 			return adapter.ReasonNone, "", nil
 		},
-		MountViewFn: func(context.Context, string, []adapter.PreparedRoot) error { return nil },
+		MountViewFn:   func(context.Context, string, []adapter.PreparedRoot) error { return nil },
+		UnmountViewFn: unmount,
 	})
 	selector := adapter.NewSelector(runtime.GOOS, mounted, mounted, adapter.NewEagerCopyAdapter())
 	selector.BudgetFor = adaptertest.ZeroBudget

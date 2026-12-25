@@ -38,9 +38,9 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 
 	var settledMu sync.Mutex
 	settled := map[string]int{}
-	settle := func(_ context.Context, jobID, _ string) error {
+	settle := func(_ context.Context, root string) error {
 		settledMu.Lock()
-		settled[jobID]++
+		settled[workspace.BranchName(root)]++
 		settledMu.Unlock()
 		return nil
 	}
