@@ -74,7 +74,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		if err != nil || sess == nil {
 			return nil, err
 		}
-		return deps.Sessions.Manager.Scope.Roots(ctx, sess)
+		return deps.Sessions.Manager.Workspace.Roots(ctx, sess)
 	})
 
 	r.Cancel = &worker.CancelService{

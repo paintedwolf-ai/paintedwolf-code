@@ -285,7 +285,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			if err != nil || sess == nil {
 				return nil, err
 			}
-			return b.sessions.Manager.Scope.Roots(ctx, sess)
+			return b.sessions.Manager.Workspace.Roots(ctx, sess)
 		},
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
