@@ -41,27 +41,29 @@ describe("host contract compatibility", () => {
 });
 
 describe("host generation", () => {
+  const note = (info = testHostInfo()) => noteHostInfo(info, {});
+
   it("does not treat the first handshake as a host change", () => {
     resetHostIdentityForTest();
-    expect(noteHostInfo(testHostInfo())).toEqual({ hostChanged: false, compatible: true });
+    expect(note()).toEqual({ hostChanged: false, compatible: true });
   });
 
   it("does not treat the same install after a restart as a host change", () => {
     resetHostIdentityForTest();
-    noteHostInfo(testHostInfo());
-    expect(noteHostInfo(testHostInfo({ product_version: "9.9.9" })).hostChanged).toBe(false);
+    note();
+    expect(note(testHostInfo({ product_version: "9.9.9" })).hostChanged).toBe(false);
   });
 
   it("signals rehydration when a different install answers", () => {
     resetHostIdentityForTest();
-    noteHostInfo(testHostInfo());
-    expect(noteHostInfo(testHostInfo({ host_id: OTHER_HOST_ID })).hostChanged).toBe(true);
-    expect(noteHostInfo(testHostInfo({ host_id: OTHER_HOST_ID })).hostChanged).toBe(false);
+    note();
+    expect(note(testHostInfo({ host_id: OTHER_HOST_ID })).hostChanged).toBe(true);
+    expect(note(testHostInfo({ host_id: OTHER_HOST_ID })).hostChanged).toBe(false);
   });
 
   it("reports a major mismatch without hiding the host change", () => {
     resetHostIdentityForTest(testHostInfo());
-    expect(noteHostInfo(testHostInfo({ host_id: OTHER_HOST_ID, contract_version: "3.0.0" })))
+    expect(note(testHostInfo({ host_id: OTHER_HOST_ID, contract_version: "3.0.0" })))
       .toEqual({ hostChanged: true, compatible: false });
   });
 });
