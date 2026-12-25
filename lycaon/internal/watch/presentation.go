@@ -94,6 +94,19 @@ func claimPresentationTx(ctx context.Context, tx *sql.Tx, now time.Time, owner O
 		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
 		owner.SessionID, scope, occurrenceID).Scan(&existingID, &existingKind, &existingState, &existingReceipt)
 	if errors.Is(err, sql.ErrNoRows) {
+		transferredKick := false
+		if kind != ClaimFallbackKick && scope != "session" {
+			res, delErr := tx.ExecContext(ctx, `DELETE FROM watch_presentation_claims
+				WHERE session_id = ? AND destination_scope = 'session'
+				  AND producer_occurrence_id = ? AND claim_kind = ? AND state = 'queued'`,
+				owner.SessionID, occurrenceID, string(ClaimFallbackKick))
+			if delErr != nil {
+				return PresentationDecision{}, delErr
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				transferredKick = true
+			}
+		}
 		claimID := uuid.NewString()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_presentation_claims
 			(claim_id, session_id, worker_job_id, destination_scope, producer_occurrence_id, claim_kind, state, receipt_id, created_at)
@@ -102,7 +115,7 @@ func claimPresentationTx(ctx context.Context, tx *sql.Tx, now time.Time, owner O
 			string(kind), desiredState, strings.TrimSpace(receiptID), nowStr); err != nil {
 			return PresentationDecision{}, err
 		}
-		return PresentationDecision{Granted: true}, nil
+		return PresentationDecision{Granted: true, TransferredKick: transferredKick}, nil
 	}
 	if err != nil {
 		return PresentationDecision{}, err
