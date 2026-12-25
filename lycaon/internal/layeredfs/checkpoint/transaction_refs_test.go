@@ -137,7 +137,7 @@ func TestSecondaryRootRefImportDistinguishesMissingFolderFromNonGitDir(t *testin
 		primary := t.TempDir()
 		missingSecond := filepath.Join(t.TempDir(), "missing-second")
 		roots := map[string]string{"primary": primary, "second": missingSecond}
-		store, err := OpenStore(filepath.Join(t.TempDir(), "store"))
+		store, err := NewStore(filepath.Join(t.TempDir(), "store"))
 		testutil.FailErr(t, "store", err)
 		secondOID, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", "second"), "blob", []byte("second root object"))
 		testutil.FailErr(t, "second object", err)
@@ -166,7 +166,7 @@ func TestSecondaryRootRefImportDistinguishesMissingFolderFromNonGitDir(t *testin
 		primary := t.TempDir()
 		plain := t.TempDir()
 		roots := map[string]string{"primary": primary, "plain": plain}
-		store, err := OpenStore(filepath.Join(t.TempDir(), "store"))
+		store, err := NewStore(filepath.Join(t.TempDir(), "store"))
 		testutil.FailErr(t, "store", err)
 		plainOID, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", "plain"), "blob", []byte("no repository here"))
 		testutil.FailErr(t, "plain object", err)

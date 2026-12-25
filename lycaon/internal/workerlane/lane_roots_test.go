@@ -15,7 +15,6 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 	ctx := t.Context()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
-	rootsA := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: dirA, IsPrimary: true}}
 	rootsB := []projectroot.RootRef{{ID: "r1", Label: "repo", Path: dirB, IsPrimary: true}}
 
 	t.Run("refreshed_landed_lane_for_A_switches_to_new_lane_for_B", func(t *testing.T) {

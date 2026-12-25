@@ -165,11 +165,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
 		if taskScope.Mode == api.TaskScopeModeWrite {
-			var priorPtr *api.WorkerTask
-			if hasPrior {
-				priorPtr = &prior
-			}
-			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, priorPtr, tctx.Source.Roots); err != nil {
+			if err := checkLaneWorkspaceForNextRound(ctx, deps, coordinatorActor(tctx), w, prior, tctx.Source.Roots); err != nil {
 				return "", "", err
 			}
 		}
@@ -352,7 +348,7 @@ func checkLaneWorkspaceForNextRound(
 	if deps.Ops == nil || deps.Ops.Reader.Records == nil || len(roots) == 0 {
 		return nil
 	}
-	latest, hadLane, err := deps.Ops.Reader.Records.LatestPreparation(ctx, actor, w.WorkerID)
+	latest, hadLane, err := deps.Ops.Reader.Records.LatestPreparation(ctx, actor, w.ID)
 	if err != nil || !hadLane || strings.TrimSpace(latest.PreparationRef) == "" {
 		return nil
 	}
@@ -362,7 +358,7 @@ func checkLaneWorkspaceForNextRound(
 	}
 	unsettled := prior != nil && prior.MergeStatus == api.WorkerMergeStatusPending
 	if !unsettled {
-		if _, disp, hasRes, err := deps.Ops.Reader.Records.LatestSettledResult(ctx, actor, w.WorkerID); err == nil && hasRes {
+		if _, disp, hasRes, err := deps.Ops.Reader.Records.LatestSettledResult(ctx, actor, w.ID); err == nil && hasRes {
 			switch disp.ChangeState {
 			case "", "none", "landed", "rejected":
 			default:
