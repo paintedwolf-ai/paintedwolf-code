@@ -86,6 +86,9 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
             'complete', 'open'
             -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
+        OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
+            AND (NOT json_valid(upstream.scope_json)
+                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'))
         OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
@@ -142,6 +145,9 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
             'complete', 'open'
             -- codegen:WorkerSummaryStatus.satisfies_dependents:end
           )
+        OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
+            AND (NOT json_valid(upstream.scope_json)
+                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'))
         OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
@@ -461,7 +467,11 @@ WHERE (
         'complete', 'failed', 'canceled'
         -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision')
+    (status = 'held' AND (
+        (result_json IS NOT NULL AND result_json != ''
+         AND (NOT json_valid(result_json) OR CASE WHEN json_valid(result_json) THEN json_type(result_json) END != 'object'))
+        OR CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision'
+    ))
 )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -486,7 +496,11 @@ WHERE project_id = sqlc.arg(project_id)
       'complete', 'failed', 'canceled'
       -- codegen:WorkerStatus.terminal:end
     ) OR
-    (status = 'held' AND CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision')
+    (status = 'held' AND (
+        (result_json IS NOT NULL AND result_json != ''
+         AND (NOT json_valid(result_json) OR CASE WHEN json_valid(result_json) THEN json_type(result_json) END != 'object'))
+        OR CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.status') END = 'needs_decision'
+    ))
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_outcome_deliveries delivery
@@ -694,11 +708,13 @@ WHERE consumer.status = 'pending' AND (
         -- codegen:WorkerStatus.unsuccessful:end
     ) OR
     (upstream.status = 'complete' AND (
-      COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
+      ((upstream.result_json IS NULL OR upstream.result_json = ''
+        OR (json_valid(upstream.result_json) AND CASE WHEN json_valid(upstream.result_json) THEN json_type(upstream.result_json) END = 'object'))
+       AND COALESCE(CASE WHEN json_valid(upstream.result_json) THEN json_extract(upstream.result_json, '$.status') END, '') NOT IN (
           -- codegen:WorkerSummaryStatus.satisfies_dependents:start
           'complete', 'open'
           -- codegen:WorkerSummaryStatus.satisfies_dependents:end
-        ) OR
+        )) OR
       (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END = 'write' AND upstream.merge_status IN (
           -- codegen:WorkerMergeStatus.unlanded:start
           'orphaned', 'rejected', 'aborted'
@@ -742,10 +758,26 @@ FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id 
 WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
+-- name: ListUnreadablePrerequisiteProducers :many
+SELECT DISTINCT upstream.id
+FROM worker_prerequisites dependency
+JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
+JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
+WHERE consumer.status = 'pending'
+  AND upstream.status = 'complete'
+  AND (
+    (upstream.result_json IS NOT NULL AND upstream.result_json != ''
+     AND (NOT json_valid(upstream.result_json) OR CASE WHEN json_valid(upstream.result_json) THEN json_type(upstream.result_json) END != 'object'))
+    OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
+        AND (NOT json_valid(upstream.scope_json) OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'))
+  )
+ORDER BY upstream.id;
+
 -- name: LatestAcceptedWorkerReport :one
 SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
+  AND json_valid(m.tool_result_json)
   AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
   AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
   AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id

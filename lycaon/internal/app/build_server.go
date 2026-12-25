@@ -454,8 +454,9 @@ func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
 			}
 			return out, err
 		},
-		Jobs:   b.workerRuntime.Queue,
-		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
+		Unreadable: queries.ListUnreadablePrerequisiteProducers,
+		Jobs:       b.workerRuntime.Queue,
+		Notify:     b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,20 +21,40 @@ type BlockedPrerequisite struct {
 // prerequisite it waits on can no longer be met. The job keeps waiting until
 // the coordinator starts a replacement or withdraws it.
 type BlockedPrerequisites struct {
-	List func(ctx context.Context) ([]BlockedPrerequisite, error)
-	Jobs interface {
+	List       func(ctx context.Context) ([]BlockedPrerequisite, error)
+	Unreadable func(ctx context.Context) ([]string, error)
+	Jobs       interface {
 		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
 
-	mu     sync.Mutex
-	raised map[string]bool
+	mu      sync.Mutex
+	raised  map[string]bool
+	damaged db.DamagedRows
 }
 
-// Check raises a notice for each newly blocked waiting job.
+// Check raises a notice for each newly blocked waiting job and names
+// prerequisite producers whose stored fields cannot be read.
 func (b *BlockedPrerequisites) Check(ctx context.Context) {
 	if b == nil || b.List == nil || b.Notify == nil {
 		return
+	}
+	if b.Unreadable != nil {
+		if unreadable, err := b.Unreadable(ctx); err != nil {
+			workerPollerLog.Warn("list unreadable prerequisite producers", "error", err)
+		} else {
+			for _, producerID := range unreadable {
+				var readErr error
+				if b.Jobs != nil {
+					_, _, readErr = b.Jobs.ReadTask(ctx, producerID)
+				}
+				if readErr == nil {
+					readErr = db.ErrDamaged
+				}
+				b.damaged.LeaveOut(ctx, producerID, "a prerequisite worker job cannot be read and is left out until it is repaired",
+					"job_id", producerID, "error", readErr)
+			}
+		}
 	}
 	blocked, err := b.List(ctx)
 	if err != nil {
@@ -43,6 +64,19 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 	for _, p := range blocked {
 		if !b.first(p.ConsumerJobID) {
 			continue
+		}
+		if b.Jobs != nil && strings.TrimSpace(p.ProducerJobID) != "" {
+			if _, _, err := b.Jobs.ReadTask(ctx, p.ProducerJobID); err != nil {
+				b.forget(p.ConsumerJobID)
+				if db.IsDamaged(err) {
+					b.damaged.LeaveOut(ctx, p.ProducerJobID, "a prerequisite worker job cannot be read and is left out until it is repaired",
+						"job_id", p.ProducerJobID, "consumer_job_id", p.ConsumerJobID, "error", err)
+					continue
+				}
+				workerPollerLog.Warn("read blocked prerequisite producer", "job_id", p.ProducerJobID, "error", err)
+				continue
+			}
+			b.damaged.Read(p.ProducerJobID)
 		}
 		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
 		if err != nil {
