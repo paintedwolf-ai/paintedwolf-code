@@ -175,13 +175,22 @@ func originPipeFromReader(r io.Reader) originPipeReader {
 	return nil
 }
 
-// countingStreamWriter records whether a producer wrote to its stream.
+// countingStreamWriter records whether a producer wrote to its stream and
+// forwards read origins to an output pipe before bytes reach a concurrent
+// downstream stage.
 type countingStreamWriter struct {
-	w     io.Writer
-	bytes atomic.Int64
+	w       io.Writer
+	bytes   atomic.Int64
+	pipe    originPipeWriter
+	tracker *opProvenanceTracker
 }
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
+		if urls := c.tracker.contentOrigins(); len(urls) > 0 {
+			c.pipe.AddOrigins(urls)
+		}
+	}
 	n, err := c.w.Write(p)
 	if n > 0 {
 		c.bytes.Add(int64(n))
@@ -205,8 +214,8 @@ func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSou
 }
 
 // countProducerStream returns the producer's writer over sink and its count.
-func countProducerStream(sink io.Writer) (io.Writer, *countingStreamWriter) {
-	counter := &countingStreamWriter{w: nonNilWriter(sink)}
+func countProducerStream(sink io.Writer, pipe originPipeWriter, tracker *opProvenanceTracker) (io.Writer, *countingStreamWriter) {
+	counter := &countingStreamWriter{w: nonNilWriter(sink), pipe: pipe, tracker: tracker}
 	if mappings, ok := counter.w.(commandprogram.SourceMappingRecorder); ok {
 		return countingMappedWriter{counter: counter, mappings: mappings}, counter
 	}

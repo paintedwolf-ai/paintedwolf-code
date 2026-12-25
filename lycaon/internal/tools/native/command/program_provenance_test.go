@@ -367,6 +367,30 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 	}
 }
 
+func TestCountingStreamWriterPropagatesPipeOriginsBeforeFinish(t *testing.T) {
+	const first = "https://first.example/page"
+	run := &programRun{}
+	pipe := &fakeOriginPipe{}
+	upstream := run.beginOpTracker()
+	upstream.addOrigins([]string{first})
+
+	var buf strings.Builder
+	streams, finish := run.wrapProducerStreams(t.Context(), upstream, outputStreamClass{pipe: pipe}, outputStreamClass{}, commandprogram.Streams{
+		Output: &buf,
+	})
+	if _, err := streams.Output.Write([]byte("line1\n")); err != nil {
+		t.Fatalf("write to piped stream: %v", err)
+	}
+
+	// Downstream observes the pipe before upstream finishes (concurrent pipeline / early exit).
+	downstream := run.beginOpTracker()
+	downstream.setInputPipe(pipe)
+	if got := downstream.contentOrigins(); !slices.Equal(got, []string{first}) {
+		t.Fatalf("downstream origins before upstream finish = %v, want [%s]", got, first)
+	}
+	finish()
+}
+
 type fakeOriginPipe struct {
 	urls []string
 }

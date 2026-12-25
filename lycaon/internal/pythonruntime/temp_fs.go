@@ -264,6 +264,13 @@ func (f *ConfinedTempFS) remove(p string, folder bool) experimentalsys.Errno {
 	if err := f.root.Remove(filepath.FromSlash(rel)); err != nil {
 		return osErrToSysErrno(err)
 	}
+	f.mu.Lock()
+	for hf := range f.openFiles {
+		if hf.rel == rel || (folder && strings.HasPrefix(hf.rel, rel+"/")) {
+			hf.rel = ""
+		}
+	}
+	f.mu.Unlock()
 	if f.Files != nil {
 		f.Files.Removed(rel, folder)
 	}
@@ -294,10 +301,13 @@ func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
 	}
 	f.mu.Lock()
 	for hf := range f.openFiles {
-		if hf.rel == src {
+		switch {
+		case hf.rel == src:
 			hf.rel = dst
-		} else if rest, ok := strings.CutPrefix(hf.rel, src+"/"); ok {
-			hf.rel = dst + "/" + rest
+		case strings.HasPrefix(hf.rel, src+"/"):
+			hf.rel = dst + strings.TrimPrefix(hf.rel, src)
+		case src != dst && (hf.rel == dst || strings.HasPrefix(hf.rel, dst+"/")):
+			hf.rel = ""
 		}
 	}
 	f.mu.Unlock()
@@ -478,7 +488,9 @@ func (hf *confinedTempFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	}
 	n, err := hf.f.Write(buf)
 	if n > 0 && hf.fs.Files != nil {
-		hf.fs.Files.Changed(hf.currentRel(), false)
+		if rel := hf.currentRel(); rel != "" {
+			hf.fs.Files.Changed(rel, false)
+		}
 	}
 	return n, osErrToSysErrno(err)
 }
@@ -489,7 +501,9 @@ func (hf *confinedTempFile) Pwrite(buf []byte, off int64) (int, experimentalsys.
 	}
 	n, err := hf.f.WriteAt(buf, off)
 	if n > 0 && hf.fs.Files != nil {
-		hf.fs.Files.Changed(hf.currentRel(), false)
+		if rel := hf.currentRel(); rel != "" {
+			hf.fs.Files.Changed(rel, false)
+		}
 	}
 	return n, osErrToSysErrno(err)
 }
@@ -509,7 +523,9 @@ func (hf *confinedTempFile) Truncate(size int64) experimentalsys.Errno {
 	}
 	err := hf.f.Truncate(size)
 	if err == nil && hf.fs.Files != nil {
-		hf.fs.Files.Changed(hf.currentRel(), size == 0)
+		if rel := hf.currentRel(); rel != "" {
+			hf.fs.Files.Changed(rel, size == 0)
+		}
 	}
 	return osErrToSysErrno(err)
 }
@@ -534,7 +550,11 @@ func (hf *confinedTempFile) Utimens(atim, mtim int64) experimentalsys.Errno {
 	if err != nil {
 		return osErrToSysErrno(err)
 	}
-	relOS := filepath.FromSlash(hf.currentRel())
+	rel := hf.currentRel()
+	if rel == "" {
+		return experimentalsys.ENOENT
+	}
+	relOS := filepath.FromSlash(rel)
 	curInfo, err := hf.fs.root.Lstat(relOS)
 	if err != nil {
 		return osErrToSysErrno(err)

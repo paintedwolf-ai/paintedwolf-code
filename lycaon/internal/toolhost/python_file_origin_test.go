@@ -74,6 +74,14 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 			`d = os.environ['scratch'] + '/.tmp/'; os.makedirs(d + 'd1', exist_ok=True); f = open(d + 'd1/a', 'w'); os.rename(d + 'd1/a', d + 'd1/b'); os.rename(d + 'd1', d + 'd2'); f.write(open('page.txt').read()); f.close()`,
 			map[string]string{"@scratch/.tmp/d2/b": pageURL, "@scratch/.tmp/d1/a": ""},
 		},
+		"rename then append": {
+			`os.rename('page.txt', 'moved.txt'); open('moved.txt', 'a').write('extra')`,
+			map[string]string{"page.txt": "", "moved.txt": pageURL},
+		},
+		"rename then read then write": {
+			`os.rename('page.txt', 'moved.txt'); open('copy.txt', 'w').write(open('moved.txt').read())`,
+			map[string]string{"page.txt": "", "moved.txt": pageURL, "copy.txt": pageURL},
+		},
 	} {
 		for _, direct := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: " by python", false: " by pytest"}[direct], func(t *testing.T) {

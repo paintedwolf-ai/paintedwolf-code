@@ -152,6 +152,17 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
+	if req.Flags&pythonruntime.OpenTruncate == 0 && ov.hostPath != "" {
+		evidence.ReportContentRead(ctx, ov.hostPath)
+		if isWrite {
+			ov.mu.Lock()
+			if !ov.originTracked {
+				ov.originURLs = appendUniqueOrigins(nil, evidence.CurrentContentOrigins(ctx)...)
+				ov.originTracked = true
+			}
+			ov.mu.Unlock()
+		}
+	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
 		ov.data = nil
@@ -202,6 +213,7 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 		dev:        snap.Dev,
 		inode:      inode,
 		linkTarget: snap.LinkTarget,
+		hostPath:   snap.HostPath,
 	}
 }
 
@@ -661,6 +673,9 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			ro.mu.Lock()
 			ro.originTarget = &orig
 			ro.parentOpID = parentOpID
+			if ro.hostPath == "" {
+				ro.hostPath = snap.HostPath
+			}
 			ro.mu.Unlock()
 			oldNode = ro
 		} else {

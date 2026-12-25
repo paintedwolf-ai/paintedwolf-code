@@ -712,4 +712,45 @@ func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
 	if got := obs.changes[len(obs.changes)-1]; got != "join:moved/renamed.txt" {
 		t.Fatalf("write after renames reported %q, want join:moved/renamed.txt", got)
 	}
+
+	// Unlinking or overwriting an open file clears its tracked path so later writes
+	// on that handle do not taint the stale path.
+	uf, errno := tfs.OpenFile("moved/renamed.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open for unlink test: errno=%v", errno)
+	}
+	if errno := tfs.Unlink("moved/renamed.txt"); errno != 0 {
+		t.Fatalf("unlink open file: errno=%v", errno)
+	}
+	beforeUnlinkWrite := len(obs.changes)
+	if _, errno := uf.Write([]byte("stale")); errno != 0 {
+		t.Fatalf("write unlinked handle: errno=%v", errno)
+	}
+	_ = uf.Close()
+	if len(obs.changes) != beforeUnlinkWrite {
+		t.Fatalf("write to unlinked handle reported changes: %v", obs.changes[beforeUnlinkWrite:])
+	}
+
+	// Overwriting an open file via Rename also clears its tracked path.
+	if err := os.WriteFile(filepath.Join(dir, "moved", "src.txt"), []byte("s"), 0o600); err != nil {
+		t.Fatalf("write src.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "moved", "dst.txt"), []byte("d"), 0o600); err != nil {
+		t.Fatalf("write dst.txt: %v", err)
+	}
+	df2, errno := tfs.OpenFile("moved/dst.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open dst.txt: errno=%v", errno)
+	}
+	if errno := tfs.Rename("moved/src.txt", "moved/dst.txt"); errno != 0 {
+		t.Fatalf("overwrite dst.txt via Rename: errno=%v", errno)
+	}
+	beforeOverwriteWrite := len(obs.changes)
+	if _, errno := df2.Write([]byte("stale")); errno != 0 {
+		t.Fatalf("write overwritten handle: errno=%v", errno)
+	}
+	_ = df2.Close()
+	if len(obs.changes) != beforeOverwriteWrite {
+		t.Fatalf("write to overwritten handle reported changes: %v", obs.changes[beforeOverwriteWrite:])
+	}
 }

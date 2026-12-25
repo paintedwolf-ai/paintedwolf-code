@@ -254,8 +254,8 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
 	tracker.setInputPipe(originPipeFromReader(streams.Input))
 	var outCounter, errCounter *countingStreamWriter
-	streams.Output, outCounter = countProducerStream(streams.Output)
-	streams.Error, errCounter = countProducerStream(streams.Error)
+	streams.Output, outCounter = countProducerStream(streams.Output, outClass.pipe, tracker)
+	streams.Error, errCounter = countProducerStream(streams.Error, errClass.pipe, tracker)
 	return streams, func() {
 		r.finishOpTracker(ctx, tracker, outClass, outCounter.bytes.Load() > 0, errClass, errCounter.bytes.Load() > 0)
 	}
