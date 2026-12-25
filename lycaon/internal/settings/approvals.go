@@ -532,9 +532,6 @@ func (s *ApprovalStore) UpsertGlobalGrant(grant ApprovalGrant) (bool, error) {
 	if err := grant.ToDomain().ValidateDurableIdentity(); err != nil {
 		return false, err
 	}
-	if !grant.ToDomain().Granted() {
-		return false, fmt.Errorf("durable grant requires the person who approved it")
-	}
 	var socketOwner *socketref.Lease
 	if grant.Category == ApprovalCategorySocketPath {
 		if err := confine.RevalidateSocketGrant(confine.SocketGrant{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}); err != nil {
@@ -898,27 +895,30 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 	}
 	for _, r := range cfg.Rules {
 		if !allowedPolicyCategories[r.Category] {
-			return fmt.Errorf("invalid approval category %q", r.Category)
+			return fmt.Errorf("rule for pattern %q: invalid approval category %q", r.Pattern, r.Category)
 		}
 		if !allowedEffects[r.Effect] {
-			return fmt.Errorf("invalid approval effect %q", r.Effect)
+			return fmt.Errorf("rule for pattern %q: invalid approval effect %q", r.Pattern, r.Effect)
 		}
 		if r.Pattern == "" {
-			return fmt.Errorf("approval pattern is required")
+			return fmt.Errorf("%s rule: approval pattern is required", r.Category)
 		}
 	}
 	for _, grant := range cfg.Grants {
 		if !allowedDurableGrantCategories[grant.Category] {
-			return fmt.Errorf("invalid grant category %q", grant.Category)
+			return fmt.Errorf("grant %q: invalid grant category %q", grant.ID, grant.Category)
 		}
 		if grant.LegacyGrantedPath != nil {
 			return fmt.Errorf("grant %q has invalid legacy granted_path", grant.ID)
 		}
 		if grant.Scope != hitl.ApprovalGrantScopeProject && grant.Scope != hitl.ApprovalGrantScopeDevice {
-			return fmt.Errorf("invalid durable grant scope %q", grant.Scope)
+			return fmt.Errorf("grant %q: invalid durable grant scope %q", grant.ID, grant.Scope)
 		}
 		if grant.ID == "" || grant.Pattern == "" || grant.Title == "" {
-			return fmt.Errorf("grant id, pattern, and title are required")
+			return fmt.Errorf("grant %q for pattern %q: id, pattern, and title are required", grant.ID, grant.Pattern)
+		}
+		if !grant.ToDomain().Granted() {
+			return fmt.Errorf("grant %q does not name the person who approved it", grant.ID)
 		}
 		if grant.Category == ApprovalCategoryPath {
 			if grant.Path == nil || strings.TrimSpace(grant.Path.Path) == "" || !filepath.IsAbs(grant.Path.Path) || !grant.Path.Access.Valid() {

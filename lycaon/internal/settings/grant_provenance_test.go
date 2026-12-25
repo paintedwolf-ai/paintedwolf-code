@@ -1,8 +1,10 @@
 package settings_test
 
 import (
-	"bytes"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -31,31 +33,59 @@ func TestDurableGrantsNameWhoApprovedThem(t *testing.T) {
 	}
 }
 
-// A saved approval that names a rule instead of a person is neither dropped nor
-// used: the whole file is refused and left as it is.
-func TestGrantNamingAPolicyStopsTheLoad(t *testing.T) {
-	global, _, _ := testSettingsPaths(t)
-	store, err := settings.NewApprovalStoreAt(global)
-	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	_, err = store.UpsertGlobalGrant(durableGrant(settings.ApprovalCategoryHost, "policy.example.test", hitl.ApprovalGrantScopeDevice, ""))
-	testutil.FailErr(t, "persist grant", err)
-
-	saved, err := os.ReadFile(global)
-	testutil.FailErr(t, "read approvals", err)
-	person := []byte("granted_by_person_id: " + testutil.HostOwner().ID)
-	policy := []byte("granted_by_policy: {pack_id: acme-policy, unit_id: approvals/ci, rule_id: allow-host}")
-	named := bytes.Replace(saved, person, policy, 1)
-	if bytes.Equal(named, saved) {
-		t.Fatalf("saved approvals do not name the person:\n%s", saved)
+// An entry of the device's approvals that lacks a part it needs, or names a
+// policy where a person belongs, is neither dropped nor used: the whole file is
+// refused and left as it is.
+func TestIncompleteApprovalEntriesStopTheLoad(t *testing.T) {
+	const complete = `rules:
+  - category: command
+    pattern: rm *
+    effect: deny
+grants:
+  - id: allowed-host
+    scope: device
+    category: host
+    pattern: example.test
+    title: Allow host
+    granted_by_person_id: person-1
+`
+	load := func(t *testing.T, raw string) error {
+		t.Helper()
+		global, _, _ := testSettingsPaths(t)
+		testutil.FailErr(t, "write approvals", os.WriteFile(global, []byte(raw), 0o600))
+		store, err := settings.NewApprovalStoreAt(global)
+		if err == nil && (len(store.GlobalGrants()) != 1 || len(store.OverlayRules()) != 1) {
+			t.Errorf("loaded rules %+v and grants %+v, want one of each", store.OverlayRules(), store.GlobalGrants())
+		}
+		after, readErr := os.ReadFile(global)
+		testutil.FailErr(t, "read approvals again", readErr)
+		if string(after) != raw {
+			t.Error("loading changed the file")
+		}
+		return err
 	}
-	testutil.FailErr(t, "write approvals", os.WriteFile(global, named, 0o600))
+	testutil.FailErr(t, "load complete entries", load(t, complete))
 
-	if _, err := settings.NewApprovalStoreAt(global); err == nil {
-		t.Fatal("approvals with a grant no person approved were loaded")
-	}
-	after, err := os.ReadFile(global)
-	testutil.FailErr(t, "read approvals again", err)
-	if !bytes.Equal(after, named) {
-		t.Fatal("refusing the approvals changed the file")
+	lines := strings.Split(complete, "\n")
+	for i, line := range lines {
+		key, value, found := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "- "), ": ")
+		if !found {
+			continue
+		}
+		edits := map[string]string{
+			"empty " + key: strings.Replace(line, value, `""`, 1),
+		}
+		if key == "granted_by_person_id" {
+			edits["policy instead of a person"] = "    granted_by_policy: {pack_id: acme-policy, unit_id: approvals/ci, rule_id: allow-host}"
+		}
+		for name, edited := range edits {
+			t.Run(fmt.Sprintf("line %d %s", i+1, name), func(t *testing.T) {
+				broken := slices.Clone(lines)
+				broken[i] = edited
+				if load(t, strings.Join(broken, "\n")) == nil {
+					t.Fatal("the incomplete entry was accepted")
+				}
+			})
+		}
 	}
 }
