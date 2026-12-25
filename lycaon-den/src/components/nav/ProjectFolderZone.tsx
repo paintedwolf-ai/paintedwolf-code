@@ -3,7 +3,7 @@ import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { For, Show, createSignal } from "solid-js";
 import type { ProjectPromotion, ProjectRoot } from "../../api/types.ts";
 import { localPathDestinationLabel } from "../../platform/navigation/open-local-path.ts";
-import { PROMOTION_COPY, promotionStatusView } from "./project-promotion.ts";
+import { PROMOTION_COPY, promotionPending, promotionStatusView } from "./project-promotion.ts";
 import { ContextMenu, type ContextMenuAnchor } from "../ContextMenu.tsx";
 import { projectPathMenuItems } from "../project-path-menu-items.ts";
 
@@ -64,7 +64,7 @@ function PromotionStatus(props: Props) {
           <>
             <Show when={!draftNamed()}>
               <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
-                {PROMOTION_COPY.leftover(path())}
+                {PROMOTION_COPY.leftover(path(), promotionPending({ promotion: props.promotion ?? null }))}
               </p>
             </Show>
             <Show when={props.onShowLeftover}>

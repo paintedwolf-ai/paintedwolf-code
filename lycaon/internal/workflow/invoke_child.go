@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/conditions"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -24,8 +23,7 @@ var ErrSubworkflowDepthExceeded = errors.New("subworkflow depth exceeded (max 1)
 // ErrChildRunActive is returned when a parent already has a non-terminal child run.
 var ErrChildRunActive = errors.New("child workflow run already active")
 
-// InvokeChild starts a child workflow run for parentRunID and pauses the parent on the current phase.
-
+// Children starts child runs and settles their parents.
 type Children struct {
 	Runs              runstate.RunsRepository
 	Starts            runstate.StartsRepository
@@ -38,12 +36,13 @@ type Children struct {
 	Phases            *workflowphases.Service
 	Entries           *workflowphases.Entries
 	Publication       *publication.Runs
-	Registry          *conditions.ConditionRegistry
 	ReviewSpawnFilter func(context.Context, string, string, []string) []string
 	OnRunCompleted    func(context.Context, *api.WorkflowRun)
 	ScreenRequest     func(context.Context, string, string) string
 }
 
+// InvokeChild starts a child workflow run for parentRunID and pauses the parent
+// on its current phase.
 func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec workflowdef.InvokeWorkflowSpec) (*api.WorkflowRun, error) {
 	if m == nil || m.Runs == nil {
 		return nil, fmt.Errorf("workflow manager required")
@@ -103,8 +102,8 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		BlueprintPath:   blueprintPath,
 	}
 	vars, err := workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: parent.SessionID, Manifest: childManifest,
-		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath, Registry: m.Registry,
+		SessionID: parent.SessionID, Manifest: childManifest,
+		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
 	if err != nil {

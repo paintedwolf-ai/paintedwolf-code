@@ -295,12 +295,6 @@
       "emit": "guard:visual_capture",
       "summary": "Requested viewport {{ paintedwolf.viewport_width }} × {{ paintedwolf.viewport_height }} is outside the supported range: each edge must be between {{ paintedwolf.viewport_min_edge }} and {{ paintedwolf.viewport_max_edge }}."
     },
-    "CHMOD_BULK_DENIED": {
-      "branch_instruction": "Branch on Code; reduce the explicit target batch",
-      "category": "recoverable",
-      "emit": "guard:chmod",
-      "summary": "chmod requested {{ paintedwolf.requested }} paths but the cap is {{ paintedwolf.max_paths }} per call."
-    },
     "CHMOD_MODE_DENIED": {
       "branch_instruction": "Branch on Code CHMOD_MODE_DENIED; use an allowed permission mode that meets the task",
       "category": "recoverable",
@@ -331,12 +325,6 @@
       "emit": "guard:chmod",
       "summary": "chmod on {{ paintedwolf.path }} was rejected because the symlink target escapes the attached folders."
     },
-    "CHOWN_BULK_DENIED": {
-      "branch_instruction": "Branch on Code CHOWN_BULK_DENIED; reduce the explicit batch",
-      "category": "recoverable",
-      "emit": "guard:chown",
-      "summary": "chown received {{ paintedwolf.requested }} paths; the current limit is {{ paintedwolf.max_paths }}."
-    },
     "CHOWN_GROUP_UNKNOWN": {
       "branch_instruction": "Branch on Code CHOWN_GROUP_UNKNOWN; retain the current-identity boundary",
       "category": "recoverable",
@@ -354,12 +342,6 @@
       "category": "recoverable",
       "emit": "guard:chown",
       "summary": "Ownership changes are denied for {{ paintedwolf.path }}."
-    },
-    "CHOWN_RECURSIVE_DENIED": {
-      "branch_instruction": "Branch on Code CHOWN_RECURSIVE_DENIED; keep the intended targets explicit",
-      "category": "recoverable",
-      "emit": "guard:chown",
-      "summary": "Recursive chown is not supported."
     },
     "CHOWN_ROOT_DENIED": {
       "branch_instruction": "Branch on Code CHOWN_ROOT_DENIED; retain the current-identity boundary",
@@ -765,12 +747,6 @@
       "emit": "guard:coordinator",
       "summary": "Starting another worker would exceed the session concurrency limit: {{ paintedwolf.active_worker_count }}/{{ paintedwolf.max_workers }} total, {{ paintedwolf.active_read_count }}/{{ paintedwolf.max_read_workers }} read, and {{ paintedwolf.active_write_count }}/{{ paintedwolf.max_write_workers }} write workers are currently active."
     },
-    "COPY_BULK_DENIED": {
-      "branch_instruction": "Reduce the pair count while retaining each source–destination assignment",
-      "category": "recoverable",
-      "emit": "guard:copy",
-      "summary": "copy received {{ paintedwolf.requested }} pairs; the limit is {{ paintedwolf.max_pairs }} per call."
-    },
     "COPY_IS_DIRECTORY": {
       "branch_instruction": "Identify the intended regular-file sources",
       "category": "recoverable",
@@ -846,12 +822,6 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Worker {{ paintedwolf.worker }} is {{ paintedwolf.status }} and cannot resume from a decision."
-    },
-    "DELETE_BULK_DENIED": {
-      "branch_instruction": "Branch on Code; reduce paths[] length",
-      "category": "recoverable",
-      "emit": "guard:delete",
-      "summary": "delete requested {{ paintedwolf.requested }} paths but the cap is {{ paintedwolf.max_paths }} per call."
     },
     "DELETE_IS_DIRECTORY": {
       "branch_instruction": "Do not broaden the target set or remove a non-empty directory",
@@ -1774,12 +1744,6 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "Your last response had an invalid response structure and was not accepted."
-    },
-    "MOVE_BULK_DENIED": {
-      "branch_instruction": "Keep each batch bounded and account for prior moves",
-      "category": "recoverable",
-      "emit": "guard:move",
-      "summary": "move received {{ paintedwolf.requested }} pairs; the current bound is {{ paintedwolf.max_pairs }}."
     },
     "MOVE_CROSS_ROOT": {
       "branch_instruction": "Preserve transfer intent and verify before any authorized source deletion",

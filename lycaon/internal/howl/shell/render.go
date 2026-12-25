@@ -27,14 +27,23 @@ type output struct {
 // text writes a value as the sqlite3 command does: the recorded output in
 // testdata/stock.json ends text at a zero byte and names infinities Inf.
 func text(v any, null string) string {
+	switch v.(type) {
+	case []byte, string:
+		return visible(raw(v, null))
+	}
+	return raw(v, null)
+}
+
+// raw is text with its control characters as they are, which csv quotes.
+func raw(v any, null string) string {
 	switch value := v.(type) {
 	case nil:
 		return null
 	case []byte:
-		return visible(string(value))
+		return string(value)
 	case string:
 		v, _, _ := strings.Cut(value, "\x00")
-		return visible(v)
+		return v
 	case float64:
 		if value == 0 {
 			return "0.0"
@@ -98,7 +107,17 @@ func csvCell(s, sep string) string {
 	return s
 }
 
-func (f format) line(cols []string, values []any, header bool) (string, error) {
+// csvText quotes a value where it has to be, and always an empty text, so that
+// it differs from NULL. An empty blob has no quotes.
+func csvText(v any, f format) string {
+	s := raw(v, f.null)
+	if blob, ok := v.([]byte); v == nil || ok && len(blob) == 0 {
+		return s
+	}
+	return csvCell(s, f.sep)
+}
+
+func (f format) line(cols []string, values []any) (string, error) {
 	var b strings.Builder
 	width := 0
 	if f.mode == "line" {
@@ -122,6 +141,10 @@ func (f format) line(cols []string, values []any, header bool) (string, error) {
 			b.WriteByte(':')
 			switch val := v.(type) {
 			case float64:
+				if math.IsInf(val, 0) {
+					// JSON has no word for infinity. Readers take this number as one.
+					s = strings.Replace(s, "Inf", "9.0e+999", 1)
+				}
 				b.WriteString(s)
 			case []byte:
 				if len(val) > (maxOutput-b.Len())/6 {
@@ -163,8 +186,8 @@ func (f format) line(cols []string, values []any, header bool) (string, error) {
 			if i != 0 {
 				b.WriteString(f.sep)
 			}
-			if f.mode == "csv" && (v != nil || header) {
-				s = csvCell(s, f.sep)
+			if f.mode == "csv" {
+				s = csvText(v, f)
 			}
 			b.WriteString(s)
 		}
@@ -226,6 +249,16 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		}
 		return out, nil
 	}
+	names := ""
+	if f.header() && (f.mode == "list" || f.mode == "csv") {
+		labels := make([]any, len(cols))
+		for i, k := range cols {
+			labels[i] = k
+		}
+		if names, err = f.line(cols, labels); err != nil {
+			return nil, err
+		}
+	}
 	values := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range ptrs {
@@ -244,24 +277,16 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		}
 		prefix := ""
 		if out.rows == 0 {
+			prefix = names
 			if f.mode == "json" {
 				prefix = "["
-			} else if f.header && f.mode != "line" {
-				names := make([]any, len(cols))
-				for i, k := range cols {
-					names[i] = k
-				}
-				prefix, err = f.line(cols, names, true)
-				if err != nil {
-					return nil, err
-				}
 			}
 		} else if f.mode == "json" {
 			prefix = ",\n"
 		} else if f.mode == "line" {
 			prefix = "\n"
 		}
-		row, err := f.line(cols, values, false)
+		row, err := f.line(cols, values)
 		if err != nil {
 			return nil, err
 		}
@@ -290,6 +315,13 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		left -= len(chunk)
 		out.rows++
 	}
+	if out.rows == 0 && !out.truncated && f.headerAlone() && rows.Err() == nil {
+		if out.truncated = len(names) > left; !out.truncated {
+			if err := delivery.row([]byte(names)); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if out.rows != 0 && f.mode == "json" {
 		if err := delivery.row([]byte("]\n")); err != nil {
 			return nil, err
@@ -305,7 +337,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 	ptrs := make([]any, len(cols))
 	for i, k := range cols {
 		ptrs[i] = &values[i]
-		if f.header {
+		if f.header() {
 			widths[i] = uniseg.StringWidth(k)
 		}
 	}
@@ -362,7 +394,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		cells = append(cells, row)
 		align = append(align, numeric)
 	}
-	if len(cells) == 0 {
+	if len(cells) == 0 && (out.truncated || !f.headerAlone() || rows.Err() != nil) {
 		return out, nil, rows.Err()
 	}
 	render := func(row []string, numeric []bool) bool {
@@ -391,7 +423,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		_ = out.WriteByte('\n')
 		return true
 	}
-	if f.header {
+	if f.header() {
 		under := make([]string, len(cols))
 		for i, w := range widths {
 			under[i] = strings.Repeat("-", w)

@@ -87,13 +87,17 @@ func dirIsEmpty(dir string) (bool, error) {
 	return true, nil
 }
 
-// leftoverDraft returns the project's old draft path unless the folder there is
-// known to be gone or empty; then the place the draft was moved to is named.
-// The folders themselves are the record. Until cleanup ends or stops, the draft
-// is only waiting to be removed.
+// leftoverDraft returns the folder where a save to a folder may have left files
+// of the person: the prepared copy of a stopped or canceling save, or after
+// commit the old draft path unless the folder there is known to be gone or
+// empty; then the place the draft was moved to is named. The folders themselves
+// are the record. While a save goes on, they only wait for its next step.
 func leftoverDraft(p *Project) (string, error) {
-	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.Outcome.StoreFailed) {
+	if p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone && !p.Promotion.CancelRequested && !p.Promotion.Outcome.StoreFailed {
 		return "", nil
+	}
+	if p.IsDraft {
+		return strandedCopy(p.Promotion), nil
 	}
 	base, err := configdir.Root()
 	if err != nil {
@@ -108,6 +112,27 @@ func leftoverDraft(p *Project) (string, error) {
 		return path, nil
 	}
 	return "", nil
+}
+
+// strandedCopy returns the prepared copy of a stopped or canceling save when it
+// may hold files the host did not write.
+func strandedCopy(promotion *Promotion) string {
+	if promotion == nil {
+		return ""
+	}
+	_, stage := os.Lstat(promotion.StagePath)
+	if errors.Is(stage, os.ErrNotExist) {
+		return ""
+	}
+	if promotion.CancelRequested {
+		return promotion.StagePath
+	}
+	_, reservation := os.Lstat(promotion.ReservationPath)
+	_, destination := os.Lstat(promotion.DestinationPath)
+	if errors.Is(reservation, os.ErrNotExist) || destination == nil {
+		return ""
+	}
+	return promotion.StagePath
 }
 
 // SamePath reports whether two paths resolve to the same directory.

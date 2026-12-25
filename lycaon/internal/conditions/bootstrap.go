@@ -10,9 +10,6 @@ import (
 type RegistryDeps struct {
 	SessionWorkIDs          func(ctx context.Context, sessionID string) ([]string, error)
 	Evidence                EvidenceReader
-	GroundingBlocked        func(ctx context.Context, sessionID string) (bool, error)
-	DoomLoopExceeded        func(ctx context.Context, sessionID string) (bool, error)
-	BlueprintGet            func(ctx context.Context, blueprintPath string) (*api.Blueprint, error)
 	PlanCloseout            func(ctx context.Context, sessionID string) (bool, error)
 	SourceVerifyPassed      func(ctx context.Context, sessionID string) (bool, error)
 	DeliveryReported        func(ctx context.Context, sessionID, runID, phase string) (bool, error)
@@ -42,8 +39,6 @@ func NewDefaultRegistry(deps RegistryDeps) (*ConditionRegistry, error) {
 		SourceSnapshots:         deps.SourceSnapshots,
 		ScanProactiveCategories: deps.ScanProactiveCategories,
 		SecurityScannersEnabled: deps.SecurityScannersEnabled,
-		GroundingBlocked:        deps.GroundingBlocked,
-		DoomLoopExceeded:        deps.DoomLoopExceeded,
 		ApprovalDenied:          deps.ApprovalDenied,
 	}
 	if err := RegisterCoreConditions(reg, core); err != nil {

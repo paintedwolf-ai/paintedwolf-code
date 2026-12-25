@@ -7551,7 +7551,7 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
-            /** @description The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty. */
+            /** @description A folder that can hold files of the person after a save to a folder: the old draft folder once the project is saved, absent when it is known to be gone or empty; or the prepared copy of a save that stopped while the chosen folder was set aside. */
             leftover_draft_path?: string;
             /**
              * Format: date-time
@@ -17743,6 +17743,8 @@ export interface components {
             /** @description Host-projected activity label from the active workflow manifest phase. */
             current_phase_label: string;
             human_approval_awaiting?: boolean;
+            /** @description What the current Blueprint still needs before it can be approved. Absent when nothing is missing, or when the phase asks for no approval. */
+            blueprint_missing?: string[];
             request?: components["schemas"]["WorkflowRequestSpec"];
             request_state?: components["schemas"]["WorkflowRequestState"];
             /** @description Host-authorized document download after the workflow stored its enabled report and reached a terminal state: an accepted report completes the run, and one the host did not accept fails it with `REPORT_NOT_ACCEPTED`. */

@@ -576,6 +576,44 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	}
 }
 
+// An action may leave out the project and its folder together, never the folder
+// alone.
+func TestAnActionNamesItsProjectWithTheFolder(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "an-action-names-its-project-with-the-folder")
+	const hitl = "package hitl\n\ntype ActionScope struct {\n\tProjectID  string\n\tProjectDir string\n\tSessionID  string\n}\n"
+	for fields, want := range map[string]invariantstest.Outcome{
+		`SessionID: "s"`: invariantstest.Passes,
+		`ProjectID: "p", ProjectDir: "/p", SessionID: "s"`: invariantstest.Passes,
+		`ProjectID: "p", SessionID: "s"`:                   invariantstest.Violates,
+	} {
+		for _, place := range []struct {
+			name, file string
+			line       int
+			files      map[string]string
+		}{
+			{"in its package", "internal/hitl/scope.go", 9, map[string]string{
+				"lycaon/internal/hitl/scope.go": hitl + "\nvar scope = ActionScope{" + fields + "}\n",
+			}},
+			{"elsewhere", "internal/records/reach.go", 5, map[string]string{
+				"lycaon/internal/hitl/scope.go":    hitl,
+				"lycaon/internal/records/reach.go": "package records\n\nimport \"github.com/lycaon/lycaon/internal/hitl\"\n\nvar scope = hitl.ActionScope{" + fields + "}\n",
+			}},
+		} {
+			t.Run(place.name+"/"+fields, func(t *testing.T) {
+				t.Parallel()
+				result := invariants.Evaluate(invariantstest.Fixture(t, place.files), rule)
+				if want == invariantstest.Violates {
+					invariantstest.Expect(t, result, want, 1)
+					invariantstest.ExpectSite(t, result.Violations, place.file, place.line, place.file+":<package>")
+					return
+				}
+				invariantstest.Expect(t, result, want, 0)
+			})
+		}
+	}
+}
+
 func TestCatalogSQLiteAdmissionInvariant(t *testing.T) {
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "catalog-sqlite-opens-use-admission")
 	for _, tc := range []struct {
@@ -867,6 +905,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/workspace/other.go",
 			line: 5,
+			fn:   "drop",
+			bad:  "os.RemoveAll(root)",
+			good: "os.Getenv(root)",
 		},
 		{
 			name: "removal consent given outside the gate",
@@ -876,6 +917,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/workspace/other.go",
 			line: 4,
+			fn:   "drop",
+			bad:  "RemovalConsent{root: root}",
+			good: "RemovalConsent{}",
 		},
 		{
 			name: "a test decides alone whether Python is required",

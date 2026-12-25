@@ -58,6 +58,9 @@ type ReportEligibilityRequest struct {
 	PendingUserInput bool
 	// Report phases own the reply even without a new tool effect.
 	ReportPhaseActive bool
+	// ReportPhaseReadFailed keeps a reply from passing as a side reply when the
+	// phase that would own it is not known.
+	ReportPhaseReadFailed bool
 	// Only current, host-verified failures permit a blocked report.
 	BlockedVerificationRowIDs map[string]struct{}
 }
@@ -142,7 +145,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	// 2. Separate informational side reply to a direct user turn while a
 	// prior assignment has outstanding work (active workers, open progress, or
 	// delivered/unaccounted results) and this turn has not adopted or modified it.
-	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.HostCycleTurn && known && progressUnread == nil &&
+	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.ReportPhaseReadFailed && !req.HostCycleTurn && known && progressUnread == nil &&
 		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
 		!d.HasActionablePrereqs && req.SurfaceMayFinish {

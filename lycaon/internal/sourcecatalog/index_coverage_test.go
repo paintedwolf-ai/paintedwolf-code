@@ -51,7 +51,7 @@ func TestReadableRefreshFailureSurvivesAnotherAttempt(t *testing.T) {
 	catalog, root := indexFixture(t)
 	writeIndexFile(t, root.Path, "good.txt", "readable")
 	first := waitIndex(t, catalog, root)
-	release, err := catalog.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	release, err := catalog.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Lane: root.Path, Volume: catalog.Trees.volumesBelow(root.Path).Of(root.Path), Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
 	testutil.FailErr(t, "hold retry", err)
 	defer release()
 	store := first.store
@@ -69,5 +69,31 @@ func TestReadableRefreshFailureSurvivesAnotherAttempt(t *testing.T) {
 	testutil.FailErr(t, "read retry coverage", err)
 	if coverage.Error != "failed refresh" || coverage.Pending() || coverage.Exhaustive() {
 		t.Fatalf("retry hid refresh failure: %+v", coverage)
+	}
+}
+
+func TestFileCountReturnsUnknownWhileDiscoveryContinues(t *testing.T) {
+	c, root := indexFixture(t)
+	writeIndexFile(t, root.Path, "file.txt", "source")
+	release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{
+		Key: "held", Lane: root.Path, Volume: c.Trees.volumesBelow(root.Path).Of(root.Path), Priority: backgroundwork.PriorityInteractive,
+		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+	})
+	testutil.FailErr(t, "hold index preparation", err)
+	defer release()
+	ctx := t.Context()
+	scope := FileScope{Audience: AgentAudience, IncludeHidden: true}
+	files, err := c.Trees.RootFileCount(ctx, "p", root, scope, 0)
+	testutil.FailErr(t, "nonblocking cold count", err)
+	if files.Measured {
+		t.Fatalf("blocked discovery invented a measurement: %+v", files)
+	}
+	release()
+	testutil.WaitFor(t, "the file count is measured", func() bool {
+		files, err = c.Trees.RootFileCount(t.Context(), "p", root, scope, 0)
+		return err == nil && files.Measured
+	})
+	if files.Count != 1 {
+		t.Fatalf("background discovery lost the file: %+v", files)
 	}
 }

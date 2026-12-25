@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -107,7 +108,7 @@ func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
 			t.Errorf("claim branch: %v", err)
 			return
 		}
-		_, view, _ := f.bound.AdapterForView(jobID)
+		view, _ := adaptertest.LiveView(f.bound, jobID)
 		if view == nil {
 			t.Errorf("no view for %s", task.WorkspaceRoot)
 			return

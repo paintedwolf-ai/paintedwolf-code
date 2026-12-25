@@ -52,12 +52,16 @@ type fixture struct {
 	asked          int
 	released       []string
 	canceled       []string
+	refuseRelease  error
 	observedRounds map[string]int64
 }
 
 func now() string { return timelayout.Format(time.Now().UTC()) }
 
 func (f *fixture) ReleaseAdmitted(_ context.Context, jobID string) error {
+	if f.refuseRelease != nil {
+		return f.refuseRelease
+	}
 	f.released = append(f.released, jobID)
 	return nil
 }
@@ -403,27 +407,14 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	}
 }
 
-// refuseOnce makes one step of an instruction fail the first time.
-func (f *fixture) refuseOnce(t *testing.T, step string) {
+// refuse makes one step of an instruction fail until accept.
+func (f *fixture) refuse(t *testing.T, step string) {
 	t.Helper()
-	once := func(run func(context.Context, string) error) func(context.Context, string) error {
-		failed := false
-		return func(ctx context.Context, jobID string) error {
-			if !failed {
-				failed = true
-				return errors.New("stopped at " + step)
-			}
-			return run(ctx, jobID)
-		}
+	if step == "" {
+		return
 	}
-	switch step {
-	case "":
-	case "release":
-		f.svc.Release = once(f.svc.Release)
-	default:
-		_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_step BEFORE INSERT ON `+step+` BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-		testutil.FailErr(t, "refuse "+step, err)
-	}
+	_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_step BEFORE INSERT ON `+step+` BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse "+step, err)
 }
 
 func (f *fixture) accept(t *testing.T) {
@@ -432,7 +423,7 @@ func (f *fixture) accept(t *testing.T) {
 	testutil.FailErr(t, "accept writes", err)
 }
 
-// An instruction that stopped at any step ends, when it is sent again, where
+// An instruction whose records were refused at any step ends, when it is sent again, where
 // one that did not stop ends. Sent once more after the worker went on, it
 // changes nothing that came later.
 func TestARepeatedInstructionFinishesWhatTheFirstLeft(t *testing.T) {
@@ -458,7 +449,7 @@ func TestARepeatedInstructionFinishesWhatTheFirstLeft(t *testing.T) {
 		state string
 		steps []string
 	}{
-		{"delivered", []string{"", "worker_messages", "worker_rounds", "worker_result_dispositions", "worker_operations", "release"}},
+		{"delivered", []string{"", "worker_messages", "worker_rounds", "worker_result_dispositions", "worker_operations"}},
 		{"parked", []string{"", "worker_messages", "worker_operations"}},
 	} {
 		var want end
@@ -473,7 +464,7 @@ func TestARepeatedInstructionFinishesWhatTheFirstLeft(t *testing.T) {
 					_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 					testutil.FailErr(t, "admit", err)
 				}
-				f.refuseOnce(t, step)
+				f.refuse(t, step)
 				receipt, err := f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-2"))
 				if (err != nil) != (step != "") {
 					t.Fatalf("first call: %v", err)
@@ -818,6 +809,17 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	}
 	if len(f.released) != 0 || !slices.Equal(f.canceled, []string{"job-2"}) {
 		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
+	}
+}
+
+// A recorded round whose job cannot start would keep its worker busy for good.
+func TestInstructCancelsARecordedRoundThatCannotStart(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	f.refuseRelease = errors.New("the queue refused")
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, f.enqueue("job-2"))
+	if !errors.Is(err, f.refuseRelease) || !slices.Equal(f.canceled, []string{"job-2"}) {
+		t.Fatalf("instruction = %v, canceled %v; want the refusal and job-2 canceled", err, f.canceled)
 	}
 }
 

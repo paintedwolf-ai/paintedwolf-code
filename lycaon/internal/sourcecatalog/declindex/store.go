@@ -503,6 +503,7 @@ func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
 // A catalog instance or watch generation is meaningful only to the owner
 // of the live reader. A persisted declaration revision alone is not proof.
 type coverageProof struct {
+	boundary           string
 	watch              WatchProof
 	catalog            bool
 	instance, revision uint64
@@ -512,10 +513,10 @@ func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof 
 	if idx != nil {
 		instance, revision, ok := idx.ValidateCoverage(ctx)
 		if ok && instance == idx.Instance() && revision == idx.Revision() {
-			return coverageProof{catalog: true, instance: instance, revision: revision}
+			return coverageProof{boundary: req.Boundary.Identity, catalog: true, instance: instance, revision: revision}
 		}
 	} else if req.WatchState != nil {
-		return coverageProof{watch: req.WatchState(ctx)}
+		return coverageProof{boundary: req.Boundary.Identity, watch: req.WatchState(ctx)}
 	}
 	return coverageProof{}
 }

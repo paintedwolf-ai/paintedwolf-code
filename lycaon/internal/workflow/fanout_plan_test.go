@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,7 +153,7 @@ func TestWorkflowRuntimeSnapshotProjectsPlanOnlyForWorkerPhase(t *testing.T) {
 		Phase: "execute",
 		Legs:  []runstate.FanoutPlanLeg{{AgentType: "path-explorer", Prompt: "Map the runtime"}},
 	})
-	snapshots := &workflowruntime.Snapshots{}
+	snapshots := &workflowruntime.Snapshots{Checks: &workflowphases.Service{}}
 	run := &api.WorkflowRun{CurrentPhase: "execute"}
 	snap := snapshots.Project(context.Background(), run, manifest, vars)
 	if !strings.Contains(snap.FanoutPlan, "Map the runtime") {
