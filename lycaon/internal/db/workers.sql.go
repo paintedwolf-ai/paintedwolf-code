@@ -477,33 +477,6 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 	return i, err
 }
 
-const getLatestSettledWorkerResultBefore = `-- name: GetLatestSettledWorkerResultBefore :one
-SELECT res.id AS result_id,
-       CAST(COALESCE(res.result_json, '') AS TEXT) AS result_json
-FROM worker_rounds r
-JOIN worker_results res ON res.worker_job_id = r.job_id
-WHERE r.worker_id = ?1 AND r.ordinal < ?2
-  AND r.settled_at IS NOT NULL
-ORDER BY r.ordinal DESC LIMIT 1
-`
-
-type GetLatestSettledWorkerResultBeforeParams struct {
-	WorkerID      string `json:"worker_id"`
-	BeforeOrdinal int64  `json:"before_ordinal"`
-}
-
-type GetLatestSettledWorkerResultBeforeRow struct {
-	ResultID   string `json:"result_id"`
-	ResultJson string `json:"result_json"`
-}
-
-func (q *Queries) GetLatestSettledWorkerResultBefore(ctx context.Context, arg GetLatestSettledWorkerResultBeforeParams) (GetLatestSettledWorkerResultBeforeRow, error) {
-	row := q.db.QueryRowContext(ctx, getLatestSettledWorkerResultBefore, arg.WorkerID, arg.BeforeOrdinal)
-	var i GetLatestSettledWorkerResultBeforeRow
-	err := row.Scan(&i.ResultID, &i.ResultJson)
-	return i, err
-}
-
 const getLatestSettledWorkerResultRound = `-- name: GetLatestSettledWorkerResultRound :one
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
@@ -1585,10 +1558,11 @@ LEFT JOIN worker_message_blocks b
 WHERE m.worker_id = ?3
   AND m.recipient_role = ?4
   AND m.seq > ?5
-  AND (CAST(?6 AS INTEGER) = 0 OR o.seq IS NULL)
+  AND (?6 IS NULL OR m.seq <= ?6)
+  AND (CAST(?7 AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL
-ORDER BY m.seq LIMIT ?7
+ORDER BY m.seq LIMIT ?8
 `
 
 type ListOutstandingWorkerMessagesParams struct {
@@ -1597,6 +1571,7 @@ type ListOutstandingWorkerMessagesParams struct {
 	WorkerID        string        `json:"worker_id"`
 	RecipientRole   string        `json:"recipient_role"`
 	AfterSeq        int64         `json:"after_seq"`
+	MaxSeq          interface{}   `json:"max_seq"`
 	ExcludeOpenings int64         `json:"exclude_openings"`
 	PageLimit       int64         `json:"page_limit"`
 }
@@ -1608,6 +1583,7 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 		arg.WorkerID,
 		arg.RecipientRole,
 		arg.AfterSeq,
+		arg.MaxSeq,
 		arg.ExcludeOpenings,
 		arg.PageLimit,
 	)
