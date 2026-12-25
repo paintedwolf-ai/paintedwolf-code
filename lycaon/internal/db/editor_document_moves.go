@@ -160,7 +160,7 @@ func followEntries(ctx context.Context, q *Queries, documents []*placedEditorDoc
 				target.Path += "/" + below
 			}
 			if move.Gone {
-				own, err := ownsReturnedFile(ctx, q, d, move, target)
+				own, err := ownsReturnedFile(ctx, q, d, move, target, moves)
 				if err != nil {
 					return err
 				}
@@ -176,10 +176,15 @@ func followEntries(ctx context.Context, q *Queries, documents []*placedEditorDoc
 }
 
 // ownsReturnedFile reports whether the document at a path that an entry left
-// earlier is still the document of that entry, or of a file below it.
-func ownsReturnedFile(ctx context.Context, q *Queries, d *placedEditorDocument, move EditorDocumentMove, target EditorPlace) (bool, error) {
+// earlier is still the document of that entry, or of a file below it. A file
+// that held the path before this step has taken the document over; one that
+// arrives there in this step brings its own.
+func ownsReturnedFile(ctx context.Context, q *Queries, d *placedEditorDocument, move EditorDocumentMove, target EditorPlace, moves []EditorDocumentMove) (bool, error) {
+	if slices.ContainsFunc(moves, func(m EditorDocumentMove) bool { return !m.Gone && m.From == d.start }) {
+		return false, nil
+	}
 	successor, err := recordedFileAt(ctx, q, d.start)
-	if err != nil || successor.VersionID != "" && successor.FileID != d.fileID {
+	if err != nil || successor.VersionID != "" && successor.FileID != d.fileID && !arrivesAt(moves, successor.FileID, d.start) {
 		return false, err
 	}
 	if d.fileID == move.FileID {
@@ -187,6 +192,15 @@ func ownsReturnedFile(ctx context.Context, q *Queries, d *placedEditorDocument, 
 	}
 	file, err := recordedFileAt(ctx, q, target)
 	return err == nil && file.FileID == d.fileID, err
+}
+
+// arrivesAt reports whether one of the moves brings a file to a place, itself or
+// with a folder above it.
+func arrivesAt(moves []EditorDocumentMove, fileID string, place EditorPlace) bool {
+	return slices.ContainsFunc(moves, func(m EditorDocumentMove) bool {
+		below, inside := belowEditorPath(place.Path, m.To.Path, false)
+		return inside && place.within(m.To) && (below != "" || m.FileID == fileID)
+	})
 }
 
 func recordedFileAt(ctx context.Context, q *Queries, place EditorPlace) (SourceBranchHeads, error) {

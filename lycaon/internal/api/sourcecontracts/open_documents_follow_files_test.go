@@ -614,6 +614,9 @@ func TestDocumentsFollowWhatAProgramDoesInOneStep(t *testing.T) {
 	remove := func(path string) func(*movedDocuments) error {
 		return func(f *movedDocuments) error { return os.Remove(f.abs(0, path)) }
 	}
+	away := filepath.Join(t.TempDir(), "away")
+	leave := func(f *movedDocuments) error { return os.Rename(f.abs(0, "a.txt"), away) }
+	comeBack := func(f *movedDocuments) error { return os.Rename(away, f.abs(0, "c.txt")) }
 	programs := map[string]struct {
 		steps []func(*movedDocuments) error
 		// a and b are where the documents of a.txt and b.txt belong afterwards.
@@ -628,7 +631,10 @@ func TestDocumentsFollowWhatAProgramDoesInOneStep(t *testing.T) {
 		"save and drop the backup": {[]func(*movedDocuments) error{
 			rename("a.txt", "a.txt~"), write(aside, "saved elsewhere\n"), rename(aside, "a.txt"), remove("a.txt~"),
 		}, "a.txt", "b.txt"},
+		"bring a file back while another takes its place": {[]func(*movedDocuments) error{comeBack, rename("b.txt", "a.txt")}, "c.txt", "a.txt"},
 	}
+	// before runs in a look of its own.
+	before := map[string]func(*movedDocuments) error{"bring a file back while another takes its place": leave}
 	for name, program := range programs {
 		for _, inventory := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, whole inventory %v", name, inventory), func(t *testing.T) {
@@ -639,6 +645,11 @@ func TestDocumentsFollowWhatAProgramDoesInOneStep(t *testing.T) {
 				// The first look only marks where observation starts.
 				_, err := f.observe(t, true)
 				testutil.FailErr(t, "start observing", err)
+				if leaves := before[name]; leaves != nil {
+					testutil.FailErr(t, "leave the folder", leaves(f))
+					_, err := f.observe(t, inventory, "a.txt")
+					testutil.FailErr(t, "see the file gone", err)
+				}
 				for i, step := range program.steps {
 					testutil.FailErr(t, fmt.Sprintf("step %d", i), step(f))
 				}
@@ -690,14 +701,22 @@ func TestADocumentLeftBehindIsNotMovedAgain(t *testing.T) {
 // text then goes with the file it was typed in, which is now the backup, and
 // the program's new file gets a document of its own.
 func TestASaveSeenHalfwayKeepsTheTextWithItsFile(t *testing.T) {
+	for _, inventory := range []bool{false, true} {
+		t.Run(fmt.Sprintf("whole inventory %v", inventory), func(t *testing.T) { saveSeenHalfway(t, inventory) })
+	}
+}
+
+func saveSeenHalfway(t *testing.T, inventory bool) {
 	f := newMovedDocuments(t)
 	f.seed(t, 0, "a.txt", "saved a\n")
 	typed := f.typed(t, 0, "a.txt", "unsaved a\n")
-	look := func() {
+	look := func() int {
 		t.Helper()
-		_, err := f.observe(t, false, "a.txt", "a.txt~")
+		recorded, err := f.observe(t, inventory, "a.txt", "a.txt~")
 		testutil.FailErr(t, "observe the folder", err)
+		return recorded
 	}
+	look()
 	testutil.FailErr(t, "set the file aside", os.Rename(f.abs(0, "a.txt"), f.abs(0, "a.txt~")))
 	look()
 	f.seed(t, 0, "a.txt", "saved elsewhere\n")
@@ -712,7 +731,10 @@ func TestASaveSeenHalfwayKeepsTheTextWithItsFile(t *testing.T) {
 	}
 	testutil.FailErr(t, "drop the backup", os.Remove(f.abs(0, "a.txt~")))
 	look()
-	if got := f.current(t, typed.ID); got.Draft != "unsaved a\n" {
-		t.Fatalf("after the backup was dropped the text is %q", got.Draft)
+	if got := f.current(t, typed.ID); got.Path != "a.txt" || got.Draft != "unsaved a\n" || got.Absent {
+		t.Fatalf("after the backup was dropped the text is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
+	}
+	if again := look(); again != 0 {
+		t.Fatalf("observing the same files again recorded %d changes", again)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -174,7 +175,57 @@ func (s *Inventory) movedEntries(ctx context.Context, roots []RootSpec, left []l
 	if len(missing) > 0 {
 		failures = append(failures, unread...)
 	}
+	for _, entry := range left {
+		if len(missing[entry.EntryIdentity]) == 0 {
+			continue
+		}
+		drift, savedErr := s.savedAnew(ctx, roots, entry, left)
+		if savedErr != nil {
+			failures = append(failures, fmt.Errorf("follow the save of %s: %w", entry.Path, savedErr))
+		} else if drift != nil {
+			drifts = append(drifts, *drift)
+		}
+	}
 	return drifts, errors.Join(append(failures, err)...)
+}
+
+// savedAnew returns a file that was set aside for a save to its place. Some
+// programs save by renaming the file, writing a new one in its place and
+// dropping the old one. Seen in one look that is one saved file. Seen halfway,
+// the record already has the file under the name it was set aside at, and here
+// that one is gone while its former place has a file.
+func (s *Inventory) savedAnew(ctx context.Context, roots []RootSpec, entry leftEntry, left []leftEntry) (*pathDrift, error) {
+	if api.SourceVersionState(entry.head.State) == api.SourceVersionStateAbsent || entry.head.RootID != entry.RootID || entry.head.Path != entry.Path {
+		return nil, nil
+	}
+	origin, moved, err := db.OutsideMoveOrigin(ctx, s.sqlDB, entry.head)
+	if err != nil || !moved {
+		return nil, err
+	}
+	root, observed := observedRoot(roots, origin.RootID)
+	if !observed || root.BranchID.String() != origin.BranchID {
+		return nil, nil
+	}
+	identity, err := fspath.EntryIdentity(absolutePath(root, origin.Path))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
+	}
+	// The file of another open document came there by itself.
+	if err != nil || slices.ContainsFunc(left, func(other leftEntry) bool { return other.EntryIdentity == identity }) {
+		return nil, err
+	}
+	file, present, err := s.snapshots.Identify(ctx, cleanRootPath(root.Path), origin.Path)
+	if err != nil || !present {
+		return nil, err
+	}
+	saved, err := s.observedVersion(ctx, origin.RootID, file)
+	if errors.Is(err, errVersionMovedOn) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &pathDrift{head: entry.head, observed: saved, rootID: entry.RootID, movedTo: &MovedTo{BranchID: root.BranchID, RootID: root.ID, Path: origin.Path}}, nil
 }
 
 func recordedAt(head db.SourceBranchHeads, place MovedTo) bool {
