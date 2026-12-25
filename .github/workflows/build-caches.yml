@@ -226,6 +226,12 @@ jobs:
         with:
           save: 'true'
 
+      - name: Publish pinned frontend packages
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.bun-cache-hit != 'true')
+        uses: ./.github/actions/cache-bun
+        with:
+          save: 'true'
+
       - name: Publish dependency downloads
         if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && ((runner.os == 'Linux' && steps.setup.outputs.go-modules-cache-hit != 'true') || steps.setup.outputs.cargo-cache-hit != 'true'))
         uses: ./.github/actions/cache-modules

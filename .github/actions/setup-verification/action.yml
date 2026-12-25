@@ -281,11 +281,9 @@ runs:
 
     - name: Restore pinned frontend packages
       id: bun
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: ./.github/actions/cache-bun
       with:
         lookup-only: ${{ inputs.lookup-only }}
-        path: ~/.bun/install/cache
-        key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bun-version', 'lycaon-den/bun.lock') }}
 
     - name: Provision frontend native test inputs
       if: inputs.lookup-only != 'true' && (inputs.setup == 'frontend')
@@ -403,22 +401,3 @@ runs:
     - name: Set up reference userland images
       if: inputs.lookup-only != 'true' && (inputs.userlands == 'true')
       uses: ./.github/actions/setup-reference-userlands
-
-    - name: Check frontend package cache budget
-      if: inputs.lookup-only != 'true' && (inputs.save-caches == 'true' && github.ref == 'refs/heads/main' && steps.bun.outputs.cache-hit != 'true')
-      shell: bash
-      run: PYTHONPATH=scripts python3 -m ci_policy.cache_payload check-size ~/.bun/install/cache --family "bun-${RUNNER_OS}-${RUNNER_ARCH}"
-
-    - name: Prune previous frontend package cache before saving
-      if: inputs.lookup-only != 'true' && (inputs.save-caches == 'true' && github.ref == 'refs/heads/main' && steps.bun.outputs.cache-hit != 'true')
-      uses: ./.github/actions/cache-prune
-      with:
-        family: bun-${{ runner.os }}-${{ runner.arch }}-
-        keep: '0'
-
-    - name: Save pinned frontend packages
-      if: inputs.lookup-only != 'true' && (inputs.save-caches == 'true' && github.ref == 'refs/heads/main' && steps.bun.outputs.cache-hit != 'true')
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.bun/install/cache
-        key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bun-version', 'lycaon-den/bun.lock') }}

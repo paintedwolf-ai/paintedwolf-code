@@ -326,26 +326,45 @@ class CachePayloadTests(unittest.TestCase):
         self.assertNotIn("lycaon/**/*.go", cache_go)
         self.assertIn("date -u +%Y-%m-%d", cache_go)
 
-        # No required cache save in build-caches.yml comes after any speed cache save, and Go saves before lint.
+        # Expand composite actions called by build-caches.yml so any nested save (such as inside
+        # setup-verification) is audited: no required cache save may come after any speed cache save.
         build_caches = yaml.safe_load((root / ".github/workflows/build-caches.yml").read_text())
         ver_steps = build_caches["jobs"]["verification"]["steps"]
         speed_actions = {
             "cache-go", "cache-modules", "cache-rust", "cache-decide",
-            "cache-generation", "cache-document-core", "cache-lint-diagnostics",
+            "cache-generation", "cache-document-core", "cache-lint-diagnostics", "cache-bun",
         }
-        required_save_indices = [
-            i for i, s in enumerate(ver_steps)
-            if (s.get("uses") or "").removeprefix("./.github/actions/") in required_actions
-            and str((s.get("with") or {}).get("save", "")).lower() == "true"
-        ]
-        speed_save_indices = [
-            i for i, s in enumerate(ver_steps)
-            if (s.get("uses") or "").removeprefix("./.github/actions/") in speed_actions
-            and str((s.get("with") or {}).get("save", "")).lower() == "true"
-        ]
+
+        def expand_saves(steps, saving=False):
+            found = []
+            for step in steps:
+                uses = str(step.get("uses", ""))
+                with_map = step.get("with") or {}
+                if uses.startswith("actions/cache/save@"):
+                    if saving:
+                        found.append(("direct", uses))
+                elif uses.startswith("./.github/actions/"):
+                    child = uses.removeprefix("./.github/actions/")
+                    child_save = (
+                        str(with_map.get("save", "")).lower() == "true"
+                        or "save-caches" in with_map
+                        or (saving and "${{ inputs.save" in str(with_map.get("save", "")))
+                    )
+                    if child in required_actions | speed_actions:
+                        if child_save:
+                            found.append((child, "required" if child in required_actions else "speed"))
+                    else:
+                        child_steps = yaml.safe_load((root / f".github/actions/{child}/action.yml").read_text())["runs"]["steps"]
+                        found.extend(expand_saves(child_steps, saving=child_save))
+            return found
+
+        expanded = expand_saves(ver_steps)
+        required_save_indices = [i for i, (_name, kind) in enumerate(expanded) if kind == "required"]
+        speed_save_indices = [i for i, (_name, kind) in enumerate(expanded) if kind == "speed"]
         self.assertTrue(required_save_indices)
         self.assertTrue(speed_save_indices)
-        self.assertLess(max(required_save_indices), min(speed_save_indices))
+        self.assertFalse(any(name == "direct" for name, _kind in expanded), expanded)
+        self.assertLess(max(required_save_indices), min(speed_save_indices), expanded)
         go_save_i = next(i for i, s in enumerate(ver_steps) if s.get("uses") == "./.github/actions/cache-go")
         lint_i = next(i for i, s in enumerate(ver_steps) if s.get("id") == "diagnostics")
         self.assertLess(go_save_i, lint_i)
