@@ -240,8 +240,8 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 
 			// Redelivery must carry the same unread parts and failure text.
 			parent.card = nil
-			_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET outcome_delivered = 0 WHERE id = ?`, task.ID)
-			testutil.FailErr(t, "reset outcome_delivered for redelivery", err)
+			_, err = f.database.ExecContext(t.Context(), `DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?`, task.ID)
+			testutil.FailErr(t, "clear worker_outcome_deliveries for redelivery", err)
 			maintain(t, queue, parent)
 			checkCard("redelivery")
 			_, _ = f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
