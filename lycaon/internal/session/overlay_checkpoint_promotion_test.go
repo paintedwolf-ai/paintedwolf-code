@@ -321,7 +321,7 @@ func commitTaskCheckpoint(t *testing.T, task *api.WorkerTask, roots []projectroo
 	t.Helper()
 	txn, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "promotion"})
 	testutil.FailErr(t, "begin transaction", err)
-	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, checkpointID); err != nil {
+	if err := session.ApplyTaskCheckpoint(t.Context(), txn, task, roots, checkpointID, nil); err != nil {
 		return err
 	}
 	return txn.Commit()

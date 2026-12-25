@@ -78,6 +78,31 @@ func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
 	return parent, nil
 }
 
+type unixStagedReplacement struct {
+	req          ReplaceRequest
+	inject       func(stage) error
+	parent       *openedParent
+	tmpName      string
+	tmpFD        int
+	held         stagingHold
+	closed       bool
+	keep         bool // The staged name holds nothing, or another program's file.
+	result       Result
+	stagedStat   unix.Stat_t
+	stagedStatOK bool
+}
+
+func (r *unixStagedReplacement) cleanup() {
+	if !r.closed {
+		_ = unix.Close(r.tmpFD)
+	}
+	if !r.keep {
+		_ = unix.Unlinkat(r.parent.fd, r.tmpName, 0)
+	}
+	r.held.retire()
+	r.parent.close()
+}
+
 func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, Result, error) {
 	if req.Source == nil {
 		return nil, Result{}, fmt.Errorf("atomic filesystem effect request is incomplete")
@@ -95,22 +120,18 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		parent.close()
 		return nil, Result{}, err
 	}
-	closed := false
-	keep := false // The staged name holds nothing, or another program's file.
-	cleanup := func() {
-		if !closed {
-			_ = unix.Close(tmpFD)
-		}
-		if !keep {
-			_ = unix.Unlinkat(parent.fd, tmpName, 0)
-		}
-		held.retire()
-		parent.close()
+	r := &unixStagedReplacement{
+		req:     req,
+		inject:  inject,
+		parent:  parent,
+		tmpName: tmpName,
+		tmpFD:   tmpFD,
+		held:    held,
 	}
 	ready := false
 	defer func() {
 		if !ready {
-			cleanup()
+			r.cleanup()
 		}
 	}()
 	if err := injectAt(inject, stageCreated); err != nil {
@@ -123,159 +144,159 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		copyBuf = stackBuf[:]
 	}
 	n, err := io.CopyBuffer(io.MultiWriter(fdWriter(tmpFD), hasher), req.Source, copyBuf)
-	result := Result{Bytes: n, SHA256: hex.EncodeToString(hasher.Sum(nil))}
+	r.result = Result{Bytes: n, SHA256: hex.EncodeToString(hasher.Sum(nil))}
 	if err != nil {
-		return nil, result, fmt.Errorf("write replacement: %w", err)
+		return nil, r.result, fmt.Errorf("write replacement: %w", err)
 	}
-	var stagedStat unix.Stat_t
-	stagedStatOK := inject == nil && unix.Fstat(tmpFD, &stagedStat) == nil
+	r.stagedStatOK = inject == nil && unix.Fstat(tmpFD, &r.stagedStat) == nil
 	if err := injectAt(inject, stageWritten); err != nil {
-		return nil, result, err
+		return nil, r.result, err
 	}
 	if req.ReviewStaged != nil {
-		if err := req.ReviewStaged(targetAt{parent: parent}, result); err != nil {
-			return nil, result, err
+		if err := req.ReviewStaged(targetAt{parent: parent}, r.result); err != nil {
+			return nil, r.result, err
 		}
 	}
 	ready = true
-	staged := &Replacement{result: result, close: cleanup}
-	staged.publish = func() (Result, error) {
-		unlock := lockTarget(req.Location)
-		defer unlock()
-		if req.ReviewStaged != nil || req.ExpectedParentIdentity != "" {
-			if err := verifyReviewedParent(req.Location, parent); err != nil {
-				if req.ExpectedParentIdentity != "" {
-					err = errors.Join(ErrPredicateChanged, err)
-				}
-				return result, err
-			}
-		}
-		mode, err := req.resolvedMode(targetAt{parent: parent})
-		if err != nil {
-			return result, err
-		}
-		targetMode := posixChmodMode(chmodMode(mode))
-		if !stagedStatOK || uint32(stagedStat.Mode)&0o7777 != targetMode {
-			var written unix.Stat_t
-			untouched := stagedStatOK && unix.Fstat(tmpFD, &written) == nil && written.Size == stagedStat.Size &&
-				written.Mtim == stagedStat.Mtim && written.Ctim == stagedStat.Ctim
-			if err := unix.Fchmod(tmpFD, targetMode); err != nil {
-				return result, fmt.Errorf("chmod replacement: %w", err)
-			}
-			stagedStatOK = untouched && unix.Fstat(tmpFD, &stagedStat) == nil
-		}
-		if err := injectAt(inject, stageModeSet); err != nil {
-			return result, err
-		}
-		if err := fsyncFD(tmpFD); err != nil {
-			return result, fmt.Errorf("sync replacement: %w", err)
-		}
-		if err := injectAt(inject, stageFileSynced); err != nil {
-			return result, err
-		}
-		if err := unix.Close(tmpFD); err != nil {
-			return result, fmt.Errorf("close replacement: %w", err)
-		}
-		closed = true
-		if err := injectAt(inject, stageFileClosed); err != nil {
-			return result, err
-		}
-		var noted entryNote
-		if req.BeforeCommit != nil && !req.CreateOnly {
-			// Noted before the comparison, so that a save during it is a change too.
-			if noted, err = noteEntry(parent.fd, parent.name); err != nil {
-				return result, err
-			}
-		}
-		if err := req.precondition(targetAt{parent: parent}, result); err != nil {
-			return result, err
-		}
-		if err := injectAt(inject, stageValidated); err != nil {
-			return result, err
-		}
-		stagingUnchanged := false
-		if stagedStatOK {
-			var currentStat unix.Stat_t
-			if err := unix.Fstatat(parent.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				stagingUnchanged = currentStat.Dev == stagedStat.Dev &&
-					currentStat.Ino == stagedStat.Ino &&
-					currentStat.Mode == stagedStat.Mode &&
-					currentStat.Nlink == 1 &&
-					currentStat.Size == result.Bytes &&
-					currentStat.Mtim == stagedStat.Mtim &&
-					currentStat.Ctim == stagedStat.Ctim
-			}
-		}
-		if !stagingUnchanged {
-			stagedParent := *parent
-			stagedParent.name = tmpName
-			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("staged file changed: %w", err)
-			}
-		}
-		switch {
-		case req.CreateOnly || req.BeforeCommit != nil && !noted.present:
-			err = renameNoReplace(parent.fd, tmpName, parent.fd, parent.name)
-			if exclusiveRenameUnavailable(err) {
-				result.Publication, err = createInPlace(&openedParent{fd: parent.fd, name: tmpName}, parent, req.CopyBuffer, func(_, out int, digest string) error {
-					if digest != result.SHA256 {
-						return fmt.Errorf("%w: staged bytes changed", ErrPostcondition)
-					}
-					if err := unix.Fchmod(out, targetMode); err != nil {
-						return err
-					}
-					if err := injectAt(inject, stageCopied); err != nil {
-						return err
-					}
-					return fsyncFD(out)
-				})
-			}
-			if errors.Is(err, os.ErrExist) && !req.CreateOnly {
+	return &Replacement{result: r.result, close: r.cleanup, publish: r.publish}, r.result, nil
+}
+
+func (r *unixStagedReplacement) publish() (Result, error) {
+	unlock := lockTarget(r.req.Location)
+	defer unlock()
+	result := r.result
+	if r.req.ReviewStaged != nil || r.req.ExpectedParentIdentity != "" {
+		if err := verifyReviewedParent(r.req.Location, r.parent); err != nil {
+			if r.req.ExpectedParentIdentity != "" {
 				err = errors.Join(ErrPredicateChanged, err)
 			}
-		case req.BeforeCommit != nil && noted.stat.Mode&unix.S_IFMT != unix.S_IFDIR:
-			result.Publication, keep, err = replaceNoted(parent, tmpName, noted, held, inject)
-		default:
-			err = unix.Renameat(parent.fd, tmpName, parent.fd, parent.name)
-		}
-		if result.Publication == PublicationIncomplete {
-			return result, fmt.Errorf("%s was left incomplete: %w", filepath.Join(parent.rootPath, parent.rel, parent.name), err)
-		}
-		if err != nil {
-			return result, fmt.Errorf("commit replacement: %w", err)
-		}
-		keep = true
-		result.Publication = PublicationReplaced
-		if err := injectAt(inject, stageRenamed); err != nil {
 			return result, err
 		}
-		if err := fsyncFD(parent.fd); err != nil {
-			return result, fmt.Errorf("sync replacement directory: %w", err)
-		}
-		result.Publication = PublicationDurable
-		if err := injectAt(inject, stageDirSynced); err != nil {
-			return result, err
-		}
-		verifiedFast := false
-		if stagingUnchanged {
-			var postStat unix.Stat_t
-			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				verifiedFast = postStat.Dev == stagedStat.Dev &&
-					postStat.Ino == stagedStat.Ino &&
-					postStat.Mode == stagedStat.Mode &&
-					postStat.Size == result.Bytes &&
-					postStat.Mtim == stagedStat.Mtim
-			}
-		}
-		if !verifiedFast {
-			if err := verifyTarget(targetAt{parent: parent}, result, req.CopyBuffer); err != nil {
-				return result, err
-			}
-		}
-		result.Publication = PublicationVerified
-		return result, injectAt(inject, stageVerified)
 	}
-	return staged, result, nil
+	mode, err := r.req.resolvedMode(targetAt{parent: r.parent})
+	if err != nil {
+		return result, err
+	}
+	targetMode := posixChmodMode(chmodMode(mode))
+	if !r.stagedStatOK || uint32(r.stagedStat.Mode)&0o7777 != targetMode {
+		var written unix.Stat_t
+		untouched := r.stagedStatOK && unix.Fstat(r.tmpFD, &written) == nil && written.Size == r.stagedStat.Size &&
+			written.Mtim == r.stagedStat.Mtim && written.Ctim == r.stagedStat.Ctim
+		if err := unix.Fchmod(r.tmpFD, targetMode); err != nil {
+			return result, fmt.Errorf("chmod replacement: %w", err)
+		}
+		r.stagedStatOK = untouched && unix.Fstat(r.tmpFD, &r.stagedStat) == nil
+	}
+	if err := injectAt(r.inject, stageModeSet); err != nil {
+		return result, err
+	}
+	if err := fsyncFD(r.tmpFD); err != nil {
+		return result, fmt.Errorf("sync replacement: %w", err)
+	}
+	if err := injectAt(r.inject, stageFileSynced); err != nil {
+		return result, err
+	}
+	if err := unix.Close(r.tmpFD); err != nil {
+		return result, fmt.Errorf("close replacement: %w", err)
+	}
+	r.closed = true
+	if err := injectAt(r.inject, stageFileClosed); err != nil {
+		return result, err
+	}
+	var noted entryNote
+	if r.req.BeforeCommit != nil && !r.req.CreateOnly {
+		// Noted before the comparison, so that a save during it is a change too.
+		if noted, err = noteEntry(r.parent.fd, r.parent.name); err != nil {
+			return result, err
+		}
+	}
+	if err := r.req.precondition(targetAt{parent: r.parent}, result); err != nil {
+		return result, err
+	}
+	if err := injectAt(r.inject, stageValidated); err != nil {
+		return result, err
+	}
+	stagingUnchanged := false
+	if r.stagedStatOK {
+		var currentStat unix.Stat_t
+		if err := unix.Fstatat(r.parent.fd, r.tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+			stagingUnchanged = currentStat.Dev == r.stagedStat.Dev &&
+				currentStat.Ino == r.stagedStat.Ino &&
+				currentStat.Mode == r.stagedStat.Mode &&
+				currentStat.Nlink == 1 &&
+				currentStat.Size == result.Bytes &&
+				currentStat.Mtim == r.stagedStat.Mtim &&
+				currentStat.Ctim == r.stagedStat.Ctim
+		}
+	}
+	if !stagingUnchanged {
+		stagedParent := *r.parent
+		stagedParent.name = r.tmpName
+		if err := verifyTarget(targetAt{parent: &stagedParent}, result, r.req.CopyBuffer); err != nil {
+			return result, fmt.Errorf("staged file changed: %w", err)
+		}
+	}
+	switch {
+	case r.req.CreateOnly || r.req.BeforeCommit != nil && !noted.present:
+		err = renameNoReplace(r.parent.fd, r.tmpName, r.parent.fd, r.parent.name)
+		if exclusiveRenameUnavailable(err) {
+			result.Publication, err = createInPlace(&openedParent{fd: r.parent.fd, name: r.tmpName}, r.parent, r.req.CopyBuffer, func(_, out int, digest string) error {
+				if digest != result.SHA256 {
+					return fmt.Errorf("%w: staged bytes changed", ErrPostcondition)
+				}
+				if err := unix.Fchmod(out, targetMode); err != nil {
+					return err
+				}
+				if err := injectAt(r.inject, stageCopied); err != nil {
+					return err
+				}
+				return fsyncFD(out)
+			})
+		}
+		if errors.Is(err, os.ErrExist) && !r.req.CreateOnly {
+			err = errors.Join(ErrPredicateChanged, err)
+		}
+	case r.req.BeforeCommit != nil && noted.stat.Mode&unix.S_IFMT != unix.S_IFDIR:
+		result.Publication, r.keep, err = replaceNoted(r.parent, r.tmpName, noted, r.held, r.inject)
+	default:
+		err = unix.Renameat(r.parent.fd, r.tmpName, r.parent.fd, r.parent.name)
+	}
+	if result.Publication == PublicationIncomplete {
+		return result, fmt.Errorf("%s was left incomplete: %w", filepath.Join(r.parent.rootPath, r.parent.rel, r.parent.name), err)
+	}
+	if err != nil {
+		return result, fmt.Errorf("commit replacement: %w", err)
+	}
+	r.keep = true
+	result.Publication = PublicationReplaced
+	if err := injectAt(r.inject, stageRenamed); err != nil {
+		return result, err
+	}
+	if err := fsyncFD(r.parent.fd); err != nil {
+		return result, fmt.Errorf("sync replacement directory: %w", err)
+	}
+	result.Publication = PublicationDurable
+	if err := injectAt(r.inject, stageDirSynced); err != nil {
+		return result, err
+	}
+	verifiedFast := false
+	if stagingUnchanged {
+		var postStat unix.Stat_t
+		if err := unix.Fstatat(r.parent.fd, r.parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+			verifiedFast = postStat.Dev == r.stagedStat.Dev &&
+				postStat.Ino == r.stagedStat.Ino &&
+				postStat.Mode == r.stagedStat.Mode &&
+				postStat.Size == result.Bytes &&
+				postStat.Mtim == r.stagedStat.Mtim
+		}
+	}
+	if !verifiedFast {
+		if err := verifyTarget(targetAt{parent: r.parent}, result, r.req.CopyBuffer); err != nil {
+			return result, err
+		}
+	}
+	result.Publication = PublicationVerified
+	return result, injectAt(r.inject, stageVerified)
 }
 
 func posixChmodMode(mode os.FileMode) uint32 {

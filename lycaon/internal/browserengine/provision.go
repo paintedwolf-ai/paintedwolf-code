@@ -209,28 +209,7 @@ func ensureManaged(ctx context.Context, cacheDir string, policy httpclient.Retry
 		return "", err
 	}
 	dstBin := filepath.Join(root, headlessShellName())
-	pruneSupersededManaged(ctx, cacheDir, version)
 	return dstBin, nil
-}
-
-// pruneSupersededManaged keeps one install tree: the pinned version.
-func pruneSupersededManaged(ctx context.Context, cacheDir, keep string) {
-	managed := filepath.Join(strings.TrimSpace(cacheDir), "managed")
-	entries, err := os.ReadDir(managed)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == keep {
-			continue
-		}
-		path := filepath.Join(managed, entry.Name())
-		if err := os.RemoveAll(path); err != nil {
-			slog.WarnContext(ctx, "superseded managed browser not removed", "path", path, "err", err)
-			continue
-		}
-		slog.InfoContext(ctx, "removed superseded managed browser", "path", path)
-	}
 }
 
 // verifyPinnedArchive checks the downloaded zip against the per-platform

@@ -188,7 +188,7 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 
 			// The unproven fallback must not promote an untrusted delta baseline:
 			// a subsequent quiet Ensure must resurvey rather than trusting deltas.
-			store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
 				return repochange.SettleQuiet
 			}
 			afterSurveys := surveyCount(t, store)
@@ -209,7 +209,7 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 		writeSource(t, root, "a.go", "package a // v0\n")
 		coverRoot(t, root)
 
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
 			return repochange.SettleUnproven
 		}
 		var step atomic.Int64
@@ -262,7 +262,7 @@ func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 		writeSource(t, root, "a.go", "package a // v0\n")
 		coverRoot(t, root)
 
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
 			return repochange.SettleUnproven
 		}
 
@@ -278,7 +278,7 @@ func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 		}
 
 		// 2. Non-promotion: a subsequent quiet Ensure must resurvey rather than trusting deltas.
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
 			return repochange.SettleQuiet
 		}
 		afterSurveys := surveyCount(t, store)
@@ -292,7 +292,7 @@ func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 		}
 
 		// 3. Continuous mutation: explicit VerifyContent must degrade to CaptureObserved.
-		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+		store.watcher.settle = func(context.Context, string, time.Duration) repochange.SettleStatus {
 			return repochange.SettleUnproven
 		}
 		var step atomic.Int64
