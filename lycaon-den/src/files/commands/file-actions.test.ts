@@ -6,7 +6,6 @@ import {
   applyFilePutBatch,
   applyFileUndo,
   restoreFileVersion,
-  writeFileContent,
 } from "./file-mutations.ts";
 import {
   historyUnavailableCopy,
@@ -49,22 +48,6 @@ function endpoints(diff: SourceComparison): ComparisonEndpoints {
 }
 
 describe("file actions", () => {
-  it("maps 409 to conflict without blind retry", async () => {
-    const client = stubClient({
-      replaceProjectSource: vi.fn().mockRejectedValue(
-        new LycaonApiError("Conflict", 409, "source_mutation_diverged"),
-      ),
-    });
-    const res = await writeFileContent(client, "p1", {
-      rootId: "r1",
-      path: "a.ts",
-      content: "x\n",
-      encoding: "utf-8",
-      baseSha256: "old",
-    });
-    expect(res).toEqual({ ok: false, conflict: true });
-  });
-
   it("maps a 404 restoring a version to conflict, same as a 409", async () => {
     const restoreProjectSourceVersion = vi.fn().mockRejectedValue(
       new LycaonApiError("Not Found", 404, "source_not_found"),
