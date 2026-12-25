@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -771,5 +772,62 @@ func repoRecordEstablishedRepoWithMalformedOrUnreadableRefsOrIndexFailsClosed(t 
 		if _, wErr := core2.WriteFile(qp(".git/config"), []byte("[core]\n"), 0o644); !errors.Is(wErr, layeredfs.ErrGitPending) || !errors.Is(wErr, ErrCorruptObjectStore) {
 			t.Fatalf("restart corrupt ref WriteFile: expected ErrGitPending + ErrCorruptObjectStore, got %v", wErr)
 		}
+	}
+}
+
+func TestExclusiveLeaseCreationPreservesExistingRecordWhenStartupListingFails(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	storeRoot := filepath.Join(t.TempDir(), "retained-store")
+	store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "open store1", err)
+
+	oidA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	oidB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, oid := range []string{oidA, oidB} {
+		objPath := filepath.Join(storeRoot, "objects", oid[:2], oid[2:])
+		testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+		testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
+	}
+	store1, err = NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "reopen store1 with objects", err)
+
+	lease1, err := store1.RetainForCheckpoint("cp-existing", []string{oidA})
+	testutil.FailErr(t, "retain cp-existing", err)
+	leasesDir := filepath.Join(storeRoot, "leases")
+	lease1Path := filepath.Join(leasesDir, lease1+".json")
+	lease1Before, err := os.ReadFile(lease1Path)
+	testutil.FailErr(t, "read lease1 before", err)
+
+	// Deny listing on leasesDir (execute+write only, no read bit) so startup
+	// cannot enumerate existing lease files and starts with nextLease == 0.
+	testutil.FailErr(t, "chmod leasesDir 0300", os.Chmod(leasesDir, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o755) })
+
+	store2, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "open store2 with unreadable leasesDir", err)
+
+	lease2, err := store2.RetainForCheckpoint("cp-new", []string{oidB})
+	testutil.FailErr(t, "retain cp-new", err)
+	if lease2 == lease1 {
+		t.Fatalf("new lease %q collided with existing lease %q", lease2, lease1)
+	}
+
+	// Restore directory readability and verify lease1 is byte-for-byte intact
+	// and GC on a clean reopen keeps oidA.
+	testutil.FailErr(t, "restore leasesDir 0755", os.Chmod(leasesDir, 0o755))
+	lease1After, err := os.ReadFile(lease1Path)
+	testutil.FailErr(t, "read lease1 after", err)
+	if !bytes.Equal(lease1After, lease1Before) {
+		t.Fatalf("existing lease %s was modified:\nbefore: %s\nafter:  %s", lease1, lease1Before, lease1After)
+	}
+
+	store3, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+	testutil.FailErr(t, "open store3 after repair", err)
+	_, err = store3.CollectGarbage(ctx)
+	testutil.FailErr(t, "gc after repair", err)
+	if !store3.HasObject(oidA) || !store3.HasObject(oidB) {
+		t.Fatalf("expected both oidA (%t) and oidB (%t) retained after repaired GC", store3.HasObject(oidA), store3.HasObject(oidB))
 	}
 }

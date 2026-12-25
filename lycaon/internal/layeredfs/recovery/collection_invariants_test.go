@@ -634,3 +634,37 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		}
 	})
 }
+
+func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	backingDir := filepath.Join(fx.baseDir, "backing-w-refused")
+	nestedDir := filepath.Join(backingDir, "nested")
+	testutil.FailErr(t, "mkdir nested backing", os.MkdirAll(nestedDir, 0o755))
+	testutil.FailErr(t, "write nested file", os.WriteFile(filepath.Join(nestedDir, "keep.txt"), []byte("keep"), 0o644))
+	testutil.FailErr(t, "record journal", fx.coord.RecordWorkerJournal(WorkerJournal{
+		WorkerID:   "w-backing-refused",
+		BackingDir: backingDir,
+	}))
+
+	// Lock nestedDir so os.RemoveAll(backingDir) fails on the first release.
+	testutil.FailErr(t, "chmod nestedDir 0555", os.Chmod(nestedDir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(nestedDir, 0o755) })
+
+	if err := fx.coord.ReleaseWorkerResult("w-backing-refused"); err == nil {
+		t.Fatal("expected ReleaseWorkerResult to fail when BackingDir cannot be removed")
+	}
+	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); err != nil {
+		t.Fatalf("journal should remain after failed BackingDir removal, got err=%v", err)
+	}
+
+	// Restore permissions; the second release removes both BackingDir and the journal.
+	testutil.FailErr(t, "restore nestedDir 0755", os.Chmod(nestedDir, 0o755))
+	testutil.FailErr(t, "second ReleaseWorkerResult", fx.coord.ReleaseWorkerResult("w-backing-refused"))
+	if _, err := os.Stat(backingDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("BackingDir stat after second release err = %v, want os.ErrNotExist", err)
+	}
+	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal after second release err = %v, want os.ErrNotExist", err)
+	}
+}

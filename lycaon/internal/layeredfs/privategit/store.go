@@ -128,8 +128,12 @@ func NewRetainedObjectStoreContext(ctx context.Context, rootDir string) (*Retain
 	if err := initStockFromDiskLocked(ctx, s); err != nil {
 		return nil, err
 	}
-	if err := loadPersistedLeasesAtStartupLocked(ctx, s); err != nil {
+	problems, err := loadPersistedLeasesLocked(s, ctx.Err)
+	if err != nil {
 		return nil, err
+	}
+	for _, p := range problems {
+		slog.WarnContext(ctx, "privategit: unreadable lease state at startup; retaining objects until repaired", "path", p.path, "err", p.err)
 	}
 	return s, nil
 }
@@ -278,21 +282,27 @@ func createStoreLease(s *RetainedObjectStore, kind LeaseKind, holder string, oid
 }
 
 func createStoreLeaseLocked(s *RetainedObjectStore, kind LeaseKind, holder string, oidSet, packSet map[string]struct{}) (string, error) {
-	s.nextLease++
-	id := fmt.Sprintf("lease-%s-%06d", kind, s.nextLease)
-	rec := &leaseRecord{
-		id:     id,
-		kind:   kind,
-		holder: holder,
-		oids:   oidSet,
-		packs:  packSet,
+	for {
+		s.nextLease++
+		id := fmt.Sprintf("lease-%s-%06d", kind, s.nextLease)
+		rec := &leaseRecord{
+			id:     id,
+			kind:   kind,
+			holder: holder,
+			oids:   oidSet,
+			packs:  packSet,
+		}
+		err := createStoreLeaseRecordExclusiveLocked(s, rec)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		s.leases[id] = rec
+		delete(s.releasedLeases, id)
+		return id, nil
 	}
-	if err := persistStoreLeaseRecordLocked(s, rec); err != nil {
-		return "", err
-	}
-	s.leases[id] = rec
-	delete(s.releasedLeases, id)
-	return id, nil
 }
 
 // ReleaseLease releases an active retention lease so unreferenced objects may be collected.
@@ -455,19 +465,32 @@ func bindLeaseRecordPacksToStockLocked(s *RetainedObjectStore, rec *leaseRecord)
 	}
 }
 
-func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectStore) error {
+type unreadableLeaseEntry struct {
+	path string
+	err  error
+}
+
+// loadPersistedLeasesLocked loads valid persisted leases from disk into s.leases,
+// advances s.nextLease past every recognized lease sequence number, and returns
+// any unreadable directory or entry problems it encountered.
+func loadPersistedLeasesLocked(s *RetainedObjectStore, checkCancel func() error) ([]unreadableLeaseEntry, error) {
 	if s == nil || s.rootDir == "" {
-		return nil
+		return nil, nil
 	}
 	leasesDir := filepath.Join(s.rootDir, "leases")
 	entries, err := os.ReadDir(leasesDir)
 	if err != nil {
-		slog.WarnContext(ctx, "privategit: unreadable leases directory at startup; retaining objects until repaired", "path", leasesDir, "err", err)
-		return nil
+		return []unreadableLeaseEntry{{
+			path: leasesDir,
+			err:  fmt.Errorf("%w: read store leases dir %s: %w", ErrCorruptObjectStore, leasesDir, err),
+		}}, nil
 	}
+	var problems []unreadableLeaseEntry
 	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
+		if checkCancel != nil {
+			if err := checkCancel(); err != nil {
+				return nil, err
+			}
 		}
 		name := entry.Name()
 		if fseffect.IsStaging(leasesDir, name) {
@@ -475,7 +498,10 @@ func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectSt
 		}
 		entryPath := filepath.Join(leasesDir, name)
 		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
-			slog.WarnContext(ctx, "privategit: invalid entry in leases directory at startup; retaining objects until repaired", "path", entryPath)
+			problems = append(problems, unreadableLeaseEntry{
+				path: entryPath,
+				err:  fmt.Errorf("%w: invalid entry %q in store leases dir %s", ErrCorruptObjectStore, name, leasesDir),
+			})
 			continue
 		}
 		leaseID := strings.TrimSuffix(name, ".json")
@@ -484,7 +510,7 @@ func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectSt
 		}
 		rec, seq, err := decodeAndValidatePersistedLeaseFile(entryPath, leaseID)
 		if err != nil {
-			slog.WarnContext(ctx, "privategit: unreadable lease file at startup; retaining objects until repaired", "path", entryPath, "err", err)
+			problems = append(problems, unreadableLeaseEntry{path: entryPath, err: err})
 			continue
 		}
 		if seq > s.nextLease {
@@ -496,59 +522,21 @@ func loadPersistedLeasesAtStartupLocked(ctx context.Context, s *RetainedObjectSt
 		bindLeaseRecordPacksToStockLocked(s, rec)
 		s.leases[leaseID] = rec
 	}
-	return nil
+	return problems, nil
 }
 
-func loadPersistedLeasesFromDiskLocked(ctx context.Context, s *RetainedObjectStore) error {
-	return loadPersistedLeasesLocked(s, ctx.Err)
-}
-
-func loadPersistedLeasesLocked(s *RetainedObjectStore, checkCancel func() error) error {
-	if s == nil || s.rootDir == "" {
-		return nil
-	}
-	leasesDir := filepath.Join(s.rootDir, "leases")
-	entries, err := os.ReadDir(leasesDir)
+func loadPersistedLeasesStrictLocked(s *RetainedObjectStore, checkCancel func() error) error {
+	problems, err := loadPersistedLeasesLocked(s, checkCancel)
 	if err != nil {
-		return fmt.Errorf("%w: read store leases dir %s: %w", ErrCorruptObjectStore, leasesDir, err)
+		return err
 	}
-	for _, entry := range entries {
-		if checkCancel != nil {
-			if err := checkCancel(); err != nil {
-				return err
-			}
-		}
-		name := entry.Name()
-		if fseffect.IsStaging(leasesDir, name) {
-			continue
-		}
-		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
-			return fmt.Errorf("%w: invalid entry %q in store leases dir %s", ErrCorruptObjectStore, name, leasesDir)
-		}
-		leaseID := strings.TrimSuffix(name, ".json")
-		if seq, ok := parseValidLeaseID(leaseID, ""); ok && seq > s.nextLease {
-			s.nextLease = seq
-		}
-		rec, seq, err := decodeAndValidatePersistedLeaseFile(filepath.Join(leasesDir, name), leaseID)
-		if err != nil {
-			return err
-		}
-		if seq > s.nextLease {
-			s.nextLease = seq
-		}
-		if _, released := s.releasedLeases[leaseID]; released {
-			continue
-		}
-		bindLeaseRecordPacksToStockLocked(s, rec)
-		s.leases[leaseID] = rec
+	if len(problems) > 0 {
+		return problems[0].err
 	}
 	return nil
 }
 
-func persistStoreLeaseRecordLocked(s *RetainedObjectStore, rec *leaseRecord) error {
-	if s == nil || s.rootDir == "" || rec == nil {
-		return nil
-	}
+func marshalStoreLeaseRecord(rec *leaseRecord) ([]byte, error) {
 	oids := make([]string, 0, len(rec.oids))
 	for oid := range rec.oids {
 		oids = append(oids, oid)
@@ -559,7 +547,7 @@ func persistStoreLeaseRecordLocked(s *RetainedObjectStore, rec *leaseRecord) err
 		packs = append(packs, p)
 	}
 	sort.Strings(packs)
-	payload, err := json.Marshal(persistedLeaseRecord{
+	return json.Marshal(persistedLeaseRecord{
 		FormatVersion: 1,
 		ID:            rec.id,
 		Kind:          rec.kind,
@@ -567,6 +555,56 @@ func persistStoreLeaseRecordLocked(s *RetainedObjectStore, rec *leaseRecord) err
 		OIDs:          oids,
 		Packs:         packs,
 	})
+}
+
+func createStoreLeaseRecordExclusiveLocked(s *RetainedObjectStore, rec *leaseRecord) error {
+	if s == nil || rec == nil {
+		return nil
+	}
+	if s.rootDir == "" {
+		if _, exists := s.leases[rec.id]; exists {
+			return os.ErrExist
+		}
+		return nil
+	}
+	payload, err := marshalStoreLeaseRecord(rec)
+	if err != nil {
+		return err
+	}
+	dst := storeLeaseRecordPath(s, rec.id)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	writeErr := func() error {
+		if _, wErr := f.Write(payload); wErr != nil {
+			return wErr
+		}
+		if sErr := f.Sync(); sErr != nil {
+			return sErr
+		}
+		return f.Close()
+	}()
+	if writeErr != nil {
+		_ = f.Close()
+		_ = os.Remove(dst)
+		return writeErr
+	}
+	if dir, dErr := os.Open(filepath.Dir(dst)); dErr == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return nil
+}
+
+func persistStoreLeaseRecordLocked(s *RetainedObjectStore, rec *leaseRecord) error {
+	if s == nil || s.rootDir == "" || rec == nil {
+		return nil
+	}
+	payload, err := marshalStoreLeaseRecord(rec)
 	if err != nil {
 		return err
 	}
