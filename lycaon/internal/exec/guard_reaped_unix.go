@@ -118,7 +118,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 					continue
 				}
 				if !stopped[inc] {
-					err := ops.signalSessionMember(inc, leader.PID, syscall.SIGSTOP)
+					err := ops.signalProcess(inc, syscall.SIGSTOP)
 					if err != nil && !errors.Is(err, syscall.ESRCH) {
 						unresolved = true
 						allQuiesced = false
@@ -180,11 +180,11 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 	}
 
 	for _, inc := range members {
-		err := ops.signalSessionMember(inc, leader.PID, syscall.SIGKILL)
+		err := ops.signalProcess(inc, syscall.SIGKILL)
 		if err != nil && !errors.Is(err, syscall.ESRCH) {
 			unresolved = true
 			if stopped[inc] {
-				_ = ops.signalSessionMember(inc, leader.PID, syscall.SIGCONT)
+				_ = ops.signalProcess(inc, syscall.SIGCONT)
 			}
 		}
 	}

@@ -27,7 +27,6 @@ type processTable struct {
 	incarnationAlive     func(osprocess.Incarnation) bool
 	inspectSessionMember func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
 	signalProcess        func(osprocess.Incarnation, syscall.Signal) error
-	signalSessionMember  func(osprocess.Incarnation, int, syscall.Signal) error
 	signalGroup          func(osprocess.Incarnation, syscall.Signal) error
 }
 
@@ -38,7 +37,6 @@ func hostProcessTable() processTable {
 		incarnationAlive:     osprocess.Incarnation.Alive,
 		inspectSessionMember: osprocess.InspectSessionMember,
 		signalProcess:        osprocess.Signal,
-		signalSessionMember:  osprocess.SignalSessionMember,
 		signalGroup:          osprocess.SignalGroup,
 	}
 }
@@ -420,7 +418,7 @@ func (g *unixGuard) escalateLeaderLocked(cmd *exec.Cmd) bool {
 	_ = g.ops.signalGroup(leader, syscall.SIGKILL)
 	g.leaderKillDelivered = g.ops.signalProcess(leader, syscall.SIGKILL) == nil
 	for _, inc := range g.snapshot {
-		_ = g.ops.signalSessionMember(inc, leader.PID, syscall.SIGKILL)
+		_ = g.ops.signalProcess(inc, syscall.SIGKILL)
 	}
 	return g.leaderKillDelivered
 }
@@ -503,7 +501,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 		leaderOK := g.ops.signalProcess(g.leader, sig) == nil
 		anyOK := groupOK || leaderOK
 		for _, inc := range g.snapshot {
-			if g.ops.signalSessionMember(inc, g.leader.PID, sig) == nil {
+			if g.ops.signalProcess(inc, sig) == nil {
 				anyOK = true
 			}
 		}
@@ -520,7 +518,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 	}
 	anyOK := false
 	for _, inc := range g.snapshot {
-		if g.ops.signalSessionMember(inc, g.leader.PID, sig) == nil {
+		if g.ops.signalProcess(inc, sig) == nil {
 			anyOK = true
 		}
 	}
@@ -610,7 +608,7 @@ func (g *unixGuard) relay(cmd *exec.Cmd, sig syscall.Signal) bool {
 	}
 	delivered := false
 	for _, inc := range g.scanSessionLocked(g.leader) {
-		if g.ops.signalSessionMember(inc, g.leader.PID, sig) == nil {
+		if g.ops.signalProcess(inc, sig) == nil {
 			delivered = true
 		}
 	}

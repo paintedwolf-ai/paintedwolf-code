@@ -261,7 +261,7 @@ func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarn
 		}
 	}
 	for _, member := range targets {
-		if ops.signalSessionMember(member, entry.leader.PID, syscall.SIGKILL) == nil {
+		if ops.signalProcess(member, syscall.SIGKILL) == nil {
 			killed = appendIncarnation(killed, member)
 		}
 	}
