@@ -101,7 +101,7 @@ var bindingRules = map[string]bindingRule{
 			{kind: "catch_parameters", target: "", reach: reachBlock},
 			{kind: "assignment_expression", target: "left", reach: reachAfterBlock, assign: true},
 		},
-		blocks:   "block catch_clause try_statement for_statement",
+		blocks:   "block try_statement for_statement",
 		blockFns: true,
 	},
 	"elixir": {

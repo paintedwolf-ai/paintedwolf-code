@@ -311,7 +311,7 @@ func (b binders) record(i int) {
 		}
 		if form.target == "" {
 			target := i
-			if lang == "swift" && n.Kind == "value_binding_pattern" && n.Parent > 0 && u.nodes[n.Parent].Kind == "pattern" {
+			if lang == "swift" && n.Kind == "value_binding_pattern" && u.first[i] == 0 && n.Parent > 0 {
 				target = n.Parent
 			}
 			if !b.extract(scope, target, reach, form.assign) {
@@ -423,6 +423,9 @@ func (b binders) recordLisp(i int) {
 		return
 	}
 	for c := u.first[bindingsNode]; c != 0; c = u.next[c] {
+		if _, def := b.doc.definitions[c]; def {
+			continue
+		}
 		target := c
 		if has("list list_lit", u.nodes[c].Kind) && u.first[c] != 0 {
 			target = u.first[c]
