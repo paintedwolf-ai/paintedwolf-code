@@ -243,7 +243,7 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 	} else {
 		errs = appendStopError(errs, "release runtime", sess.ID, m.chats.ReleaseRuntime(ctx, sess.ID))
 	}
-	m.settleDraft(ctx, sess.ID, keepDrafts || settleErr != nil, waiting)
+	errs = appendStopError(errs, "settle the draft", sess.ID, m.settleDraft(ctx, sess.ID, keepDrafts || settleErr != nil, waiting))
 	errs = append(errs, m.Recovery.InterruptTools(ctx, sess.ID))
 	return errors.Join(errs...)
 }

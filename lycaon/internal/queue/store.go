@@ -360,16 +360,28 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool) (a
 	})
 }
 
-// ReturnTurn puts the prompts of a turn that never opened back at the front, as
-// one turn in the order it was taken in, and holds the draft so that only the
-// person starts it again.
-func (s *Store) ReturnTurn(sessionID string, ids []string) api.QueueDraft {
+// TakeBack ends what a stopped session had begun with its draft. The reserved
+// prompts are editable again. Those of a turn that never opened are back at the
+// front, as one turn in the order it was taken in, and hold the draft, so that
+// only the person starts it again. commit records that none of them belongs to
+// the stopped turn any more; its error leaves the draft taken back.
+func (s *Store) TakeBack(sessionID string, unopened []string, commit func([]api.QueueItem) error) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
-	if len(ids) == 0 {
-		return d.snapshot()
+	begun := d.itemsByID(slices.Concat(unopened, d.sending))
+	if len(begun) == 0 {
+		return d.snapshot(), nil
 	}
+	err := commit(begun)
+	d.sending = nil
+	if len(unopened) > 0 {
+		d.returnTurn(unopened)
+	}
+	return d.bump(), err
+}
+
+func (d *draft) returnTurn(ids []string) {
 	turn := d.itemsByID(ids)
 	slices.SortStableFunc(turn, func(a, b api.QueueItem) int {
 		return slices.Index(d.taken, a.ID) - slices.Index(d.taken, b.ID)
@@ -384,7 +396,6 @@ func (s *Store) ReturnTurn(sessionID string, ids []string) api.QueueDraft {
 	d.items = slices.Concat(turn, rest)
 	d.hold = true
 	d.normalizeGroups()
-	return d.bump()
 }
 
 // RequestSend durably reserves the head group for in-turn delivery.
