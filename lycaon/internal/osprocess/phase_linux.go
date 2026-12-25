@@ -20,7 +20,7 @@ func phaseOf(inc Incarnation, record LinuxStat, err error, answers func(pid int)
 	if err != nil {
 		return PhaseUnknown
 	}
-	if record.StartTime != uint64(inc.Start) {
+	if record.StartTime != uint64(inc.Start) { // #nosec G115 -- clock ticks since boot
 		return PhaseGone
 	}
 	switch record.State {

@@ -3,6 +3,7 @@
 package osprocess
 
 import (
+	"errors"
 	"io/fs"
 	"syscall"
 	"testing"
@@ -20,7 +21,7 @@ func TestAMissingRecordIsNoEndWhileTheProcessAnswers(t *testing.T) {
 			if got != PhaseGone && !got.MayRun() {
 				t.Errorf("%v reads as phase %d, which claims to have seen the process", lookup, got)
 			}
-			if missing := lookup == fs.ErrNotExist || lookup == syscall.ESRCH; missing && !answers && got != PhaseGone {
+			if missing := errors.Is(lookup, fs.ErrNotExist) || errors.Is(lookup, syscall.ESRCH); missing && !answers && got != PhaseGone {
 				t.Errorf("%v without an answer reads as phase %d, want gone", lookup, got)
 			}
 		}

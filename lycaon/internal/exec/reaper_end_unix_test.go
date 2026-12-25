@@ -50,10 +50,10 @@ func (m *mortalProcesses) companion() reaperOps {
 		if answer := m.answers[inc]; answer != nil {
 			return answer(sig)
 		}
-		switch sig {
-		case syscall.SIGSTOP:
+		if sig == syscall.SIGSTOP {
 			m.phases[inc] = osprocess.PhaseStopped
-		case syscall.SIGKILL:
+		}
+		if sig == syscall.SIGKILL {
 			m.end(inc)
 		}
 		return nil
