@@ -1170,3 +1170,101 @@ func TestPendingPathRefusalReviewSingleUseIsolation(t *testing.T) {
 		}
 	})
 }
+
+func TestAwaitedPathRefusalReviewReturnsThePersonsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer *hitl.CheckpointResponse
+		want   []confine.AccessReview
+	}{
+		{"approved", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}},
+			[]confine.AccessReview{{Access: confine.AccessWrite, Answer: confine.AccessApproved}}},
+		{"declined", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman, Result: &hitl.DecisionResult{Approved: false}},
+			[]confine.AccessReview{{Access: confine.AccessWrite, Answer: confine.AccessDeclined}}},
+		{"rejected without a person", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedBySystemDeny}, nil},
+		{"expired", &hitl.CheckpointResponse{Status: hitl.DecisionStatusExpired}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+			target := filepath.Join(outsideDir, "out.bin")
+			in := awaitedWriteReview(projectDir, target, "call-1")
+			done := make(chan []confine.AccessReview, 1)
+			go func() { done <- broker.ReviewPathRefusals(t.Context(), in) }()
+			testutil.WaitFor(t, "the call waits on its card", func() bool { return cp.pollCount("cp-1") >= 1 })
+			select {
+			case got := <-done:
+				t.Fatalf("the review returned before an answer: %+v", got)
+			default:
+			}
+			cp.resolve("cp-1", tc.answer)
+			got := <-done
+			for i := range tc.want {
+				tc.want[i].Path = target
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("answers = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func awaitedWriteReview(projectDir, target, callID string) command.PathRefusalReview {
+	return command.PathRefusalReview{
+		SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+			SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: callID,
+			ProjectDir: projectDir, ToolName: "command", Command: "build",
+		},
+		ActionID: "action-" + callID,
+		Observation: confine.Observation{
+			Applied: true, TerminationReason: "exited", FailedStages: []string{"build"},
+			Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+				Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+				Recovery: confine.RecoverWriteRoot, Target: target, Count: 1,
+			}}},
+		},
+		Await: true,
+	}
+}
+
+func TestCallsRefusedTheSamePathShareOneAnswer(t *testing.T) {
+	broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+	target := filepath.Join(outsideDir, "out.bin")
+	done := make(chan []confine.AccessReview, 2)
+	review := func(callID string) {
+		done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, callID))
+	}
+	go review("call-1")
+	testutil.WaitFor(t, "the first call waits", func() bool { return cp.pollCount("cp-1") >= 1 })
+	polled := cp.pollCount("cp-1")
+	go review("call-2")
+	testutil.WaitFor(t, "the second call joins the card", func() bool { return cp.pollCount("cp-1") > polled+1 })
+	cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+	want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
+	for range 2 {
+		if got := <-done; !slices.Equal(got, want) {
+			t.Fatalf("answers = %+v, want %+v", got, want)
+		}
+	}
+	if cp.count() != 1 {
+		t.Fatalf("one path raised %d cards", cp.count())
+	}
+}
+
+type declinedBeforeCheckpoints struct {
+	*controllablePendingCheckpoints
+}
+
+func (declinedBeforeCheckpoints) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func TestPathDeclinedBeforeIsReportedWithoutAnotherCard(t *testing.T) {
+	broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+	broker.Checkpoints = declinedBeforeCheckpoints{cp}
+	target := filepath.Join(outsideDir, "out.bin")
+	got := broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-1"))
+	want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessDeclined}}
+	if !slices.Equal(got, want) || cp.count() != 0 {
+		t.Fatalf("answers = %+v with %d cards, want %+v and none", got, cp.count(), want)
+	}
+}
