@@ -99,7 +99,7 @@ func TestARefusedFindingLeavesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRowsFixture(t)
-			f.preparer.Ground = func(_ context.Context, n findings.Note) error {
+			f.preparer.Ground = func(_ context.Context, n findings.Note, _ bool) error {
 				if n.Summary == "good" {
 					return nil
 				}
@@ -139,7 +139,7 @@ func TestFindingRowsNeedTheirAuthorities(t *testing.T) {
 func TestEveryFindingOfACommitIsAuditedOnce(t *testing.T) {
 	f := newRowsFixture(t)
 	var audited []string
-	f.preparer.Ground = func(_ context.Context, n findings.Note) error {
+	f.preparer.Ground = func(_ context.Context, n findings.Note, _ bool) error {
 		audited = append(audited, n.Summary)
 		if n.Summary == "seen" {
 			return nil

@@ -608,7 +608,7 @@ func (c *cursor) showInserted(rowid int64) bool {
 		return false
 	}
 	row := t.m.staging.mutations[at]
-	if row.copied {
+	if row.fromSaved {
 		t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
 	}
 	values := make([]any, len(t.rel.catalog.Columns))
