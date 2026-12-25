@@ -376,6 +376,9 @@ func (e *changedEngine) openDatabases(t *testing.T) {
 		e.databases.Writable[entry.Name] = true
 	}
 	e.databases.Validate = func(ctx context.Context, used ...string) error {
+		if len(used) == 0 {
+			return ctx.Err()
+		}
 		var consumed []string
 		for _, name := range used {
 			consumed = append(consumed, keys[name])

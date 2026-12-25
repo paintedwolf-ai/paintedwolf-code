@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -214,6 +215,11 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 	err := work.finish(ctx, &record, newSettlementSteps(plan.files))
 	s.overlay.ClearOverlay()
 	plan.release(ctx, err != nil || record.Outcome == DatabaseDecided)
+	if err != nil && record.Outcome != DatabaseDecided {
+		// Every change has its end. The next finish closes the record.
+		slog.WarnContext(ctx, "the record of a finished Python change could not be closed", "execution_id", record.ExecutionID, "error", err)
+		err = nil
+	}
 	databases := record.Databases()
 	if s.session != nil && databases != nil {
 		s.session.deliverReviews(ctx, databases)

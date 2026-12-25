@@ -91,7 +91,22 @@ func (l *Landing) Folders(ctx context.Context) map[string]DocumentRevision {
 		}
 	}
 	maps.Copy(l.expected.known, moved)
+	maps.Copy(l.parents, moved)
 	return moved
+}
+
+// Before returns the folders as they were expected before the effect.
+func (l *Landing) Before() map[string]DocumentRevision { return l.parents }
+
+// Unsettled returns the folders without a time. After a stop during the effect
+// nobody can tell which time the effect gave them.
+func (l *Landing) Unsettled() map[string]DocumentRevision {
+	out := maps.Clone(l.parents)
+	for key, folder := range out {
+		folder.HasModTime, folder.ModTimeUnixNano = false, 0
+		out[key] = folder
+	}
+	return out
 }
 
 // Entries returns the step's own target at the revision it committed. The entry
