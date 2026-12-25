@@ -64,7 +64,7 @@ type DurableStore interface {
 	// MaxLiveSubscriptions already.
 	RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error
 	// CommitEvaluationAtomic persists the updated cursor, baseline and pending
-	// delivery envelopes in ONE transaction, guarded by WHERE state != 'terminal'.
+	// delivery envelopes in one transaction, guarded by WHERE state != 'terminal'.
 	// It deletes the taken-back fires with them, and returns ErrFireShown when a
 	// message has shown one of them meanwhile.
 	// Returns ErrSubscriptionTerminal if the row has ended, and
@@ -84,11 +84,11 @@ type DurableStore interface {
 	// CommitPresentation drops the delivery of presentationID, which the engine is
 	// done with, unless it was offered to its reader.
 	CommitPresentation(ctx context.Context, presentationID string) error
-	// CancelAtomic marks watchID terminal in ONE transaction so a restart cannot
+	// CancelAtomic marks watchID terminal in one transaction so a restart cannot
 	// reactivate it.
 	CancelAtomic(ctx context.Context, watchID string, reason TerminalReason) error
 	// CancelWithNoticeAtomic marks watchID terminal, withdraws the deliveries that
-	// its reason takes back, and durably persists the owed terminal notice in ONE
+	// its reason takes back, and durably persists the owed terminal notice in one
 	// transaction. The working state of the evaluation goes with it. Returns
 	// ErrSubscriptionGone, and stores no notice, when the row was deleted.
 	CancelWithNoticeAtomic(ctx context.Context, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error

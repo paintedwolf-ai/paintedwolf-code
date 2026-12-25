@@ -173,7 +173,7 @@ func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t
 		t.Fatalf("route did not round-trip completely: %+v", sub2.Route)
 	}
 
-	// Second firing AFTER restart MUST get a collision-free PresentationID and deliver once!
+	// Second firing after restart must get a collision-free PresentationID and deliver once.
 	mu.Lock()
 	rev = 4
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f2"), sqlshape.TextParam("open")}, Persistable: true}}
@@ -357,7 +357,7 @@ func TestContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 	}
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}, Revision: 5})
 	eng.StepScheduler(ctx)
-	// Follow-up step WITHOUT any new write must deliver seq 5!
+	// Follow-up step without any new write must deliver seq 5.
 	eng.StepScheduler(ctx)
 	if len(delivered) != 2 || delivered[0].Reason != DeliveryOverflow || delivered[1].Reason != DeliveryOccurrences || len(delivered[1].Rows) != 1 {
 		t.Fatalf("expected overflow followed by retained seq 5 without new write, got %+v", delivered)
@@ -375,7 +375,7 @@ func TestContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 	}
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}, Revision: 6})
 	eng.StepScheduler(ctx)
-	// Follow-up step WITHOUT any new write must deliver ep2 seq 1!
+	// Follow-up step without any new write must deliver ep2 seq 1.
 	eng.StepScheduler(ctx)
 	if len(delivered) != 4 || delivered[2].Reason != DeliveryEpochReset || delivered[3].Reason != DeliveryOccurrences || len(delivered[3].Rows) != 1 {
 		t.Fatalf("expected epoch_reset followed by ep2 seq 1 without new write, got %+v", delivered)
@@ -451,13 +451,13 @@ func TestNestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 		t.Fatalf("Register failed: ref=%v err=%v", regRef, err)
 	}
 
-	// Unrelated root-c advance must NOT wake this subscription.
+	// Unrelated root-c advance must not wake this subscription.
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/root-c.db", Store: "main", Table: "items"}, Revision: 2})
 	if ran := eng.StepScheduler(ctx); ran != 0 {
 		t.Fatalf("unrelated root advance should not schedule eval, ran=%d", ran)
 	}
 
-	// Attached-only change on root-b MUST wake and deliver!
+	// Attached-only change on root-b must wake and deliver.
 	revB = 2
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/root-b.db", Store: "main", Table: "items"}, Revision: 2})
 	if ran := eng.StepScheduler(ctx); ran != 1 || len(delivered) != 1 {
@@ -529,7 +529,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	retained := NewSQLRetainedBodyStore(database, nil, nil)
 	store := NewSQLStoreWithRetained(database, retained)
 
-	// 1. Strict retained store MUST fail closed when screening authority is missing.
+	// 1. Strict retained store must fail closed when screening authority is missing.
 	strictNoScreen := NewSQLRetainedBodyStoreStrict(database, nil, nil)
 	if _, err := strictNoScreen.StoreRetainedRows(ctx, database, "w-noscreen", "r1", []Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("secret")},

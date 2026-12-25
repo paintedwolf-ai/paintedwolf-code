@@ -45,7 +45,7 @@ func refusedEvaluation(err error) (*sqlshape.Refusal, error) {
 }
 
 func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]DeliveryEnvelope, *sqlshape.Refusal, error) {
-	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
+	// Every candidate snapshot must validate before publication (never accept an unvalidated retry).
 	const maxRegValidationAttempts = 1 + len(retryDelays)
 	var snap EvalSnapshot
 	validated := false
@@ -219,7 +219,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
-	// Stage an isolated candidate copy so live sub is NEVER mutated before
+	// Stage an isolated candidate copy so live sub is never mutated before
 	// durable persistence succeeds (Decision 278).
 	e.mu.Lock()
 	if sub.State == StateTerminal {
@@ -427,7 +427,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	e.mu.Unlock()
 
-	// Persist the isolated candidate and its pending fires BEFORE publishing!
+	// Persist the isolated candidate and its pending fires before publishing.
 	if e.store != nil {
 		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes, EvaluationSettles{TakenBack: takenBack, Held: goesOn}); err != nil {
 			if errors.Is(err, ErrSubscriptionGone) {
@@ -439,7 +439,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 				committed = true
 				return
 			}
-			// Persistence failed: live sub stays untouched; defer restores FULL pending facts!
+			// Persistence failed: live sub stays untouched; defer restores the full pending facts.
 			return
 		}
 	}
@@ -731,7 +731,7 @@ func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
 }
 
 // terminateWithNotice durably persists terminal state together with the owed
-// terminal notice BEFORE mutating live sub, then attempts immediate delivery.
+// terminal notice before mutating live sub, then attempts immediate delivery.
 // If store persistence fails it returns false so the caller's defer retains
 // uncommitted pending facts; a notice that is not delivered is tried again, also
 // after a restart.

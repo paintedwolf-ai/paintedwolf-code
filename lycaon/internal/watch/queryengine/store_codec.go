@@ -139,7 +139,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 // prepareEnvelopeForPersistence persists and compacts an envelope:
 //   - Persistable rows go through RetainedBodyStore (with screening and
 //     lifetime) when configured, storing only the retained-body handle in SQLite.
-//   - Non-persistable row content NEVER enters SQLite and NEVER turns into
+//   - Non-persistable row content never enters SQLite and never turns into
 //     empty-shell rows in env.Rows; instead, non-persistable rows are omitted
 //     from Rows, DeliveredCount reflects only actual rows, CompactedCount
 //     records how many rows were compacted, and occurrence keys are preserved

@@ -89,7 +89,7 @@ func TestAdvanceDuringRegistrationIsPreservedWithoutSleeps(t *testing.T) {
 			n := callNum.Add(1)
 			pos := NewPositionVector()
 			if n == 1 {
-				// Simulate a write arriving while registration's initial eval is running!
+				// Simulate a write arriving while registration's initial eval is running.
 				eng.SignalAdvance(AdvanceEvent{
 					Kind:     AdvanceData,
 					Store:    StoreKey{Store: "main", Table: "scan_findings"},
@@ -123,7 +123,7 @@ func TestAdvanceDuringRegistrationIsPreservedWithoutSleeps(t *testing.T) {
 	if len(deliveries) != 0 {
 		t.Fatalf("initial empty eval should not fire, got %+v", deliveries)
 	}
-	// No second SignalAdvance is sent — the advance during registration MUST have been preserved!
+	// No second SignalAdvance is sent — the advance during registration must have been preserved.
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 || deliveries[0].Reason != DeliverySatisfied {
 		t.Fatalf("advance during registration was lost; deliveries = %+v", deliveries)
@@ -193,7 +193,7 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 		t.Fatalf("nonpersistable rows were stored: %d bodies, %v", bodies, err)
 	}
 
-	// Simulate a crash BEFORE the presentation commit by re-inserting the pending
+	// Simulate a crash before the presentation commit by re-inserting the pending
 	// delivery AND insert a durable wake_work row (lost wake hint!).
 	_, err = database.ExecContext(t.Context(), `
 INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at)
@@ -213,7 +213,7 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 	rev = 2
 	rowsToReturn = append(rowsToReturn, Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(3), sqlshape.TextParam("ev3")}, OccurrenceEpoch: "ep1", OccurrenceSeq: 3, Persistable: true})
 
-	// Fresh engine (boot-2) restores from SQLStore without any in-memory state or SignalAdvance!
+	// Fresh engine (boot-2) restores from SQLStore without any in-memory state or SignalAdvance.
 	var del2 []DeliveryEnvelope
 	eng2 := NewEngine(Config{
 		BootID: "boot-2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
@@ -234,7 +234,7 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 		t.Fatalf("expected seq 3 only after durable recovery, got %+v", del2)
 	}
 
-	// Restart AFTER presentation commit (fresh boot-3 engine): must NOT re-present!
+	// Restart after presentation commit (fresh boot-3 engine): must not re-present.
 	var del3 []DeliveryEnvelope
 	eng3 := NewEngine(Config{
 		BootID: "boot-3", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
@@ -325,7 +325,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 		t.Fatalf("revoked watch must emit only owed terminal(authority_lost) notice with 0 rows, got: %+v", revokedDel)
 	}
 
-	// 4. Register a second watch, verify typed param preserved across restore, then Cancel and verify fresh engine does NOT reactivate.
+	// 4. Register a second watch, verify typed param preserved across restore, then Cancel and verify fresh engine does not reactivate.
 	eng2 := NewEngine(Config{
 		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
@@ -357,7 +357,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 		t.Fatalf("typed param not preserved on restore: %+v", sub)
 	}
 
-	// Cancel persists terminal state -> fresh engine b4 must NOT reactivate w-cancel!
+	// Cancel persists terminal state -> fresh engine b4 must not reactivate w-cancel.
 	if err := eng3.Cancel(t.Context(), "w-cancel"); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}

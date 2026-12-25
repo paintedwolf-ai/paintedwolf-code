@@ -222,7 +222,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 		t.Fatalf("change mode must not fire on registration, got %d", len(deliveries))
 	}
 
-	// Step 1: A,B -> A (removal only; on=[added] does not fire, MUST advance baseline!)
+	// Step 1: A,B -> A (removal only; on=[added] does not fire, must advance baseline).
 	rev = 2
 	currentRows = currentRows[:1]
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: rev})
@@ -231,7 +231,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 		t.Fatalf("expected no fire on removal when on=[added], got %d", len(deliveries))
 	}
 
-	// Step 2: A -> A,B (B re-added; MUST fire added=1 because baseline advanced to {A}!)
+	// Step 2: A -> A,B (B re-added; must fire added=1 because baseline advanced to {A}).
 	rev = 3
 	currentRows = []Row{
 		{Values: []sqlshape.ParamValue{sqlshape.TextParam("A"), sqlshape.TextParam("high")}},

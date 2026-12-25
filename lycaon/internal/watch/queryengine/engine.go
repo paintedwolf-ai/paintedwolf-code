@@ -539,7 +539,7 @@ func invocationKey(sessionID, invocationID string) string {
 	return sessionID + "\x00" + invocationID
 }
 
-// Cancel persists terminal state atomically BEFORE mutating in-memory state
+// Cancel persists terminal state atomically before mutating in-memory state
 // so a restart can never reactivate a canceled watch.
 func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
@@ -830,7 +830,7 @@ func (e *Engine) scheduled() {
 }
 
 // cloneForCandidate returns an isolated deep copy of sub's committed state so
-// an evaluation can compute transitions and persist them BEFORE publishing to
+// an evaluation can compute transitions and persist them before publishing to
 // the live subscription.
 func (s *Subscription) cloneForCandidate() *Subscription {
 	cp := *s

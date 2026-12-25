@@ -75,7 +75,7 @@ func (m *memoryRetainedStore) DeleteRetainedRows(_ context.Context, handle strin
 
 // idempotentArbiter models the presentation arbiter keyed by stable
 // PresentationID so acknowledgement loss after presentation produces exactly
-// ONE recipient-visible effect across retries and fresh-engine restarts.
+// one recipient-visible effect across retries and fresh-engine restarts.
 type idempotentArbiter struct {
 	mu           sync.Mutex
 	seen         map[string]bool
@@ -101,7 +101,7 @@ func (a *idempotentArbiter) Present(_ context.Context, reservationID string, env
 		return err
 	}
 	if reservationID != "" && a.seen[reservationID] {
-		// Already presented under this reservation: idempotent no-op!
+		// Already presented under this reservation: idempotent no-op.
 		return nil
 	}
 	if reservationID != "" {
@@ -226,14 +226,14 @@ func TestCompletedOneShotNarrowedAcrossRestart(t *testing.T) {
 }
 
 // TestNonPersistableNoEmptyShellsAndArbiterIdempotency verifies Decision 294 #2:
-//   - Non-persistable rows NEVER persist or recover as empty-shell rows in
+//   - Non-persistable rows never persist or recover as empty-shell rows in
 //     DeliveryEnvelope.Rows; instead Rows is empty, DeliveredCount is 0,
 //     CompactedCount and EvidenceExpired reflect compaction, and occurrence
 //     keys are preserved separately in OccurrenceKeys.
-//   - Persistable rows are screened through RetainedBodyStore and NOT stored
+//   - Persistable rows are screened through RetainedBodyStore and not stored
 //     raw in watch_query_deliveries.
 //   - Acknowledgement loss after PresentationArbiter.Present succeeds produces
-//     exactly ONE recipient-visible effect across fresh-engine restart.
+//     exactly one recipient-visible effect across fresh-engine restart.
 func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	ctx := context.Background()
 	dbConn := openQueryEngineTestDB(t)
@@ -329,7 +329,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		t.Fatalf("non-persistable content leaked into SQLite: %s", rawEnv)
 	}
 
-	// Recover on fresh engine (boot-2): MUST NOT emit empty-shell rows!
+	// Recover on fresh engine (boot-2): must not emit empty-shell rows.
 	eng2 := NewEngine(Config{
 		BootID:      "boot-2",
 		Clock:       clk,
@@ -412,7 +412,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 	}
 
 	// Restart fresh engine (boot-4) with same arbiter: ack succeeds, and arbiter
-	// deduplicates by PresentationID -> STILL exactly 1 recipient-visible effect!
+	// deduplicates by PresentationID -> still exactly 1 recipient-visible effect.
 	fs.failCommitPres = nil
 	eng4 := NewEngine(Config{
 		BootID:      "boot-4",
@@ -523,7 +523,7 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	}
 
 	// 2. Store heals, but delivery transport fails: terminal state + owed notice
-	// MUST persist durably, and fresh engine on boot-2 MUST deliver the owed notice!
+	// must persist durably, and fresh engine on boot-2 must deliver the owed notice.
 	fs.failCancel = nil
 	arb.failNext = errors.New("delivery transport down for terminal notice")
 	clk.Advance(retryDelays[0])

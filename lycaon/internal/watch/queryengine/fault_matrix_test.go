@@ -111,7 +111,7 @@ func (f *faultyStore) DrainWakeWork(ctx context.Context, limit int) ([]db.WakeWo
 }
 
 // Proves Decision 278 Gap 2: isolated candidate staging preserves live state on
-// commit failure (one-shot NOT terminal, occurrence cursor NOT advanced), retries
+// commit failure (one-shot not terminal, occurrence cursor not advanced), retries
 // cleanly when persistence recovers, fresh engine recovers uncommitted presentation,
 // and RestoreFromStore never ignores CancelAtomic errors.
 func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
@@ -121,7 +121,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
 
-	// Case A: One-shot satisfied watch + CommitEvaluationAtomic failure -> live watch stays armed (NOT terminal), retries on next step.
+	// Case A: One-shot satisfied watch + CommitEvaluationAtomic failure -> live watch stays armed (not terminal), retries on next step.
 	rev := int64(1)
 	var rows []Row
 	var deliveries []DeliveryEnvelope
@@ -150,7 +150,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 		t.Fatalf("Register oneshot: ref=%+v err=%v", ref, err)
 	}
 
-	// Inject CommitEvaluationAtomic failure when condition becomes true!
+	// Inject CommitEvaluationAtomic failure when condition becomes true.
 	fStore.failCommitEval = errors.New("disk full")
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1")}}}
@@ -227,7 +227,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 			occSub.ExaminedThrough, occSub.DeliveredThrough, len(occDeliveries))
 	}
 
-	// Case C: RestoreFromStore must NOT ignore CancelAtomic error when terminating a revoked watch.
+	// Case C: RestoreFromStore must not ignore CancelAtomic error when terminating a revoked watch.
 	fStore.failCancel = errors.New("cancel persist failed")
 	revokedEval := &mockEvaluator{
 		validateOK: true,
@@ -306,13 +306,13 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 		t.Fatalf("Register: ref=%+v err=%v", ref, err)
 	}
 
-	// Condition holds -> persists terminal(completed) + actual pending delivery, then emit FAILS!
+	// Condition holds -> persists terminal(completed) + actual pending delivery, then emit fails.
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("finding-exact-42")}, Persistable: true}}
 	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
 	eng1.StepScheduler(t.Context())
 
-	// Fresh engine b2 with CommitPresentation failing (failed ack): recovers exact payload!
+	// Fresh engine b2 with CommitPresentation failing (failed ack): recovers exact payload.
 	fStore.failCommitPres = errors.New("ack write failed")
 	var del2 []DeliveryEnvelope
 	eng2 := NewEngine(Config{
@@ -327,7 +327,7 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 		t.Fatalf("b2 did not recover actual one-shot payload: %+v", del2)
 	}
 
-	// Fresh engine b3 with ack succeeding: recovers exact payload once and commits presentation!
+	// Fresh engine b3 with ack succeeding: recovers exact payload once and commits presentation.
 	fStore.failCommitPres = nil
 	var del3 []DeliveryEnvelope
 	eng3 := NewEngine(Config{
@@ -342,7 +342,7 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 		t.Fatalf("b3 did not recover identical payload: %+v", del3)
 	}
 
-	// Fresh engine b4 after ack committed: idempotent — ZERO re-presentations!
+	// Fresh engine b4 after ack committed: idempotent — nothing is presented again.
 	var del4 []DeliveryEnvelope
 	eng4 := NewEngine(Config{
 		BootID: "b4", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
@@ -398,7 +398,7 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 		t.Fatalf("Register: ref=%+v err=%v", ref, err)
 	}
 
-	// Narrow visibility (v1 -> v2) while CommitEvaluationAtomic fails!
+	// Narrow visibility (v1 -> v2) while CommitEvaluationAtomic fails.
 	fStore.failCommitEval = errors.New("save failed")
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceVisibility, VisibilityReason: VisRootDetached, NewRoute: &routeV2})
 	eng.StepScheduler(t.Context())
@@ -406,7 +406,7 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 		t.Fatalf("expected 0 deliveries on failed save, got %d", len(deliveries))
 	}
 
-	// Clear fault: retry MUST still carry VisRootDetached + routeV2 (NOT old v1)!
+	// Clear fault: retry must still carry VisRootDetached + routeV2 (not old v1).
 	fStore.failCommitEval = nil
 	clk.Advance(retryDelays[0])
 	eng.StepScheduler(t.Context())
@@ -418,14 +418,14 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 		t.Fatalf("route = %q, want v2", sub.Route.VisibilityFingerprint)
 	}
 
-	// Now simulate durable cancellation in SQLite between validation and persistence!
+	// Now simulate durable cancellation in SQLite between validation and persistence.
 	if err := sqlStore.CancelAtomic(t.Context(), "w-vis-retry", TerminalCanceled); err != nil {
 		t.Fatalf("durable cancel: %v", err)
 	}
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
 	eng.StepScheduler(t.Context())
 
-	// Fresh engine must restore ZERO watches (stale eval did NOT overwrite durable cancellation!).
+	// Fresh engine must restore no watch (stale eval did not overwrite durable cancellation).
 	engFresh := NewEngine(Config{
 		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: sqlStore,
@@ -473,7 +473,7 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 		t.Fatalf("Register: ref=%+v err=%v", ref, err)
 	}
 
-	// Inject key provider failure on rev 2 (row B added): position must stay 1, baseline intact!
+	// Inject key provider failure on rev 2 (row B added): position must stay 1, baseline intact.
 	keys.mu.Lock()
 	keys.err = errors.New("credential store locked")
 	keys.mu.Unlock()
@@ -487,7 +487,7 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 		t.Fatalf("key error advanced position or dropped pending work: rev=%d pending=%v deliveries=%d", gotRev, sub.PendingEval, len(deliveries))
 	}
 
-	// Unlock key provider: retry computes exact diff (added=1) against intact prior baseline!
+	// Unlock key provider: retry computes exact diff (added=1) against intact prior baseline.
 	keys.mu.Lock()
 	keys.err = nil
 	keys.mu.Unlock()
