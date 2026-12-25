@@ -52,6 +52,17 @@ func BindWorkerPath(roots []RootRef, taskRootID, raw string) (rootID, rel string
 	return taskRootID, rel
 }
 
+// WorkerPathInReach reports whether a path a worker recorded is in one of the
+// folders in reach. A plain path whose task is no longer recorded names no
+// folder, so nothing says that it is out of reach.
+func WorkerPathInReach(roots []RootRef, reach map[string]bool, taskRootID string, taskKnown bool, raw string) bool {
+	if _, _, bare := BindRecordedPath(roots, raw); bare && !taskKnown {
+		return true
+	}
+	rootID, _ := BindWorkerPath(roots, taskRootID, raw)
+	return reach[rootID]
+}
+
 // AttachedRootIDs names the project folders among roots.
 func AttachedRootIDs(roots []RootRef) map[string]bool {
 	attached := make(map[string]bool, len(roots))

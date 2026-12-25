@@ -121,14 +121,17 @@ func EnrichSnapshotChangedSummaries(snap *api.BoardSnapshot, lookup func(jobID s
 	(*snap.Workers)["changed_summaries"] = summaries
 }
 
-// EnrichSnapshotReservationsForSession loads active handoff reservations onto a board snapshot.
+// EnrichSnapshotReservationsForSession loads active handoff reservations onto a
+// board snapshot, or notes there that they could not be read.
 func EnrichSnapshotReservationsForSession(
+	ctx context.Context,
 	sessionID string,
 	snap *api.BoardSnapshot,
-	listFn func(string) []api.BoardReservationEntry,
+	listFn func(context.Context, string) ([]api.BoardReservationEntry, error),
 ) {
 	if snap == nil || listFn == nil {
 		return
 	}
-	EnrichSnapshotReservations(snap, listFn(sessionID))
+	rows, err := listFn(ctx, sessionID)
+	EnrichSnapshotReservations(snap, rows, err != nil)
 }

@@ -360,8 +360,8 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 		if filterTaskID != "" && e.JobID != filterTaskID {
 			continue
 		}
-		rootID, _ := projectroot.BindWorkerPath(d.Roots, taskRoots[e.JobID], e.Path)
-		if d.VisibleRoots != nil && !d.VisibleRoots[rootID] {
+		folder, known := taskRoots[e.JobID]
+		if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, known, e.Path) {
 			hidden = true
 			continue
 		}
