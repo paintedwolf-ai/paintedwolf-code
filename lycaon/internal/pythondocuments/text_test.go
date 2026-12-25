@@ -335,7 +335,7 @@ func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
 	for _, action := range []string{"unlink", "rename", "replace"} {
 		t.Run(action, func(t *testing.T) {
 			dir := t.TempDir()
-			store := &recordedTextStore{HostDocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)}
+			store := &recordingDocumentStore{DocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)}
 			overlay := NewOverlayAdapter(OverlayConfig{
 				ExecutionID: "exec-fd-" + action,
 				Store:       store,
