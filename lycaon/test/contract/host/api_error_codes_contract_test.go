@@ -20,12 +20,21 @@ func scanAPIErrorCodes(t *testing.T, apiDir string) map[string]bool {
 	contractcheck.FailErr(t, "load API source corpus", err)
 	for _, source := range corpus.Production() {
 		f := source.AST
+		// The generated types declare codes; a handler raises one by building its type.
+		if f.Name.Name == "refusal" {
+			continue
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.CompositeLit:
 				// View failures are resource state, not HTTP error codes.
-				if typ, ok := node.Type.(*ast.SelectorExpr); ok && typ.Sel.Name == "SourceViewFailure" {
-					return false
+				if typ, ok := node.Type.(*ast.SelectorExpr); ok {
+					if typ.Sel.Name == "SourceViewFailure" {
+						return false
+					}
+					if pkg, ok := typ.X.(*ast.Ident); ok && pkg.Name == "refusal" {
+						out[constants["ApiErrorCode"+typ.Sel.Name]] = true
+					}
 				}
 			case *ast.CallExpr:
 				// Fail* carry the code second; the positional forms carry it third.

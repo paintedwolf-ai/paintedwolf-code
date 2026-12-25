@@ -79,14 +79,8 @@ func (s *conformanceSweep) noticeContext(code string) map[string]bool {
 	if cfg == nil {
 		return out
 	}
-	schema := cfg.UserNotices[code].ContextSchema
-	for _, group := range []string{"required", "optional"} {
-		list, _ := schema[group].([]any)
-		for _, item := range list {
-			if name, ok := item.(string); ok {
-				out[strings.TrimSpace(name)] = true
-			}
-		}
+	for _, fact := range cfg.UserNotices[code].ContextSchema.Facts() {
+		out[fact] = true
 	}
 	return out
 }

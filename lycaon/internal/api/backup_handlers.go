@@ -112,13 +112,8 @@ func (s *Storage) restoreTarget() (restoreTarget, error) {
 }
 
 func (s *Storage) handleBackupCapabilities(w http.ResponseWriter, _ *http.Request) {
-	expanded := backup.MaxExpandedArchiveBytes
-	if expanded > math.MaxInt64 {
-		s.responses.Fail(w, wire.ApiErrorCodeBackupUnavailable, "Backup transfer limits are invalid")
-		return
-	}
 	httpio.WriteJSON(w, http.StatusOK, wire.BackupCapabilities{
 		FormatVersion: backup.FormatVersion, SchemaRevision: db.SchemaVersion,
-		MaxArchiveBytes: backup.MaxArchiveBytes, MaxExpandedBytes: int64(expanded),
+		MaxArchiveBytes: backup.MaxArchiveBytes, MaxExpandedBytes: int64(backup.MaxExpandedArchiveBytes),
 	})
 }

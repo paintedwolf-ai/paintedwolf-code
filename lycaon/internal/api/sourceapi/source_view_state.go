@@ -76,7 +76,7 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 		var preparation *sourcetree.PreparationError
 		if errors.As(err, &preparation) {
 			view.state = wire.SourceViewStateFailed
-			view.failure = sourcePreparationFailure(preparation, "The file tree could not be prepared.")
+			view.failure = sourcePreparationFailure(view.responses, preparation, "The file tree could not be prepared.")
 			err = nil
 		}
 		if errors.Is(err, pagedview.ErrPreparing) {
@@ -196,9 +196,10 @@ const sourceStorageFullMessage = "There is not enough disk space to prepare the 
 const sourceViewCapacityMessage = "Source presentation capacity is busy. Close an unused view and try again."
 const sourceConfinementUnavailableMessage = "This presentation requires process confinement, which is not available on this host right now."
 
-func sourcePreparationFailure(err error, message string) *wire.SourceViewFailure {
+func sourcePreparationFailure(responses *httpio.Responder, err error, message string) *wire.SourceViewFailure {
 	code := wire.SourceViewFailureCodePreparationFailed
 	var failure *comparisonFailure
+	var refused *refusedComparison
 	switch {
 	case errors.Is(err, confine.ErrNotConfined):
 		code, message = wire.SourceViewFailureCodeConfinementUnavailable, sourceConfinementUnavailableMessage
@@ -212,6 +213,8 @@ func sourcePreparationFailure(err error, message string) *wire.SourceViewFailure
 		code, message = wire.SourceViewFailureCodeUnavailable, "This chat no longer exists."
 	case errors.Is(err, sourcetree.ErrUnknownRoot):
 		code, message = wire.SourceViewFailureCodeUnavailable, "That folder is not attached to this project."
+	case errors.As(err, &refused):
+		code, message = wire.SourceViewFailureCodeUnavailable, responses.Explain(refused.refused)
 	case errors.As(err, &failure):
 		code, message = wire.SourceViewFailureCodeUnavailable, failure.message
 	}

@@ -109,7 +109,7 @@ func TestValidateNotificationTierScope(t *testing.T) {
 // The shape of the conditional form: one discriminator, unique ids, at most one
 // fallback, and the key actually documented.
 func TestValidateNotificationResolutionShape(t *testing.T) {
-	conditional := func(n *Notification, schema map[string]any) Entry {
+	conditional := func(n *Notification, schema ContextSchema) Entry {
 		return Entry{
 			Surfaces: []string{"http"}, Title: "t", Message: "m",
 			ContextSchema: schema, Notification: n,
@@ -119,7 +119,7 @@ func TestValidateNotificationResolutionShape(t *testing.T) {
 		{ID: "a", When: "a", Tier: TierNonCatastrophic, Scope: ScopeSession},
 		{ID: "b", When: "b", Tier: TierNonCatastrophic, Scope: ScopeSession},
 	}
-	documented := map[string]any{"required": []any{"reason"}}
+	documented := ContextSchema{Required: []string{"reason"}}
 
 	runNotificationCases(t, []notificationCase{
 		{
@@ -185,7 +185,7 @@ func TestValidateNotificationScenarioCoverage(t *testing.T) {
 	base := func(scenarios []ScenarioEntry) Entry {
 		return Entry{
 			Surfaces: []string{"http"}, Title: "t", Message: "m",
-			ContextSchema: map[string]any{"required": []any{"reason"}},
+			ContextSchema: ContextSchema{Required: []string{"reason"}},
 			Notification: &Notification{
 				Discriminator: "reason",
 				Resolutions: []Resolution{

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/outsideaccess"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -499,9 +500,8 @@ func (s *Handler) writeConfinedDocumentError(w http.ResponseWriter, r *http.Requ
 func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Request, err error) {
 	var rejected *documentcore.Rejected
 	if errors.As(err, &rejected) {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
-			map[string]any{"reject_code": rejected.Code, "reason": "the document update could not be accepted"},
-			"the document update could not be accepted")
+		s.responses.Logger.InfoContext(r.Context(), "document update refused", "reject_code", rejected.Code)
+		s.responses.Refuse(w, refusal.InvalidRequest{Reason: "The document update could not be accepted."})
 		return
 	}
 	if httpio.WriteSourceEncodingError(s.responses, w, err) {

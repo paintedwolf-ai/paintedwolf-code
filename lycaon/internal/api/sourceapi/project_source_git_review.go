@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -150,7 +151,7 @@ func (s *Review) readReviewPage(
 	req.opts.Limit, req.opts.Offset = input.limit, input.offset
 	page, err := req.mgr.CommitReview(r.Context(), req.rootAbs, req.opts)
 	if err != nil {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionUnavailable, "The Git comparison could not be read from this repository.")
+		s.Comparisons.writeComparisonError(w, r, &refusedComparison{refused: refusal.GitComparisonFailed{}, cause: err})
 		return git.CommitReviewPage{}, "", false
 	}
 	var nextCursor string

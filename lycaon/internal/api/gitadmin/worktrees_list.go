@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
@@ -79,7 +80,7 @@ func serveGitWorktrees(s *Handler, w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
-		s.responses.Fail(w, wire.ApiErrorCodeGitRepoNotFound, GitRepoNotFoundMsg)
+		s.responses.Refuse(w, refusal.GitRepoNotFound{})
 		return
 	}
 	if s.Worktrees == nil {

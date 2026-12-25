@@ -4,17 +4,28 @@ context_schema:
   optional:
     - field
     - reason
-    - reject_code
-    - role
-    - model
-    - provider_id
 title: This request was not valid
 message: >-
-  {% if reason %}{{ reason }}{% else %}Something in the request could not be accepted.{% endif %}
+  {% if field and reason -%}
+  {{ field }} {{ reason }}.
+  {%- elif reason -%}
+  {{ reason }}
+  {%- elif field -%}
+  {{ field }} could not be accepted.
+  {%- else -%}
+  Something in the request could not be accepted.
+  {%- endif %}
 suggested_action: Check the fields and try again.
 scenarios:
   - id: default
     vars: {}
+  - id: field
+    vars:
+      field: title
   - id: reason
     vars:
-      reason: project_id is required
+      reason: Choose one source.
+  - id: field_and_reason
+    vars:
+      field: project_id
+      reason: is required

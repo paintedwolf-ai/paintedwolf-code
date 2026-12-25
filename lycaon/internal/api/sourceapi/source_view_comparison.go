@@ -18,7 +18,7 @@ func (s *ComparisonViews) newComparisonView(scope pagedview.Scope, p *project.Pr
 	if len(worktreeIDs) == 0 && request.Source.Current != nil && request.Source.Current.WorktreeID != "" {
 		worktreeIDs = []string{request.Source.Current.WorktreeID}
 	}
-	view := &sourceView{scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: worktreeIDs, workspaceID: p.WorkspaceID(),
+	view := &sourceView{responses: s.responses, scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: worktreeIDs, workspaceID: p.WorkspaceID(),
 		ctx: ctx, cancel: cancel, state: wire.SourceViewStatePreparing, commands: pagedview.NewCommands[string](&s.sourceViews.receipts), projectionRevision: uuid.NewString(), expires: time.Now().Add(sourceViewLifetime), comparisonData: sourceViewComparisonData{
 			comparisonBudget: s.sourceReaders.Budget(), comparisonIntent: request.Intent, comparisonSource: request.Source}}
 	view.notifier = pagedview.NewNotifier(250*time.Millisecond, func() { s.Views.publishSourceView(view) })
@@ -116,7 +116,7 @@ func (view *sourceView) fail(err error) {
 
 func (view *sourceView) failLocked(err error) {
 	view.state = wire.SourceViewStateFailed
-	view.failure = sourcePreparationFailure(err, "The source presentation could not be prepared.")
+	view.failure = sourcePreparationFailure(view.responses, err, "The source presentation could not be prepared.")
 }
 
 func (s *ComparisonViews) installComparison(view *sourceView, comparison wire.SourceComparison) error {

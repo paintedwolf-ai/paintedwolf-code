@@ -214,7 +214,7 @@ func ValidateLandedChangeScope(scope string) string {
 	for _, value := range wire.AllLandedChangeScopeValues() {
 		values = append(values, string(value))
 	}
-	return "landed_change_scope must be " + strings.Join(values, " or ")
+	return "must be " + strings.Join(values, " or ")
 }
 
 func ValidateSourceVerify(verify string) string {
@@ -222,7 +222,7 @@ func ValidateSourceVerify(verify string) string {
 	case SourceVerifyStat, SourceVerifyContent:
 		return ""
 	default:
-		return "source_verify must be stat or content"
+		return "must be stat or content"
 	}
 }
 

@@ -119,6 +119,18 @@ values:
     status: 400
     comment: >-
       uploaded backup archive failed structural validation
+  - id: backup_storage_failed
+    status: 500
+    comment: >-
+      the uploaded archive could not be written to the data directory
+  - id: backup_upload_incomplete
+    status: 400
+    comment: >-
+      the archive body ended or failed before its last byte
+  - id: recovery_snapshot_not_found
+    status: 409
+    comment: >-
+      no upgrade recovery snapshot passes verification
   - id: backup_incomplete
     status: 409
     comment: >-
@@ -135,6 +147,10 @@ values:
     status: 503
     comment: >-
       store cannot be served by this build; recovery mode only
+  - id: history_integrity_failed
+    status: 503
+    comment: >-
+      history storage failed its integrity check and the engine is stopping for recovery
   - id: export_format_invalid
     status: 400
     comment: >-
@@ -265,6 +281,18 @@ values:
     comment: >-
       exact retained bytes or Git history needed for the selected source version are
       unavailable
+  - id: root_without_repository
+    status: 422
+    comment: >-
+      no Git repository serves the named project root
+  - id: git_comparison_failed
+    status: 422
+    comment: >-
+      Git could not read a commit, the index, or the difference between two sides
+  - id: git_movement_commit_unrecorded
+    status: 422
+    comment: >-
+      the recorded Git movement lacks its source or destination commit
   - id: choice_transition_not_found
     status: 404
     comment: >-
@@ -339,7 +367,11 @@ values:
   - id: worktree_already_bound
     status: 409
     comment: >-
-      bind refused because the chat already has a worktree, or delete refused while bound
+      bind refused because the chat already has a worktree
+  - id: session_has_worktree
+    status: 409
+    comment: >-
+      chat deletion refused while the chat has a worktree binding
   - id: worktree_branch_exists
     status: 409
     comment: >-
@@ -348,10 +380,34 @@ values:
     status: 409
     comment: >-
       land/remove refused because the worktree has uncommitted changes
+  - id: worktree_save_pending
+    status: 409
+    comment: >-
+      worktree removal refused while a file save in it is unfinished
+  - id: worktree_save_conflict
+    status: 409
+    comment: >-
+      worktree removal refused while a file save in it waits for a conflict decision
+  - id: worktree_unsaved_edits
+    status: 409
+    comment: >-
+      worktree removal refused while an open document in it has unsaved edits
+  - id: worktree_unmanaged
+    status: 409
+    comment: >-
+      worktree removal refused because the host did not create the worktree
+  - id: worktree_replaced
+    status: 409
+    comment: >-
+      worktree removal refused because another directory took the worktree path
+  - id: worktree_damaged
+    status: 409
+    comment: >-
+      worktree removal refused because the checkout fails validation
   - id: worktree_stale
     status: 409
     comment: >-
-      land or turn refused because the worktree directory is missing
+      land or turn refused because the worktree is missing or fails validation
   - id: worktree_land_blocked
     status: 409
     comment: >-
@@ -854,6 +910,18 @@ values:
     status: 409
     comment: >-
       document update does not belong to the invoking registered replica
+  - id: window_identity_mismatch
+    status: 409
+    comment: >-
+      the client window is registered to another person
+  - id: python_activity_ambiguous
+    status: 409
+    comment: >-
+      execution_id matches more than one retained Python activity
+  - id: python_activity_not_visible
+    status: 403
+    comment: >-
+      Python activity belongs to another session or worker
   - id: editor_root_detached
     status: 409
     comment: >-
@@ -1512,6 +1580,15 @@ values:
     comment: >-
       source history, presentation, or baseline pin not found
     groups: [file_changed, source_observation_missing, source_presentation_history_stale]
+  - id: source_location_not_found
+    status: 404
+    comment: >-
+      chat location outside the project is not recorded
+  - id: command_observation_not_found
+    status: 404
+    comment: >-
+      command window is pruned or not recorded for this caller's chat
+    groups: [source_observation_missing]
   - id: source_presentation_not_found
     status: 404
     comment: >-

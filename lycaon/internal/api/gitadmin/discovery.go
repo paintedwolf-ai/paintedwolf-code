@@ -17,8 +17,6 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-const GitRepoNotFoundMsg = "That repository is no longer part of this project."
-
 // HandleGitRepos returns the ordered repository set for a project.
 func (s *Handler) HandleGitRepos(w http.ResponseWriter, r *http.Request) {
 	p, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)

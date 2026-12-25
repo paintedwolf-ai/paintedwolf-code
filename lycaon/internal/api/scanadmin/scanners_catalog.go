@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/project"
@@ -147,10 +148,7 @@ func (s *Handler) HandleCreateScanner(w http.ResponseWriter, r *http.Request) {
 			s.responses.DecodeError(w, r, err)
 			return
 		}
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
-			"field":  "source",
-			"reason": "must be catalog or custom",
-		}, "source must be catalog or custom")
+		s.responses.InvalidField(w, "source", "must be catalog or custom")
 	}
 }
 
@@ -246,22 +244,22 @@ func (s *Handler) applyUpdateScanner(ctx context.Context, id, homeDir string, re
 
 // runtimeFieldError names the request field a runtime policy refusal is about.
 type runtimeFieldError struct {
-	field, message string
+	field, reason string
 }
 
-func (e *runtimeFieldError) Error() string { return e.field + ": " + e.message }
+func (e *runtimeFieldError) Error() string { return e.field + " " + e.reason }
 
 // scanRuntimePolicy converts the wire policy. The catalog keeps whole seconds,
 // so a limit with a sub-second remainder is refused rather than truncated.
 func scanRuntimePolicy(runtime *wire.ScanRuntimePolicy) (scancatalog.RuntimePolicy, error) {
 	if runtime == nil {
-		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime", message: "runtime is required"}
+		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime", reason: "is required"}
 	}
 	if runtime.SoftLimitMs%1000 != 0 {
-		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime.soft_limit_ms", message: "the soft limit must be a whole number of seconds"}
+		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime.soft_limit_ms", reason: "must be a whole number of seconds"}
 	}
 	if runtime.HardLimitMs%1000 != 0 {
-		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime.hard_limit_ms", message: "the hard limit must be a whole number of seconds"}
+		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime.hard_limit_ms", reason: "must be a whole number of seconds"}
 	}
 	policy := scancatalog.RuntimePolicy{
 		SoftLimitSec: runtime.SoftLimitMs / 1000,
@@ -270,7 +268,7 @@ func scanRuntimePolicy(runtime *wire.ScanRuntimePolicy) (scancatalog.RuntimePoli
 		Parallelism:  runtime.Parallelism,
 	}
 	if err := scancatalog.ValidateRuntimePolicy(policy); err != nil {
-		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime", message: "the runtime policy is out of range"}
+		return scancatalog.RuntimePolicy{}, &runtimeFieldError{field: "runtime", reason: "is out of range"}
 	}
 	return policy, nil
 }
@@ -325,7 +323,7 @@ func (s *Handler) HandleUpdateProjectScanner(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if req.Enabled == nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "enabled"}, "enabled is required")
+		s.responses.InvalidField(w, "enabled", "is required")
 		return
 	}
 	homeDir, err := configdir.UserConfigDir()
@@ -429,7 +427,7 @@ func (s *Handler) writeScannerStoreError(w http.ResponseWriter, r *http.Request,
 	}
 	var fieldErr *runtimeFieldError
 	if errors.As(err, &fieldErr) {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fieldErr.field}, fieldErr.message)
+		s.responses.InvalidField(w, fieldErr.field, fieldErr.reason)
 		return
 	}
 	var se *scancatalog.CatalogStoreError
@@ -453,7 +451,7 @@ func (s *Handler) writeScannerStoreError(w http.ResponseWriter, r *http.Request,
 		case scancatalog.RejectDuplicateID:
 			s.responses.Fail(w, wire.ApiErrorCodeDuplicateId, msg)
 		default:
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"reject_code": se.Code}, msg)
+			s.responses.Refuse(w, refusal.InvalidRequest{Reason: msg})
 		}
 		return
 	}

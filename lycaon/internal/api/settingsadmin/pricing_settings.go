@@ -59,7 +59,7 @@ func (s *Handler) HandleUpdatePricingSettings(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if errors.Is(err, settings.ErrPricingMultipleSources) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "sources", "reason": "name one pricing source"}, "name one pricing source")
+			s.responses.InvalidField(w, "sources", "must name one pricing source")
 			return
 		}
 		if errors.Is(err, settings.ErrPricingUnknownSource) {

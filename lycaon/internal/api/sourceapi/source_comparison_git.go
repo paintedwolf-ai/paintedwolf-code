@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -23,17 +24,17 @@ func (s *Comparisons) loadSourceGitReview(ctx context.Context, p *project.Projec
 	}
 	req.change = change
 	if change.ToCommit == "" {
-		return req, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "No destination commit was recorded for this Git movement."}
+		return req, &refusedComparison{refused: refusal.GitMovementCommitUnrecorded{}}
 	}
 	mgr := s.Git.Manager()
 	rootAbs, _, mapped := s.resolveRootRepoPosition(ctx, p, change.RootID)
 	if !mapped {
-		return req, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "The repository for this Git movement is unavailable."}
+		return req, &refusedComparison{refused: refusal.RootWithoutRepository{}}
 	}
 	req.mgr, req.rootID, req.rootAbs = mgr, change.RootID, rootAbs
 	commit, err := mgr.CommitDetails(ctx, rootAbs, change.ToCommit)
 	if err != nil {
-		return req, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "Commit details could not be read from this repository."}
+		return req, &refusedComparison{refused: refusal.GitComparisonFailed{}, cause: err}
 	}
 	req.commit = commit
 	return selectSourceGitReview(req, movement, parent)
@@ -58,7 +59,7 @@ func selectSourceGitReview(req sourceGitReviewRequest, movement *bool, selectedP
 			req.opts.Before = req.commit.Parents[parent-1]
 		}
 	} else if req.opts.Before == "" {
-		return req, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "The previous commit for this movement was not recorded."}
+		return req, &refusedComparison{refused: refusal.GitMovementCommitUnrecorded{}}
 	}
 	return req, nil
 }
@@ -85,7 +86,7 @@ func loadGitReviewFile(ctx context.Context, req sourceGitReviewRequest, path str
 	req.opts.Path = path
 	page, err := req.mgr.CommitReview(ctx, req.rootAbs, req.opts)
 	if err != nil {
-		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "The Git comparison could not be read."}
+		return sourceledger.Comparison{}, &refusedComparison{refused: refusal.GitComparisonFailed{}, cause: err}
 	}
 	if len(page.Files) != 1 {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeSourceNotFound, "This file is not part of the Git comparison."}

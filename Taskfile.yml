@@ -1526,12 +1526,14 @@ tasks:
     generates:
       - ../lycaon-den/src/notices/client-notices.generated.ts
       - pkg/api/notice_codes.generated.go
+      - internal/api/refusal/refusals.generated.go
       - ../docs/openapi/components/schemas/notice-code.generated.yaml
     cmds:
       - >-
         go run ./cmd/codegen-client-notices
         --out-ts ../lycaon-den/src/notices/client-notices.generated.ts
         --out-go pkg/api/notice_codes.generated.go
+        --out-refusals internal/api/refusal/refusals.generated.go
         --out-openapi ../docs/openapi/components/schemas/notice-code.generated.yaml
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 
@@ -1543,6 +1545,7 @@ tasks:
         go run ./cmd/codegen-client-notices --check
         --out-ts ../lycaon-den/src/notices/client-notices.generated.ts
         --out-go pkg/api/notice_codes.generated.go
+        --out-refusals internal/api/refusal/refusals.generated.go
         --out-openapi ../docs/openapi/components/schemas/notice-code.generated.yaml
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 

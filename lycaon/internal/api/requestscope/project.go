@@ -16,7 +16,7 @@ import (
 func ProjectByURLID(registry project.Registry, responses *httpio.Responder, w http.ResponseWriter, r *http.Request) (*project.Project, bool) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
-		responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "id"}, "project id is required")
+		responses.InvalidField(w, "id", "is required")
 		return nil, false
 	}
 	p, err := registry.Get(r.Context(), id)
@@ -48,7 +48,7 @@ func ProjectByID(registry project.Registry, responses *httpio.Responder, w http.
 func ProjectIDQuery(registry project.Registry, responses *httpio.Responder, w http.ResponseWriter, r *http.Request) (projectID, projectPath string, ok bool) {
 	projectID = strings.TrimSpace(r.URL.Query().Get("project_id"))
 	if projectID == "" {
-		responses.FailDetails(w, wire.ApiErrorCodeInvalidQuery, map[string]any{"param": "project_id"}, "project_id is required")
+		responses.InvalidQueryParam(w, "project_id", "is required")
 		return "", "", false
 	}
 	p, err := registry.Get(r.Context(), projectID)

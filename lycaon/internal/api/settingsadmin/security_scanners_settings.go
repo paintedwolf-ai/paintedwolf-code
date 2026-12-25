@@ -37,8 +37,8 @@ func (s *Handler) HandleUpdateSecurityScannersSettings(w http.ResponseWriter, r 
 		if raw["landed_change_scope"] == nil {
 			overlay.LandedChangeScope = nil
 		} else {
-			if msg := settings.ValidateLandedChangeScope(string(req.LandedChangeScope)); msg != "" {
-				s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "landed_change_scope"}, msg)
+			if reason := settings.ValidateLandedChangeScope(string(req.LandedChangeScope)); reason != "" {
+				s.responses.InvalidField(w, "landed_change_scope", reason)
 				return
 			}
 			v := strings.TrimSpace(string(req.LandedChangeScope))
@@ -49,8 +49,8 @@ func (s *Handler) HandleUpdateSecurityScannersSettings(w http.ResponseWriter, r 
 		if raw["source_verify"] == nil {
 			overlay.SourceVerify = nil
 		} else {
-			if msg := settings.ValidateSourceVerify(string(req.SourceVerify)); msg != "" {
-				s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "source_verify"}, msg)
+			if reason := settings.ValidateSourceVerify(string(req.SourceVerify)); reason != "" {
+				s.responses.InvalidField(w, "source_verify", reason)
 				return
 			}
 			v := strings.TrimSpace(string(req.SourceVerify))

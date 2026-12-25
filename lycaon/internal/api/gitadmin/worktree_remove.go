@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -23,6 +24,13 @@ import (
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/session/store"
 	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// What Den opens to clear a refused worktree removal.
+const (
+	blockerDirtyWorktree = "dirty_worktree"
+	blockerPendingSave   = "pending_save"
+	blockerUnsavedEditor = "unsaved_editor"
 )
 
 func (s *Handler) HandleDeleteGitWorktree(w http.ResponseWriter, r *http.Request) {
@@ -56,14 +64,14 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	b := scope.binding
 
 	if !isManagedSessionWorktreePath(scope.dataRoot, b.WorktreePath) {
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "Only worktrees created by Painted Wolf Code can be removed from here.")
+		s.responses.Refuse(w, refusal.WorktreeUnmanaged{Path: b.WorktreePath})
 		return
 	}
 
 	if s.MutationGate != nil {
 		if err := s.MutationGate.BeginMutation(scope.project.ID); err != nil {
 			s.responses.FailDetails(w, wire.ApiErrorCodeProjectBusy, map[string]any{
-				"blocker": "pending_save",
+				"blocker": blockerPendingSave,
 				"repo_id": b.RepoID,
 			}, "A file operation is still running in this project. Wait for it to finish and try again.")
 			return
@@ -71,7 +79,7 @@ func deleteSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		defer s.MutationGate.EndMutation(scope.project.ID)
 		if !s.MutationGate.MutationDrained(scope.project.ID) {
 			s.responses.FailDetails(w, wire.ApiErrorCodeProjectBusy, map[string]any{
-				"blocker":     "pending_save",
+				"blocker":     blockerPendingSave,
 				"repo_id":     b.RepoID,
 				"worktree_id": b.WorktreeID,
 			}, "A file save is still finishing in this project. Wait for it to finish before returning to the project folder.")
@@ -163,7 +171,7 @@ func applyWorktreeDiskRemoval(
 
 	if pathExists && s.Worktrees != nil && strings.TrimSpace(b.WorktreeID) != "" {
 		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive && errCode.IsWorktreeMissing() {
-			s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically.")
+			s.responses.Refuse(w, refusal.WorktreeReplaced{Path: b.WorktreePath})
 			return false
 		}
 	}
@@ -194,7 +202,7 @@ func applyWorktreeDiskRemoval(
 			},
 		)
 	}
-	s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is invalid. Repair or remove the checkout at the shown path before returning to the project folder.")
+	s.responses.Refuse(w, refusal.WorktreeDamaged{Path: b.WorktreePath})
 	return false
 }
 
@@ -238,41 +246,20 @@ func failDirtyWorktree(
 	primaryCheckoutID string,
 	files []git.GitStatusEntry,
 ) {
-	const msg = "The worktree has uncommitted changes. Commit or discard them first."
-	if len(files) == 0 {
-		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
-			"blocker":       "dirty_worktree",
-			"repo_id":       b.RepoID,
-			"worktree_id":   primaryCheckoutID,
-			"changed_count": 0,
-		}, msg)
-		return
-	}
-	roots := proj.SourceRoots()
-	if s.Worktrees != nil && primaryCheckoutID != "" {
-		if projected, _, _, _, okProj := s.ResolveCheckoutProject(ctx, proj, primaryCheckoutID); okProj {
-			roots = projected.SourceRoots()
+	refused := refusal.WorktreeDirty{Blocker: blockerDirtyWorktree, RepoID: b.RepoID, WorktreeID: primaryCheckoutID}
+	if len(files) > 0 {
+		roots := proj.SourceRoots()
+		if s.Worktrees != nil && primaryCheckoutID != "" {
+			if projected, _, _, _, okProj := s.ResolveCheckoutProject(ctx, proj, primaryCheckoutID); okProj {
+				roots = projected.SourceRoots()
+			}
+		}
+		refused.Path = files[0].Path
+		if rootID, rootRel := attributeChangedFile(b.WorktreePath, files[0].Path, roots); rootID != "" {
+			refused.RootID, refused.Path = rootID, rootRel
 		}
 	}
-	rootID, rootRel := attributeChangedFile(b.WorktreePath, files[0].Path, roots)
-	if rootID != "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
-			"blocker":       "dirty_worktree",
-			"repo_id":       b.RepoID,
-			"worktree_id":   primaryCheckoutID,
-			"changed_count": len(files),
-			"root_id":       rootID,
-			"path":          rootRel,
-		}, msg)
-		return
-	}
-	s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
-		"blocker":       "dirty_worktree",
-		"repo_id":       b.RepoID,
-		"worktree_id":   primaryCheckoutID,
-		"changed_count": len(files),
-		"path":          files[0].Path,
-	}, msg)
+	s.responses.Refuse(w, refused)
 }
 
 func isManagedSessionWorktreePath(dataRoot, worktreePath string) bool {
@@ -457,45 +444,30 @@ func writeCheckoutEditorBlocker(
 	}
 	for _, wid := range checkoutIDs {
 		branchID := "worktree:" + wid
-		var mutDocID, mutRootID, mutPath, mutStatus string
-		err := s.Database.QueryRowContext(ctx, checkoutEditorBlockerSQL, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
+		var rootID, path, status string
+		err := s.Database.QueryRowContext(ctx, checkoutEditorBlockerSQL, projectID, branchID).Scan(&rootID, &path, &status)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
 		if err == nil {
-			msg := "A file save is still finishing in this worktree (" + mutPath + "). Wait for it to finish before returning to the project folder."
-			if editordoc.MutationStatus(mutStatus) == editordoc.MutationConflict {
-				msg = "A file save in " + mutPath + " has an unresolved conflict. Open the file in Files to resolve it before returning to the project folder."
+			if editordoc.MutationStatus(status) == editordoc.MutationConflict {
+				s.responses.Refuse(w, refusal.WorktreeSaveConflict{Path: path, Blocker: blockerPendingSave, RepoID: repoID, WorktreeID: wid, RootID: rootID})
+			} else {
+				s.responses.Refuse(w, refusal.WorktreeSavePending{Path: path, Blocker: blockerPendingSave, RepoID: repoID, WorktreeID: wid, RootID: rootID})
 			}
-			s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
-				"blocker":     "pending_save",
-				"repo_id":     repoID,
-				"worktree_id": wid,
-				"root_id":     mutRootID,
-				"path":        mutPath,
-				"document_id": mutDocID,
-			}, msg)
 			return true, nil
 		}
 
-		var docID, docRootID, docPath string
 		err = s.Database.QueryRowContext(ctx, `
-			SELECT id, root_id, path
+			SELECT root_id, path
 			FROM editor_documents
 			WHERE project_id = ? AND branch_id = ? AND (dirty = 1 OR diverged = 1 OR held_agent_version_id != '')
-			ORDER BY path ASC, id ASC LIMIT 1`, projectID, branchID).Scan(&docID, &docRootID, &docPath)
+			ORDER BY path ASC, id ASC LIMIT 1`, projectID, branchID).Scan(&rootID, &path)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
 		if err == nil {
-			s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
-				"blocker":     "unsaved_editor",
-				"repo_id":     repoID,
-				"worktree_id": wid,
-				"root_id":     docRootID,
-				"path":        docPath,
-				"document_id": docID,
-			}, "Save or discard unsaved editor changes in "+docPath+" before returning to the project folder.")
+			s.responses.Refuse(w, refusal.WorktreeUnsavedEdits{Path: path, Blocker: blockerUnsavedEditor, RepoID: repoID, WorktreeID: wid, RootID: rootID})
 			return true, nil
 		}
 	}

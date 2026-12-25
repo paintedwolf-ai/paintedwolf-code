@@ -158,7 +158,7 @@ func validateNotification(code string, entry Entry) error {
 		if strings.TrimSpace(n.Discriminator) == "" {
 			return fmt.Errorf("%s: notification with resolutions must set discriminator", label)
 		}
-		if !contextSchemaDocuments(entry.ContextSchema, n.Discriminator) {
+		if !slices.Contains(entry.ContextSchema.Facts(), n.Discriminator) {
 			return fmt.Errorf("%s: notification discriminator %q must be documented in context_schema", label, n.Discriminator)
 		}
 		if len(n.Resolutions) < 2 {
@@ -250,29 +250,4 @@ func validateScenarioResolutions(label string, n Notification, scenarios []Scena
 		}
 	}
 	return nil
-}
-
-// contextSchemaDocuments reports whether key appears in the entry's
-// context_schema required/optional lists.
-func contextSchemaDocuments(schema map[string]any, key string) bool {
-	key = strings.TrimSpace(key)
-	if schema == nil || key == "" {
-		return false
-	}
-	for _, group := range []string{"required", "optional"} {
-		raw, ok := schema[group]
-		if !ok {
-			continue
-		}
-		list, ok := raw.([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range list {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) == key {
-				return true
-			}
-		}
-	}
-	return false
 }

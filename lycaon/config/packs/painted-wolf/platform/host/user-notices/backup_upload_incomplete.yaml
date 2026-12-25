@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Backup did not arrive completely
+message: >-
+  The backup file stopped arriving before its end, so nothing was restored.
+suggested_action: Choose the backup file again.
+scenarios:
+  - id: default
+    vars: {}

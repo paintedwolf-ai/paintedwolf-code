@@ -231,7 +231,7 @@ func (s *Catalog) HandleApplyExtensionMetaPack(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := extpacks.ValidatePackID(metaPackID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "meta_pack_id"}, "invalid meta_pack_id")
+		s.responses.InvalidField(w, "meta_pack_id", "is not a pack id")
 		return
 	}
 	var req wire.ExtensionRevisionRequest
@@ -262,7 +262,7 @@ func (s *Catalog) HandleUpdateExtensionMetaPack(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := extpacks.ValidatePackID(metaPackID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "meta_pack_id"}, "invalid meta_pack_id")
+		s.responses.InvalidField(w, "meta_pack_id", "is not a pack id")
 		return
 	}
 	var req wire.UpdateExtensionMetaPackRequest
@@ -316,7 +316,7 @@ func (s *Catalog) HandleDeleteExtensionMetaPack(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := extpacks.ValidatePackID(metaPackID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "meta_pack_id"}, "invalid meta_pack_id")
+		s.responses.InvalidField(w, "meta_pack_id", "is not a pack id")
 		return
 	}
 	expectedRevision := strings.TrimSpace(r.URL.Query().Get("expected_revision"))

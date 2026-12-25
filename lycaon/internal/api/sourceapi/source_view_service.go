@@ -55,6 +55,7 @@ func (service *sourceViewService) projectGeneration(project string) uint64 {
 }
 
 type sourceView struct {
+	responses      *httpio.Responder
 	interests      pagedview.ViewportInterests
 	presentationMu sync.Mutex
 	intentMu       sync.RWMutex

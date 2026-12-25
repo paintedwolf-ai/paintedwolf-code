@@ -30,6 +30,8 @@ type handlerErrorTree struct {
 	// struct whose Code field every error response is built through.
 	codeType  string
 	errorBody string
+	// refusal is the interface a handler's typed refusals are passed as.
+	refusal string
 }
 
 // handlerErrors is what one registered handler can answer.

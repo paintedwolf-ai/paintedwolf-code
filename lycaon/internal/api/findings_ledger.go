@@ -120,10 +120,7 @@ func (s *Findings) handleExportProjectFindings(w http.ResponseWriter, r *http.Re
 		}
 		writeExportDocument(w, "application/json", p.Name+"-findings.openvex.json", data)
 	default:
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{
-			"field":  "format",
-			"reason": "export format is not a known value",
-		}, "export format is not a known value")
+		s.responses.InvalidField(w, "format", "is not a known export format")
 	}
 }
 
@@ -166,10 +163,6 @@ func (s *Findings) requireLedgerProject(w http.ResponseWriter, r *http.Request) 
 	return p, roots[0], true
 }
 
-func (s *Findings) ignoreFieldInvalid(w http.ResponseWriter, field, reason string) {
-	s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field, "reason": reason}, reason)
-}
-
 func (s *Findings) writeIgnoreError(w http.ResponseWriter, r *http.Request, err error) {
 	if s.responses.OverlayFormatError(w, err) {
 		return
@@ -186,15 +179,15 @@ func (s *Findings) writeIgnoreError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, scanignore.ErrIgnoreNoPredicate):
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "an ignore entry must name what it matches")
 	case errors.Is(err, scanignore.ErrIgnoreNoReason):
-		s.ignoreFieldInvalid(w, "reason", "an ignore entry needs a reason")
+		s.responses.InvalidField(w, "reason", "is required")
 	case errors.Is(err, scanignore.ErrIgnoreJustificationScope):
-		s.ignoreFieldInvalid(w, "justification", "a justification requires an advisory")
+		s.responses.InvalidField(w, "justification", "requires an advisory")
 	case errors.Is(err, scanignore.ErrIgnoreJustificationInvalid):
-		s.ignoreFieldInvalid(w, "justification", "the justification is not a known value")
+		s.responses.InvalidField(w, "justification", "is not a known value")
 	case errors.Is(err, scanignore.ErrIgnoreExpiryInvalid):
-		s.ignoreFieldInvalid(w, "expires_on", "the expiry must be a calendar date")
+		s.responses.InvalidField(w, "expires_on", "must be a calendar date")
 	case errors.Is(err, scanignore.ErrIgnoreKindInvalid):
-		s.ignoreFieldInvalid(w, "kind", "the kind is not a known finding kind")
+		s.responses.InvalidField(w, "kind", "is not a known finding kind")
 	default:
 		s.responses.InternalError(w, r, err)
 	}
