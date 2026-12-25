@@ -152,7 +152,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 	}
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return spec.RootCount },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return spec.RootCount, nil },
 	})
 	host := prompts.HostFacts{
 		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
@@ -249,7 +249,7 @@ func ResolveWorkerAuthorityForSession(
 	rc := rootCount
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       exec.Metadata,
-		ProjectRootCount: func(context.Context, *api.Session) int { return rc },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rc, nil },
 	})
 	host := prompts.HostFacts{
 		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,

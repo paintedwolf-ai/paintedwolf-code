@@ -49,8 +49,8 @@ func (w overlayWiringWorkspace) SettingsPath(_ context.Context, _ *api.Session) 
 	return w.settingsRoots[0]
 }
 
-func (w overlayWiringWorkspace) RootCount(_ context.Context, _ *api.Session) int {
-	return len(w.roots)
+func (w overlayWiringWorkspace) RootCount(_ context.Context, _ *api.Session) (int, error) {
+	return len(w.roots), nil
 }
 
 func (w overlayWiringWorkspace) SettingsRoots(_ context.Context, _ *api.Session) []string {
@@ -79,8 +79,8 @@ func (w overlayAuthoritylessWorkspace) SettingsPath(context.Context, *api.Sessio
 	return w.settingsRoots[0]
 }
 
-func (w overlayAuthoritylessWorkspace) RootCount(context.Context, *api.Session) int {
-	return len(w.settingsRoots)
+func (w overlayAuthoritylessWorkspace) RootCount(context.Context, *api.Session) (int, error) {
+	return len(w.settingsRoots), nil
 }
 
 func (w overlayAuthoritylessWorkspace) SettingsRoots(context.Context, *api.Session) []string {
