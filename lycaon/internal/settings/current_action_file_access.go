@@ -35,8 +35,8 @@ func readsFolder(action hitl.ProposedAction, target *gate.FileTarget) bool {
 
 // Current-action authority covers the same exact directional subject during
 // prepared effect review, without becoming a reusable grant or covering other gates.
-// A folder approved for reading also covers the ordinary files in it.
-func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarget) bool {
+// A folder approved for reading also covers what is in it, as folderOpens says.
+func (g *RuleApprovalGate) currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarget) bool {
 	canonicalTarget := pathgrant.Canonical(target.Path)
 	if canonicalTarget == "" {
 		return false
@@ -49,7 +49,7 @@ func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarg
 		if access.Tree && access.Access != pathgrant.AccessRead {
 			continue
 		}
-		access.Tree = access.Tree && !target.Sensitive && !target.ProtectedSubject
+		access.Tree = access.Tree && (!target.Sensitive && !target.ProtectedSubject || g.folderOpens(access.Path, canonicalTarget))
 		if pathgrant.CoversCanonicalTarget(access, canonicalTarget, want) {
 			return true
 		}
@@ -63,7 +63,7 @@ func (g *RuleApprovalGate) fileAccessCoversTargets(durable []ApprovalGrant, acti
 		return false
 	}
 	for _, target := range targets {
-		if !currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, durable, action, target) {
+		if !g.currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, durable, action, target) {
 			return false
 		}
 	}

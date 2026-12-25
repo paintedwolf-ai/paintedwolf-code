@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -318,17 +319,8 @@ func (e *Executor) applyPreInvokePolicy(
 		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), output.Shown)
 	}
-	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
-	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
-	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
-		tc.HasExecutionApproval() &&
-		(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
-	decision, err := e.Metadata.policy.Evaluate(ctx, policyEval)
+	policyEval, decision, err := e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil)
 	if err != nil {
-		return nil, err
-	}
-	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
 		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
@@ -362,8 +354,23 @@ func (e *Executor) applyPreInvokePolicy(
 		if e.Approvals.checkpointMgr == nil {
 			return nil, fmt.Errorf("tool approval checkpoints not configured")
 		}
+		answered := func() {}
+		if decision.Approval != nil && len(hitl.ProgramReads(proposedActionFromPolicy(policyEval), decision.Approval.Decision)) > 0 {
+			if answered, err = tc.Files.ProgramReads.Ask(ctx); err != nil {
+				return nil, err
+			}
+			if tc.AdoptProgramReads() {
+				answered()
+				confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+				if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
 		reviewedApproval := decision.Approval
 		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
+		answered()
 		if err != nil {
 			return nil, err
 		}
@@ -376,22 +383,38 @@ func (e *Executor) applyPreInvokePolicy(
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}
 		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
-		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
-		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
-		policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
-		policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
-			tc.HasExecutionApproval() &&
-			(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
-		decision, err = e.Metadata.policy.Evaluate(ctx, policyEval)
-		if err != nil {
-			return nil, err
-		}
-		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, reviewedApproval); err != nil {
 			return nil, err
 		}
 	}
 	return args, nil
+}
+
+// decideInvocation puts the invocation, as it stands, before the policy. An
+// answer just given is recorded first, so the decision knows what it covered.
+func (e *Executor) decideInvocation(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+	tc *tools.ToolContext,
+	confReq confine.Request,
+	boundaryApprovalSatisfied bool,
+	answered *hitl.ApprovalResult,
+) (platform.PolicyContext, *platform.PolicyDecision, error) {
+	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	if answered != nil {
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), answered)
+	}
+	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
+	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
+	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
+		tc.HasExecutionApproval() &&
+		(confReq.HostExecution || confReq.ProcessControl || confReq.CredentialStore)
+	decision, err := e.Metadata.policy.Evaluate(ctx, policyEval)
+	if err != nil {
+		return policyEval, nil, err
+	}
+	return policyEval, decision, e.Approvals.checkPolicyDecision(ctx, policyEval, decision)
 }
 
 // approvedConfineRequest is the boundary the action runs under once an approval

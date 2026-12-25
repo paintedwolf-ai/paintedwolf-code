@@ -33,7 +33,7 @@ flowchart TD
 
 **One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step.
 
-The host records what a card shows before it opens: every reason, every matched rule with the files it matched, and for each file its physical path, what happens to it and its content at that moment. Whatever starts afterwards is compared with that record, never with itself. The answer holds until the call has ended, also at the review of the prepared change. A file repointed, rewritten or replaced while the card is open asks again. Content the approved command wrote itself does not.
+The host records what a card shows before it opens: every reason, every matched rule with the files it matched, and for each file its physical path, what happens to it and, for a file, its content at that moment. Whatever starts afterwards is compared with that record, never with itself. The answer holds until the call has ended, also at the review of the prepared change. For an action that changes something, a file repointed, rewritten or replaced while the card is open asks again: what it reads decides what it writes. An action that only reads was allowed a place, so a log that grew meanwhile does not ask again. Content the approved command wrote itself does not either; content that another program of the same call wrote does.
 
 Before a program runs, a command can name only the files in its own literal words. A word known only when the command is reached, such as a variable, a glob or `~`, is not approved in advance: a file it leads to asks when it is known. For the same reason two commands of one program that match a rule on *files* or on a *command* line ask one after the other, each naming its own files. A rule on a *tool* is known in advance and is answered once for the whole program. A command that removes several files, or changes the mode, owner or times of several, asks for all of them together.
 
@@ -71,7 +71,7 @@ A gate is a pure predicate over typed facts: containment, subject path, destinat
 
 ## Grants
 
-Authority beyond the project is a grant: a subject (a path, port, socket, direct network, host or capability), what it allows, a scope and an expiry. One store holds every grant, one matcher decides coverage, and one card asks once per tool call. A one-use permit is a grant with scope `once`, consumed by the action it was approved for.
+Authority beyond the project is a grant: a subject (a path, port, socket, direct network, host or capability), what it allows, a scope and an expiry. One store holds every grant, one matcher decides coverage, and one card asks once per tool call. A one-use permit is a grant with scope `once`, consumed by the action it was approved for. A read outside the project that is allowed once is open to the later commands of the same program as well.
 
 An option installs one of four authority kinds: `current_action` continues exactly the held action; `grant` installs a capability grant whose subject says what it is; `ask_quiet` suppresses a matching ask for a bounded scope; `trust_destination` records a standing trust decision about a destination, such as a provider trusted with credentials.
 
@@ -79,7 +79,7 @@ A capability a tool declares that the platform cannot enforce fails at launch: a
 
 ### Path grants
 
-A file card's subject is exactly what was requested, in canonical spelling: the file for a redirect or a file tool, the folder for `mkdir` or a declared folder. A folder allowed for reading opens what is in it, also when it is allowed once. Subjects come from structured requests, never from prose. When the agent spelled the path differently, the card shows "Requested as", because the grant must be what enforcement compares and the person must still recognise the request.
+A file card's subject is exactly what was requested, in canonical spelling: the file for a redirect or a file tool, the folder for `mkdir` or a declared folder. A folder allowed for reading opens what is in it, also when it is allowed once. It never decides for a sensitive file or place in it that the card did not name: a file is judged alike whether a call names it or a walk finds it. A walk that reads content (`grep -r`, `cp -r`, `tar`, `find -exec`) leaves out what would ask or be refused when named, does the rest, and its result says how many it left out and how to ask for one. A command that only shows names (`ls`, `find`, `tree`, `stat`) shows every file and asks nothing about one, because what is protected is the content; a protected folder shows its own name and is not entered. The command catalog declares which of the two a command form does (`list` or `read`). That holds in the project as well. A place the call itself removes or moves stays whole, because its question covers the contents. Subjects come from structured requests, never from prose. When the agent spelled the path differently, the card shows "Requested as", because the grant must be what enforcement compares and the person must still recognise the request.
 
 The person widens from the card. Every ancestor of the requested path, up to `/`, is a rung; the requested path is preselected and the primary button names the chosen scope. Nothing is derived: no containing folder, no repository work tree, no automatic widening. After a sandbox refusal the host reports the refused paths themselves. The accepted cost is that a write to a sibling file asks again unless the person widened. Reaching outside the attached folders always has a route to a card at every posture; only the floors are refused without one.
 
@@ -102,7 +102,7 @@ Direct network, host execution, process control and OS credential store access a
 - **Chat** authority covers the root chat and its workers, survives Stop and restart, ends when the chat is deleted, and never reaches another chat.
 - **Project** authority binds stable project identity and expires.
 - **Device** authority exists only for subjects defined that way and expires.
-- **Once** authority binds a digest of the exact action and changes with any material argument.
+- **Once** authority binds a digest of the exact action and changes with any material argument. Reading outside the project is the exception inside a program: a yes holds for its later commands, for exactly the places the card named, and ends with the call. It is never stored. It answers only that question: a rule, a sensitive or protected file, a send and every write ask on their own. The card says so.
 
 **Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in src/"), its scope and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
 

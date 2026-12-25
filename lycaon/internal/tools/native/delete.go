@@ -251,7 +251,7 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 			return nil
 		}
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", visit, after, memory)
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", nil, visit, after, memory)
 	return summary, err
 }
 

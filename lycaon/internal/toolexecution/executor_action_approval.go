@@ -152,6 +152,8 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 			Who:       copy.Who,
 			IfWrong:   copy.IfWrong,
 			AllowLine: copy.AllowLine,
+
+			ProgramRead: copy.ProgramRead,
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
@@ -191,6 +193,11 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
+		// A lasting answer installed a grant, which a person can revoke while
+		// the program runs.
+		if review.Plan == nil && len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
+			tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
+		}
 	}
 	return final, nil
 }

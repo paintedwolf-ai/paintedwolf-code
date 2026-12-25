@@ -51,6 +51,15 @@ type pathAccessPlanConfig struct {
 	creations       map[string][]ApprovedWriteRootCreation
 	quietOptions    []ApprovalOption
 	afterRefusal    bool
+	programRead     *OptionCopy
+}
+
+// WithPathProgramRead words "Allow once" for a read that the later commands of
+// the program share. It applies only where ProgramReads names such a read.
+func WithPathProgramRead(copy *OptionCopy) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.programRead = copy
+	}
 }
 
 // WithPathDecision attaches the gate decision that raised the path_access card.
@@ -194,6 +203,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 				options[i].Note = "This command has already finished; choose a duration for future commands."
 			}
 		}
+	}
+	if cfg.programRead != nil && len(ProgramReads(action, cfg.decision)) > 0 {
+		options[0].Coverage, options[0].ExpiresWhen, options[0].ReaskWhen = cfg.programRead.Coverage, cfg.programRead.ExpiresWhen, cfg.programRead.ReaskWhen
 	}
 	options = append(options, cfg.quietOptions...)
 
