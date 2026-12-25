@@ -70,6 +70,15 @@ func advisoryIDIndex(advisory *api.AdvisoryRef) string {
 }
 
 func projectIntroduced(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	return projectPresent(ctx, qtx, scan, finding, observedAt, api.FindingLedgerReopened)
+}
+
+// projectReturned opens a finding that never left as far as any scan proved.
+func projectReturned(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
+	return projectPresent(ctx, qtx, scan, finding, observedAt, api.FindingLedgerOpen)
+}
+
+func projectPresent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, returned api.FindingLedgerState) error {
 	facts, err := ledgerFactsFor(finding)
 	if err != nil {
 		return err
@@ -94,27 +103,34 @@ func projectIntroduced(ctx context.Context, qtx *db.Queries, scan *api.CodeScan,
 		ScanID:        scan.ID,
 		SnapshotID:    scan.SourceSnapshotID,
 		FindingJson:   facts.FindingJSON,
+		ReturnedState: string(returned),
 	})
 }
 
+// projectFixed records full coverage of the finding, whether the scan covered
+// everything or only the finding's files.
 func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
-	fingerprint := FindingIdentity(finding)
-	if fingerprint == "" {
-		return nil
-	}
+	return projectAbsent(ctx, qtx, scan, finding, observedAt, api.ScanCoverageComplete)
+}
+
+func projectUnseen(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string) error {
 	switch scan.CoverageStatus {
 	case "", api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable:
 	default:
 		return fmt.Errorf("scan ledger: unknown coverage status %q", scan.CoverageStatus)
 	}
+	return projectAbsent(ctx, qtx, scan, finding, observedAt, scan.CoverageStatus)
+}
+
+func projectAbsent(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, finding api.SecurityFinding, observedAt string, coverage api.ScanCoverageStatus) error {
 	return qtx.MarkScanFindingLedgerFixed(ctx, db.MarkScanFindingLedgerFixedParams{
 		ObservedAt:     observedAt,
 		ScanID:         scan.ID,
 		LeftTargetKind: string(scan.TargetKind),
-		LeftCoverage:   string(scan.CoverageStatus),
+		LeftCoverage:   string(coverage),
 		LeftExecution:  scan.ExecutionFingerprint,
 		CanonicalPath:  scan.CanonicalPath,
 		ScannerID:      scan.ScannerID,
-		Fingerprint:    fingerprint,
+		Fingerprint:    FindingIdentity(finding),
 	})
 }

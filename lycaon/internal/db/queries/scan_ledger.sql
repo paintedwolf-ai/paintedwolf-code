@@ -20,7 +20,7 @@ INSERT INTO scan_finding_ledger (
     sqlc.arg(finding_json)
 )
 ON CONFLICT(canonical_path, scanner_id, fingerprint) DO UPDATE SET
-    state = CASE WHEN scan_finding_ledger.state = 'fixed' THEN 'reopened' ELSE scan_finding_ledger.state END,
+    state = CASE WHEN scan_finding_ledger.state = 'fixed' THEN sqlc.arg(returned_state) ELSE scan_finding_ledger.state END,
     level = excluded.level,
     level_rank = excluded.level_rank,
     kind = excluded.kind,

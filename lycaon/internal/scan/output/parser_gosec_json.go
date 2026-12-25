@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -43,7 +44,7 @@ func (gosecJSONParser) Parse(raw []byte) (*Result, error) {
 	var problems map[string][]gosecError
 	for member, target := range map[string]any{"Issues": &issues, "Golang errors": &problems} {
 		body, ok := report[member]
-		if !ok {
+		if !ok || bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
 			return nil, fmt.Errorf("gosec_json: report has no %q", member)
 		}
 		if err := json.Unmarshal(body, target); err != nil {

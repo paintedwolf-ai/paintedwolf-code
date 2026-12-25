@@ -4,8 +4,12 @@
 # output_parser is limited to the user-layer parser allowlist.
 # ok_exit_codes lists the exits of a completed run; empty means zero alone. A run
 # that ends otherwise keeps its findings, but proves nothing absent.
-# former_commands lists the commands earlier releases copied into a person's
-# scanners.yaml; such a copy follows this row.
+# findings_exit_codes are those that state findings; with an empty report such a
+# run is unfinished.
+# errors_on_stderr: this command writes nothing but errors to its error output,
+# so any text there is a gap. For a scanner whose exit and report hide them.
+# former_rows are the rows earlier releases copied into a person's scanners.yaml;
+# such a copy follows this row. A row that changes leaves its old form here.
 # Empty install uses docs_url alone.
 
 scanners:
@@ -17,9 +21,10 @@ scanners:
     scope_kind: dependencies
     categories: [sca, security]
     command: [trivy, fs, --quiet, --format, sarif, --exit-code, "0", --scanners, vuln, "{{scan_target}}"]
-    former_commands:
-      - [trivy, fs, --quiet, --format, sarif, --scanners, vuln, "{{scan_target}}"]
     output_parser: sarif
+    former_rows:
+      - command: [trivy, fs, --quiet, --format, sarif, --scanners, vuln, "{{scan_target}}"]
+        output_parser: sarif
     probe: [trivy, --version]
     install: brew install trivy
     docs_url: https://trivy.dev/docs/
@@ -31,10 +36,17 @@ scanners:
     engine: osv-scanner
     scope_kind: dependencies
     categories: [sca, security]
-    command: [osv-scanner, scan, source, --format, sarif, --recursive, "{{scan_target}}"]
+    # It exits with 1 before it looks at its own errors, and only its error
+    # output shows them. Without a lockfile there is nothing to report.
+    command: [osv-scanner, scan, source, --verbosity, error, --allow-no-lockfiles, --format, sarif, --recursive, "{{scan_target}}"]
     output_parser: sarif
     probe: [osv-scanner, --version]
-    ok_exit_codes: [0, 1] # 1 reports vulnerabilities
+    ok_exit_codes: [0, 1]
+    findings_exit_codes: [1]
+    errors_on_stderr: true
+    former_rows:
+      - command: [osv-scanner, scan, source, --format, sarif, --recursive, "{{scan_target}}"]
+        output_parser: sarif
     install: brew install osv-scanner
     docs_url: https://google.github.io/osv-scanner/
     hint: Google's OSV CLI — the same advisory database as the built-in OSV-Scalibr, a different tool around it. Reads lockfiles; writes the report to stdout.
@@ -48,7 +60,11 @@ scanners:
     command: [grype, "dir:{{scan_target}}", -o, sarif, -q]
     output_parser: sarif
     probe: [grype, version]
-    ok_exit_codes: [0, 2] # 2 reports a severity at the configured fail-on level
+    ok_exit_codes: [0, 2]
+    findings_exit_codes: [2] # a severity at the configured fail-on level
+    former_rows:
+      - command: [grype, "dir:{{scan_target}}", -o, sarif, -q]
+        output_parser: sarif
     install: brew install anchore/grype/grype
     docs_url: https://github.com/anchore/grype
     hint: Anchore's vulnerability scanner. Accepts directories or SBOMs.
@@ -89,8 +105,9 @@ scanners:
     # report is written.
     command: [gosec, -no-fail, -fmt, json, "{{scan_target}}"]
     output_parser: gosec_json
-    former_commands:
-      - [gosec, -fmt, sarif, "{{scan_target}}"]
+    former_rows:
+      - command: [gosec, -fmt, sarif, "{{scan_target}}"]
+        output_parser: sarif
     probe: [gosec, --version]
     install: brew install gosec
     docs_url: https://github.com/securego/gosec
@@ -117,9 +134,10 @@ scanners:
     scope_kind: secrets
     categories: [secret, security]
     command: [trivy, fs, --quiet, --format, sarif, --exit-code, "0", --scanners, secret, "{{scan_target}}"]
-    former_commands:
-      - [trivy, fs, --quiet, --format, sarif, --scanners, secret, "{{scan_target}}"]
     output_parser: sarif
+    former_rows:
+      - command: [trivy, fs, --quiet, --format, sarif, --scanners, secret, "{{scan_target}}"]
+        output_parser: sarif
     probe: [trivy, --version]
     install: brew install trivy
     docs_url: https://trivy.dev/docs/scanner/secret/

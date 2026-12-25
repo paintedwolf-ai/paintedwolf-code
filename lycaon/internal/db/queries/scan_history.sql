@@ -52,3 +52,12 @@ WHERE canonical_path = ? AND scanner_id = ? AND state IN (
 )
 ORDER BY fingerprint
 LIMIT @page_limit OFFSET @page_offset;
+
+-- The recorded states hold every finding a series no longer reports as fixed;
+-- what its last absence proves is in the left_* facts.
+-- name: ListAbsentScanFindings :many
+SELECT fingerprint, finding_json, last_scan_id, left_target_kind, left_coverage, left_execution
+FROM scan_finding_ledger
+WHERE canonical_path = ? AND scanner_id = ? AND state = 'fixed'
+ORDER BY fingerprint
+LIMIT @page_limit OFFSET @page_offset;

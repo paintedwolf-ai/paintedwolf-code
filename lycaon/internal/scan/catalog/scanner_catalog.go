@@ -33,14 +33,58 @@ type ScannerDefinition struct {
 	Probe []string `yaml:"probe"`
 	Env   []string `yaml:"env"`
 	// OkExitCodes is the tool's success contract; see ScannerEntry.ExitCodeAllowed.
-	OkExitCodes []int `yaml:"ok_exit_codes"`
-	// FormerCommands are the commands earlier releases copied into the
-	// person's scanner settings.
-	FormerCommands [][]string `yaml:"former_commands"`
+	OkExitCodes       []int `yaml:"ok_exit_codes"`
+	FindingsExitCodes []int `yaml:"findings_exit_codes"`
+	ErrorsOnStderr    bool  `yaml:"errors_on_stderr"`
+	// FormerRows are what earlier releases copied into the person's scanner
+	// settings.
+	FormerRows []ScannerRun `yaml:"former_rows"`
 	// Install is empty when the catalog has no supported install command.
 	Install string `yaml:"install"`
 	DocsURL string `yaml:"docs_url"`
 	Hint    string `yaml:"hint"`
+}
+
+// ScannerRun is how a row starts its scanner and reads the run's end.
+type ScannerRun struct {
+	Command           []string `yaml:"command"`
+	OutputParser      string   `yaml:"output_parser"`
+	OkExitCodes       []int    `yaml:"ok_exit_codes"`
+	FindingsExitCodes []int    `yaml:"findings_exit_codes"`
+	ErrorsOnStderr    bool     `yaml:"errors_on_stderr"`
+}
+
+func (d ScannerDefinition) run() ScannerRun {
+	return ScannerRun{
+		Command: d.Command, OutputParser: d.OutputParser,
+		OkExitCodes: d.OkExitCodes, FindingsExitCodes: d.FindingsExitCodes, ErrorsOnStderr: d.ErrorsOnStderr,
+	}
+}
+
+func (r ScannerRun) equal(other ScannerRun) bool {
+	return slices.Equal(r.Command, other.Command) && r.OutputParser == other.OutputParser &&
+		slices.Equal(completedExitCodes(r.OkExitCodes), completedExitCodes(other.OkExitCodes)) &&
+		slices.Equal(r.FindingsExitCodes, other.FindingsExitCodes) && r.ErrorsOnStderr == other.ErrorsOnStderr
+}
+
+func (r ScannerRun) validate(binary string) error {
+	if len(r.Command) == 0 {
+		return fmt.Errorf("requires a command")
+	}
+	if strings.TrimSpace(r.Command[0]) != strings.TrimSpace(binary) {
+		return fmt.Errorf("command[0] %q must be the declared binary %q", r.Command[0], binary)
+	}
+	// Catalog rows use the user-layer parser allowlist.
+	if !scanoutput.IsUserExternalParserAllowed(strings.TrimSpace(r.OutputParser)) {
+		return fmt.Errorf("output_parser %q is not allowed for user-layer scanners", r.OutputParser)
+	}
+	if err := ValidateExternalArgv(r.Command, nil); err != nil {
+		return err
+	}
+	if !CommandUsesScanTarget(r.Command) {
+		return fmt.Errorf("external command must contain %s", ArgTokenScanTarget)
+	}
+	return validateExitCodes(r.OkExitCodes, r.FindingsExitCodes)
 }
 
 // CommandWantsReportFile reports whether argv asks the host for a temp report
@@ -135,32 +179,20 @@ func validateScannerDefinition(id string, entry ScannerDefinition) error {
 	if !IsSlotCategory(primary) {
 		return fmt.Errorf("scanner catalog: %q primary category %q maps to no scanner slot", id, primary)
 	}
-	if len(entry.Command) == 0 {
-		return fmt.Errorf("scanner catalog: %q requires a command", id)
-	}
-	if strings.TrimSpace(entry.Command[0]) != strings.TrimSpace(entry.Binary) {
-		return fmt.Errorf("scanner catalog: %q command[0] %q must be the declared binary %q",
-			id, entry.Command[0], entry.Binary)
-	}
-	// Catalog rows use the user-layer parser allowlist.
-	if !scanoutput.IsUserExternalParserAllowed(strings.TrimSpace(entry.OutputParser)) {
-		return fmt.Errorf("scanner catalog: %q output_parser %q is not allowed for user-layer scanners",
-			id, entry.OutputParser)
-	}
-	if err := ValidateExternalArgv(entry.Command, nil); err != nil {
+	if err := entry.run().validate(entry.Binary); err != nil {
 		return fmt.Errorf("scanner catalog: %q: %w", id, err)
 	}
-	if !CommandUsesScanTarget(entry.Command) {
-		return fmt.Errorf("scanner catalog: %q external command must contain %s", id, ArgTokenScanTarget)
+	for i, former := range entry.FormerRows {
+		if err := former.validate(entry.Binary); err != nil {
+			return fmt.Errorf("scanner catalog: %q former row %d: %w", id, i+1, err)
+		}
+		if former.equal(entry.run()) {
+			return fmt.Errorf("scanner catalog: %q former row %d is the current row", id, i+1)
+		}
 	}
 	if len(entry.Probe) > 0 && strings.TrimSpace(entry.Probe[0]) != strings.TrimSpace(entry.Binary) {
 		return fmt.Errorf("scanner catalog: %q probe[0] %q must be the declared binary %q",
 			id, entry.Probe[0], entry.Binary)
-	}
-	for _, code := range entry.OkExitCodes {
-		if code < 0 {
-			return fmt.Errorf("scanner catalog: %q ok_exit_codes must be non-negative, got %d", id, code)
-		}
 	}
 	return nil
 }
@@ -193,23 +225,28 @@ func cloneScannerDefinition(entry ScannerDefinition) ScannerDefinition {
 	entry.Probe = append([]string(nil), entry.Probe...)
 	entry.Env = append([]string(nil), entry.Env...)
 	entry.OkExitCodes = append([]int(nil), entry.OkExitCodes...)
-	entry.FormerCommands = append([][]string(nil), entry.FormerCommands...)
+	entry.FindingsExitCodes = append([]int(nil), entry.FindingsExitCodes...)
+	entry.FormerRows = append([]ScannerRun(nil), entry.FormerRows...)
 	return entry
 }
 
-// refresh gives a person's copy of a catalog row what the row declares now.
-// An entry with a command of its own is not a copy and stays as it is.
+// refresh gives a person's copy of a catalog row what the row declares now. An
+// entry is a copy when it runs and reads its scanner exactly as some release
+// shipped the row; any other stays the person's own.
 func (c *ScannerCatalog) refresh(entry ScannerEntry) ScannerEntry {
 	definition, ok := c.Entry(entry.ID)
-	if !ok {
+	if !ok || entry.MapperID != "" {
 		return entry
 	}
-	current := slices.Equal(entry.Command, definition.Command)
-	former := slices.ContainsFunc(definition.FormerCommands, func(command []string) bool { return slices.Equal(entry.Command, command) })
-	if !former && (!current || len(entry.OkExitCodes) > 0) {
+	copied := ScannerRun{
+		Command: entry.Command, OutputParser: entry.OutputParser,
+		OkExitCodes: entry.OkExitCodes, FindingsExitCodes: entry.FindingsExitCodes, ErrorsOnStderr: entry.ErrorsOnStderr,
+	}
+	if !slices.ContainsFunc(definition.FormerRows, copied.equal) {
 		return entry
 	}
-	entry.Command, entry.OutputParser, entry.OkExitCodes = definition.Command, definition.OutputParser, definition.OkExitCodes
+	entry.Command, entry.OutputParser = definition.Command, definition.OutputParser
+	entry.OkExitCodes, entry.FindingsExitCodes, entry.ErrorsOnStderr = definition.OkExitCodes, definition.FindingsExitCodes, definition.ErrorsOnStderr
 	return entry
 }
 
@@ -221,17 +258,19 @@ func (c *ScannerCatalog) ScannerEntryFor(id string) (ScannerEntry, bool) {
 	}
 	off := false
 	return ScannerEntry{
-		ID:           entry.ID,
-		Driver:       DriverExternal,
-		Engine:       entry.Engine,
-		ScopeKind:    entry.ScopeKind,
-		Categories:   append([]string(nil), entry.Categories...),
-		Command:      append([]string(nil), entry.Command...),
-		OutputParser: entry.OutputParser,
-		Env:          append([]string(nil), entry.Env...),
-		OkExitCodes:  append([]int(nil), entry.OkExitCodes...),
-		Label:        entry.Label,
-		Description:  entry.Hint,
-		Enabled:      &off,
+		ID:                entry.ID,
+		Driver:            DriverExternal,
+		Engine:            entry.Engine,
+		ScopeKind:         entry.ScopeKind,
+		Categories:        append([]string(nil), entry.Categories...),
+		Command:           append([]string(nil), entry.Command...),
+		OutputParser:      entry.OutputParser,
+		Env:               append([]string(nil), entry.Env...),
+		OkExitCodes:       append([]int(nil), entry.OkExitCodes...),
+		FindingsExitCodes: append([]int(nil), entry.FindingsExitCodes...),
+		ErrorsOnStderr:    entry.ErrorsOnStderr,
+		Label:             entry.Label,
+		Description:       entry.Hint,
+		Enabled:           &off,
 	}, true
 }

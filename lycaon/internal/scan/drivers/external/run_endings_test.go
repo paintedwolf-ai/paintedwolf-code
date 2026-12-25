@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,6 +97,7 @@ func mappedReports() []scannerReport {
 	}
 }
 
+// gosecReports are in the shape gosec v2.31.0 writes.
 func gosecReports() []scannerReport {
 	row := `{"severity":"HIGH","rule_id":"r1","details":"first","file":"a.go","line":"1-3","column":"2"}`
 	nameless := `{"severity":"LOW","details":"second","file":"b.go","line":"2","column":"1"}`
@@ -105,6 +107,9 @@ func gosecReports() []scannerReport {
 		{name: "null document", body: `null`},
 		{name: "no issue list", body: `{"Golang errors":{}}`},
 		{name: "no error list", body: `{"Issues":[]}`},
+		{name: "null lists", body: `{"Golang errors":null,"Issues":null}`},
+		{name: "null error list", body: `{"Golang errors":null,"Issues":[]}`},
+		{name: "null issue list", body: `{"Golang errors":{},"Issues":null}`},
 		{name: "clean", body: `{"Golang errors":{},"Issues":[]}`, finished: true},
 		{name: "one finding", body: `{"Golang errors":{},"Issues":[` + row + `]}`, findings: 1, finished: true},
 		{name: "a finding without a rule", body: `{"Golang errors":{},"Issues":[` + row + `,` + nameless + `]}`, findings: 2, finished: true},
@@ -140,6 +145,7 @@ for arg in "$@"; do
   case "$arg" in --report-path) next=1 ;; esac
 done
 [ -n "$written" ] || cat "$0.report"
+cat "$0.errors" >&2
 exit "$code"
 `
 
@@ -200,19 +206,39 @@ func checkScannerEndings(t *testing.T, entry scancatalog.ScannerEntry, scanner *
 	for _, code := range entry.OkExitCodes {
 		completed[code] = true
 	}
+	// Other scanners write progress to their error output, which says nothing.
+	consoles := []string{"loading\n"}
+	if entry.ErrorsOnStderr {
+		consoles = []string{"", "a.lock: unreadable\n"}
+	}
+	type ending struct {
+		code    int
+		console string
+	}
+	var endings []ending
 	for _, code := range []int{0, 1, 2, 127} {
-		if err := os.WriteFile(command+".exit", []byte(strconv.Itoa(code)+"\n"), 0o600); err != nil {
-			t.Error(err)
-			return
+		for _, console := range consoles {
+			endings = append(endings, ending{code, console})
+		}
+	}
+	for _, end := range endings {
+		code := end.code
+		for suffix, body := range map[string]string{".exit": strconv.Itoa(code) + "\n", ".errors": end.console} {
+			if err := os.WriteFile(command+suffix, []byte(body), 0o600); err != nil {
+				t.Error(err)
+				return
+			}
 		}
 		for _, report := range reports {
 			if err := os.WriteFile(command+".report", []byte(report.body), 0o600); err != nil {
 				t.Error(err)
 				return
 			}
-			name := fmt.Sprintf("%s/%s, exit %d, %s", entry.ID, entry.OutputParser, code, report.name)
+			name := fmt.Sprintf("%s/%s, exit %d, %q on stderr, %s", entry.ID, entry.OutputParser, code, end.console, report.name)
 			result, runErr := scanner.Run(context.Background(), scan.ScanRequest{ProjectDir: projectDir})
-			finished := completed[code] && report.finished
+			finished := completed[code] && report.finished &&
+				!(entry.ErrorsOnStderr && end.console != "") &&
+				!(slices.Contains(entry.FindingsExitCodes, code) && report.findings == 0)
 			if runErr != nil {
 				if finished || report.findings > 0 {
 					t.Errorf("%s: lost a usable report: %v", name, runErr)
