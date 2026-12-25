@@ -316,7 +316,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		{{ID: "root-vis", Label: "vis", Path: childDir}, {ID: "root-parent", Label: "parent", Path: parentDir}},
 	}
 	for i, roots := range orders {
-		gotRoot, gotRel := resolveReviewPathRoot(childFile, nil, nil, roots)
+		gotRoot, gotRel := resolveReviewPathRoot(childFile, nil, roots)
 		if gotRoot != "root-vis" || gotRel != "main.go" {
 			t.Fatalf("overlapping root order %d: got (%q, %q), want (root-vis, main.go)", i, gotRoot, gotRel)
 		}

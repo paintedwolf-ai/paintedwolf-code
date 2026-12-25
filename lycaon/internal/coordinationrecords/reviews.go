@@ -159,51 +159,45 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 }
 
 // reviewPathInReach asks for a path what projectroot.WorkerPathInReach asks. A
-// path that several tasks share is out of reach when one of their folders is.
-func (d Deps) reviewPathInReach(rootID, path string, taskRoots []string) bool {
-	if rootID = strings.TrimSpace(rootID); rootID != "" {
-		return d.VisibleRoots[rootID]
+// path that several tasks or scans share is out of reach when one of their
+// folders is. An entry without a path has nothing to withhold.
+func (d Deps) reviewPathInReach(p ReviewPath) bool {
+	if p.Withheld {
+		return false
 	}
-	if len(taskRoots) == 0 {
-		return projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, "", path)
+	if p.RootID != "" {
+		return d.VisibleRoots[p.RootID]
 	}
-	return !slices.ContainsFunc(taskRoots, func(folder string) bool {
-		return !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, path)
+	if p.Path == "" {
+		return true
+	}
+	if len(p.Folders) == 0 {
+		return projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, "", p.Path)
+	}
+	return !slices.ContainsFunc(p.Folders, func(folder string) bool {
+		return !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, p.Path)
 	})
 }
 
 func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectFact {
 	out := make([]ReviewSubjectFact, 0, len(facts))
 	for _, f := range facts {
-		hasPath := strings.TrimSpace(f.Path) != ""
-		hasRoot := strings.TrimSpace(f.RootID) != ""
-		if hasPath || hasRoot {
-			if !d.reviewPathInReach(f.RootID, f.Path, f.TaskRoots) {
-				continue
-			}
+		if d.reviewPathInReach(f.ReviewPath) {
+			out = append(out, f)
 		}
-		// Legitimate rootless facts (both Path and RootID empty) are preserved.
-		out = append(out, f)
 	}
 	return out
 }
 
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
 	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary, Items: nil}
-	redacted := false
 	for _, item := range c.Items {
-		hasPath := strings.TrimSpace(item.Path) != ""
-		hasRoot := strings.TrimSpace(item.RootID) != ""
-		if hasPath || hasRoot {
-			if !d.reviewPathInReach(item.RootID, item.Path, item.TaskRoots) {
-				redacted = true
-				continue
-			}
+		if d.reviewPathInReach(item.ReviewPath) {
+			out.Items = append(out.Items, item)
 		}
-		out.Items = append(out.Items, item)
 	}
 	// Never carry an opaque summary across partial redaction.
-	if redacted {
+	if len(out.Items) < len(c.Items) {
 		out.Summary = ""
 	}
 	return out

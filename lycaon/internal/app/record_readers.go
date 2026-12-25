@@ -199,6 +199,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 			deps.Reviews = appReviewSource{
 				assignments: r.workflows.Manager.Assignments,
 				roots:       tctx.Source.Roots,
+				readable: func(root projectroot.RootRef) sourcerelations.Readable {
+					return rootReadable(r.host, tctx, root)
+				},
 			}
 		}
 	}
