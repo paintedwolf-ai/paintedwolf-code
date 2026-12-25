@@ -274,7 +274,9 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	placesVerified := c.Trees.places.resolveWithin(joinCtx, cleaned, c.Trees.resolveAndNotePhysicalDir)
+	placesVerified := c.Trees.places.resolveWithin(joinCtx, cleaned, c.Trees.resolvePhysicalDir, func(rootPath string, oldPhys, newPhys PhysicalDir) {
+		notifyTreePlaceMoved(c.Trees, rootPath, oldPhys, newPhys)
+	})
 	current, settled, builds := c.currentSettlement(ctx, projectID, cleaned, placesVerified)
 	if settled {
 		return current, true, nil
@@ -349,7 +351,9 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		parts[i] = part
 		if !placesVerified && c.Trees.places.needsLinkCheck(root) {
 			settled = false
-			c.Trees.places.startCheck(root, c.Trees.resolveAndNotePhysicalDir)
+			c.Trees.places.startCheck(root, c.Trees.resolvePhysicalDir, func(rootPath string, oldPhys, newPhys PhysicalDir) {
+				notifyTreePlaceMoved(c.Trees, rootPath, oldPhys, newPhys)
+			})
 		}
 		rKey, wKey = c.recordPhysicalKeys(projectID, root)
 		complete := repochange.CoverageByKey(wKey).Complete

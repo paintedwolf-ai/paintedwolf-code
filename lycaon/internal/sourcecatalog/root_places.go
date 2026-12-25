@@ -17,12 +17,17 @@ type PhysicalDir string
 type placeCheck struct {
 	done chan struct{}
 	ok   bool
+	// next is the single coalesced follower check that starts after this check
+	// finishes, ensuring callers needing fresh proof wait for a check that
+	// began after their question while holding at most one goroutine per root.
+	next *placeCheck
 }
 
 // rootPlaces is the single in-memory owner of each root path's resolved
 // physical directory. It never performs filesystem access.
 type rootPlaces struct {
 	mu       sync.RWMutex
+	gen      uint64
 	byRoot   map[string]PhysicalDir
 	checking map[string]*placeCheck
 }
@@ -89,9 +94,17 @@ func (p *rootPlaces) clear() {
 		return
 	}
 	p.mu.Lock()
+	p.gen++
+	oldChecking := p.checking
 	p.byRoot = nil
 	p.checking = nil
 	p.mu.Unlock()
+	for _, active := range oldChecking {
+		if active != nil && active.next != nil {
+			close(active.next.done)
+			active.next = nil
+		}
+	}
 }
 
 // isBehindLink reports whether rootPath's resolved physical directory is
@@ -106,12 +119,22 @@ func (p *rootPlaces) isBehindLink(rootPath string) bool {
 	return phys == "" || string(phys) != cleaned
 }
 
-// ensureCheck returns the single in-flight resolution for rootPath, starting
-// one outside every lock if none is running. Both CurrentSettled (non-blocking)
-// and ObserveWithin (bounded by its deadline) share this single check so a
-// hung drive never accumulates extra goroutines.
-func (p *rootPlaces) ensureCheck(rootPath string, resolveAndNote func(string) (PhysicalDir, bool)) *placeCheck {
-	if p == nil || resolveAndNote == nil {
+// ensureCheck schedules or joins a link resolution for rootPath with at most
+// one running check and one coalesced follower check per folder, running on a
+// single goroutine so a hung drive never accumulates extra goroutines.
+//
+// When needFresh is true (ObserveWithin), a check that was already running
+// before the call may have read the symlink before the question; callers wait
+// on the single follower check that starts after the running check ends.
+// When needFresh is false (CurrentSettled), any running or waiting check
+// suffices and no follower is queued.
+func (p *rootPlaces) ensureCheck(
+	rootPath string,
+	needFresh bool,
+	resolve func(string) (PhysicalDir, bool),
+	onMoved func(string, PhysicalDir, PhysicalDir),
+) *placeCheck {
+	if p == nil || resolve == nil {
 		return nil
 	}
 	cleaned := cleanAbs(rootPath)
@@ -123,23 +146,78 @@ func (p *rootPlaces) ensureCheck(rootPath string, resolveAndNote func(string) (P
 		p.checking = make(map[string]*placeCheck)
 	}
 	if active := p.checking[cleaned]; active != nil {
+		if !needFresh {
+			p.mu.Unlock()
+			return active
+		}
+		if active.next == nil {
+			active.next = &placeCheck{done: make(chan struct{})}
+		}
+		follower := active.next
 		p.mu.Unlock()
-		return active
+		return follower
 	}
+	gen := p.gen
 	check := &placeCheck{done: make(chan struct{})}
 	p.checking[cleaned] = check
 	p.mu.Unlock()
-	go func() {
-		_, ok := resolveAndNote(cleaned)
-		check.ok = ok
+	go p.runCheck(gen, cleaned, check, resolve, onMoved)
+	return check
+}
+
+func (p *rootPlaces) runCheck(
+	gen uint64,
+	cleaned string,
+	check *placeCheck,
+	resolve func(string) (PhysicalDir, bool),
+	onMoved func(string, PhysicalDir, PhysicalDir),
+) {
+	for check != nil {
+		phys, ok := resolve(cleaned)
+		var (
+			stillActive bool
+			oldPhys     PhysicalDir
+			newPhys     PhysicalDir
+			moved       bool
+			next        *placeCheck
+		)
 		p.mu.Lock()
-		if p.checking[cleaned] == check {
-			delete(p.checking, cleaned)
+		stillActive = p.gen == gen && p.checking[cleaned] == check
+		if stillActive {
+			if ok {
+				physKey := PhysicalDir(cleanAbs(string(phys)))
+				if physKey != "" {
+					if p.byRoot == nil {
+						p.byRoot = make(map[string]PhysicalDir)
+					}
+					oldPhys = p.byRoot[cleaned]
+					if oldPhys != physKey {
+						p.byRoot[cleaned] = physKey
+						moved = oldPhys != ""
+						newPhys = physKey
+					}
+				}
+			}
+			next = check.next
+			check.next = nil
+			if next != nil {
+				p.checking[cleaned] = next
+			} else {
+				delete(p.checking, cleaned)
+			}
 		}
 		p.mu.Unlock()
+
+		if stillActive && moved && onMoved != nil {
+			onMoved(cleaned, oldPhys, newPhys)
+		}
+		check.ok = stillActive && ok
 		close(check.done)
-	}()
-	return check
+		if !stillActive {
+			return
+		}
+		check = next
+	}
 }
 
 func (p *rootPlaces) watchKey(root Root) string {
@@ -161,31 +239,37 @@ func (p *rootPlaces) needsLinkCheck(root Root) bool {
 	return false
 }
 
-// startCheck triggers the single shared asynchronous resolution of root's
-// physical directory without waiting or holding store locks.
-func (p *rootPlaces) startCheck(root Root, resolveAndNote func(string) (PhysicalDir, bool)) {
-	if p == nil || resolveAndNote == nil {
+// startCheck triggers an asynchronous resolution of root's physical directory
+// without waiting or holding store locks if no check is already running.
+func (p *rootPlaces) startCheck(root Root, resolve func(string) (PhysicalDir, bool), onMoved func(string, PhysicalDir, PhysicalDir)) {
+	if p == nil || resolve == nil {
 		return
 	}
-	p.ensureCheck(root.Path, resolveAndNote)
+	p.ensureCheck(root.Path, false, resolve, onMoved)
 	if watchRoot := root.watchRoot(); watchRoot != root.Path {
-		p.ensureCheck(watchRoot, resolveAndNote)
+		p.ensureCheck(watchRoot, false, resolve, onMoved)
 	}
 }
 
-// resolveWithin waits within ctx for the single shared resolution of each
-// root's physical directory (and watch root when different), outside every lock.
-func (p *rootPlaces) resolveWithin(ctx context.Context, roots []Root, resolveAndNote func(string) (PhysicalDir, bool)) bool {
-	if p == nil || resolveAndNote == nil {
+// resolveWithin waits within ctx for a resolution that began after this call
+// for each root's physical directory (and watch root when different), outside
+// every lock.
+func (p *rootPlaces) resolveWithin(
+	ctx context.Context,
+	roots []Root,
+	resolve func(string) (PhysicalDir, bool),
+	onMoved func(string, PhysicalDir, PhysicalDir),
+) bool {
+	if p == nil || resolve == nil {
 		return true
 	}
 	checks := make([]*placeCheck, 0, len(roots))
 	for _, root := range roots {
-		if ch := p.ensureCheck(root.Path, resolveAndNote); ch != nil {
+		if ch := p.ensureCheck(root.Path, true, resolve, onMoved); ch != nil {
 			checks = append(checks, ch)
 		}
 		if watchRoot := root.watchRoot(); watchRoot != root.Path {
-			if ch := p.ensureCheck(watchRoot, resolveAndNote); ch != nil {
+			if ch := p.ensureCheck(watchRoot, true, resolve, onMoved); ch != nil {
 				checks = append(checks, ch)
 			}
 		}
@@ -239,6 +323,17 @@ func (c *TreeStores) resolvePhysicalDir(rootPath string) (PhysicalDir, bool) {
 // When an already-known root moved (for example a symlink was repointed), it
 // notifies every subscriber so all views run a full pass against the new place.
 // Must be called without holding TreeStores.mu, store.mu, Catalog.mu, or fileMu.
+func notifyTreePlaceMoved(c *TreeStores, cleaned string, oldPhys, newPhys PhysicalDir) {
+	if c == nil {
+		return
+	}
+	if c.onPlaceMoved != nil {
+		c.onPlaceMoved(cleaned, oldPhys, newPhys)
+		return
+	}
+	c.onTreePlaceMoved(cleaned, oldPhys, newPhys)
+}
+
 func (c *TreeStores) notePhysicalPlace(rootPath string, phys PhysicalDir) {
 	if c == nil || phys == "" {
 		return
@@ -251,12 +346,7 @@ func (c *TreeStores) notePhysicalPlace(rootPath string, phys PhysicalDir) {
 	if !moved {
 		return
 	}
-	newPhys := PhysicalDir(cleanAbs(string(phys)))
-	if c.onPlaceMoved != nil {
-		c.onPlaceMoved(cleaned, oldPhys, newPhys)
-		return
-	}
-	c.onTreePlaceMoved(cleaned, oldPhys, newPhys)
+	notifyTreePlaceMoved(c, cleaned, oldPhys, PhysicalDir(cleanAbs(string(phys))))
 }
 
 func (c *TreeStores) resolveAndNotePhysicalDir(rootPath string) (PhysicalDir, bool) {

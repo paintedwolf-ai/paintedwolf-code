@@ -485,15 +485,143 @@ func TestCurrentSettledReconcilesSymlinkedRootWithoutCompleteCoverage(t *testing
 		}
 		return filepath.EvalSymlinks(path)
 	}
-	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolveAndNotePhysicalDir)
-	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolveAndNotePhysicalDir)
+	onMoved := func(rootPath string, oldPhys, newPhys PhysicalDir) {
+		notifyTreePlaceMoved(catalog.Trees, rootPath, oldPhys, newPhys)
+	}
+	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolvePhysicalDir, onMoved)
+	catalog.Trees.places.startCheck(hungRoot, catalog.Trees.resolvePhysicalDir, onMoved)
 	shortCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if catalog.Trees.places.resolveWithin(shortCtx, []Root{hungRoot}, catalog.Trees.resolveAndNotePhysicalDir) {
+	if catalog.Trees.places.resolveWithin(shortCtx, []Root{hungRoot}, catalog.Trees.resolvePhysicalDir, onMoved) {
 		t.Fatal("resolveWithin reported true on hung drive")
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("hung root resolve calls = %d, want 1 shared check", got)
+	}
+}
+
+// ObserveWithin counts only a check that began after its question: if a prior
+// check already read A and is held while the symlink repoints to B, ObserveWithin
+// waits for the coalesced follower check (never returning A as settled). Also
+// verifies that a check dropped by clear() records nothing when it finishes.
+func TestObserveWithinDoesNotTrustCheckStartedBeforeRepoint(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+
+	base := t.TempDir()
+	dirA := filepath.Join(base, "dirA")
+	dirB := filepath.Join(base, "dirB")
+	testutil.FailErr(t, "mkdir dirA", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir dirB", os.MkdirAll(dirB, 0o755))
+	writeIndexFile(t, dirA, "a.txt", "from-a")
+	writeIndexFile(t, dirB, "b.txt", "from-b")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink link -> dirA", os.Symlink(dirA, link))
+	linkRoot := Root{ID: "link", Path: link}
+
+	// Warm initial snapshot pointing at dirA.
+	first, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "initial observe", err)
+	if !settled || len(first.Entries) != 1 || first.Entries[0].Path != "a.txt" {
+		t.Fatalf("initial observe = %+v settled=%v, want [a.txt] settled", first.Entries, settled)
+	}
+
+	// Hold the first check AFTER it has already read dirA.
+	var resolveCalls atomic.Int32
+	firstReadDone := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseFirst:
+		default:
+			close(releaseFirst)
+		}
+	})
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", err
+		}
+		if cleanAbs(path) == cleanAbs(link) && resolveCalls.Add(1) == 1 {
+			close(firstReadDone)
+			<-releaseFirst
+		}
+		return resolved, nil
+	}
+
+	// CurrentSettled starts the first check; wait until it has read dirA and is held.
+	_, _ = catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot})
+	<-firstReadDone
+
+	// Repoint the symlink to dirB with no change event on the bus.
+	testutil.FailErr(t, "remove old link", os.Remove(link))
+	testutil.FailErr(t, "repoint link -> dirB", os.Symlink(dirB, link))
+
+	type observeOutcome struct {
+		snap    Snapshot
+		settled bool
+		err     error
+	}
+	outCh := make(chan observeOutcome, 1)
+	go func() {
+		snap, settled, err := catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, 5*time.Second)
+		outCh <- observeOutcome{snap: snap, settled: settled, err: err}
+	}()
+
+	// Wait until ObserveWithin has queued its follower behind the running check.
+	testutil.WaitFor(t, "ObserveWithin queued follower check", func() bool {
+		catalog.Trees.places.mu.RLock()
+		active := catalog.Trees.places.checking[cleanAbs(link)]
+		hasNext := active != nil && active.next != nil
+		catalog.Trees.places.mu.RUnlock()
+		return hasNext
+	})
+	if got := resolveCalls.Load(); got != 1 {
+		t.Fatalf("resolveCalls while first check is held = %d, want 1 (follower waits on same goroutine)", got)
+	}
+
+	// Release the held first check; ObserveWithin must see B or unsettled, never A as settled.
+	close(releaseFirst)
+	out := <-outCh
+	testutil.FailErr(t, "ObserveWithin after repoint", out.err)
+	if out.settled {
+		if len(out.snap.Entries) != 1 || out.snap.Entries[0].Path != "b.txt" {
+			t.Fatalf("ObserveWithin returned stale settled entries %+v, want [b.txt]", out.snap.Entries)
+		}
+	}
+
+	// A check dropped by clear() must record nothing when it finishes.
+	clearHold := make(chan struct{})
+	clearStarted := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-clearHold:
+		default:
+			close(clearHold)
+		}
+	})
+	catalog.Trees.resolveRoot = func(path string) (string, error) {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", err
+		}
+		if cleanAbs(path) == cleanAbs(link) {
+			select {
+			case <-clearStarted:
+			default:
+				close(clearStarted)
+			}
+			<-clearHold
+		}
+		return resolved, nil
+	}
+	ch := catalog.Trees.places.ensureCheck(link, false, catalog.Trees.resolvePhysicalDir, nil)
+	<-clearStarted
+	catalog.Trees.places.clear()
+	close(clearHold)
+	<-ch.done
+	if got := catalog.Trees.places.known(link); got != "" {
+		t.Fatalf("check dropped by clear() still recorded %q, want empty", got)
 	}
 }
 
