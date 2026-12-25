@@ -15,7 +15,8 @@ import (
 
 // ReadEvents reads the session's events, numbered in the view its permissions
 // give. A wider or narrower grant is another view with another epoch, so a
-// position from one is never taken for a position in the other.
+// position from one is never taken for a position in the other. Work that begins
+// or ends is no other grant: the view counts its events either way.
 func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.EventsRow, []recordrelations.Incomplete, error) {
 	if rc.Tx == nil {
 		return nil, nil, errors.New("questionrelations: read transaction required")

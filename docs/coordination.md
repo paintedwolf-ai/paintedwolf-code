@@ -150,7 +150,7 @@ An agent reads its session's work as tables of `records.db`: `tasks` for what ru
 
 `carries_on` says whether the worker works on by itself, so nobody needs to act on the result yet.
 
-**An event** is written in the transaction of the change it reports. When a worker goes quiet, uses much of its budget or cannot start, the event is the only record of that, and the coordinator is told only once it is stored. `seq` counts the events a reader may see, from 1 and without gaps. The count belongs to an `epoch`: a session whose rights differ has another epoch with a count of its own, so a `seq` means something only together with its `epoch`. `started_seq` and `settled_seq` place a task in the same count. They are empty for a task that ended before the host kept events.
+**An event** is written in the transaction of the change it reports. When a worker goes quiet, uses much of its budget or cannot start, the event is the only record of that, and the coordinator is told only once it is stored. `seq` counts the events of the kinds that a reader may see, from 1. A session may always see the events of its own workers while their work is open, so they count for every reader, also when a rule withholds them afterwards. The count belongs to an `epoch`: a session whose rights differ has another epoch with a count of its own, so a `seq` means something only together with its `epoch`. `started_seq` and `settled_seq` place a task in the same count. They are empty for a task that ended before the host kept events.
 
 **A requirement** is one thing that has to be true, computed when it is read:
 
