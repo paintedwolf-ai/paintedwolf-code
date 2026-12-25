@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -389,5 +390,46 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	testutil.FailErr(t, "latest results", err)
 	if latestMap["job-lh-45"].Worker != "long-history" {
 		t.Fatalf("latest results missing long-history: %+v", latestMap)
+	}
+}
+
+func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
+	f := newFixture(t)
+	w := f.worker(t, "fixer", "implementer")
+
+	// Round 1 fails with open changes (checkpoint recorded).
+	f.admit(t, w, "job-r1", api.WorkerStatusFailed)
+	f.jobs["job-r1"].MergeStatus = api.WorkerMergeStatusPending
+	f.jobs["job-r1"].Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"pkg/a.go"}}}
+	res1 := f.settle(t, w, "job-r1", "cp-r1", []string{"pkg/a.go"})
+
+	// Round 2 completes without recording any changes (no checkpoint).
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-r2', ?, 'coord', 'child-fixer', 'implementer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
+	testutil.FailErr(t, "insert job-r2", err)
+	f.jobs["job-r2"] = &api.WorkerTask{ID: "job-r2", ParentSessionID: "coord", Status: api.WorkerStatusComplete}
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-r2"}, w, workerrecords.RoundSpec{
+		JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "check",
+	})
+	testutil.FailErr(t, "admit r2", err)
+	f.settle(t, w, "job-r2", "", nil)
+
+	latestMap, err := f.source.LatestResults(t.Context(), "coord")
+	testutil.FailErr(t, "latest results", err)
+	if latestMap["job-r1"].Worker != "fixer" || latestMap["job-r1"].Handle != res1 {
+		t.Fatalf("latest results = %+v, want job-r1 (%s) kept open after change-free round 2", latestMap, res1)
+	}
+	if _, ok := latestMap["job-r2"]; ok {
+		t.Fatalf("change-free round 2 should not appear in latest open results: %+v", latestMap)
+	}
+
+	plan := overlayplan.Build("coord", []api.WorkerTask{*f.jobs["job-r1"], *f.jobs["job-r2"]}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
+		return overlayplan.PreviewSnapshot{}, false
+	}, latestMap)
+	if plan.PendingCount != 1 || len(plan.Entries) != 1 || plan.Entries[0].OverlayID != res1 {
+		t.Fatalf("overlay plan = %+v, want single open entry for failed round 1 (%s)", plan, res1)
+	}
+	if len(plan.PromoteSequence) != 0 {
+		t.Fatalf("promote_sequence = %v, want empty for failed round", plan.PromoteSequence)
 	}
 }

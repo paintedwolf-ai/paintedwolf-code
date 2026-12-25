@@ -223,3 +223,46 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 		t.Fatalf("sequence = %v", plan.PromoteSequence)
 	}
 }
+
+func TestPromoteSequenceExcludesEntriesWaitingOnNonRecommendedResults(t *testing.T) {
+	tasks := []api.WorkerTask{
+		{
+			ID: "job-failed", ParentSessionID: "s", Status: api.WorkerStatusFailed, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}}, WorkspaceRoot: "/tmp/failed",
+		},
+		{
+			ID: "job-after-failed", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}}, WorkspaceRoot: "/tmp/after",
+		},
+		{
+			ID: "job-transitive", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}}, WorkspaceRoot: "/tmp/trans",
+		},
+		{
+			ID: "job-independent", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"other.go"}}}, WorkspaceRoot: "/tmp/indep",
+		},
+	}
+	latest := map[string]overlayplan.LatestResult{
+		"job-failed":       {Worker: "w-failed", Handle: "r-failed"},
+		"job-after-failed": {Worker: "w-after", Handle: "r-after"},
+		"job-transitive":   {Worker: "w-trans", Handle: "r-trans"},
+		"job-independent":  {Worker: "w-indep", Handle: "r-indep"},
+	}
+	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+		switch jobID {
+		case "job-after-failed":
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-failed"}}, true
+		case "job-transitive":
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-after-failed"}}, true
+		default:
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		}
+	}, latest)
+	if plan.PendingCount != 4 {
+		t.Fatalf("pending_count = %d, want 4", plan.PendingCount)
+	}
+	if len(plan.PromoteSequence) != 1 || plan.PromoteSequence[0] != "r-indep" {
+		t.Fatalf("promote_sequence = %v, want [r-indep]", plan.PromoteSequence)
+	}
+}

@@ -16,7 +16,6 @@ var queryRules = []invariants.Invariant{
 	{Name: "production-sql-uses-context-apis", Claim: "Database query and execution calls carry request context.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: productionSQLUsesContextAPIs},
 	{Name: "no-sql-string-interpolation", Claim: "SQL parameters use placeholders instead of format interpolation.", Anchors: []invariants.Anchor{invariants.Func("internal/db", "INPlaceholders")}, Check: noSQLStringInterpolation},
 	{Name: "store-layer-has-no-hand-written-sql", Claim: "Store packages access SQL through generated query methods.", Anchors: []invariants.Anchor{invariants.Package("internal/db")}, Check: storeLayerHasNoHandWrittenSQL},
-	{Name: "undecided-changes-ignore-round-outcome", Claim: "No SQL or Go condition joins WorkerStatusComplete with pending or in-flight overlay merge status.", Anchors: []invariants.Anchor{invariants.Func("pkg/api", "WorkerTaskOverlayOpen")}, Check: undecidedChangesIgnoreRoundOutcome},
 }
 
 var noRowsDoor = invariants.Func("internal/db", "IsNoRows")

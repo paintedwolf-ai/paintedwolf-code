@@ -182,6 +182,42 @@ func promoteSequence(
 	if len(entries) == 0 {
 		return nil
 	}
+	// An entry that waits on a result outside the recommendation cannot be
+	// recommended ahead of it; prune transitively until fixed point.
+	allowed := make(map[string]struct{}, len(pending))
+	for id := range pending {
+		allowed[id] = struct{}{}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, entry := range entries {
+			if _, ok := allowed[entry.OverlayID]; !ok {
+				continue
+			}
+			for _, after := range entry.PromoteAfter {
+				after = strings.TrimSpace(after)
+				if after == "" || after == entry.OverlayID {
+					continue
+				}
+				if _, ok := allowed[after]; !ok {
+					delete(allowed, entry.OverlayID)
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	filtered := make([]api.OverlayMergePlanEntry, 0, len(allowed))
+	for _, entry := range entries {
+		if _, ok := allowed[entry.OverlayID]; ok {
+			filtered = append(filtered, entry)
+		}
+	}
+	entries = filtered
+	pending = allowed
 	inDegree := map[string]int{}
 	blockedBy := map[string][]string{}
 	for id := range pending {

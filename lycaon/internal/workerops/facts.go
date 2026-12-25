@@ -104,6 +104,16 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
+// LatestOpenChange returns the newest settled round whose changes are open.
+func (s Snapshot) LatestOpenChange() (workerrecords.Round, bool) {
+	for i := len(s.Rounds) - 1; i >= 0; i-- {
+		if s.Rounds[i].SettledAt != "" && s.Rounds[i].ResultID != "" && s.RoundChange(s.Rounds[i]) == workerstate.ResultChangeOpen {
+			return s.Rounds[i], true
+		}
+	}
+	return workerrecords.Round{}, false
+}
+
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
 	snap := Snapshot{
