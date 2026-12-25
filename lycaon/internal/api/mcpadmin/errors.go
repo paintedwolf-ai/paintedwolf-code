@@ -37,6 +37,10 @@ func mcpAdminCode(code string) (wire.ApiErrorCode, bool) {
 		return wire.ApiErrorCodeMcpPersistFailed, true
 	case string(wire.ApiErrorCodeMcpSyncFailed):
 		return wire.ApiErrorCodeMcpSyncFailed, true
+	case string(wire.ApiErrorCodeMcpSignInDeclined):
+		return wire.ApiErrorCodeMcpSignInDeclined, true
+	case string(wire.ApiErrorCodeMcpSignInExpired):
+		return wire.ApiErrorCodeMcpSignInExpired, true
 	case string(wire.ApiErrorCodeMcpProviderUnreachable):
 		return wire.ApiErrorCodeMcpProviderUnreachable, true
 	case string(wire.ApiErrorCodeMcpConfinementUnavailable):
@@ -97,6 +101,11 @@ func (s *Handler) writeMCPAdminCode(w http.ResponseWriter, ae *mcp.AdminError) {
 
 func (s *Handler) decorateMCPProvider(row wire.McpProvider) wire.McpProvider {
 	row.Notice = s.renderedNotice(row.LastError)
+	if row.SignIn != nil {
+		signIn := *row.SignIn
+		signIn.Notice = s.renderedNotice(signIn.Code)
+		row.SignIn = &signIn
+	}
 	return row
 }
 

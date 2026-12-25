@@ -15,12 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrOAuthRegistrationRequired is returned when the authorization server does
@@ -74,6 +76,7 @@ func isOAuthAuthFailure(err error) bool {
 
 // OAuthStartResult is returned by StartOAuth for Den / wire.
 type OAuthStartResult struct {
+	Attempt      string
 	AuthorizeURL string
 	State        string
 	RedirectURI  string
@@ -90,6 +93,9 @@ type OAuthCompleteRequest struct {
 const pendingOAuthTTL = 10 * time.Minute
 
 type pendingOAuth struct {
+	// Attempt names this sign-in to the app. The state stays between the app that
+	// began it and the provider.
+	Attempt      string
 	ProviderID   string
 	ProjectID    string
 	State        string
@@ -116,6 +122,7 @@ type OAuthClient struct {
 	store   *OAuthTokenStore
 	http    *http.Client
 	pending map[string]pendingOAuth // providerID -> pending
+	ended   map[string]signInRecord // providerID -> its latest ended sign-in
 	// redirectOverride pins the redirect URI instead of binding a loopback listener.
 	// Tests set it; the app does not.
 	redirectOverride string
@@ -135,6 +142,7 @@ func NewOAuthClient(store *OAuthTokenStore, redirectURI string, httpClient *http
 		store:            store,
 		http:             httpClient,
 		pending:          map[string]pendingOAuth{},
+		ended:            map[string]signInRecord{},
 		redirectOverride: strings.TrimSpace(redirectURI),
 		now:              time.Now,
 	}
@@ -230,7 +238,9 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 	if prev, ok := c.pending[providerID]; ok {
 		prev.listener.finish(ctx)
 	}
+	attempt := uuid.NewString()
 	c.pending[providerID] = pendingOAuth{
+		Attempt:      attempt,
 		ProviderID:   providerID,
 		ProjectID:    projectID,
 		State:        state,
@@ -248,6 +258,7 @@ func (c *OAuthClient) Start(ctx context.Context, entry MCPProviderEntry, project
 	c.mu.Unlock()
 
 	return OAuthStartResult{
+		Attempt:      attempt,
 		AuthorizeURL: authURL,
 		State:        state,
 		RedirectURI:  redirect,
@@ -261,10 +272,7 @@ func (c *OAuthClient) bindCallback(ctx context.Context, providerID, projectID, s
 		return nil, c.redirectOverride, nil
 	}
 	listener, err := startCallbackListener(context.WithoutCancel(ctx), state, func(res callbackResult) error {
-		err := c.Complete(context.WithoutCancel(ctx), providerID, projectID, OAuthCompleteRequest{
-			Code:  res.Code,
-			State: res.State,
-		})
+		err := c.answered(context.WithoutCancel(ctx), providerID, projectID, res)
 		if onComplete != nil {
 			onComplete(err)
 		}
@@ -285,10 +293,10 @@ func (c *OAuthClient) Complete(ctx context.Context, providerID, projectID string
 	c.mu.Lock()
 	pending, ok := c.pending[providerID]
 	if ok && pending.expired(c.clock()) {
-		delete(c.pending, providerID)
+		c.endLocked(providerID, pending, api.McpSignInOutcomeExpired, errSignInExpired)
 		c.mu.Unlock()
 		pending.listener.finish(ctx)
-		return fmt.Errorf("oauth authorization for %q expired; start sign-in again", providerID)
+		return errSignInExpired
 	}
 	c.mu.Unlock()
 	if !ok {
@@ -343,7 +351,7 @@ func (c *OAuthClient) commitAuthorization(ctx context.Context, providerID string
 	// Cancellation, replacement, and token publication share one commit boundary.
 	err := c.store.Put(providerID, rec)
 	if err == nil {
-		delete(c.pending, providerID)
+		c.endLocked(providerID, pending, api.McpSignInOutcomeSignedIn, nil)
 	}
 	c.mu.Unlock()
 	if err == nil {
@@ -360,7 +368,7 @@ func (c *OAuthClient) Cancel(ctx context.Context, providerID, projectID, state s
 	c.mu.Lock()
 	pending, ok := c.pending[providerID]
 	if ok && pending.State == state && pending.ProjectID == projectID {
-		delete(c.pending, providerID)
+		c.endLocked(providerID, pending, api.McpSignInOutcomeCanceled, nil)
 	} else {
 		ok = false
 	}
@@ -376,8 +384,12 @@ func (c *OAuthClient) Revoke(ctx context.Context, providerID string) error {
 		return nil
 	}
 	c.mu.Lock()
-	pending := c.pending[providerID]
-	delete(c.pending, providerID)
+	pending, waiting := c.pending[providerID]
+	if waiting {
+		c.endLocked(providerID, pending, api.McpSignInOutcomeCanceled, nil)
+	} else {
+		delete(c.ended, providerID)
+	}
 	err := c.store.Delete(providerID)
 	c.mu.Unlock()
 	pending.listener.finish(ctx)

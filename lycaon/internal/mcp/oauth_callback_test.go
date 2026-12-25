@@ -83,7 +83,7 @@ func TestCallbackListenerSurfacesAuthorizationError(t *testing.T) {
 	got := make(chan callbackResult, 1)
 	l, err := startCallbackListener(t.Context(), "st-3", func(res callbackResult) error {
 		got <- res
-		return nil
+		return res.Err
 	})
 	testutil.FailErr(t, "startCallbackListener failed", err)
 	t.Cleanup(func() { l.finish(t.Context()) })
@@ -95,12 +95,8 @@ func TestCallbackListenerSurfacesAuthorizationError(t *testing.T) {
 		t.Fatalf("declined callback status = %d want 400", resp.StatusCode)
 	}
 
-	// The handler is never invoked for an authorization error: there is no code to
-	// redeem, so nothing should reach the exchange.
-	select {
-	case res := <-got:
-		t.Fatalf("handler ran for an authorization error: %+v", res)
-	default:
+	if res := waitForCallback(t, got); res.Err == nil || res.Code != "" {
+		t.Fatalf("callback = %+v, want the provider's error alone", res)
 	}
 }
 

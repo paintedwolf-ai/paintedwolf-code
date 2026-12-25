@@ -71,11 +71,7 @@ func startCallbackListener(ctx context.Context, state string, handle func(callba
 			writeCallbackPage(w, errNotThisSignIn)
 			return
 		}
-		err := res.Err
-		if err == nil {
-			err = handle(res)
-		}
-		writeCallbackPage(w, err)
+		writeCallbackPage(w, handle(res))
 		l.finish(req.Context())
 	})
 	l.srv = &http.Server{

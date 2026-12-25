@@ -38,6 +38,7 @@ export const lycaonHandlers = [
   operationHandler("startMcpOAuth", ({ params }) => ({
     authorize_url: `https://auth.example/authorize?client_id=dyn-1&state=st-${params.provider_id}`,
     state: `st-${params.provider_id}`,
+    attempt_id: "0198f3a4-0000-7000-8000-000000000001",
     redirect_uri: "http://127.0.0.1:8766/mcp/oauth/callback",
   })),
   operationHandler("completeMcpOAuth", ({ params }) => provider(String(params.provider_id), { enabled: true, status: "ready" })),
