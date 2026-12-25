@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -71,8 +70,8 @@ func (s stubProjectRegistry) List(context.Context) ([]project.Project, error) {
 func TestAttachedProjectRootsListsEveryNonEmptyRoot(t *testing.T) {
 	rootsFn := attachedProjectRoots(stubProjectRegistry{
 		projects: []project.Project{
-			{Roots: []projectroot.RootRef{{Path: "/a"}, {Path: ""}, {Path: "/b"}}},
-			{Roots: []projectroot.RootRef{{Path: "/c"}}},
+			{Roots: []project.Root{{Path: "/a"}, {Path: ""}, {Path: "/b"}}},
+			{Roots: []project.Root{{Path: "/c"}}},
 		},
 	})
 	got, err := rootsFn(t.Context())
