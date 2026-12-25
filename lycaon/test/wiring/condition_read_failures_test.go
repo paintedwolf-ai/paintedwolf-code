@@ -58,16 +58,7 @@ func blockFolder(dirs ...string) func(*testing.T) func() {
 func hideTables(h *Harness) func(*testing.T) func() {
 	return func(t *testing.T) func() {
 		ctx := context.WithoutCancel(t.Context())
-		rows, err := h.DB.QueryContext(ctx, `SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'`)
-		testutil.FailErr(t, "list tables", err)
-		var tables []string
-		for rows.Next() {
-			var name string
-			testutil.FailErr(t, "read table name", rows.Scan(&name))
-			tables = append(tables, name)
-		}
-		testutil.FailErr(t, "list tables", rows.Err())
-		testutil.FailErr(t, "close table list", rows.Close())
+		tables := tableNames(ctx, t, h)
 		// The names in views and references stay as they are, for when the tables return.
 		keepNames := func(on string) {
 			_, err := h.DB.ExecContext(ctx, `PRAGMA legacy_alter_table=`+on)
@@ -88,6 +79,21 @@ func hideTables(h *Harness) func(*testing.T) func() {
 			keepNames("OFF")
 		}
 	}
+}
+
+func tableNames(ctx context.Context, t *testing.T, h *Harness) []string {
+	t.Helper()
+	rows, err := h.DB.QueryContext(ctx, `SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'`)
+	testutil.FailErr(t, "list tables", err)
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "read table name", rows.Scan(&name))
+		tables = append(tables, name)
+	}
+	testutil.FailErr(t, "list tables", rows.Err())
+	return tables
 }
 
 // conditionProbe asks one condition through the registry and through a deny

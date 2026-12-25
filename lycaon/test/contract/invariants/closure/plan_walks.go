@@ -107,6 +107,8 @@ func placesOf(value reflect.Value, variable string, way []string, reached map[st
 		for i := range value.NumField() {
 			placesOf(value.Field(i), variable, append(way[:len(way):len(way)], value.Type().Name()+"."+value.Type().Field(i).Name), reached)
 		}
+	default:
+		// Any other kind holds no reference.
 	}
 }
 

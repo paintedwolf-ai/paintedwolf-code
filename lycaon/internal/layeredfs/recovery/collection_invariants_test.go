@@ -87,6 +87,7 @@ func storedNames(t *testing.T, dir, suffix string) []string {
 }
 
 func TestCollectionLeavesExactlyWhatIsReferenced(t *testing.T) {
+	t.Parallel()
 	workers := collectedWorkers()
 	for released := range 1 << len(workers) {
 		t.Run(fmt.Sprintf("released-%04b", released), func(t *testing.T) {
@@ -195,6 +196,7 @@ func treeContent(t *testing.T, dirs ...string) map[string]string {
 }
 
 func TestCollectionRemovesNothingWhileARecordIsUnreadable(t *testing.T) {
+	t.Parallel()
 	for name, path := range map[string]func(store, records string) string{
 		"journal":          func(_, records string) string { return filepath.Join(records, "journals", "second.json") },
 		"claim":            func(_, records string) string { return filepath.Join(records, "retention", "claim-cp-cp-second.json") },

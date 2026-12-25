@@ -377,39 +377,42 @@ func recordsRulesHold(t *testing.T, inProject bool) {
 	}
 	profile.Records = recordrelations.Kinds()
 
-	// Guest Python route: RuleApprovalGate sandbox deny and strict one-decision-per-call ask enforcement.
-	t.Run("python guest", func(t *testing.T) {
-		image, err := portablepython.DiscoverImageDir()
-		if err != nil {
-			bundledpython.Missing(t, false, err)
-		}
-		py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-		testutil.FailErr(t, "portable python service", err)
-		defer func() { testutil.FailErr(t, "close portable python", py.Close(t.Context())) }()
-		programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-		guestCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
-		runner := &portablePythonRunner{boundary: f.Boundary}
-		commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
-		commands.SetPortablePython(py)
-		commands.setProgramExecutor(f.Runtime.Executor)
+	t.Run("python guest", func(t *testing.T) { recordsRulesHoldForPython(t, f, cpMgr) })
+}
 
-		guestDeny := `import os, sqlite3
+// recordsRulesHoldForPython verifies the denied kind and that one call asks once.
+func recordsRulesHoldForPython(t *testing.T, f *programtest.Fixture, cpMgr *recordsTestCheckpointMgr) {
+	image, err := portablepython.DiscoverImageDir()
+	if err != nil {
+		bundledpython.Missing(t, false, err)
+	}
+	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "portable python service", err)
+	defer func() { testutil.FailErr(t, "close portable python", py.Close(t.Context())) }()
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	guestCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
+	runner := &portablePythonRunner{boundary: f.Boundary}
+	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
+	commands.SetPortablePython(py)
+	commands.setProgramExecutor(f.Runtime.Executor)
+
+	guestDeny := `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
     con.execute("SELECT COUNT(*) FROM processes").fetchone()
 `
-		raw, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestDeny}, runner.Run)
-		testutil.FailErr(t, "invoke python guest deny", err)
-		var pyOut portablepython.ToolResponse
-		testutil.FailErr(t, "decode python guest deny", json.Unmarshal([]byte(raw), &pyOut))
-		if pyOut.ExitCode == 0 || pyOut.Workspace.Requests == 0 {
-			t.Fatalf("sandbox deny in python guest did not fail via records broker: %s", raw)
-		}
+	raw, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestDeny}, runner.Run)
+	testutil.FailErr(t, "invoke python guest deny", err)
+	var pyOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest deny", json.Unmarshal([]byte(raw), &pyOut))
+	if pyOut.ExitCode == 0 || pyOut.Workspace.Requests == 0 {
+		t.Fatalf("sandbox deny in python guest did not fail via records broker: %s", raw)
+	}
 
-		// Dynamic guest call 1: denied first ask caught in try/except, then second ask kind refuses WITHOUT re-prompting.
-		cpMgr.approve.Store(false)
-		beforeGuestDenied := cpMgr.cards.Load()
-		guestCaughtDeny := `import os, sqlite3
+	// Dynamic guest call 1: denied first ask caught in try/except, then second ask kind refuses WITHOUT re-prompting.
+	cpMgr.approve.Store(false)
+	beforeGuestDenied := cpMgr.cards.Load()
+	guestCaughtDeny := `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
     try:
@@ -419,19 +422,19 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
         pass
     con.execute("SELECT COUNT(*) FROM workers").fetchone()
 `
-		rawDeny, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestCaughtDeny}, runner.Run)
-		testutil.FailErr(t, "invoke python guest caught deny", err)
-		var pyDenyOut portablepython.ToolResponse
-		testutil.FailErr(t, "decode python guest caught deny", json.Unmarshal([]byte(rawDeny), &pyDenyOut))
-		if pyDenyOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestDenied+1 {
-			t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
-		}
+	rawDeny, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestCaughtDeny}, runner.Run)
+	testutil.FailErr(t, "invoke python guest caught deny", err)
+	var pyDenyOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest caught deny", json.Unmarshal([]byte(rawDeny), &pyDenyOut))
+	if pyDenyOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestDenied+1 {
+		t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
+	}
 
-		// Guest call 2: the approval covers only review, so coordination is refused
-		// without a second question.
-		cpMgr.approve.Store(true)
-		beforeGuestApproved := cpMgr.cards.Load()
-		guestApproveThenUnreviewed := `import os, sqlite3
+	// Guest call 2: the approval covers only review, so coordination is refused
+	// without a second question.
+	cpMgr.approve.Store(true)
+	beforeGuestApproved := cpMgr.cards.Load()
+	guestApproveThenUnreviewed := `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
     try:
@@ -440,12 +443,11 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
         pass
     con.execute("SELECT COUNT(*) FROM workers").fetchone()
 `
-		rawApp, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestApproveThenUnreviewed}, runner.Run)
-		testutil.FailErr(t, "invoke python guest approved then unreviewed", err)
-		var pyAppOut portablepython.ToolResponse
-		testutil.FailErr(t, "decode python guest approved then unreviewed", json.Unmarshal([]byte(rawApp), &pyAppOut))
-		if pyAppOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestApproved+1 || cpMgr.lastSub != "review" {
-			t.Fatalf("approved then unreviewed follow-up in python guest: exit=%d cards=%d (want %d) subject=%q raw=%s", pyAppOut.ExitCode, cpMgr.cards.Load(), beforeGuestApproved+1, cpMgr.lastSub, rawApp)
-		}
-	})
+	rawApp, err := f.Invoke(t, guestCtx, "python", map[string]any{"code": guestApproveThenUnreviewed}, runner.Run)
+	testutil.FailErr(t, "invoke python guest approved then unreviewed", err)
+	var pyAppOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest approved then unreviewed", json.Unmarshal([]byte(rawApp), &pyAppOut))
+	if pyAppOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestApproved+1 || cpMgr.lastSub != "review" {
+		t.Fatalf("approved then unreviewed follow-up in python guest: exit=%d cards=%d (want %d) subject=%q raw=%s", pyAppOut.ExitCode, cpMgr.cards.Load(), beforeGuestApproved+1, cpMgr.lastSub, rawApp)
+	}
 }

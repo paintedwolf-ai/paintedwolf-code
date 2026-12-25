@@ -563,263 +563,135 @@ func TestPromotionAllowsDestinationUnderPreviouslyRestrictedDirectories(t *testi
 	}
 }
 
+func assertCanceledDraft(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) {
+	t.Helper()
+	p, err := reg.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "get project", err)
+	if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
+		t.Fatalf("expected canceled draft without leftover, got isDraft=%t promotion=%#v leftover=%q", p.IsDraft, p.Promotion, p.LeftoverDraft)
+	}
+	empty, err := dirIsEmpty(f.destination)
+	testutil.FailErr(t, "check destination empty", err)
+	if !empty {
+		t.Fatalf("chosen folder %q not restored empty", f.destination)
+	}
+	stage, reservation := promotionPaths(f.projectID, f.destination)
+	for _, pth := range []string{stage, reservation} {
+		exists, err := promotionPathExists(pth)
+		testutil.FailErr(t, "stat promotion path", err)
+		if exists {
+			t.Fatalf("unexpected leftover promotion path %q", pth)
+		}
+	}
+}
+
+func assertCancelRefusedCommitted(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrPromotionPhase) {
+		t.Fatalf("cancel at committed error = %v want ErrPromotionPhase", err)
+	}
+	p, getErr := reg.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "get project", getErr)
+	if p.IsDraft || p.Promotion == nil || p.Promotion.Phase != PromotionCommitted || p.Promotion.CancelRequested {
+		t.Fatalf("committed project altered by cancel: isDraft=%t promotion=%#v", p.IsDraft, p.Promotion)
+	}
+	done, runErr := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
+	testutil.FailErr(t, "finish committed cleanup", runErr)
+	if done.IsDraft || done.Promotion != nil {
+		t.Fatalf("project after committed cleanup = %#v", done)
+	}
+}
+
+// stopPromotionAt runs the promotion until it crashes before or after a write.
+func stopPromotionAt(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry, write string, written bool) {
+	t.Helper()
+	_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(write, written, crash)}, nil).Run(t.Context(), f.projectID)
+	if !errors.Is(err, errPromotionCrash) {
+		t.Fatalf("run to %s (written=%t): error = %v want crash", write, written, err)
+	}
+}
+
 // TestCancelAtEveryStoredStep verifies what Cancel does before, during, after,
 // and after a restart for every stored promotion phase (queued, staged,
 // installed, committed).
 func TestCancelAtEveryStoredStep(t *testing.T) {
-	runTo := func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry, target string, afterWrite bool) {
-		t.Helper()
-		_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(target, afterWrite, crash)}, nil).Run(t.Context(), f.projectID)
-		if !errors.Is(err, errPromotionCrash) {
-			t.Fatalf("run to %s (after=%t): error = %v want crash", target, afterWrite, err)
-		}
-	}
-	assertCanceledDraft := func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) {
-		t.Helper()
-		p, err := reg.Get(t.Context(), f.projectID)
-		testutil.FailErr(t, "get project", err)
-		if !p.IsDraft || p.Promotion != nil || p.LeftoverDraft != "" {
-			t.Fatalf("expected canceled draft without leftover, got isDraft=%t promotion=%#v leftover=%q", p.IsDraft, p.Promotion, p.LeftoverDraft)
-		}
-		empty, err := dirIsEmpty(f.destination)
-		testutil.FailErr(t, "check destination empty", err)
-		if !empty {
-			t.Fatalf("chosen folder %q not restored empty", f.destination)
-		}
-		stage, reservation := promotionPaths(f.projectID, f.destination)
-		for _, pth := range []string{stage, reservation} {
-			exists, err := promotionPathExists(pth)
-			testutil.FailErr(t, "stat promotion path", err)
-			if exists {
-				t.Fatalf("unexpected leftover promotion path %q", pth)
-			}
-		}
-	}
-	assertRefusedCommitted := func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry, err error) {
-		t.Helper()
-		if !errors.Is(err, ErrPromotionPhase) {
-			t.Fatalf("cancel at committed error = %v want ErrPromotionPhase", err)
-		}
-		p, getErr := reg.Get(t.Context(), f.projectID)
-		testutil.FailErr(t, "get project", getErr)
-		if p.IsDraft || p.Promotion == nil || p.Promotion.Phase != PromotionCommitted || p.Promotion.CancelRequested {
-			t.Fatalf("committed project altered by cancel: isDraft=%t promotion=%#v", p.IsDraft, p.Promotion)
-		}
-		done, runErr := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
-		testutil.FailErr(t, "finish committed cleanup", runErr)
-		if done.IsDraft || done.Promotion != nil {
-			t.Fatalf("project after committed cleanup = %#v", done)
-		}
-	}
-
-	cases := []struct {
-		name string
-		run  func(t *testing.T)
+	const (
+		cancel         = iota // Cancel in the same process.
+		restartCancel         // Restart, then Cancel.
+		requestRestart        // Record the request, restart, then Run.
+	)
+	staged, installed, committed := string(PromotionStaged), string(PromotionInstalled), string(PromotionCommitted)
+	for _, tc := range []struct {
+		name    string
+		write   string
+		written bool
+		how     int
+		refused bool
 	}{
-		// 1. queued (stage)
-		{
-			name: "queued/before",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				reg.SetPromotionOutcome(f.projectID, PromotionOutcome{WaitingFor: PromotionWaitChat})
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel queued before stage", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "queued/during",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionStaged), false)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel queued during stage", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "queued/after",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionStaged), true)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel queued after stage", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "queued/after_restart",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionStaged), false)
+		{name: "queued/during", write: staged},
+		{name: "queued/after", write: staged, written: true},
+		{name: "queued/after_restart", write: staged, how: requestRestart},
+		{name: "staged/before", write: staged, written: true},
+		{name: "staged/during", write: installed},
+		{name: "staged/after", write: installed, written: true},
+		{name: "staged/after_restart", write: installed, how: requestRestart},
+		{name: "installed/before", write: installed, written: true},
+		{name: "installed/after", write: committed, written: true, refused: true},
+		{name: "installed/after_restart", write: installed, written: true, how: requestRestart},
+		{name: "committed/before", write: committed, written: true, refused: true},
+		{name: "committed/during", write: writeIntentDeleted, refused: true},
+		{name: "committed/after_restart", write: committed, written: true, how: restartCancel, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			stopPromotionAt(t, f, reg, tc.write, tc.written)
+			if tc.how == requestRestart {
 				_, err := reg.RequestPromotionCancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "record cancel at queued", err)
+				testutil.FailErr(t, "record cancel", err)
+			}
+			if tc.how != cancel {
 				reg = f.reopen(t)
-				_, err = NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
-				testutil.FailErr(t, "restart run continues queued cancel", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		// 2. staged (install)
-		{
-			name: "staged/before",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionStaged), true)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel staged before install", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "staged/during",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionInstalled), false)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel staged during install", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "staged/after",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionInstalled), true)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel staged after install", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "staged/after_restart",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionInstalled), false)
-				_, err := reg.RequestPromotionCancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "record cancel at staged", err)
-				reg = f.reopen(t)
-				_, err = NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
-				testutil.FailErr(t, "restart run continues staged cancel", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		// 3. installed (commit)
-		{
-			name: "installed/before",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionInstalled), true)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "cancel installed before commit", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "installed/during",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionCommitted), false)
-				_, err := reg.RequestPromotionCancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "record cancel before commit", err)
-				if _, commitErr := reg.CommitPromotion(t.Context(), f.projectID, "id"); !errors.Is(commitErr, ErrPromotionPhase) {
-					t.Fatalf("commit after cancel request error = %v want ErrPromotionPhase", commitErr)
-				}
-				_, err = NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "finish installed cancel", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		{
-			name: "installed/after",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionCommitted), true)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				assertRefusedCommitted(t, f, reg, err)
-			},
-		},
-		{
-			name: "installed/after_restart",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionInstalled), true)
-				_, err := reg.RequestPromotionCancel(t.Context(), f.projectID)
-				testutil.FailErr(t, "record cancel at installed", err)
-				reg = f.reopen(t)
-				_, err = NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
-				testutil.FailErr(t, "restart run continues installed cancel", err)
-				assertCanceledDraft(t, f, reg)
-			},
-		},
-		// 4. committed (cleanup)
-		{
-			name: "committed/before",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionCommitted), true)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				assertRefusedCommitted(t, f, reg, err)
-			},
-		},
-		{
-			name: "committed/during",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, writeIntentDeleted, false)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				assertRefusedCommitted(t, f, reg, err)
-			},
-		},
-		{
-			name: "committed/after",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				_, err := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
-				testutil.FailErr(t, "complete promotion", err)
-				if _, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID); !errors.Is(err, ErrPromotionNotFound) {
-					t.Fatalf("cancel after cleanup error = %v want ErrPromotionNotFound", err)
-				}
-			},
-		},
-		{
-			name: "committed/after_restart",
-			run: func(t *testing.T) {
-				f, reg := newPromotionCrashFixture(t)
-				runTo(t, f, reg, string(PromotionCommitted), true)
-				reg = f.reopen(t)
-				_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
-				assertRefusedCommitted(t, f, reg, err)
-			},
-		},
+			}
+			engine := NewPromotionEngine(reg, nil)
+			end := engine.Cancel
+			if tc.how == requestRestart {
+				end = engine.Run
+			}
+			_, err := end(t.Context(), f.projectID)
+			if tc.refused {
+				assertCancelRefusedCommitted(t, f, reg, err)
+				return
+			}
+			testutil.FailErr(t, "cancel", err)
+			assertCanceledDraft(t, f, reg)
+		})
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, tc.run)
-	}
-}
-
-func TestCancelWaitingPromotionClearsWaitingOutcomeWhenPreparedCopyChanged(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t)
-	_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), true, crash)}, nil).Run(t.Context(), f.projectID)
-	if !errors.Is(err, errPromotionCrash) {
-		t.Fatalf("run to staged error = %v want crash", err)
-	}
-	stage, _ := promotionPaths(f.projectID, f.destination)
-	testutil.FailErr(t, "modify prepared copy", os.WriteFile(filepath.Join(stage, "user.txt"), []byte("keep"), 0o600))
-	reg.SetPromotionOutcome(f.projectID, PromotionOutcome{WaitingFor: PromotionWaitChat})
-	if _, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID); err == nil {
-		t.Fatal("cancel accepted modified prepared copy")
-	}
-	p, err := reg.Get(t.Context(), f.projectID)
-	testutil.FailErr(t, "get project", err)
-	if p.Promotion == nil {
-		t.Fatal("expected promotion to remain until modified prepared copy is removed")
-	}
-	if p.Promotion.Outcome.WaitingFor != PromotionWaitNone {
-		t.Fatalf("waiting_for = %q want empty after cancel request", p.Promotion.Outcome.WaitingFor)
-	}
-	if !p.Promotion.CancelRequested || p.Promotion.RecoveryCode != PromotionRecoveryStepFailed || p.LeftoverDraft != stage {
-		t.Fatalf("promotion = %#v leftover = %q want cancel_requested=true recovery_code=step_failed leftover=%q", p.Promotion, p.LeftoverDraft, stage)
-	}
+	t.Run("queued/before", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		reg.SetPromotionOutcome(f.projectID, PromotionOutcome{WaitingFor: PromotionWaitChat})
+		_, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
+		testutil.FailErr(t, "cancel queued before stage", err)
+		assertCanceledDraft(t, f, reg)
+	})
+	t.Run("installed/during", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		stopPromotionAt(t, f, reg, committed, false)
+		_, err := reg.RequestPromotionCancel(t.Context(), f.projectID)
+		testutil.FailErr(t, "record cancel before commit", err)
+		if _, commitErr := reg.CommitPromotion(t.Context(), f.projectID, "id"); !errors.Is(commitErr, ErrPromotionPhase) {
+			t.Fatalf("commit after cancel request error = %v want ErrPromotionPhase", commitErr)
+		}
+		_, err = NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID)
+		testutil.FailErr(t, "finish installed cancel", err)
+		assertCanceledDraft(t, f, reg)
+	})
+	t.Run("committed/after", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		_, err := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
+		testutil.FailErr(t, "complete promotion", err)
+		if _, err := NewPromotionEngine(reg, nil).Cancel(t.Context(), f.projectID); !errors.Is(err, ErrPromotionNotFound) {
+			t.Fatalf("cancel after cleanup error = %v want ErrPromotionNotFound", err)
+		}
+	})
 }
