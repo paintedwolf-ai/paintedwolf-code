@@ -49,10 +49,11 @@ func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 	fail := func(err error) (adapter.BarrierReceipt, func() error, error) {
 		return adapter.BarrierReceipt{}, nil, a.failure("checkpoint_barrier", adapter.ReasonBarrierFailed, err)
 	}
-	if state.quiesce != nil {
-		if err := state.quiesce(ctx, viewID); err != nil {
-			return fail(err)
-		}
+	if state.quiesce == nil || state.flush == nil {
+		return fail(errors.New("a mounted view needs hooks that stop its writers and flush its client"))
+	}
+	if err := state.quiesce(ctx, viewID); err != nil {
+		return fail(err)
 	}
 	token, err := state.view.Core.BeginCheckpointBarrier(ctx)
 	if err != nil {
@@ -69,11 +70,9 @@ func (a *Mounted) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		})
 		return releaseErr
 	}
-	if state.flush != nil {
-		if err := state.flush(ctx, viewID); err != nil {
-			_ = release()
-			return fail(err)
-		}
+	if err := state.flush(ctx, viewID); err != nil {
+		_ = release()
+		return fail(err)
 	}
 	return adapter.BarrierReceipt{ViewID: viewID, AdapterID: a.ID(), Token: token, WritersQuiesced: true,
 		OperationsDrained: true, DirtyDataFlushed: true, WritableMappingsFlushed: true}, release, nil

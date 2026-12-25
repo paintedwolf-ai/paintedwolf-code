@@ -409,6 +409,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
 			HiddenPaths: m.hiddenEnginePaths(),
 			HiddenNames: m.hiddenEngineNames(),
+			QuiesceHook: viewWritersHeldByBarrier, FlushClientHook: viewWritersHeldByBarrier,
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
 			WorkerID: name, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
