@@ -1096,8 +1096,8 @@ func testWorktreeChatDamagedLaneMetadataRefuses(t *testing.T) {
 	_ = f.completeAndHandle(t, c1)
 
 	// Corrupt the active lane's recorded metadata so LoadBranchRoots fails.
-	metaFile := filepath.Join(enginepaths.MetaDirForBranchRoot(c1.WorkspaceRoot), "job.json")
-	testutil.FailErr(t, "corrupt lane job.json", os.WriteFile(metaFile, []byte("{corrupt"), 0o600))
+	metaFile := filepath.Join(enginepaths.MetaDirForBranchRoot(c1.WorkspaceRoot), "state.json")
+	testutil.FailErr(t, "corrupt lane state.json", os.WriteFile(metaFile, []byte("{corrupt"), 0o600))
 
 	_, instrErr := f.instructWorker(t, "dmg-worker", 1, "call-dmg-r2", "continue after damaged lane")
 	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
