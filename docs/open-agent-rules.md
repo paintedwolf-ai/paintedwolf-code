@@ -64,7 +64,7 @@ To add a host observation, declare its public signature in the engine environmen
 | `x-paintedwolf-emit` | Provenance channel (`guard:…`, `rule:…`, `banner`) |
 | `x-paintedwolf-category` | Rejection category, part of the code's agent-public meaning. Required; loading refuses a category the policy vocabulary does not declare |
 | `x-paintedwolf-scenarios` | Copy renders that authoring checks |
-| `x-paintedwolf-reasons` | The words for each value of a [closed set of reasons](agent-tool-feedback.md#reasons) |
+| `x-paintedwolf-reasons` | The words for each value of a [closed set of reasons](openapi/vocab/README.md#reasons-of-a-policy-code) |
 | `x-paintedwolf-evidence` / `x-paintedwolf-context-schema` | Evidence notes and the template keys a copy-only unit requires |
 | `x-paintedwolf-audience` | Tool profiles that may receive the rule |
 | `x-paintedwolf-status` / `x-paintedwolf-successor` | Deprecation and the code or boundary that replaces it |

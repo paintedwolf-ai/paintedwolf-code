@@ -99,7 +99,7 @@ by the same definition.
 ## Tool schemas
 
 `tool_schemas:` lists the pack documents that repeat the values: tool schemas,
-and policies with a [table of reasons](../../agent-tool-feedback.md#reasons). The flow sequence on a line marked
+and policies with a [table of reasons](#reasons-of-a-policy-code). The flow sequence on a line marked
 `# codegen:<Enum>` or `# codegen:<Enum>.<group>` is rewritten to the current
 values in declaration order.
 
