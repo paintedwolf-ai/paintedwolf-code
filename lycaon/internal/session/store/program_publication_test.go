@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -415,4 +416,92 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestProgramPublicationRefusesMissingURLSetIndexAndNullURLSet(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const programID = "bad-url-set"
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+	testutil.FailErr(t, "stage valid baseline", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: programID, Origins: []evidence.FileOrigin{{Path: "a.txt", URLs: []string{"https://example.invalid/a"}}},
+	}))
+
+	for _, tc := range []struct {
+		name   string
+		header string
+		page   string
+	}{
+		{
+			name:   "missing_u_field",
+			header: fmt.Sprintf(`{"target":{"SessionID":%q,"ProjectDir":%q},"program_id":%q,"url_sets":[["https://example.invalid/a"]],"page_count":1,"origin_count":1}`, sess.ID, sess.WorkspacePath, programID),
+			page:   `[{"p":"a.txt"}]`,
+		},
+		{
+			name:   "null_url_set",
+			header: fmt.Sprintf(`{"target":{"SessionID":%q,"ProjectDir":%q},"program_id":%q,"url_sets":[null],"page_count":1,"origin_count":1}`, sess.ID, sess.WorkspacePath, programID),
+			page:   `[{"p":"a.txt","u":0}]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			digest := programPublicationDigest(tc.header, []string{tc.page})
+			_, err := st.DB().ExecContext(ctx, `UPDATE invocation_program_publications SET intent_json=?, intent_digest=? WHERE program_id=?`, tc.header, digest, programID)
+			testutil.FailErr(t, "overwrite header", err)
+			_, err = st.DB().ExecContext(ctx, `UPDATE invocation_program_publication_pages SET page_json=? WHERE program_id=? AND page_index=0`, tc.page, programID)
+			testutil.FailErr(t, "overwrite page", err)
+			if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
+				t.Fatalf("%s: CommitProgramPublication accepted invalid origin encoding", tc.name)
+			}
+		})
+	}
+}
+
+func TestProgramPublicationConcurrentPublishersCommitCleanly(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	const (
+		programID   = "concurrent-paged"
+		downloadURL = "https://downloads.example.invalid/concurrent.tar.gz"
+	)
+	seedPublicationProgram(t, st, sess.ID, programID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	longPrefix := "unpacked/" + strings.Repeat("nested-segment/", 8)
+	origins := make([]evidence.FileOrigin, 3000)
+	for i := range origins {
+		origins[i] = evidence.FileOrigin{
+			Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+			URLs: []string{downloadURL},
+		}
+	}
+	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
+	testutil.FailErr(t, "stage publication", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID: programID, ObservedURLs: []string{downloadURL}, UntrustedContent: true, Origins: origins,
+	}))
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = st.Evidence.CommitProgramPublication(ctx, sess.ID, programID)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("publisher %d failed: %v", i, err)
+		}
+	}
+	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, origins[len(origins)-1].Path)
+	testutil.FailErr(t, "read custody after concurrent commit", err)
+	if !slices.Equal(urls, []string{downloadURL}) {
+		t.Fatalf("custody = %v, want [%s]", urls, downloadURL)
+	}
 }

@@ -24,10 +24,27 @@ const (
 )
 
 type fileChangeObserverKey struct{}
+type folderUnpackObserverKey struct{}
 
 // WithFileChangeObserver attaches the recorder of file origins to ctx.
 func WithFileChangeObserver(ctx context.Context, begin func() (func(...FileChange), error)) context.Context {
 	return context.WithValue(ctx, fileChangeObserverKey{}, begin)
+}
+
+// WithFolderUnpackObserver attaches a pre-extraction hook to ctx that records
+// durable origin fallback before the first unpacked file is written.
+func WithFolderUnpackObserver(ctx context.Context, onUnpack func(archivePath, destFolder string) error) context.Context {
+	return context.WithValue(ctx, folderUnpackObserverKey{}, onUnpack)
+}
+
+// BeginFolderUnpack notifies the command runtime before unpacking an archive
+// into destFolder so an interruption before staging cannot leave files without
+// an origin.
+func BeginFolderUnpack(ctx context.Context, archivePath, destFolder string) error {
+	if onUnpack, ok := ctx.Value(folderUnpackObserverKey{}).(func(archivePath, destFolder string) error); ok && onUnpack != nil {
+		return onUnpack(archivePath, destFolder)
+	}
+	return nil
 }
 
 // BeginFileChanges makes sure that the origins of files can be read. The

@@ -23,6 +23,7 @@ type programCustodyReader interface {
 
 type ProgramProvenance interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
+	RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
 	StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error

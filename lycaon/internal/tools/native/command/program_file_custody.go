@@ -84,6 +84,44 @@ func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evi
 	})
 }
 
+type programFallbackRecorder interface {
+	RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
+}
+
+// folderUnpackObserver durably records an archive's origin against its target
+// folder before the first file is unpacked so a stop before staging never
+// leaves unpacked files without an origin.
+func (r *programRun) folderUnpackObserver(ctx context.Context) func(archivePath, destFolder string) error {
+	return func(archivePath, destFolder string) error {
+		recorder, ok := r.custody.(programFallbackRecorder)
+		if !ok || r.root.Identity.ProgramID == "" {
+			return nil
+		}
+		stored, err := r.storedCustody(ctx)
+		if err != nil {
+			return unreadableOrigins(ctx, err)
+		}
+		urls := r.provenance.origins.of(r.normalizeProvenancePath(archivePath), stored)
+		if len(urls) == 0 {
+			return nil
+		}
+		normDest := r.normalizeProvenancePath(destFolder)
+		if normDest == "" {
+			return nil
+		}
+		return recorder.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
+			SessionID:     r.tc.Identity.SessionID,
+			ChatSessionID: r.tc.ChatSessionID(),
+			ProjectDir:    r.projectDir(),
+		}, evidence.ProgramHTTPProvenance{
+			ProgramID:        r.root.Identity.ProgramID,
+			ObservedURLs:     urls,
+			UntrustedContent: true,
+			Origins:          []evidence.FileOrigin{{Path: normDest, Folder: true, URLs: urls}},
+		})
+	}
+}
+
 // unreadableOrigins refuses an operation before its first effect.
 func unreadableOrigins(ctx context.Context, err error) error {
 	if ctx.Err() != nil {

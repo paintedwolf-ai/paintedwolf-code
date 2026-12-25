@@ -415,6 +415,44 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 	assertFileOrigins(t, f, map[string]string{"copy.txt": repoURL})
 }
 
+// Stopping in staging after unpacking an archive leaves a durable pre-extraction
+// fallback so reopening with only the database and files still knows the origin.
+func TestArchiveStopInStagingReopensWithDatabaseAndFilesOnly(t *testing.T) {
+	ctx := t.Context()
+	f := originFixture(t)
+	raw, err := f.Call(t, ctx, `tar -cf bundle.tar page.txt`)
+	testutil.FailErr(t, "pack downloaded archive", err)
+	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+		t.Fatalf("pack archive status %d, stderr %q", out.Status, out.Stderr)
+	}
+
+	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER stop_in_staging BEFORE UPDATE ON invocation_program_publications
+		WHEN NEW.state = 'staged'
+		BEGIN SELECT RAISE(ABORT, 'stopped in staging'); END`)
+	testutil.FailErr(t, "install staging stop trigger", err)
+
+	if _, err := f.Call(t, ctx, `tar -xf bundle.tar -C out`); err == nil {
+		t.Fatal("unpack did not stop in staging")
+	}
+	if _, err := os.Stat(filepath.Join(f.Dir, "out", "page.txt")); err != nil {
+		t.Fatalf("unpacked file missing on disk after staging stop: %v", err)
+	}
+
+	_, err = f.Database.ExecContext(ctx, `DROP TRIGGER stop_in_staging`)
+	testutil.FailErr(t, "drop trigger", err)
+
+	// Reopen with only the database and the files on disk (fresh runtime, no in-memory origin list).
+	restarted := &command.ProgramRuntime{
+		Recorder:   f.Recorder,
+		Provenance: sessionstore.NewSQL(f.Database).Evidence,
+		Blobs:      f.Runtime.Blobs,
+	}
+	testutil.FailErr(t, "recover after stop in staging", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+		return f.OutputDir, nil
+	}))
+	assertFileOrigins(t, f, map[string]string{"out/page.txt": pageURL})
+}
+
 func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {
 	t.Helper()
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir)

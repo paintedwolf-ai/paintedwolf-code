@@ -96,6 +96,9 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
+	if err := evidence.BeginFolderUnpack(ctx, archive.Abs, dest.Abs); err != nil {
+		return ExtractResult{}, err
+	}
 	sink := extractSink{ctx: ctx, tctx: tctx, dest: resolvedMutationTarget(dest), strip: in.StripComponents, overwrite: in.Overwrite, selected: in.Select, flatten: in.Flatten}
 	err = spec.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
 	if err != nil {

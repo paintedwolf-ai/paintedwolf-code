@@ -37,3 +37,10 @@ CREATE TABLE invocation_program_publication_pages (
     page_json TEXT NOT NULL CHECK (json_valid(page_json) AND length(CAST(page_json AS BLOB)) <= 1048576),
     PRIMARY KEY (program_id, page_index)
 ) WITHOUT ROWID, STRICT;
+
+CREATE TABLE invocation_program_publication_fallbacks (
+    program_id TEXT PRIMARY KEY REFERENCES invocation_program_publications(program_id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    fallback_json TEXT NOT NULL CHECK (json_valid(fallback_json) AND length(CAST(fallback_json AS BLOB)) <= 1048576),
+    fallback_digest TEXT NOT NULL CHECK (length(fallback_digest) = 64)
+) STRICT;
