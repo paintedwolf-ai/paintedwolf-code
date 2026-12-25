@@ -161,6 +161,7 @@ import type {
   McpProviderClass,
   McpProviderStatus,
   McpRecipeAuth,
+  McpSignInOutcome,
   McpToolLoading,
   MessageChangeOp,
   MessageDietSource,
@@ -2026,6 +2027,16 @@ export const MCP_RECIPE_AUTH = {
   OAUTH: "oauth",
   NONE: "none",
 } as const satisfies Record<string, McpRecipeAuth>;
+
+export const MCP_SIGN_IN_OUTCOME = {
+  WAITING: "waiting",
+  SIGNED_IN: "signed_in",
+  DECLINED: "declined",
+  FAILED: "failed",
+  NOT_REDEEMED: "not_redeemed",
+  EXPIRED: "expired",
+  CANCELED: "canceled",
+} as const satisfies Record<string, McpSignInOutcome>;
 
 export const MCP_TOOL_LOADING = {
   AUTO: "auto",

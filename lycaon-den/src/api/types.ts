@@ -10204,6 +10204,23 @@ export interface components {
          */
         McpProviderClass: "local" | "web";
         /**
+         * @description How the latest sign-in with an MCP provider stands or ended.
+         * @enum {string}
+         */
+        McpSignInOutcome: "waiting" | "signed_in" | "declined" | "failed" | "not_redeemed" | "expired" | "canceled";
+        McpSignIn: {
+            /**
+             * Format: uuid
+             * @description The attempt oauth/start returned.
+             */
+            attempt_id: string;
+            outcome: components["schemas"]["McpSignInOutcome"];
+            /** @description Catalog code of a sign-in that ended without tokens. */
+            code?: components["schemas"]["ApiErrorCode"];
+            /** @description Rendered copy for `code`. */
+            notice?: components["schemas"]["NoticeCopy"];
+        };
+        /**
          * @description Controls when an enabled MCP provider's tool definitions enter model requests.
          * @enum {string}
          */
@@ -10251,6 +10268,8 @@ export interface components {
             env_present?: boolean;
             /** @description True when MCP OAuth tokens are present. */
             signed_in?: boolean;
+            /** @description The latest sign-in since the engine started. */
+            sign_in?: components["schemas"]["McpSignIn"];
             /** @description Bundled recipe id this row was added from. Empty for Custom. */
             recipe?: string;
             auth?: components["schemas"]["McpRecipeAuth"];
@@ -10265,6 +10284,11 @@ export interface components {
             sign_in_addresses?: string[];
         };
         McpOAuthStartResponse: {
+            /**
+             * Format: uuid
+             * @description Names this attempt in the provider's `sign_in`.
+             */
+            attempt_id: string;
             /** @description Authorization endpoint URL (open in system browser). */
             authorize_url: string;
             /** @description Opaque CSRF value bound to this authorization. Echoed back on the redirect and required by the manual completion path. */
@@ -35335,6 +35359,8 @@ export type McpCheckResponse = components["schemas"]["McpCheckResponse"];
 export type McpToolInfo = components["schemas"]["McpToolInfo"];
 export type McpProviderStatus = components["schemas"]["McpProviderStatus"];
 export type McpProviderClass = components["schemas"]["McpProviderClass"];
+export type McpSignInOutcome = components["schemas"]["McpSignInOutcome"];
+export type McpSignIn = components["schemas"]["McpSignIn"];
 export type McpToolLoading = components["schemas"]["McpToolLoading"];
 export type McpRecipeEnvKey = components["schemas"]["McpRecipeEnvKey"];
 export type McpProvider = components["schemas"]["McpProvider"];

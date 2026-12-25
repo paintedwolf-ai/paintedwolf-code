@@ -26706,6 +26706,39 @@ components:
       enum:
         - local
         - web
+    McpSignInOutcome:
+      type: string
+      description: How the latest sign-in with an MCP provider stands or ended.
+      enum:
+        - waiting
+        - signed_in
+        - declined
+        - failed
+        - not_redeemed
+        - expired
+        - canceled
+    McpSignIn:
+      x-go-generate: true
+      type: object
+      required:
+        - attempt_id
+        - outcome
+      additionalProperties: false
+      properties:
+        attempt_id:
+          type: string
+          format: uuid
+          description: The attempt oauth/start returned.
+        outcome:
+          $ref: '#/components/schemas/McpSignInOutcome'
+        code:
+          x-go-type: string
+          $ref: '#/components/schemas/ApiErrorCode'
+          description: Catalog code of a sign-in that ended without tokens.
+        notice:
+          x-go-pointer: true
+          $ref: '#/components/schemas/NoticeCopy'
+          description: Rendered copy for `code`.
     McpToolLoading:
       type: string
       description: Controls when an enabled MCP provider's tool definitions enter model requests.
@@ -26807,6 +26840,10 @@ components:
         signed_in:
           type: boolean
           description: True when MCP OAuth tokens are present.
+        sign_in:
+          x-go-pointer: true
+          $ref: '#/components/schemas/McpSignIn'
+          description: The latest sign-in since the engine started.
         recipe:
           type: string
           description: Bundled recipe id this row was added from. Empty for Custom.
@@ -26835,8 +26872,13 @@ components:
       required:
         - authorize_url
         - state
+        - attempt_id
       additionalProperties: false
       properties:
+        attempt_id:
+          type: string
+          format: uuid
+          description: Names this attempt in the provider's `sign_in`.
         authorize_url:
           type: string
           description: Authorization endpoint URL (open in system browser).
