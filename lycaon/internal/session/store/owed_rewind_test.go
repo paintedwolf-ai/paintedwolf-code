@@ -65,7 +65,7 @@ func seedOwedRewindFixture(t *testing.T, kind owedresults.Kind, shown bool) (*Re
 		occurrence = owedresults.Occurrence{Kind: kind, SourceID: "job", Attempt: 1}
 	case owedresults.KindScan:
 		_, err = database.ExecContext(ctx,
-			`INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at) VALUES ('scan', '/repo', '[]', 'complete', ?)`,
+			`INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key) VALUES ('scan', '/repo', '[]', 'complete', ?, 'reuse-scan')`,
 			startedAt)
 		testutil.FailErr(t, "insert scan", err)
 		_, err = database.ExecContext(ctx,
@@ -165,7 +165,7 @@ func TestScanCutByRewindDoesNotOpenOwedRowLater(t *testing.T) {
 	testutil.FailErr(t, "time m0", err)
 	const startedAt = "2026-01-01T00:01:00.000000000Z"
 	_, err = database.ExecContext(ctx,
-		`INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at) VALUES ('scan-late', '/repo', '[]', 'running', ?)`,
+		`INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key) VALUES ('scan-late', '/repo', '[]', 'running', ?, 'reuse-scan-late')`,
 		startedAt)
 	testutil.FailErr(t, "insert scan", err)
 	_, err = database.ExecContext(ctx,

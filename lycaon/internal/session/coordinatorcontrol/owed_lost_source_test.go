@@ -69,10 +69,13 @@ func TestOwedListPerRowWorkerStandings(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "owed_worker_standings.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+	_, err := database.ExecContext(ctx, `
+		INSERT INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, parent_session_id, root_session_id, mode)
+		SELECT 'child-1', project_id, owner_person_id, posture, 'idle', created_at, activity_at, updated_at, id, id, mode
+		FROM sessions WHERE id = 'session'`)
+	testutil.FailErr(t, "insert child session", err)
 	testdbseed.InsertWorkerJob(t, database, "job-good", "child-1")
 	testdbseed.InsertWorkerJob(t, database, "job-bad", "child-1")
-	_, err := database.ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'session', root_session_id = 'session' WHERE id = 'child-1'`)
-	testutil.FailErr(t, "link child session", err)
 	_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = 'session', status = 'complete', result_json = '{}' WHERE id IN ('job-good', 'job-bad')`)
 	testutil.FailErr(t, "mark jobs", err)
 	testdbseed.InsertWorkerRound(t, database, "job-good")
