@@ -2,17 +2,29 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 // oauthCallbackPath is the path the authorization server redirects back to.
 const oauthCallbackPath = "/mcp/oauth/callback"
+
+const (
+	// callbackReadTimeout bounds one request to the listener, body included.
+	callbackReadTimeout = 10 * time.Second
+	// maxCallbackBody is far more than a code, a state and an error description need.
+	maxCallbackBody = 64 << 10
+)
+
+// errNotThisSignIn is a request that does not answer the sign-in being waited for.
+var errNotThisSignIn = errors.New("not an answer to this sign-in")
 
 // callbackListener is a one-shot loopback HTTP server that receives an OAuth authorization code redirect.
 type callbackListener struct {
@@ -53,9 +65,10 @@ func startCallbackListener(ctx context.Context, state string, handle func(callba
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(oauthCallbackPath, func(w http.ResponseWriter, req *http.Request) {
+		req.Body = http.MaxBytesReader(w, req.Body, maxCallbackBody)
 		res := parseCallbackRequest(req)
 		if res.State != state || res.Code == "" && res.Err == nil {
-			http.Error(w, "not an answer to this sign-in", http.StatusBadRequest)
+			writeCallbackPage(w, errNotThisSignIn)
 			return
 		}
 		err := res.Err
@@ -66,8 +79,8 @@ func startCallbackListener(ctx context.Context, state string, handle func(callba
 		l.finish(req.Context())
 	})
 	l.srv = &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:     mux,
+		ReadTimeout: callbackReadTimeout,
 	}
 	go func() { _ = l.srv.Serve(ln) }()
 	go func() {
@@ -101,7 +114,9 @@ func (l *callbackListener) finish(parent context.Context) {
 			// Process-local teardown — not tied to any request ctx that may already be done.
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 			defer cancel()
-			_ = l.srv.Shutdown(ctx)
+			if l.srv.Shutdown(ctx) != nil {
+				_ = l.srv.Close()
+			}
 		}()
 	})
 }
@@ -157,8 +172,8 @@ func writeCallbackPage(w http.ResponseWriter, err error) {
 	detail := "You can close this window and return to the app."
 	if err != nil {
 		status = http.StatusBadRequest
-		heading = "Sign-in failed"
-		detail = "Return to the app and try again."
+		heading = "Sign-in was not finished"
+		detail = "Return to the app to cancel or try again."
 	}
 	w.WriteHeader(status)
 	fmt.Fprintf(w, callbackPageHTML, heading, detail)

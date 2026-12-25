@@ -1,8 +1,12 @@
 package mcp
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -123,16 +127,33 @@ func TestCallbackListenerStopsAfterFirstRedirect(t *testing.T) {
 }
 
 // Anything on this computer can reach the listener. Only the answer to this
-// sign-in ends the wait.
-func TestCallbackListenerWaitsForTheAnswerToItsOwnSignIn(t *testing.T) {
+// sign-in ends the wait and redeems a code.
+func TestSignInWaitsForItsOwnAnswer(t *testing.T) {
 	const state = "issued"
+	redeemed := make(chan string, 1)
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redeemed <- r.FormValue("code")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"access","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(tokens.Close)
+	store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
+	testutil.FailErr(t, "open OAuth credentials", err)
+	client := NewOAuthClient(store, "", nil)
+	l, redirect, err := client.bindCallback(t.Context(), "remote", "", state, nil)
+	testutil.FailErr(t, "wait for the answer", err)
+	t.Cleanup(func() { l.finish(t.Context()) })
+	client.mu.Lock()
+	client.pending["remote"] = pendingOAuth{ProviderID: "remote", State: state, TokenURL: tokens.URL, CreatedAt: time.Now(), listener: l}
+	client.mu.Unlock()
+
 	answers := map[string]url.Values{
 		"code":  {"code": {"abc"}},
 		"error": {"error": {"access_denied"}},
 		"both":  {"code": {"abc"}, "error": {"access_denied"}},
 		"empty": {},
 	}
-	send := func(t *testing.T, method, redirect string, values url.Values) int {
+	send := func(t *testing.T, method string, values url.Values) (int, string) {
 		t.Helper()
 		target, body := redirect+"?"+values.Encode(), ""
 		if method == http.MethodPost {
@@ -143,16 +164,26 @@ func TestCallbackListenerWaitsForTheAnswerToItsOwnSignIn(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		resp, err := http.DefaultClient.Do(req)
 		testutil.FailErr(t, "the listener stopped before its answer came", err)
-		_ = resp.Body.Close()
-		return resp.StatusCode
+		defer func() { _ = resp.Body.Close() }()
+		page, err := io.ReadAll(resp.Body)
+		testutil.FailErr(t, "read the page", err)
+		return resp.StatusCode, string(page)
 	}
-	got := make(chan callbackResult, 1)
-	l, err := startCallbackListener(t.Context(), state, func(res callbackResult) error {
-		got <- res
-		return nil
-	})
-	testutil.FailErr(t, "startCallbackListener failed", err)
-	t.Cleanup(func() { l.finish(t.Context()) })
+	failed := httptest.NewRecorder()
+	writeCallbackPage(failed, errors.New("declined"))
+	refuse := func(t *testing.T, name, method string, values url.Values) {
+		t.Helper()
+		if status, page := send(t, method, values); status != http.StatusBadRequest || page != failed.Body.String() {
+			t.Errorf("%s %s = %d %q, want the page of a failed sign-in", method, name, status, page)
+		}
+		select {
+		case <-l.done:
+			t.Fatalf("%s %s ended the wait", method, name)
+		case code := <-redeemed:
+			t.Fatalf("%s %s redeemed %q", method, name, code)
+		default:
+		}
+	}
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		for name, answer := range answers {
@@ -164,22 +195,18 @@ func TestCallbackListenerWaitsForTheAnswerToItsOwnSignIn(t *testing.T) {
 				for key, value := range answer {
 					values[key] = value
 				}
-				if status := send(t, method, l.RedirectURI(), values); status != http.StatusBadRequest {
-					t.Errorf("%s %s with state %q = %d, want 400", method, name, foreign, status)
-				}
-				select {
-				case <-l.done:
-					t.Fatalf("%s %s with state %q ended the wait", method, name, foreign)
-				default:
-				}
+				refuse(t, name+" with state "+strconv.Quote(foreign), method, values)
 			}
 		}
 	}
-	if status := send(t, http.MethodGet, l.RedirectURI(), url.Values{"code": {"real"}, "state": {state}}); status != http.StatusOK {
+	refuse(t, "an answer larger than any real one", http.MethodPost,
+		url.Values{"code": {"abc"}, "state": {state}, "a": {strings.Repeat("x", maxCallbackBody)}})
+
+	if status, _ := send(t, http.MethodGet, url.Values{"code": {"real"}, "state": {state}}); status != http.StatusOK {
 		t.Fatalf("the answer to this sign-in = %d, want 200", status)
 	}
-	if res := waitForCallback(t, got); res.Code != "real" {
-		t.Fatalf("redeemed %+v, want the answer to this sign-in", res)
+	if code := <-redeemed; code != "real" || store.AccessToken("remote") != "access" {
+		t.Fatalf("redeemed %q, want the answer to this sign-in", code)
 	}
 }
 
