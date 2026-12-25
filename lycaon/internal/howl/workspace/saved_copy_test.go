@@ -20,11 +20,10 @@ import (
 func saveChat(t *testing.T, dir string, databases ...string) {
 	t.Helper()
 	testutil.FailErr(t, "chat folder", os.MkdirAll(dir, 0o700))
-	ledger, err := privateDB(dir, "rwc")
+	testutil.FailErr(t, "create ledger", createLedger(t.Context(), dir))
+	ledger, err := privateDB(dir, "rw")
 	testutil.FailErr(t, "ledger", err)
 	defer func() { _ = ledger.Close() }()
-	_, err = OpenLedger(t.Context(), ledger)
-	testutil.FailErr(t, "ledger tables", err)
 	for _, name := range databases {
 		_, err := ledger.ExecContext(t.Context(), "INSERT INTO activations VALUES(?,1)", name)
 		testutil.FailErr(t, "record database", err)

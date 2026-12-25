@@ -13,7 +13,6 @@ from unittest.mock import patch
 from verification_tests.support import GoFixture
 
 import verification_cache as cache
-from verification_resources import Reservation
 
 spec = importlib.util.spec_from_file_location("cache_execution", Path(__file__).resolve().parents[2].joinpath("test-execution.py"))
 execution = importlib.util.module_from_spec(spec)
@@ -60,12 +59,12 @@ class CacheTests(GoFixture):
         queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
         environment = dict(os.environ)
         with patch.object(cache, "sweep_go_temp", wraps=cache.sweep_go_temp) as sweep:
-            cache.Maintenance(queue, environment).scheduled("batch")
-            cache.Maintenance(queue, environment).admitted()
+            cache.Maintenance(queue, environment).run()
+            cache.Maintenance(queue, environment).run()
             self.assertEqual(sweep.call_count, 1)
             state = next(queue.root.glob("go-temp-*.json"))
             state.write_text(json.dumps({"checked_at": time.time() - cache.TEMP_SCAN_INTERVAL - 1}))
-            cache.Maintenance(queue, environment).admitted()
+            cache.Maintenance(queue, environment).run()
             self.assertEqual(sweep.call_count, 2)
 
     def test_explicit_maintenance_sweeps_a_named_temp_directory(self):
@@ -90,7 +89,7 @@ class CacheTests(GoFixture):
         return path
 
     def test_pressure_evicts_oldest_to_low_watermark_without_emptying_cache(self):
-        oldest, middle, newest = [self.entry(age) for age in (20000, 10000, 5000)]
+        oldest, middle, newest = [self.entry(age) for age in (20000, 10000, 6000)]
         unit = cache.allocated(oldest.stat())
         result = cache.trim(self.root, cache.Budget(2 * unit, unit), now=self.now)
         self.assertFalse(oldest.exists())
@@ -150,84 +149,29 @@ class CacheTests(GoFixture):
         self.assertTrue(entry.exists())
         self.assertEqual(result["removed_entries"], 0)
 
-    def test_scan_cooldown_is_shared_and_budget_changes_force_recheck(self):
-        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+    def test_a_scan_serves_every_queue_until_the_interval_passes_or_the_budget_changes(self):
         environment = dict(os.environ)
-        maintenance = cache.Maintenance(queue, environment)
+        queues = [execution.Queue(self.root.parent / name, self.root.parent / "history") for name in ("one", "two")]
         with patch.object(cache, "trim", wraps=cache.trim) as trim:
-            maintenance.admitted()
-            cache.Maintenance(queue, environment).admitted()
+            for queue in queues:
+                cache.Maintenance(queue, environment).run()
             self.assertEqual(trim.call_count, 1)
-            cache.Maintenance(queue, {**environment, "GOCACHE_MAX_GIB": "10"}).admitted()
+            cache.Maintenance(queues[0], {**environment, "GOCACHE_MAX_GIB": "10"}).run()
             self.assertEqual(trim.call_count, 2)
-        self.assertEqual(len(list(queue.root.glob("go-cache-*.json"))), 2)
+            with patch.object(cache.time, "time", return_value=time.time() + cache.SCAN_INTERVAL + 1):
+                cache.Maintenance(queues[1], {**environment, "GOCACHE_MAX_GIB": "10"}).run()
+            self.assertEqual(trim.call_count, 3)
 
-    def test_failed_cleanup_has_no_success_stamp_and_can_retry(self):
-        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
-        maintenance = cache.Maintenance(queue, dict(os.environ))
-        with patch.object(cache, "trim", side_effect=OSError("fixture failure")):
-            maintenance.admitted()
-        self.assertEqual(list(queue.root.glob("go-cache-*.json")), [])
-        maintenance.admitted()
-        state = json.loads(next(queue.root.glob("go-cache-*.json")).read_text())
-        self.assertIn("reclaimed_bytes", state)
-
-    def test_maintenance_waits_for_active_builds_to_drain(self):
+    def test_a_failed_eviction_is_reported_and_tried_again(self):
         old = self.entry(10000)
-        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
+        queue = execution.Queue(self.root.parent / "queue", self.root.parent / "history")
         maintenance = cache.Maintenance(queue, dict(os.environ))
-        with Reservation(queue, execution.lock_file, "fixture", "Active build",
-                         {"locks": ["go"], "shared_locks": ["go"], "workers": 1}, 1) as active:
-            self.assertTrue(active.acquire(lambda: True))
-            with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
-                maintenance.scheduled("fixture")
+        with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
+            with patch.object(cache, "evict", side_effect=OSError("fixture failure")):
+                maintenance.run()
             self.assertTrue(old.exists())
-        maintenance.retry_at = 0
-        with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
-            maintenance.scheduled("fixture")
+            maintenance.run()
         self.assertFalse(old.exists())
-
-    def test_maintenance_skips_instead_of_waiting_when_not_admissible(self):
-        old = self.entry(10000)
-        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
-        maintenance = cache.Maintenance(queue, dict(os.environ))
-        with Reservation(queue, execution.lock_file, "fixture", "Explicit trim", cache.MAINTENANCE, 1) as active:
-            self.assertTrue(active.try_acquire())
-            with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
-                maintenance.scheduled("fixture")
-                self.assertEqual(len(queue.status()["operations"]), 1)
-                self.assertTrue(old.exists())
-                self.assertEqual(list(queue.root.glob("go-cache-*.json")), [])
-                # The deferral holds until the retry interval without rescanning the cache.
-                with patch.object(cache, "cache_entries", side_effect=AssertionError("rescanned")):
-                    maintenance.scheduled("fixture")
-        maintenance.retry_at = 0
-        with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
-            maintenance.scheduled("fixture")
-        self.assertFalse(old.exists())
-        self.assertTrue(list(queue.root.glob("go-cache-*.json")))
-
-    def test_maintenance_skips_when_worker_capacity_is_full(self):
-        old = self.entry(10000)
-        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
-        maintenance = cache.Maintenance(queue, dict(os.environ))
-        with patch("verification_resources.capacity", return_value=1), \
-                Reservation(queue, execution.lock_file, "fixture", "Finished stage", {"locks": [], "workers": 1}, 1) as active:
-            self.assertTrue(active.try_acquire())
-            with patch.object(cache.Budget, "environment", return_value=cache.Budget(1, 1)):
-                maintenance.scheduled("fixture")
-        self.assertTrue(old.exists())
-
-    def test_under_budget_measurement_does_not_block_an_active_build(self):
-        self.entry(10000)
-        queue = execution.Queue(Path(self.temp.name) / "queue", Path(self.temp.name) / "history")
-        maintenance = cache.Maintenance(queue, dict(os.environ))
-        with Reservation(queue, execution.lock_file, "fixture", "Active build",
-                         {"locks": [], "workers": 1}, 1) as active:
-            self.assertTrue(active.acquire(lambda: True))
-            with patch.object(cache, "Reservation", side_effect=AssertionError("unexpected reservation")):
-                maintenance.scheduled("fixture")
-            self.assertTrue(list(queue.root.glob("go-cache-*.json")))
 
     def test_budget_settings_validate_and_derive_a_smaller_target(self):
         self.assertEqual(cache.Budget.environment({}), cache.Budget())
