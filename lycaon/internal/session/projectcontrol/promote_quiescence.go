@@ -32,7 +32,7 @@ func (m *Service) PromotionWaitsFor(ctx context.Context, projectID string) (proj
 		if m.prompts == nil {
 			continue
 		}
-		pending, err := m.prompts.ReadPromptPending(ctx, sess.ID)
+		pending, err := m.prompts.PromptPending(ctx, sess.ID)
 		if err != nil {
 			return project.PromotionWaitNone, err
 		}

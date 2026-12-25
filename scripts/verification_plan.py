@@ -308,22 +308,26 @@ def valid_fuzz(fuzz):
                     for package, targets in fuzz["targets"].items()))
 
 
-def named_test_pattern(reference):
-    """Resolve a recipe's named test list for both execution and tier coverage."""
+def named_tests(reference):
+    """A recipe's named test list for both execution and tier coverage: its packages and its -run pattern."""
     recipe, _, selection = reference.partition("/")
     recipes = json.loads(CATALOG.read_text())["go"]
     declared = recipes.get(recipe, {}).get("named_selectors", {}).get(selection, {})
-    tests = declared.get("tests")
+    tests, packages = declared.get("tests"), declared.get("packages")
     if (not isinstance(tests, list) or not tests
             or not all(isinstance(test, str) and re.fullmatch(r"Test[A-Za-z0-9_]+", test) for test in tests)
             or len(tests) != len(set(tests))):
         raise ValueError(f"{reference!r} must name a selection of distinct top-level Go tests")
-    return "^(" + "|".join(tests) + ")$"
+    if (not isinstance(packages, list) or not packages
+            or not all(isinstance(package, str) and re.fullmatch(r"\./[\w/-]+", package) for package in packages)
+            or len(packages) != len(set(packages))):
+        raise ValueError(f"{reference!r} must name the distinct ./ packages that define its tests")
+    return packages, "^(" + "|".join(tests) + ")$"
 
 
 def go_selection(arguments, target):
     """Validate flags; `shareable` records whether the package outcomes can serve other requests in a batch."""
-    packages, flags = [], []
+    packages, named, flags = [], [], []
     shareable = True
     index = 0
     while index < len(arguments):
@@ -336,7 +340,8 @@ def go_selection(arguments, target):
             name = arg.partition("=")[0]
             if name == "--named-tests":
                 index, reference = flag_value(arguments, index, target)
-                flags.append("-run=" + named_test_pattern(reference))
+                named, pattern = named_tests(reference)
+                flags.append("-run=" + pattern)
             elif name in VALUE_FLAGS or name in EXCLUSIVE_GO_FLAGS - {"-failfast"}:
                 index, value = flag_value(arguments, index, target)
                 if name in GO_VALUES and not GO_VALUES[name][0].fullmatch(value):
@@ -350,7 +355,10 @@ def go_selection(arguments, target):
             if name in EXCLUSIVE_GO_FLAGS:
                 shareable = False
         index += 1
-    return {"packages": sorted(set(packages)), "flags": flags, "shareable": shareable}
+    if named and packages:
+        raise ValueError(f"{target}: --named-tests runs the packages its list declares; {' '.join(packages)} "
+                         "cannot be added. No verification was queued")
+    return {"packages": sorted({*packages, *named}), "flags": flags, "shareable": shareable}
 
 
 def package_prefix(pattern):

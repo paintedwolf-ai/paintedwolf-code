@@ -3,7 +3,6 @@ package submissionstate
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,20 +54,10 @@ func (s *Dispatch) Began() bool { return s.began.Load() }
 
 // PromptPending reports whether the session holds an admitted human prompt the
 // host will run without further human action and whose turn has not begun.
-func (m *Service) PromptPending(ctx context.Context, sessionID string) bool {
+func (m *Service) PromptPending(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
-		return false
+		return false, nil
 	}
-	pending, err := m.ReadPromptPending(ctx, sessionID)
-	if err != nil {
-		slog.WarnContext(ctx, "read pending prompts", "session_id", sessionID, "error", err)
-	}
-	return pending
-}
-
-// ReadPromptPending is PromptPending for a decision that must not take a failed
-// read for an answer.
-func (m *Service) ReadPromptPending(ctx context.Context, sessionID string) (bool, error) {
 	unsettled, err := m.submissionStore.ListUnsettledUserPromptSubmissionIDs(ctx, sessionID)
 	if err != nil {
 		return false, err
@@ -103,7 +92,11 @@ func (m *Service) SessionState(ctx context.Context, sessionID string) (events.Se
 	if err != nil {
 		return events.SessionState{}, err
 	}
-	return events.SessionState{Status: sess.Status, PromptPending: m.PromptPending(ctx, sessionID), Title: sess.Title}, nil
+	pending, err := m.PromptPending(ctx, sessionID)
+	if err != nil {
+		return events.SessionState{}, err
+	}
+	return events.SessionState{Status: sess.Status, PromptPending: pending, Title: sess.Title}, nil
 }
 
 // Publish republishes the session after a pending-prompt change

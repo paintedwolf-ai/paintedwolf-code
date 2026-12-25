@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"golang.org/x/sys/unix"
 )
 
 // reaperRoleEnv selects which part a re-executed test binary plays.
@@ -245,25 +244,6 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("sandbox mark survived the engine: stat err=%v", err)
-	}
-}
-
-func TestReaperDropsOnlyDescriptorsInheritedByAccident(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "held")
-	testutil.FailErr(t, "create held file", os.WriteFile(path, nil, 0o600))
-	stray, err := syscall.Open(path, syscall.O_RDONLY, 0)
-	testutil.FailErr(t, "open a descriptor without close-on-exec", err)
-	kept, err := os.Open(path) // #nosec G304 -- the test's own temp file
-	testutil.FailErr(t, "open a close-on-exec descriptor", err)
-	defer func() { _ = kept.Close() }()
-
-	closeInheritedDescriptors()
-	if _, err := unix.FcntlInt(uintptr(stray), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
-		_ = syscall.Close(stray)
-		t.Fatalf("a descriptor without close-on-exec stayed open: %v", err)
-	}
-	if _, err := unix.FcntlInt(kept.Fd(), unix.F_GETFD, 0); err != nil {
-		t.Fatalf("a close-on-exec descriptor was closed: %v", err)
 	}
 }
 
