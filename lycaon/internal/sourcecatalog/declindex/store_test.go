@@ -913,7 +913,7 @@ func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPa
 }
 
 // A transient read/open failure is not a property of the file's content: it
-// must not be stored under the file's revision or certify coverage. When the
+// must not be stored under the file's revision or mark the file covered. When the
 // next query runs against the exact same unchanged file, it reads the file,
 // returns its declarations, and is complete.
 func TestTransientReadErrorNotPersistedAndRecoversWithoutFileChange(t *testing.T) {
@@ -943,7 +943,8 @@ func TestTransientReadErrorNotPersistedAndRecoversWithoutFileChange(t *testing.T
 		return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
 	}
 
-	// First query: alpha.go fails to open transiently; no coverage may be recorded.
+	// First query: alpha.go fails to open transiently; coverage is recorded with
+	// alpha.go owed for re-read on the next query.
 	first, err := mgr.Enumerate(t.Context(), "root-1", Query{
 		ProjectID:  "p1",
 		RootID:     "r1",
@@ -990,8 +991,8 @@ func TestTransientReadErrorNotPersistedAndRecoversWithoutFileChange(t *testing.T
 	}
 
 	// Permanently unreadable file + transient recovery:
-	// - While denied.go stays unreadable, coverage is kept with denied.go recorded
-	//   as owed so subsequent queries do NOT walk the tree and only re-read denied.go.
+	// - While beta.go stays unreadable, coverage is kept with beta.go recorded
+	//   as owed so subsequent queries do NOT walk the tree and only re-read beta.go.
 	// - Once beta.go's transient open error clears, the next query reads only the
 	//   owed file(s) without walking the tree and becomes complete when none remain.
 	root2 := t.TempDir()
