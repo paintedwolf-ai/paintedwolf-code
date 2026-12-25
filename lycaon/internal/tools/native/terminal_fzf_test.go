@@ -39,8 +39,8 @@ func newFzfTerminalFixture(t *testing.T, dir string, localListen bool, listenPor
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
 		Local: tools.InvocationLocal{
-			LocalListen: localListen,
-			ListenPorts: listenPorts,
+			LocalListenGranted: localListen,
+			LocalListenPorts:   listenPorts,
 		},
 	}
 	return reg, bg, tctx
