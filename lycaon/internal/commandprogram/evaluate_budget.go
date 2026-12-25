@@ -187,7 +187,7 @@ func (e *evaluation) outcome(root *frame) ProgramOutcome {
 	defer e.mu.Unlock()
 	out := ProgramOutcome{Status: root.state.control.Status(), Comparison: root.state.control.comparison, Exited: root.state.control.Exited(),
 		Children: append([]ChildRecord(nil), e.children...), Sources: append([]SourceRecord(nil), e.sources...), Jobs: append([]string(nil), e.jobs...),
-		Unstarted:         root.starts.unstarted(root.parent.SourceUnitID),
+		Starts:            root.starts,
 		CPUTimeUnmeasured: e.cpuUnmeasured.Load()}
 	if stop, ok := root.state.latch.Stop(); ok {
 		out.Stop = &stop

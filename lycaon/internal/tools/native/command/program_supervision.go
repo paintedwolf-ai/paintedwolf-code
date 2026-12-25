@@ -87,12 +87,23 @@ func (s *ProgramSupervisor) Jobs(sessionID, projectID string) *SessionJobs {
 	return jobs
 }
 
-// unstartedNamer names the statements a job's stop left unstarted.
-type unstartedNamer func([]commandprogram.UnstartedStatement) bgprocess.UnstartedStatements
+// jobRest is what a job's stop kept from starting: its record of starts and
+// how its program names statements.
+type jobRest struct {
+	starts *commandprogram.StatementStarts
+	name   func([]commandprogram.UnstartedStatement) bgprocess.UnstartedStatements
+}
+
+func (r *jobRest) after(err error) bgprocess.UnstartedStatements {
+	if r == nil || err == nil {
+		return bgprocess.UnstartedStatements{}
+	}
+	return r.name(r.starts.Unstarted())
+}
 
 // StartJob supervises one statement-trailing & job in the session registry
 // under commandLine, the statement as the model wrote it.
-func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, commandLine string, name unstartedNamer, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	if s == nil || s.Background == nil {
 		return commandprogram.StartedJob{}, fmt.Errorf("program jobs require the session process registry")
 	}
@@ -107,7 +118,7 @@ func (s *ProgramSupervisor) StartJob(ctx context.Context, invocation toolcontrac
 	if jobs == nil {
 		return commandprogram.StartedJob{}, ErrProgramStopped
 	}
-	return jobs.start(ctx, commandLine, name, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return jobs.start(ctx, commandLine, rest, func(jobCtx context.Context, handle string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return run(hitl.WithStopContext(jobCtx, jobCtx), handle, streams)
 	})
 }
@@ -119,8 +130,8 @@ type runSupervision struct {
 	run *programRun
 }
 
-func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
-	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), s.run.unstartedStatements, run)
+func (s runSupervision) StartJob(ctx context.Context, invocation toolcontract.OperationInvocation, starts *commandprogram.StatementStarts, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+	return s.ProgramSupervisor.StartJob(ctx, invocation, jobCommandLine(s.run.sourceText(invocation.SourceUnitID), invocation.Span), &jobRest{starts: starts, name: s.run.unstartedStatements}, run)
 }
 
 func jobCommandLine(source string, span toolcontract.SourceSpan) string {
