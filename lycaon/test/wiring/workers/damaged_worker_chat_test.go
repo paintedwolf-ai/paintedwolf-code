@@ -122,7 +122,8 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
-	rounds := f.worker("reader").Rounds
+	snap := f.worker("reader")
+	rounds := snap.Rounds
 	if len(rounds) != 1 {
 		t.Fatalf("initial rounds = %d, want 1", len(rounds))
 	}
@@ -133,8 +134,11 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	if !errors.Is(instructErr, db.ErrDamaged) {
 		t.Fatalf("instruct_worker with unreadable scope err = %v, want ErrDamaged", instructErr)
 	}
-	if got := len(f.worker("reader").Rounds); got != 1 {
-		t.Fatalf("rounds after damaged scope = %d, want 1 (no new round started)", got)
+	var roundCount int
+	err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, snap.Worker.ID).Scan(&roundCount)
+	testutil.FailErr(t, "count worker rounds", err)
+	if roundCount != 1 {
+		t.Fatalf("rounds after damaged scope = %d, want 1 (no new round started)", roundCount)
 	}
 }
 
