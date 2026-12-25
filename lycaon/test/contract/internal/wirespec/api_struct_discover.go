@@ -304,6 +304,7 @@ var StructGoInternal = map[string]string{
 	"SpawnChildRequest":         "session store CreateChild argument; tools spawn child sessions, not an endpoint",
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
+	"ShownEnd":                  "internal tool-result carrier for owed_results settlement; never serialized on the wire",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 
 	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",

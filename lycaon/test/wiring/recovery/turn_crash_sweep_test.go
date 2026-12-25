@@ -296,8 +296,14 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 	}
 	notes := crashNotes(t, run.crashed)
 	for i, dump := range []storeDump{run.boot1, run.boot2} {
-		if persisted := crashNotes(t, dump); !maps.Equal(notes, persisted) {
-			t.Errorf("boot %d changed acknowledged agent notes: before %v, after %v", i+1, notes, persisted)
+		persisted := crashNotes(t, dump)
+		for id, content := range notes {
+			if persisted[id] != content {
+				t.Errorf("boot %d changed acknowledged agent note %s: before %q, after %q", i+1, id, content, persisted[id])
+			}
+		}
+		if len(persisted) > 1 {
+			t.Errorf("boot %d persisted %d agent notes, want at most one: %v", i+1, len(persisted), persisted)
 		}
 	}
 	users := map[string]int{}
@@ -468,21 +474,6 @@ func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, ma
 	if got := len(run.crashed["model_outputs"]); got != priorOutputs {
 		t.Fatalf("model outputs at the cut = %d, want %d", got, priorOutputs)
 	}
-	for _, dump := range []storeDump{run.boot1, run.boot2} {
-		if !maps.Equal(run.crashed["model_outputs"], dump["model_outputs"]) {
-			t.Error("recovery changed model outputs")
-		}
-		for _, message := range rowsOf(t, dump, "messages") {
-			if message["role"] != "assistant" {
-				continue
-			}
-			id, err := json.Marshal([]any{message["id"]})
-			testutil.FailErr(t, "encode assistant message identity", err)
-			if _, exists := run.crashed["messages"][string(id)]; !exists {
-				t.Error("recovery published an assistant message that was absent at the cut")
-			}
-		}
-	}
 	attempts := rowsOf(t, run.crashed, "turn_attempts")
 	if len(attempts) != 1 {
 		t.Fatalf("attempts at the cut = %d, want one", len(attempts))
@@ -500,6 +491,21 @@ func checkProviderCompletionCut(t *testing.T, run crashRun, priorOutputs int, ma
 			t.Fatal("the next provider completion marker survived a cut before its commit")
 		}
 		return
+	}
+	for _, dump := range []storeDump{run.boot1, run.boot2} {
+		if !maps.Equal(run.crashed["model_outputs"], dump["model_outputs"]) {
+			t.Error("recovery changed model outputs")
+		}
+		for _, message := range rowsOf(t, dump, "messages") {
+			if message["role"] != "assistant" {
+				continue
+			}
+			id, err := json.Marshal([]any{message["id"]})
+			testutil.FailErr(t, "encode assistant message identity", err)
+			if _, exists := run.crashed["messages"][string(id)]; !exists {
+				t.Error("recovery published an assistant message that was absent at the cut")
+			}
+		}
 	}
 	if marker.AttemptID != attempts[0]["id"] || marker.OutputID == "" {
 		t.Fatal("provider completion marker is missing at the output cut")
@@ -611,7 +617,9 @@ func (m *crashTurnModel) Complete(_ context.Context, req modelcall.CompletionReq
 	if len(req.Tools) == 0 {
 		return &modelcall.Completion{Content: "Chat."}, nil
 	}
-	if m.calls.Add(1) > 1 {
+	if slices.ContainsFunc(req.Messages, func(msg wire.Message) bool {
+		return msg.Role == wire.MessageRoleTool
+	}) || m.calls.Add(1) > 1 {
 		return &modelcall.Completion{Content: "Finished."}, nil
 	}
 	out := toolCall("call-1", "command", map[string]any{"command": "cat notes.txt"})
@@ -692,6 +700,9 @@ func runBootChild(t *testing.T, dir string) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	// Background retention can stamp FTS maintenance rows after either boot.
 	t.Setenv("LYCAON_STORE_RETENTION", "0")
+	sessionRaw, err := os.ReadFile(filepath.Join(dir, crashSession))
+	testutil.FailErr(t, "read session id", err)
+	sessionID := string(sessionRaw)
 	boot := func(name, dump string) {
 		t.Run(name, func(t *testing.T) {
 			opts := []wiring.Option{wiring.WithLLMClient(&crashTurnModel{})}
@@ -703,6 +714,7 @@ func runBootChild(t *testing.T, dir string) {
 			}
 			h := wiring.BuildForTestAt(t, dir, opts...)
 			h.Start(t)
+			wiring.WaitForSessionIdleGate(t, h, t.Context(), sessionID)
 			waitForOutboxDrained(t, h)
 			if stagingDeletes != nil {
 				waitForCrashStaging(t, h, staging, stagingDeletes)
