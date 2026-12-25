@@ -13512,7 +13512,9 @@ type WorkflowEvent struct {
 	// applies the run from the stream rather than a refetch that races the
 	// `message` rows naming it. Absent on events that are not a run
 	// transition (persisted manifest, gate pending).
-	Run               *WorkflowRun          `json:"run,omitempty"`
+	Run *WorkflowRun `json:"run,omitempty"`
+	// The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
+	RunUnread         bool                  `json:"run_unread,omitempty"`
 	PreviousPhase     string                `json:"previous_phase,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	Status            string                `json:"status,omitempty"`

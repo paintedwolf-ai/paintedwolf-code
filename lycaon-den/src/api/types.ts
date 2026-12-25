@@ -11621,6 +11621,8 @@ export interface components {
              *     transition (persisted manifest, gate pending).
              */
             run?: components["schemas"]["WorkflowRun"];
+            /** @description The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read. */
+            run_unread?: boolean;
             previous_phase?: string;
             phase?: string;
             status?: string;

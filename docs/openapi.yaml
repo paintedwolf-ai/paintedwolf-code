@@ -30156,6 +30156,9 @@ components:
             applies the run from the stream rather than a refetch that races the
             `message` rows naming it. Absent on events that are not a run
             transition (persisted manifest, gate pending).
+        run_unread:
+          type: boolean
+          description: The record of `workflow_run_id` cannot be read, so the event carries no run. What a client knows of the run is its last known state; an event with the run follows once it can be read.
         previous_phase:
           type: string
         phase:
