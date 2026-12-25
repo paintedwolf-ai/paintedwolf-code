@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -427,6 +428,38 @@ func TestLoadMergedScannerConfigRejectsProjectCommand(t *testing.T) {
 	for _, s := range cfg.Scanners {
 		if s.ID == "lycaon-sca" && s.EnabledOrDefault() {
 			t.Fatal("expected lycaon-sca disabled via project enable-only")
+		}
+	}
+}
+
+// A person's entry copied from any release's catalog row follows the row, and
+// one they changed stays theirs.
+func TestCopiedScannersFollowTheirCatalogRow(t *testing.T) {
+	known, err := scancatalog.LoadScannerCatalog()
+	testutil.FailErr(t, "load scanner catalog", err)
+	merge := func(entry scancatalog.ScannerEntry) scancatalog.ScannerEntry {
+		t.Helper()
+		merged, rejected, err := scancatalog.MergeScannerCatalog(nil, &scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{entry}}, nil, scancatalog.MergeOptions{Known: known})
+		testutil.FailErr(t, "merge", err)
+		if len(merged) != 1 {
+			t.Fatalf("%s: rejected %+v", entry.ID, rejected)
+		}
+		return merged[0]
+	}
+	for _, row := range known.Entries() {
+		copied, _ := known.ScannerEntryFor(row.ID)
+		copied.OkExitCodes, copied.OutputParser = nil, scanoutput.OutputParserSARIF
+		for _, command := range append([][]string{row.Command}, row.FormerCommands...) {
+			copied.Command = command
+			got := merge(copied)
+			if !slices.Equal(got.Command, row.Command) || got.OutputParser != row.OutputParser || !slices.Equal(got.OkExitCodes, row.OkExitCodes) {
+				t.Errorf("%s with %q: got %q, %s, %v", row.ID, command, got.Command, got.OutputParser, got.OkExitCodes)
+			}
+		}
+		copied.Command = append(slices.Clone(row.Command), "--own")
+		copied.OkExitCodes = []int{7}
+		if got := merge(copied); !slices.Equal(got.Command, copied.Command) || !slices.Equal(got.OkExitCodes, copied.OkExitCodes) {
+			t.Errorf("%s: the person's own command became %q, %v", row.ID, got.Command, got.OkExitCodes)
 		}
 	}
 }

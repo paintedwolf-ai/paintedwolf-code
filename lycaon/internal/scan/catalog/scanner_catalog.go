@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -33,6 +34,9 @@ type ScannerDefinition struct {
 	Env   []string `yaml:"env"`
 	// OkExitCodes is the tool's success contract; see ScannerEntry.ExitCodeAllowed.
 	OkExitCodes []int `yaml:"ok_exit_codes"`
+	// FormerCommands are the commands earlier releases copied into the
+	// person's scanner settings.
+	FormerCommands [][]string `yaml:"former_commands"`
 	// Install is empty when the catalog has no supported install command.
 	Install string `yaml:"install"`
 	DocsURL string `yaml:"docs_url"`
@@ -189,6 +193,23 @@ func cloneScannerDefinition(entry ScannerDefinition) ScannerDefinition {
 	entry.Probe = append([]string(nil), entry.Probe...)
 	entry.Env = append([]string(nil), entry.Env...)
 	entry.OkExitCodes = append([]int(nil), entry.OkExitCodes...)
+	entry.FormerCommands = append([][]string(nil), entry.FormerCommands...)
+	return entry
+}
+
+// refresh gives a person's copy of a catalog row what the row declares now.
+// An entry with a command of its own is not a copy and stays as it is.
+func (c *ScannerCatalog) refresh(entry ScannerEntry) ScannerEntry {
+	definition, ok := c.Entry(entry.ID)
+	if !ok {
+		return entry
+	}
+	current := slices.Equal(entry.Command, definition.Command)
+	former := slices.ContainsFunc(definition.FormerCommands, func(command []string) bool { return slices.Equal(entry.Command, command) })
+	if !former && (!current || len(entry.OkExitCodes) > 0) {
+		return entry
+	}
+	entry.Command, entry.OutputParser, entry.OkExitCodes = definition.Command, definition.OutputParser, definition.OkExitCodes
 	return entry
 }
 

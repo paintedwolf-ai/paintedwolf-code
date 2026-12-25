@@ -4,6 +4,8 @@
 # output_parser is limited to the user-layer parser allowlist.
 # ok_exit_codes lists the exits of a completed run; empty means zero alone. A run
 # that ends otherwise keeps its findings, but proves nothing absent.
+# former_commands lists the commands earlier releases copied into a person's
+# scanners.yaml; such a copy follows this row.
 # Empty install uses docs_url alone.
 
 scanners:
@@ -15,6 +17,8 @@ scanners:
     scope_kind: dependencies
     categories: [sca, security]
     command: [trivy, fs, --quiet, --format, sarif, --exit-code, "0", --scanners, vuln, "{{scan_target}}"]
+    former_commands:
+      - [trivy, fs, --quiet, --format, sarif, --scanners, vuln, "{{scan_target}}"]
     output_parser: sarif
     probe: [trivy, --version]
     install: brew install trivy
@@ -81,8 +85,12 @@ scanners:
     engine: gosec
     scope_kind: source_driver
     categories: [sast, security]
-    command: [gosec, -fmt, sarif, "{{scan_target}}"]
-    output_parser: sarif
+    # Its SARIF report leaves out the errors it met; -no-fail exits zero once a
+    # report is written.
+    command: [gosec, -no-fail, -fmt, json, "{{scan_target}}"]
+    output_parser: gosec_json
+    former_commands:
+      - [gosec, -fmt, sarif, "{{scan_target}}"]
     probe: [gosec, --version]
     install: brew install gosec
     docs_url: https://github.com/securego/gosec
@@ -109,6 +117,8 @@ scanners:
     scope_kind: secrets
     categories: [secret, security]
     command: [trivy, fs, --quiet, --format, sarif, --exit-code, "0", --scanners, secret, "{{scan_target}}"]
+    former_commands:
+      - [trivy, fs, --quiet, --format, sarif, --scanners, secret, "{{scan_target}}"]
     output_parser: sarif
     probe: [trivy, --version]
     install: brew install trivy

@@ -96,6 +96,23 @@ func mappedReports() []scannerReport {
 	}
 }
 
+func gosecReports() []scannerReport {
+	row := `{"severity":"HIGH","rule_id":"r1","details":"first","file":"a.go","line":"1-3","column":"2"}`
+	nameless := `{"severity":"LOW","details":"second","file":"b.go","line":"2","column":"1"}`
+	problem := `{"a.go":[{"line":1,"column":1,"error":"x"}]}`
+	return []scannerReport{
+		{name: "empty document", body: `{}`},
+		{name: "null document", body: `null`},
+		{name: "no issue list", body: `{"Golang errors":{}}`},
+		{name: "no error list", body: `{"Issues":[]}`},
+		{name: "clean", body: `{"Golang errors":{},"Issues":[]}`, finished: true},
+		{name: "one finding", body: `{"Golang errors":{},"Issues":[` + row + `]}`, findings: 1, finished: true},
+		{name: "a finding without a rule", body: `{"Golang errors":{},"Issues":[` + row + `,` + nameless + `]}`, findings: 2, finished: true},
+		{name: "an error", body: `{"Golang errors":` + problem + `,"Issues":[]}`},
+		{name: "an error and a finding", body: `{"Golang errors":` + problem + `,"Issues":[` + row + `]}`, findings: 1},
+	}
+}
+
 const endingsMapper = `id: endings
 stdout_format: json
 items_path: /items
@@ -130,6 +147,7 @@ exit "$code"
 		scanoutput.OutputParserSARIF:        sarifReports(),
 		scanoutput.OutputParserFindingsJSON: findingsJSONReports(),
 		scanoutput.OutputParserMapJSON:      mappedReports(),
+		scanoutput.OutputParserGosecJSON:    gosecReports(),
 	}
 	catalog, err := scancatalog.LoadScannerCatalog()
 	testutil.FailErr(t, "load scanner catalog", err)
