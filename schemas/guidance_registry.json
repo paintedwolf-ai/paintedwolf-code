@@ -3735,6 +3735,12 @@
       "emit": "guard:watch",
       "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
     },
+    "WATCH_RESULT_UNREADABLE": {
+      "branch_instruction": "Do not take this for a query without changes, and do not subscribe a second time",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The wait ended without an answer, because the host could not read its records."
+    },
     "WATCH_SUBSCRIPTIONS_FULL": {
       "branch_instruction": "Do not assume that the query is being watched",
       "category": "recoverable",
