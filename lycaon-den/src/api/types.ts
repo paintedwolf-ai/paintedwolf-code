@@ -11263,7 +11263,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result.
          * @enum {string}

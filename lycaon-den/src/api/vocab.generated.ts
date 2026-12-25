@@ -3194,6 +3194,7 @@ export const WORKER_STATE_REASON = {
   PARKED: "parked",
   APPROVAL_WAIT: "approval_wait",
   PREREQUISITE: "prerequisite",
+  RUN_PAUSED: "run_paused",
   RESULT_UNACCOUNTED: "result_unaccounted",
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",
