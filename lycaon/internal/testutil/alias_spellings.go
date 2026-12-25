@@ -38,3 +38,15 @@ func AliasSpellings(t *testing.T, target string) map[string]string {
 	}
 	return out
 }
+
+// FolderTypedInOtherLetters creates a folder in base and returns its path in
+// other letters where the disk ignores case, and its own path elsewhere.
+func FolderTypedInOtherLetters(t *testing.T, base string) string {
+	t.Helper()
+	folder, typed := filepath.Join(base, "Folder"), filepath.Join(base, "folder")
+	FailErr(t, "create folder", os.Mkdir(folder, 0o700))
+	if _, err := os.Stat(typed); err != nil {
+		return folder
+	}
+	return typed
+}
