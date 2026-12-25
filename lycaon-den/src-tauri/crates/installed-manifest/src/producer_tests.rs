@@ -4,7 +4,7 @@ use std::{io::Cursor, path::Path};
 #[test]
 fn shared_packaging_producer_manifest_is_admitted_and_executables_are_verified() {
     let corpus =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/linux/manifest/testdata");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../packaging/linux/manifest/testdata");
     for architecture in ["x86_64", "aarch64"] {
         let path = corpus.join(format!("{architecture}.json"));
         let raw = std::fs::read(&path).unwrap();

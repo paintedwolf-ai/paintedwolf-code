@@ -16,4 +16,7 @@ libc.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = "0.22"
 glib = "0.22"
-sha2 = "0.11"
+installed-manifest = { path = "../installed-manifest" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+installed-manifest = { path = "../installed-manifest", features = ["fixtures"] }

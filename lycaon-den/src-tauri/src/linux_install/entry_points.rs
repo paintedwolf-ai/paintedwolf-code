@@ -1,7 +1,7 @@
 //! Read-only launcher status: exact package wrapper bytes and executable targets.
 //! This is installation status, not credential or child-process admission.
 
-use crate::sidecar::manifest::Manifest;
+use installed_manifest::Manifest;
 use std::fs::File;
 use std::path::Path;
 

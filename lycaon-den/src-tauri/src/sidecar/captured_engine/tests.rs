@@ -1,5 +1,6 @@
 use super::*;
-use crate::sidecar::manifest::{assert_reader_shares_the_limit, fixture_json, DESKTOP};
+use installed_manifest::fixtures::{assert_reader_shares_the_limit, manifest_json};
+use installed_manifest::DESKTOP;
 use crate::test_support::{build_descriptor_program, TempDir};
 use std::os::unix::fs::PermissionsExt;
 
@@ -27,7 +28,7 @@ fn seal(root: &Path) {
     let (desktop, engine) = (root.join(DESKTOP), root.join(ENGINE));
     let (desktop_bytes, engine_bytes) =
         (std::fs::read(&desktop).unwrap(), std::fs::read(&engine).unwrap());
-    let manifest = fixture_json(
+    let manifest = manifest_json(
         root,
         std::env::consts::ARCH,
         &[(&desktop, &desktop_bytes), (&engine, &engine_bytes)],

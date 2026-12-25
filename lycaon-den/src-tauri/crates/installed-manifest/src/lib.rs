@@ -1,4 +1,5 @@
-//! Linux package and Nix generation manifest validation.
+//! The manifest of a Linux package or Nix generation: its format, its limits, and whether
+//! a program is the one it lists.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -8,9 +9,9 @@ use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-pub(crate) const FORMAT_VERSION: u32 = 2;
-pub(crate) const PACKAGE_NAME: &str = "painted-wolf-code";
-pub(crate) const DESKTOP: &str = "bin/painted-wolf-code";
+const FORMAT_VERSION: u32 = 2;
+const PACKAGE_NAME: &str = "painted-wolf-code";
+pub const DESKTOP: &str = "bin/painted-wolf-code";
 
 /// Packaging refuses to build a manifest beyond these limits.
 #[derive(Deserialize)]
@@ -21,46 +22,46 @@ struct Limits {
 }
 
 static LIMITS: LazyLock<Limits> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../packaging/linux/manifest/limits.json"))
+    serde_json::from_str(include_str!("../../../../../packaging/linux/manifest/limits.json"))
         .expect("the packaged manifest limits are valid")
 });
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Manifest {
-    pub(crate) format_version: u32,
-    pub(crate) package: String,
-    pub(crate) version: String,
-    pub(crate) architecture: String,
-    pub(crate) install_root: PathBuf,
-    pub(crate) executables: Vec<Executable>,
-    pub(crate) payload: Vec<PayloadEntry>,
+pub struct Manifest {
+    pub format_version: u32,
+    pub package: String,
+    pub version: String,
+    pub architecture: String,
+    pub install_root: PathBuf,
+    pub executables: Vec<Executable>,
+    pub payload: Vec<PayloadEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Executable {
-    pub(crate) path: PathBuf,
-    pub(crate) sha256: String,
-    pub(crate) size: u64,
+pub struct Executable {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PayloadEntry {
-    pub(crate) path: String,
-    pub(crate) kind: String,
-    pub(crate) mode: u32,
+pub struct PayloadEntry {
+    pub path: String,
+    pub kind: String,
+    pub mode: u32,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub(crate) sha256: Option<String>,
+    pub sha256: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub(crate) size: Option<u64>,
+    pub size: Option<u64>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub(crate) target: Option<String>,
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerifyError {
+pub enum VerifyError {
     ReadFailed,
     IdentityMismatch,
 }
@@ -74,7 +75,7 @@ impl std::fmt::Display for VerifyError {
     }
 }
 
-pub(crate) fn valid_digest(digest: &str) -> bool {
+fn valid_digest(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -109,7 +110,7 @@ fn resolve_relative(base_dir: &str, target: &str) -> Option<String> {
 
 impl Manifest {
     /// Reads the whole open file, whatever was read from it before.
-    pub(crate) fn from_file(mut file: &File, root: &Path) -> Result<Self, String> {
+    pub fn from_file(mut file: &File, root: &Path) -> Result<Self, String> {
         let unreadable = |error: std::io::Error| format!("manifest unreadable: {error}");
         let metadata = file.metadata().map_err(unreadable)?;
         if !metadata.is_file() {
@@ -237,14 +238,14 @@ impl Manifest {
         Ok(())
     }
 
-    pub(crate) fn executable(&self, path: &Path) -> Option<&Executable> {
+    pub fn executable(&self, path: &Path) -> Option<&Executable> {
         let mut matches = self.executables.iter().filter(|entry| entry.path == path);
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
 
     /// The open file is the program this manifest lists at `path`.
-    pub(crate) fn verify(&self, path: &Path, file: &File) -> Result<&Executable, String> {
+    pub fn verify(&self, path: &Path, file: &File) -> Result<&Executable, String> {
         let expected = self
             .executable(path)
             .ok_or_else(|| format!("manifest does not list {} once", path.display()))?;
@@ -255,7 +256,7 @@ impl Manifest {
     }
 
     /// The manifest describes the program that is running on this computer.
-    pub(crate) fn verify_running(&self, running: &File) -> Result<(), String> {
+    pub fn verify_running(&self, running: &File) -> Result<(), String> {
         if self.architecture != std::env::consts::ARCH {
             return Err(format!("manifest is for {}", self.architecture));
         }
@@ -265,12 +266,12 @@ impl Manifest {
 }
 
 impl Executable {
-    pub(crate) fn verify_file(&self, mut file: &File) -> Result<(), VerifyError> {
+    pub fn verify_file(&self, mut file: &File) -> Result<(), VerifyError> {
         file.rewind().map_err(|_| VerifyError::ReadFailed)?;
         self.verify_reader(file)
     }
 
-    pub(crate) fn verify_reader(&self, mut reader: impl Read) -> Result<(), VerifyError> {
+    pub fn verify_reader(&self, mut reader: impl Read) -> Result<(), VerifyError> {
         let (mut digest, mut size, mut buffer) = (Sha256::new(), 0u64, [0u8; 65536]);
         loop {
             let count = reader.read(&mut buffer).map_err(|_| VerifyError::ReadFailed)?;
@@ -290,82 +291,8 @@ impl Executable {
     }
 }
 
-/// The file list of a released package, in bytes.
-#[cfg(test)]
-const RELEASED_MANIFEST_BYTES: u64 = 6_085_686;
-
-/// Pads the manifest at `path` to a released size, the limit and one byte beyond it, and
-/// checks which of them a reader admits.
-#[cfg(test)]
-pub(crate) fn assert_reader_shares_the_limit(path: &Path, mut admitted: impl FnMut() -> bool) {
-    let raw = std::fs::read(path).unwrap();
-    for (size, expected) in [
-        (RELEASED_MANIFEST_BYTES, true),
-        (LIMITS.max_bytes, true),
-        (LIMITS.max_bytes + 1, false),
-    ] {
-        let mut padded = raw.clone();
-        padded.resize(size as usize, b' ');
-        std::fs::write(path, padded).unwrap();
-        assert_eq!(admitted(), expected, "manifest of {size} bytes");
-    }
-}
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
 
 #[cfg(test)]
-pub(crate) fn fixture_json(
-    root: &Path,
-    architecture: &str,
-    executables: &[(&Path, &[u8])],
-    extra_files: &[(&str, &[u8], u32)],
-) -> serde_json::Value {
-    let mut exec_rows = Vec::new();
-    let mut payload_rows: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let add_parents = |rel: &str, map: &mut BTreeMap<String, serde_json::Value>| {
-        let mut parent = Path::new(rel).parent();
-        while let Some(dir) = parent {
-            let s = dir.to_str().unwrap_or("");
-            if s.is_empty() {
-                break;
-            }
-            map.entry(s.to_string()).or_insert_with(|| {
-                serde_json::json!({"path": s, "kind": "directory", "mode": 0o755, "sha256": null, "size": null, "target": null})
-            });
-            parent = dir.parent();
-        }
-    };
-    for (path, bytes) in executables {
-        let (sha256, size) = (hex::encode(Sha256::digest(bytes)), bytes.len() as u64);
-        exec_rows.push(serde_json::json!({"path": path, "sha256": sha256, "size": size}));
-        if let Ok(rel) = path.strip_prefix(root) {
-            let rel_str = rel.to_str().unwrap().replace('\\', "/");
-            add_parents(&rel_str, &mut payload_rows);
-            payload_rows.insert(
-                rel_str.clone(),
-                serde_json::json!({"path": rel_str, "kind": "file", "mode": 0o755, "sha256": sha256, "size": size, "target": null}),
-            );
-        }
-    }
-    for (rel_str, bytes, mode) in extra_files {
-        add_parents(rel_str, &mut payload_rows);
-        let sha256 = hex::encode(Sha256::digest(bytes));
-        payload_rows.insert(
-            (*rel_str).to_string(),
-            serde_json::json!({"path": rel_str, "kind": "file", "mode": mode, "sha256": sha256, "size": bytes.len() as u64, "target": null}),
-        );
-    }
-    if payload_rows.is_empty() {
-        payload_rows.insert(
-            "bin".to_string(),
-            serde_json::json!({"path": "bin", "kind": "directory", "mode": 0o755, "sha256": null, "size": null, "target": null}),
-        );
-    }
-    let payload: Vec<_> = payload_rows.into_values().collect();
-    serde_json::json!({
-        "format_version": FORMAT_VERSION, "package": PACKAGE_NAME, "version": "1.0.2",
-        "architecture": architecture, "install_root": root, "executables": exec_rows, "payload": payload
-    })
-}
-
-#[cfg(test)]
-#[path = "manifest_producer_tests.rs"]
-mod producer_contract_tests;
+mod producer_tests;

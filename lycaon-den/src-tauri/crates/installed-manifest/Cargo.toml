@@ -1,0 +1,17 @@
+[package]
+name = "installed-manifest"
+version = "0.1.0"
+description = "Reads the manifest of the installed Linux package within the limits packaging builds it to"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[features]
+# Manifests for the tests of the programs that read one.
+fixtures = []
+
+[dependencies]
+hex = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"

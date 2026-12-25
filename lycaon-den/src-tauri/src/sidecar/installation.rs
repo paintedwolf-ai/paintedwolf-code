@@ -2,7 +2,7 @@
 //! Unprotected native packages refuse fresh child work when package replacement
 //! changes the running desktop's installation.
 
-use super::manifest::{Manifest, DESKTOP};
+use installed_manifest::{Manifest, DESKTOP};
 use super::SidecarStartError;
 use crate::linux_install::{Ownership, QueryReason};
 use std::fs::File;
@@ -137,7 +137,7 @@ fn verify_running(root: &Path, running: &File) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidecar::manifest::{assert_reader_shares_the_limit, fixture_json};
+    use installed_manifest::fixtures::{assert_reader_shares_the_limit, manifest_json};
     use crate::test_support::TempDir;
     use std::path::PathBuf;
 
@@ -170,7 +170,7 @@ mod tests {
 
     fn manifest_for(root: &Path, image: &[u8]) -> serde_json::Value {
         let desktop = root.join(DESKTOP);
-        fixture_json(root, std::env::consts::ARCH, &[(&desktop, image)], &[])
+        manifest_json(root, std::env::consts::ARCH, &[(&desktop, image)], &[])
     }
 
     fn write_manifest(root: &Path, manifest: &serde_json::Value) {

@@ -1,7 +1,7 @@
 //! The immutable package that contains this process. These facts describe
 //! layout; only the identity service's administrator-selected manifest is trust.
 
-use crate::sidecar::manifest::{Manifest, VerifyError};
+use installed_manifest::{Manifest, VerifyError};
 use serde::Deserialize;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

@@ -1,6 +1,6 @@
 //! Auxiliary children execute a retained engine from the running desktop generation.
 use super::installation::Refusal;
-use super::manifest::{Executable, Manifest};
+use installed_manifest::{Executable, Manifest};
 use crate::installation_mode::InstallationMode;
 use std::fs::{File, Metadata};
 use std::os::fd::AsRawFd;

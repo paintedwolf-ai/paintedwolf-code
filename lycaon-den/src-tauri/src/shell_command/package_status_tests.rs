@@ -26,7 +26,7 @@ fn stage() -> (TempDir, InstallLocation) {
         .map(|(path, bytes)| (path.as_path(), bytes.as_slice()))
         .collect();
     let manifest =
-        crate::sidecar::manifest::fixture_json(&root, std::env::consts::ARCH, &refs, &[]);
+        installed_manifest::fixtures::manifest_json(&root, std::env::consts::ARCH, &refs, &[]);
     fs::write(root.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
     (directory, InstallLocation { bin_dir, managed_by_package: true, mode: InstallationMode::Package { root } })
 }
@@ -46,7 +46,7 @@ fn status_accepts_exact_package_wrappers_without_bundle_links() {
 fn every_manifest_size_the_package_may_have_is_admitted() {
     let (directory, location) = stage();
     let manifest = directory.path().join("opt/manifest.json");
-    crate::sidecar::manifest::assert_reader_shares_the_limit(&manifest, || {
+    installed_manifest::fixtures::assert_reader_shares_the_limit(&manifest, || {
         status_with(&location, Err("no bundle".into())).installed
     });
 }

@@ -1,85 +1,22 @@
-use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use installed_manifest::Manifest;
 use std::{
-    collections::BTreeSet,
     fs::{File, OpenOptions},
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::{Component, Path},
+    path::Path,
 };
 const NAME: &str = "pw-desktop-settings";
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    format_version: u8,
-    package: String,
-    version: String,
-    architecture: String,
-    install_root: String,
-    executables: Vec<Entry>,
-    payload: Vec<PayloadEntry>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    path: String,
-    sha256: String,
-    size: u64,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PayloadEntry {
-    path: String,
-    kind: String,
-    mode: u32,
-    #[serde(deserialize_with = "Option::deserialize")]
-    sha256: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    size: Option<u64>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    target: Option<String>,
-}
 pub(super) struct Image {
     file: File,
 }
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "desktop settings image is not its installed manifest identity")
 }
-fn valid_digest(digest: &str) -> bool {
-    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+fn refused(cause: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, cause)
 }
-fn clean_relative(path: &str) -> bool {
-    !path.is_empty() && path != "manifest.json" && !path.starts_with('/') && !path.ends_with('/') && !path.contains("//")
-        && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
-}
-fn verify_payload(payload: &[PayloadEntry], expected: &Entry) -> io::Result<()> {
-    if payload.is_empty() {
-        return Err(invalid());
-    }
-    let (mut seen, mut has_bin_dir, mut matched) = (BTreeSet::new(), false, false);
-    let observer_path = format!("bin/{NAME}");
-    for item in payload {
-        if !clean_relative(&item.path) || !seen.insert(item.path.as_str()) || item.mode > 0o777 || (item.kind != "symlink" && item.mode & 0o022 != 0) {
-            return Err(invalid());
-        }
-        let valid = match item.kind.as_str() {
-            "file" => item.sha256.as_deref().is_some_and(valid_digest) && item.size.is_some() && item.target.is_none(),
-            "directory" => item.mode & 0o500 == 0o500 && item.sha256.is_none() && item.size.is_none() && item.target.is_none(),
-            "symlink" => item.mode == 0o777 && item.sha256.is_none() && item.size.is_none() && item.target.as_deref().is_some_and(|t| !t.is_empty() && !t.starts_with('/')),
-            _ => false,
-        };
-        if !valid {
-            return Err(invalid());
-        }
-        has_bin_dir |= item.path == "bin" && item.kind == "directory";
-        if item.path == observer_path {
-            if item.kind != "file" || item.mode & 0o111 == 0 || item.sha256.as_deref() != Some(expected.sha256.as_str()) || item.size != Some(expected.size) {
-                return Err(invalid());
-            }
-            matched = true;
-        }
-    }
-    (has_bin_dir && matched).then_some(()).ok_or_else(invalid)
+fn open_unfollowed(path: &Path) -> io::Result<File> {
+    OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
 }
 fn secure(path: &Path, anchor: &Path, owner: u32) -> io::Result<()> {
     if !path.starts_with(anchor) {
@@ -107,42 +44,18 @@ impl Image {
         secure(&path, anchor, owner)?;
         let manifest_path = root.join("manifest.json");
         secure(&manifest_path, anchor, owner)?;
-        let mut raw = Vec::new();
-        let manifest_file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(manifest_path)?;
-        if !manifest_file.metadata()?.is_file() {
-            return Err(invalid());
+        let manifest = Manifest::from_file(&open_unfollowed(&manifest_path)?, root).map_err(refused)?;
+        if manifest.architecture != std::env::consts::ARCH {
+            return Err(refused(format!("manifest is for {}", manifest.architecture)));
         }
-        const MANIFEST_LIMIT: usize = 16 << 20;
-        manifest_file.take((MANIFEST_LIMIT as u64) + 1).read_to_end(&mut raw)?;
-        if raw.len() > MANIFEST_LIMIT {
-            return Err(invalid());
-        }
-        let manifest: Manifest = serde_json::from_slice(&raw)?;
-        if manifest.format_version != 2
-            || manifest.package != "painted-wolf-code"
-            || manifest.version.is_empty()
-            || manifest.architecture != std::env::consts::ARCH
-            || Path::new(&manifest.install_root) != root
-            || manifest.executables.is_empty()
-            || manifest.executables.len() > 8192
-        {
-            return Err(invalid());
-        }
-        let entries: Vec<_> = manifest.executables.iter().filter(|entry| Path::new(&entry.path) == path).collect();
-        if entries.len() != 1 || !valid_digest(&entries[0].sha256) {
-            return Err(invalid());
-        }
-        let expected = entries[0];
-        verify_payload(&manifest.payload, expected)?;
-        let mut file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+        let expected = manifest.executable(&path).ok_or_else(invalid)?;
+        let file = open_unfollowed(&path)?;
         let before = file.metadata()?;
         if !before.is_file() || before.mode() & 0o111 == 0 || before.mode() & 0o6022 != 0 || before.len() != expected.size || before.len() > 16 << 20 {
             return Err(invalid());
         }
-        let mut hasher = Sha256::new();
         let mut header = [0u8; 20];
-        file.read_exact(&mut header)?;
-        hasher.update(header);
+        (&file).read_exact(&mut header)?;
         let machine = match std::env::consts::ARCH {
             "x86_64" => 62u16,
             "aarch64" => 183,
@@ -151,19 +64,10 @@ impl Image {
         if &header[..4] != b"\x7fELF" || header[4] != 2 || header[5] != 1 || u16::from_le_bytes([header[18], header[19]]) != machine {
             return Err(invalid());
         }
-        let mut chunk = [0u8; 65536];
-        loop {
-            let count = file.read(&mut chunk)?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&chunk[..count]);
-        }
+        manifest.verify(&path, &file).map_err(refused)?;
         let after = file.metadata()?;
-        let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        if digest != expected.sha256
-            || (before.dev(), before.ino(), before.len(), before.mtime(), before.mtime_nsec())
-                != (after.dev(), after.ino(), after.len(), after.mtime(), after.mtime_nsec())
+        if (before.dev(), before.ino(), before.len(), before.mtime(), before.mtime_nsec())
+            != (after.dev(), after.ino(), after.len(), after.mtime(), after.mtime_nsec())
         {
             return Err(invalid());
         }
@@ -178,6 +82,7 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use installed_manifest::fixtures::{assert_reader_shares_the_limit, manifest_json};
     use serde_json::{json, Value};
     use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 
@@ -185,8 +90,7 @@ mod tests {
         base: PathBuf,
         root: PathBuf,
         shell: PathBuf,
-        sha256: String,
-        size: usize,
+        elf: [u8; 64],
         uid: u32,
     }
     impl Fixture {
@@ -211,25 +115,13 @@ mod tests {
             let observer = bin.join(NAME);
             std::fs::write(&observer, elf).unwrap();
             std::fs::set_permissions(&observer, Permissions::from_mode(0o755)).unwrap();
-            let sha256 = Sha256::digest(elf).iter().map(|b| format!("{b:02x}")).collect();
-            let fixture = Self { base, root, shell, sha256, size: elf.len(), uid: unsafe { libc::geteuid() } };
+            let fixture = Self { base, root, shell, elf, uid: unsafe { libc::geteuid() } };
             fixture.write_manifest(&fixture.manifest_v2());
             fixture
         }
         fn manifest_v2(&self) -> Value {
-            let observer_abs = self.root.join("bin").join(NAME);
-            json!({
-                "format_version": 2,
-                "package": "painted-wolf-code",
-                "version": "1.2.3",
-                "architecture": std::env::consts::ARCH,
-                "install_root": self.root.to_string_lossy(),
-                "executables": [{"path": observer_abs.to_string_lossy(), "sha256": self.sha256, "size": self.size}],
-                "payload": [
-                    {"path": "bin", "kind": "directory", "mode": 0o755, "sha256": null, "size": null, "target": null},
-                    {"path": format!("bin/{NAME}"), "kind": "file", "mode": 0o755, "sha256": self.sha256, "size": self.size, "target": null}
-                ]
-            })
+            let observer = self.root.join("bin").join(NAME);
+            manifest_json(&self.root, std::env::consts::ARCH, &[(&observer, &self.elf)], &[])
         }
         fn write_manifest(&self, value: &Value) {
             let path = self.root.join("manifest.json");
@@ -285,6 +177,12 @@ mod tests {
             fixture.write_manifest(&bad);
             assert_eq!(fixture.open().err().map(|e| e.kind()), Some(io::ErrorKind::InvalidData), "{rows}");
         }
+    }
+
+    #[test]
+    fn every_manifest_size_the_package_may_have_is_admitted() {
+        let fixture = Fixture::new();
+        assert_reader_shares_the_limit(&fixture.root.join("manifest.json"), || fixture.open().is_ok());
     }
 
     #[test]
