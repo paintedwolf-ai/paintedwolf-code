@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-// CopyTreeRecorder receives callbacks as CopyTreeExactRecorded writes entries
-// into destination, so callers can persist a host-owned record of complete and
+// CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
+// destination, so callers can persist a host-owned record of complete and
 // in-progress writes.
 type CopyTreeRecorder struct {
 	OnRootCreated func(stageID string) error
