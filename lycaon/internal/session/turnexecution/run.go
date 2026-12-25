@@ -166,15 +166,18 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		}
 	}()
 	finishPromptRegistered = true
+	if runnable != nil {
+		if err := m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in); err != nil {
+			return nil, err
+		}
+		return nil, runnable
+	}
 	openingMessageID, err := m.Instructions.Apply(ctx, id, in)
 	if err != nil {
 		return nil, err
 	}
 	if newUserTurn {
 		m.Clocks.Anchor(ctx, id, openingMessageID)
-	}
-	if runnable != nil {
-		return nil, runnable
 	}
 	if err := m.turnStore.CheckpointTurn(ctx, turnExecution.Turn.ID, turnExecution.Attempt.ID, store.TurnPhaseModel, "{}"); err != nil {
 		return nil, err
