@@ -1883,6 +1883,18 @@
       "emit": "guard:overlay_promote_syntax",
       "summary": "The worker overlay was not promoted because validation of {{ paintedwolf.path }} did not succeed."
     },
+    "OVERLAY_PROMOTE_TARGET_MISMATCH": {
+      "branch_instruction": "Branch on Code; do not retry landing into a mismatched workspace",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was kept pending because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %} does not match this chat's current workspace{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+    },
+    "OVERLAY_PROMOTE_TARGET_UNAVAILABLE": {
+      "branch_instruction": "Branch on Code; restore the target folder before retrying or dispose of the result",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was kept pending because target folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %} is {% if paintedwolf.root_status %}{{ paintedwolf.root_status }}{% else %}unavailable{% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}."
+    },
     "OVERLAY_REBASE_CONFLICT": {
       "branch_instruction": "Branch on Code; resolve every conflicting path, instruct the child worker, or reject the child before promoting",
       "category": "recoverable",

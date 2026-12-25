@@ -351,6 +351,8 @@ var stock = map[string]Code{
 	"OVERLAY_PROMOTE_SESSION_MISMATCH":                 {"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_PROMOTE_SPILL":                            {"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY":                 {"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY", api.ToolResultUiVisibilityBenign},
+	"OVERLAY_PROMOTE_TARGET_MISMATCH":                  {"OVERLAY_PROMOTE_TARGET_MISMATCH", api.ToolResultUiVisibilityBenign},
+	"OVERLAY_PROMOTE_TARGET_UNAVAILABLE":               {"OVERLAY_PROMOTE_TARGET_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_REBASE_CONFLICT":                          {"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_REJECT_WORKER_WORKING":                    {"OVERLAY_REJECT_WORKER_WORKING", api.ToolResultUiVisibilityBenign},
 	"PAGE_CAP_REACHED":                                 {"PAGE_CAP_REACHED", api.ToolResultUiVisibilityBenign},
