@@ -2568,37 +2568,6 @@ func (q *Queries) SetLiveWorkerJobMergeStatus(ctx context.Context, arg SetLiveWo
 	return result.RowsAffected()
 }
 
-const settleWorkerJobKeptInWorkspace = `-- name: SettleWorkerJobKeptInWorkspace :execrows
-UPDATE worker_jobs
-SET merge_status = CASE WHEN CAST(?1 AS TEXT) != '' THEN 'pending' ELSE merge_status END,
-    workspace_relpath = CASE WHEN CAST(?1 AS TEXT) != '' THEN workspace_relpath ELSE NULL END
-WHERE id = ?2 AND workspace_relpath IS NOT NULL
-  AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
-  AND NOT EXISTS (
-    SELECT 1 FROM worker_jobs AS live
-    WHERE live.workspace_relpath = worker_jobs.workspace_relpath AND live.status NOT IN (
-        -- codegen:WorkerStatus.terminal:start
-        'complete', 'failed', 'canceled'
-        -- codegen:WorkerStatus.terminal:end
-    )
-  )
-`
-
-type SettleWorkerJobKeptInWorkspaceParams struct {
-	KeptCheckpoint string `json:"kept_checkpoint"`
-	ID             string `json:"id"`
-}
-
-// A later checkpoint keeps such changes pending under their result; without
-// changes the workspace is given up.
-func (q *Queries) SettleWorkerJobKeptInWorkspace(ctx context.Context, arg SettleWorkerJobKeptInWorkspaceParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, settleWorkerJobKeptInWorkspace, arg.KeptCheckpoint, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const setWorkerJobChildSession = `-- name: SetWorkerJobChildSession :exec
 UPDATE worker_jobs SET child_session_id = ? WHERE id = ?
 `
@@ -2711,6 +2680,37 @@ type SetWorkerJobWorkspaceParams struct {
 // A losing claim returns zero rows.
 func (q *Queries) SetWorkerJobWorkspace(ctx context.Context, arg SetWorkerJobWorkspaceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setWorkerJobWorkspace, arg.WorkspaceRelpath, arg.WorkspaceBaselineID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const settleWorkerJobKeptInWorkspace = `-- name: SettleWorkerJobKeptInWorkspace :execrows
+UPDATE worker_jobs
+SET merge_status = CASE WHEN CAST(?1 AS TEXT) != '' THEN 'pending' ELSE merge_status END,
+    workspace_relpath = CASE WHEN CAST(?1 AS TEXT) != '' THEN workspace_relpath ELSE NULL END
+WHERE id = ?2 AND workspace_relpath IS NOT NULL
+  AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = worker_jobs.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+`
+
+type SettleWorkerJobKeptInWorkspaceParams struct {
+	KeptCheckpoint string `json:"kept_checkpoint"`
+	ID             string `json:"id"`
+}
+
+// A later checkpoint keeps such changes pending under their result; without
+// changes the workspace is given up.
+func (q *Queries) SettleWorkerJobKeptInWorkspace(ctx context.Context, arg SettleWorkerJobKeptInWorkspaceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleWorkerJobKeptInWorkspace, arg.KeptCheckpoint, arg.ID)
 	if err != nil {
 		return 0, err
 	}
