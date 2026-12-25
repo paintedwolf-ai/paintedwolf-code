@@ -280,10 +280,10 @@ func TestOnDemandSyntaxRepeatableAndConcurrent(t *testing.T) {
 func TestFileRefsGuardedASTLoading(t *testing.T) {
 	t.Parallel()
 	tree := map[string]string{
-		"lycaon/internal/door/door.go": "package door\n\nimport \"os\"\n\nfunc Exit(code int) { os.Exit(code) }\nfunc Local() { Exit(0) }\n",
-		"lycaon/internal/app/clean.go": "package app\n\nfunc clean() {}\n",
+		"lycaon/internal/door/door.go":      "package door\n\nimport \"os\"\n\nfunc Exit(code int) { os.Exit(code) }\nfunc Local() { Exit(0) }\n",
+		"lycaon/internal/app/clean.go":      "package app\n\nfunc clean() {}\n",
 		"lycaon/internal/app/os_no_exit.go": "package app\n\nimport \"os\"\n\nfunc cwd() (string, error) { return os.Getwd() }\n",
-		"lycaon/internal/app/hit.go":   "package app\n\nimport \"os\"\n\nfunc stop() { os.Exit(1) }\n",
+		"lycaon/internal/app/hit.go":        "package app\n\nimport \"os\"\n\nfunc stop() { os.Exit(1) }\n",
 	}
 
 	t.Run("skips non-importing and non-matching files without parsing AST", func(t *testing.T) {
