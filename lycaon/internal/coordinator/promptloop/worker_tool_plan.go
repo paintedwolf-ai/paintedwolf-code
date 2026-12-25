@@ -197,7 +197,10 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
-	rootCount := l.projectRootCount(ctx, sess)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return out, err
+	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
 		return out, fmt.Errorf("compile coordinator tool surface %q: %w", surfaceID, err)
