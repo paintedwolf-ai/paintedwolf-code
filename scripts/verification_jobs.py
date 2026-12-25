@@ -14,9 +14,9 @@ import uuid
 
 from artifact_paths import artifact_root
 from verification_lifecycle.digest import deliver, job_digest
-from verification_lifecycle.provenance import historical_evidence_record
+from verification_lifecycle.provenance import historical_evidence_record, request_selection
 from verification_plan import EXIT_UNVERIFIED, outcome_exit
-from verification_state import read_json, read_optional, write_json
+from verification_state import read_json, read_state, write_json
 
 
 def job_directory(root, job_id):
@@ -77,7 +77,22 @@ def submit(root, binary, arguments, script, callback=None):
     return 0
 
 
-def supervise(directory, binary, root, arguments, script, lock_file):
+def _project_evidence(evidence_path, names, arguments):
+    fallback_names = list(names) if names else ["check-fast"]
+    fallback_selection = request_selection(arguments)
+    raw = read_state(evidence_path)
+    raw_names = raw.get("names")
+    raw_selection = raw.get("selection")
+    return historical_evidence_record(
+        raw_names if isinstance(raw_names, list) and raw_names and all(isinstance(n, str) for n in raw_names) else fallback_names,
+        raw_selection if isinstance(raw_selection, list) and all(isinstance(s, str) for s in raw_selection) else fallback_selection,
+        source_commit=raw["source_commit"] if isinstance(raw.get("source_commit"), str) and raw["source_commit"] else None,
+        source_tree=raw["source_tree"] if isinstance(raw.get("source_tree"), str) and raw["source_tree"] else None,
+        receipt=raw["receipt"] if isinstance(raw.get("receipt"), str) and raw["receipt"] else None,
+    )
+
+
+def supervise(directory, binary, root, arguments, script, lock_file, names=None):
     directory = Path(directory)
     with (directory / "completion.lock").open("a+") as completion:
         lock_file(completion)
@@ -102,15 +117,11 @@ def supervise(directory, binary, root, arguments, script, lock_file):
                 code = 130
             except OSError as failure:
                 error = str(failure)
-            sep = arguments.index("--") if "--" in arguments else len(arguments)
-            names = [a for a in arguments[:sep] if not a.startswith("-") and "=" not in a] or ["check-fast"]
-            selection = arguments[sep + 1:] if sep < len(arguments) else []
-            evidence = read_optional(evidence_path)
-            if not isinstance(evidence, dict):
-                evidence = historical_evidence_record(names, selection)
-            result = {"job_id": directory.name, "state": "completed" if error is None else "unverified",
+            evidence = _project_evidence(evidence_path, names, arguments)
+            result = {**evidence, "job_id": directory.name,
+                      "state": "completed" if error is None else "unverified",
                       "exit_code": code if code >= 0 else 128 - code,
-                      "finished_at": time.time(), "log": str(directory / "output.log"), **evidence}
+                      "finished_at": time.time(), "log": str(directory / "output.log")}
             if error:
                 result["reason"] = error
             write_json(directory / "result.json", result)

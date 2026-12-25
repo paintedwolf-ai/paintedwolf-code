@@ -672,7 +672,8 @@ def main():
     if args.action == "job-supervise":
         from verification_jobs import supervise
         directory, binary, root, *arguments = command
-        return supervise(directory, binary, root, arguments, str(Path(__file__).resolve()), lock_file)
+        return supervise(directory, binary, root, arguments, str(Path(__file__).resolve()), lock_file,
+                         task_names(arguments))
     if args.action == "holding":
         return 0 if queue.inherited() else 1
     if args.action == "pause":
