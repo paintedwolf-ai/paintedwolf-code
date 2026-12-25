@@ -388,7 +388,7 @@ class MemoryAdmissionTests(unittest.TestCase):
                 "a.resource": None, "c.resource": None, "c-inv.lease": None,
             }}),
         ]
-        with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+        with patch("verification_resources.capacity"):
             projected = replay(lines)
         self.assertEqual(projected["c-inv"]["wait"], 4.0)
         self.assertEqual(projected["c-inv"]["first_blocker"]["kind"], "memory")

@@ -14,7 +14,7 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history, read_memory_peaks
 from verification_plan import compatibility, outcome_exit
-from verification_resources import blocked_reason, foreground_git_environment, order_of
+from verification_resources import foreground_git_environment, order_of
 from verification_lifecycle.admission import (
     DEFAULT_MAX_ACTIVE_BATCHES,
     MAX_REQUESTS,

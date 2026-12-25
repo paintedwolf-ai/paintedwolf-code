@@ -95,7 +95,7 @@ class QueueReplayTests(unittest.TestCase):
                       (6, {"r.resource": dict(work, state="running", started_at=6)}),
                       (7, {"c.lease": request("c", "pending", 7)}),
                       (8, {"r.resource": None, "a.lease": None, "b.lease": None, "group.lease": None}))
-        with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+        with patch("verification_resources.capacity"):
             in_process = replay(lines)
         self.assertEqual({t for t, row in in_process.items() if row["wait"] is not None}, {"a", "b"})
         with tempfile.TemporaryDirectory() as directory:
@@ -151,7 +151,7 @@ class QueueReplayTests(unittest.TestCase):
                               (4, {"r.resource": dict(busy, workers=remaining)}),
                               (5, {"q.resource": dict(work, state="running", started_at=5, workers=2)}),
                               (6, {}))
-                with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+                with patch("verification_resources.capacity"):
                     projected = replay(lines)
                 self.assertEqual(projected["b"]["wait"] is not None, admitted)
 

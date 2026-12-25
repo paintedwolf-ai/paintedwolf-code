@@ -740,17 +740,18 @@ class Executor:
         if code == 0 and "started_at" in result and unscoped(first):
             elapsed = (result["finished_at"] - result["started_at"]) + (prior["elapsed"] if prior is not None else 0.0)
             record_duration(self.queue, result["names"], elapsed)
-            if job["reservation"].peak_rss_mib is not None:
+            peak_rss = getattr(job["reservation"], "peak_rss_mib", None)
+            if peak_rss is not None:
                 record_memory_peak(
                     self.queue, ", ".join(result["names"]), sys.platform,
-                    result["workers"], job["reservation"].peak_rss_mib,
+                    result["workers"], peak_rss,
                 )
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
             write_json(self.directory / "stages.json", self.stages)
             return
         cache = self.cache.setdefault(key, {})
-        unschedulable_reason = job["reservation"].unschedulable_reason
+        unschedulable_reason = getattr(job["reservation"], "unschedulable_reason", None)
         if unschedulable_reason:
             if first["kind"] == "task":
                 cache["task"] = {"status": "unverified", "exit_code": 2, "stage_id": stage_id,

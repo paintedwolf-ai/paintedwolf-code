@@ -414,7 +414,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         header, _, _, _, pressure = read_trace_full(lines)
         self.assertEqual(header["batch_limit"], 8)
         self.assertEqual(pressure, [(1.0, {"available_memory_mib": 16384})])
-        with patch("verification_resources.capacity"), patch("verification_batch.blocked_reason"):
+        with patch("verification_resources.capacity"):
             projected = replay(lines)
         self.assertEqual(sorted(projected.keys()), ["a", "b"])
         for ticket in ("a", "b"):
