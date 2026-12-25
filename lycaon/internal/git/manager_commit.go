@@ -11,16 +11,17 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-// GitCommitOpts selects the message, staged paths, signing, and whether to replace HEAD.
+// GitCommitOpts selects the message, content, signing, and whether to replace HEAD.
 type GitCommitOpts struct {
-	Message    string
-	Paths      []string
-	StagedOnly bool
-	Amend      bool
+	Message string
+	// Paths limits the commit to these files; empty means every change.
+	Paths []string
+	Amend bool
 	// Sign explicitly requests a cryptographic commit signature using the
 	// user's configured signing identity. Defaults to false (unsigned).
 	Sign bool
@@ -57,7 +58,7 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 			paths = append(paths, path)
 		}
 	}
-	if len(paths) == 0 && (opts.Amend || opts.StagedOnly) {
+	if len(paths) == 0 && opts.Amend {
 		hash, err = createCommit(effect, dir, commitArgs(opts), hermeticOpts(0), opts)
 	} else {
 		hash, err = m.commitFiles(effect, dir, opts, paths)
@@ -73,6 +74,11 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 // that is made always gets its index, at the next start if need be: otherwise
 // its files would stand staged to be reverted.
 func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts GitCommitOpts, paths []string) (hash string, err error) {
+	if len(paths) > 0 {
+		if err := checkPartialCommit(dir); err != nil {
+			return "", err
+		}
+	}
 	scratch, err := gitexec.MakeScratch(effect, "git-commit-index-*")
 	if err != nil {
 		return "", err
@@ -148,7 +154,6 @@ func createCommit(effect gitstate.Effect, dir string, args []string, run gitexec
 	run.Identity = &identity
 	run.HostSign = opts.Sign
 	out, code, err := gitexec.Change(effect, dir, args, run)
-
 	if err != nil {
 		return "", err
 	}
@@ -156,6 +161,26 @@ func createCommit(effect gitstate.Effect, dir string, args []string, run gitexec
 		return "", NewCommitFailed(out, code)
 	}
 	return ReadHeadSHA(dir)
+}
+
+// checkPartialCommit refuses, as Git does, to conclude a merge or a picked
+// commit with only some of its files: the history would claim the rest as well.
+func checkPartialCommit(dir string) error {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return ErrNotRepository
+	}
+	for name, refusal := range map[string]error{
+		"MERGE_HEAD":       operationRefusal("merge_in_progress"),
+		"CHERRY_PICK_HEAD": operationRefusal("operation_in_progress", "cherry-pick"),
+	} {
+		if _, err := os.Lstat(filepath.Join(repo.GitDir, name)); err == nil {
+			return refusal
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // stageSelected prepares the commit in a private index seeded from HEAD, so
@@ -221,14 +246,17 @@ func indexHasPath(index operationIndex, path string) bool {
 	return false
 }
 
-// A message-only amend keeps HEAD's tree rather than the live index.
+// An amend that names no content changes the message only and keeps HEAD's tree.
 func commitArgs(opts GitCommitOpts) []string {
 	args := []string{"commit", "-m", opts.Message}
 	if opts.Sign {
 		args = append(args, "-S")
 	}
 	if opts.Amend {
-		args = append(args, "--amend", "--only")
+		args = append(args, "--amend")
+		if len(opts.Paths) == 0 {
+			args = append(args, "--only")
+		}
 	}
 	return args
 }

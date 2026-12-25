@@ -475,3 +475,43 @@ func TestAnUnrecordedChangeIsStillReportedAsMade(t *testing.T) {
 		})
 	}
 }
+
+// While a merge or a pick is open, commit -a concludes it with everything it
+// brought, and a commit of single files is refused.
+func TestCommitDuringAnOpenMergeOrPickKeepsWhatItBrought(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"merge", "cherry-pick"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "--hard", "HEAD")
+			h.git("clean", "-fd")
+			h.git("switch", "-c", "incoming")
+			h.write("a.txt", "incoming line\n")
+			h.write("incoming.txt", "incoming\n")
+			h.git("add", "--all")
+			h.git("commit", "-q", "-m", "incoming change")
+			h.git("switch", "main")
+			h.write("a.txt", "main line\n")
+			h.git("commit", "-q", "-a", "-m", "main change")
+			if r := h.exec("git", command, "incoming"); r.result.Status == 0 {
+				t.Fatalf("%s did not conflict: %+v", command, r.result)
+			}
+			h.write("a.txt", "resolved line\n")
+			head := h.git("rev-parse", "HEAD")
+			chosen := h.exec("git", "commit", "-m", "chosen", "--", "a.txt")
+			if chosen.result.StopCode != policycode.GitOperationPrecondition || h.git("rev-parse", "HEAD") != head {
+				t.Fatalf("commit one file: %+v %v", chosen.result, chosen.err)
+			}
+			if all := h.exec("git", "commit", "-a", "-m", "concluded"); all.err != nil || all.result.Status != 0 {
+				t.Fatalf("commit -a: %+v %v %s", all.result, all.err, all.stderr)
+			}
+			if got := h.git("show", "HEAD:a.txt") + h.git("show", "HEAD:incoming.txt"); got != "resolved line\nincoming\n" {
+				t.Fatalf("concluded with %q", got)
+			}
+			if left := strings.TrimSpace(h.git("status", "--porcelain")); left != "" {
+				t.Fatalf("left behind: %s", left)
+			}
+		})
+	}
+}

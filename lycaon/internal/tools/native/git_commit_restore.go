@@ -146,7 +146,7 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 	hash, err := m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	if err != nil {
-		return hash, staging, err
+		return hash, staging, preconditionReject(err, "git_commit")
 	}
 	return hash, staging, finish()
 }
