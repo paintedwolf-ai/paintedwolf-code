@@ -48,21 +48,21 @@ func TestBranchRootScopeAcrossRemovalAndEviction(t *testing.T) {
 					privateGit, err := workspace.OpenPrivateGit(branches)
 					testutil.FailErr(t, "open private git", err)
 					coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
-						StateRoot:   enginepaths.WorkerRecoveryRootUnder(state),
-						JournalRoot: enginepaths.WorkerJournalsRootUnder(state),
-						PrivateGit:  privateGit,
+						RootDir:    enginepaths.WorkerRecoveryRootUnder(state),
+						GitStore:   privateGit.Store(),
+						GitManager: privateGit,
 					})
 					testutil.FailErr(t, "new coordinator", err)
 					var moved []*recovery.InterruptedWorkingRecord
 					mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).
 						WithPrivateGit(privateGit).
-						WithRecovery(coord).
-						WithWorkMoved(func(_ context.Context, _ string, rec *recovery.InterruptedWorkingRecord) error {
-							if rec != nil {
-								moved = append(moved, rec)
-							}
-							return nil
-						})
+						WithRecovery(coord)
+					mgr.ReportMovedWork(func(_ context.Context, _ string, rec *recovery.InterruptedWorkingRecord) error {
+						if rec != nil {
+							moved = append(moved, rec)
+						}
+						return nil
+					})
 					t.Cleanup(mgr.GiveUpBranchRoot)
 
 					binding, err := mgr.CreateWorkerWorkspaceMultiRoot(t.Context(), sources, "job-scope")
@@ -96,8 +96,8 @@ func TestBranchRootScopeAcrossRemovalAndEviction(t *testing.T) {
 							rel, err := filepath.Rel(binding.Root, extraPath)
 							testutil.FailErr(t, "rel", err)
 							for _, candidate := range []string{
-								filepath.Join(rec.SnapshotDir, rel),
-								filepath.Join(rec.SnapshotDir, "root-a", rel),
+								filepath.Join(rec.QuarantineDir, rel),
+								filepath.Join(rec.QuarantineDir, "root-a", rel),
 							} {
 								if _, err := os.Stat(candidate); err == nil {
 									found = true

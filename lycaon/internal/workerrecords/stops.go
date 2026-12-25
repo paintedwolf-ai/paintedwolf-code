@@ -90,7 +90,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, op Op, workerID, r
 		WorkerID string `json:"worker_id"`
 		Reason   string `json:"reason"`
 	}{WorkerID: strings.TrimSpace(workerID), Reason: strings.TrimSpace(reason)}
-	rec, err := runOp(s, ctx, actor, op, "request_stop", req, func(q *db.Queries, _ *sql.Tx) (StopReceipt, error) {
+	rec, err := run(ctx, s, actor, op, "request_stop", req, func(q *db.Queries, _ *sql.Tx) (StopReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return StopReceipt{}, err
