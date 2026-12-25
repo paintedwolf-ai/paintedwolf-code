@@ -14754,7 +14754,12 @@ export interface components {
             documents: number;
             sessions: number;
             workers: number;
+            /** @description Changes of workers that were neither merged nor rejected, however the worker ended. */
             overlays: number;
+            /** @description How many of the overlays come from a worker that failed. */
+            failed_overlays?: number;
+            /** @description How many of the overlays come from a worker that was stopped. */
+            canceled_overlays?: number;
             /** @description Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are. */
             merged_files?: string[];
             /** @description Running background commands that kept the folder or project. */

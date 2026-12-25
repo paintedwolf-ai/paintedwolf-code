@@ -37872,6 +37872,15 @@ components:
         overlays:
           type: integer
           minimum: 0
+          description: Changes of workers that were neither merged nor rejected, however the worker ended.
+        failed_overlays:
+          type: integer
+          minimum: 0
+          description: How many of the overlays come from a worker that failed.
+        canceled_overlays:
+          type: integer
+          minimum: 0
+          description: How many of the overlays come from a worker that was stopped.
         merged_files:
           type: array
           description: Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.

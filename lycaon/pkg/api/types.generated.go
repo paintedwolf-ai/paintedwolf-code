@@ -7509,7 +7509,12 @@ type ProjectRemovalResult struct {
 	Documents         int               `json:"documents"`
 	Sessions          int               `json:"sessions"`
 	Workers           int               `json:"workers"`
-	Overlays          int               `json:"overlays"`
+	// Changes of workers that were neither merged nor rejected, however the worker ended.
+	Overlays int `json:"overlays"`
+	// How many of the overlays come from a worker that failed.
+	FailedOverlays int `json:"failed_overlays,omitempty"`
+	// How many of the overlays come from a worker that was stopped.
+	CanceledOverlays int `json:"canceled_overlays,omitempty"`
 	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
 	MergedFiles []string `json:"merged_files,omitempty"`
 	// Running background commands that kept the folder or project.
