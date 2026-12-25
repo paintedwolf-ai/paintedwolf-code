@@ -298,3 +298,9 @@ func defaultAgentPath(pathExtra []string) string {
 	}
 	return ""
 }
+
+// AgentCommandEnviron is the part of an agent command's environment that does
+// not come from the command itself.
+func AgentCommandEnviron() []string {
+	return overlayProcessEnv(ReducedEnviron(), AgentLaunch(LaunchAgentCommand, "", nil).ExtraEnv)
+}

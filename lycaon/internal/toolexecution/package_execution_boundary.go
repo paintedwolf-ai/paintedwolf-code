@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -52,6 +53,14 @@ func (e *Boundary) preflightPackageExecution(
 	if e.packageExecution == nil {
 		return nil
 	}
+	folder := tc.ActiveRootPath()
+	if cwd, _ := args["cwd"].(string); strings.TrimSpace(cwd) != "" {
+		resolved, err := tools.ApprovalFolderVariablePath(*tc, cwd)
+		if err != nil {
+			return fmt.Errorf("package execution folder: %w", err)
+		}
+		folder = resolved
+	}
 	var packageExecution *packageexec.Execution
 	var err error
 	if tc.Invocation.NativeOperation != nil {
@@ -62,12 +71,19 @@ func (e *Boundary) preflightPackageExecution(
 			}
 			stages = append(stages, exec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:], Canonical: stage.CommandLine})
 		}
-		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages, tc.ActiveRootPath())
+		packageExecution, err = e.packageExecution.PreflightStages(ctx, stages, folder, tc.ActiveRootPath())
 	} else {
-		packageExecution, err = e.packageExecution.Preflight(ctx, args, tc.ActiveRootPath())
+		packageExecution, err = e.packageExecution.Preflight(ctx, args, folder, tc.ActiveRootPath())
 	}
 	if err != nil {
 		return fmt.Errorf("package execution preflight: %w", err)
+	}
+	if packageExecution != nil && packageExecution.RegistryRefusal != nil {
+		refusal := packageExecution.RegistryRefusal
+		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
+			Code: policycode.RemotePackageRegistryNotSettled,
+			Data: registryRefusalFacts(refusal, commandsurface.PrimaryCommandLine(args, nil)),
+		})
 	}
 	tc.Files.PackageExecution = packageExecution
 	return nil
@@ -128,4 +144,24 @@ func packageBoundaryWidening(request *capabilityrequest.CapabilityRequest, socks
 	}
 	sort.Strings(blocked)
 	return blocked
+}
+
+func registryRefusalFacts(refusal *packageexec.RegistryRefusal, command string) map[string]any {
+	unreadable := refusal.Reason == packageexec.RegistryUnreadable
+	problem := func(kind registrysettings.SettingsProblem) bool { return unreadable && refusal.Problem == kind }
+	return map[string]any{
+		"manager": refusal.Manager, "command": command, "registry_file": refusal.File,
+		"registry_address": refusal.Address, "registry_flag": refusal.Flag,
+		"registry_not_named":      refusal.Reason == packageexec.RegistryNotNamed,
+		"registry_conflict":       refusal.Reason == packageexec.RegistryConflict,
+		"registry_unsupported":    refusal.Reason == packageexec.RegistryUnsupported,
+		"registry_wrapped":        refusal.Reason == packageexec.RegistryWrapped,
+		"registry_source_unread":  refusal.Reason == packageexec.RegistryUnread,
+		"registry_file_variable":  problem(registrysettings.ProblemVariable),
+		"registry_file_address":   problem(registrysettings.ProblemAddress),
+		"registry_file_several":   problem(registrysettings.ProblemSeveral),
+		"registry_file_format":    problem(registrysettings.ProblemFormat),
+		"registry_file_closed":    problem(registrysettings.ProblemAccess),
+		"registry_file_no_reader": problem(registrysettings.ProblemNoReader),
+	}
 }

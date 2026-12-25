@@ -13794,7 +13794,7 @@ export interface components {
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
          */
-        PackageIdentityStatus: "resolved" | "not_found" | "unavailable" | "unsupported";
+        PackageIdentityStatus: "resolved" | "not_found" | "unavailable" | "unsupported" | "private_registry";
         ApprovalTarget: {
             kind: components["schemas"]["ApprovalTargetKind"];
             label: string;

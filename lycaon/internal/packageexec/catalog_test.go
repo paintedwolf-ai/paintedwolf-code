@@ -71,7 +71,7 @@ func TestCatalogCoversHighRiskPackageActions(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.command, func(t *testing.T) {
 			service := offlineService(cat)
-			execution, err := service.Preflight(t.Context(), map[string]any{"command": test.command}, "")
+			execution, err := service.Preflight(t.Context(), map[string]any{"command": test.command}, "", "")
 			testutil.FailErr(t, "preflight package command", err)
 			if execution == nil || execution.Manager != test.manager || len(execution.Packages) == 0 {
 				t.Fatalf("execution = %#v", execution)
@@ -96,7 +96,7 @@ func TestCatalogLeavesOrdinaryDependencyWorkQuiet(t *testing.T) {
 		"dart pub get", "mix deps.get", "luarocks make", "conan install .", "scarb build",
 		"dotnet add reference ../Lib/Lib.csproj",
 	} {
-		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 		testutil.FailErr(t, "preflight ordinary dependency command", preflightErr)
 		if execution != nil {
 			t.Errorf("%q classified as %#v", command, execution)
@@ -113,7 +113,7 @@ func TestCampaignStyleUnclaimedInstallStillGetsTheBoundary(t *testing.T) {
 		"npm install internal-tool-that-does-not-exist",
 		"npx internal-tool-that-does-not-exist",
 	} {
-		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+		execution, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 		testutil.FailErr(t, "preflight unclaimed package command", preflightErr)
 		if execution == nil {
 			t.Fatalf("%q boundary = %#v", command, execution)
@@ -170,7 +170,7 @@ func TestRegistryPreflightCarriesAgeSourceAndAttestation(t *testing.T) {
 	service := &Service{catalog: cat, client: client, now: func() time.Time {
 		return time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC)
 	}}
-	execution, err := service.Preflight(context.Background(), map[string]any{"command": "npx create-vite@6.1.0 demo"}, "")
+	execution, err := service.Preflight(context.Background(), map[string]any{"command": "npx create-vite@6.1.0 demo"}, "", "")
 	testutil.FailErr(t, "preflight resolved package", err)
 	pkg := execution.Packages[0]
 	if pkg.Status != api.PackageIdentityResolved || pkg.ResolvedVersion != "6.1.0" || pkg.AgeDays == nil || *pkg.AgeDays != 7 {
@@ -196,7 +196,7 @@ func TestRegistryPreflightDistinguishesNotFoundFromUnavailable(t *testing.T) {
 		now: time.Now,
 	}
 	execution, preflightErr := service.Preflight(
-		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "",
+		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "", "",
 	)
 	testutil.FailErr(t, "preflight not-found package", preflightErr)
 	if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Status != api.PackageIdentityNotFound {
@@ -276,7 +276,7 @@ func TestPipCacheAndCertificateOptionsPreservePackageIdentity(t *testing.T) {
 			"--cache-dir=/tmp/package-cache --cert=/tmp/cacert.pem --timeout=30",
 		} {
 			for _, command := range []string{executable + " install " + options + " colorama==0.4.6", executable + " install colorama==0.4.6 " + options} {
-				got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+				got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 				testutil.FailErr(t, "classify pip options", preflightErr)
 				if got == nil || len(got.Packages) != 1 || got.Packages[0].Name != "colorama" || got.Packages[0].RequestedVersion != "0.4.6" {
 					t.Fatalf("%q execution=%+v", command, got)
@@ -291,7 +291,7 @@ func TestBunRuntimeFlagDoesNotConsumePackage(t *testing.T) {
 	testutil.FailErr(t, "load package catalog", err)
 	service := offlineService(cat)
 	for _, command := range []string{"bunx --bun cowsay@1.6.0 hello", "bun x --bun cowsay@1.6.0 hello", "bunx -p cowsay@1.6.0 cowsay hello", "bun x -p cowsay@1.6.0 cowsay hello"} {
-		got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "")
+		got, preflightErr := service.Preflight(t.Context(), map[string]any{"command": command}, "", "")
 		testutil.FailErr(t, "classify bun runtime option", preflightErr)
 		if got == nil || len(got.Packages) != 1 || got.Packages[0].Name != "cowsay" {
 			t.Fatalf("%q execution=%+v", command, got)
