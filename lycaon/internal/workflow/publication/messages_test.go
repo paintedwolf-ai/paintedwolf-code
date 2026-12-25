@@ -23,6 +23,15 @@ func (s *publicationSessions) AppendMessages(_ context.Context, _ string, msgs .
 	return nil
 }
 
+func (s *publicationSessions) GetMessage(_ context.Context, _, id string) (api.Message, error) {
+	for _, row := range s.rows {
+		if row.ID == id {
+			return row, nil
+		}
+	}
+	return api.Message{}, errors.New("message not stored")
+}
+
 func (s *publicationSessions) MessageEventsOutboxed() bool { return s.outboxed }
 
 type publicationRuns struct {
@@ -46,12 +55,12 @@ func TestWorkflowStampPreservesExplicitRunAndBoundaryMessages(t *testing.T) {
 		Runs:            publicationRuns{active: &api.WorkflowRun{ID: "active", SessionID: "session"}},
 		Events:          &events.Publisher{Hub: events.NewMemoryHub()},
 	}
-	err := publisher.StampAndAppendMessages(t.Context(), "session", api.Message{ID: "ordinary"}, api.Message{ID: "explicit", WorkflowRunID: "previous"}, api.Message{ID: "boundary", Kind: api.MessageKindWorkflowBoundary})
-	if err != nil {
+	rows := []api.Message{{ID: "ordinary"}, {ID: "explicit", WorkflowRunID: "previous"}, {ID: "boundary", Kind: api.MessageKindWorkflowBoundary}}
+	if err := publisher.StampMessages(t.Context(), "session", rows); err != nil {
 		t.Fatalf("operation failed: %v", err)
 	}
-	if len(sessions.rows) != 3 || sessions.rows[0].WorkflowRunID != "active" || sessions.rows[1].WorkflowRunID != "previous" || sessions.rows[2].WorkflowRunID != "" {
-		t.Fatalf("stamped messages=%+v", sessions.rows)
+	if rows[0].WorkflowRunID != "active" || rows[1].WorkflowRunID != "previous" || rows[2].WorkflowRunID != "" {
+		t.Fatalf("stamped messages=%+v", rows)
 	}
 	if err := publisher.Append(t.Context(), "session", api.Message{ID: "appended"}); err != nil {
 		t.Fatalf("append failed: %v", err)
@@ -65,22 +74,17 @@ func TestWorkflowStampPreservesExplicitRunAndBoundaryMessages(t *testing.T) {
 	if err := (&Messages{}).Append(t.Context(), "session", api.Message{ID: "missing"}); err == nil {
 		t.Fatal("expected unconfigured store error on Append")
 	}
-	if err := (&Messages{}).StampAndAppendMessages(t.Context(), "session", api.Message{ID: "missing"}); err == nil {
-		t.Fatal("expected unconfigured store error on StampAndAppendMessages")
+	if err := (&Messages{}).StampMessages(t.Context(), "session", nil); err == nil {
+		t.Fatal("expected unconfigured store error on StampMessages")
 	}
 }
 
-func TestWorkflowAdmissionFailuresDoNotPublishUnboundRows(t *testing.T) {
+func TestAMessageIsNotStampedWhenTheActiveRunCannotBeRead(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	store := &publicationSessions{}
 	lookup := errors.New("workflow read failed")
 	pub := &Messages{SessionStore: store, TranscriptStore: store, Runs: publicationRuns{err: lookup}}
-	msg := api.Message{ID: "notice"}
-	if err := pub.StampAndAppendMessages(ctx, "parent", msg); !errors.Is(err, lookup) {
-		t.Fatalf("batch lookup: %v", err)
-	}
-	if len(store.rows) != 0 {
-		t.Fatalf("failed lookup reached transcript: %+v", store)
+	if err := pub.StampMessages(t.Context(), "parent", []api.Message{{ID: "notice"}}); !errors.Is(err, lookup) {
+		t.Fatalf("lookup error = %v", err)
 	}
 }

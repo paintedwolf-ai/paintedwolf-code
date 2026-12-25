@@ -3,6 +3,7 @@ package inputs_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -175,21 +176,66 @@ func TestSlashExitEchoesSubmissionIDAndStampsRun(t *testing.T) {
 	}
 }
 
-func TestSlashExitStillExitsWhenItsMessageIsStored(t *testing.T) {
-	mgr, sessionID, _, _ := testWorkflowManager(t)
-	ctx := t.Context()
-	_, _, err := mgr.Slash.TrySlashPrompt(ctx, sessionID, "/plan", uuid.NewString())
-	testutil.FailErr(t, "start the workflow", err)
-	exitID := uuid.NewString()
-	testutil.FailErr(t, "store the message", mgr.Transcript.StampAndAppendMessages(ctx, sessionID, api.Message{
-		ID: exitID, Role: api.MessageRoleUser, Content: "/exit",
-	}))
+// An exit command is for the run that was active when the person sent it. Run
+// again after a crash it ends that run if it is still open, and nothing else.
+func TestAnExitThatRunsAgainEndsOnlyItsOwnRun(t *testing.T) {
+	for _, child := range []bool{false, true} {
+		for _, ended := range []bool{false, true} {
+			t.Run(fmt.Sprintf("child=%v ended=%v", child, ended), func(t *testing.T) {
+				mgr, sessionID, _, _ := testWorkflowManager(t)
+				ctx := t.Context()
+				_, _, err := mgr.Slash.TrySlashPrompt(ctx, sessionID, "/plan", uuid.NewString())
+				testutil.FailErr(t, "start the workflow", err)
+				target, err := mgr.Store.Runs.ActiveBySession(ctx, sessionID)
+				testutil.FailErr(t, "read the active run", err)
+				if child {
+					parent := target
+					parent.Status = api.WorkflowRunStatusPausedOnChild
+					testutil.FailErr(t, "pause the parent", mgr.Store.State.Update(ctx, parent))
+					target = &api.WorkflowRun{
+						ID: uuid.NewString(), SessionID: sessionID, WorkflowID: parent.WorkflowID,
+						WorkflowVersion: parent.WorkflowVersion, ParentRunID: &parent.ID,
+						Status: api.WorkflowRunStatusRunning, CurrentPhase: parent.CurrentPhase,
+					}
+					testutil.FailErr(t, "create the child", mgr.Store.State.CreateState(ctx, target, "", nil))
+				}
 
-	_, handled, err := mgr.Slash.TrySlashPrompt(ctx, sessionID, "/exit", exitID)
-	testutil.FailErr(t, "run the command again", err)
-	active, err := mgr.Store.Runs.ActiveBySession(ctx, sessionID)
-	testutil.FailErr(t, "read the active workflow", err)
-	if !handled || active != nil {
-		t.Fatalf("handled = %v, active workflow = %+v after the exit ran again", handled, active)
+				exitID := uuid.NewString()
+				if ended {
+					_, _, err = mgr.Slash.TrySlashPrompt(ctx, sessionID, "/exit", exitID)
+					testutil.FailErr(t, "exit", err)
+				} else {
+					testutil.FailErr(t, "store the message only", mgr.Transcript.Append(ctx, sessionID, api.Message{
+						ID: exitID, Role: api.MessageRoleUser, Content: "/exit", WorkflowRunID: target.ID,
+					}))
+				}
+				next := ""
+				if ended {
+					later, err := mgr.Store.Runs.ActiveBySession(ctx, sessionID)
+					testutil.FailErr(t, "read the run after the exit", err)
+					if later != nil {
+						next = later.ID
+					}
+				}
+
+				_, handled, err := mgr.Slash.TrySlashPrompt(ctx, sessionID, "/exit", exitID)
+				testutil.FailErr(t, "run the exit again", err)
+				if !handled {
+					t.Fatal("the exit was not handled")
+				}
+				got, err := mgr.Store.Runs.Get(ctx, target.ID)
+				testutil.FailErr(t, "read the exited run", err)
+				if !got.Status.IsTerminal() {
+					t.Errorf("the run is %s after the exit ran again", got.Status)
+				}
+				if child || next != "" {
+					active, err := mgr.Store.Runs.ActiveBySession(ctx, sessionID)
+					testutil.FailErr(t, "read the active run", err)
+					if active == nil || active.ID == target.ID || (next != "" && active.ID != next) {
+						t.Errorf("active run = %+v, want the one that followed (%s)", active, next)
+					}
+				}
+			})
+		}
 	}
 }

@@ -70,34 +70,15 @@ func (m *SlashCommands) TrySlashPrompt(ctx context.Context, sessionID, text, sub
 }
 
 func (m *SlashCommands) trySlashExit(ctx context.Context, sessionID, text, submissionID string) (*promptresult.Result, bool, error) {
-	active, err := m.Runs.ActiveBySession(ctx, sessionID)
+	run, err := m.exitTarget(ctx, sessionID, text, promptEchoMessageID(submissionID))
 	if err != nil {
 		return nil, true, err
 	}
-	if active == nil {
-		return nil, true, runstate.ErrNoActiveRun
-	}
-	reason := "user_exit"
-	// Append and publish share one slice so the store's stamps (run id, seq)
-	// reach the published copy.
-	userMsgs := []api.Message{{
-		ID:        promptEchoMessageID(submissionID),
-		Role:      api.MessageRoleUser,
-		Content:   strings.TrimSpace(text),
-		CreatedAt: time.Now().UTC(),
-	}}
-	// A restart runs the command again when its message is stored but the
-	// workflow has not ended.
-	err = m.Transcript.StampAndAppendMessages(ctx, sessionID, userMsgs...)
-	switch {
-	case err == nil:
-		m.Transcript.PublishAppends(ctx, sessionID, userMsgs...)
-	case !errors.Is(err, store.ErrDuplicateMessageID):
-		return nil, true, err
-	}
-	run, err := m.Controls.Exit(ctx, sessionID, active.ID, active.Revision, reason)
-	if err != nil {
-		return nil, true, err
+	if !run.Status.IsTerminal() {
+		run, err = m.Controls.Exit(ctx, sessionID, run.ID, run.Revision, "user_exit")
+		if err != nil {
+			return nil, true, err
+		}
 	}
 	endID := strings.TrimSpace(run.EndMessageID)
 	if endID == "" {
@@ -106,6 +87,32 @@ func (m *SlashCommands) trySlashExit(ctx context.Context, sessionID, text, submi
 	return &promptresult.Result{
 		MessageID: endID,
 	}, true, nil
+}
+
+// exitTarget returns the run an exit command is for. Its message records the
+// run, so a command that a restart runs again never ends a later workflow.
+func (m *SlashCommands) exitTarget(ctx context.Context, sessionID, text, messageID string) (*api.WorkflowRun, error) {
+	stored, err := m.Transcript.TranscriptStore.GetMessage(ctx, sessionID, messageID)
+	if err == nil {
+		return m.Runs.Get(ctx, stored.WorkflowRunID)
+	}
+	if !errors.Is(err, store.ErrMessageNotFound) {
+		return nil, err
+	}
+	active, err := m.Runs.ActiveBySession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if active == nil {
+		return nil, runstate.ErrNoActiveRun
+	}
+	return active, m.Transcript.Append(ctx, sessionID, api.Message{
+		ID:            messageID,
+		Role:          api.MessageRoleUser,
+		Content:       strings.TrimSpace(text),
+		WorkflowRunID: active.ID,
+		CreatedAt:     time.Now().UTC(),
+	})
 }
 
 type SlashCommands struct {
