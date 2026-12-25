@@ -42,7 +42,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 		loop.AskAgain(ctx)
 	}
 	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
+	tx, err := q.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
