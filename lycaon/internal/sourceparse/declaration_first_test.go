@@ -38,10 +38,7 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 				src := []byte(w[path])
 				fileoutline.AnalyzeText(t.Context(), path, src)
 				detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: path, HeadSample: src, Mode: filekind.DepthDeep})
-				tags, tree := repomap.TagsFromBytesWithGrammar(t.Context(), path, src, detected.Grammar)
-				if tree != nil {
-					tree.Release()
-				}
+				tags := repomap.DocumentTags(t.Context(), path, src, detected.Grammar)
 				if len(tags.Definitions) > 0 {
 					o.declaredReader++
 				}
@@ -49,9 +46,14 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 			}
 			factQueries(t, c, c.broker, "/db/sample.db", factQueryText[:1])
 		}
-		hits := c.cache.Stats().DeclarationHits
-		o.out = factQueries(t, c, c.broker, "/db/sample.db", factQueryText)
-		o.parses, o.decls = c.parses.Load(), c.cache.Stats().DeclarationHits-hits
+		statsBefore := c.cache.Stats()
+		hits := statsBefore.DeclarationHits + statsBefore.ModuleHits
+		firstDef := factQueries(t, c, c.broker, "/db/sample.db", factQueryText[:1])
+		statsAfterDef := c.cache.Stats()
+		o.decls = (statsAfterDef.DeclarationHits + statsAfterDef.ModuleHits) - hits
+		o.out = append(o.out, firstDef...)
+		o.out = append(o.out, factQueries(t, c, c.broker, "/db/sample.db", factQueryText[1:])...)
+		o.parses = c.parses.Load()
 		return o
 	}
 	cold := observe(false)

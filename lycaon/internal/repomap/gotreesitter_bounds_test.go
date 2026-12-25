@@ -3,11 +3,12 @@ package repomap
 import (
 	"bytes"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
-// TestGotreesitterProductionCallerByteBounds covers the repomap 256 KiB
-// source-size boundary guarding gotreesitter parser calls for Go, C#, PHP,
-// Rust, SQL, and Swift.
+// TestGotreesitterProductionCallerByteBounds covers the source size limit in
+// front of the parser for Go, C#, PHP, Rust, SQL, and Swift.
 func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 	t.Parallel()
 
@@ -52,14 +53,14 @@ func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Negative: one byte past DefaultWalkMaxFileBytes (256 KiB) is skipped before gotreesitter is invoked.
-			oversized := bytes.Repeat([]byte(" "), DefaultWalkMaxFileBytes+1)
+			// Negative: one byte past the limit is skipped before the parser runs.
+			oversized := bytes.Repeat([]byte(" "), tsparse.MaxAnalysisBytes+1)
 			overOut := sourceTags(t.Context(), tc.rel, oversized)
 			if overOut.Skip.Oversized != 1 || len(overOut.Tags) != 0 || len(overOut.Definitions) != 0 {
 				t.Fatalf("oversized %s outcome = %+v, want Skip.Oversized=1 and zero tags", tc.rel, overOut)
 			}
 
-			// Positive control: valid source within the 256 KiB cap detects a real grammar and parses cleanly.
+			// Positive control: valid source within the limit detects a real grammar and parses cleanly.
 			okOut := sourceTags(t.Context(), tc.rel, []byte(tc.validSrc))
 			if okOut.Skip.Oversized != 0 || okOut.Skip.NoGrammar != 0 || okOut.Failure != nil || okOut.Language == "" {
 				t.Fatalf("valid %s outcome = %+v, want real grammar parsed with zero skips/failures", tc.rel, okOut)

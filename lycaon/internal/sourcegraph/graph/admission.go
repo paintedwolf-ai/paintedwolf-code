@@ -143,13 +143,22 @@ func AdmitSyntax(ctx context.Context, count int) error {
 	return nil
 }
 
-func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget) (*arena, func(), error) {
+// A file that cannot be parsed is not read. Reading takes no more than parsing
+// does, so read runs in the room the parse was given, before the parse takes
+// it: whether a view kept the bytes or has to read them again changes nothing.
+func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget, read func() error) (*arena, func(), error) {
 	select {
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	case c.slots <- struct{}{}:
 	}
 	free, err := c.reserveTransient(ctx, root, parseBytes(size), transient)
+	if err == nil && read != nil {
+		free()
+		if err = read(); err == nil {
+			free, err = c.reserveTransient(ctx, root, parseBytes(size), transient)
+		}
+	}
 	if err != nil {
 		<-c.slots
 		return nil, nil, err

@@ -20,7 +20,7 @@ func identifier(s string) bool {
 }
 
 func (q *selection) edit(d *document, at place, original, next, evidence string) bool {
-	if len(q.hunks) >= 4096 || at.node == 0 || d.unit.generated() || d.unit.text[at.start:at.end] != original || original == next || !identifier(next) {
+	if len(q.hunks) >= 4096 || at.node == 0 || d.unit.generated || d.unit.text[at.start:at.end] != original || original == next || !identifier(next) {
 		return false
 	}
 	q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: evidence, Original: original, Replacement: next, Digest: d.unit.file.Digest, Start: at.start, End: at.end})
@@ -33,7 +33,11 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 		return false
 	}
 	kind, _, _ := b.doc.provider.edit("rename")
-	if !b.doc.preserveName(b.name, req.NewName) {
+	declKind := ""
+	if b.index >= 0 && b.index < len(b.doc.unit.nodes) {
+		declKind = b.doc.unit.nodes[b.index].Kind
+	}
+	if !b.doc.preserveName(declKind, b.name, req.NewName) {
 		return false
 	}
 	if kind == label {
@@ -42,7 +46,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	if b.kind != "function" || kind != callable {
 		return false
 	}
-	if len(b.doc.symbols[symbol{b.doc.owner[b.index], b.name}]) != 1 {
+	if len(b.doc.symbols[b.doc.binds(b.index, b.name)]) != 1 {
 		return false
 	}
 	spans := map[location]string{}
@@ -61,11 +65,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 			return false
 		}
 		if d.unit.raw(j) != b.name {
-			if d.unit.file.Lang != "python" {
-				return false
-			}
-			imp, ok := d.imports[symbol{0, d.unit.name(j)}]
-			if !ok || imp.name != b.name || len(imp.origins) != 1 || imp.origins[0].doc != b.doc {
+			if !importedAlias(d, source.index, d.unit.name(j), b) {
 				return false
 			}
 			continue
@@ -78,16 +78,24 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				continue
 			}
 			text := d.unit.raw(i)
-			if text == req.NewName || d.provider.direct() && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
+			caseInsensitive := d.provider.names == nameCaseInsensitive
+			if text == req.NewName || caseInsensitive && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
 				return false
 			}
 			if text != b.name {
+				if d.unit.file.Lang == "elixir" && strings.TrimSpace(text) == b.name+":" && d.importsDefinition(i, b) {
+					n := d.unit.nodes[i]
+					if len(q.hunks) >= 4096 || d.unit.generated || n.Start+len(b.name) > n.End {
+						return false
+					}
+					q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: d.ids[i], Original: b.name, Replacement: req.NewName, Digest: d.unit.file.Digest, Start: n.Start, End: n.Start + len(b.name)})
+				}
 				continue
 			}
 			key := location{d.unit.file.Path, i}
 			evidence, ok := spans[key]
 			if !ok {
-				if d.unit.file.Lang != "python" || !d.importsDefinition(i, b) {
+				if !d.importsDefinition(i, b) && (d != b.doc || !exportsDefinition(d, i, b)) {
 					return false
 				}
 				evidence = d.ids[i]
@@ -102,7 +110,27 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	return len(spans) == 0
 }
 
+func importedAlias(d *document, site int, alias string, target binding) bool {
+	for f := range d.frames(site) {
+		if f.unsettled(alias) {
+			return false
+		}
+		if imp, ok := f.imported(alias); ok {
+			return imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
+		}
+	}
+	return false
+}
+
 func (d *document) importsDefinition(i int, target binding) bool {
+	for _, imp := range d.imports {
+		if imp.nameNode == i && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path {
+			return true
+		}
+	}
+	if d.unit.file.Lang != "python" {
+		return false
+	}
 	parent := d.unit.nodes[i].Parent
 	if parent < 0 || d.unit.nodes[parent].Kind != "dotted_name" {
 		return false
@@ -119,8 +147,33 @@ func (d *document) importsDefinition(i int, target binding) bool {
 	if top < 0 || d.unit.nodes[top].Kind != "import_from_statement" || d.unit.field(top, "module_name") == parent {
 		return false
 	}
-	imp, ok := d.imports[symbol{d.owner[i], alias}]
-	return ok && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].doc == target.doc
+	imp, ok := d.imports[symbol{d.scope[i], alias}]
+	return ok && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
+}
+
+func exportsDefinition(d *document, i int, target binding) bool {
+	switch d.unit.file.Lang {
+	case "scheme":
+		p := d.unit.nodes[i].Parent
+		if p <= 0 || d.unit.nodes[p].Kind != "list" || d.unit.first[p] == 0 || d.unit.raw(d.unit.first[p]) != "export" {
+			return false
+		}
+		lib := d.unit.nodes[p].Parent
+		return lib > 0 && d.unit.first[lib] != 0 && d.unit.raw(d.unit.first[lib]) == "define-library" && d.unit.name(i) == target.name
+	case "commonlisp":
+		p := d.unit.nodes[i].Parent
+		if p <= 0 || d.unit.nodes[p].Kind != "kwd_lit" {
+			return false
+		}
+		opt := d.unit.nodes[p].Parent
+		if opt <= 0 || d.unit.nodes[opt].Kind != "list_lit" || d.unit.first[opt] == 0 {
+			return false
+		}
+		head, _ := lispDesignator(d.unit, d.unit.first[opt])
+		def := d.unit.nodes[opt].Parent
+		return head == "export" && def > 0 && forms(d.unit).head(def) == "defpackage" && strings.EqualFold(d.unit.name(i), target.name)
+	}
+	return false
 }
 
 func (q *selection) retarget(req relation.Retarget) bool {
@@ -132,7 +185,7 @@ func (q *selection) retarget(req relation.Retarget) bool {
 	site := q.nodes[req.SiteID]
 	d := site.doc
 	kind, _, _ := d.provider.edit("retarget")
-	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || d.owner[next.index] != d.owner[old.index] || kind != callable {
+	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || d.binds(next.index, next.name).scope != d.binds(old.index, old.name).scope || kind != callable {
 		return false
 	}
 	field := d.unit.callName(site.index)

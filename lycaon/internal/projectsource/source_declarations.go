@@ -1,8 +1,11 @@
 package projectsource
 
 import (
+	"cmp"
 	"context"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -103,8 +106,8 @@ func declarationParseWorkers(files int) int {
 }
 
 // parseDeclarations outlines files concurrently; pick projects each file's
-// declarations, and results keep file order. incomplete reports files that
-// could not be read or analyzed.
+// declarations, and results keep file order. incomplete reports files whose
+// declarations are not all known.
 func parseDeclarations[T any](
 	ctx context.Context,
 	p ProjectSource,
@@ -125,43 +128,46 @@ func parseDeclarations[T any](
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			symbols, content, ok := ReadSourceDeclarations(ctx, p, file.RootID, file.Path)
-			if !ok {
+			found := ReadSourceDeclarations(ctx, p, file.RootID, file.Path)
+			if found.Problem != "" {
 				sawIncomplete.Store(true)
-				return
 			}
-			perFile[i] = pick(file, symbols, content)
+			perFile[i] = pick(file, found.Symbols, found.Content)
 		}()
 	}
 	wg.Wait()
 	return perFile, sawIncomplete.Load()
 }
 
-// ReadSourceDeclarations reads and analyzes one root-relative source file.
-func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, bool) {
-	syms, content, _, ok := ReadSourceDeclarationsVersioned(ctx, p, rootID, rel)
-	return syms, content, ok
+// FileDeclarations are the declarations of one file at one exact read.
+type FileDeclarations struct {
+	Symbols []SourceSymbol
+	Content string
+	SHA256  string
+	// Problem says why declarations can be missing: a part of the file could not
+	// be read, or none of it. It is empty when all of them are known.
+	Problem string
 }
 
-// ReadSourceDeclarationsVersioned reads and analyzes one root-relative source
-// file through the root-confined reader, returning the raw content SHA-256
-// observed at that exact read alongside the extracted declarations and text.
-func ReadSourceDeclarationsVersioned(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, string, bool) {
+// ReadSourceDeclarations reads one root-relative source file through the
+// root-confined reader and analyzes it.
+func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) FileDeclarations {
 	if err := ctx.Err(); err != nil {
-		return nil, "", "", false
+		return FileDeclarations{Problem: err.Error()}
 	}
 	read, err := ReadProjectSource(p, SourceReadRequest{Path: rel, RootID: rootID})
 	if err != nil {
-		return nil, "", "", false
+		return FileDeclarations{Problem: err.Error()}
 	}
-	syms, err := SourceSymbolsForContent(ctx, rel, []byte(read.Content))
-	if err != nil || ctx.Err() != nil {
-		return nil, "", "", false
+	symbols, broken, err := contentDeclarations(ctx, rel, []byte(read.Content))
+	if err = cmp.Or(err, ctx.Err()); err != nil {
+		return FileDeclarations{Problem: err.Error()}
 	}
-	if len(syms) > SourceSymbolsMaxEntries {
-		syms = syms[:SourceSymbolsMaxEntries]
+	out := FileDeclarations{Symbols: symbols, Content: read.Content, SHA256: read.SHA256}
+	if broken != nil {
+		out.Problem = broken.Error()
 	}
-	return syms, read.Content, read.SHA256, true
+	return out
 }
 
 type DeclarationGapReason string
@@ -205,6 +211,22 @@ type DeclarationGap struct {
 	Count   int
 	Limit   int
 	Message string
+}
+
+// namedSkippedFiles bounds how many files one gap names. Its count covers all.
+const namedSkippedFiles = 20
+
+// SkippedFilesGap is the gap that files leave whose declarations are not all
+// known. problems says what is wrong with each, by path.
+func SkippedFilesGap(problems map[DeclarationFileKey]string) DeclarationGap {
+	lines := make([]string, 0, len(problems))
+	for file, problem := range problems {
+		lines = append(lines, file.Path+": "+problem)
+	}
+	slices.Sort(lines)
+	return DeclarationGap{
+		Reason: DeclarationFilesSkipped, Count: len(lines), Message: strings.Join(lines[:min(len(lines), namedSkippedFiles)], "\n"),
+	}
 }
 
 // DeclarationCoverage distinguishes a capped candidate set from source coverage gaps.

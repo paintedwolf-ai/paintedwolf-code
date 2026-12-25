@@ -47,7 +47,7 @@ func (b bindingCase) check(t *testing.T) {
 var compiled = []bindingCase{
 	{"c", workspace{"a.c": "static int f(){return 1;} int g(){return f();}", "b.c": "static int f(){return 2;}"}, "a.c", "f()", "a.c", "static int f", 1, 0},
 	{"cpp", workspace{"a.cpp": "namespace A{int f(int x){return x;} int f(double x){return 0;}} int g(){return A::f(1);} template<class T> int h(T x){return A::f(x);}"}, "a.cpp", "A::f(1)", "a.cpp", "int f(int", 1, 3},
-	{"go", workspace{"a.go": "package a\nimport b \"example/b\"\nfunc g() int {return b.F()}\nfunc h(b T)int{return b.F ()}\n", "example/b/lib.go": "package b\nfunc F()int{return 1}\n"}, "a.go", "b.F()", "example/b/lib.go", "func F", 1, 3},
+	{"go", workspace{"a.go": "package a\nfunc g() int {return F()}\nfunc h(F func()int)int{return F ()}\n", "b.go": "package a\nfunc F()int{return 1}\n"}, "a.go", "F()", "b.go", "func F", 1, 3},
 	{"rust", workspace{"a.rs": "mod a { pub fn f()->i32 {1} } use a::f as h; fn g()->i32{h()}"}, "a.rs", "h()", "a.rs", "pub fn f", 1, 0},
 	{"move", workspace{"a.move": "module 0x1::A { public fun f(): u64 { 1 } fun g(): u64 { 0x1::A::f() } }", "b.move": "module 0x2::A { public fun f(): u64 { 2 } }"}, "a.move", "0x1::A::f()", "a.move", "public fun f", 1, 3},
 	{"solidity", workspace{"a.sol": "library A { function f() internal pure returns(uint){return 1;} } contract B { function g() public pure returns(uint){return A.f();} function h() public pure returns(uint){return f();} }"}, "a.sol", "A.f()", "a.sol", "function f", 1, 3},

@@ -72,8 +72,17 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 		}
 		files, err := base.Files(t.Context())
 		testutil.FailErr(t, "history inventory", err)
-		if len(files) != 1 || files[0] != databaseFile("tracked.py", "def base(): return 1\n") {
+		if len(files) != 1 || files[0] != databaseFile(t.Context(), "tracked.py", "def base(): return 1\n") {
 			t.Fatalf("historical inventory: %v", files)
+		}
+		hv, ok := base.(graph.HeaderView)
+		if !ok {
+			t.Fatal("historical view missing HeaderView")
+		}
+		hdr, err := hv.Header(t.Context(), files[0])
+		testutil.FailErr(t, "history header", err)
+		if string(hdr) != "def base(): return 1\n" {
+			t.Fatalf("historical header: %q", hdr)
 		}
 	}
 	gittest.CommitAll(t, root, "advance")
@@ -88,7 +97,34 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 	}
 }
 
+// The first history read of a view leaves the working account as it found it,
+// so the queries after it keep as many files as they would have alone.
+func TestHistoryLeavesWorkingMemory(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "fixture", os.WriteFile(filepath.Join(root, "tracked.py"), []byte("def base(): return 1\n"), 0600))
+	gittest.InitCommit(t, root, "base")
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _, _ := scopedSource(t, root, tc)
+	before := v.Memory.InUse().Working
+	base, err := v.Base(t.Context())
+	testutil.FailErr(t, "base", err)
+	files, err := base.Files(t.Context())
+	testutil.FailErr(t, "history inventory", err)
+	if len(files) != 1 {
+		t.Fatalf("history lists %v", files)
+	}
+	if after := v.Memory.InUse().Working; after != before {
+		t.Fatalf("working account holds %d bytes after a history read, %d before it", after, before)
+	}
+}
+
 func scopedSource(t *testing.T, root string, tc tools.ToolContext) (*DatabaseView, *graph.Source, *workspace.Root) {
+	t.Helper()
+	return scopedSourceWithin(t, root, tc, toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+}
+
+func scopedSourceWithin(t *testing.T, root string, tc tools.ToolContext, limits toolcontract.ProgramMemoryLimits) (*DatabaseView, *graph.Source, *workspace.Root) {
 	t.Helper()
 	inventory := databaseRoots{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: tc.Identity.SessionID, Actor: "reader"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Visible: true, ReadOnly: true, Authority: "visible"}}}}
 	dir := workspace.NewDirectory(filepath.Join(t.TempDir(), "session"), func() error { t.Error("read-only comparison created state"); return graph.ErrRevoked })
@@ -99,12 +135,12 @@ func scopedSource(t *testing.T, root string, tc tools.ToolContext) (*DatabaseVie
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
 	testutil.FailErr(t, "scope", err)
-	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+	m, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "budget", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
-	t.Cleanup(closeReads)
-	v := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key}, Boundary: boundary, Memory: m, Capture: capture}
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
+	v := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key}, Boundary: boundary, Memory: m, Capture: reads.Capture, Head: reads.Head}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: m})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: m})
 	t.Cleanup(func() {

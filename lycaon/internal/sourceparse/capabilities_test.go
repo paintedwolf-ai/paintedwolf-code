@@ -140,6 +140,17 @@ func TestExecutableEditObligations(t *testing.T) {
 				}
 			}
 			checkSQLSelection(t, w, op, document, plan.Hunks)
+			if op == "rename" {
+				updated := applyHunks(t, tc.source, plan.Hunks)
+				verifyReloadedTargetIdentity(t, tc.path, updated, replacement, "other", document, len(want)-1)
+				bad := req
+				bad.Rename = &relation.Rename{DefinitionID: defs["old"], NewName: "1bad"}
+				invalid, err := src.Preview(t.Context(), bad)
+				testutil.FailErr(t, "invalid identifier rename", err)
+				if invalid.Reason != "unsafe_rename" || len(invalid.Hunks) != 0 {
+					t.Fatalf("accepted invalid identifier rename: %+v", invalid)
+				}
+			}
 			stale := req
 			stale.SnapshotID = "prior"
 			refused, err := src.Preview(t.Context(), stale)

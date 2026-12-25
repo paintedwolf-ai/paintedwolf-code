@@ -22,7 +22,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 	empty := s.structure.directories.Len() == 0
 	s.mu.Unlock()
 	// A change between the check and the watch registration would go unseen.
-	if !empty || !repochange.DirWatched(s.root.Path, ".") {
+	if !empty || !s.root.sharesStructure() {
 		return false, nil
 	}
 	started := time.Now()
@@ -69,7 +69,7 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 	s.mu.Lock()
 	if !s.pins.drained && s.structure.id < headGeneration-1 && s.structure.directories.Len() == 0 {
 		generation.id = s.structure.id + 1
-		if len(stale) == 0 && repochange.DirWatched(s.root.Path, ".") {
+		if len(stale) == 0 && s.root.sharesStructure() {
 			generation.verifiedEpoch = verifyEpoch
 		}
 		if err := s.copySpace.ReserveCopy(generation.copyPlan, defaultTreeStorePolicy().maxBytes); err == nil {

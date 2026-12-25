@@ -38,6 +38,7 @@ type scan struct {
 	projection, digest string
 	rows               [][]any
 	indexes            map[int]map[string][]int
+	lease              *imageLease
 }
 
 func Register(d *sqlite.Driver) (*Module, error) {
@@ -80,12 +81,12 @@ func (m *Module) End() { m.statement = nil; m.scans = nil }
 // Load validates an entire relation before publishing even its first row.
 // A source can include extra evidence in the returned snapshot. SQL can
 // only open relations observed by the statement authorizer.
-func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
+func (m *Module) Load(ctx context.Context, alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
 	root := m.aliases[alias]
 	if root == nil || m.statement == nil {
 		return relation.Snapshot{}, errors.New("unbound graph scope")
 	}
-	if err := m.statement.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
 	names = slices.Clone(names)
@@ -134,32 +135,48 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 		return root.cache.snapshot, nil
 	}
 	root.clear()
-	snapshot, err := load(m.statement, names)
+	m.yield(alias)
+	snapshot, err := load(ctx, names)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
-		return relation.Snapshot{}, ErrGeneration
+	var snapRelease func()
+	if snapshot.Retain != nil {
+		snapRelease = snapshot.Retain()
 	}
-	release, err := m.reserve(m.statement, root, snapshot)
-	if errors.Is(err, graph.ErrLimit) {
-		snapshot, release, err = m.shed(root, load, names, snapshot)
-	}
-	if err != nil {
-		return relation.Snapshot{}, err
-	}
+	var release func()
 	defer func() {
 		if release != nil {
 			release()
 		}
+		if snapRelease != nil {
+			snapRelease()
+		}
 	}()
+	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
+		return relation.Snapshot{}, ErrGeneration
+	}
+	release, err = m.reserve(ctx, root, snapshot)
+	if errors.Is(err, graph.ErrLimit) {
+		if snapRelease != nil {
+			snapRelease()
+			snapRelease = nil
+		}
+		snapshot, release, err = m.shed(ctx, root, load, names, snapshot)
+		if err == nil && snapshot.Retain != nil {
+			snapRelease = snapshot.Retain()
+		}
+	}
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
 	for name, rows := range snapshot.Tables {
 		m.work.Validated += int64(len(rows))
 		o, ok := m.objects[name]
 		if !ok {
 			return relation.Snapshot{}, fmt.Errorf("unknown graph relation %s", name)
 		}
-		if err := o.Validate(m.statement, rows); err != nil {
+		if err := o.Validate(ctx, rows); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
@@ -172,14 +189,15 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 			return relation.Snapshot{}, fmt.Errorf("missing graph relation %s", name)
 		}
 	}
-	if err := m.statement.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
+	lease := &imageLease{refs: 1, release: release, snapRelease: snapRelease}
+	release, snapRelease = nil, nil
 	root.id = snapshot.ID
-	root.cache = cached{names: key, release: release, scans: map[string]*scan{}, snapshot: snapshot}
-	release = nil
+	root.cache = cached{names: key, lease: lease, scans: map[string]*scan{}, snapshot: snapshot}
 	for _, name := range names {
-		entry := &scan{rows: snapshot.Tables[name]}
+		entry := &scan{rows: snapshot.Tables[name], lease: lease}
 		m.scans[tableKey{alias, name}] = entry
 		root.cache.scans[name] = entry
 	}

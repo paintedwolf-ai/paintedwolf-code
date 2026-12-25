@@ -203,7 +203,7 @@ func (d sourceDiscovery) graph(ctx context.Context, p *admit.Plan, demands map[s
 		if err := validLease(ctx, lease); err != nil {
 			return left, err
 		}
-		data, err := d.module.Load(alias, names, scope)
+		data, err := d.module.Load(ctx, alias, names, scope)
 		if err != nil {
 			return left, err
 		}

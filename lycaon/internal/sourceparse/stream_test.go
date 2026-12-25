@@ -34,7 +34,8 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 		{"lib.py", "def f(): return 1\ndef f(): return 2\n", ""},
 		{"lib.py", "def f(): return 1\nf=other\n", ""},
 		{"lib.py", "def f(): return 1\nfrom other import f\n", ""},
-		{"lib.py", "def f(): return 1\ninvalid = (\n", ""},
+		{"lib.py", "def f(): return 1\ninvalid = (\n", target},
+		{"lib.py", "def f(): return 1\ndef f(: return 2\n", ""},
 		{"lib.py", w["lib.py"], target},
 		{other, w[other], target},
 	} {
@@ -64,7 +65,7 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 			prior := c.parses.Load()
 			got := c.query(t, query, 3)
 			after := c.cache.Stats()
-			if got != step.want || c.parses.Load()-prior != parses || after.ModuleMisses-before.ModuleMisses != parses || after.ModuleHits-before.ModuleHits != uint64(len(w))-parses || after.InputBytes-before.InputBytes != input || after.SyntaxVisited-before.SyntaxVisited != syntax {
+			if got != step.want || c.parses.Load()-prior != parses || after.ModuleMisses-before.ModuleMisses != parses || after.ModuleHits-before.ModuleHits != uint64(2*len(w))-parses || after.InputBytes-before.InputBytes != input || after.SyntaxVisited-before.SyntaxVisited != syntax {
 				t.Fatalf("edit %q repeat %d: result %q parses=%d wanted %d files %d bytes %d nodes before=%+v after=%+v", step.text, repeat, got, c.parses.Load()-prior, parses, input, syntax, before, after)
 			}
 			visits := after.GraphVisited - before.GraphVisited
@@ -175,8 +176,19 @@ func TestRepeatedTargetLookupDoesNotAccumulate(t *testing.T) {
 	if err := load(ctx, "lib.f"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("served canceled target: %v", err)
 	}
-	if after := cache.Stats(); after != baseline {
-		t.Fatalf("unbounded work: %+v -> %+v", baseline, after)
+	after := cache.Stats()
+	wantReleased := baseline
+	wantReleased.Bytes = after.Bytes
+	wantReleased.ModuleHits = after.ModuleHits
+	if after != wantReleased || after.Bytes >= baseline.Bytes || after.HighWater != baseline.HighWater || after.ModulePinned != 0 {
+		t.Fatalf("unbounded work or unreleased callee: %+v -> %+v", baseline, after)
+	}
+	testutil.FailErr(t, "reload", load(t.Context(), "lib.f"))
+	reloaded := cache.Stats()
+	wantReloaded := baseline
+	wantReloaded.ModuleHits = reloaded.ModuleHits
+	if reloaded != wantReloaded {
+		t.Fatalf("reload drifted: %+v -> %+v", baseline, reloaded)
 	}
 }
 

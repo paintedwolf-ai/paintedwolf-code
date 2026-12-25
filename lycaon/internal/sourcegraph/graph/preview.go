@@ -94,6 +94,9 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if s.partial {
 		return refusal("incomplete_inventory")
 	}
+	s.dropSubset()
+	s.dropLive()
+	s.dropIndex()
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
 	defer func() { _ = before.Close() }()
 	required := []string{"calls", "imports"}
@@ -151,6 +154,11 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	checked := selectNodes(after.live)
+	for _, h := range q.hunks {
+		if d := checked.docs[h.Path]; d == nil || d.unit.generated {
+			return refusal("unsafe_rename")
+		}
+	}
 	if !q.preserved(checked) {
 		return refusal("binding_changed")
 	}
@@ -208,11 +216,69 @@ func (o overlay) Files(context.Context) ([]File, error) {
 	}
 	return o.files, nil
 }
+func (o overlay) listed(f File) (File, bool) {
+	for _, item := range o.files {
+		if item.Path == f.Path {
+			return item, item == f
+		}
+	}
+	return File{}, false
+}
+
 func (o overlay) Read(ctx context.Context, f File) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	current, exact := o.listed(f)
+	if !exact {
+		return nil, ErrRevoked
+	}
 	if text, ok := o.content[f.Path]; ok {
+		if err := o.Validate(ctx); err != nil {
+			return nil, err
+		}
+		if int64(len(text)) > MaxFileBytes {
+			return nil, ErrOversized
+		}
 		return []byte(text), nil
 	}
+	if current.Size > MaxFileBytes {
+		if err := validateFile(ctx, o.View, f); err != nil {
+			return nil, err
+		}
+		return nil, ErrOversized
+	}
 	return o.View.Read(ctx, f)
+}
+
+func (o overlay) Header(ctx context.Context, f File) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	current, exact := o.listed(f)
+	if !exact {
+		return nil, ErrRevoked
+	}
+	if text, ok := o.content[f.Path]; ok {
+		if err := o.Validate(ctx); err != nil {
+			return nil, err
+		}
+		return []byte(text[:min(len(text), MaxHeaderBytes)]), nil
+	}
+	if hv, ok := o.View.(HeaderView); ok {
+		return hv.Header(ctx, f)
+	}
+	if current.Size > MaxFileBytes {
+		if err := validateFile(ctx, o.View, f); err != nil {
+			return nil, err
+		}
+		return nil, ErrOversized
+	}
+	data, err := o.View.Read(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return data[:min(len(data), MaxHeaderBytes)], nil
 }
 
 func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {

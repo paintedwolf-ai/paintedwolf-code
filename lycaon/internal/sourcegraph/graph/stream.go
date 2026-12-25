@@ -9,107 +9,208 @@ type acquired struct {
 	e   *entry
 	err error
 }
+
 type pendingSummary struct {
 	file    File
 	scratch int64
 	result  chan acquired
 }
 
-// Admit at most four files, keeping enough headroom for completed summaries,
-// concurrent graph work and the SQLite image. Publish in path order. Parses,
-// summaries and retained modules are charged to the budget as they grow.
-func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
+func (v *summaryView) recordOmission(ctx context.Context, s *Source, o omission) error {
+	v.omissions = append(v.omissions, o)
+	return v.leftOut.add(ctx, s, v.layout, o)
+}
+
+type pass1Stream struct {
+	s       *Source
+	v       *summaryView
+	defs    *pass1DefCollector
+	pending []pendingSummary
+	scratch int64
+	workers int
+}
+
+// releasePending waits for the reads already started and gives up their
+// results, so files read from here on meet the budget they would have met one
+// at a time. A later file that finished first cannot exclude an earlier one.
+func (p *pass1Stream) releasePending() []File {
+	rest := p.pending
+	p.pending = nil
+	p.scratch = 0
+	files := make([]File, len(rest))
+	for i, job := range rest {
+		files[i] = job.file
+		if got := <-job.result; got.e != nil {
+			p.s.cache.unpin(got.e)
+		}
+	}
+	return files
+}
+
+func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
+	if r.err != nil {
+		switch {
+		case errors.Is(r.err, ErrSourceChanged):
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "source_changed"})
+		case errors.Is(r.err, ErrLimit):
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "resource_limit"})
+		case errors.Is(r.err, errParse), errors.Is(r.err, ErrSyntax):
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "parse_error"})
+		default:
+			return r.err
+		}
+	}
+	e := r.e
+	if e.module.exports.file.Digest != f.Digest || e.module.exports.file.Size != f.Size {
+		p.s.cache.unpin(e)
+		return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "source_changed"})
+	}
+	err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
+	p.s.cache.unpin(e)
+	if err != nil {
+		if errors.Is(err, ErrLimit) {
+			return p.v.recordOmission(ctx, p.s, omission{file: f, reason: "resource_limit"})
+		}
+		return err
+	}
+	return nil
+}
+
+func (p *pass1Stream) readSequential(ctx context.Context, f File) error {
+	e, err := p.s.readSummaryPass(ctx, key{p.s.id.RootID, p.s.id.Visibility, p.s.version, f}, p.v.layout, false)
+	return p.consume(ctx, f, acquired{e, err})
+}
+
+func (p *pass1Stream) readAllSequential(ctx context.Context, files []File) error {
+	for _, f := range files {
+		if err := p.readSequential(ctx, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *pass1Stream) receive(ctx context.Context) error {
+	job := p.pending[0]
+	p.pending = p.pending[1:]
+	p.scratch -= job.scratch
+	r := <-job.result
+	if r.err == nil && p.workers > 1 {
+		// This file was read before the exports of the files ahead of it were
+		// charged. Admit it as a read made now would be.
+		if err := p.s.admitSummary(ctx, r.e); err != nil {
+			p.s.cache.unpin(r.e)
+			r = acquired{err: err}
+		}
+	}
+	if errors.Is(r.err, ErrLimit) && p.workers > 1 {
+		p.workers = 1
+		files := p.releasePending()
+		if err := p.readSequential(ctx, job.file); err != nil {
+			return err
+		}
+		return p.readAllSequential(ctx, files)
+	}
+	if r.err == nil && p.workers > 1 && len(p.pending) > 0 {
+		e := r.e
+		if e.module.exports.file.Digest != job.file.Digest || e.module.exports.file.Size != job.file.Size {
+			p.s.cache.unpin(e)
+			return p.v.recordOmission(ctx, p.s, omission{file: job.file, reason: "source_changed"})
+		}
+		err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
+		if errors.Is(err, ErrLimit) {
+			// Concurrent parses may have crowded a tight budget. Release them,
+			// switch to sequential mode, and retry copying this file's exports.
+			p.workers = 1
+			files := p.releasePending()
+			err = p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
+			p.s.cache.unpin(e)
+			if err != nil {
+				if errors.Is(err, ErrLimit) {
+					err = p.v.recordOmission(ctx, p.s, omission{file: job.file, reason: "resource_limit"})
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return p.readAllSequential(ctx, files)
+		}
+		p.s.cache.unpin(e)
+		if err != nil {
+			if errors.Is(err, ErrLimit) {
+				return p.v.recordOmission(ctx, p.s, omission{file: job.file, reason: "resource_limit"})
+			}
+			return err
+		}
+		return nil
+	}
+	return p.consume(ctx, job.file, r)
+}
+
+// run reads each file's summary in path order, verifies its digest
+// against the listing, atomically copies its exports into v (and emits
+// definition rows when defs is non-nil), and releases the summary immediately.
+// No summary remains pinned after pass 1.
+func (p *pass1Stream) run(ctx context.Context) error {
+	s, v := p.s, p.v
 	ctx, cancel := context.WithCancel(ctx)
-	var pending []pendingSummary
-	var scratch int64
 	defer func() {
 		cancel()
-		for _, job := range pending {
+		for _, job := range p.pending {
 			if result := <-job.result; result.e != nil {
 				s.cache.unpin(result.e)
 			}
 		}
 	}()
-	receive := func() error {
-		job := pending[0]
-		pending = pending[1:]
-		scratch -= job.scratch
-		r := <-job.result
-		if r.err != nil {
-			switch {
-			case errors.Is(r.err, ErrLimit):
-				v.omissions = append(v.omissions, omission{job.file, "resource_limit"})
-			case errors.Is(r.err, errParse), errors.Is(r.err, ErrSyntax):
-				v.omissions = append(v.omissions, omission{job.file, "parse_error"})
-			default:
-				return r.err
-			}
-			return nil
-		}
-		return s.includeModule(ctx, v, r.e)
-	}
+
 	for ord, f := range s.inventory {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
-		if f.Lang != "python" {
-			v.other = append(v.other, f)
+		if _, ok := providers[f.Lang]; !ok {
+			if err := v.recordOmission(ctx, s, omission{file: f, reason: "missing_grammar"}); err != nil {
+				return err
+			}
 			continue
 		}
 		if f.Size > MaxFileBytes {
-			v.omissions = append(v.omissions, omission{f, "oversized"})
+			if err := v.recordOmission(ctx, s, omission{file: f, reason: "oversized"}); err != nil {
+				return err
+			}
 			continue
 		}
 		cost := parseBytes(f.Size)
-		for len(pending) > 0 && (len(pending) >= MaxWorkers || scratch+cost > 20<<20) {
-			if err := receive(); err != nil {
+		for len(p.pending) > 0 && (len(p.pending) >= p.workers || p.scratch+cost > 20<<20) {
+			if err := p.receive(ctx); err != nil {
 				return err
 			}
 		}
-		scratch += cost
+		if p.workers == 1 {
+			if err := p.readSequential(ctx, f); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(p.pending) == 0 {
+			if e, ok, err := s.readSummaryHit(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.layout); ok || err != nil {
+				if err := p.consume(ctx, f, acquired{e, err}); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		p.scratch += cost
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
-		pending = append(pending, job)
+		p.pending = append(p.pending, job)
 		go func() {
-			e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
+			e, err := s.readSummaryPass(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.layout, false)
 			job.result <- acquired{e, err}
 		}()
 	}
-	for len(pending) > 0 {
-		if err := receive(); err != nil {
+	for len(p.pending) > 0 {
+		if err := p.receive(ctx); err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
-}
-func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) error {
-	m := e.module
-	s.releases = append(s.releases, func() { s.cache.unpin(e) })
-	v.visited += m.sites + len(m.defs)
-	v.docs = append(v.docs, m)
-	names := v.packages.moduleNames(m.file)
-	for _, name := range names {
-		if _, exists := v.modules[name]; exists || m.recovered {
-			v.modules[name] = nil
-		} else {
-			v.modules[name] = m
-		}
-	}
-	if err := s.charge(ctx, int64(128*(len(m.defs)+len(m.modified)))); err != nil {
-		return err
-	}
-	v.writes.include(m.modified)
-	for i, d := range m.defs {
-		if !d.top {
-			continue
-		}
-		for _, name := range names {
-			k := externalName{name, d.name}
-			if _, exists := v.exports[k]; exists {
-				v.exports[k] = nil
-			} else {
-				v.exports[k] = &m.defs[i]
-			}
-		}
-	}
-	return nil
 }

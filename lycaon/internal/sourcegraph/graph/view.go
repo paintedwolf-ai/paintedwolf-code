@@ -5,15 +5,17 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 const (
-	MaxFiles      = 50000
-	MaxFileBytes  = tsparse.MaxAnalysisBytes
-	MaxNodes      = 200000
-	MaxCandidates = 64
-	MaxWorkers    = tsparse.MaxAnalysisFiles
+	MaxFiles       = 50000
+	MaxFileBytes   = tsparse.MaxAnalysisBytes
+	MaxHeaderBytes = 64 << 10
+	MaxNodes       = 200000
+	MaxCandidates  = 64
+	MaxWorkers     = tsparse.MaxAnalysisFiles
 )
 
 var (
@@ -21,6 +23,7 @@ var (
 	ErrInventoryPartial = errors.New("incomplete file enumeration")
 	ErrRevoked          = errors.New("source view no longer available")
 	ErrLimit            = errors.New("source work budget reached")
+	ErrOversized        = errors.New("oversized")
 	ErrSyntax           = errors.New("invalid syntax projection")
 )
 
@@ -29,7 +32,8 @@ var (
 type Identity struct{ RootID, Label, SnapshotID, Visibility string }
 
 // File holds a normalized, root-relative path and the lowercase SHA-256 of
-// the exact bytes returned by Read, including unsaved editor content.
+// the file's full content, including unsaved editor content. For every file
+// Read serves, Digest is the SHA-256 of the bytes returned by Read.
 type File struct {
 	Path, Lang, Digest string
 	Size               int64
@@ -43,6 +47,21 @@ type View interface {
 	Files(context.Context) ([]File, error)
 	Read(context.Context, File) ([]byte, error)
 	Validate(context.Context) error
+}
+
+// HeaderView reads up to MaxHeaderBytes from the start of a listed file, bound
+// to its full-content digest, for Java and Kotlin package header reads alone.
+type HeaderView interface {
+	View
+	Header(context.Context, File) ([]byte, error)
+}
+
+// PathVisibility reports whether the recipient may see a listed file's path in
+// diagnostic output. Views that do not implement it treat every listed path as
+// visible, because Files already returns only authorized paths.
+type PathVisibility interface {
+	View
+	PathVisible(File) bool
 }
 
 // CapturedView can prove membership in an immutable, already authorized
@@ -92,11 +111,19 @@ type CommentSpan struct{ Start, End, Line, Column int }
 // Syntax uses preorder with the parent index preceding each non-root child.
 // The root parent is -1. All offsets address the original file.
 type Syntax struct {
-	Comments        []CommentSpan
-	Nodes           []Node
-	Declarations    []Declaration
-	Malformed       bool
-	RecoveredPublic bool
+	Comments     []CommentSpan
+	Nodes        []Node
+	Declarations []Declaration
+	Malformed    bool
+	// Unread are the byte ranges of faults that no error node holds.
+	Unread [][2]int
+	Gaps   []SyntaxGap
+}
+
+// SyntaxGap is an embedded region without nodes. The rest of the file is read.
+type SyntaxGap struct {
+	Reason       string
+	Line, Column int
 }
 
 // Node uses a half-open byte range, one-based line and UTF-8 byte column.
@@ -104,6 +131,7 @@ type Node struct {
 	Kind, Field        string
 	Start, End, Parent int
 	Line, Column       int
+	Damage             callform.Damage
 }
 
 // Declaration captures a host definition tag sharing the same parse.

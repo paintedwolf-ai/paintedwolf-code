@@ -174,6 +174,7 @@ var querySamples = map[string]string{
 	"scheme":          "(define (foo x) x)\n(define bar 2)\n",
 	"requirements":    "flask==2.0.1\nrequests>=1.0\n",
 	"yuck":            "(defwidget foo []\n  (box))\n(defvar bar 1)\n",
+	"cairo":           "pub fn f(x: felt252) -> felt252 { x }\n",
 }
 
 // Queries need both valid node types and a definition match.

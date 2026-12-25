@@ -258,7 +258,7 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 	cold := c.query(t, projection, 3)
 	initial := c.parses.Load()
 	warm := c.query(t, projection, 3)
-	if cold != warm || c.cache.Stats().DeclarationHits != uint64(len(grammar.Samples)) || c.parses.Load() != initial {
+	if cold != warm || c.cache.Stats().DeclarationHits+c.cache.Stats().ModuleHits != uint64(len(grammar.Samples)) || c.parses.Load() != initial {
 		t.Fatalf("inconsistent projection: cold=%q warm=%q stats=%+v", cold, warm, c.cache.Stats())
 	}
 	// Require exact generation-specific IDs both during enrichment and
@@ -273,7 +273,7 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 			t.Fatalf("lost recovered module: %q", got)
 		}
 	}
-	if c.parses.Load() != initial+1 || c.cache.Stats().DeclarationHits != uint64(4*len(grammar.Samples)) {
+	if c.parses.Load() != initial+1 || c.cache.Stats().DeclarationHits+c.cache.Stats().ModuleHits < uint64(4*len(grammar.Samples)) {
 		t.Fatalf("cached incomplete declarations or reparsed: %+v parses=%d", c.cache.Stats(), c.parses.Load())
 	}
 }

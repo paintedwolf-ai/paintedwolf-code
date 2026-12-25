@@ -89,15 +89,18 @@ func (e ExecutionRevisions) CaptureSource(ctx context.Context, tctx tools.ToolCo
 	return e.decodeSource(ctx, tctx, resolved, raw, revision, release)
 }
 
+func decodeWork(encoding string, raw int) int64 {
+	if encoding == textfile.UTF8 || encoding == textfile.UTF8BOM {
+		return int64(raw) + (64 << 10)
+	}
+	return 4*int64(raw) + (64 << 10)
+}
+
 func (e ExecutionRevisions) decodeSource(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, raw []byte, revision toolcontract.ExecutionRevision, release func()) (ExecutionSource, error) {
 	maximum := sourceview.AccessCommand.MaxBytes()
 	defer release()
 	detection := textfile.Classify(raw)
-	scratchBytes := 4*int64(len(raw)) + (64 << 10)
-	if detection.Encoding == textfile.UTF8 || detection.Encoding == textfile.UTF8BOM {
-		scratchBytes = int64(len(raw)) + (64 << 10)
-	}
-	scratch, err := e.reserveWorking(ctx, scratchBytes)
+	scratch, err := e.reserveWorking(ctx, decodeWork(detection.Encoding, len(raw)))
 	if err != nil {
 		return ExecutionSource{}, err
 	}

@@ -19,10 +19,13 @@ type rootFileOpener struct {
 	osRoot   *os.Root
 	rootFD   int
 	fallback atomic.Bool
+	// rootID keys the count of source files opened.
+	rootID string
 
 	// beforeOpen is a test-only hook invoked after pre-open Lstat and right
-	// before Open in openRegularInRoot.
-	beforeOpen func(fsPath string)
+	// before Open in openRegularInRoot. Returning a non-nil error short-circuits
+	// the open with that error.
+	beforeOpen func(fsPath string) error
 }
 
 // newRootFileOpener creates an opener anchored to osRoot. Callers must invoke
@@ -49,8 +52,11 @@ func (o *rootFileOpener) Close() error {
 func openRegularInRoot(osRoot *os.Root, opener *rootFileOpener, fsPath string) (*os.File, error) {
 	if opener != nil {
 		if opener.beforeOpen != nil {
-			opener.beforeOpen(fsPath)
+			if err := opener.beforeOpen(fsPath); err != nil {
+				return nil, err
+			}
 		}
+		declFileOpens.Inc(opener.rootID)
 		return opener.Open(fsPath)
 	}
 	if err := validateRelPath(filepath.ToSlash(fsPath)); err != nil {

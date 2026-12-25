@@ -353,10 +353,10 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 				return nil, nil, workspace.ErrUnavailable
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
+			reads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: reads.Capture, Head: reads.Head, PinnedAt: time.Now()}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); reads.Close(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})

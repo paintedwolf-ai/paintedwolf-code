@@ -3324,6 +3324,36 @@
         ]
       }
     },
+    "UnresolvedCallReason": {
+      "values": [
+        "dynamic_receiver",
+        "dynamic_dispatch",
+        "shadowed_binding",
+        "unresolved_target",
+        "lexical_binding",
+        "conflicting_binding",
+        "wildcard_import",
+        "import_binding",
+        "ambiguous_import",
+        "ambiguous_module",
+        "origin_left_out",
+        "parse_recovery",
+        "outside_scope",
+        "conflicting_export",
+        "reexport_limit",
+        "unproven_submodule",
+        "incomplete_package",
+        "static_member",
+        "template_scope",
+        "constructor_call",
+        "undeclared_macro",
+        "undeclared_event",
+        "unknown_callable",
+        "ambiguous_target",
+        "candidate_overflow",
+        "candidate_budget"
+      ]
+    },
     "VerificationCoverage": {
       "values": [
         "declared_objective",

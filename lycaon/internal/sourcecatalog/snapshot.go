@@ -49,12 +49,40 @@ type Root struct {
 // Scoped reports a subtree generation.
 func (r Root) Scoped() bool { return r.Within != "" }
 
+// sharesStructure reports whether the listed folders of this tree may come from
+// an earlier run or another store. The changes of a tree inside another root are
+// counted there, so nothing here shows that its folders still hold; it is listed
+// again.
+func (r Root) sharesStructure() bool {
+	return !r.Scoped() && repochange.DirWatched(r.Path, ".")
+}
+
 // watchRoot is the attached root whose watcher reports this tree's changes.
 func (r Root) watchRoot() string {
 	if r.Within != "" {
 		return r.Within
 	}
 	return r.Path
+}
+
+// dirWatched reports whether the watcher of watchRoot sees changes in dir, a
+// folder of this tree. A tree inside another root can be reached through a link
+// that leads out of the watch, so its physical place must be the lexical one.
+func (r Root) dirWatched(dir string) bool {
+	if r.Within == "" {
+		return repochange.DirWatched(r.Path, dir)
+	}
+	rel, err := filepath.Rel(r.Within, r.Path)
+	if err != nil || !filepath.IsLocal(rel) || !filepath.IsLocal(filepath.FromSlash(dir)) ||
+		!repochange.DirWatched(r.Within, path.Join(filepath.ToSlash(rel), dir)) {
+		return false
+	}
+	outer, err := filepath.EvalSymlinks(r.Within)
+	if err != nil {
+		return false
+	}
+	inner, err := filepath.EvalSymlinks(r.Path)
+	return err == nil && inner == filepath.Join(outer, rel)
 }
 
 // Entry is one cataloged path below a root.

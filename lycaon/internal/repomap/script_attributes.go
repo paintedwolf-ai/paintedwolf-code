@@ -1,12 +1,6 @@
 package repomap
 
-import (
-	"bytes"
-	"strings"
-)
-
-// HasEmbeddedSource reports whether an embedded region needs its own parse.
-func HasEmbeddedSource(src []byte) bool { return len(bytes.TrimSpace(src)) != 0 }
+import "strings"
 
 // ScriptAttributes consumes complete CST attributes from a single script
 // start tag. A data attribute containing language-like text is not a selector.
@@ -54,16 +48,30 @@ func (a *ScriptAttributes) Add(raw string) {
 
 func (a ScriptAttributes) Setup() bool { return a.setup }
 
-// Language returns the registered grammar name. Empty means the script
-// has an unsupported, dynamic or conflicting language declaration.
-func (a ScriptAttributes) Language() string {
+// scriptDataTypes are the script types that hold data or templates. Every
+// other type that names no supported language could be code.
+var scriptDataTypes = map[string]bool{
+	"application/json": true, "application/ld+json": true, "importmap": true, "speculationrules": true,
+	"text/html": true, "text/template": true, "text/x-template": true, "text/x-handlebars-template": true,
+	"text/ng-template": true, "text/plain": true, "text/xml": true, "application/xml": true,
+}
+
+// Data reports a script element that holds data instead of code.
+func (a ScriptAttributes) Data() bool {
+	return !a.unsupported && a.language == "" && (scriptDataTypes[a.mime] || strings.HasPrefix(a.mime, "x-shader/"))
+}
+
+// Language returns the registered grammar name, or undeclared for a script that
+// names none. Empty means that the declaration is unsupported, dynamic or
+// conflicting.
+func (a ScriptAttributes) Language(undeclared string) string {
 	if a.unsupported {
 		return ""
 	}
 	var lang string
 	switch a.language {
 	case "":
-	case "js", "javascript":
+	case "js", "javascript", "jsx":
 		lang = "javascript"
 	case "ts", "typescript":
 		lang = "typescript"
@@ -75,7 +83,7 @@ func (a ScriptAttributes) Language() string {
 	var mime string
 	switch a.mime {
 	case "", "module":
-	case "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript":
+	case "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "text/babel", "text/jsx":
 		mime = "javascript"
 	case "application/typescript", "text/typescript":
 		mime = "typescript"
@@ -91,5 +99,5 @@ func (a ScriptAttributes) Language() string {
 	if mime != "" {
 		return mime
 	}
-	return "javascript"
+	return undeclared
 }

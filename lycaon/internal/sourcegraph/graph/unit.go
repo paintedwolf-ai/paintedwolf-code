@@ -7,15 +7,17 @@ import (
 // unit retains the syntax necessary for lowering. It never points at a
 // parser arena or a mutable editor buffer. Sibling chains end in zero.
 type unit struct {
-	specialComments bool
-	comments        []CommentSpan
-	file            File
-	text            string
-	nodes           []Node
-	first, next     []int
-	decls           []Declaration
-	malformed       bool
-	recoveredPublic bool
+	generated   bool
+	comments    []CommentSpan
+	file        File
+	text        string
+	nodes       []Node
+	first, next []int
+	decls       []Declaration
+	malformed   bool
+	damaged     bool // some node has damage
+	loss        *loss
+	gaps        []SyntaxGap
 	// scratch is the parse reservation that admitted this unit.
 	scratch int64
 }
@@ -35,13 +37,15 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		}
 		end = c.End
 	}
-	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, recoveredPublic: syn.RecoveredPublic}
-	if f.Lang == "go" {
-		// Cgo consumes the preamble and example tests consume comment output.
-		u.specialComments = strings.Contains(u.text, `"C"`) || strings.Contains(u.text, "`C`") || strings.Contains(u.text, "func Example")
+	for _, span := range syn.Unread {
+		if span[0] < 0 || span[1] < span[0] || span[1] > len(src) {
+			return nil, ErrSyntax
+		}
 	}
+	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, gaps: syn.Gaps}
 	for i := n - 1; i >= 0; i-- {
 		v := u.nodes[i]
+		u.damaged = u.damaged || v.Damage != 0
 		if v.Start < 0 || v.End > len(src) || v.Start > v.End || v.Kind == "" || v.Line < 1 || v.Column < 1 {
 			return nil, ErrSyntax
 		}
@@ -61,6 +65,8 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 		u.next[i] = u.first[v.Parent]
 		u.first[v.Parent] = i
 	}
+	u.readLoss(syn.Unread)
+	u.generated = f.Generated || commentReader{u}.hasGeneratorDirective()
 	return u, nil
 }
 
@@ -69,7 +75,7 @@ func (u *unit) bytes() int64 {
 	for _, d := range u.decls {
 		n += int64(len(d.Kind) + len(d.Name))
 	}
-	return n + int64(len(u.file.Path)+len(u.text)+len(u.first)*16)
+	return n + int64(len(u.file.Path)+len(u.text)+len(u.first)*16) + u.loss.bytes()
 }
 
 func (u *unit) raw(i int) string {
@@ -104,5 +110,7 @@ func (u *unit) name(i int) string {
 	if len(text) > 1024 {
 		return ""
 	}
-	return strings.Trim(text, " `'\"\t\n")
+	return unquoted(text)
 }
+
+func unquoted(name string) string { return strings.Trim(name, " `'\"\t\n") }

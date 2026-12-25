@@ -68,7 +68,7 @@ func (d demand) estimate(u *unit) int64 {
 				projected += 1536
 			case assignment(node.Kind):
 				projected += 256
-			case provider.function(node.Kind) || provider.container(node.Kind):
+			case provider.function(node.Kind) || holds(u.file.Lang, node.Kind):
 				projected += 512
 			}
 		}

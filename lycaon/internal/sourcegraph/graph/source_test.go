@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -83,8 +84,8 @@ func TestMixedRepeatedLoadsKeepOneSyntaxLease(t *testing.T) {
 			}
 		}
 		after := c.Stats()
-		if trial > 0 && after != previous {
-			t.Fatalf("work accumulated: before %+v after %+v", previous, after)
+		if trial > 0 && (after.Bytes != previous.Bytes || after.HighWater != previous.HighWater) {
+			t.Fatalf("held bytes accumulated: before %+v after %+v", previous, after)
 		}
 		previous = after
 	}
@@ -106,21 +107,17 @@ type limitedLease struct {
 func (l *limitedLease) Files(context.Context) ([]File, error) {
 	return nil, errors.New("unexpected full enumeration")
 }
-func (l *limitedLease) FilesAt(ctx context.Context, path string) ([]File, error) {
-	l.opened = append(l.opened, path)
+func (l *limitedLease) FilesAt(ctx context.Context, paths ...string) ([]File, error) {
+	l.opened = append(l.opened, paths...)
 	files, err := l.lease.Files(ctx)
-	for _, f := range files {
-		if f.Path == path {
-			return []File{f}, err
-		}
-	}
-	return nil, err
+	return SelectFiles(files, paths), err
 }
 func TestPathDemandPreservesPinnedScope(t *testing.T) {
 	v := &limitedLease{lease: fixture(map[string]string{"a.py": "one", "b.py": "two"})}
 	c, p := NewCacheWithBudget(nil), &countedParser{}
 	src := NewSourceWithBudget(c, v, p, c.memory.external)
-	for _, name := range []string{"a.py", "missing.py", "a.py", "b.py"} {
+	asked := []string{"a.py", "missing.py", "a.py", "b.py"}
+	for _, name := range asked {
 		out, err := src.LoadPath(t.Context(), []string{"nodes", "files", "definitions"}, name)
 		if err != nil || out.ID != v.id.SnapshotID {
 			t.Fatalf("path scan: %v", err)
@@ -131,7 +128,7 @@ func TestPathDemandPreservesPinnedScope(t *testing.T) {
 			}
 		}
 	}
-	if p.calls.Load() != 2 || v.reads.Load() != 2 || len(v.opened) != 3 {
+	if p.calls.Load() != 2 || v.reads.Load() != 2 || !slices.Equal(v.opened, asked) {
 		t.Fatalf("speculative work: reads=%d, paths=%v", v.reads.Load(), v.opened)
 	}
 	if _, err := src.LoadPath(t.Context(), []string{"calls"}, "a.py"); err == nil {

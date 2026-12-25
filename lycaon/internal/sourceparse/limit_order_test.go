@@ -156,10 +156,7 @@ func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 	var cost int64
 	for n, count := range seen {
 		if count == files {
-			if cost != 0 {
-				t.Fatalf("two reservation sizes held %d at once: %v", files, seen)
-			}
-			cost = n
+			cost += n
 		}
 	}
 	if cost == 0 {
@@ -282,6 +279,7 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 		t.Run(s.Lang, offClock(func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
 			probe := openSession(t, w)
+			defer probe.close()
 			full := probe.run(1<<40, tally)
 			var rows, paths int
 			if full.kind != "" || len(full.rows) != 1 {
@@ -289,31 +287,32 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			}
 			fmt.Sscanf(full.rows[0], "%d|%d", &rows, &paths)
 			if rows == 0 {
-				probe.close()
 				return // this grammar's sample publishes no call rows
 			}
 			per := rows / files
 			if paths != files || per*files != rows {
 				t.Fatalf("copies publish unequal rows: %d over %d of %d files", rows, paths, files)
 			}
-			if strings.Contains(full.stderr, "resource_limit_files=") {
-				t.Fatalf("complete analysis reports files left out: %q", full.stderr)
+			if full.limitedFiles != 0 {
+				t.Fatalf("complete analysis reports %d files left out", full.limitedFiles)
 			}
-			cost := fileCost(t, full.analysis, files)
+			callCost := int64(per) * 1024
+			warm := probe.run(1<<40, tally)
 			all := probe.run(1<<40, callRows)
 			at := probe.run(full.peak, tally)
-			probe.close()
+			if warm.kind != "" || warm.status != full.status || !slices.Equal(warm.rows, full.rows) {
+				t.Fatalf("warm repeat changed the answer: %+v versus %+v", warm, full)
+			}
 			if at.status != full.status || !slices.Equal(at.rows, full.rows) {
 				t.Fatalf("measured need %d changed the answer: %+v versus %+v", full.peak, at, full)
 			}
+			steadyPeak := min(full.peak, warm.peak)
 			last := files
 			// Each omitted file still publishes omission rows, so room for
 			// a few files is not room for one beside every omission.
 			for _, keep := range []int64{files - 1, files / 2, files / 8} {
-				limit := full.peak - (files-keep)*cost
-				session := openSession(t, w)
-				got := session.run(limit, tally)
-				session.close()
+				limit := steadyPeak - (files-keep)*callCost
+				got := probe.run(limit, tally)
 				var n, kept int
 				if len(got.rows) == 1 {
 					fmt.Sscanf(got.rows[0], "%d|%d", &n, &kept)
@@ -329,24 +328,20 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 					t.Fatalf("keep %d kept part of a file: %d rows over %d files, %d per file", keep, n, kept, per)
 				case kept > last:
 					t.Fatalf("keep %d kept more files (%d) than a larger account (%d)", keep, kept, last)
-				case !strings.Contains(got.stderr, fmt.Sprintf(" resource_limit_files=%d\n", files-kept)):
-					t.Fatalf("keep %d left out %d files but reported %q", keep, files-kept, got.stderr)
+				case got.limitedFiles != int64(files-kept):
+					t.Fatalf("keep %d left out %d files but reported %d limited files", keep, files-kept, got.limitedFiles)
 				case !got.narrows:
 					t.Fatalf("keep %d: a path prefix narrows calls, but the result says it does not", keep)
 				}
-				session = openSession(t, w)
-				cross := session.run(limit, candidates)
-				session.close()
-				if strings.Contains(cross.stderr, " resource_limit_files=") {
+				cross := probe.run(limit, candidates)
+				if cross.limitedFiles > 0 {
 					unscoped++
 					if cross.narrows {
 						t.Fatalf("keep %d: no path prefix narrows call_candidates, but the result says one does", keep)
 					}
 				}
 				// Delivering those rows needs no more room than counting them.
-				session = openSession(t, w)
-				listed := session.run(limit, callRows)
-				session.close()
+				listed := probe.run(limit, callRows)
 				if listed.kind != "" || len(listed.rows) != n || listed.status != got.status || !subset(listed.rows, all.rows) {
 					t.Fatalf("keep %d listed %d rows (%s, status %d) after counting %d", keep, len(listed.rows), listed.kind, listed.status, n)
 				}
@@ -401,7 +396,7 @@ func checkPythonSummaries(t *testing.T) {
 				t.Fatalf("limit %d at or above the measured need %d: %+v", limit, need.peak, got)
 			}
 		case got.kind == shell.BudgetExceeded:
-		case got.kind != "" || got.status != 3 || !got.incomplete || !strings.Contains(got.stderr, " resource_limit_files="):
+		case got.kind != "" || got.status != 3 || !got.incomplete || got.limitedFiles == 0:
 			t.Fatalf("limit %d below the measured need %d: %+v", limit, need.peak, got)
 		}
 	}

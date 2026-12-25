@@ -1396,6 +1396,25 @@ tasks:
         --out-denials-go ./internal/vocabulary/denied_terms.generated.go
         --check
 
+  codegen:workspace-schema:
+    desc: Regenerate the workspace SQLite schema reference
+    dir: '{{.GO_DIR}}'
+    sources:
+      - internal/howl/schema/schema.sql
+      - internal/howl/schema/schema.go
+      - ../docs/openapi/vocab/UnresolvedCallReason.yaml
+      - cmd/codegen-workspace-schema/**/*
+    generates:
+      - internal/howl/schema/README.md
+    cmds:
+      - go run ./cmd/codegen-workspace-schema --root ..
+
+  codegen:workspace-schema:check:
+    desc: Check the workspace SQLite schema reference
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-workspace-schema --root .. --check
+
   codegen:native-tool-contracts:
     desc: >-
       Generate host approval membership, exact invocation contracts, wait/watch

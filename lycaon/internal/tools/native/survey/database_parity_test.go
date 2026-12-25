@@ -28,7 +28,7 @@ func (v memorySource) Validate(ctx context.Context) error { return ctx.Err() }
 func (v memorySource) Files(ctx context.Context) ([]graph.File, error) {
 	var files []graph.File
 	for path, text := range v.content {
-		files = append(files, databaseFile(path, text))
+		files = append(files, databaseFile(ctx, path, text))
 	}
 	return files, ctx.Err()
 }

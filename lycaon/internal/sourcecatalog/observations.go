@@ -32,6 +32,13 @@ type DirectoryObservation struct {
 	Stamp   DirectoryStamp
 	Failure string
 }
+
+// currentAt reports whether the observation holds the whole directory as it was
+// at or after the invalidation numbered mark.
+func (o DirectoryObservation) currentAt(mark uint64) bool {
+	return o.Complete && o.Failure == "" && o.Invalidation >= mark
+}
+
 type DirectoryRead struct {
 	Priority backgroundwork.Priority
 	Entries  int

@@ -118,18 +118,23 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 	})
 }
 
-func TestRejectConflictingRouting(t *testing.T) {
+// The listing decides a file's language. A grammar outside the supported ones
+// parses nothing.
+func TestUnsupportedLanguageIsNotParsed(t *testing.T) {
 	ctx, parses := countParses(t.Context())
-	_, err := New().Parse(ctx, graph.File{Path: "sample.ts", Lang: "python"}, []byte("pass"))
-	if err == nil || parses.Load() != 0 {
-		t.Fatalf("accepted conflicting grammar: %v", err)
+	for _, lang := range []string{"", "tsx", "unknown"} {
+		_, err := New().Parse(ctx, graph.File{Path: "app.tsx", Lang: lang}, []byte("const a = 1"))
+		if err == nil || parses.Load() != 0 {
+			t.Errorf("%q: parsed with error %v", lang, err)
+		}
 	}
 }
 
 func TestCairoModuleBoundary(t *testing.T) {
 	parser := New()
 	modules := []struct{ path, text, kind, target string }{
-		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_definition", "fn f() -> felt252 { 1 }"},
+		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_item", "fn f() -> felt252 { 1 }"},
+		{"pub.cairo", "pub fn f() -> felt252 { 1 }\n", "visibility_modifier", "pub"},
 		{"b.cairo", "use a::f;\nfn g() -> felt252 { f() }\n", "scoped_identifier", "a::f"},
 	}
 	for _, m := range modules {
@@ -146,10 +151,6 @@ func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
 	p := New()
 	if filekind.LanguageForPath("app.tsx") != "" {
 		t.Fatal("TSX needs a registered provider and independent grammar cases")
-	}
-	ctx, parses := countParses(t.Context())
-	if _, err := p.Parse(ctx, graph.File{Path: "app.tsx", Lang: "typescript"}, []byte(code)); err == nil || parses.Load() != 0 {
-		t.Fatal("accepted TSX as TypeScript")
 	}
 	for _, path := range []string{"app.jsx", "app.js"} {
 		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: "javascript"}, []byte(code))

@@ -17,26 +17,33 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix         string
-	writes         pythonMutations
-	requirements   GoRequirements
-	goFunctions    map[goFunction][]binding
-	missingModules map[namespace]bool
-	incomplete     bool
-	packages       map[namespace][]binding
-	omissions      []omission
-	request        demand
-	rows           rows
-	counts         map[scope]tally
-	docs           []*document
-	modules        map[namespace][]*document
-	pythonPackages pythonPackages
+	prefix   string
+	extIndex *summaryView
+	// room is what its statement had to leave free.
+	room         int64
+	writes       pythonMutations
+	requirements GoRequirements
+	origins      origins
+	leftOut      leftOutIndex
+	goFunctions  map[goFunction][]decl
+	incomplete   bool
+	packages     map[namespace][]decl
+	omissions    []omission
+	request      demand
+	rows         rows
+	counts       map[scope]tally
+	docs         []*document
+	docByPath    map[string]*document
+	modules      map[namespace][]*document
+	layout       sourceLayout
 }
 
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
+	a := &analysis{request: request, rows: r, counts: map[scope]tally{}, docByPath: map[string]*document{}, modules: map[namespace][]*document{}}
+	a.origins = a
+	return a
 }
 
 func (a *analysis) files(files []File, partial bool) {
@@ -44,7 +51,7 @@ func (a *analysis) files(files []File, partial bool) {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.pythonPackages = packagesOf(files)
+	a.layout = layoutOf(files)
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)
@@ -57,24 +64,19 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 }
 
-// exclude leaves a file out of a scoped analysis. It publishes no rows, but
-// no call may resolve as if the file could not define the module it names.
-func (a *analysis) exclude(f File) {
-	if a.missingModules == nil {
-		a.missingModules = map[namespace]bool{}
-	}
-	for _, name := range a.pythonPackages.moduleNames(f) {
-		a.missingModules[namespace{f.Lang, name}] = true
+func (a *analysis) omit(f File, reason string) {
+	a.omissions = append(a.omissions, omission{file: f, reason: reason})
+	for _, r := range semantic {
+		a.gap(f, r, reason, "parse", nil, nil, nil)
 	}
 }
 
-func (a *analysis) omit(f File, reason string) {
-	if f.Path != "" {
-		a.exclude(f)
-	}
-	a.omissions = append(a.omissions, omission{f, reason})
-	for _, r := range semantic {
-		a.gap(f, r, reason, "parse", nil, nil, nil)
+// unread records the embedded regions of a file that have no facts.
+func (a *analysis) unread(f File, gaps []SyntaxGap) {
+	for _, g := range gaps {
+		for _, rel := range semantic {
+			a.gap(f, rel, g.Reason, "parse", int64(g.Line), int64(g.Column), nil)
+		}
 	}
 }
 

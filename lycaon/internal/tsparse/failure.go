@@ -2,6 +2,7 @@ package tsparse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,11 +10,16 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// Reasons the host records for a parse its caller's context stopped. Every
-// other reason is the parser's own stop reason or a host setup failure.
+// Reasons that the host records. Every other reason is the parser's own stop
+// reason or a host setup failure.
 const (
+	// The caller's context stopped the parse.
 	ReasonDeadline = "deadline"
 	ReasonCanceled = "canceled"
+	// The analysis failed on this text, or its query does not load.
+	ReasonPanic       = "panic"
+	ReasonParserError = "parser_error"
+	ReasonQuery       = "tagger_configuration"
 )
 
 // Failure records an unavailable syntax verdict, independently of source errors.
@@ -90,6 +96,21 @@ func (f *Failure) Incomplete() bool {
 	}
 }
 
+// Final reports a stop that the bytes decide, so that unchanged bytes meet it
+// again. Time, memory and a caller's end can differ the next time.
+func (f *Failure) Final() bool {
+	if errors.Is(f.Cause, context.Canceled) || errors.Is(f.Cause, context.DeadlineExceeded) {
+		return false
+	}
+	switch gotreesitter.ParseStopReason(f.Reason) {
+	case gotreesitter.ParseStopIterationLimit, gotreesitter.ParseStopStackDepthLimit, gotreesitter.ParseStopNodeLimit,
+		gotreesitter.ParseStopNoStacksAlive, gotreesitter.ParseStopInvariantViolation, ReasonPanic, ReasonParserError, ReasonQuery:
+		return true
+	default:
+		return false
+	}
+}
+
 // canceled reports a parse its caller or the parser itself canceled.
 func (f *Failure) canceled() bool {
 	return f.Reason == ReasonCanceled || f.Reason == ReasonDeadline || f.Reason == string(gotreesitter.ParseStopCancelled)
@@ -127,5 +148,9 @@ func CancellationFailure(ctx context.Context, language string, sourceBytes int) 
 		language = "unknown"
 	}
 	reason, cause := contextStop(ctx)
-	return &Failure{Reason: reason, Language: language, SourceBytes: sourceBytes, Detail: cause.Error(), Cause: cause}
+	failure := &Failure{Reason: reason, Language: language, SourceBytes: sourceBytes, Detail: cause.Error(), Cause: cause}
+	if own := budgetOf(ctx); own.limit > 0 {
+		failure.TimeoutMS, failure.ElapsedMS = own.limit.Milliseconds(), time.Since(own.start).Milliseconds()
+	}
+	return failure
 }

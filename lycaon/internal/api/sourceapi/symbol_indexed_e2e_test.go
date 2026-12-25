@@ -2,8 +2,12 @@ package sourceapi
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming exercises a real
@@ -101,6 +106,216 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 		}
 	}
 	checkExpandedDeclarations(t, exec, leg, true)
+}
+
+// One file that cannot be used takes away its own declarations only, and asking
+// again reads nothing until a file changes.
+func TestIndexedSymbolsSurviveUnusableFiles(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+	root := fspath.CanonicalPath(t.TempDir())
+	large := strings.Repeat("// padding\n", 5<<20/len("// padding\n"))
+	for rel, body := range map[string]string{
+		"good.go":   "package p\n\nfunc UsableGood() {}\n",
+		"broken.go": "package p\n\nfunc UsableBefore() {}\n\nfunc (\n",
+		"huge.go":   "package p\n\nfunc UsableHuge() {}\n" + large,
+		"video.bin": "\x00\x01" + large,
+	} {
+		testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, rel), []byte(body), 0o600))
+	}
+	repochangetest.Watch(t, root)
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+	testutil.FailErr(t, "create project", err)
+	catalogRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catalogRoot))
+
+	exec := NewSymbolExecutor(reg)
+	leg := search.PlanLeg{Symbol: &search.SymbolPlanLeg{
+		Name: "Usable", Query: search.TextExpr{Text: "Usable"}, Cap: 20, Budget: search.BudgetComplete,
+		Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: catalogRoot.ID, Path: catalogRoot.Path}},
+	}}
+	ask := func() (search.ExecutorReport, []string) {
+		report, err := exec.Run(t.Context(), leg)
+		testutil.FailErr(t, "symbol search", err)
+		paths := make([]string, len(report.Hits))
+		for i, hit := range report.Hits {
+			paths[i] = hit.Path
+		}
+		slices.Sort(paths)
+		return report, paths
+	}
+	live, _ := ask()
+	if live.Symbol.FilesOutlined == 0 {
+		t.Fatal("the first request did not read the files")
+	}
+	var report search.ExecutorReport
+	var paths []string
+	testutil.WaitFor(t, "the declaration index answers", func() bool {
+		report, paths = ask()
+		return report.Symbol.FilesOutlined == 0
+	})
+	if want := []string{"broken.go", "good.go"}; !slices.Equal(paths, want) {
+		t.Fatalf("hits = %v, want %v", paths, want)
+	}
+	if !reflect.DeepEqual(report.Hits, live.Hits) {
+		t.Fatalf("index answered %+v, reading the files answered %+v", report.Hits, live.Hits)
+	}
+	if got := skippedFiles(report); !slices.Equal(got, []string{"broken.go", "huge.go"}) {
+		t.Fatalf("issues = %+v, want broken.go and huge.go", report.Issues)
+	}
+
+	scanned := workcount.For("catalog_declaration_files_scanned")
+	before := scanned.Count(catalogRoot.ID)
+	for range 3 {
+		if again, paths := ask(); again.Symbol.FilesOutlined != 0 || len(paths) != 2 {
+			t.Fatalf("asked again: hits = %v, files outlined = %d", paths, again.Symbol.FilesOutlined)
+		}
+	}
+	// Even a warm that somebody asks for reads nothing.
+	sourcecatalog.Process().Trees.WarmDeclarations(t.Context(), p.ID, catalogRoot,
+		sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, projectsource.DefaultDeclarationExtractor())
+	testutil.WaitFor(t, "the index is idle", func() bool {
+		again, _ := ask()
+		return again.Symbol.FilesOutlined == 0
+	})
+	if got := scanned.Count(catalogRoot.ID) - before; got != 0 {
+		t.Fatalf("scanned %d unchanged files again", got)
+	}
+}
+
+// skippedFiles names the files whose declarations the answer does not all know.
+func skippedFiles(report search.ExecutorReport) (paths []string) {
+	for _, issue := range report.Issues {
+		if issue.Reason != search.IssueFilesSkipped {
+			continue
+		}
+		for line := range strings.Lines(issue.Message) {
+			path, _, _ := strings.Cut(line, ": ")
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// A name in the damaged part of a file is not reported as absent: the answer
+// names the file, whether the files or the index gave it, until it is repaired.
+func TestSymbolInDamagedPartLeavesTheFileOpen(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+	root := fspath.CanonicalPath(t.TempDir())
+	file := filepath.Join(root, "part.go")
+	const whole = "package p\n\nfunc UsableBefore() {}\n\n"
+	testutil.FailErr(t, "write damaged", os.WriteFile(file, []byte(whole+"func (UsableLost\n"), 0o600))
+	repochangetest.Watch(t, root)
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+	testutil.FailErr(t, "create project", err)
+	catalogRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catalogRoot))
+	exec := NewSymbolExecutor(reg)
+	ask := func(name string) search.ExecutorReport {
+		report, err := exec.Run(t.Context(), search.PlanLeg{Symbol: &search.SymbolPlanLeg{
+			Name: name, Query: search.TextExpr{Text: name}, Cap: 20, Budget: search.BudgetComplete,
+			Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: catalogRoot.ID, Path: catalogRoot.Path}},
+		}})
+		testutil.FailErr(t, "symbol search", err)
+		return report
+	}
+	check := func(form string) {
+		t.Helper()
+		for name, hits := range map[string]int{"UsableLost": 0, "UsableBefore": 1} {
+			report := ask(name)
+			if got := skippedFiles(report); len(report.Hits) != hits || !slices.Equal(got, []string{"part.go"}) {
+				t.Errorf("%s: %s has %d hits and open files %v, want %d and part.go", form, name, len(report.Hits), got, hits)
+			}
+		}
+	}
+	check("reading the files")
+	testutil.WaitFor(t, "the declaration index answers", func() bool { return ask("UsableLost").Symbol.FilesOutlined == 0 })
+	check("the index")
+
+	testutil.FailErr(t, "repair", os.WriteFile(file, []byte(whole+"func UsableLost() {}\n"), 0o600))
+	testutil.WaitFor(t, "the index has the repaired file", func() bool {
+		report := ask("UsableLost")
+		return report.Symbol.FilesOutlined == 0 && len(report.Hits) == 1 && len(skippedFiles(report)) == 0
+	})
+}
+
+// What an answer leaves out is said the same way whether the files or the index
+// gave it, and one reason never hides another.
+func TestIndexNamesTheGapsThatTheFilesHave(t *testing.T) {
+	functions := func(name string, count int) string {
+		var text strings.Builder
+		text.WriteString("package p\n")
+		for i := range count {
+			fmt.Fprintf(&text, "\nfunc %s%d() {}\n", name, i)
+		}
+		return text.String()
+	}
+	const damaged = "function UsableBefore() {}\nfunction UsableLost(a, = b) {}\nfunction UsableAfter() {}\n"
+	for _, tc := range []struct {
+		name    string
+		files   map[string]string
+		query   string
+		hits    int
+		limited bool
+		skipped []string
+	}{
+		{"damaged script", map[string]string{"part.tsx": damaged}, "UsableLost", 0, false, []string{"part.tsx"}},
+		{"damaged style", map[string]string{"part.scss": "@mixin UsableLost($a, {\n}\n@mixin UsableAfter() {\n}\n"}, "UsableLost", 0, false, []string{"part.scss"}},
+		{"cut beside a damaged file", map[string]string{"many.go": functions("Usable", 30), "part.go": "package p\n\nfunc UsableBefore() {}\n\nfunc (\n"}, "Usable", 20, true, []string{"part.go"}},
+		{"end of a long file", map[string]string{"long.go": functions("Usable", 2500)}, "Usable2400", 1, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgDir := t.TempDir()
+			t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+			t.Setenv("XDG_CONFIG_HOME", cfgDir)
+			t.Setenv("HOME", cfgDir)
+			root := fspath.CanonicalPath(t.TempDir())
+			for rel, body := range tc.files {
+				testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, rel), []byte(body), 0o600))
+			}
+			repochangetest.Watch(t, root)
+			reg := projecttest.NewRegistry(t)
+			p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+			testutil.FailErr(t, "create project", err)
+			catalogRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+			testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catalogRoot))
+			exec := NewSymbolExecutor(reg)
+			ask := func() search.ExecutorReport {
+				report, err := exec.Run(t.Context(), search.PlanLeg{Symbol: &search.SymbolPlanLeg{
+					Name: tc.query, Query: search.TextExpr{Text: tc.query}, Cap: 20, Budget: search.BudgetComplete,
+					Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: catalogRoot.ID, Path: catalogRoot.Path}},
+				}})
+				testutil.FailErr(t, "symbol search", err)
+				return report
+			}
+			check := func(form string, report search.ExecutorReport) {
+				t.Helper()
+				limited := slices.ContainsFunc(report.Issues, func(issue search.Issue) bool { return issue.Reason == search.IssueResultLimit })
+				if len(report.Hits) != tc.hits || limited != tc.limited || !slices.Equal(skippedFiles(report), tc.skipped) {
+					t.Errorf("%s: %d hits, cut %v, open files %v; want %d, %v, %v",
+						form, len(report.Hits), limited, skippedFiles(report), tc.hits, tc.limited, tc.skipped)
+				}
+			}
+			live := ask()
+			if live.Symbol.FilesOutlined == 0 {
+				t.Fatal("the first request did not read the files")
+			}
+			check("reading the files", live)
+			var indexed search.ExecutorReport
+			testutil.WaitFor(t, "the declaration index answers", func() bool {
+				indexed = ask()
+				return indexed.Symbol.FilesOutlined == 0
+			})
+			check("the index", indexed)
+		})
+	}
 }
 
 func checkExpandedDeclarations(t *testing.T, exec *SymbolExecutor, base search.PlanLeg, warm bool) {

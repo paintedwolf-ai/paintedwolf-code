@@ -171,7 +171,7 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 	}
 	removedHost, hostErr := project.ReconcileHostStorage(b.storage.Directory, ids)
 	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
-	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
+	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx, roots)
 	var removedSandboxes int
 	var sandboxErr error
 	if b.workerRuntime != nil {

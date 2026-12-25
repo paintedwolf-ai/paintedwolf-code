@@ -1,0 +1,102 @@
+# UnresolvedCallReason: stored in the workspace graph's unresolved_calls.reason
+# and call_candidates.basis. `comment` becomes Go documentation and the workspace
+# schema reference.
+name: UnresolvedCallReason
+go_package: lycaon/internal/sourcegraph/relation
+go_const_prefix: Reason
+description: Why a call site has no single proven callee.
+values:
+  - id: dynamic_receiver
+    comment: >-
+      means a member call whose receiver is a run-time value: a variable, the
+      current instance, an element, a call result or a name bound to a parameter
+      or local value. It is never looked up by member name.
+  - id: dynamic_dispatch
+    comment: >-
+      means the callee is a computed expression, not a name or member path.
+  - id: shadowed_binding
+    comment: >-
+      means the callee name is rebound in its scope before the call.
+  - id: unresolved_target
+    comment: >-
+      means no declaration or import binds the callee or receiver name in scope.
+  - id: lexical_binding
+    comment: >-
+      means a local declaration binds the name, but no candidate accepts the
+      call's arguments.
+  - id: conflicting_binding
+    comment: >-
+      means the name is both imported and declared in the same scope.
+  - id: wildcard_import
+    comment: >-
+      means a wildcard import in scope could supply the name.
+  - id: import_binding
+    comment: >-
+      means the name is imported, but the indexed origin has no unique exported
+      callable of that name.
+  - id: ambiguous_import
+    comment: >-
+      means the imported module is missing, has several origins or belongs to an
+      incomplete index.
+  - id: ambiguous_module
+    comment: >-
+      means the import specifier resolves to no module or to several.
+  - id: origin_left_out
+    comment: >-
+      means the module, package or directory set is uncertain because the
+      inventory is partial or files were left out.
+  - id: parse_recovery
+    comment: >-
+      means a syntax error in the caller's file may hide a declaration or import
+      of the name.
+  - id: outside_scope
+    comment: >-
+      means the module, package or directory set could include files outside the
+      path prefix, and no whole-inventory export index was available.
+  - id: conflicting_export
+    comment: >-
+      means a module on the reexport chain also declares the name directly.
+  - id: reexport_limit
+    comment: >-
+      means the reexport chain is longer than the candidate limit.
+  - id: unproven_submodule
+    comment: >-
+      means the member of an imported package names a submodule that is not
+      proven imported, or that has no unique exported function of that name.
+  - id: incomplete_package
+    comment: >-
+      means a package-level name was read while the package or module index was
+      incomplete.
+  - id: static_member
+    comment: >-
+      means a member of a declared class or module that is not exactly one
+      function.
+  - id: template_scope
+    comment: >-
+      means a template event handler, resolved against the component instance
+      rather than the module.
+  - id: constructor_call
+    comment: >-
+      means the call constructs an object of the named type. A function with the
+      name of the type is not its constructor.
+  - id: undeclared_macro
+    comment: >-
+      means a macro call whose macro is not proven to be in scope.
+      call_candidates lists the project's macros of that name, never a function.
+  - id: undeclared_event
+    comment: >-
+      means an emitted event whose declaration is not proven to be in scope.
+      call_candidates lists the project's events of that name, never a function.
+  - id: unknown_callable
+    comment: >-
+      means the only candidate is not a function.
+  - id: ambiguous_target
+    comment: >-
+      means several candidates remain, all listed in call_candidates.
+  - id: candidate_overflow
+    comment: >-
+      means more candidates exist than call_candidates retains.
+  - id: candidate_budget
+    comment: >-
+      means the file's candidate budget was exhausted before every candidate was
+      retained.

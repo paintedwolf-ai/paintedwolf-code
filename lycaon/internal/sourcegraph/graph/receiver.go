@@ -1,5 +1,10 @@
 package graph
 
+import (
+	"slices"
+	"strings"
+)
+
 // Member invocation syntax by grammar. A member node's first child is its
 // receiver. Variables are run-time values by construction. Invocations are
 // call kinds that carry their receiver and member directly. Grammars absent
@@ -166,30 +171,18 @@ func (d *document) dynamicReceiver(i, r int) bool {
 		return false
 	}
 	name := d.unit.name(n)
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
-		// As in lookup, an enclosing Python class is not a closure.
-		if d.unit.file.Lang == "python" && owner != d.owner[i] && d.definitions[owner].kind == "class" {
-			continue
-		}
-		k := symbol{owner, name}
-		if d.pyWrites[k] || d.shadowed(k, i) {
+	for f := range d.frames(i) {
+		if d.pyWrites[symbol{f.owner, name}] || f.unsettled(name) || f.shadowed(name, i) {
 			return true
 		}
-		if _, ok := d.imports[k]; ok {
+		if _, ok := f.imported(name); ok {
 			return false
 		}
-		if local := d.symbols[k]; len(local) > 0 {
-			for _, b := range local {
-				if b.kind != "class" && b.kind != "module" {
-					return true
-				}
-			}
-			return false
-		}
-		if owner == 0 {
-			return false
+		if local := f.declared(name); len(local) > 0 {
+			return slices.ContainsFunc(local, func(b binding) bool { return !b.container() && b.kind != "module" })
 		}
 	}
+	return false
 }
 
 // invokesReceiver reports a call of its receiver's value, such as Ruby's
@@ -208,8 +201,12 @@ func (u *unit) receiverOf(j int) (int, int) {
 }
 
 // Expressions that produce a callee value at run time: a parenthesized or
-// dereferenced expression, an element, an expansion or an optional chain.
-const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain simple_expansion expansion command_substitution"
+// dereferenced expression, an operator, a number, an element, an expansion or
+// an optional chain.
+const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain array_literal dictionary_literal simple_expansion expansion command_substitution tuple_expression comparison_expression additive_expression multiplicative_expression equality_expression conjunction_expression disjunction_expression infix_expression nil_coalescing_expression range_expression ternary_expression"
+
+// Literals have a word in them that is not the name of a callee.
+const literalKinds = "struct_expression key_path_expression"
 
 // computed reports a callee whose value its own syntax produces at run time:
 // a call result, a variable, a function literal, an expression of
@@ -220,6 +217,13 @@ func (u *unit) computed(j int) bool {
 		return false
 	}
 	form, provider := memberSyntax[u.file.Lang], providers[u.file.Lang]
+	value := j
+	for u.first[value] != 0 && u.next[u.first[value]] == 0 {
+		value = u.first[value]
+	}
+	if kind := u.nodes[value].Kind; strings.HasPrefix(kind, "number") || strings.HasPrefix(kind, "numeric") || strings.HasPrefix(kind, "integer") || has(literalKinds, kind) {
+		return true
+	}
 	// Nodes are in preorder, so the callee's subtree follows it contiguously.
 	for k := j; k == j || k < len(u.nodes) && u.nodes[k].Parent >= j; k++ {
 		kind := u.nodes[k].Kind

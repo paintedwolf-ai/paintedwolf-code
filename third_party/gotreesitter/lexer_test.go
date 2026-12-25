@@ -626,3 +626,67 @@ func TestRejectsAccidentalZeroWidthVisibleAccept(t *testing.T) {
 		t.Fatalf("got token sym=%d %d-%d, want ':' token 0-1", tok.Symbol, tok.StartByte, tok.EndByte)
 	}
 }
+
+// skipDFA reads identifiers. Blanks lead from its start to a state that reads
+// "x" as another symbol, so a scan that begins behind them can end differently.
+func skipDFA() []LexState {
+	ident := LexTransition{Lo: 'a', Hi: 'w', NextState: 1}
+	return []LexState{
+		{Default: -1, EOF: -1, Transitions: []LexTransition{ident, {Lo: 'x', Hi: 'x', NextState: 1}, {Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, {Lo: '\t', Hi: '\t', NextState: 0, Skip: true}}},
+		{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []LexTransition{ident}},
+		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}, {Lo: '\n', Hi: '\n', NextState: 0, Skip: true}}},
+	}
+}
+
+// Skipping what a failed scan has already read gives the tokens that trying
+// every rune gives.
+func TestFailedScanSkipsOnlyWhatFailsAgain(t *testing.T) {
+	const alphabet = "ax \t\n@"
+	ranged := func(source []byte) []Range {
+		if len(source) < 5 {
+			return nil
+		}
+		return []Range{{StartByte: 0, EndByte: 2, EndPoint: Point{Column: 2}}, {StartByte: 3, EndByte: uint32(len(source)), StartPoint: Point{Column: 3}, EndPoint: Point{Column: uint32(len(source))}}}
+	}
+	for n := range 6 * 6 * 6 * 6 * 6 * 6 {
+		source := make([]byte, 6)
+		for i := range source {
+			source[i] = alphabet[n%6]
+			n /= 6
+		}
+		for _, included := range [][]Range{nil, ranged(source)} {
+			lex := NewLexer(skipDFA(), source)
+			lex.setIncludedRanges(included)
+			var want Token
+			for !lex.atLogicalEOF() {
+				tok, ok := lex.scan(0, lex.pos, lex.row, lex.col)
+				if ok && tok.Symbol != 0 {
+					want = tok
+					break
+				}
+				if !ok {
+					lex.skipOneRune()
+				}
+			}
+			lex = NewLexer(skipDFA(), source)
+			lex.setIncludedRanges(included)
+			if got := lex.Next(0); got.Symbol != want.Symbol || want.Symbol != 0 && (got.StartByte != want.StartByte || got.StartPoint != want.StartPoint || got.EndPoint != want.EndPoint) {
+				t.Fatalf("%q in %v: token %+v, want %+v", source, included, got, want)
+			}
+		}
+	}
+}
+
+func TestFailedScanOfBlanksIsNotRepeated(t *testing.T) {
+	blanks := []byte("      ")
+	for _, included := range [][]Range{nil, {{StartByte: 0, EndByte: 7, EndPoint: Point{Column: 7}}}} {
+		lex := NewLexer(skipDFA(), append(blanks, '@'))
+		lex.setIncludedRanges(included)
+		if _, ok := lex.scan(0, 0, 0, 0); ok {
+			t.Fatal("the scan did not fail")
+		}
+		if lex.skipFailedScan(); lex.pos != len(blanks) {
+			t.Fatalf("goes on at byte %d, want %d", lex.pos, len(blanks))
+		}
+	}
+}

@@ -162,7 +162,7 @@ func walkYAMLKeys(text string, visit func(parent, key string, line int) bool) er
 }
 
 // appendConfigSymbols adds qualified config keys even when they share a line
-// with an existing bare key (mergeSymbols would drop them by line).
+// with an existing bare key.
 func appendConfigSymbols(primary, extra []Symbol) []Symbol {
 	type place struct {
 		name string
