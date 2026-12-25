@@ -94,12 +94,12 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 	// both folders distinct, offer no single query while both remain uncredited,
 	// and retain the other folder's note after a credited read in one folder.
 	for _, tc := range []struct {
-		name        string
-		twoCounts   string
-		creditOne   string
-		wantRoot    string
-		wantPin     string
-		wantCredit  string
+		name       string
+		twoCounts  string
+		creditOne  string
+		wantRoot   string
+		wantPin    string
+		wantCredit string
 	}{
 		{
 			name:       "main_then_two_credit_main",

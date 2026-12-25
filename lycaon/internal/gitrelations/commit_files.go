@@ -68,40 +68,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 
 	if shaVal, hasSHA := req.Equal["sha"]; hasSHA {
-		sha, ok := shaVal.(string)
-		if !ok || len(sha) != len(view.tipSHA) || !isCanonicalHex(sha) {
-			return nil, gaps, nil
-		}
-		if err := r.chargeCommit(ctx); err != nil {
-			return nil, nil, err
-		}
-		reachable, unreadable, err := r.isReachableFrom(ctx, repo.Root, sha, view.tipSHA)
-		if err != nil {
-			return nil, nil, err
-		}
-		if unreadable {
-			gaps = append(gaps, recordrelations.Incomplete{
-				Reason:  recordrelations.ReasonLedgerUnavailable,
-				Subject: sha,
-				Count:   1,
-			})
-			return nil, gaps, nil
-		}
-		if !reachable {
-			return nil, gaps, nil
-		}
-		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, req)
-		if err != nil {
-			return nil, nil, err
-		}
-		if unreadable {
-			gaps = append(gaps, recordrelations.Incomplete{
-				Reason:  recordrelations.ReasonLedgerUnavailable,
-				Subject: sha,
-				Count:   1,
-			})
-		}
-		return diff.rows, r.unlisted(gaps, diff.unnameable), nil
+		return r.commitFilesForSHA(ctx, repo.Root, subPrefix, view.tipSHA, shaVal, pathFilter, hasPathFilter, req, gaps)
 	}
 
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
@@ -184,6 +151,43 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		skipped += diff.unnameable
 	}
 	return all, r.unlisted(gaps, skipped), nil
+}
+
+func (r *Reader) commitFilesForSHA(ctx context.Context, repoRoot, subPrefix, tipSHA string, shaVal any, pathFilter string, hasPathFilter bool, req recordrelations.Request, gaps []recordrelations.Incomplete) ([]recordrelations.GitCommitFilesRow, []recordrelations.Incomplete, error) {
+	sha, ok := shaVal.(string)
+	if !ok || len(sha) != len(tipSHA) || !isCanonicalHex(sha) {
+		return nil, gaps, nil
+	}
+	if err := r.chargeCommit(ctx); err != nil {
+		return nil, nil, err
+	}
+	reachable, unreadable, err := r.isReachableFrom(ctx, repoRoot, sha, tipSHA)
+	if err != nil {
+		return nil, nil, err
+	}
+	if unreadable {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: sha,
+			Count:   1,
+		})
+		return nil, gaps, nil
+	}
+	if !reachable {
+		return nil, gaps, nil
+	}
+	diff, unreadable, err := r.diffCommitFiles(ctx, repoRoot, subPrefix, sha, pathFilter, hasPathFilter, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if unreadable {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: sha,
+			Count:   1,
+		})
+	}
+	return diff.rows, r.unlisted(gaps, diff.unnameable), nil
 }
 
 // commitDiff is one commit's visible files, and how many this host cannot name.
