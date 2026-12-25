@@ -415,12 +415,8 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 				branchRoot = task.WorkspaceRoot
 			}
 		}
-		folder := workspace.BranchName(db.StringFromNull(row.WorkspaceRelpath))
-		if folder == "" {
-			folder = row.ID
-		}
 		out = append(out, BranchJob{
-			ID: row.ID, ProjectID: row.ProjectID, Branch: folder,
+			ID: row.ID, ProjectID: row.ProjectID, Branch: branchFolder(row.ID, db.StringFromNull(row.WorkspaceRelpath)),
 			Sealed: branchJobSealed(status, mergeStatus, overlayID, branchRoot),
 		})
 	}

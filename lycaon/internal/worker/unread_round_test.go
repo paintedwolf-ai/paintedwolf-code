@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -21,6 +22,20 @@ func TestAFolderStaysWhileItsRoundCannotBeRead(t *testing.T) {
 	f.queue.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(f.manager, records), Records: records, State: workerlane.NewM14State(f.queue)})
 
 	won, err := f.queue.Fail(t.Context(), task, os.ErrDeadlineExceeded)
+	if err != nil || !won {
+		t.Fatalf("fail: won=%v err=%v", won, err)
+	}
+	if !treePresent(t, task.WorkspaceRoot) {
+		t.Fatal("the folder was removed")
+	}
+}
+
+// A round that ends because its folder could not be read leaves the folder where it is.
+func TestAFolderThatCannotBeReadStaysWhenItsRoundEnds(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	task := f.claim(t)
+
+	won, err := f.queue.Fail(t.Context(), task, fmt.Errorf("%w: %w", ErrWorkerBranchUnread, os.ErrPermission))
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}

@@ -152,7 +152,7 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {

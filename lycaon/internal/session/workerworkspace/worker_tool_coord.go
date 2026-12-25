@@ -57,13 +57,12 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
-	claims := task.EffectiveScope().IsWrite()
-	if !claims && m.branches != nil {
-		if claims, err = m.branches.ReviewsWorker(ctx, task); err != nil {
-			return tctx, fmt.Errorf("claim worker branch: %w", err)
-		}
+	// One whose tree was lost since, as a restart loses a mounted view, claims it again.
+	claims, err := m.claimsBranch(ctx, task)
+	if err != nil {
+		return tctx, fmt.Errorf("claim worker branch: %w", err)
 	}
-	if claims && strings.TrimSpace(task.WorkspaceRoot) == "" {
+	if claims {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -227,6 +226,25 @@ func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, 
 		return
 	}
 	m.events.PublishBoard(ctx, strings.TrimSpace(tctx.Identity.ProjectID), strings.TrimSpace(tctx.Identity.HandoffSessionID))
+}
+
+// claimsBranch reports whether a job needs its branch before this turn can use it.
+func (m *Service) claimsBranch(ctx context.Context, task *api.WorkerTask) (bool, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) != "" {
+		if m.branches == nil || task.Status.IsTerminal() {
+			return false, nil
+		}
+		// The claim itself says why a tree cannot be read.
+		present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+		return err != nil || !present, nil
+	}
+	if task.EffectiveScope().IsWrite() {
+		return true, nil
+	}
+	if m.branches == nil {
+		return false, nil
+	}
+	return m.branches.ReviewsWorker(ctx, task)
 }
 
 // EnsureBranch ensures a write worker has an isolated branch.

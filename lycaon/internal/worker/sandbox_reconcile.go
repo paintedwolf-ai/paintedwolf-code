@@ -51,10 +51,7 @@ func RetainLanes(ctx context.Context, retained map[string]struct{}, laneRoots fu
 }
 
 func retainTaskBranch(retained map[string]struct{}, task api.WorkerTask) {
-	retained[task.ID] = struct{}{}
-	if name := workspace.BranchName(task.WorkspaceRoot); name != "" {
-		retained[name] = struct{}{}
-	}
+	retained[branchFolder(task.ID, task.WorkspaceRoot)] = struct{}{}
 }
 
 // ActiveSandboxBranches returns the branch names whose on-disk trees

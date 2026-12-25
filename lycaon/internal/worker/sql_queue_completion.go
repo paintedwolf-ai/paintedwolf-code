@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"database/sql"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -96,7 +97,8 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !won {
 		return false, nil
 	}
-	if task != nil && kept == "" {
+	// A folder that could not be read may hold work that nothing else has.
+	if task != nil && kept == "" && !errors.Is(runErr, ErrWorkerBranchUnread) {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)

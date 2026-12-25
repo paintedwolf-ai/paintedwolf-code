@@ -1,6 +1,19 @@
 package worker
 
-import "context"
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/workspace"
+)
+
+// branchFolder is the name of the folder a job runs in: the one its recorded root names, or, while
+// none is recorded, the one that is prepared under the job's id.
+func branchFolder(jobID, root string) string {
+	if name := workspace.BranchName(root); name != "" {
+		return name
+	}
+	return jobID
+}
 
 // BranchFolders pairs each branch folder's name with the jobs that ran in it, in the order they were
 // created. Recovery, retention and removal find a folder's jobs here and nowhere else: a lane keeps

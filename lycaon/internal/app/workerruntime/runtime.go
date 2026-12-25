@@ -132,14 +132,13 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 		return 0, nil
 	}
 	loadRetainedJobs := func(c context.Context) (map[string]struct{}, error) {
-		jobs, err := r.Queue.Branches.ListBranchJobs(c)
+		folders, err := r.Queue.Branches.BranchFolders(c)
 		if err != nil {
 			return nil, err
 		}
-		retained := make(map[string]struct{}, len(jobs))
-		for _, job := range jobs {
-			retained[job.ID] = struct{}{}
-			retained[job.Branch] = struct{}{}
+		retained := make(map[string]struct{}, len(folders))
+		for name := range folders {
+			retained[name] = struct{}{}
 		}
 		return retained, worker.RetainLanes(c, retained, r.LaneRoots)
 	}

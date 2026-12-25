@@ -34,6 +34,9 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
 		}
 	}
+	if errors.Is(err, worker.ErrWorkerBranchUnread) {
+		context = map[string]any{"reason": "unread"}
+	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title
 	out.Message = copy.Message

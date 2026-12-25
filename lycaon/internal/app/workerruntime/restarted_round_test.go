@@ -11,10 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -104,13 +107,19 @@ func (h *roundHost) start(jobID string) *api.WorkerTask {
 	return task
 }
 
-// open gives a job its folder the way each of its turns does.
+// open gives a job its folder as each of its turns does.
 func (h *roundHost) open(jobID string) *api.WorkerTask {
 	h.t.Helper()
-	task, err := h.engine.Queue.Branches.ClaimWorkerBranch(h.t.Context(), jobID)
+	turns := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
+	defer turns.Close()
+	turns.SetTasks(h.engine.Queue)
+	turns.SetBranches(h.engine.Queue.Branches)
+	turn, err := turns.Enrich(workercontext.WithJob(h.t.Context(), jobID), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
 	testutil.FailErr(h.t, "open the folder of "+jobID, err)
-	_, err = workspace.LoadBranchLayout(task.WorkspaceRoot)
-	testutil.FailErr(h.t, "use the folder of "+jobID, err)
+	task, ok := h.engine.Queue.Get(jobID)
+	if !ok || task.WorkspaceRoot == "" || turn.Source.WorkerBranchRoot != task.WorkspaceRoot {
+		h.t.Fatalf("%s runs in %q, its record names %+v", jobID, turn.Source.WorkerBranchRoot, task)
+	}
 	return task
 }
 
