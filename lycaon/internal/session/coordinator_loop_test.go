@@ -111,6 +111,15 @@ func setImplementRunPhase(t *testing.T, wfStore *runstate.Repository, run *wire.
 	testutil.FailErr(t, "CommitState", wfStore.State.CommitState(ctx, run, projectDir, vars))
 }
 
+// askInRun records what the person asked for. A finished worker starts no turn
+// in a chat that holds no request.
+func askInRun(t *testing.T, st *store.Repositories, sess *wire.Session, run *wire.WorkflowRun) {
+	t.Helper()
+	testutil.FailErr(t, "record the person's request", st.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
+		Role: wire.MessageRoleUser, Origin: wire.MessageOriginUser, WorkflowRunID: run.ID, Content: "Build the game",
+	}))
+}
+
 type loopFixture struct {
 	rec   *llmtest.RecordingClient
 	mgr   *session.Host
@@ -353,6 +362,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	run, err := wfMgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	setImplementRunPhase(t, wfStore, run, sess.WorkspacePath, "work")
+	askInRun(t, store, sess, run)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
@@ -429,6 +439,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	run, err := wfMgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	setImplementRunPhase(t, wfStore, run, sess.WorkspacePath, "work")
+	askInRun(t, store, sess, run)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
@@ -527,6 +538,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 	run, err := wfMgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient", err)
 	setImplementRunPhase(t, wfStore, run, sess.WorkspacePath, "work")
+	askInRun(t, store, sess, run)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "build game.py"})
 	testutil.FailErr(t, "store.CreateChild failed", err)
 	if err := store.Transcript.AppendMessages(ctx, child.ID,
