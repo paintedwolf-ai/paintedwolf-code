@@ -45,8 +45,9 @@ const HumanApprovalAwaitingSincePath = "human_approval.awaiting_since"
 // HumanApprovalAwaitingSince reports when the run entered the phase that asks
 // for approval.
 func HumanApprovalAwaitingSince(vars map[string]any) (time.Time, bool) {
-	bucket, _ := vars["human_approval"].(map[string]any)
-	raw := strings.TrimSpace(varString(bucket["awaiting_since"]))
+	section, field, _ := strings.Cut(HumanApprovalAwaitingSincePath, ".")
+	bucket, _ := vars[section].(map[string]any)
+	raw := strings.TrimSpace(varString(bucket[field]))
 	if raw == "" {
 		return time.Time{}, false
 	}
