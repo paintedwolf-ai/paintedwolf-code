@@ -1,4 +1,4 @@
-package worker
+package taskbrief
 
 import (
 	"strings"
@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
+func Parse(args map[string]any) (api.WorkerTaskCharter, error) {
 	raw, ok := args["brief"].(map[string]any)
 	if !ok {
 		return api.WorkerTaskCharter{}, invalidTaskCharter("brief", "missing_brief")
@@ -118,16 +118,16 @@ func invalidTaskCharter(field, reason string) error {
 	}
 }
 
-func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTaskCharter, error) {
+func Planned(planned *api.WorkerTaskCharter, args map[string]any) (api.WorkerTaskCharter, error) {
 	if planned == nil {
-		return parseTaskCharter(args)
+		return Parse(args)
 	}
 	charter := *planned
 	if strings.TrimSpace(charter.Goal) == "" || len(charter.DoneWhen) == 0 || spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return charter, invalidTaskCharter("workflow_work_id", "invalid_planned_charter")
 	}
 	if _, given := args["brief"]; given {
-		supplemental, err := parseTaskCharter(args)
+		supplemental, err := Parse(args)
 		if err != nil {
 			return charter, err
 		}

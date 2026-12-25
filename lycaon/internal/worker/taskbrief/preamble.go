@@ -1,4 +1,4 @@
-package worker
+package taskbrief
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type WorkerTaskPreambleData struct {
+type PreambleData struct {
 	TouchPaths     []string
 	ScopeMode      string
 	ScopePaths     []string
@@ -23,9 +23,9 @@ type WorkerTaskPreambleData struct {
 	LinkedCheckout bool
 }
 
-func BuildWorkerTaskPreambleData(projectDir string, touchPaths []string, scope *api.TaskScope) WorkerTaskPreambleData {
+func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskScope) PreambleData {
 	touchPaths = session.FilterTouchPathsForProject(projectDir, touchPaths)
-	data := WorkerTaskPreambleData{TouchPaths: touchPaths}
+	data := PreambleData{TouchPaths: touchPaths}
 	if scope == nil {
 		return data
 	}
@@ -74,11 +74,11 @@ func globBase(p string) string {
 	return strings.Trim(strings.Join(keep, "/"), "/")
 }
 
-func (d WorkerTaskPreambleData) empty() bool {
+func (d PreambleData) empty() bool {
 	return len(d.TouchPaths) == 0 && strings.TrimSpace(d.ScopeMode) == ""
 }
 
-func WorkerTaskPreambleToMap(data WorkerTaskPreambleData) map[string]any {
+func PreambleToMap(data PreambleData) map[string]any {
 	return map[string]any{
 		"touch_paths":     data.TouchPaths,
 		"scope_mode":      data.ScopeMode,
@@ -88,7 +88,7 @@ func WorkerTaskPreambleToMap(data WorkerTaskPreambleData) map[string]any {
 	}
 }
 
-func RenderWorkerTaskPreamble(
+func RenderPreamble(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
@@ -100,11 +100,11 @@ func RenderWorkerTaskPreamble(
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
-	data := BuildWorkerTaskPreambleData(projectDir, touchPaths, scope)
+	data := BuildPreambleData(projectDir, touchPaths, scope)
 	if data.empty() {
 		return "", nil
 	}
-	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerTaskPreamble, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, WorkerTaskPreambleToMap(data))
+	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerTaskPreamble, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, PreambleToMap(data))
 	if err != nil {
 		return "", err
 	}
@@ -118,7 +118,7 @@ func RenderWorkerTaskPreamble(
 	return block, nil
 }
 
-func JoinWorkerAssignment(preamble, assignment string) string {
+func JoinAssignment(preamble, assignment string) string {
 	preamble = strings.TrimSpace(preamble)
 	assignment = strings.TrimSpace(assignment)
 	switch {
@@ -131,7 +131,7 @@ func JoinWorkerAssignment(preamble, assignment string) string {
 	}
 }
 
-func BuildWorkerPrompt(
+func BuildPrompt(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
@@ -141,9 +141,9 @@ func BuildWorkerPrompt(
 	scope *api.TaskScope,
 	assignment string,
 ) (string, error) {
-	preamble, err := RenderWorkerTaskPreamble(ctx, renderer, reader, sessionID, projectDir, touchPaths, scope)
+	preamble, err := RenderPreamble(ctx, renderer, reader, sessionID, projectDir, touchPaths, scope)
 	if err != nil {
 		return "", err
 	}
-	return JoinWorkerAssignment(preamble, assignment), nil
+	return JoinAssignment(preamble, assignment), nil
 }
