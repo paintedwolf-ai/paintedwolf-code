@@ -128,12 +128,16 @@ func TestForcedRemovalEndsWorkOrNamesIt(t *testing.T) {
 			if !slices.Equal(w.rejected, tc.rejected) {
 				t.Errorf("rejected = %v; want %v", w.rejected, tc.rejected)
 			}
-			if !errors.Is(err, tc.err) {
-				t.Errorf("error = %v; want %v", err, tc.err)
-			}
 			left, inUse := errors.AsType[*StillInUseError](err)
 			if want := len(tc.workers)+len(tc.open) > 0; inUse != want {
 				t.Fatalf("error = %v; still in use = %v, want %v", err, inUse, want)
+			}
+			cause := err
+			if inUse {
+				cause = left.Err
+			}
+			if !errors.Is(cause, tc.err) {
+				t.Errorf("cause = %v; want %v", cause, tc.err)
 			}
 			if inUse {
 				var workers, open []string
