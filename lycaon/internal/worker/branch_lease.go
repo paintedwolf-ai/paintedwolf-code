@@ -76,10 +76,10 @@ func (l *BranchLease) Release() {
 	l.release = nil
 }
 
-// CheckpointBranchRebuilder reconstructs a tree from its retained checkpoint, and reports false
-// when no checkpoint applies. The branch is named by its job, or by the lane it is.
+// CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
+// reports false when no checkpoint applies.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, branch string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -130,7 +130,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, branchName(root))
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)

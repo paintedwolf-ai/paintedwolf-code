@@ -367,7 +367,7 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 		mergeStatus := api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))
 		overlayID := db.StringFromNull(row.WorkspaceOverlayID)
 		var branchRoot string
-		if status.IsTerminal() && strings.TrimSpace(overlayID) == "" {
+		if mergeStatus.IsInFlight() && status.IsTerminal() && strings.TrimSpace(overlayID) == "" {
 			if task, ok := b.store.getTask(ctx, row.ID); ok && task != nil {
 				branchRoot = task.WorkspaceRoot
 			}
