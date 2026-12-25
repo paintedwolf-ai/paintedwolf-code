@@ -323,6 +323,7 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
 }
+
 // fastForwards reports whether the pull moves the branch: not when head already
 // holds commit. A diverged branch is refused before anything is fetched for it.
 func (m *Manager) fastForwards(ctx context.Context, dir, head, commit string) (bool, error) {

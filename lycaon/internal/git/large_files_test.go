@@ -17,7 +17,10 @@ const largeFile = "large, one.bin"
 
 // largeFileScene is a clone whose current branch holds "one" and whose other
 // branch holds "two", with only the content of its own checkout.
-type largeFileScene struct{ changeScene }
+type largeFileScene struct {
+	changeScene
+	remoteDir string
+}
 
 func (s largeFileScene) git(t *testing.T, args ...string) {
 	t.Helper()
@@ -41,12 +44,13 @@ func (s largeFileScene) publish(t *testing.T, branch, content string) {
 	s.git(t, "push", "-q", "origin", branch)
 }
 
-func (s largeFileScene) remote() string { return filepath.Join(s.root, "origin.git") }
+func (s largeFileScene) remote() string { return filepath.Join(s.remoteDir, "origin.git") }
 
 func newLargeFileScene(t *testing.T) largeFileScene {
 	t.Helper()
 	root := t.TempDir()
-	author := largeFileScene{changeScene{mgr: NewManager(), root: root, repo: filepath.Join(root, "author")}}
+	remoteDir := t.TempDir()
+	author := largeFileScene{changeScene: changeScene{mgr: NewManager(), root: root, repo: filepath.Join(root, "author")}, remoteDir: remoteDir}
 	reader := author
 	reader.repo = filepath.Join(root, "reader")
 	url := "file://" + author.remote()
@@ -188,7 +192,7 @@ func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
 func TestPullThatDoesNotMoveSkipsLargeFiles(t *testing.T) {
 	t.Parallel()
 	s := newLargeFileScene(t)
-	author := largeFileScene{changeScene{mgr: s.mgr, root: s.root, repo: filepath.Join(s.root, "author")}}
+	author := largeFileScene{changeScene: changeScene{mgr: s.mgr, root: s.root, repo: filepath.Join(s.root, "author")}, remoteDir: s.remoteDir}
 	author.git(t, "checkout", "-q", "main")
 	author.publish(t, "main", "two\n")
 	testutil.FailErr(t, "change the large file here", os.WriteFile(filepath.Join(s.repo, largeFile), []byte("mine\n"), 0o644))

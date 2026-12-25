@@ -19,11 +19,9 @@ func TestATimeLimitNeverEndsAChangeThatHasBegun(t *testing.T) {
 	useBundledGit(t)
 	dir := t.TempDir()
 	initRepo(t, dir)
-	testutil.FailErr(t, "route a file to the filter", os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.bin filter=lfs\n"), 0o644))
-	filter := filepath.Join(t.TempDir(), "slow-filter")
-	testutil.FailErr(t, "write filter", os.WriteFile(filter, []byte("#!/bin/sh\nif [ \"$1\" = filter-process ]; then exit 1; fi\nsleep 1\ncat\n"), 0o755))
+	slow := filepath.Join(t.TempDir(), "slow-cmd")
+	testutil.FailErr(t, "write slow-cmd", os.WriteFile(slow, []byte("#!/bin/sh\nsleep 1\n"), 0o755))
 	e := productionExecution()
-	e.lfsPath = func() (string, error) { return filter, nil }
 	e.timeLimit = 100 * time.Millisecond
 
 	begun, finish, err := gitstate.BeginMutation(t.Context(), gitstate.Change{Command: "add", Dir: dir}, nil)
@@ -50,16 +48,11 @@ func TestATimeLimitNeverEndsAChangeThatHasBegun(t *testing.T) {
 		t.Error("a signed commit has no limit")
 	}
 
-	stage := []string{"-c", "filter.lfs.process=", "add", "large.bin"}
-	write := func(content string) {
-		t.Helper()
-		testutil.FailErr(t, "write large.bin", os.WriteFile(filepath.Join(dir, "large.bin"), []byte(content), 0o644))
-	}
-	write("one\n")
-	if out, code, err := e.run(t.Context(), dir, stage, Opts{}, nil); !errors.Is(err, exec.ErrTimeout) {
+	opts := Opts{ExtraConfig: []string{"alias.slow-test=!" + shellQuote(slow)}}
+	if out, code, err := e.run(t.Context(), dir, []string{"slow-test"}, opts, nil); !errors.Is(err, exec.ErrTimeout) {
 		t.Fatalf("a request outlasted its limit: %d %v %s", code, err, out)
 	}
-	if out, code, err := e.run(begun, dir, stage, Opts{}, nil); err != nil || code != 0 {
+	if out, code, err := e.run(begun, dir, []string{"slow-test"}, opts, nil); err != nil || code != 0 {
 		t.Fatalf("a change was cut short: %d %v %s", code, err, out)
 	}
 }
