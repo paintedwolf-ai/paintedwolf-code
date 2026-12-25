@@ -375,18 +375,30 @@ time.sleep(30)
 		if !ok {
 			t.Fatal("member incarnation unreadable")
 		}
-		testutil.FailErr(t, "guard wait", guard.wait(cmd))
-		// Add a stale mismatched-start entry for the bystander PID.
+		stale := osprocess.Incarnation{PID: bystander.PID, Start: bystander.Start - 1}
 		guard.mu.Lock()
-		guard.snapshot = appendIncarnation(guard.snapshot, osprocess.Incarnation{PID: bystander.PID, Start: bystander.Start - 1})
+		guard.snapshot = appendIncarnation(guard.snapshot, stale)
 		guard.mu.Unlock()
-		testutil.FailErr(t, "tell member to call setsid", os.WriteFile(filepath.Join(dir, "go"), []byte("1"), 0o600))
-		waitForPIDFile(t, filepath.Join(dir, "left.sid"))
-		if memberInc.InSession(guard.leader.PID) {
-			t.Fatal("member is still in the leader's session after setsid")
+		list := guard.ops.sessionMembers
+		leftSession := false
+		guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+			found, err := list(sid)
+			if !leftSession && slices.Contains(found, memberInc) {
+				leftSession = true
+				testutil.FailErr(t, "tell member to call setsid", os.WriteFile(filepath.Join(dir, "go"), []byte("1"), 0o600))
+				waitForPIDFile(t, filepath.Join(dir, "left.sid"))
+				if memberInc.InSession(guard.leader.PID) {
+					t.Fatal("member is still in the leader's session after setsid")
+				}
+			}
+			return found, err
 		}
-		guard.kill(cmd)
+		endGraceWithLeader(guard)
+		testutil.FailErr(t, "guard wait", guard.wait(cmd))
 		testutil.FailErr(t, "guard release", guard.release())
+		if !leftSession {
+			t.Fatal("member was not listed before leaving the session")
+		}
 		waitForProcessGone(t, memberPID)
 		if !bystander.Alive() {
 			t.Fatal("guard signalled bystander whose start time differed")
