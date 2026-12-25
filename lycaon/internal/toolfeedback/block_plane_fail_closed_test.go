@@ -7,11 +7,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Every block decision refuses the call under a declared code: each stock
@@ -80,6 +82,12 @@ func TestUnreadRulesRefuseTheCall(t *testing.T) {
 	}
 	if err := evaluateAt(t.Context(), bp, oar.AnchorToolRejected); err != nil {
 		t.Fatalf("unread rules replaced a refusal: %v", err)
+	}
+	// A turn that asks outside a call is held with the same reason.
+	_, err := pipeline.Evaluate(t.Context(), oar.StageFromAnchor(oar.AnchorToolPreInvoke), nil)
+	var unread *noticeerr.UnreadError
+	if !errors.As(err, &unread) || unread.Notice != api.NoticeCodePolicyRulesUnreadable {
+		t.Fatalf("evaluation without rules = %v", err)
 	}
 	outage = nil
 	testutil.FailErr(t, "call after the rules were read", evaluateAt(t.Context(), bp, oar.AnchorToolPreInvoke))

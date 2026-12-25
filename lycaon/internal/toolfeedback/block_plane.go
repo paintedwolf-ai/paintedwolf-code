@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
@@ -89,7 +90,8 @@ func (bp *BlockPlane) evaluateBlock(ctx context.Context, anchor, tool, profile s
 		oar.ObserveMCPStructuralPre(gc, tool, bp.MCPCatalog)
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
-	if errors.Is(err, oar.ErrRulesUnread) {
+	var unread *noticeerr.UnreadError
+	if errors.As(err, &unread) {
 		slog.WarnContext(ctx, "tool call refused", "tool", tool, "error", err)
 		return nil, &toolrejection.ToolReject{Code: policycode.PolicyRulesUnreadable}
 	}

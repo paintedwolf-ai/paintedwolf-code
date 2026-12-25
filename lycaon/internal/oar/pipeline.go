@@ -2,10 +2,11 @@ package oar
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PipelineResult is the outcome of one GuardPipeline.Evaluate call.
@@ -22,10 +23,6 @@ type PipelineResult struct {
 	// PublishedEvents reports publish_event records accepted by the host stream.
 	PublishedEvents []OnFireEvent
 }
-
-// ErrRulesUnread reports that a session's rules could not be read, so nothing
-// they would decide may go ahead.
-var ErrRulesUnread = errors.New("the rules of this session could not be read")
 
 // RuleSetForFunc resolves the RuleSet for one evaluation. Nil or a nil return
 // keeps the device RuleSet installed at pipeline construction; an error says
@@ -120,7 +117,7 @@ func (p *GuardPipeline) effectiveRules(ctx context.Context, sessionID string) (*
 	if p.ruleSetFor != nil {
 		rs, err := p.ruleSetFor(ctx, sessionID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrRulesUnread, err)
+			return nil, &noticeerr.UnreadError{Fact: "rules of session", Notice: api.NoticeCodePolicyRulesUnreadable, Cause: err}
 		}
 		if rs != nil {
 			return rs, nil
