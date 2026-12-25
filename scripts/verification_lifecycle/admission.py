@@ -218,7 +218,8 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
     is_paused = (snapshot["paused"] if snapshot is not None else False) if paused is None else bool(paused)
-    snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit, now=now)
+    snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit,
+                                     now=now, monotonic=0.0)
     op_resources = effective_operation_resources(candidate)
     base = _decision_base(snap, **op_resources)
     if candidate.get("state") == "running":
@@ -250,7 +251,7 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
     snap = snapshot or host_snapshot(entries, operations, paused=paused, capacity_limit=limit,
-                                     batch_ceiling=batch_ceiling, now=now)
+                                     batch_ceiling=batch_ceiling, now=now, monotonic=0.0)
     effective_min, requested_max, normalized = _request_bounds(entry)
     active = [e for e in entries if e.get("state") == "running" and e.get("kind") == "batch"]
     active_by_ticket = {e["ticket"]: e for e in active}
