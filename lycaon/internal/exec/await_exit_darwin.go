@@ -4,6 +4,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 
 	"golang.org/x/sys/unix"
