@@ -70,6 +70,10 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **Observation never waits on a walk.** The watcher binds to each root when the project opens, and each root reports coverage as `live`, `partial`, `faulted` or `unwatched`. On macOS a recursive FSEvents stream covers a root at once. On Linux inotify registers each directory, so a tree past the system's watch limit reports partial coverage and its unwatched directories are revalidated periodically. A root that no project has any more loses its watch, and gets it back only when a project attaches it again.
 
+**An event is a hint.** macOS can lose file events without saying so. Credential screening and instruction files therefore keep the identity, size and change time of each file and folder they were read from, and compare them with the disk when they are used ([Credential files](secrets.md#credential-files)).
+
+**What is on screen has its own notice.** The open file and the open folders among the rows a Files pane shows are also followed one by one through the kernel (kqueue on macOS, inotify on Linux), which reports each change to them even when file events are lost ([`internal/pathnotice`](../lycaon/internal/pathnotice)). Up to 512 are followed at once; beyond that, a path depends on file events alone.
+
 **Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch.
 
 Worker workspaces refresh only on typed triggers: disclosure, a worker change event, a finished round or a new incarnation. Reading a worker's files never renews its retention or rebuilds it.

@@ -43,10 +43,9 @@ var (
 	PhaseDispatchAdmission = PrepPhase{"dispatch_admission", api.ActivityLocalPhaseOutboundGate}
 	PhaseOutboundScreen    = PrepPhase{"outbound_screen", api.ActivityLocalPhaseOutboundGate}
 
-	PhaseCredentialWait            = PrepPhase{"credential_wait", api.ActivityLocalPhaseCredentialWait}
-	PhaseEvidenceWait              = PrepPhase{"evidence_wait", api.ActivityLocalPhaseCredentialWait}
-	PhaseCredentialPublicationWait = PrepPhase{"credential_publication_wait", api.ActivityLocalPhaseCredentialWait}
-	PhaseCredentialStep            = PrepPhase{"credential_step", api.ActivityLocalPhaseCredentialWait}
+	PhaseCredentialWait = PrepPhase{"credential_wait", api.ActivityLocalPhaseCredentialWait}
+	PhaseEvidenceWait   = PrepPhase{"evidence_wait", api.ActivityLocalPhaseCredentialWait}
+	PhaseCredentialStep = PrepPhase{"credential_step", api.ActivityLocalPhaseCredentialWait}
 )
 
 // PhaseOwner identifies the job a phase waits on when another call owns it.

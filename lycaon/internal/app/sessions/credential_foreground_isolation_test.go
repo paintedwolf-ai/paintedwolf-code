@@ -495,7 +495,6 @@ func runForegroundOptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateE
 	testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("ROOT_POLICY_SENTINEL_FOREGROUND\n"), 0o600))
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
 	testutil.FailErr(t, "write sub AGENTS.md", os.WriteFile(filepath.Join(root, "sub", "AGENTS.md"), []byte("SUB_POLICY_SENTINEL_FOREGROUND\n"), 0o600))
-	files.startCredentialIndex()
 	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 
 	_, warmErr := (&security.Runtime{CredentialFiles: files}).ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-warm"})
@@ -716,11 +715,9 @@ func runForegroundRequiredChildCase(t *testing.T, name, wantPhase string) {
 			default:
 			}
 		})
-		files.startCredentialIndex()
 		defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 		defer hold.releaseOnce()
 	} else {
-		files.startCredentialIndex()
 		defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 		defer hold.releaseOnce()
 		_, warmErr := (&security.Runtime{CredentialFiles: files}).ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-warm-" + name})
@@ -823,7 +820,6 @@ func TestCredentialWarmReuseAndLeakageRejection(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
-	files.startCredentialIndex()
 	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 
 	var scanCalls atomic.Int64
@@ -913,7 +909,6 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
-	files.startCredentialIndex()
 	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 	_, warmErr := (&security.Runtime{CredentialFiles: files}).ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-warm-snapcancel"})
 	testutil.FailErr(t, "warm credential index", warmErr)
@@ -1136,7 +1131,6 @@ func TestCredentialJoinedProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	}
 
 	scan.install(t, files)
-	files.startCredentialIndex()
 	t.Cleanup(func() {
 		// Release both scan and batch holds before bounded index shutdown so
 		// an early assertion failure can never hang closeCredentialIndex.

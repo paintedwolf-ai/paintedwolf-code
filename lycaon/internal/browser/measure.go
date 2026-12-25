@@ -75,11 +75,9 @@ type MeasuredElement struct {
 
 // Pointer reach states, from the element's own hit test.
 const (
-	ReachReceives        = "receives"
-	ReachCovered         = "covered"
-	ReachClipped         = "clipped"
-	ReachOutsideViewport = "outside_viewport"
-	ReachNotRendered     = "not_rendered"
+	ReachReceives = "receives"
+	ReachCovered  = "covered"
+	ReachClipped  = "clipped"
 )
 
 // ElementBrief identifies an element in a pointer report.

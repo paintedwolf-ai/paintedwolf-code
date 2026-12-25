@@ -68,7 +68,6 @@ func AwaitClosingWindows(ctx context.Context, windows []sourceledger.SessionWind
 
 type SourceFileHistory interface {
 	ResolveHead(context.Context, string, sourcebranch.ID, string, string) (sourceledger.BranchHead, error)
-	LatestFileEffect(context.Context, string, sourcebranch.ID, string) (sourceledger.Effect, bool, error)
 	SessionActivityFloor(context.Context, string, string) (int64, bool, error)
 	QueryFileEffects(context.Context, string, sourcebranch.ID, string, int64, int64, int) (sourceledger.FileEffectsResult, error)
 	QueryAttribution(context.Context, string, sourcebranch.ID, string, string) (sourceledger.AttributionResult, error)

@@ -29412,6 +29412,7 @@ components:
         - parked
         - approval_wait
         - prerequisite
+        - run_paused
         - result_unaccounted
         - changes_unresolved
         - no_report
@@ -33422,8 +33423,6 @@ components:
         - cold_admit
         - delta_refresh
         - full_refresh
-        - coverage_repair
-        - publication_wait
     CredentialIndexingProgress:
       x-go-generate: true
       type: object
@@ -37247,7 +37246,6 @@ components:
           enum:
             - not_started
             - reached
-            - untaken
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object

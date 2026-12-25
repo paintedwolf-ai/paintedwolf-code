@@ -1,12 +1,16 @@
 package persistence_test
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
@@ -25,16 +29,68 @@ func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 	store.Transactions.SetWorkerRunnableNotifier(notifier)
 	run := &api.WorkflowRun{
 		SessionID: "session-release", WorkflowID: "plan", WorkflowVersion: "1",
-		Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
+		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
 	testutil.FailErr(t, "create workflow run", runstatetest.Start(t.Context(), store, run, "", nil))
-	run.UpdatedAt = time.Now().UTC()
+	run.Status, run.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
 	err := store.Commands.CommitCommand(t.Context(), run, runstate.CommandMutation{
 		OperationID: "release-operation", Kind: "resume", InputDigest: "release-digest",
-		Workers: runstate.WorkerMutation{ReleaseHeld: true},
 	})
 	testutil.FailErr(t, "commit workflow release", err)
 	if notifier.calls != 1 {
 		t.Fatalf("runnable notifications = %d want 1", notifier.calls)
+	}
+}
+
+type noopTranscript struct{}
+
+func (noopTranscript) AppendMessagesTx(context.Context, *sql.Tx, string, ...api.Message) error {
+	return nil
+}
+
+func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, sqlDB, "session-tree-cancel", testdbseed.DefaultProjectID)
+	store := workflowpersistence.New(sqlDB)
+	outbox := eventoutbox.New(sqlDB, nil)
+	store.Transactions.SetEventOutbox(outbox)
+	store.Transactions.SetSessionPersistence(nil, noopTranscript{})
+	run := &api.WorkflowRun{
+		SessionID: "session-tree-cancel", WorkflowID: "plan", WorkflowVersion: "1",
+		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
+	}
+	testutil.FailErr(t, "create paused workflow run", runstatetest.Start(t.Context(), store, run, "", nil))
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE workflow_runs SET holds_workers = 1 WHERE id = ?`, run.ID)
+	testutil.FailErr(t, "hold workers on paused run", err)
+	now := timelayout.Format(time.Now().UTC())
+	_, err = sqlDB.ExecContext(t.Context(), `
+		INSERT INTO worker_jobs (
+			id, project_id, parent_session_id, workflow_run_id, agent_type,
+			status, prompt, brief, created_at, hold_reason
+		) VALUES (?, ?, ?, ?, 'implementer', 'held', 'work', 'brief', ?, 'pause')
+	`, "job-released-by-tree-cancel", testdbseed.DefaultProjectID, "session-tree-cancel", run.ID, now)
+	testutil.FailErr(t, "insert held worker job", err)
+
+	_, err = store.Commands.CancelActiveTree(
+		t.Context(), run, "stop", "",
+		map[string]*runstate.TeardownIntent{run.ID: nil},
+	)
+	testutil.FailErr(t, "cancel active tree", err)
+
+	var status, holdReason string
+	testutil.FailErr(t, "read released job", sqlDB.QueryRowContext(
+		t.Context(), `SELECT status, hold_reason FROM worker_jobs WHERE id = ?`, "job-released-by-tree-cancel",
+	).Scan(&status, &holdReason))
+	if status != string(api.WorkerStatusPending) || holdReason != "" {
+		t.Fatalf("job status=%q hold_reason=%q want pending/empty", status, holdReason)
+	}
+
+	var workerEvents int
+	testutil.FailErr(t, "count worker outbox events", sqlDB.QueryRowContext(
+		t.Context(), `SELECT count(*) FROM event_outbox WHERE topic = ? AND facet = ?`,
+		string(api.EventTopicWorker), "job-released-by-tree-cancel",
+	).Scan(&workerEvents))
+	if workerEvents != 1 {
+		t.Fatalf("worker outbox events = %d want 1", workerEvents)
 	}
 }

@@ -10,11 +10,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func targetFileIdentity(file *os.File, info os.FileInfo) (string, error) {
-	id, _, err := targetFileIdentityAndLinks(file, info)
-	return id, err
-}
-
 func targetFileIdentityAndLinks(file *os.File, _ os.FileInfo) (string, uint64, error) {
 	handle := windows.Handle(file.Fd())
 	id, err := fspath.EntryIdentityHandle(handle)

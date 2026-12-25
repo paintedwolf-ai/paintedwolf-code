@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -65,9 +64,6 @@ func TestFormatOverlayPromoteHostContentEmptyPayloadOnBareReject(t *testing.T) {
 }
 
 func TestFormatOverlayPromoteHostContentRecipientAuthority(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
-
 	out := api.WorkerMergeResult{
 		JobID:        "job-a",
 		ResultHandle: "result-a",

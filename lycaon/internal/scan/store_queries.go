@@ -21,6 +21,15 @@ func (s *ReadStore) Get(ctx context.Context, id string) (*api.CodeScan, error) {
 	return s.hydrateScan(ctx, codeScanFromRow(row))
 }
 
+// Folder returns the canonical folder a scan read, or "" when no row exists.
+func (s *ReadStore) Folder(ctx context.Context, id string) (string, error) {
+	folder, err := s.tx.queries.GetScanCanonicalPath(ctx, id)
+	if db.IsNoRows(err) {
+		return "", nil
+	}
+	return folder, err
+}
+
 // FindReusableByPathScanner returns matching active or complete evidence.
 func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath, snapshotID, scannerID, reuseKey string) (*api.CodeScan, error) {
 	canonicalPath = strings.TrimSpace(canonicalPath)

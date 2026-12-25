@@ -195,7 +195,9 @@ func TestMergeServicePreviewAndPromoteFromPublishedCheckpoint(t *testing.T) {
 				if _, err := svc.PreviewForSession(ctx, "parent-cp", jobID, "summary", nil); err != nil {
 					t.Fatalf("refresh superseded checkpoint preview: %v", err)
 				}
-				manifest, err = cpStore.LoadLatestManifest()
+				latest, err := cpStore.LatestCheckpointID()
+				testutil.FailErr(t, "latest checkpoint", err)
+				manifest, err = cpStore.LoadManifest(latest)
 				testutil.FailErr(t, "load refreshed manifest", err)
 			}
 			if tc.failCommit {

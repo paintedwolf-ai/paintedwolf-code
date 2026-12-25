@@ -72,28 +72,3 @@ func TestQueryFileEffectsPagesOneBranch(t *testing.T) {
 	testutil.FailErr(t, "unrelated branch page", err)
 	assertBranchPage(t, absent, sourcebranch.ID("job-2"), 0, false)
 }
-
-func TestLatestFileEffectStaysOnBranch(t *testing.T) {
-	store, ctx := openLedger(t)
-	trunk, worker := sourcebranch.Trunk, branchTestWorker
-	fileID := recordBranchEffects(t, store, ctx, trunk, worker)
-
-	all, err := recentEffects(ctx, store, 0, 0, 10)
-	testutil.FailErr(t, "list effects", err)
-	if len(all) != 2 || all[0].BranchID != worker || all[1].BranchID != trunk {
-		t.Fatalf("effects = %+v, want the worker's newest over trunk's", all)
-	}
-	latest, found, err := store.History.LatestFileEffect(ctx, "p1", trunk, fileID)
-	testutil.FailErr(t, "latest trunk effect", err)
-	if !found || latest.Ordinal != all[1].Ordinal {
-		t.Fatalf("trunk latest = (%v, %d), want ordinal %d", found, latest.Ordinal, all[1].Ordinal)
-	}
-	latest, found, err = store.History.LatestFileEffect(ctx, "p1", worker, fileID)
-	testutil.FailErr(t, "latest worker effect", err)
-	if !found || latest.Ordinal != all[0].Ordinal {
-		t.Fatalf("worker latest = (%v, %d), want ordinal %d", found, latest.Ordinal, all[0].Ordinal)
-	}
-	if _, found, err := store.History.LatestFileEffect(ctx, "p1", sourcebranch.ID("job-2"), fileID); err != nil || found {
-		t.Fatalf("unrelated branch latest = (%v, %v), want absent without error", found, err)
-	}
-}

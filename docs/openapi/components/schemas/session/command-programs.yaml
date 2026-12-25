@@ -220,7 +220,7 @@ components:
         end_byte: {type: integer, format: int64}
         line: {type: integer}
         column: {type: integer}
-        state: {type: string, enum: [not_started, reached, untaken]}
+        state: {type: string, enum: [not_started, reached]}
     CommandProgramReceiptPage:
       x-go-generate: true
       type: object
