@@ -17,7 +17,6 @@ CREATE TABLE IF NOT EXISTS event_log (
     source_record_id TEXT NOT NULL DEFAULT '',
     task_outcome TEXT,
     requirement_state TEXT,
-    reason TEXT,
     created_at TEXT NOT NULL
 ) STRICT;
 
@@ -121,3 +120,19 @@ CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
     ON worker_decision_log(child_session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
     ON worker_decision_log(job_id, created_at);
+
+-- A job that has ended waits for no answer and no event.
+DELETE FROM worker_decisions WHERE job_id IN (SELECT id FROM worker_jobs WHERE status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+));
+UPDATE wait_leases
+SET status = 'canceled',
+    updated_at = COALESCE((SELECT completed_at FROM worker_jobs WHERE id = worker_job_id), updated_at),
+    resolved_at = COALESCE((SELECT completed_at FROM worker_jobs WHERE id = worker_job_id), updated_at)
+WHERE status = 'armed' AND worker_job_id IN (SELECT id FROM worker_jobs WHERE status IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+));

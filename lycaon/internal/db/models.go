@@ -605,7 +605,6 @@ type EventLog struct {
 	SourceRecordID   string         `json:"source_record_id"`
 	TaskOutcome      sql.NullString `json:"task_outcome"`
 	RequirementState sql.NullString `json:"requirement_state"`
-	Reason           sql.NullString `json:"reason"`
 	CreatedAt        string         `json:"created_at"`
 }
 

@@ -124,22 +124,7 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 		return false, settlementOutcome{}, err
 	}
 	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus))) == api.WorkerMergeStatusOrphaned
-	// A stopped worker's unanswered question goes with its round: transition
-	// its exact decision_id to cleared inside the cancellation transaction.
-	if decRow, decErr := q.GetWorkerDecisionByJob(ctx, id); decErr == nil {
-		var active api.WorkerDecisionRequest
-		if err := json.Unmarshal([]byte(decRow.DecisionJson), &active); err != nil {
-			return false, settlementOutcome{}, fmt.Errorf("decode active decision for canceled job %s: %w", id, err)
-		}
-		if strings.TrimSpace(active.DecisionID) != "" {
-			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, active.DecisionID, questionledgers.DecisionCleared, time.Now().UTC()); err != nil {
-				return false, settlementOutcome{}, err
-			}
-		}
-	} else if !db.IsNoRows(decErr) {
-		return false, settlementOutcome{}, decErr
-	}
-	if err := questionledgers.RecordWorkerFinishedTx(ctx, tx, questionledgers.WorkerFinish{
+	if err := endJobTx(ctx, tx, q, questionledgers.WorkerFinish{
 		JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusCanceled, ResultStatus: result.Status,
 		MergeStatus: settledMergeStatus(keptCheckpoint, alreadyOrphaned),
 	}); err != nil {
@@ -162,15 +147,6 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 		if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
 			return false, settlementOutcome{}, err
 		}
-	}
-	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
-		return false, settlementOutcome{}, err
-	}
-	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{
-		UpdatedAt: completedAt, ResolvedAt: sql.NullString{String: completedAt, Valid: true},
-		WorkerJobID: sql.NullString{String: id, Valid: true},
-	}); err != nil {
-		return false, settlementOutcome{}, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
 		return false, settlementOutcome{}, err

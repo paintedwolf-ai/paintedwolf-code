@@ -16,43 +16,41 @@ import (
 // Watermarks (started_seq, settled_seq) come from durable task_event_watermarks
 // captured at actual start and settlement in the active epoch and reader's
 // permission scope, so withheld grants never leak watermarks.
-func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.TasksRow, error) {
+func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
 	if rc.Tx == nil {
-		return nil, errors.New("questionrelations: read transaction required")
+		return nil, nil, errors.New("questionrelations: read transaction required")
 	}
-	kindFilter := stringFilter(req, "kind")
 	idFilter := stringFilter(req, "id")
 	sessionID := rc.sessionID()
 	if sessionID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	activeEpoch, hasEpoch, err := questionledgers.ActiveEpochTx(ctx, rc.Tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	basisKey, _ := questionledgers.CanonicalBasis(func(pk string) bool {
-		return rc.canReadKind(recordrelations.Kind(pk))
-	})
+	basisKey := rc.eventBasis()
 	if !hasEpoch {
 		activeEpoch = ""
 	}
 
+	shown, withheld := rc.wantedKinds(taskKinds, stringFilter(req, "kind"))
 	var out []recordrelations.TasksRow
-	if (kindFilter == "" || kindFilter == "worker") && rc.canReadKind(recordrelations.CoordinationKind) {
-		rows, err := readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
+	var unreadable []recordrelations.Incomplete
+	if shown["worker"] {
+		out, unreadable, err = readWorkerTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out = append(out, rows...)
 	}
-	if (kindFilter == "" || kindFilter == "scan") && rc.canReadKind(recordrelations.SessionKind) {
+	if shown["scan"] {
 		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, rows...)
 	}
-	return out, nil
+	return out, gapsOfRead(withheld, unreadable, idFilter, len(out)), nil
 }
 
 // readTaskBounds places a task in the reader's event sequence. An unfinished
@@ -73,32 +71,31 @@ func readTaskBounds(ctx context.Context, rc ReaderContext, taskID, epoch, permSc
 	return &bounds.Started, bounds.Settled, nil
 }
 
-func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
+func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
 	results, err := workerrecords.ReadWorkerResultsTx(ctx, rc.Tx, sessionID, rc.isWorker(), jobIDFilter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	carriesOn, err := readCarriesOn(ctx, rc, results)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var unreadable []recordrelations.Incomplete
 	now := rc.nowUTC()
 	out := make([]recordrelations.TasksRow, 0, len(results))
 	for _, r := range results {
 		mapped, err := questionledgers.MapWorkerStatus(r.JobStatus, r.ResultStatus)
-		if err != nil {
-			return nil, fmt.Errorf("map worker status for job %s: %w", r.JobID, err)
+		on, known := carriesOn[r.JobID]
+		if err != nil || (mapped.State == questionledgers.TaskDone && !known) {
+			unreadable = append(unreadable, unreadableRecord(r.JobID))
+			continue
 		}
 		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, r.JobID, activeEpoch, permScope, mapped.State)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var goesOn *int64
 		if mapped.State == questionledgers.TaskDone {
-			on, known := carriesOn[r.JobID]
-			if !known {
-				return nil, fmt.Errorf("finished job %s has no standing", r.JobID)
-			}
 			goesOn = new(int64)
 			if on {
 				*goesOn = 1
@@ -129,7 +126,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 			RunningMs:  runningMS,
 		})
 	}
-	return out, nil
+	return out, unreadable, nil
 }
 
 // readCarriesOn asks the host's one derivation about every job read, in the
@@ -223,7 +220,7 @@ func ReadWorkerDetails(ctx context.Context, rc ReaderContext, req recordrelation
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
 	}
-	if !rc.canReadKind(recordrelations.CoordinationKind) {
+	if !rc.Reach.Readable(recordrelations.CoordinationKind) {
 		return nil, nil
 	}
 	results, err := workerrecords.ReadWorkerResultsTx(ctx, rc.Tx, rc.sessionID(), rc.isWorker(), stringFilter(req, "id"))
@@ -262,7 +259,7 @@ func ReadScanDetails(ctx context.Context, rc ReaderContext, req recordrelations.
 	if rc.Tx == nil {
 		return nil, errors.New("questionrelations: read transaction required")
 	}
-	if !rc.canReadKind(recordrelations.SessionKind) {
+	if !rc.Reach.Readable(recordrelations.SessionKind) {
 		return nil, nil
 	}
 	sessionID := rc.sessionID()

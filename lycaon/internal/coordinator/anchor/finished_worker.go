@@ -3,7 +3,6 @@ package anchor
 import (
 	"time"
 
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,8 +16,6 @@ type FinishedWorker struct {
 	LegID string
 	// LegStatus is the recorded report status, or the job's status without a report.
 	LegStatus string
-	// Standing is read in the transaction that reads the rows the notice closes.
-	Standing workerstate.ResultStanding
 	// NextRound is the round that followed this one; zero when none did.
 	NextRound int
 	// NextRefused is why a next round called for was not admitted.
@@ -30,11 +27,6 @@ type FinishedWorker struct {
 	// Changed lists some of the changed paths; ChangedOmitted counts the rest.
 	Changed        []string
 	ChangedOmitted int
-	// EarlierRounds are the worker's rounds whose results this notice also reports.
-	EarlierRounds []int
-	// AcknowledgeCall and RecallCall are exact calls; empty when the reader has none to make.
-	AcknowledgeCall string
-	RecallCall      string
 	// CompletedAt is rendered as an age, from the envelope.
 	CompletedAt *time.Time
 }
@@ -42,20 +34,16 @@ type FinishedWorker struct {
 // Vars are the facts under the names the notice's template reads.
 func (f FinishedWorker) Vars() map[string]any {
 	return map[string]any{
-		"worker":           f.Worker,
-		"round":            f.Round,
-		"leg_id":           f.LegID,
-		"leg_status":       f.LegStatus,
-		"standing":         string(f.Standing),
-		"next_round":       f.NextRound,
-		"next_refused":     string(f.NextRefused),
-		"result_handle":    f.ResultHandle,
-		"disposition":      f.Disposition,
-		"acknowledged":     f.Acknowledged,
-		"changed":          f.Changed,
-		"changed_omitted":  f.ChangedOmitted,
-		"earlier_rounds":   f.EarlierRounds,
-		"acknowledge_call": f.AcknowledgeCall,
-		"recall_call":      f.RecallCall,
+		"worker":          f.Worker,
+		"round":           f.Round,
+		"leg_id":          f.LegID,
+		"leg_status":      f.LegStatus,
+		"next_round":      f.NextRound,
+		"next_refused":    string(f.NextRefused),
+		"result_handle":   f.ResultHandle,
+		"disposition":     f.Disposition,
+		"acknowledged":    f.Acknowledged,
+		"changed":         f.Changed,
+		"changed_omitted": f.ChangedOmitted,
 	}
 }

@@ -22,7 +22,6 @@ type SQL struct {
 	db      db.Handle
 	queries *db.Queries
 	onPut   func(ctx context.Context, decision api.WorkerDecisionRequest)
-	onClear func(ctx context.Context, childSessionID string)
 }
 
 // NewSQL returns a durable decision store.
@@ -33,13 +32,12 @@ func NewSQL(database db.Handle) *SQL {
 	return &SQL{db: database, queries: db.New(database)}
 }
 
-// SetWatchHooks attaches post-commit observers for decision creation and clearance.
-func (s *SQL) SetWatchHooks(onPut func(ctx context.Context, decision api.WorkerDecisionRequest), onClear func(ctx context.Context, childSessionID string)) {
+// SetOnPut attaches a post-commit observer of asked decisions.
+func (s *SQL) SetOnPut(onPut func(ctx context.Context, decision api.WorkerDecisionRequest)) {
 	if s == nil {
 		return
 	}
 	s.onPut = onPut
-	s.onClear = onClear
 }
 
 func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
@@ -208,56 +206,6 @@ func (s *SQL) GetByJob(ctx context.Context, jobID string) (api.WorkerDecisionReq
 		return api.WorkerDecisionRequest{}, false, err
 	}
 	return decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
-}
-
-// Clear performs deliberate child-session teardown, clearing any active
-// decision for childSessionID. Corrupt active data fails with an error rather
-// than being silently discarded. Request-specific cancellation and resolution
-// guard the exact decision_id inside their own committing transactions.
-func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
-	if s == nil || s.queries == nil || s.db == nil {
-		return fmt.Errorf("decision store not configured")
-	}
-	childID := strings.TrimSpace(childSessionID)
-	now := time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	q := s.queries.WithTx(tx)
-	var activeDecisionID string
-	row, getErr := q.GetWorkerDecision(ctx, childID)
-	switch {
-	case getErr == nil:
-		dec, _, decErr := decodeStoredDecision(row.ChildSessionID, row.JobID, row.DecisionJson)
-		if decErr != nil {
-			return decErr
-		}
-		activeDecisionID = strings.TrimSpace(dec.DecisionID)
-	case !db.IsNoRows(getErr):
-		return getErr
-	}
-
-	if err := q.DeleteWorkerDecision(ctx, childID); err != nil {
-		return err
-	}
-	if activeDecisionID != "" {
-		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, activeDecisionID, questionledgers.DecisionCleared, now); err != nil {
-			return err
-		}
-	}
-	if err := questionledgers.ClearOpenDecisionsForChildTx(ctx, tx, childID, now); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if s.onClear != nil {
-		s.onClear(ctx, childID)
-	}
-	return nil
 }
 
 func decodeStoredDecision(childSessionID, jobID, raw string) (api.WorkerDecisionRequest, bool, error) {

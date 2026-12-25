@@ -597,9 +597,9 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 			return cell.LoopbackProbe
 		}
 		if cell.CommandScope == recordrelations.CommandScopeRecords && isRootDB {
-			return slices.Contains(cell.RootRelations, rel.Owner) && cell.AllowedKind(rel.Kind)
+			return slices.Contains(cell.RootRelations, rel.Owner) && slices.ContainsFunc(rel.Kinds(), cell.AllowedKind)
 		}
-		return cell.AllowedKind(rel.Kind)
+		return slices.ContainsFunc(rel.Kinds(), cell.AllowedKind)
 	}
 
 	for _, cell := range cells {
@@ -936,5 +936,32 @@ func TestCoordinationReadFailureReportsAndEmitsNoFallback(t *testing.T) {
 	}
 	if strings.TrimSpace(out.String()) != "" {
 		t.Fatalf("failed coordination read leaked output: %q", out.String())
+	}
+}
+
+// A read asks about every kind the relation's rows can have, before it reads.
+func TestAReadAsksAboutEveryKindOfItsRelation(t *testing.T) {
+	for _, rel := range recordrelations.All() {
+		if rel.Database != recordrelations.RecordsDatabase {
+			continue
+		}
+		var asked []recordrelations.Kind
+		reach := &recordrelations.Reach{
+			Kinds: recordrelations.AllKinds(), AskKinds: recordrelations.AllKinds(), CommandExecution: true, LoopbackProbe: true,
+			AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+				asked = append(asked, kinds...)
+				return recordrelations.ErrAskDenied
+			},
+		}
+		_, err := shell.Run(t.Context(), shell.Invocation{
+			Args: []string{"records.db", "SELECT * FROM " + string(rel.Name) + ";"}, Budget: unlimitedBudget{},
+			Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", &recordrelations.Readers{}, reach)}},
+		})
+		want := rel.Kinds()
+		slices.Sort(asked)
+		slices.Sort(want)
+		if shell.Kind(err) != shell.RecordsNotAvailable || !slices.Equal(asked, want) {
+			t.Errorf("%s asked about %v and gave %v, want %v and a refusal", rel.Name, asked, err, want)
+		}
 	}
 }

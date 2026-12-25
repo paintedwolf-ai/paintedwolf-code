@@ -242,24 +242,33 @@ func TestEveryOfferedEventKindIsWrittenByItsTransition(t *testing.T) {
 	}
 }
 
-// alwaysNull says why a column no transition fills is offered at all.
-var alwaysNull = map[string]string{
-	"tasks.parent_id":              "worker and scan tasks have no parent task",
-	"tasks.current_attempt":        "only a task that can restart as a new attempt has one",
-	"events.reason":                "no offered kind carries a reason",
-	"requirements.parent_id":       "no offered kind groups other requirements",
-	"requirements.target":          "no offered kind asks for a separate object",
-	"requirements.same_generation": "only a check of an objective compares generations",
-}
-
-// A column that is never filled reads as "none", so each one is either filled
-// by a real transition or is declared empty with a reason.
-func TestEveryOfferedColumnIsFilledOrDeclaredEmpty(t *testing.T) {
+// A column that is never filled reads as "none", so each one is filled by a real
+// transition.
+func TestEveryOfferedColumnIsFilled(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	runEveryTransition(t, store)
 	for column, filled := range questionColumns(t, coordinatorReaders(store)) {
-		if _, declared := alwaysNull[column]; declared == filled {
-			t.Errorf("%s: filled = %v, declared empty = %v", column, filled, declared)
+		if !filled {
+			t.Errorf("no transition fills %s", column)
+		}
+	}
+}
+
+// An event that names a requirement names one its reader can look up.
+func TestEveryRequirementAnEventNamesIsReadable(t *testing.T) {
+	store := openHostRecordsTestDB(t)
+	runEveryTransition(t, store)
+	readers := coordinatorReaders(store)
+	events, _, err := readers.Events(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read events", err)
+	for _, ev := range events {
+		if ev.RequirementId == nil {
+			continue
+		}
+		found, _, err := readers.Requirements(t.Context(), recordrelations.Request{Equal: map[string]any{"id": *ev.RequirementId}})
+		testutil.FailErr(t, "read requirement "+*ev.RequirementId, err)
+		if len(found) != 1 {
+			t.Errorf("%s names requirement %s, which reads as %+v", ev.Kind, *ev.RequirementId, found)
 		}
 	}
 }
@@ -282,6 +291,7 @@ var reservedValues = map[string]string{
 	string(questionledgers.OutcomeLost):   "a process whose exit was never observed",
 	string(questionledgers.OutcomeNotRun): "a stage or check that was skipped",
 	string(questionledgers.ReqUnknown):    "a requirement whose source could not be read",
+	string(questionledgers.ReqBlocked):    "a requirement that cannot be met without a decision",
 }
 
 func TestEveryOutcomeAndRequirementStateIsReachedOrReserved(t *testing.T) {

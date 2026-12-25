@@ -14,7 +14,7 @@ import (
 
 func questionReaders(store *db.Store, reach recordrelations.Reach) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	newQuestionReadersBinder(store)(reach, readers)
+	newQuestionReadersBinder(store)(&reach, readers)
 	return readers
 }
 

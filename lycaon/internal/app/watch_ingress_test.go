@@ -202,8 +202,19 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	_, err = probe.store.Cancel(ctx, probe.owner, interrupted.Handle)
 	testutil.FailErr(t, "cancel decision-interrupted all_workers_idle watch", err)
 
-	// Close the decision through the real decision lifecycle and verify closed-status inspection.
-	testutil.FailErr(t, "close worker decision", built.Sessions.Decisions.Clear(ctx, child))
+	// The coordinator's answer closes the decision for the watch too.
+	asked, open, err := built.Sessions.Decisions.GetByJob(ctx, job)
+	testutil.FailErr(t, "read open decision", err)
+	if !open {
+		t.Fatal("the asked decision is not open")
+	}
+	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'held' WHERE id = ?`, job)
+	testutil.FailErr(t, "park the asking worker", err)
+	testutil.FailErr(t, "answer worker decision", built.Boards.AnswerDecision.Resolver.Resolve(ctx, asked, api.Message{
+		ID: "watch-ingress-answer", Role: api.MessageRoleUser, Content: "continue", CreatedAt: time.Now().UTC(),
+	}))
+	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, job)
+	testutil.FailErr(t, "resume the worker", err)
 	view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
 	testutil.FailErr(t, "inspect closed decision", err)
 	if len(view.DecisionStatus) != 1 || view.PendingMatches != 1 {

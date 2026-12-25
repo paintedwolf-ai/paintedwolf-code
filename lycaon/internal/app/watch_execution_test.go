@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -126,7 +127,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		if len(snapshot.CompletedScans) != 1 || snapshot.CompletedScans[0].ScanID != key+"-"+string(api.CodeScanStatusComplete) || snapshot.CompletedScans[0].Categories != string(api.ScanCategorySecurity) {
 			t.Fatalf("wrong scan projection for %s: %+v", key, snapshot.CompletedScans)
 		}
-		testutil.FailErr(t, "clear worker decision", decisions.Clear(ctx, "child-"+key))
+		testutil.FailErr(t, "end worker decision", db.New(database).DeleteWorkerDecisionByJob(ctx, "job-"+key))
 		after, err := lookupCoordinatorWatchState(b, ctx, sid)
 		testutil.FailErr(t, "refresh projection", err)
 		if len(after.OpenDecisions) != 0 || len(after.CompletedScans) != 1 {
