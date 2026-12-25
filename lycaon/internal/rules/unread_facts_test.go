@@ -98,7 +98,8 @@ func recordedFacts(t *testing.T, reads *factReads) (deps conditions.RegistryDeps
 				continue // a setting in memory, not a read
 			}
 			if kind.Out(kind.NumOut()-1) != failure {
-				t.Fatalf("%s cannot say that its read failed", name)
+				t.Errorf("%s cannot say that its read failed", name)
+				continue
 			}
 			readers = append(readers, name)
 			field.Set(reflect.MakeFunc(kind, func([]reflect.Value) []reflect.Value {
