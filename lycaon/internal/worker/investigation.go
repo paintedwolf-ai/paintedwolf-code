@@ -42,12 +42,8 @@ func (q *investigationAssignments) TransferInvestigation(ctx context.Context, ta
 	a.Guard = func(ctx context.Context, publish func() error) error {
 		return q.store.guardInvestigation(ctx, task, result, publish)
 	}
-	err = q.admit(ctx, task, func() error {
-		var e error
-		out, e = workspace.Handoff(ctx, src, dst, a)
-		return e
-	})
-	return out, err
+	a.Admit = func(ctx context.Context, fn func() error) error { return q.admit(ctx, task, fn) }
+	return workspace.Handoff(ctx, src, dst, a)
 }
 
 // Serialize assignment identity with claim turnover and cancellation. Only
