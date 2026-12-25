@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,8 +29,7 @@ func TestWorkerReportPartialLegSkipsCoverageValidation(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-report-partial.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue partial-leg worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	calls := 0
 	validate := func(ctx context.Context, task *api.WorkerTask, review *api.CoverageReview) error {
 		calls++
@@ -47,8 +47,7 @@ func TestWorkerReportRejectsForeignChildSession(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "child", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue mismatch worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	runtime.SetDependencies(Dependencies{
 		Storage:  persistence.Runtime{Sessions: sessionstore.NewSQL(database)},
 		Sessions: &sessions.Runtime{Manager: &session.Host{}},
@@ -64,8 +63,7 @@ func TestWorkerReportRequiresDurableChildSession(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-report-ghost.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue ghost worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	runtime.SetDependencies(Dependencies{
 		Storage:  persistence.Runtime{Sessions: sessionstore.NewSQL(database)},
 		Sessions: &sessions.Runtime{Manager: &session.Host{}},
@@ -86,8 +84,7 @@ func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	host := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue deep worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	testutil.FailErr(t, "bind child session", runtime.Queue.SetChildSessionID(t.Context(), id, child.ID))
 	runtime.SetDependencies(Dependencies{
 		Storage:  persistence.Runtime{Sessions: store},
@@ -108,8 +105,7 @@ func TestWorkerReportRefusesAResultThatIsNotTheWorkersEarlier(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
 	runtime.Records = workerrecords.New(database)
-	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "enqueue citing worker", err)
+	id := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal}).JobID
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
 	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{"res-9"}}, invocation, nil)
 	var reject *toolrejection.ToolReject
@@ -129,27 +125,15 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 		t.Fatalf("missing job misreported: w=%q r=%q ok=%v err=%v", w, r, ok, err)
 	}
 
-	prodJob, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-		ParentSessionID: "parent", AgentType: "implementer", Prompt: "Write parser", Brief: "Write parser", ExecutionTarget: api.ExecutionTargetLocal,
+	prod := workerseed.Send(t, database, runtime.Queue, api.WorkerTask{
+		ParentSessionID: "parent", WorkerName: "parser", AgentType: "implementer", Prompt: "Write parser", Brief: "Write parser", ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "enqueue producer job", err)
-	prod, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-prod"}, workerrecords.WorkerSpec{
-		Name: "parser", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "Write parser"},
-	})
-	testutil.FailErr(t, "create producer worker", err)
-	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-prod-r1"}, prod.WorkerID, workerrecords.RoundSpec{
-		JobID: prodJob, ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit producer round", err)
+	prodJob := prod.JobID
 
 	if w, r, ok, err := reviewSubjectNames(t.Context(), records, prodJob); err != nil || ok || w != "" || r != "" {
 		t.Fatalf("non-reviewer round misreported: w=%q r=%q ok=%v err=%v", w, r, ok, err)
 	}
 
-	revJob, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-		ParentSessionID: "parent", AgentType: "reviewer", Prompt: "Review parser", Brief: "Review parser", ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue reviewer job", err)
 	rev, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-rev"}, workerrecords.WorkerSpec{
 		Name: "checker", AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "Review parser"},
 	})
@@ -158,10 +142,15 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 		ResultID: "res-1", WorkerID: prod.WorkerID, JobID: prodJob, CheckpointID: "cp-1",
 	})
 	testutil.FailErr(t, "marshal review subject", err)
-	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-rev-r1"}, rev.WorkerID, workerrecords.RoundSpec{
-		JobID: revJob, ExecutionTarget: "local", ReviewSubject: subjectJSON,
-	})
-	testutil.FailErr(t, "admit reviewer round", err)
+	revSent, err := worker.SendRound(t.Context(), runtime.Queue, records, api.WorkerTask{
+		ID: "review-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent",
+		AgentType: "reviewer", Prompt: "Review parser", Brief: "Review parser", ExecutionTarget: api.ExecutionTargetLocal,
+	}, worker.RoundAdmission{
+		Actor: actor, Op: workerrecords.Op{ID: "op-rev-r1"}, WorkerID: rev.WorkerID,
+		Spec: workerrecords.RoundSpec{ExecutionTarget: "local", ReviewSubject: subjectJSON},
+	}, nil)
+	testutil.FailErr(t, "send reviewer round", err)
+	revJob := revSent.JobID
 
 	workerName, resultID, ok, err := reviewSubjectNames(t.Context(), records, revJob)
 	testutil.FailErr(t, "resolve review subject names", err)
@@ -194,19 +183,14 @@ func TestWorkerBaseRevisionLookup(t *testing.T) {
 		t.Fatalf("self base revision = %q, want %q", got, selfSHA)
 	}
 
-	jobID, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-		ParentSessionID: "parent", AgentType: "implementer", Prompt: "Round lookup", Brief: "Round lookup", ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue round worker", err)
 	roundWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-round"}, workerrecords.WorkerSpec{
 		Name: "round-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
 		Charter: api.WorkerTaskCharter{Goal: "Round lookup"}, BaseSHA: roundSHA,
 	})
 	testutil.FailErr(t, "create round worker", err)
-	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-round-r1"}, roundWorker.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit round", err)
+	jobID := workerseed.SendNext(t, database, runtime.Queue, roundWorker.WorkerID, api.WorkerTask{
+		ParentSessionID: "parent", AgentType: "implementer", Prompt: "Round lookup", Brief: "Round lookup", ExecutionTarget: api.ExecutionTargetLocal,
+	}).JobID
 
 	if got := runtime.workerBaseRevision(t.Context(), &api.WorkerTask{ID: jobID, ParentSessionID: "parent"}, "child-round"); got != roundSHA {
 		t.Fatalf("round fallback base revision = %q, want %q", got, roundSHA)
