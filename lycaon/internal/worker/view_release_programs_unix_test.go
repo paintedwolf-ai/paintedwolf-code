@@ -257,10 +257,8 @@ func TestAFolderIsKnownByItsOwnName(t *testing.T) {
 					t.Error("no program is left while one writes into the folder")
 				}
 				testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
-				testutil.WaitFor(t, "the program ends", func() bool { return !writer.Phase().MayRun() })
-				if fixture.manager.ProgramsLeft(task.WorkspaceRoot) {
-					t.Error("a program is left although it has ended")
-				}
+				// What the writer started itself ends a moment later.
+				testutil.WaitFor(t, "no program is left", func() bool { return !fixture.manager.ProgramsLeft(task.WorkspaceRoot) })
 			})
 		}
 	}
@@ -315,8 +313,8 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			end(second)
 
 			testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
-			testutil.WaitFor(t, "the program ends", func() bool { return !writer.Phase().MayRun() })
 			testutil.FailErr(t, "mend the record", os.WriteFile(record, raw, 0o600))
+			testutil.WaitFor(t, "no program is left", func() bool { return !fixture.manager.ProgramsLeft(first.WorkspaceRoot) })
 			if _, root, err := next(); err != nil || root != first.WorkspaceRoot {
 				t.Errorf("after the program ended the next round runs in %q with %v, want %s", root, err, first.WorkspaceRoot)
 			}

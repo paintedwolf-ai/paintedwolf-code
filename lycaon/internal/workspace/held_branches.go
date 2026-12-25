@@ -41,7 +41,9 @@ func RefuseHeldBranch(ctx context.Context, branchRoot string) error {
 	return nil
 }
 
-func (m *Manager) holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport) {
+// holdUnrecovered holds the branches that engine start could not recover. recoverHeld
+// finishes one of them later.
+func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, recoverHeld func(context.Context, string) error) {
 	roots := make(map[enginepaths.BranchName]string, len(trees))
 	for _, tree := range trees {
 		roots[tree.Name] = filepath.Clean(tree.Root)
@@ -51,7 +53,7 @@ func (m *Manager) holdUnrecovered(trees []JobTree, reports []recovery.WorkerRunt
 		if report.Deletable() || !ok {
 			continue
 		}
-		heldBranches.Store(root, &heldBranch{recover: func(ctx context.Context) error { return m.recoverHeldBranch(ctx, root) }})
+		heldBranches.Store(root, &heldBranch{recover: func(ctx context.Context) error { return recoverHeld(ctx, root) }})
 	}
 }
 

@@ -189,7 +189,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	recorded, recordedErr := m.recoverRecordedViews(ctx, held)
 	offerErr := m.offerMaterializedBranchesForRecovery(ctx, trees, held)
 	reports = append(reports, recorded...)
-	m.holdUnrecovered(trees, reports)
+	holdUnrecovered(trees, reports, m.recoverHeldBranch)
 	return reports, errors.Join(treesErr, recordedErr, offerErr)
 }
 
