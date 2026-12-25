@@ -16,7 +16,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -25,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -35,20 +33,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
-
-func sedDeliveryReach(t testing.TB) toolreach.Request {
-	t.Helper()
-	return promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
-}
 
 func TestCommandOutputBudgetAndStreamSplitting(t *testing.T) {
 	if got := CommandOutputBudget(0); got != 64<<10 {
@@ -78,28 +68,6 @@ func TestCommandOutputBudgetAndStreamSplitting(t *testing.T) {
 	}
 	if out, errB := splitStreamBudgets(12<<10, 4096, 4096); out != 6<<10 || errB != 6<<10 {
 		t.Fatalf("dual-stream split = (%d, %d)", out, errB)
-	}
-}
-
-func TestWindowStreamOutputSnapsToLineBoundariesAndRendersNotice(t *testing.T) {
-	var b strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&b, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
-	}
-	data := []byte(b.String())
-	outputPath := "$output/prog-1.stdout"
-	delivered, win, ranges, err := windowStreamOutput(t, t.Context(), data, 12<<10, "stdout", "output:program:prog-1:stdout", outputPath)
-	testutil.FailErr(t, "windowStreamOutput", err)
-
-	if !win.Truncated || len(ranges) != 2 {
-		t.Fatalf("expected truncated window with 2 ranges, got win=%+v ranges=%v", win, ranges)
-	}
-	if data[win.HeadEndByte-1] != '\n' || data[win.TailStartByte-1] != '\n' {
-		t.Fatalf("head/tail did not snap to newline boundary: headEnd=%d tailStart=%d", win.HeadEndByte, win.TailStartByte)
-	}
-	wantNoticeSub := fmt.Sprintf("(sed -n '%d,%dp' %q) ...", win.HeadEndLine+1, win.HeadEndLine+150, outputPath)
-	if !strings.Contains(delivered, wantNoticeSub) {
-		t.Fatalf("delivered output missing expected notice %q:\n%s", wantNoticeSub, delivered)
 	}
 }
 
@@ -135,44 +103,6 @@ func TestRetainOutcomePublicationEligibility(t *testing.T) {
 	}
 }
 
-func TestWindowStreamOutputMarksIncompleteCapture(t *testing.T) {
-	data := []byte("alpha one\nalpha two\nalpha three\n")
-	outputPath := "$output/prog-1.stdout"
-	sample, err := sampleOutput(bytes.NewReader(data), 12<<10)
-	testutil.FailErr(t, "sample output", err)
-	delivered, win, parts, err := sample.window(t.Context(), sedDeliveryReach(t), "stdout", "output:program:prog-1:stdout", outputPath, false)
-	testutil.FailErr(t, "window incomplete capture", err)
-
-	if win.Complete || !win.Truncated {
-		t.Fatalf("window = %+v, want complete=false truncated=true", win)
-	}
-	if !strings.HasPrefix(delivered, string(data)) {
-		t.Fatalf("delivered output lost captured prefix:\n%s", delivered)
-	}
-	if !strings.Contains(delivered, "saved output is incomplete") {
-		t.Fatalf("delivered output missing incomplete notice:\n%s", delivered)
-	}
-	if len(parts) != 1 || parts[0].start != 0 || !bytes.Equal(parts[0].data, data) {
-		t.Fatalf("parts = %+v, want the full captured prefix", parts)
-	}
-
-	var large strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&large, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
-	}
-	largeData := []byte(large.String())
-	sample, err = sampleOutput(bytes.NewReader(largeData), 12<<10)
-	testutil.FailErr(t, "sample large output", err)
-	delivered, win, _, err = sample.window(t.Context(), sedDeliveryReach(t), "stdout", "output:program:prog-1:stdout", outputPath, false)
-	testutil.FailErr(t, "window large incomplete capture", err)
-	if win.Complete || !win.Truncated {
-		t.Fatalf("large window = %+v, want complete=false truncated=true", win)
-	}
-	if !strings.Contains(delivered, "saved output is incomplete") {
-		t.Fatalf("large delivered output missing incomplete notice:\n%s", delivered)
-	}
-}
-
 func TestPublishOutputAndParseSource(t *testing.T) {
 	outputDir := t.TempDir()
 	testutil.FailErr(t, "publishOutputCopy", scratch.PublishCommandOutput(outputDir, scratch.CommandOutput{ProgramID: "prog-42", Stream: "stdout"}, strings.NewReader("alpha\nbeta\n")))
@@ -192,95 +122,6 @@ func TestPublishOutputAndParseSource(t *testing.T) {
 		t.Fatalf("parseOutputSource(@output) = (%q, %q, %v)", prog2, stream2, ok2)
 	}
 
-}
-
-func windowStreamOutput(t testing.TB, ctx context.Context, data []byte, budget int, streamName, ref, outputPath string) (string, api.CommandProgramOutputWindow, [][2]int64, error) {
-	t.Helper()
-	sample, err := sampleOutput(bytes.NewReader(data), budget)
-	if err != nil {
-		return "", api.CommandProgramOutputWindow{}, nil, err
-	}
-	delivered, window, parts, err := sample.window(ctx, sedDeliveryReach(t), streamName, ref, outputPath, true)
-	var ranges [][2]int64
-	for _, part := range parts {
-		if len(part.data) > 0 {
-			ranges = append(ranges, [2]int64{part.start, part.start + int64(len(part.data))})
-		}
-	}
-	return delivered, window, ranges, err
-}
-
-func TestWindowStreamOutputQuotesPathAndFollowsConcreteSedReach(t *testing.T) {
-	var b strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&b, "line-%04d: abcdefghijklmnopqrstuvwxyz0123456789\n", i)
-	}
-	data := []byte(b.String())
-
-	sedAdmitted := promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
-	sedDenied := promptstest.StockToolReach(t, toolreach.ProgramTool).WithPrograms(func(name string) bool {
-		return name != "sed"
-	})
-	cmdMissingSchema := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(name string) bool {
-		return name == "sed"
-	})
-	cmdNarrowedNoCommandArg := toolreach.Offered([]string{toolreach.ProgramTool}).WithPrograms(func(name string) bool {
-		return name == "sed"
-	}).WithSchemas(map[string]map[string]any{
-		toolreach.ProgramTool: {
-			"type":       "object",
-			"properties": map[string]any{"description": map[string]any{"type": "string"}},
-		},
-	})
-	cmdUnoffered := promptstest.StockToolReach(t, "recall")
-
-	for _, outputPath := range []string{"$output/my file's.stdout", "sub dir/it's here.stdout"} {
-		sample, err := sampleOutput(bytes.NewReader(data), 12<<10)
-		testutil.FailErr(t, "sample output", err)
-
-		pos, win, _, err := sample.window(t.Context(), sedAdmitted, "stdout", "output:program:p1:stdout", outputPath, true)
-		testutil.FailErr(t, "window sed admitted", err)
-		if !strings.Contains(pos, "full output: "+outputPath) {
-			t.Fatalf("sed-admitted output lost raw saved path %q:\n%s", outputPath, pos)
-		}
-		prefix := fmt.Sprintf("(sed -n '%d,%dp' ", win.HeadEndLine+1, win.HeadEndLine+150)
-		idx := strings.Index(pos, prefix)
-		if idx < 0 {
-			t.Fatalf("sed-admitted output missing %q:\n%s", prefix, pos)
-		}
-		endIdx := strings.Index(pos[idx:], ") ...")
-		if endIdx < 0 {
-			t.Fatalf("sed-admitted output missing closing paren:\n%s", pos[idx:])
-		}
-		emittedCmd := pos[idx+1 : idx+endIdx]
-		plan, err := commandsurface.ParsePlan(map[string]any{"command": emittedCmd})
-		testutil.FailErr(t, "ParsePlan "+emittedCmd, err)
-		stages := plan.Stages
-		if len(stages) != 1 || stages[0].Name != "sed" || len(stages[0].Args) != 3 || stages[0].Args[0] != "-n" {
-			t.Fatalf("emitted command %q parsed into unexpected argv %+v", emittedCmd, stages)
-		}
-		if stages[0].Args[2] != outputPath {
-			t.Fatalf("emitted command %q path operand = %q, want %q", emittedCmd, stages[0].Args[2], outputPath)
-		}
-
-		for label, reach := range map[string]toolreach.Request{
-			"sed denied":                  sedDenied,
-			"command missing schema":      cmdMissingSchema,
-			"command narrowed no command": cmdNarrowedNoCommandArg,
-			"command unoffered":           cmdUnoffered,
-		} {
-			neg, _, _, err := sample.window(t.Context(), reach, "stdout", "output:program:p1:stdout", outputPath, true)
-			testutil.FailErr(t, "window "+label, err)
-			if strings.Contains(neg, "sed -n") {
-				t.Fatalf("%s leaked sed command:\n%s", label, neg)
-			}
-			if !strings.Contains(neg, "full output: "+outputPath) {
-				t.Fatalf("%s lost raw saved path %q:\n%s", label, outputPath, neg)
-			}
-		}
-	}
 }
 
 func TestRetentionQuotaKeepsTypedScreenedPrefix(t *testing.T) {

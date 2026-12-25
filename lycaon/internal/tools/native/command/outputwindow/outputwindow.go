@@ -1,4 +1,5 @@
-package command
+// Package outputwindow cuts a retained output stream to what one result shows the model.
+package outputwindow
 
 import (
 	"bytes"
@@ -9,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,25 +75,44 @@ func formatOmittedSize(bytesCount int64) string {
 	return fmt.Sprintf("%s bytes", formatDecimalCommas(int(bytesCount)))
 }
 
-// outputSample keeps only the model's window while counting the entire screened
+// Sample keeps only the model's window while counting the entire screened
 // stream. The retained body, never this preview, supplies subsequent shell reads.
-type outputSample struct {
+type Sample struct {
 	head, tail []byte
 	budget     int
 	total      int64
 	lines      int
 	last       byte
-	messages   messageRows
-	memory     *toolcontract.ProgramMemory
 }
 
-type deliveredOutputPart struct {
-	start int64
-	data  []byte
+// Part is one delivered range of the stream.
+type Part struct {
+	Start int64
+	Data  []byte
 }
 
-func sampleOutput(reader io.Reader, budget int) (outputSample, error) {
-	sample := outputSample{budget: budget}
+// Contains reports whether one part holds all of encoded.
+func Contains(parts []Part, encoded []byte) bool {
+	for _, part := range parts {
+		if bytes.Contains(part.Data, encoded) {
+			return true
+		}
+	}
+	return false
+}
+
+// Stream names the retained output a window is cut from.
+type Stream struct {
+	Name, Ref, Path string
+	// Complete is false when the capture ended before the stream did.
+	Complete bool
+	// ReadCommand reads a message the window cuts; empty when it cuts none.
+	ReadCommand string
+}
+
+// Read samples a whole stream for windows of at most budget bytes.
+func Read(reader io.Reader, budget int) (Sample, error) {
+	sample := Sample{budget: budget}
 	buffer := make([]byte, 64<<10)
 	tailLimit := budget - budget/2 + 1
 	for {
@@ -126,9 +145,9 @@ func sampleOutput(reader io.Reader, budget int) (outputSample, error) {
 	return sample, nil
 }
 
-// shrink derives a tighter in-memory sample for budget (clamped to >= 1) from
+// Shrink derives a tighter in-memory sample for budget (clamped to >= 1) from
 // an already-retained sample without rereading the underlying stream spill.
-func (s outputSample) shrink(budget int) outputSample {
+func (s Sample) Shrink(budget int) Sample {
 	if budget < 1 {
 		budget = 1
 	}
@@ -144,53 +163,55 @@ func (s outputSample) shrink(budget int) outputSample {
 	if len(tail) > tailLimit {
 		tail = tail[len(tail)-tailLimit:]
 	}
-	return outputSample{
+	return Sample{
 		head:   head,
 		tail:   tail,
 		budget: budget,
 		total:  s.total,
 		lines:  s.lines,
 		last:   s.last,
-
-		messages: s.messages,
-		memory:   s.memory,
 	}
 }
 
-func (s outputSample) window(ctx context.Context, reach toolreach.Request, stream, ref, path string, complete bool) (string, api.CommandProgramOutputWindow, []deliveredOutputPart, error) {
-	window := api.CommandProgramOutputWindow{Stream: stream, Ref: ref, OutputPath: path, TotalBytes: s.total, TotalLines: s.lines, Complete: complete, InlineBudgetBytes: s.budget}
+// Parts are the ranges a window shows: the whole stream, or its head and tail.
+func (s Sample) Parts() []Part {
 	if s.total <= int64(s.budget) {
-		if complete {
-			return string(s.head), window, []deliveredOutputPart{{0, s.head}}, nil
+		return []Part{{0, s.head}}
+	}
+	head := s.head[:snapHeadEnd(s.head, s.budget/2)]
+	tail := s.tail[snapTailStart(s.tail, 0, s.budget-s.budget/2):]
+	return []Part{{0, head}, {s.total - int64(len(tail)), tail}}
+}
+
+// Window renders the parts, with a notice for what they leave out.
+func (s Sample) Window(ctx context.Context, reach toolreach.Request, stream Stream) (string, api.CommandProgramOutputWindow, []Part, error) {
+	window := api.CommandProgramOutputWindow{Stream: stream.Name, Ref: stream.Ref, OutputPath: stream.Path, TotalBytes: s.total, TotalLines: s.lines, Complete: stream.Complete, InlineBudgetBytes: s.budget}
+	parts := s.Parts()
+	if len(parts) == 1 {
+		if stream.Complete {
+			return string(s.head), window, parts, nil
 		}
 		// The capture ended before the stream did: deliver the prefix with the
 		// incomplete notice instead of presenting it as the full stream.
-		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(0), formatOmittedSize(0), path, s.lines+1, s.lines+1, s.lines, s.total, complete, "")
+		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(0), formatOmittedSize(0), stream.Path, s.lines+1, s.lines+1, s.lines, s.total, stream.Complete, "")
 		if err != nil {
 			return "", window, nil, err
 		}
 		window.Truncated = true
-		return string(s.head) + notice + "\n", window, []deliveredOutputPart{{0, s.head}}, nil
+		return string(s.head) + notice + "\n", window, parts, nil
 	}
-	headEnd := snapHeadEnd(s.head, s.budget/2)
-	tailStart := snapTailStart(s.tail, 0, s.budget-s.budget/2)
-	head, tail := s.head[:headEnd], s.tail[tailStart:]
-	start := s.total - int64(len(tail))
+	head, tail, start := parts[0].Data, parts[1].Data, parts[1].Start
+	headEnd := int64(len(head))
 	omittedLines := s.lines - countLines(head) - countLines(tail)
-	parts := []deliveredOutputPart{{0, head}, {start, tail}}
 	nextLine := countLines(head) + 1
 	endLine := min(nextLine+149, nextLine+omittedLines-1)
-	readCommand, err := s.messages.readCommand(ctx, s.memory, parts)
-	if err != nil {
-		return "", window, nil, err
-	}
-	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-int64(headEnd)), path, nextLine, max(nextLine, endLine), s.lines, s.total, complete, readCommand)
+	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-headEnd), stream.Path, nextLine, max(nextLine, endLine), s.lines, s.total, stream.Complete, stream.ReadCommand)
 	if err != nil {
 		return "", window, nil, err
 	}
 	window.Truncated = true
-	window.HeadEndByte, window.HeadEndLine = int64(headEnd), countLines(head)
+	window.HeadEndByte, window.HeadEndLine = headEnd, countLines(head)
 	window.TailStartByte, window.TailStartLine = start, s.lines-countLines(tail)+1
-	window.OmittedBytes, window.OmittedLines = start-int64(headEnd), omittedLines
+	window.OmittedBytes, window.OmittedLines = start-headEnd, omittedLines
 	return string(head) + notice + "\n" + string(tail), window, parts, nil
 }

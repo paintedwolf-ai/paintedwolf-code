@@ -83,6 +83,46 @@ type DeliveredLine struct {
 	Bytes   []byte
 }
 
+// GroupDeliveries joins consecutive numbered lines of one source. Every other
+// mapping stands alone.
+func GroupDeliveries(mappings []toolcontract.StreamSourceMapping) [][]toolcontract.StreamSourceMapping {
+	var groups [][]toolcontract.StreamSourceMapping
+	for _, m := range mappings {
+		if n := len(groups); n > 0 {
+			last := groups[n-1][len(groups[n-1])-1]
+			if m.PrintedLine != 0 && last.PrintedLine+1 == m.PrintedLine && last.Source == m.Source && last.SourceEndByte == m.SourceStartByte {
+				groups[n-1] = append(groups[n-1], m)
+				continue
+			}
+			if m.PrintedLine == 0 && last.PrintedLine == 0 && strings.HasPrefix(m.Source.SourceID, "record:") && last.Source == m.Source && last.SourceEndByte == m.SourceStartByte && last.OutputEndByte == m.OutputStartByte {
+				groups[n-1] = append(groups[n-1], m)
+				continue
+			}
+		}
+		groups = append(groups, []toolcontract.StreamSourceMapping{m})
+	}
+	return groups
+}
+
+// JoinRecordFragments joins the consecutive fragments of one delivered row.
+func JoinRecordFragments(lines []DeliveredLine) (toolcontract.StreamSourceMapping, []byte, bool) {
+	merged := lines[0].Mapping
+	merged.OutputStartByte = 0
+	var delivered []byte
+	for i, line := range lines {
+		if line.Mapping.PrintedLine != 0 || line.Mapping.Source != merged.Source {
+			return merged, nil, false
+		}
+		if i > 0 && (line.Mapping.SourceStartByte != merged.SourceEndByte || line.Mapping.OutputStartByte != lines[i-1].Mapping.OutputEndByte) {
+			return merged, nil, false
+		}
+		delivered = append(delivered, line.Bytes...)
+		merged.SourceEndByte = line.Mapping.SourceEndByte
+	}
+	merged.OutputEndByte = int64(len(delivered))
+	return merged, delivered, true
+}
+
 // ConfirmDeliveredLines confirms consecutive numbered lines of one capture as one
 // observation, so numbered output makes one record however it was printed.
 func ConfirmDeliveredLines(path string, pin toolcontract.SourcePin, captured []byte, lines []DeliveredLine, responseID, deliveryID string) (DeliveredSourceObservation, error) {

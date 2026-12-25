@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -246,7 +247,7 @@ type ProgramServices struct {
 	Provenance     command.ProgramProvenance
 	SourceObserver invocation.ProgramSourceObserver
 	// UnreadMessages finds the worker messages a program's output may complete.
-	UnreadMessages command.UnreadMessages
+	UnreadMessages messagereads.Unread
 	// SourceRuns records the run evidence of a program that ended parked.
 	SourceRuns command.SourceRunRecorder
 	// ExternalHidden withdraws the explicit external selector.
