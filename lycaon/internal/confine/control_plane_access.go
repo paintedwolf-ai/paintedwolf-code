@@ -98,6 +98,18 @@ func (b ControlPlaneAccessBinding) ReviewComplete() bool {
 		protectedPathSyntaxReason(b.ResolvedPath) == "" && filepath.Clean(b.ResolvedPath) == b.ResolvedPath
 }
 
+// sameTarget compares a reviewed target with the one found now.
+func (b ControlPlaneAccessBinding) sameTarget(now ControlPlaneAccessBinding) bool {
+	same := func(reviewed, found string) bool {
+		return reviewed == found || fspath.SameEntryAcrossRestart(reviewed, found)
+	}
+	if !same(b.ParentIdentity, now.ParentIdentity) || !same(b.EntryIdentity, now.EntryIdentity) {
+		return false
+	}
+	now.ParentIdentity, now.EntryIdentity = b.ParentIdentity, b.EntryIdentity
+	return now == b
+}
+
 // Validate detects a changed subject, symlink, parent, or entry. An absent file
 // becoming present also changes the reviewed identity.
 func (b ControlPlaneAccessBinding) Validate(scope ControlPlaneAccessScope) error {
@@ -105,7 +117,7 @@ func (b ControlPlaneAccessBinding) Validate(scope ControlPlaneAccessScope) error
 	if err != nil {
 		return err
 	}
-	if actual != b {
+	if !b.sameTarget(actual) {
 		return errors.New("control-plane access target changed after review")
 	}
 	return nil

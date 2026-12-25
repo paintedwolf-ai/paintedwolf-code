@@ -20,7 +20,7 @@ func MkdirApproved(loc Location, expectedParent string) (string, func(), error) 
 	}
 	defer parent.close()
 	actualParent, err := parentDirectoryIdentity(parent)
-	if err != nil || actualParent != expectedParent {
+	if err != nil || !fspath.SameEntryAcrossRestart(expectedParent, actualParent) {
 		return "", nil, ErrPostcondition
 	}
 	if err := unix.Mkdirat(parent.fd, parent.name, 0o700); err != nil {
@@ -37,7 +37,7 @@ func MkdirApproved(loc Location, expectedParent string) (string, func(), error) 
 		}
 		defer live.close()
 		parentID, err := parentDirectoryIdentity(live)
-		if err != nil || parentID != expectedParent {
+		if err != nil || !fspath.SameEntryAcrossRestart(expectedParent, parentID) {
 			return
 		}
 		id, err := approvedDirectoryIdentity(live)
@@ -91,7 +91,7 @@ func CreateApprovedFile(loc Location, expectedParent string, mode os.FileMode) (
 		}
 		defer live.close()
 		parentID, err := parentDirectoryIdentity(live)
-		if err != nil || parentID != expectedParent {
+		if err != nil || !fspath.SameEntryAcrossRestart(expectedParent, parentID) {
 			return
 		}
 		checkFD, err := unix.Openat(live.fd, live.name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -136,7 +136,7 @@ func OpenApprovedFileRead(loc Location, expectedParent, expectedEntry string) (*
 	if err == nil && info.Mode().IsRegular() {
 		var identity string
 		identity, err = fspath.FileIdentity(file)
-		if err == nil && identity == expectedEntry {
+		if err == nil && fspath.SameEntryAcrossRestart(expectedEntry, identity) {
 			return file, nil
 		}
 	}

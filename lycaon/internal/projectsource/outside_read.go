@@ -63,7 +63,7 @@ func openOutsideFile(rel string, binding projectroot.OutsideBinding) (*os.File, 
 		if err != nil {
 			return nil, "", outsideOpenError(err)
 		}
-		if identity != binding.Identity {
+		if !fspath.SameEntryAcrossRestart(binding.Identity, identity) {
 			return nil, "", ErrSourcePathDenied
 		}
 	}
@@ -110,7 +110,7 @@ func OpenCanonicalOutsideEntry(rel string, binding projectroot.OutsideBinding, a
 	}
 	identity, idErr := fspath.FileIdentity(held)
 	_ = held.Close()
-	if idErr != nil || identity != binding.Identity {
+	if idErr != nil || !fspath.SameEntryAcrossRestart(binding.Identity, identity) {
 		return OutsideEntry{}, ErrSourcePathDenied
 	}
 	if inside == "." {
