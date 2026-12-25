@@ -177,7 +177,7 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 			info, _ = of.Stat()
 		}
 		if info == nil || !info.IsDir() {
-			if osFlag&os.O_WRONLY == 0 && !wantTrunc && !created {
+			if !created && OflagToOpenFlags(flag).ReadsExistingContent() {
 				f.Files.Read(rel)
 			}
 			if created || wantTrunc {

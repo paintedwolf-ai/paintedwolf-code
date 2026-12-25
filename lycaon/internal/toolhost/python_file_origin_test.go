@@ -90,6 +90,30 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 			`os.rename('page.txt', 'moved.txt'); open('copy.txt', 'w').write(open('moved.txt').read())`,
 			map[string]string{"page.txt": "", "moved.txt": pageURL, "copy.txt": pageURL},
 		},
+		"project w+ does not taint another file": {
+			`open('page.txt', 'w+').write('own'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": "", "own.txt": ""},
+		},
+		"project w does not taint another file": {
+			`open('page.txt', 'w').write('own'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": "", "own.txt": ""},
+		},
+		"project r+ taints another file": {
+			`open('page.txt', 'r+').write('own'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": pageURL, "own.txt": pageURL},
+		},
+		"renamed w+ does not taint another file": {
+			`os.rename('page.txt', 'moved.txt'); open('moved.txt', 'w+').write('own'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": "", "moved.txt": "", "own.txt": ""},
+		},
+		"renamed w does not taint another file": {
+			`os.rename('page.txt', 'moved.txt'); open('moved.txt', 'w').write('own'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": "", "moved.txt": "", "own.txt": ""},
+		},
+		"renamed r+ taints another file": {
+			`os.rename('page.txt', 'moved.txt'); open('moved.txt', 'r+').write('own'); open('own.txt', 'w').write('mine')`,
+			map[string]string{"page.txt": "", "moved.txt": pageURL, "own.txt": pageURL},
+		},
 	} {
 		for _, direct := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: " by python", false: " by pytest"}[direct], func(t *testing.T) {
@@ -117,6 +141,40 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 		runOriginCommand(t, f, `markdown-it page.txt | cat > new.html; echo own > own.txt`, false)
 		assertFileOrigins(t, f, map[string]string{"new.html": pageURL, "own.txt": ""})
 	})
+	for _, tc := range []struct {
+		mode string
+		want map[string]string
+	}{
+		{mode: "w+", want: map[string]string{"@scratch/.tmp/dl": "", "own.txt": ""}},
+		{mode: "w", want: map[string]string{"@scratch/.tmp/dl": "", "own.txt": ""}},
+		{mode: "r+", want: map[string]string{"@scratch/.tmp/dl": pageURL, "own.txt": pageURL}},
+	} {
+		for _, direct := range []bool{true, false} {
+			t.Run("temporary "+tc.mode+map[bool]string{true: " by python", false: " by pytest"}[direct], func(t *testing.T) {
+				f := originFixture(t)
+				runner := usePython(f, svc)
+				seed := "import os\nopen(os.environ['scratch'] + '/.tmp/dl', 'w').write(open('page.txt').read())\n"
+				raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": seed}, runner.Run)
+				testutil.FailErr(t, "seed temporary file", err)
+				if !strings.Contains(raw, `"exit_code":0`) {
+					t.Fatalf("seed Python failed: %s", raw)
+				}
+				step := "tmp = os.environ['scratch'] + '/.tmp/dl'; open(tmp, '" + tc.mode + "').write('own'); open('own.txt', 'w').write('mine')"
+				if direct {
+					raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": "import os\n" + step}, runner.Run)
+					testutil.FailErr(t, "run Python", err)
+					if !strings.Contains(raw, `"exit_code":0`) {
+						t.Fatalf("Python failed: %s", raw)
+					}
+				} else {
+					testCode := "import os\ndef test_step():\n    " + step + "\n"
+					testutil.FailErr(t, "write the test", os.WriteFile(filepath.Join(f.Dir, "test_step.py"), []byte(testCode), 0o600))
+					runOriginCommand(t, f, `export scratch; pytest -q test_step.py`, false)
+				}
+				assertFileOrigins(t, f, tc.want)
+			})
+		}
+	}
 }
 
 func usePython(f *programtest.Fixture, svc *portablepython.Service) *portablePythonRunner {

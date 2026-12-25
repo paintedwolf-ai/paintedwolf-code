@@ -754,3 +754,27 @@ func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
 		t.Fatalf("write to overwritten handle reported changes: %v", obs.changes[beforeOverwriteWrite:])
 	}
 }
+
+func TestOpenFlagsReadsExistingContent(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		flags OpenFlags
+		want  bool
+	}{
+		{name: "default zero", flags: 0, want: true},
+		{name: "read", flags: OpenRead, want: true},
+		{name: "read-write", flags: OpenRead | OpenWrite, want: true},
+		{name: "read-append", flags: OpenRead | OpenWrite | OpenCreate | OpenAppend, want: true},
+		{name: "write-only", flags: OpenWrite, want: false},
+		{name: "write-append", flags: OpenWrite | OpenCreate | OpenAppend, want: false},
+		{name: "write-truncate", flags: OpenWrite | OpenCreate | OpenTruncate, want: false},
+		{name: "read-write-truncate", flags: OpenRead | OpenWrite | OpenCreate | OpenTruncate, want: false},
+	}
+	for _, tc := range cases {
+		if got := tc.flags.ReadsExistingContent(); got != tc.want {
+			t.Errorf("%s: ReadsExistingContent() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

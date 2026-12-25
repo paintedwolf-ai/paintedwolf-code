@@ -121,7 +121,7 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	var snap DocumentSnapshot
 	if _, isTombstone := a.overlay[k]; !isTombstone {
 		origin := PinOriginRead
-		if isWrite && req.Flags&pythonruntime.OpenRead == 0 {
+		if isWrite && !req.Flags.ReadsExistingContent() {
 			origin = PinOriginBlindWrite
 		}
 		var snapErrno pythonruntime.Errno
@@ -152,7 +152,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
-	if (req.Flags&pythonruntime.OpenRead != 0 || !isWrite) && ov.hostPath != "" && ov.keptHostContent {
+	if req.Flags.ReadsExistingContent() && ov.hostPath != "" && ov.keptHostContent {
 		evidence.ReportContentRead(ctx, ov.hostPath)
 	}
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
@@ -250,11 +250,9 @@ func (a *OverlayAdapter) openHostSnapshotLocked(ctx context.Context, parentOpID 
 	if req.Flags&pythonruntime.OpenDirectory != 0 {
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
-	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
-		evidence.ReportContentRead(ctx, snap.HostPath)
-	}
 	var readOpID string
-	if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
+	if req.Flags.ReadsExistingContent() {
+		evidence.ReportContentRead(ctx, snap.HostPath)
 		readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
 	}
 	if !isWrite {
