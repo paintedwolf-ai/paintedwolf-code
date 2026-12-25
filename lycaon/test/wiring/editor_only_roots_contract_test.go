@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/project"
@@ -78,12 +79,8 @@ func TestProtectedAttachmentsAppearWithoutExpandingStandingScope(t *testing.T) {
 		t.Fatalf("standing scope changed after attaching protected folders\nbefore: %+v\nafter:  %+v", before, after)
 	}
 	for _, attached := range attachedRoots {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/"+sess.ProjectID+"/roots/"+attached.ID, nil)
-		req.Header.Set("Authorization", "Bearer "+h.APIToken)
-		w := httptest.NewRecorder()
-		h.Server.ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("detach protected root %s: status %d body %s", attached.Label, w.Code, w.Body.String())
+		if got := contractfixture.RemoveRoot(t, h.Server, sess.ProjectID, attached.ID, false); got.RootState != "removed" {
+			t.Fatalf("detach protected root %s: %+v", attached.Label, got)
 		}
 		if _, err := os.Stat(filepath.Join(attached.Path, "AGENTS.md")); err != nil {
 			t.Fatalf("detach must preserve the person's files: %v", err)

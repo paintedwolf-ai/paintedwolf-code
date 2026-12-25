@@ -1,11 +1,9 @@
 package projectadmin
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
-	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,15 +27,6 @@ func (s *Projects) beginProjectMutation(w http.ResponseWriter, r *http.Request, 
 	return func() { s.MutationGate.EndMutation(projectID) }
 }
 
-func (s *Projects) beginDrainingProjectMutation(w http.ResponseWriter, r *http.Request, projectID string) (func(), func(context.Context) error) {
-	wait, err := s.MutationGate.BeginDrainingMutation(projectID)
-	if err != nil {
-		s.writeMutationGateError(w, r, err)
-		return nil, nil
-	}
-	return func() { s.MutationGate.EndMutation(projectID) }, wait
-}
-
 func (s *Projects) writeMutationGateError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, project.ErrMutationInProgress):
@@ -47,15 +36,6 @@ func (s *Projects) writeMutationGateError(w http.ResponseWriter, r *http.Request
 	default:
 		s.responses.InternalError(w, r, err)
 	}
-}
-
-func (s *Projects) queryForce(w http.ResponseWriter, r *http.Request) (bool, bool) {
-	force, _, err := httpio.OptionalBoolQuery(r, "force")
-	if err != nil {
-		s.responses.InvalidQuery(w, err)
-		return false, false
-	}
-	return force, true
 }
 
 func (s *Projects) writeRootBusy(w http.ResponseWriter, details map[string]any) {

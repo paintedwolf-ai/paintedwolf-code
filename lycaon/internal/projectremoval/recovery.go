@@ -50,20 +50,16 @@ func (o *Owner) replay(ctx context.Context, row record) (wire.ProjectRemovalResu
 		}
 		return row.Result, nil
 	}
-	_, err := project.GetForRemoval(ctx, o.Projects, row.ProjectID)
-	switch {
-	case errors.Is(err, project.ErrNotFound):
-		row.Result.ProjectState = "deleted"
-	case err != nil:
+	if err := o.observe(ctx, &row.Result); err != nil {
 		return row.Result, err
-	default:
-		row.Result.ProjectState = "retained"
 	}
 	o.settleManagedFiles(ctx, &row.Result)
 	row.Result.Progress = nil
-	row.Result.CleanupState = "interrupted"
+	if row.Result.RootID == "" {
+		row.Result.CleanupState = "interrupted"
+	}
 	row.Result.FailureCode = "removal_interrupted"
-	row.Result.Reason = "Removal was interrupted. Review the project and extension settings before starting another operation."
+	row.Result.Reason = reasonsFor(row.Result.RootID != "").interrupted
 	return row.Result, o.Store.save(ctx, row.Result, true)
 }
 

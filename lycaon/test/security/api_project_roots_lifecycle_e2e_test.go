@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -42,11 +43,8 @@ func TestDetachThenReadDenied(t *testing.T) {
 	}](t, base, "/v1/sessions", nil,
 		`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 
-	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID, nil)
-	w := httptest.NewRecorder()
-	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("detach status = %d body = %s", w.Code, w.Body.String())
+	if got := contractfixture.RemoveRoot(t, h.Server, project.ID, rootID, false); got.RootState != "removed" {
+		t.Fatalf("detach = %+v", got)
 	}
 
 	updated := OpenAPIGetJSON[struct {

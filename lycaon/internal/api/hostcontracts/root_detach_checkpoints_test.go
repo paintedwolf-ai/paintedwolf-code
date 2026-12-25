@@ -2,8 +2,6 @@ package hostcontracts
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -111,10 +109,8 @@ func (f *movedFolder) detach(t *testing.T, p *project.Project, path string) {
 		if root.Path != path {
 			continue
 		}
-		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+root.ID, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("detach = %d body = %s", rec.Code, rec.Body.String())
+		if got := contractfixture.RemoveRoot(t, f.srv, p.ID, root.ID, false); got.RootState != "removed" {
+			t.Fatalf("detach = %+v", got)
 		}
 		contractfixture.DrainBackground(t, f.srv)
 		return

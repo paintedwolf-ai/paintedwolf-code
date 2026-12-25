@@ -65,13 +65,24 @@ components:
       required: [operation_id, assessment_token, remove_extensions, force]
       properties:
         operation_id: {type: string, format: uuid}
+        root_id:
+          type: string
+          format: uuid
+          description: >-
+            Folder to remove from the project. Without it, the whole project is
+            deleted. A folder removal takes no extensions.
         assessment_token: {type: string}
         remove_extensions:
           type: array
           uniqueItems: true
           maxItems: 256
           items: {type: string}
-        force: {type: boolean}
+        force:
+          type: boolean
+          description: >-
+            Ends the work that still uses the folder or project, then removes it.
+            Otherwise that work keeps it, with the failure code root_busy. A forced
+            removal also keeps it when some of the work does not end.
     ProjectRemovalProgress:
       x-go-generate: true
       type: object
@@ -82,19 +93,6 @@ components:
         phase: {type: string, enum: [preparing, chats, project_data, files, extensions]}
         completed: {type: integer, minimum: 0}
         total: {type: integer, minimum: 0}
-    ProjectRootRemovalResult:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required: [project, merged_files]
-      properties:
-        project: {$ref: 'identity.yaml#/components/schemas/Project'}
-        merged_files:
-          type: array
-          description: >-
-            Files that an interrupted merge left changed and that cannot be
-            restored, named by their folder. The removal leaves them as they are.
-          items: {type: string}
     ProjectRemovalResult:
       x-go-generate: true
       type: object
@@ -113,7 +111,15 @@ components:
           - type: "null"
         operation_id: {type: string, format: uuid}
         project_id: {type: string, format: uuid}
+        root_id:
+          type: string
+          format: uuid
+          description: Folder that this operation removes. Absent when it deletes the project.
         project_state: {type: string, enum: [deleted, retained, unknown]}
+        root_state:
+          type: string
+          enum: [removed, retained, unknown]
+          description: Whether the project still has the folder. Present with root_id.
         cleanup_state: {type: string, enum: [not_requested, removed, retained, failed, interrupted]}
         managed_files_state:
           $ref: ../managed-files-state.generated.yaml#/components/schemas/ManagedFilesState
@@ -136,6 +142,5 @@ components:
         background_processes:
           type: array
           description: >-
-            Running background commands in this project that blocked an unforced
-            removal.
+            Running background commands that kept the folder or project.
           items: {$ref: '../events.yaml#/components/schemas/ProjectBackgroundProcess'}

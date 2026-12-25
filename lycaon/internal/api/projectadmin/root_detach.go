@@ -2,155 +2,100 @@ package projectadmin
 
 import (
 	"context"
-	"errors"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
-	"net/http"
-	"strings"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	rootID := strings.TrimSpace(chi.URLParam(r, "root_id"))
-	force, ok := s.Projects.queryForce(w, r)
-	if !ok {
-		return
-	}
-	if _, ok := s.Projects.requireProject(w, r, id); !ok {
-		return
-	}
-	release, waitForDrain := s.beginDestructiveProjectMutation(w, r, id)
-	if release == nil {
-		return
+// removeRoot detaches a folder from its project. The files in it stay.
+func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal) error {
+	id, rootID := removal.ProjectID, removal.RootID
+	release, waitForDrain, err := s.begin(ctx, id)
+	if err != nil {
+		return err
 	}
 	defer release()
-	before, err := s.Registry.Get(r.Context(), id)
+	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
-		s.responses.ProjectLookupError(w, r, err)
-		return
+		return err
 	}
-	detachedPath, detachedLabel := "", ""
+	var detached project.Root
 	for _, root := range before.Roots {
 		if root.ID == rootID {
-			detachedPath, detachedLabel = root.Path, root.Label
+			detached = root
 			break
 		}
 	}
-	dependents, err := s.Sessions.ProjectControl.RootDependents(r.Context(), id, rootID)
+	dependents, err := s.dependents(ctx, removal)
 	if err != nil {
-		s.responses.ProjectRegistryError(w, r, err)
-		return
+		return err
 	}
-	dependents, err = s.withEditorDocumentDependents(r.Context(), dependents, id, rootID)
+	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, []string{detached.Path})
 	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	if dependents.HasAny() && !force {
-		s.Projects.writeRootBusy(w, dependents.Details())
-		return
-	}
-	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(r.Context(), id, []string{detachedPath})
-	if err != nil {
-		s.responses.InternalError(w, r, err)
-		return
+		return err
 	}
 	defer resumeCatalog()
-	var ended projectcontrol.RootDependents
-	if force && dependents.HasAny() {
-		ended, err = s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents)
-		if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
-			slog.WarnContext(r.Context(), "folder kept after a forced removal", "project_id", id, "root_id", rootID, "error", err)
-			left.Dependents.Documents = dependents.Documents
-			s.Projects.writeRootBusy(w, left.Details())
-			return
-		}
-		if err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
+	ended, err := s.endDependents(ctx, removal, dependents)
+	if err != nil {
+		return err
 	}
-	if force {
-		if err := waitForDrain(r.Context()); err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
-	} else if !s.MutationGate.MutationDrained(id) {
-		s.responses.Fail(w, wire.ApiErrorCodeProjectBusy, "project has in-flight work")
-		return
+	if err := s.awaitAdmittedTurns(ctx, removal, waitForDrain); err != nil {
+		return err
 	}
-	mutationCtx := r.Context()
-	if force {
+	mutationCtx := ctx
+	if removal.Force {
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)
 	}
 	change, err := s.Registry.DetachRoot(mutationCtx, id, rootID)
 	if err != nil {
-		s.responses.ProjectRegistryError(w, r, err)
-		return
+		return err
 	}
-	if err := s.Sessions.ProjectControl.EnqueueRootDetachCanceledKick(r.Context(), id, rootID, detachedLabel, ended); err != nil {
-		slog.WarnContext(r.Context(), "report work ended with a removed folder", "project_id", id, "error", err)
+	s.Roots.finishRootRemoval(ctx, change, detached, dependents, ended)
+	return nil
+}
+
+func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChange, detached project.Root, dependents, ended projectcontrol.RootDependents) {
+	id := change.After.ID
+	// The folder is gone: a shutdown must not lose what its chats have to hear.
+	if err := s.Sessions.ProjectControl.EnqueueRootDetachCanceledKick(context.WithoutCancel(ctx), id, detached.ID, detached.Label, ended); err != nil {
+		slog.WarnContext(ctx, "report work ended with a removed folder", "project_id", id, "error", err)
 	}
 	s.forgetRemovedEditorDocuments(dependents)
 	s.sourceViews.InvalidateProjectSourceViews(id)
-	_ = s.sourceWatch.RebindProjectWatch(r.Context(), change.After)
+	_ = s.sourceWatch.RebindProjectWatch(ctx, change.After)
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
-		if err := files.Await(r.Context(), tools.CredentialWait{ProjectID: id}); err != nil {
-			slog.WarnContext(r.Context(), "credential-file index update on root detach", "project_id", id, "err", err)
+		if err := files.Await(ctx, tools.CredentialWait{ProjectID: id}); err != nil {
+			slog.WarnContext(ctx, "credential-file index update on root detach", "project_id", id, "err", err)
 		}
 	}
 	afterRoots := change.After.SourceRoots()
-	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(r.Context(), id, rootID, afterRoots)
-	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(r.Context(), id)
-	s.Sessions.ProjectControl.EnqueueRootsChangedKick(r.Context(), id, change.Before.SourceRoots(), afterRoots)
-	if detachedPath != "" {
-		s.releaseUnattachedSourceRoots(r.Context(), []string{detachedPath})
-		if !confine.PathObservationRestricted(detachedPath) {
-			if removed := s.Sandboxes.reconcileProjectSandboxes(r.Context(), id, detachedPath); removed > 0 {
-				slog.InfoContext(r.Context(), "reconciled stale worker sandboxes on root detach", "project_id", id, "workspace_path", detachedPath, "removed", removed)
+	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(ctx, id, detached.ID, afterRoots)
+	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(ctx, id)
+	s.Sessions.ProjectControl.EnqueueRootsChangedKick(ctx, id, change.Before.SourceRoots(), afterRoots)
+	if path := detached.Path; path != "" {
+		s.releaseUnattachedSourceRoots(ctx, []string{path})
+		if !confine.PathObservationRestricted(path) {
+			if removed := s.Sandboxes.reconcileProjectSandboxes(ctx, id, path); removed > 0 {
+				slog.InfoContext(ctx, "reconciled stale worker sandboxes on root detach", "project_id", id, "workspace_path", path, "removed", removed)
 			}
 		}
-		s.Settings.Verify.ClearProposal(detachedPath)
+		s.Settings.Verify.ClearProposal(path)
 		// No session can rewind into a folder that its project no longer has.
-		if err := s.removeRootCheckpoints(r.Context(), id, detachedPath); err != nil {
-			slog.WarnContext(r.Context(), "remove session checkpoints on root detach", "path", detachedPath, "err", err)
+		if err := s.removeRootCheckpoints(ctx, id, path); err != nil {
+			slog.WarnContext(ctx, "remove session checkpoints on root detach", "path", path, "err", err)
 		}
 	}
 	if len(project.ObservationRoots(change.After)) > 0 {
-		s.Verification.detectVerifyAsync(r.Context(), id)
+		s.Verification.detectVerifyAsync(ctx, id)
 	}
-	s.sourceWatch.ScheduleSourceInventory(r.Context(), id)
-	s.Projects.publishProjectLifecycleEvent(r.Context(), wire.ProjectEventUpdated, change.After)
-	httpio.WriteJSON(w, http.StatusOK, wire.ProjectRootRemovalResult{Project: project.ToAPI(change.After), MergedFiles: ended.MergedFiles()})
-}
-
-//nolint:contextcheck // Inventory resumes under the server lifetime after mutation cleanup.
-func (s *Roots) beginDestructiveProjectMutation(w http.ResponseWriter, r *http.Request, projectID string) (func(), func(context.Context) error) {
-	release, drain := s.Projects.beginDrainingProjectMutation(w, r, projectID)
-	if release == nil || s.sourceWatch.SourceInventory == nil {
-		return release, drain
-	}
-	resume, err := s.sourceWatch.SourceInventory.SuspendInventory(r.Context(), projectID)
-	finish := func() {
-		resume()
-		release()
-		// A surviving project resumes with its current root composition.
-		s.sourceWatch.ScheduleSourceInventory(s.background.Context(), projectID)
-	}
-	if err != nil {
-		finish()
-		s.responses.InternalError(w, r, err)
-		return nil, nil
-	}
-	return finish, drain
+	s.sourceWatch.ScheduleSourceInventory(ctx, id)
+	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, change.After)
 }
 
 func (s *Roots) withEditorDocumentDependents(ctx context.Context, dependents projectcontrol.RootDependents, projectID, rootID string) (projectcontrol.RootDependents, error) {

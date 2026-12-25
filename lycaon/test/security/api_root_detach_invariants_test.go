@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -52,11 +53,8 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	req := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootID+"?force=true", nil)
-	w := httptest.NewRecorder()
-	h.Server.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("force detach status = %d body = %s", w.Code, w.Body.String())
+	if removal := contractfixture.RemoveRoot(t, h.Server, project.ID, rootID, true); removal.RootState != "removed" {
+		t.Fatalf("force detach = %+v", removal)
 	}
 
 	got, ok := h.Workers.Queue.Get("job-detach-i13")
@@ -78,7 +76,7 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	}
 }
 
-// A folder stays, and the refusal names the worker, until the worker has
+// A folder stays, and the refusal counts the worker, until the worker has
 // settled. A forced detach stops it first.
 func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 	h := wiring.BuildForTest(t)
@@ -89,7 +87,6 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			dir := t.TempDir()
 			project := CreateAPIProjectAtPath(t, httpSrv.URL, dir)
-			rootPath := "/v1/projects/" + project.ID + "/roots/" + project.Roots[0].ID
 			sess := OpenAPIPostJSON[wire.Session](t, httpSrv.URL, "/v1/sessions", nil,
 				`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
 			jobID := "job-" + string(status)
@@ -105,10 +102,8 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 				Status:          status,
 			})
 			testutil.FailErr(t, "enqueue", err)
-			detach := func(query string) *httptest.ResponseRecorder {
-				w := httptest.NewRecorder()
-				h.Server.ServeHTTP(w, AuthedRequest(t, http.MethodDelete, rootPath+query, nil))
-				return w
+			detach := func(force bool) wire.ProjectRemovalResult {
+				return contractfixture.RemoveRoot(t, h.Server, project.ID, project.Roots[0].ID, force)
 			}
 			requireStatus := func(want wire.WorkerStatus) {
 				t.Helper()
@@ -117,30 +112,19 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 				}
 			}
 
-			guarded := detach("")
+			guarded := detach(false)
 			requireStatus(status)
 			if !status.IsUnsettled() {
-				if guarded.Code != http.StatusOK {
-					t.Fatalf("status = %d body = %s; want the folder detached", guarded.Code, guarded.Body.String())
+				if guarded.RootState != "removed" {
+					t.Fatalf("removal = %+v; want the folder detached", guarded)
 				}
 				return
 			}
-			var body struct {
-				Code    string `json:"code"`
-				Details struct {
-					Workers []struct {
-						JobID string `json:"job_id"`
-					} `json:"workers"`
-				} `json:"details"`
+			if guarded.RootState != "retained" || guarded.FailureCode != "root_busy" || guarded.Workers != 1 {
+				t.Errorf("removal = %+v; want root_busy that counts the worker", guarded)
 			}
-			if guarded.Code == http.StatusConflict {
-				testutil.FailErr(t, "decode body", json.Unmarshal(guarded.Body.Bytes(), &body))
-			}
-			if body.Code != "root_busy" || len(body.Details.Workers) != 1 || body.Details.Workers[0].JobID != jobID {
-				t.Errorf("status = %d body = %s; want root_busy that names the worker", guarded.Code, guarded.Body.String())
-			}
-			if forced := detach("?force=true"); forced.Code != http.StatusOK {
-				t.Fatalf("forced status = %d body = %s", forced.Code, forced.Body.String())
+			if forced := detach(true); forced.RootState != "removed" {
+				t.Fatalf("forced removal = %+v", forced)
 			}
 			requireStatus(wire.WorkerStatusCanceled)
 		})
@@ -215,20 +199,15 @@ func TestRootDetachDirectAPIStopsIdleAndArchivedBackgroundCommandsUnderDetachedR
 	})
 	testutil.FailErr(t, "start idleHandleB", err)
 
-	// Guarded detach without ?force=true returns 409 root_busy even with no busy turn, worker, or overlay.
-	guardedReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID, nil)
-	guardedW := httptest.NewRecorder()
-	h.Server.ServeHTTP(guardedW, guardedReq)
-	if guardedW.Code != http.StatusConflict {
-		t.Fatalf("guarded detach status = %d want 409; body=%s", guardedW.Code, guardedW.Body.String())
+	// An unforced detach is refused as root_busy even with no busy turn, worker, or overlay.
+	guarded := contractfixture.RemoveRoot(t, h.Server, project.ID, rootAID, false)
+	if guarded.RootState != "retained" || guarded.FailureCode != "root_busy" || len(guarded.BackgroundProcesses) != 2 {
+		t.Fatalf("guarded detach = %+v; want the folder kept and its two commands named", guarded)
 	}
 
 	// Forced detach stops background commands under rootA in both idle and archived chats while preserving rootB.
-	forceReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+project.ID+"/roots/"+rootAID+"?force=true", nil)
-	forceW := httptest.NewRecorder()
-	h.Server.ServeHTTP(forceW, forceReq)
-	if forceW.Code != http.StatusOK {
-		t.Fatalf("forced detach status = %d want 200; body=%s", forceW.Code, forceW.Body.String())
+	if forced := contractfixture.RemoveRoot(t, h.Server, project.ID, rootAID, true); forced.RootState != "removed" {
+		t.Fatalf("forced detach = %+v", forced)
 	}
 
 	for _, item := range []struct {

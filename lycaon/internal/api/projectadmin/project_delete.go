@@ -2,23 +2,22 @@ package projectadmin
 
 import (
 	"context"
-	"errors"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // deleteProject deletes a project with its chats. While work is left that would
 // refuse the deletion, the chats stay too.
-func (s *Removal) deleteProject(ctx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) (projectremoval.Outcome, error) {
-	var outcome projectremoval.Outcome
-	release, waitForDrain, err := s.acquireProjectDeletion(ctx, id)
+func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Removal) error {
+	id := removal.ProjectID
+	release, waitForDrain, err := s.begin(ctx, id)
 	if err != nil {
-		return outcome, err
+		return err
 	}
 	var resumeWatch func()
 	deleted := false
@@ -33,67 +32,47 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}()
 	p, err := project.GetForRemoval(ctx, s.Registry, id)
 	if err != nil {
-		return outcome, err
+		return err
 	}
 	removedRootPaths := rootPathsOf(p)
-	dependents, err := s.Sessions.ProjectControl.ProjectDependents(ctx, id)
+	dependents, err := s.dependents(ctx, removal)
 	if err != nil {
-		return outcome, err
-	}
-	dependents, err = s.Roots.withEditorDocumentDependents(ctx, dependents, id, "")
-	if err != nil {
-		return outcome, err
-	}
-	if dependents.HasAny() && !force {
-		return outcome, s.stillInUse(ctx, id, projectcontrol.StillInUseError{Dependents: dependents})
+		return err
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(ctx, id, removedRootPaths)
 	if err != nil {
-		return outcome, err
+		return err
 	}
 	defer resumeCatalog()
-	if force && dependents.HasAny() {
-		ended, err := s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, id, dependents)
-		if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
-			slog.WarnContext(ctx, "project kept after a forced deletion", "project_id", id, "error", err)
-			left.Dependents.Documents = dependents.Documents
-			return outcome, s.stillInUse(ctx, id, *left)
-		}
-		if err != nil {
-			return outcome, err
-		}
-		outcome.MergedFiles = ended.MergedFiles()
+	if _, err := s.endDependents(ctx, removal, dependents); err != nil {
+		return err
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
-		return outcome, err
+		return err
 	}
-	if force {
-		if err := waitForDrain(ctx); err != nil {
-			return outcome, err
-		}
-	} else if !s.MutationGate.MutationDrained(id) {
-		return outcome, project.ErrProjectBusy
+	if err := s.awaitAdmittedTurns(ctx, removal, waitForDrain); err != nil {
+		return err
 	}
 	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
 	if err != nil {
-		return outcome, err
+		return err
 	}
 	if err := s.Sessions.Chats.RetireForProjectDelete(ctx, id, func(completed, total int) {
-		report(wire.ProjectRemovalProgress{Phase: "chats", Completed: completed, Total: total})
+		removal.Progress(wire.ProjectRemovalProgress{Phase: "chats", Completed: completed, Total: total})
 	}); err != nil {
-		return outcome, err
+		return err
 	}
 	mutationCtx := ctx
-	if force {
+	if removal.Force {
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)
 	}
 	removeSecretValues, err := s.ManagedSecrets.ProjectRemoval(ctx, id)
 	if err != nil {
-		return outcome, err
+		return err
 	}
-	report(wire.ProjectRemovalProgress{Phase: "project_data"})
+	removal.Progress(wire.ProjectRemovalProgress{Phase: "project_data"})
 	if err := s.Registry.Delete(mutationCtx, id); err != nil {
-		return outcome, err
+		return err
 	}
 	deleted = true
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
@@ -106,18 +85,9 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 			slog.WarnContext(ctx, "remove managed secrets after project delete", "project_id", id, "err", err)
 		}
 	}
-	report(wire.ProjectRemovalProgress{Phase: "files"})
+	removal.Progress(wire.ProjectRemovalProgress{Phase: "files"})
 	s.finishProjectDeletion(ctx, p, dependents, removedRootPaths)
-	return outcome, nil
-}
-
-func (s *Removal) stillInUse(ctx context.Context, id string, left projectcontrol.StillInUseError) error {
-	dependents := left.Dependents
-	commands, err := s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
-	if err != nil {
-		return err
-	}
-	return &projectremoval.Failure{Code: wire.ApiErrorCodeRootBusy, Details: dependents.Details(), Message: "The project has in-flight dependents.", Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays), MergedFiles: left.MergedFiles(), BackgroundProcesses: commands}
+	return nil
 }
 
 func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project, dependents projectcontrol.RootDependents, removedRootPaths []string) {
@@ -135,26 +105,4 @@ func (s *Removal) finishProjectDeletion(ctx context.Context, p *project.Project,
 		}
 	}
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventDeleted, &project.Project{ID: id})
-}
-
-func (s *Removal) acquireProjectDeletion(ctx context.Context, id string) (func(), func(context.Context) error, error) {
-	drain, err := s.MutationGate.BeginDrainingMutation(id)
-	if err != nil {
-		return nil, nil, err
-	}
-	release := func() { s.MutationGate.EndMutation(id) }
-	if s.sourceWatch.SourceInventory == nil {
-		return release, drain, nil
-	}
-	resume, err := s.sourceWatch.SourceInventory.SuspendInventory(ctx, id)
-	finish := func() {
-		resume()
-		release()
-		s.sourceWatch.ScheduleSourceInventory(context.WithoutCancel(ctx), id)
-	}
-	if err != nil {
-		finish()
-		return nil, nil, err
-	}
-	return finish, drain, nil
 }

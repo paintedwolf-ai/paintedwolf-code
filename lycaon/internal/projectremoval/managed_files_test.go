@@ -53,12 +53,12 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 		testutil.FailErr(t, "seed leaf", os.WriteFile(filepath.Join(original, file), nil, 0600))
 	}
 	del := o.Delete
-	o.Delete = func(ctx context.Context, id string, force bool, progress func(wire.ProjectRemovalProgress)) (Outcome, error) {
+	o.Delete = func(ctx context.Context, removal Removal) error {
 		r, found, err := o.Store.read(ctx, req.OperationID)
 		if err != nil || !found || r.Result.ManagedFilesState != "pending" {
 			t.Fatalf("missing durable cleanup before delete: %+v %v", r, err)
 		}
-		return del(ctx, id, force, progress)
+		return del(ctx, removal)
 	}
 	result, err := o.Remove(t.Context(), id, req)
 	testutil.FailErr(t, "remove", err)

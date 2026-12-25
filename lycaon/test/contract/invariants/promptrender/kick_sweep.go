@@ -384,7 +384,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"advance_when_gate_met":        "coordinator",
 		"completed_ago":                "1m ago",
 		"workers":                      []map[string]any{{"worker": "w1", "state": "working"}, {"worker": "", "state": "queued"}},
-		"overlays":                     []map[string]any{{"worker": "w1", "id": "ov-1"}, {"worker": "", "id": "ov-2"}},
+		"overlays":                     []map[string]any{{"worker": "w1", "id": "ov-1", "files": []string{"app/a.go", "app/b.go"}}, {"worker": "", "id": "ov-2"}},
 		"label":                        "@secondary",
 		"command_external_changed":     true,
 		"command_external_shown":       true,

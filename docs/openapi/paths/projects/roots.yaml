@@ -48,48 +48,6 @@ paths:
         '413':
           $ref: ../../components/responses.yaml#/components/responses/ContentTooLarge
   /v1/projects/{id}/roots/{root_id}:
-    delete:
-      tags:
-      - projects
-      operationId: detachProjectRoot
-      x-person-action: record
-      summary: Detach a folder root from a project
-      parameters:
-      - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
-      - $ref: ../../components/parameters.yaml#/components/parameters/RootId
-      - name: force
-        in: query
-        required: false
-        schema:
-          type: boolean
-          default: false
-        description: When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with
-          root_busy. The folder stays when some of that work does not end.
-      responses:
-        '200':
-          description: Root detached
-          content:
-            application/json:
-              schema:
-                $ref: ../../components/schemas/project/removal.yaml#/components/schemas/ProjectRootRemovalResult
-        '409':
-          description: Folder has in-flight dependents, or a forced removal could not end them all (root_busy)
-          content:
-            application/json:
-              schema:
-                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
-        default:
-          $ref: ../../components/responses.yaml#/components/responses/Error
-        '401':
-          $ref: ../../components/responses.yaml#/components/responses/Unauthorized
-        '429':
-          $ref: ../../components/responses.yaml#/components/responses/TooManyRequests
-        '400':
-          $ref: ../../components/responses.yaml#/components/responses/BadRequest
-        '403':
-          $ref: ../../components/responses.yaml#/components/responses/Forbidden
-        '404':
-          $ref: ../../components/responses.yaml#/components/responses/NotFound
     patch:
       tags:
       - projects

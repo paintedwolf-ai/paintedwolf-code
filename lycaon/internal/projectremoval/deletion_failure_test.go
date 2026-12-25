@@ -15,14 +15,14 @@ func TestFailedDeletionReportsObservedProjectState(t *testing.T) {
 			o, reg, id := fixture(t)
 			install(t, o, id, "acme/one")
 			req := review(t, o, id, "acme/one")
-			o.Delete = func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error) {
+			o.Delete = func(context.Context, Removal) error {
 				switch state {
 				case "deleted":
 					delete(reg.rows, id)
 				case "unknown":
 					reg.getError = errors.New("registry unavailable")
 				}
-				return Outcome{}, errors.New("deletion failed")
+				return errors.New("deletion failed")
 			}
 			result, err := o.Remove(t.Context(), id, req)
 			testutil.FailErr(t, "remove", err)

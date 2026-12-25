@@ -36,13 +36,6 @@ func (e *StillInUseError) MergedFiles() []string {
 	return mergedFiles(slices.Concat(e.GivenUp, e.Dependents.Overlays))
 }
 
-// Details returns what is left and the files that merges leave changed.
-func (e *StillInUseError) Details() map[string]any {
-	details := e.Dependents.Details()
-	details["merged_files"] = e.MergedFiles()
-	return details
-}
-
 func (e *StillInUseError) Error() string {
 	if e.Err == nil {
 		return "project work did not end"

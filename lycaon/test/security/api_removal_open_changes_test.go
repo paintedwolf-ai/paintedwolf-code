@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/project"
@@ -206,53 +207,23 @@ func (w *openChangeWorld) call(method, path, body string, want int) []byte {
 
 func (w *openChangeWorld) remove(force bool) removalAnswer {
 	w.t.Helper()
-	if w.c.wholeProject {
-		return w.removeProject(force)
+	removal := wire.ProjectRemovalRequest{Force: force}
+	if !w.c.wholeProject {
+		removal.RootID = w.project.Roots[0].ID
 	}
-	raw := w.call(http.MethodDelete, fmt.Sprintf("/roots/%s?force=%v", w.project.Roots[0].ID, force), "", 0)
-	var body struct {
-		Code        string   `json:"code"`
-		MergedFiles []string `json:"merged_files"`
-		Details     struct {
-			Overlays []struct {
-				JobID string `json:"job_id"`
-			} `json:"overlays"`
-			MergedFiles []string `json:"merged_files"`
-		} `json:"details"`
-	}
-	if len(raw) > 0 {
-		testutil.FailErr(w.t, "decode the answer", json.Unmarshal(raw, &body))
-	}
-	for _, change := range body.Details.Overlays {
-		if change.JobID != w.job {
-			w.t.Errorf("answer names change %q; want %q", change.JobID, w.job)
+	result, err := contractfixture.SettleRemoval(w.t.Context(), w.h.Server, w.project.ID, removal)
+	testutil.FailErr(w.t, "remove", err)
+	removed := result.ProjectState == "deleted"
+	if !w.c.wholeProject {
+		var kept wire.Project
+		testutil.FailErr(w.t, "decode the project", json.Unmarshal(w.call(http.MethodGet, "", "", http.StatusOK), &kept))
+		if removed = len(kept.Roots) == w.c.folders-1; removed != (result.RootState == "removed") {
+			w.t.Errorf("folders = %d after %+v", len(kept.Roots), result)
 		}
 	}
-	var kept wire.Project
-	testutil.FailErr(w.t, "decode the project", json.Unmarshal(w.call(http.MethodGet, "", "", http.StatusOK), &kept))
 	return removalAnswer{
-		removed: len(kept.Roots) == w.c.folders-1, busy: body.Code == "root_busy", changes: len(body.Details.Overlays),
-		merged: slices.Concat(body.MergedFiles, body.Details.MergedFiles), text: string(raw),
-	}
-}
-
-func (w *openChangeWorld) removeProject(force bool) removalAnswer {
-	w.t.Helper()
-	var assessment wire.ProjectRemovalAssessment
-	testutil.FailErr(w.t, "decode the assessment", json.Unmarshal(w.call(http.MethodGet, "/removal-assessment", "", http.StatusOK), &assessment))
-	request, err := json.Marshal(wire.ProjectRemovalRequest{OperationID: uuid.NewString(), AssessmentToken: assessment.AssessmentToken, Force: force})
-	testutil.FailErr(w.t, "encode the removal", err)
-	var result struct {
-		wire.ProjectRemovalResult
-		MergedFiles []string `json:"merged_files"`
-	}
-	testutil.FailErr(w.t, "decode the accepted removal", json.Unmarshal(w.call(http.MethodPost, "/removals", string(request), http.StatusAccepted), &result))
-	testutil.FailErr(w.t, "settle the removal", w.h.Server.WaitForBackground(w.t.Context()))
-	raw := w.call(http.MethodGet, "/removals/"+result.OperationID, "", http.StatusOK)
-	testutil.FailErr(w.t, "decode the removal", json.Unmarshal(raw, &result))
-	return removalAnswer{
-		removed: result.ProjectState == "deleted", busy: result.FailureCode == "root_busy", changes: result.Overlays,
-		merged: result.MergedFiles, text: string(raw),
+		removed: removed, busy: result.FailureCode == "root_busy", changes: result.Overlays,
+		merged: result.MergedFiles, text: fmt.Sprintf("%+v", result),
 	}
 }
 

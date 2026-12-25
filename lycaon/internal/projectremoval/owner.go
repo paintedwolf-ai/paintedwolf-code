@@ -34,7 +34,6 @@ type ProjectReader interface {
 type Failure struct {
 	Code                                   wire.ApiErrorCode
 	Message                                string
-	Details                                map[string]any
 	Documents, Sessions, Workers, Overlays int
 	MergedFiles                            []string
 	BackgroundProcesses                    []wire.ProjectBackgroundProcess
@@ -42,13 +41,7 @@ type Failure struct {
 
 func (f *Failure) Error() string { return f.Message }
 
-// Outcome is what a deletion ended that a person has to know.
-type Outcome struct {
-	// MergedFiles names files that interrupted merges left changed.
-	MergedFiles []string
-}
-
-// Owner settles deletion before optional cleanup and never replays interrupted effects.
+// Owner settles a removal before optional cleanup and never replays interrupted effects.
 type Owner struct {
 	Managed interface {
 		Prepare(context.Context, string, string) error
@@ -57,7 +50,7 @@ type Owner struct {
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
-	Delete           func(context.Context, string, bool, func(wire.ProjectRemovalProgress)) (Outcome, error)
+	Delete           func(context.Context, Removal) error
 	Run              func(context.Context, func(context.Context))
 	Store            *Store
 	mu               sync.Mutex
@@ -144,7 +137,9 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 		return acceptedRemoval{}, err
 	}
 	result := wire.ProjectRemovalResult{OperationID: req.OperationID, ProjectID: projectID, ProjectState: "unknown", CleanupState: "not_requested", Extensions: append([]string{}, req.RemoveExtensions...)}
-	if o.Managed != nil {
+	if req.RootID != "" {
+		result.RootID, result.RootState = req.RootID, "unknown"
+	} else if o.Managed != nil {
 		result.ManagedFilesState = wire.ManagedFilesStatePending
 	}
 	if len(req.RemoveExtensions) > 0 {
@@ -160,7 +155,7 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectRemovalRequest, assessment wire.ProjectRemovalAssessment, result wire.ProjectRemovalResult) (wire.ProjectRemovalResult, error) {
 	// Receipts outlive runner cancellation: a run stopped by shutdown still records the observed state.
 	receiptCtx := context.WithoutCancel(ctx)
-	if o.Managed != nil {
+	if result.ManagedFilesState == wire.ManagedFilesStatePending {
 		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
 			result = o.deletionFailure(receiptCtx, result, err)
 			result.ManagedFilesState = wire.ManagedFilesStateRetained
@@ -168,12 +163,25 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 		}
 	}
 	var work db.WorkTally
-	outcome, err := o.Delete(db.WithWorkTally(ctx, &work), projectID, req.Force, func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) })
-	result.MergedFiles = outcome.MergedFiles
+	err := o.Delete(db.WithWorkTally(ctx, &work), Removal{
+		ProjectID: projectID, RootID: req.RootID, Force: req.Force,
+		Progress: func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) },
+		Ended: func(mergedFiles []string) error {
+			if len(mergedFiles) == 0 {
+				return nil
+			}
+			result.MergedFiles = mergedFiles
+			return o.Store.save(receiptCtx, result, false)
+		},
+	})
 	if err != nil {
 		slog.WarnContext(ctx, "project removal did not complete", "project_id", projectID, "operation_id", req.OperationID, "err", err)
 		result = o.deletionFailure(receiptCtx, result, err)
 		o.settleManagedFiles(receiptCtx, &result)
+		return result, o.Store.save(receiptCtx, result, true)
+	}
+	if req.RootID != "" {
+		result.ProjectState, result.RootState = "retained", "removed"
 		return result, o.Store.save(receiptCtx, result, true)
 	}
 	observability.RecordWork("project.remove", work.Work().Counters())
@@ -192,26 +200,29 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 }
 
 func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalResult, cause error) wire.ProjectRemovalResult {
-	result.CleanupState, result.FailureCode = "retained", "project_removal_failed"
-	_, err := project.GetForRemoval(ctx, o.Projects, result.ProjectID)
-	switch {
-	case errors.Is(err, project.ErrNotFound):
-		result.ProjectState = "deleted"
-		result.Reason = "The project is no longer registered. Extensions were kept because this removal did not complete."
-	case err != nil:
-		result.ProjectState = "unknown"
-		result.Reason = "The project removal outcome could not be confirmed. Extensions were kept."
-	default:
-		result.ProjectState = "retained"
-		result.Reason = "The project could not be deleted. Extensions were kept."
-		var failure *Failure
-		if errors.As(cause, &failure) {
-			result.FailureCode, result.Reason = string(failure.Code), failure.Message
-			result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
+	reasons := reasonsFor(result.RootID != "")
+	result.FailureCode = "project_removal_failed"
+	if result.RootID == "" {
+		result.CleanupState = "retained"
+	}
+	if err := o.observe(ctx, &result); err != nil {
+		result.Reason = reasons.unknown
+		return result
+	}
+	if removed(result) {
+		result.Reason = reasons.removed
+		return result
+	}
+	result.Reason = reasons.retained
+	var failure *Failure
+	if errors.As(cause, &failure) {
+		result.FailureCode, result.Reason = string(failure.Code), failure.Message
+		result.Documents, result.Sessions, result.Workers, result.Overlays = failure.Documents, failure.Sessions, failure.Workers, failure.Overlays
+		if len(failure.MergedFiles) > 0 {
 			result.MergedFiles = failure.MergedFiles
-			if len(failure.BackgroundProcesses) > 0 {
-				result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
-			}
+		}
+		if len(failure.BackgroundProcesses) > 0 {
+			result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 		}
 	}
 	return result
@@ -220,6 +231,9 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 func (o *Owner) reviewSelection(ctx context.Context, projectID string, req wire.ProjectRemovalRequest) (wire.ProjectRemovalAssessment, error) {
 	if len(req.RemoveExtensions) > 256 {
 		return wire.ProjectRemovalAssessment{}, ErrInvalidSelection
+	}
+	if req.RootID != "" {
+		return wire.ProjectRemovalAssessment{}, o.reviewRoot(ctx, projectID, req)
 	}
 	if _, err := project.GetForRemoval(ctx, o.Projects, projectID); err != nil {
 		return wire.ProjectRemovalAssessment{}, err

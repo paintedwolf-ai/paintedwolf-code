@@ -1,0 +1,3 @@
+scope: app
+title: Removal outcome is unknown
+message: The removal outcome could not be confirmed. The request may already have completed. Reconnect and try again if the project still lists the folder.

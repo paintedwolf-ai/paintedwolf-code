@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
@@ -31,6 +33,49 @@ func DeleteProject(t *testing.T, srv *hostapi.Server, projectID string) {
 		t.Fatalf("remove project status = %d body = %s", w.Code, w.Body.String())
 	}
 	DrainBackground(t, srv)
+}
+
+// RemoveRoot removes a folder as Den does and returns the settled outcome.
+func RemoveRoot(t testing.TB, host http.Handler, projectID, rootID string, force bool) wire.ProjectRemovalResult {
+	t.Helper()
+	result, err := SettleRemoval(t.Context(), host, projectID, wire.ProjectRemovalRequest{RootID: rootID, Force: force})
+	testutil.FailErr(t, "remove folder", err)
+	return result
+}
+
+// SettleRemoval sends a removal under a new operation id and reads it until it settles.
+func SettleRemoval(ctx context.Context, host http.Handler, projectID string, removal wire.ProjectRemovalRequest) (wire.ProjectRemovalResult, error) {
+	var result wire.ProjectRemovalResult
+	call := func(method, path string, body []byte, want int) error {
+		w := httptest.NewRecorder()
+		host.ServeHTTP(w, NewAuthedRequest(method, "/v1/projects/"+projectID+"/removals"+path, bytes.NewReader(body)))
+		if w.Code != want {
+			return fmt.Errorf("%s removal status = %d body = %s", method, w.Code, w.Body.String())
+		}
+		result = wire.ProjectRemovalResult{}
+		return json.Unmarshal(w.Body.Bytes(), &result)
+	}
+	removal.OperationID, removal.RemoveExtensions = uuid.NewString(), []string{}
+	body, err := json.Marshal(removal)
+	if err != nil {
+		return result, err
+	}
+	if err := call(http.MethodPost, "", body, http.StatusAccepted); err != nil {
+		return result, err
+	}
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for result.Progress != nil {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return result, ctx.Err()
+		}
+		if err := call(http.MethodGet, "/"+removal.OperationID, nil, http.StatusOK); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func EnqueueBranchJob(t *testing.T, q *worker.SQLQueue, database db.Handle, projectID, branchRoot string) string {

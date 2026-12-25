@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -257,12 +256,9 @@ func (h *Harness) AttachProjectRoot(t *testing.T, projectID, dir string) string 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/v1/projects/"+projectID+"/roots/"+rootID+"?force=true", nil)
-		req.Header.Set("Authorization", "Bearer "+h.APIToken)
-		w := httptest.NewRecorder()
-		h.Server.ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Errorf("detach project root: status %d: %s", w.Code, w.Body.String())
+		got, err := contractfixture.SettleRemoval(ctx, h.Server, projectID, wire.ProjectRemovalRequest{RootID: rootID, Force: true})
+		if err != nil || got.RootState != "removed" {
+			t.Errorf("detach project root = %+v, %v", got, err)
 		}
 	})
 	return rootID

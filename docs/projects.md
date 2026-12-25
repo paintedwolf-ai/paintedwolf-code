@@ -81,7 +81,7 @@ Project secrets are host-held state keyed by project id, with values in the cred
 
 A background name from the first prompt never beats a human rename, and renames change labels, never references or grants.
 
-`.paintedwolf/` is committable project content ([Project overlay](project-overlay.md)). Attachments, spills, indexes, caches and worker workspaces live under the host config directory by project id ([host spill paths](host-contract.md#agent-visible-host-spill-paths)). Deletion is one durable host operation with a receipt that never touches attached folders; optional extension cleanup runs only after it commits and keeps any extension whose other uses are unknown. Idle projects are recompressed, never pruned.
+`.paintedwolf/` is committable project content ([Project overlay](project-overlay.md)). Attachments, spills, indexes, caches and worker workspaces live under the host config directory by project id ([host spill paths](host-contract.md#agent-visible-host-spill-paths)). Deleting a project and removing one of its folders are the same durable host operation, with a receipt, and it never touches the files in attached folders. The receipt names the folder, or stands for the whole project. A client reads it until the removal settles; the same request sent again answers with the recorded outcome, and after a restart the host records what it finds and repeats nothing. Optional extension cleanup runs only after a project is deleted and keeps any extension whose other uses are unknown. Idle projects are recompressed, never pruned.
 
 ## Detection and repository briefs
 
@@ -99,4 +99,4 @@ Detection and the pre-attach preview are advisory: they never widen the boundary
 
 ## Machine truth
 
-Wire: `docs/openapi/paths/projects`. Identity and roots: `lycaon/internal/project`, `lycaon/internal/projectroot`. Promotion: `lycaon/internal/project/promotion_engine.go`. Exclusivity: `lycaon/internal/project/mutation_gate.go`. Scope and traversal: `lycaon/internal/sandbox`, `lycaon/internal/fseffect`. Protected paths: `lycaon/internal/confine`, `lycaon/internal/sourcescope`. Deletion: `lycaon/internal/projectremoval`. Idle tiering: `lycaon/config/runtime/storage/density.yaml`.
+Wire: `docs/openapi/paths/projects`. Identity and roots: `lycaon/internal/project`, `lycaon/internal/projectroot`. Promotion: `lycaon/internal/project/promotion_engine.go`. Exclusivity: `lycaon/internal/project/mutation_gate.go`. Scope and traversal: `lycaon/internal/sandbox`, `lycaon/internal/fseffect`. Protected paths: `lycaon/internal/confine`, `lycaon/internal/sourcescope`. Deletion and folder removal: `lycaon/internal/projectremoval`. Idle tiering: `lycaon/config/runtime/storage/density.yaml`.

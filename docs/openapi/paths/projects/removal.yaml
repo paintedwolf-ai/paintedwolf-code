@@ -25,7 +25,7 @@ paths:
       tags: [projects]
       operationId: createProjectRemoval
       x-person-action: record
-      summary: Accept project deletion and reviewed optional extension cleanup
+      summary: Accept the deletion of a project with reviewed extension cleanup, or the removal of one of its folders
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       requestBody:

@@ -1,0 +1,93 @@
+package projectremoval
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/project"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// Removal is one accepted attempt on a whole project, or on one of its folders.
+type Removal struct {
+	ProjectID string
+	// RootID names the folder; empty deletes the project.
+	RootID string
+	Force  bool
+	// Progress reports how far the removal has come.
+	Progress func(wire.ProjectRemovalProgress)
+	// Ended records files that interrupted merges leave changed. Call it once their
+	// changes are closed: from then on only this record names them.
+	Ended func(mergedFiles []string) error
+}
+
+// reviewRoot refuses a folder removal that could never succeed.
+func (o *Owner) reviewRoot(ctx context.Context, projectID string, req wire.ProjectRemovalRequest) error {
+	p, err := project.GetForRemoval(ctx, o.Projects, projectID)
+	if err != nil {
+		return err
+	}
+	if len(req.RemoveExtensions) > 0 {
+		return ErrInvalidSelection
+	}
+	if p.IsDraft {
+		return project.ErrDraftRootImmutable
+	}
+	if !hasRoot(p, req.RootID) {
+		return project.ErrRootNotFound
+	}
+	return nil
+}
+
+// observe records what the registry holds of the project and the folder.
+func (o *Owner) observe(ctx context.Context, result *wire.ProjectRemovalResult) error {
+	p, err := project.GetForRemoval(ctx, o.Projects, result.ProjectID)
+	gone := errors.Is(err, project.ErrNotFound)
+	if err != nil && !gone {
+		return err
+	}
+	result.ProjectState = "retained"
+	if gone {
+		result.ProjectState = "deleted"
+	}
+	if result.RootID != "" {
+		result.RootState = "removed"
+		if !gone && hasRoot(p, result.RootID) {
+			result.RootState = "retained"
+		}
+	}
+	return nil
+}
+
+// removed reports whether the subject of the operation is gone.
+func removed(result wire.ProjectRemovalResult) bool {
+	if result.RootID != "" {
+		return result.RootState == "removed"
+	}
+	return result.ProjectState == "deleted"
+}
+
+func hasRoot(p *project.Project, rootID string) bool {
+	return slices.ContainsFunc(p.Roots, func(root project.Root) bool { return root.ID == rootID })
+}
+
+// outcomeReasons tells a person what became of the subject.
+type outcomeReasons struct{ removed, retained, unknown, interrupted string }
+
+func reasonsFor(folder bool) outcomeReasons {
+	if folder {
+		return outcomeReasons{
+			removed:     "The folder is no longer part of the project.",
+			retained:    "The folder could not be removed from the project.",
+			unknown:     "The app could not confirm whether the folder was removed.",
+			interrupted: "The removal was interrupted. Check whether the project still has the folder.",
+		}
+	}
+	return outcomeReasons{
+		removed:     "The project is no longer registered. Extensions were kept because this removal did not complete.",
+		retained:    "The project could not be deleted. Extensions were kept.",
+		unknown:     "The project removal outcome could not be confirmed. Extensions were kept.",
+		interrupted: "Removal was interrupted. Review the project and extension settings before starting another operation.",
+	}
+}
