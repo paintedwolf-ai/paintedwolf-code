@@ -6830,13 +6830,6 @@ CREATE TABLE IF NOT EXISTS event_log_state (
     updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
--- Permanent record of every minted ledger and visibility epoch so no epoch ID
--- is ever reused (preventing A -> B -> A collisions).
-CREATE TABLE IF NOT EXISTS event_log_epochs (
-    epoch TEXT PRIMARY KEY CHECK (epoch != ''),
-    created_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE IF NOT EXISTS event_log (
     global_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     epoch TEXT NOT NULL CHECK (epoch != ''),

@@ -140,7 +140,7 @@ func logReleasedDecisionTx(ctx context.Context, tx *sql.Tx, it releasedDecision)
 }
 
 // announceReleasedDecisionsTx writes the event of every logged decision, for the
-// parent and the worker, into the first epoch of the event log. A reader's own
+// parent and the worker, into the event log. A reader's own
 // numbering exists for each set of permissions that shows such an event.
 func announceReleasedDecisionsTx(ctx context.Context, tx *sql.Tx) error {
 	epoch, now := uuid.NewString(), timelayout.Format(time.Now())
@@ -148,7 +148,6 @@ func announceReleasedDecisionsTx(ctx context.Context, tx *sql.Tx) error {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?)`, []any{epoch, now}},
 		{`INSERT INTO event_log_state (singleton, epoch, updated_at) VALUES (1, ?, ?)`, []any{epoch, now}},
 		{`INSERT INTO event_log (epoch, kind, task_id, requirement_id, round, source_record_id, requirement_state, created_at)
 			SELECT ?, 'decision_opened', d.job_id, d.decision_id,
@@ -163,8 +162,6 @@ func announceReleasedDecisionsTx(ctx context.Context, tx *sql.Tx) error {
 			SELECT a.session_id, ?, b.value, lower(hex(randomblob(16))), count(*) + 1
 			FROM event_log_audience a, json_each('["coordination","coordination,session"]') b
 			GROUP BY a.session_id, b.value`, []any{epoch}},
-		{`INSERT INTO event_log_epochs (epoch, created_at)
-			SELECT visible_epoch, ? FROM event_log_visibility_epochs`, []any{now}},
 		{`INSERT INTO event_log_visible_seq (visible_epoch, seq, global_seq)
 			SELECT v.visible_epoch, row_number() OVER (PARTITION BY v.visible_epoch ORDER BY a.global_seq), a.global_seq
 			FROM event_log_visibility_epochs v JOIN event_log_audience a ON a.session_id = v.session_id`, nil},

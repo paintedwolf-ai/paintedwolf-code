@@ -3,7 +3,6 @@ package questionledgers_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -205,67 +204,6 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 	if retry.Inserted || retry.GlobalSeq != ev1.GlobalSeq || !maps.Equal(retry.SessionSeqs, ev1.SessionSeqs) {
 		t.Fatalf("retry = %+v, want the first append %+v and nothing inserted", retry, ev1)
 	}
-	if err := tx.Commit(); err != nil {
-		testutil.FailErr(t, "commit", err)
-	}
-}
-
-func TestEpochResetLowerOpaqueIDReusedSeq(t *testing.T) {
-	ctx := context.Background()
-	store := openLedgerTestDB(t)
-	seedSession(t, store, "coord-1", "")
-	seedSession(t, store, "worker-1", "coord-1")
-	seedWorkerJob(t, store, "job-1", "coord-1", "worker-1")
-
-	tx, err := store.BeginTx(ctx, nil)
-	if err != nil {
-		testutil.FailErr(t, "begin tx", err)
-	}
-	oldEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "zzzz-epoch-old")
-	if err != nil {
-		testutil.FailErr(t, "set old epoch", err)
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-1",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("old-settled-%d", i),
-		}); err != nil {
-			testutil.FailErr(t, "append old settled", err)
-		}
-	}
-
-	// Reset to a lexicographically LOWER opaque epoch ID.
-	newEpoch, err := questionledgers.ResetEpochTx(ctx, tx, "0000-epoch-new")
-	if err != nil {
-		testutil.FailErr(t, "reset to lower epoch", err)
-	}
-	if newEpoch == oldEpoch || !(newEpoch < oldEpoch) {
-		t.Fatalf("epoch control failed: old=%q new=%q", oldEpoch, newEpoch)
-	}
-	// Control: reusing a previously active epoch (A -> B -> A) must be refused
-	// so prior cursors and dedup keys are never revived.
-	if _, err := questionledgers.ResetEpochTx(ctx, tx, oldEpoch); !errors.Is(err, questionledgers.ErrEpochAlreadyUsed) {
-		t.Fatalf("reusing old epoch %q err = %v, want ErrEpochAlreadyUsed", oldEpoch, err)
-	}
-
-	// New epoch reuses seq 1, 2, 3.
-	for i := 1; i <= 3; i++ {
-		ev, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-1",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("new-settled-%d", i),
-		})
-		if err != nil {
-			testutil.FailErr(t, "append new settled", err)
-		}
-		if ev.SessionSeqs["coord-1"] != int64(i) {
-			t.Fatalf("new epoch seq = %d, want %d", ev.SessionSeqs["coord-1"], i)
-		}
-	}
-
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
 	}

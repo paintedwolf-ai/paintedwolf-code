@@ -16,18 +16,14 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
-// ErrEpochAlreadyUsed is returned when ResetEpochTx is asked to reuse an epoch
-// that was previously active (e.g., A -> B -> A).
-var ErrEpochAlreadyUsed = errors.New("questionledgers: epoch was already used")
-
 // visibilityEpochNamespace is the fixed UUIDv5 namespace for deriving distinct
 // opaque visible_epoch IDs per (ledger_epoch, session_id, basis_key).
 var visibilityEpochNamespace = uuid.MustParse("6f4b3e5a-9c2d-4e7b-8a1f-3d5c7e9b2a4f")
 
 // DeriveVisibilityEpoch returns the distinct opaque visible_epoch UUID for one
-// (ledgerEpoch, sessionID, basisKey) tuple. Because ledgerEpoch is itself
-// non-reusable across resets, each visibility basis within each ledger epoch
-// receives a unique opaque epoch ID compared only for equality.
+// (ledgerEpoch, sessionID, basisKey) tuple. Each store has a
+// ledgerEpoch of its own, so an epoch ID never recurs in another store. It is
+// opaque and compared only for equality.
 func DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey string) string {
 	name := strings.TrimSpace(ledgerEpoch) + "\x00" + strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(basisKey)
 	return uuid.NewSHA1(visibilityEpochNamespace, []byte(name)).String()
@@ -90,11 +86,6 @@ func CurrentEpochTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	epoch := uuid.NewString()
 	now := timelayout.Format(time.Now().UTC())
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?) ON CONFLICT(epoch) DO NOTHING`,
-		epoch, now); err != nil {
-		return "", fmt.Errorf("record initial event_log epoch: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO event_log_state (singleton, epoch, updated_at) VALUES (1, ?, ?)
 		 ON CONFLICT(singleton) DO NOTHING`,
 		epoch, now); err != nil {
@@ -104,53 +95,6 @@ func CurrentEpochTx(ctx context.Context, tx *sql.Tx) (string, error) {
 		return "", fmt.Errorf("reload event_log epoch: %w", err)
 	}
 	return epoch, nil
-}
-
-// ResetEpochTx mints a new opaque ledger epoch for event_log. Epochs are
-// permanent and non-reusable: passing an explicit nextEpoch that was ever
-// active returns ErrEpochAlreadyUsed so prior cursors and dedup keys are never
-// revived.
-func ResetEpochTx(ctx context.Context, tx *sql.Tx, nextEpoch string) (string, error) {
-	if tx == nil {
-		return "", errors.New("questionledgers: transaction required")
-	}
-	if _, err := CurrentEpochTx(ctx, tx); err != nil {
-		return "", err
-	}
-	nextEpoch = strings.TrimSpace(nextEpoch)
-	now := timelayout.Format(time.Now().UTC())
-	if nextEpoch != "" {
-		var used int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_epochs WHERE epoch = ?`, nextEpoch).Scan(&used); err != nil {
-			return "", fmt.Errorf("check event_log_epochs: %w", err)
-		}
-		if used > 0 {
-			return "", fmt.Errorf("%w: %q", ErrEpochAlreadyUsed, nextEpoch)
-		}
-	} else {
-		for {
-			candidate := uuid.NewString()
-			var used int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log_epochs WHERE epoch = ?`, candidate).Scan(&used); err != nil {
-				return "", fmt.Errorf("check generated epoch: %w", err)
-			}
-			if used == 0 {
-				nextEpoch = candidate
-				break
-			}
-		}
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?)`,
-		nextEpoch, now); err != nil {
-		return "", fmt.Errorf("record event_log epoch: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE event_log_state SET epoch = ?, updated_at = ? WHERE singleton = 1`,
-		nextEpoch, now); err != nil {
-		return "", fmt.Errorf("reset event_log epoch: %w", err)
-	}
-	return nextEpoch, nil
 }
 
 // EnsureVisibilityBasisTx materializes the distinct opaque visible_epoch and
@@ -182,12 +126,6 @@ func EnsureVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 	}
 
 	visEpoch := DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey)
-	now := timelayout.Format(time.Now().UTC())
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_log_epochs (epoch, created_at) VALUES (?, ?) ON CONFLICT(epoch) DO NOTHING`,
-		visEpoch, now); err != nil {
-		return "", fmt.Errorf("record visibility epoch: %w", err)
-	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO event_log_visibility_epochs (session_id, ledger_epoch, basis_key, visible_epoch, next_seq)
 		VALUES (?, ?, ?, ?, 1)`,

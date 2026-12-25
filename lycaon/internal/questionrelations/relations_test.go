@@ -217,7 +217,7 @@ func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testi
 	}
 }
 
-func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
+func TestReadEventsKeepsToTheReadersEpoch(t *testing.T) {
 	ctx := context.Background()
 	store := openTestDB(t)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -234,29 +234,15 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin write tx", err)
 	}
-	if _, err := questionledgers.ResetEpochTx(ctx, wtx, "zzzz-old-epoch"); err != nil {
-		testutil.FailErr(t, "set old epoch", err)
-	}
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
-		Kind:           "worker_finished",
-		TaskID:         "job-1",
-		Round:          1,
-		SourceRecordID: "res-old",
-		TaskOutcome:    "succeeded",
-	}); err != nil {
-		testutil.FailErr(t, "append old event", err)
-	}
-	newEpoch, err := questionledgers.ResetEpochTx(ctx, wtx, "0000-new-epoch")
-	if err != nil {
-		testutil.FailErr(t, "reset new epoch", err)
-	}
+	epoch, err := questionledgers.CurrentEpochTx(ctx, wtx)
+	testutil.FailErr(t, "read the epoch of the store", err)
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-1",
 		Round:          1,
-		SourceRecordID: "notice-new",
+		SourceRecordID: "notice-1",
 	}); err != nil {
-		testutil.FailErr(t, "append new event", err)
+		testutil.FailErr(t, "append notice", err)
 	}
 	if err := wtx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
@@ -273,9 +259,9 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 		Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
 		Guards: settledGuards(),
 	}
-	// ReadEvents must return only the active visibility epoch (1 row, seq=1), never spanning old epoch.
+	// ReadEvents returns the reader's own epoch and numbering, not those of the store.
 	fullBasis, _ := questionledgers.CanonicalBasis(nil)
-	wantVisEpoch := questionledgers.DeriveVisibilityEpoch(newEpoch, "coord-1", fullBasis)
+	wantVisEpoch := questionledgers.DeriveVisibilityEpoch(epoch, "coord-1", fullBasis)
 	evs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read events", err)
@@ -283,22 +269,22 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if len(evs) != 1 || evs[0].Epoch != wantVisEpoch || evs[0].Seq != 1 || evs[0].Kind != "notice" {
 		t.Fatalf("ReadEvents = %+v, want 1 row in visible_epoch %q at seq=1", evs, wantVisEpoch)
 	}
-	// Explicit old epoch equality must intersect the active view (return 0 rows, never override visible_epoch).
-	oldEvs, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": "zzzz-old-epoch"}})
-	if err != nil || len(oldEvs) != 0 {
-		t.Fatalf("ReadEvents(epoch=old) = (%+v, %v), want 0 rows (intersection with active view)", oldEvs, err)
+	// Asking for another epoch narrows the view and never replaces it.
+	other, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"epoch": epoch}})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("events of the store's own epoch = (%+v, %v), want none", other, err)
 	}
 	// Unknown kind filter must be refused.
 	if _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "unknown_kind"}}); err == nil {
 		t.Fatal("ReadEvents accepted unknown kind filter, want error")
 	}
-	// Task watermarks must not pick up old-epoch events across reset.
+	// A notice neither starts nor settles a task.
 	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
 	}
 	if tasks[0].StartedSeq != nil || tasks[0].SettledSeq != nil {
-		t.Fatalf("bounds = (%v, %v), want none: the task finished before this epoch", tasks[0].StartedSeq, tasks[0].SettledSeq)
+		t.Fatalf("bounds = (%v, %v), want none: no event started or settled the task", tasks[0].StartedSeq, tasks[0].SettledSeq)
 	}
 }
 
@@ -382,6 +368,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
+	defer func() { _ = rtx.Rollback() }()
 	sessionOnlyRC := questionrelations.ReaderContext{
 		Tx: rtx,
 		Reach: recordrelations.Reach{
@@ -434,7 +421,6 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 			t.Fatalf("%s: finished worker = %+v, want an error", name, rows)
 		}
 	}
-	_ = rtx.Rollback()
 }
 
 func TestElapsedAndCalendarTimeRelations(t *testing.T) {
@@ -525,6 +511,7 @@ func TestDecisionRequirementVisibilityAndClearing(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
+	defer func() { _ = rtx.Rollback() }()
 	coordReqs, err := questionrelations.ReadRequirements(ctx, questionrelations.ReaderContext{
 		Tx:    rtx,
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "coord-1"}},
@@ -646,6 +633,7 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "begin read tx", err)
 	}
+	defer func() { _ = rtx.Rollback() }()
 	rc := questionrelations.ReaderContext{Tx: rtx, Reach: restrictedReach, Guards: settledGuards()}
 
 	// Unfiltered restricted read: seq = 1 (notice), 2 (worker_finished), 3 (result_published).
