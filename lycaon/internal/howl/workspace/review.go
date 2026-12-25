@@ -392,6 +392,8 @@ func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[st
 			if !in.PreviewOnly {
 				if prior, getErr := r.get(ctx, in.PlanID); getErr == nil {
 					left[in.PlanID] = &shell.IntentOutcomeError{PlanID: in.PlanID, State: string(prior.State), Reason: string(prior.Reason), MovedSources: prior.MovedSources, Durable: true}
+				} else {
+					left[in.PlanID] = getErr
 				}
 			}
 		default:
