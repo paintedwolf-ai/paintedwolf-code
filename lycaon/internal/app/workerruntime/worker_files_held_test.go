@@ -405,14 +405,18 @@ func (w *keptWorker) assertEnded(job string) {
 }
 
 // assertHeld checks that the latest bytes of every file a round wrote are in the project, a checkpoint, a
-// recovery record or a workspace. It collects first, as the next start does, so a checkpoint counts only
-// while something names it. A person who rejected a result gave up what that result carried.
+// recovery record or a workspace. It collects first, as the next start does. A checkpoint counts only
+// while something names it, and a saved copy only once its record is written: nobody finds it without. A person who rejected a result gave up what that result carried.
 func (w *keptWorker) assertHeld(history string) {
 	w.t.Helper()
 	_, err := w.engine.Recovery.CollectGarbage(w.t.Context())
 	testutil.FailErr(w.t, "collect", err)
-	recoveryRoot := enginepaths.WorkerRecoveryRootUnder(w.stateRoot)
-	places := []string{w.project, filepath.Join(recoveryRoot, "checkpoints", "blobs"), filepath.Join(recoveryRoot, "state", "interrupted"), w.engine.BranchRoot}
+	places := []string{w.project, filepath.Join(enginepaths.WorkerRecoveryRootUnder(w.stateRoot), "checkpoints", "blobs"), w.engine.BranchRoot}
+	records, err := w.engine.Recovery.ListInterruptedRecords("")
+	testutil.FailErr(w.t, "list recovery records", err)
+	for _, record := range records {
+		places = append(places, record.QuarantineDir)
+	}
 	held := map[string]bool{}
 	for _, place := range places {
 		err := filepath.WalkDir(place, func(path string, entry fs.DirEntry, err error) error {
