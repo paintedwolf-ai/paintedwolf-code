@@ -22,7 +22,7 @@ import (
 type detectionPacksCtl struct {
 	mu        sync.Mutex
 	configDir string
-	publish   func(*detectionpack.Matcher)
+	reload    func(load func() (*detectionpack.Matcher, error)) error
 	// sessions supplies extension-contributed packs, read per operation.
 	sessions *session.Host
 }
@@ -46,11 +46,7 @@ func (s *Handler) HandleListDetectionPacks(w http.ResponseWriter, r *http.Reques
 	ctl := s.detectionPacks
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
-	cat, err := detectionpack.LoadCatalog(detectionpack.Input{
-		ConfigDir:   ctl.configDir,
-		ProjectDir:  projectDir,
-		Contributed: ctl.contributedLocked(r.Context()),
-	})
+	cat, err := ctl.loadCatalog(r.Context(), projectDir)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
@@ -105,10 +101,7 @@ func (s *Handler) HandleUpdateDetectionPack(w http.ResponseWriter, r *http.Reque
 	}
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
-	cat, err := detectionpack.LoadCatalog(detectionpack.Input{
-		ConfigDir:   ctl.configDir,
-		Contributed: ctl.contributedLocked(r.Context()),
-	})
+	cat, err := ctl.loadCatalog(r.Context(), "")
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
@@ -166,7 +159,12 @@ func (s *Handler) HandleImportDetectionPack(w http.ResponseWriter, r *http.Reque
 	}
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
-	out, err := detectionpack.ImportPack(ctl.configDir, ctl.contributedLocked(r.Context()), detectionpack.ImportRequest{
+	contributed, err := ctl.contributed(r.Context())
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	out, err := detectionpack.ImportPack(ctl.configDir, contributed, detectionpack.ImportRequest{
 		SourcePath: req.Path,
 		DryRun:     req.DryRun,
 		Replace:    req.Replace,
@@ -207,7 +205,12 @@ func (s *Handler) HandleDeleteDetectionPack(w http.ResponseWriter, r *http.Reque
 	packID := httpio.EncodedPathID(r, "pack_id")
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
-	if err := detectionpack.RemoveDevicePack(ctl.configDir, ctl.contributedLocked(r.Context()), packID); err != nil {
+	contributed, err := ctl.contributed(r.Context())
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if err := detectionpack.RemoveDevicePack(ctl.configDir, contributed, packID); err != nil {
 		s.writeDetectionPackError(w, r, err)
 		return
 	}
@@ -218,24 +221,41 @@ func (s *Handler) HandleDeleteDetectionPack(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (c *detectionPacksCtl) contributedLocked(ctx context.Context) []detectionpack.Pack {
+// contributed returns the packs of extensions, or why they are unknown.
+func (c *detectionPacksCtl) contributed(ctx context.Context) ([]detectionpack.Pack, error) {
 	view := c.sessions.Catalog.DeviceView(ctx)
 	if view == nil {
-		return nil
+		return nil, nil
 	}
-	return view.DetectionPacks()
+	return view.DetectionPacks(), view.Unavailable
 }
 
-func (c *detectionPacksCtl) reloadLocked(ctx context.Context) (*detectionpack.Catalog, error) {
-	cat, err := detectionpack.LoadCatalog(detectionpack.Input{
-		ConfigDir:   c.configDir,
-		Contributed: c.contributedLocked(ctx),
-	})
+// loadCatalog reads the packs in force for the device, and for a project when
+// projectDir names its folder.
+func (c *detectionPacksCtl) loadCatalog(ctx context.Context, projectDir string) (*detectionpack.Catalog, error) {
+	contributed, err := c.contributed(ctx)
 	if err != nil {
 		return nil, err
 	}
-	c.publish(detectionpack.NewMatcher(cat))
-	return cat, nil
+	return detectionpack.LoadCatalog(detectionpack.Input{
+		ConfigDir: c.configDir, ProjectDir: projectDir, Contributed: contributed,
+	})
+}
+
+// reloadLocked puts the current catalog in force. A load that failed is
+// repeated after this request has ended.
+func (c *detectionPacksCtl) reloadLocked(ctx context.Context) (*detectionpack.Catalog, error) {
+	ctx = context.WithoutCancel(ctx)
+	var cat *detectionpack.Catalog
+	err := c.reload(func() (*detectionpack.Matcher, error) {
+		loaded, err := c.loadCatalog(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		cat = loaded
+		return detectionpack.NewMatcher(loaded), nil
+	})
+	return cat, err
 }
 
 func (s *Handler) writeDetectionPackError(w http.ResponseWriter, r *http.Request, err error) {

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -269,5 +271,28 @@ detection:
 	srv.ServeHTTP(rr, req)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("bundled delete status=%d", rr.Code)
+	}
+}
+
+// Rules of extensions that cannot be read are an error on every page that lists
+// them, never a list without them.
+func TestUnreadExtensionRulesAreNotAnEmptyList(t *testing.T) {
+	srv, _ := contractfixture.NewDetectionsTestServer(t)
+	catalog := &srv.Admin.SessionAdmin.Lifecycle.Sessions.Catalog
+	get := func(path string) int {
+		rr := httptest.NewRecorder()
+		srv.ServeHTTP(rr, contractfixture.NewAuthedRequest(http.MethodGet, path, nil))
+		return rr.Code
+	}
+	for _, path := range []string{"/v1/detection-packs", "/v1/settings/approvals"} {
+		// A cache without a module root compiles no catalog.
+		catalog.SetCatalogViewCache(catalogview.NewCache("", nil))
+		if code := get(path); code != http.StatusInternalServerError {
+			t.Errorf("%s answered %d for rules it could not read", path, code)
+		}
+		catalog.SetCatalogViewCache(catalogview.NewCache(configlayout.FindModuleRoot(), nil))
+		if code := get(path); code != http.StatusOK {
+			t.Errorf("%s answered %d after the rules could be read", path, code)
+		}
 	}
 }

@@ -93,12 +93,12 @@ func newPythonCommandFixture(t *testing.T, runner command.PythonRunner) *program
 	})
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) {
 		return []sandbox.ToolProfile{{
 			ID:             "fixture",
 			Tools:          map[string]bool{"command": true, "python": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true},
 			CommandEffects: classes,
-		}}
+		}}, nil
 	})
 	fx.Runtime.PortablePython = runner
 	return fx
@@ -232,8 +232,8 @@ func TestPortablePythonReadOnlyUsesFrozenCommandEffects(t *testing.T) {
 	fx := newPythonCommandFixture(t, runner)
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "compile read-only profile effects", err)
-	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: classes}}
+	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) {
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: classes}}, nil
 	})
 	testutil.FailErr(t, "create command working directory", os.Mkdir(filepath.Join(fx.Dir, "nested"), 0o755))
 	out, err := fx.Call(t, t.Context(), "cd nested && pytest -q")

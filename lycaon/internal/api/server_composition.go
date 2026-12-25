@@ -130,7 +130,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		VisualStore: deps.Source.VisualStore, Workers: deps.Workflow.Workers, SessionAdmin: &s.Admin.SessionAdmin, SessionView: &s.Admin.SessionView,
 	})
 	s.Admin.Scan = scanadmin.New(&s.responses, scanadmin.Deps{
-		DetectionPacksDir: s.dataDir, PublishDetections: deps.Scans.PublishDetections, GateRepeatLedger: deps.Scans.GateRepeatLedger,
+		DetectionPacksDir: s.dataDir, ReloadDetections: deps.Scans.ReloadDetections, GateRepeatLedger: deps.Scans.GateRepeatLedger,
 		Registry: deps.Scans.ScannerRegistry, ModuleRoot: deps.Storage.ModuleRoot, Projects: deps.Core.Projects, Cadence: deps.Scans.ScanCadence,
 		Coordinator: deps.Scans.ScanCoordinator, Sessions: deps.Core.Sessions, Settings: deps.Core.Settings,
 	})

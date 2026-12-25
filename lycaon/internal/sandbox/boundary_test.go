@@ -67,16 +67,16 @@ func TestScopeChecksHonorSessionProfileSource(t *testing.T) {
 	// Base "implement" has no read/write globs (unrestricted within root) and no
 	// command tool (ExecMode none). The session overlay narrows scope to src/**
 	// and grants command, so both the scope checks and ExecMode must change.
-	b.SetProfileSource(func(_ context.Context, sessionID string) []ToolProfile {
+	b.SetProfileSource(func(_ context.Context, sessionID string) ([]ToolProfile, error) {
 		if sessionID != "s1" {
-			return nil
+			return nil, nil
 		}
 		return []ToolProfile{{
 			ID:         "implement",
 			Tools:      map[string]bool{"read": true, "write": true, "edit": true, "command": true},
 			ReadGlobs:  []string{"src/**"},
 			WriteGlobs: []string{"src/**"},
-		}}
+		}}, nil
 	})
 
 	base := context.Background()
@@ -278,4 +278,19 @@ func TestAssertWriteScopeTurnWritePin(t *testing.T) {
 	unpinned := context.Background()
 	testutil.FailErr(t, "unpinned write allowed",
 		b.AssertWriteScope(unpinned, root, "src/anything.go", "implement"))
+}
+
+// Profiles that cannot be read are not the boot profiles.
+func TestUnreadSessionProfilesAdmitNothing(t *testing.T) {
+	b := testBoundary(t)
+	outage := errors.New("catalog is unreadable")
+	b.SetProfileSource(func(context.Context, string) ([]ToolProfile, error) { return nil, outage })
+	session := WithSessionID(t.Context(), "s1")
+	if err := b.AssertWriteScope(session, t.TempDir(), "docs/readme.md", "implement"); err == nil {
+		t.Fatal("an unread profile admitted a write")
+	}
+	outage = nil
+	if err := b.AssertWriteScope(session, t.TempDir(), "docs/readme.md", "implement"); err != nil {
+		t.Fatalf("the profile stayed closed after it was read: %v", err)
+	}
 }

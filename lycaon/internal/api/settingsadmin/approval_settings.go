@@ -23,17 +23,27 @@ func (s *Handler) HandleGetApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := s.Service.Approvals.Get(scope, ref)
-	httpio.WriteJSON(w, http.StatusOK, s.approvalConfigResponse(r.Context(), scope, ref, cfg))
+	s.writeApprovalConfig(w, r, scope, ref, cfg)
 }
 
-func (s *Handler) approvalConfigResponse(ctx context.Context, scope llm.SettingsScope, ref settings.ProjectRef, cfg settings.ApprovalConfig) wire.ApprovalConfigResponse {
+// writeApprovalConfig answers with the whole policy; rules of extensions that
+// cannot be read are an error, never a list without them.
+func (s *Handler) writeApprovalConfig(w http.ResponseWriter, r *http.Request, scope llm.SettingsScope, ref settings.ProjectRef, cfg settings.ApprovalConfig) {
+	catalog, err := s.Sessions.Catalog.RuleLayers(r.Context(), ref.ID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, s.approvalConfigResponse(scope, ref, cfg, catalog))
+}
+
+func (s *Handler) approvalConfigResponse(scope llm.SettingsScope, ref settings.ProjectRef, cfg settings.ApprovalConfig, catalog settings.ApprovalRuleLayers) wire.ApprovalConfigResponse {
 	projectDir := ref.Dir
 	resp := settings.ApprovalConfigToDTO(
 		wire.SettingsScope(string(scope)),
 		cfg,
 		s.Service.Approvals.MergedFrom(scope, projectDir),
 	)
-	catalog := s.Sessions.Catalog.RuleLayers(ctx, ref.ID)
 	managed := append([]settings.ApprovalRule(nil), catalog.Device...)
 	if scope == llm.SettingsScopeProject {
 		managed = append(managed, catalog.Project...)
@@ -264,5 +274,5 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(scope), projectDir, "updated")
-	httpio.WriteJSON(w, http.StatusOK, s.approvalConfigResponse(r.Context(), scope, ref, s.Service.Approvals.Get(scope, ref)))
+	s.writeApprovalConfig(w, r, scope, ref, s.Service.Approvals.Get(scope, ref))
 }

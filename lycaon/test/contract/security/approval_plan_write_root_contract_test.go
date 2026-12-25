@@ -309,11 +309,11 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 
 	denyBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
-		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool, error) {
 			return settings.ApprovalRule{
 				Category: settings.ApprovalCategoryPath,
 				Effect:   settings.ApprovalEffectDeny,
-			}, true
+			}, true, nil
 		},
 	}
 	denied, err := denyBroker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -327,12 +327,12 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 
 	askBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
-		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool, error) {
 			return settings.ApprovalRule{
 				Category: settings.ApprovalCategoryPath,
 				Pattern:  outside,
 				Effect:   settings.ApprovalEffectAsk,
-			}, true
+			}, true, nil
 		},
 		Posture: func(string) gate.Posture { return gate.PostureLight },
 	}

@@ -100,7 +100,7 @@ func requiredTestDeps(t *testing.T, deps Dependencies) Dependencies {
 		EditorDocuments: deps.Source.EditorDocuments, FileBriefings: deps.Source.Briefings.Files, Workflows: deps.Workflow.Workflows,
 		WorkflowRuns: deps.Workflow.WorkflowRuns, WorkflowComposer: deps.Workflow.WorkflowComposer, WorkflowPersister: deps.Workflow.WorkflowPersister,
 		Blueprints: deps.Workflow.Blueprints, ScanCoordinator: deps.Scans.ScanCoordinator, ScanCadence: deps.Scans.ScanCadence,
-		PublishDetections: deps.Scans.PublishDetections, DataDir: deps.Storage.DataDir, ModuleRoot: deps.Storage.ModuleRoot,
+		ReloadDetections: deps.Scans.ReloadDetections, DataDir: deps.Storage.DataDir, ModuleRoot: deps.Storage.ModuleRoot,
 		MCP: deps.External.MCP, ExtensionViews: deps.Extensions.ExtensionViews,
 		ContributionReceipts: deps.Extensions.Contributions.Receipts, ContributionAuthority: deps.Extensions.Contributions.Authority,
 		LLM: deps.Providers.LLM, CostTracker: deps.Providers.CostTracker, Events: deps.Host.Events, EventPublisher: deps.Host.EventPublisher,
@@ -123,7 +123,7 @@ func requiredTestDeps(t *testing.T, deps Dependencies) Dependencies {
 	deps.Source.EditorDocuments, deps.Source.Briefings.Files, deps.Workflow.Workflows = fill.EditorDocuments, fill.FileBriefings, fill.Workflows
 	deps.Workflow.WorkflowRuns, deps.Workflow.WorkflowComposer, deps.Workflow.WorkflowPersister = fill.WorkflowRuns, fill.WorkflowComposer, fill.WorkflowPersister
 	deps.Workflow.Blueprints, deps.Scans.ScanCoordinator, deps.Scans.ScanCadence = fill.Blueprints, fill.ScanCoordinator, fill.ScanCadence
-	deps.Scans.PublishDetections, deps.Storage.DataDir, deps.Storage.ModuleRoot = fill.PublishDetections, fill.DataDir, fill.ModuleRoot
+	deps.Scans.ReloadDetections, deps.Storage.DataDir, deps.Storage.ModuleRoot = fill.ReloadDetections, fill.DataDir, fill.ModuleRoot
 	deps.External.MCP, deps.Extensions.ExtensionViews = fill.MCP, fill.ExtensionViews
 	deps.Extensions.Contributions.Receipts, deps.Extensions.Contributions.Authority = fill.ContributionReceipts, fill.ContributionAuthority
 	deps.Providers.LLM, deps.Providers.CostTracker, deps.Host.Events, deps.Host.EventPublisher = fill.LLM, fill.CostTracker, fill.Events, fill.EventPublisher

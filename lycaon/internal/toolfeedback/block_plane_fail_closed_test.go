@@ -60,3 +60,27 @@ func evaluateAt(ctx context.Context, bp *BlockPlane, anchor string) error {
 	}
 	return bp.Evaluate(ctx, anchor, "read", "implement", nil, nil)
 }
+
+// A call is refused while the rules of its session cannot be read, and a
+// refusal that was already made keeps its own reason.
+func TestUnreadRulesRefuseTheCall(t *testing.T) {
+	testutil.FailErr(t, "install catalogue", anchorcatalog.InstallBundled())
+	pipeline := oar.NewGuardPipeline(oar.NewRuleSet(nil), nil, nil)
+	outage := errors.New("catalog is unreadable")
+	pipeline.SetRuleSetFor(func(context.Context, string) (*oar.RuleSet, error) { return nil, outage })
+	bp := &BlockPlane{Pipeline: pipeline}
+	for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler, oar.AnchorToolRejected} {
+		pipeline.EnableAnchor(anchor)
+	}
+	for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {
+		reject := toolrejection.AsToolReject(evaluateAt(t.Context(), bp, anchor))
+		if reject == nil || reject.Code != policycode.PolicyRulesUnreadable {
+			t.Fatalf("%s: refusal = %+v", anchor, reject)
+		}
+	}
+	if err := evaluateAt(t.Context(), bp, oar.AnchorToolRejected); err != nil {
+		t.Fatalf("unread rules replaced a refusal: %v", err)
+	}
+	outage = nil
+	testutil.FailErr(t, "call after the rules were read", evaluateAt(t.Context(), bp, oar.AnchorToolPreInvoke))
+}

@@ -2,9 +2,8 @@ package toolfeedback
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -13,6 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // BlockPlane evaluates policy decisions and renders typed rejections without changing their codes.
@@ -87,6 +89,10 @@ func (bp *BlockPlane) evaluateBlock(ctx context.Context, anchor, tool, profile s
 		oar.ObserveMCPStructuralPre(gc, tool, bp.MCPCatalog)
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
+	if errors.Is(err, oar.ErrRulesUnread) {
+		slog.WarnContext(ctx, "tool call refused", "tool", tool, "error", err)
+		return nil, &toolrejection.ToolReject{Code: policycode.PolicyRulesUnreadable}
+	}
 	if err != nil {
 		return nil, err
 	}

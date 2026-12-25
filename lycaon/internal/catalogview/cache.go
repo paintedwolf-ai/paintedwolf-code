@@ -84,7 +84,8 @@ func (c *Cache) Len() int {
 	return n
 }
 
-// For caches successful and failed compilations by revision; a nil catalog is invalid.
+// For caches compiled views by revision; a nil catalog is invalid. A failure goes
+// to the callers that waited for it, and the next call compiles again.
 func (c *Cache) For(ctx context.Context, eff *extpacks.EffectiveCatalog) (*View, error) {
 	if c == nil {
 		return nil, fmt.Errorf("catalogview: nil cache")
@@ -106,20 +107,16 @@ func (c *Cache) For(ctx context.Context, eff *extpacks.EffectiveCatalog) (*View,
 				c.mu.Unlock()
 				return v, nil
 			}
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-e.done:
+			}
 			if e.err != nil {
-				c.mu.Unlock()
 				return nil, e.err
 			}
-			if e.done != nil {
-				done := e.done
-				c.mu.Unlock()
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-done:
-				}
-				continue
-			}
+			return e.view, nil
 		}
 
 		e := &cacheEntry{done: make(chan struct{})}
@@ -133,8 +130,9 @@ func (c *Cache) For(ctx context.Context, eff *extpacks.EffectiveCatalog) (*View,
 		if err != nil {
 			e.err = err
 			c.logFailOnceLocked(key, err)
-			c.touchLocked(key)
-			c.evictLocked()
+			if c.entries[key] == e {
+				delete(c.entries, key)
+			}
 			close(e.done)
 			c.mu.Unlock()
 			return nil, err

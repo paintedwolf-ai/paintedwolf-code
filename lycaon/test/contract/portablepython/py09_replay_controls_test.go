@@ -81,12 +81,12 @@ func newPY09CommandFixture(t *testing.T, runner command.PythonRunner, directOffe
 		toolcontract.CommandMutation,
 	)
 	contractcheck.FailErr(t, "compile profile effects", err)
-	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) ([]sandbox.ToolProfile, error) {
 		return []sandbox.ToolProfile{{
 			ID:             "py09-fixture",
 			Tools:          map[string]bool{"command": true, "python": true},
 			CommandEffects: classes,
-		}}
+		}}, nil
 	})
 	fx.Runtime.PortablePython = runner
 	if directOffered {

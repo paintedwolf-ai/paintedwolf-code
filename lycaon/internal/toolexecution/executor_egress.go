@@ -72,6 +72,10 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 
 // evaluateEgress evaluates one endpoint against the egress gate without raising a card.
 func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, detection *confine.EgressDetectionCitation) (egressRaise, bool, bool) {
+	detectionRead := detection == nil || !detection.Unread
+	if !detectionRead {
+		detection = nil
+	}
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -98,13 +102,16 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 	facts := gate.Facts{
 		Stage: gate.StagePreDial,
 		Ran: gate.ProducerContainment | gate.ProducerDestination |
-			gate.ProducerLease | gate.ProducerRule | gate.ProducerDetection,
+			gate.ProducerLease | gate.ProducerRule,
 		Containment: gate.Containment{FSJailed: true, Egress: gate.EgressProxy},
 		// First use waits on the chat's exposure and ingestion, read below.
 		Destination: destinationFact(cmd, ep, e.configuredBy(cmd.ProjectDir, ep.Host), e.publicRegistry(ep.Host)),
 		Leased:      e.egressLeaseCovers(ctx, action) || e.loopbackLeaseCovers(ctx, cmd, ep),
 		// Only an HTTP hop's admission carries request consent.
 		RequestConsented: egressgate.RequestConsented(ctx, ep.Host, ep.Port),
+	}
+	if detectionRead {
+		facts.Ran |= gate.ProducerDetection
 	}
 	if cmd.UserRule != nil {
 		facts.UserRule = &gate.UserRule{

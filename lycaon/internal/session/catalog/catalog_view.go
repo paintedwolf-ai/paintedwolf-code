@@ -21,19 +21,19 @@ func (m *Service) SetCatalogViewCache(cache *catalogview.Cache) {
 	m.viewCache = cache
 }
 
-// DeviceView returns the active device catalog view.
+// DeviceView returns the active device catalog view or its unavailability
+// cause; nil means that this service serves no extension catalogs.
 func (m *Service) DeviceView(ctx context.Context) *catalogview.View {
 	if m == nil || m.viewCache == nil {
 		return nil
 	}
-	eff := m.DeviceCatalog(ctx)
-	if eff == nil {
-		return nil
+	eff, err := m.DeviceCatalog(ctx)
+	if err != nil || eff == nil {
+		return m.unavailableDeviceView("device", err)
 	}
 	view, committed, err := m.viewCache.ForCommitted(ctx, eff)
 	if err != nil {
-		m.logViewFailOnce("device", err)
-		return nil
+		return m.unavailableDeviceView("device", err)
 	}
 	if committed != eff {
 		extpacks.ReplaceActiveFrom(eff, committed)
@@ -53,17 +53,24 @@ func (m *Service) PublishedDeviceView(ctx context.Context) *catalogview.View {
 		eff = m.bootCatalog
 	}
 	if eff == nil {
-		return nil
+		return m.unavailableDeviceView("device-published", nil)
 	}
 	view, committed, err := m.viewCache.ForCommitted(ctx, eff)
 	if err != nil {
-		m.logViewFailOnce("device-published", err)
-		return nil
+		return m.unavailableDeviceView("device-published", err)
 	}
 	if committed != eff {
 		extpacks.ReplaceActiveFrom(eff, committed)
 	}
 	return view
+}
+
+func (m *Service) unavailableDeviceView(key string, err error) *catalogview.View {
+	if err == nil {
+		err = errors.New("no device catalog is published")
+	}
+	m.logViewFailOnce(key, err)
+	return &catalogview.View{Unavailable: err}
 }
 
 func unavailableProjectView(err error) *catalogview.View {
@@ -102,8 +109,13 @@ func (m *Service) ViewForProject(ctx context.Context, projectID string) *catalog
 		return m.DeviceView(ctx)
 	}
 	if m.viewCache == nil {
-		return m.DeviceView(ctx)
+		return nil
 	}
+	return m.withProjectOARConfig(ctx, projectID, m.projectCatalogView(ctx, projectID))
+}
+
+// projectCatalogView compiles the project's catalog, without its own rule settings.
+func (m *Service) projectCatalogView(ctx context.Context, projectID string) *catalogview.View {
 	eff, err := m.EffectiveCatalogForProject(ctx, projectID)
 	if err != nil || eff == nil {
 		m.logViewFailOnce(projectID, err)
@@ -117,7 +129,7 @@ func (m *Service) ViewForProject(ctx context.Context, projectID string) *catalog
 	if committed != eff {
 		m.rememberCommittedCatalog(projectID, eff, committed)
 	}
-	return m.withProjectOARConfig(ctx, projectID, view)
+	return view
 }
 
 // rememberCommittedCatalog caches a successor without changing device state.
