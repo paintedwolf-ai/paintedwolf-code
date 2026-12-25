@@ -318,7 +318,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 						}(w.port)
 					}
 					// A wait looks at its permission twice before it parks.
-					testutil.WaitFor(t, "the waits have looked for a result", func() bool { return w.looks.Load() >= 1+2*int64(waiters) })
+					testutil.WaitFor(t, "the waits have looked for a result", func() bool { return w.looks.Load() >= 1+2*int64(waiters) || len(results) > 0 })
 
 					end.end(t, w, sub.Handle)
 					if reason := w.storedReason(t); reason != end.reason {
@@ -357,8 +357,12 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 				}
 				ended <- result{res, err}
 			}()
-			testutil.WaitFor(t, "the wait has looked for a result", func() bool { return w.looks.Load() >= 2 })
-			end.end(t, w, w.port.Engine.LiveHandles("s1")[0])
+			testutil.WaitFor(t, "the wait has looked for a result", func() bool { return w.looks.Load() >= 2 || len(ended) > 0 })
+			live := w.port.Engine.LiveHandles("s1")
+			if len(live) != 1 {
+				t.Fatalf("the wait has %d subscriptions: %+v", len(live), <-ended)
+			}
+			end.end(t, w, live[0])
 			got := testutil.Receive(t, "the wait returns", ended)
 			// It holds no handle that could be refused, so the end itself is told.
 			if told := w.take(t, got.res, got.err); told != end.told {

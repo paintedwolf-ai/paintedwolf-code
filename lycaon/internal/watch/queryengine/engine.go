@@ -371,6 +371,8 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	if refusal != nil {
 		return RegisterResult{}, refusal, nil
 	}
+	// The request is kept as it was analyzed, with the mode it left open.
+	req.Mode = analysis.Mode
 
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {
