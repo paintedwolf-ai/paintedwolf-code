@@ -384,8 +384,8 @@ func TestARequestSaysWhetherItsTextIsCopied(t *testing.T) {
 		trusted bool
 	}{
 		"its own words":            {sql: own, copied: []bool{false}},
-		"after a trusted column":   {sql: "SELECT finding_id FROM records.shared_findings; " + own, copied: []bool{false}},
-		"after untrusted text":     {sql: "SELECT body FROM records.shared_findings; " + own, copied: []bool{true}},
+		"from a trusted column":    {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', finding_id FROM records.shared_findings", copied: []bool{false}},
+		"after untrusted text":     {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings; " + own, copied: []bool{true, true}},
 		"from the relation itself": {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", copied: []bool{true}},
 		"each statement its own":   {sql: "BEGIN; " + own + "; INSERT INTO records.shared_findings(summary, body) SELECT 'copy', body FROM records.shared_findings WHERE summary = 'saved'; COMMIT", copied: []bool{false, true}},
 		"from its own saved rows":  {sql: "INSERT INTO records.shared_findings(summary, body) SELECT 'new', body FROM records.shared_findings", copied: []bool{false}, trusted: true},
