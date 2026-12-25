@@ -201,7 +201,7 @@ func noReaders(rowIdentity) *recordrelations.Readers { return &recordrelations.R
 
 // oneRowReaders binds every record reader to one generated row of the session,
 // optionally with a gap or a failure of each read.
-func oneRowReaders(untrusted bool, during func() ([]recordrelations.Incomplete, error)) func(rowIdentity) *recordrelations.Readers {
+func oneRowReaders(untrusted bool, during func(context.Context) ([]recordrelations.Incomplete, error)) func(rowIdentity) *recordrelations.Readers {
 	return func(identity rowIdentity) *recordrelations.Readers {
 		readers := &recordrelations.Readers{}
 		fields := reflect.ValueOf(readers).Elem()
@@ -214,11 +214,11 @@ func oneRowReaders(untrusted bool, during func() ([]recordrelations.Incomplete, 
 			if result.Kind() != reflect.Slice {
 				continue
 			}
-			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+			field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
 				var gaps []recordrelations.Incomplete
 				var err error
 				if during != nil {
-					gaps, err = during()
+					gaps, err = during(args[0].Interface().(context.Context))
 				}
 				rows := reflect.MakeSlice(result, 1, 1)
 				fillRow(rows.Index(0), identity, untrusted)
@@ -326,9 +326,9 @@ func TestWatchKeepsRecordKindsWithheld(t *testing.T) {
 // result, whichever relation it serves.
 func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 	failure := errors.New("owner unavailable")
-	for name, during := range map[string]func() ([]recordrelations.Incomplete, error){
-		"failed":  func() ([]recordrelations.Incomplete, error) { return nil, failure },
-		"partial": func() ([]recordrelations.Incomplete, error) { return oneGap(), nil },
+	for name, during := range map[string]func(context.Context) ([]recordrelations.Incomplete, error){
+		"failed":  func(context.Context) ([]recordrelations.Incomplete, error) { return nil, failure },
+		"partial": func(context.Context) ([]recordrelations.Incomplete, error) { return oneGap(), nil },
 	} {
 		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds()...)
 		for _, relation := range subscribableRelations() {
@@ -353,7 +353,7 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
 	f := newWatchReadFixture(t, func(identity rowIdentity) *recordrelations.Readers {
 		readers := oneRowReaders(false, nil)(identity)
-		readers.ScanFindings = oneRowReaders(false, func() ([]recordrelations.Incomplete, error) { return oneGap(), nil })(identity).ScanFindings
+		readers.ScanFindings = oneRowReaders(false, func(context.Context) ([]recordrelations.Incomplete, error) { return oneGap(), nil })(identity).ScanFindings
 		return readers
 	}, recordrelations.Kinds()...)
 	const incomplete = "SELECT 'findings' AS which, count(*) AS n FROM scan_findings HAVING count(*) < ?"
@@ -476,8 +476,8 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 // which another look is owed. A look at any other source is thrown away.
 func TestAWriteDuringALook(t *testing.T) {
 	var f *watchReadFixture
-	var write func()
-	f = newWatchReadFixture(t, oneRowReaders(false, func() ([]recordrelations.Incomplete, error) { write(); return nil, nil }), recordrelations.Kinds()...)
+	var write func(context.Context)
+	f = newWatchReadFixture(t, oneRowReaders(false, func(ctx context.Context) ([]recordrelations.Incomplete, error) { write(ctx); return nil, nil }), recordrelations.Kinds()...)
 	advances := int64(0)
 	for _, relation := range subscribableRelations() {
 		if relation.Name == recordrelations.GitRefs || relation.Name == recordrelations.GitStatus {
@@ -489,8 +489,11 @@ func TestAWriteDuringALook(t *testing.T) {
 				stands = stands && input.Contract == recordrelations.WatchContractTransactional
 			}
 			written := 0
-			write = func() {
+			write = func(ctx context.Context) {
 				written++
+				if held := db.StateRead(ctx, f.store) != nil; held != stands {
+					t.Errorf("the reader holds one state = %t, want %t", held, stands)
+				}
 				for _, input := range relation.Watch.RevisionInputs {
 					if input.Contract == recordrelations.WatchContractObserved {
 						advances++
@@ -515,7 +518,7 @@ func TestAWriteDuringALook(t *testing.T) {
 			if valid, err := f.evaluator.ValidateBasis(t.Context(), f.route, during); err != nil || valid != stands {
 				t.Fatalf("the look holds = %t, %v, want %t", valid, err, stands)
 			}
-			write = func() {}
+			write = func(context.Context) {}
 			if later := look(); !later.Position.MovedSince(during.Position) {
 				t.Fatalf("the write does not show: %+v, then %+v", during.Position, later.Position)
 			}
