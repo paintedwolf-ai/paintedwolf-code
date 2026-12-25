@@ -47,7 +47,7 @@ func (e *Boundary) preInvokePolicyContext(
 			Visibility:           directIPVisibility(tc.Direct.DirectIPRequested),
 			DeclaredDestinations: append([]string(nil), tc.Direct.DirectIPDeclared...),
 		},
-		PackageExecution:                tc.Files.PackageExecution,
+		PackageExecution: tc.Files.PackageExecution,
 	}
 	if tc.Invocation.NativeOperation != nil {
 		policyEval.NativeOperation = tc.Invocation.NativeOperation
