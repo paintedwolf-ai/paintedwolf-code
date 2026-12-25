@@ -24,6 +24,8 @@ const (
 	savedFilesMild  = "8d1c2a77-51f3-4f0a-8b27-0f7a5f4c9b22"
 	sedCommandRule  = "  - category: command\n    pattern: \"sed *\"\n    effect: ask\n"
 	sedToolRule     = "  - category: tool\n    pattern: sed\n    effect: ask\n"
+	tailCommandRule = "  - category: command\n    pattern: \"tail *\"\n    effect: ask\n"
+	tailToolRule    = "  - category: tool\n    pattern: tail\n    effect: ask\n"
 	savedFilesPack  = "saved-files"
 	savedFilesFirst = "saved/one"
 )
@@ -115,21 +117,23 @@ func TestAnApprovalHoldsForWhatItShowed(t *testing.T) {
 			testutil.FailErr(t, "drop the link", os.Remove(filepath.Join(folder, "current")))
 			testutil.FailErr(t, "point the link elsewhere", os.Symlink("b", filepath.Join(folder, "current")))
 		}},
-		"file rule, another script":     {command: `sed -i -f edit.sed saved/one`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
-		"command rule, another script":  {command: `sed -i -f edit.sed plain.txt`, approvals: sedCommandRule, cards: 2, after: map[string]string{"plain.txt": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
-		"file rule, another content":    {command: `sed -i 's/alpha/beta/' saved/one`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\nadded\n"}, whileOpen: replace(savedFilesFirst, "alpha\nadded\n")},
-		"command rule, another content": {command: `sed -i 's/alpha/beta/' plain.txt`, approvals: sedCommandRule, cards: 2, after: map[string]string{"plain.txt": "beta\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
-		"tool rule, another script":     {command: `sed -i -f edit.sed plain.txt`, approvals: sedToolRule, cards: 2, after: map[string]string{"plain.txt": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
-		"tool rule, another content":    {command: `sed -i 's/alpha/beta/' plain.txt`, approvals: sedToolRule, cards: 2, after: map[string]string{"plain.txt": "beta\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
-		"file rule, two commands":       {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
-		"command rule, two commands":    {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, approvals: sedCommandRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
-		"tool rule, two commands":       {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, approvals: sedToolRule, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
-		"tool rule, one file twice":     {command: `for i in 1 2; do sed -i 's/a/b/' plain.txt; done`, approvals: sedToolRule, cards: 1, after: map[string]string{"plain.txt": "blphb\n"}},
-		"file rule, remove two":         {command: `rm saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
-		"file rule, change two modes":   {command: `chmod 600 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "mode 600", "saved/two": "mode 600"}},
-		"file rule, compress two":       {command: `gzip saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
-		"file rule, a patch of two":     {command: "patch -p0 <<'EOF'\n--- saved/one\n+++ saved/one\n@@ -1 +1 @@\n-alpha\n+beta\n--- saved/two\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-alpha\n-old\nEOF", fileRules: true, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": gone}},
-		"file rule, date two":           {command: `touch -d 2020-01-01 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "year 2020", "saved/two": "year 2020"}},
+		"file rule, another script":      {command: `sed -i -f edit.sed saved/one`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
+		"command rule, another script":   {command: `sed -i -f edit.sed plain.txt`, approvals: sedCommandRule, cards: 2, after: map[string]string{"plain.txt": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
+		"file rule, another content":     {command: `sed -i 's/alpha/beta/' saved/one`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\nadded\n"}, whileOpen: replace(savedFilesFirst, "alpha\nadded\n")},
+		"command rule, another content":  {command: `sed -i 's/alpha/beta/' plain.txt`, approvals: sedCommandRule, cards: 2, after: map[string]string{"plain.txt": "beta\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
+		"tool rule, another script":      {command: `sed -i -f edit.sed plain.txt`, approvals: sedToolRule, cards: 2, after: map[string]string{"plain.txt": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
+		"tool rule, another content":     {command: `sed -i 's/alpha/beta/' plain.txt`, approvals: sedToolRule, cards: 2, after: map[string]string{"plain.txt": "beta\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
+		"command rule, a log that grows": {command: `tail -n 1 plain.txt`, approvals: tailCommandRule, cards: 1, after: map[string]string{"plain.txt": "alpha\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
+		"tool rule, a log that grows":    {command: `tail -n 1 plain.txt`, approvals: tailToolRule, cards: 1, after: map[string]string{"plain.txt": "alpha\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
+		"file rule, two commands":        {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"command rule, two commands":     {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, approvals: sedCommandRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, two commands":        {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, approvals: sedToolRule, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, one file twice":      {command: `for i in 1 2; do sed -i 's/a/b/' plain.txt; done`, approvals: sedToolRule, cards: 1, after: map[string]string{"plain.txt": "blphb\n"}},
+		"file rule, remove two":          {command: `rm saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
+		"file rule, change two modes":    {command: `chmod 600 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "mode 600", "saved/two": "mode 600"}},
+		"file rule, compress two":        {command: `gzip saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
+		"file rule, a patch of two":      {command: "patch -p0 <<'EOF'\n--- saved/one\n+++ saved/one\n@@ -1 +1 @@\n-alpha\n+beta\n--- saved/two\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-alpha\n-old\nEOF", fileRules: true, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": gone}},
+		"file rule, date two":            {command: `touch -d 2020-01-01 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "year 2020", "saved/two": "year 2020"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			folder, s := savedFolder(t, p, tc.command, tc.approvals)

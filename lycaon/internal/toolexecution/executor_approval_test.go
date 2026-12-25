@@ -35,6 +35,10 @@ type countingApprovalGate struct {
 	calls atomic.Int32
 }
 
+func (*countingApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g *countingApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{

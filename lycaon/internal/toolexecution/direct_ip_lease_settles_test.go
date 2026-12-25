@@ -22,6 +22,10 @@ func (g decisionGate) Evaluate(_ context.Context, _ hitl.ProposedAction) (*hitl.
 	return &hitl.ApprovalResult{Decision: g.decision}, nil
 }
 
+func (decisionGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (decisionGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	return nil
 }

@@ -64,6 +64,18 @@ func (d *DeferredGate) Evaluate(ctx context.Context, action hitl.ProposedAction)
 	return inner.Evaluate(ctx, action)
 }
 
+// ReadHolds holds every read before the gate is sealed, as Evaluate asks about
+// every action.
+func (d *DeferredGate) ReadHolds(ctx context.Context, action hitl.ProposedAction) *hitl.ReadHolds {
+	inner := d.inner()
+	if inner == nil {
+		return &hitl.ReadHolds{Key: "unsealed", Of: func(string, string) (hitl.HeldRead, bool) {
+			return hitl.HeldRead{}, true
+		}}
+	}
+	return inner.ReadHolds(ctx, action)
+}
+
 // An unsealed gate has no policy facts to support grant offers.
 func (d *DeferredGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
 	inner := d.inner()

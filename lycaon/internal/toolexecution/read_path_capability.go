@@ -118,31 +118,11 @@ func (e *Boundary) evaluateOutsideFile(ctx context.Context, tc tools.ToolContext
 // outsideFileAction is the action of opening one file for a redirect or a
 // sourced script.
 func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
-	confReq := e.actionConfineRequest(ctx, tc)
-	return hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			NativeInputs:       tc.Invocation.NativeInputs,
-			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
-			Tool:               tool,
-			EntryTool:          tc.Invocation.EntryTool,
-			Args:               args,
-			Files:              []string{target.Path},
-			ResolvedFiles:      []string{fspath.CanonicalPath(target.Path)},
-			NativePathTargets:  []hitl.NativePathTarget{target},
-			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
-			ActionID:           tc.EffectActionID(),
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
-		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
-	}
+	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.Files = []string{target.Path}
+	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	return action
 }
 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {

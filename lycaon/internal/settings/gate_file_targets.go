@@ -32,7 +32,7 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 	}
 	pool := make([]*gate.FileTarget, 0, len(targets))
 	for _, target := range targets {
-		if !currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
+		if !g.currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
 			pool = append(pool, target)
 		}
 	}

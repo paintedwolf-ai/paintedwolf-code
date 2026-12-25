@@ -144,8 +144,12 @@ func WithOwnRevisions(files []ShownFile, written map[string]string) []ShownFile 
 	return out
 }
 
-// covers reports whether a file still is what was shown.
-func (s ShownFile) covers(file ShownFile) bool {
+// covers reports whether a file still is what was shown. For an action that only
+// reads, that is the place, whatever it holds by now.
+func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
+	if onlyReads {
+		return s.Path == file.Path && (s.Change == FileRead || s.Change == FileNamed)
+	}
 	if s.Path != file.Path || s.Revision != file.Revision || file.RecoveryLoss && !s.RecoveryLoss {
 		return false
 	}
@@ -265,18 +269,26 @@ func (review *CurrentActionReview) coversFiles(result *ApprovalResult) bool {
 		}
 	}
 	// What an action reads decides what it writes. A reason that concerns no
-	// file is answered whatever a reading command opens, unless the file was
-	// shown and holds something else now.
-	everyRead := slices.ContainsFunc(result.Shown.Files, func(file ShownFile) bool { return file.Change != FileRead }) ||
-		slices.ContainsFunc(result.Decision.Cited, func(fact gate.Fact) bool {
-			return fact.Key == gate.FactKeyFilePath && fact.Source != gate.SourceActionFiles
-		})
+	// file is answered whatever a reading command opens.
+	onlyReads := !slices.ContainsFunc(result.Shown.Files, func(file ShownFile) bool { return file.Change != FileRead })
+	everyFile := !onlyReads || slices.ContainsFunc(result.Decision.Cited, func(fact gate.Fact) bool {
+		return fact.Key == gate.FactKeyFilePath && fact.Source != gate.SourceActionFiles
+	})
 	for _, file := range result.Shown.Files {
-		covered := slices.ContainsFunc(review.Shown.Files, func(shown ShownFile) bool { return shown.covers(file) })
-		known := slices.ContainsFunc(review.Shown.Files, func(shown ShownFile) bool { return shown.Path == file.Path })
-		if !covered && (known || everyRead) {
+		if !slices.ContainsFunc(review.Shown.Files, func(shown ShownFile) bool { return shown.covers(file, onlyReads) }) &&
+			(everyFile || asksAboutFile(result.Decision, file.Path)) {
 			return false
 		}
 	}
 	return true
+}
+
+// asksAboutFile reports whether a filesystem reason of decision names path.
+func asksAboutFile(decision *gate.Decision, path string) bool {
+	if decision.File == nil {
+		return false
+	}
+	return slices.ContainsFunc(append([]gate.FileTarget{*decision.File}, decision.File.Others...), func(target gate.FileTarget) bool {
+		return target.Path == path || target.ResolvedPath == path || pathgrant.Canonical(target.Path) == path
+	})
 }
