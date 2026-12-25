@@ -309,16 +309,13 @@ func (w *keptWorker) step(op byte) {
 		w.full = false
 		testutil.FailErr(w.t, "stop "+task.ID, err)
 		w.assertEnded(task.ID)
-	case 'N': // A round is asked for while the volume is full.
+	case 'N': // After E, a round is asked for while the volume is still full. A later one saves the files.
 		w.full = true
 		task := w.startRound()
 		w.full = false
-		if task == nil {
-			return
+		if task != nil {
+			w.t.Fatalf("%s started over files that could not be saved", task.ID)
 		}
-		_, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "done"})
-		testutil.FailErr(w.t, "complete "+task.ID, err)
-		w.took(task.ID)
 	case 'M': // The record of the last round's workspace is lost, and a file there is in no checkpoint.
 		task, _ := queue.Get(fmt.Sprintf("job-%d", w.steps))
 		w.write(task, "beside.txt", "in no checkpoint\n")
