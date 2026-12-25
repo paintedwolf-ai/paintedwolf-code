@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -57,6 +58,9 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	program := newWorkerProgramFixture(t, privateGit)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hint config", err)
+	program.Runtime.Executor.Rejections.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
 	selector := platform.NewSelector(platform.Config{})
 	if mounted {
 		selector = workspace.HostSelector()

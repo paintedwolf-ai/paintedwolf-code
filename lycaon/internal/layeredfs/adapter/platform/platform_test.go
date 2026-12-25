@@ -309,22 +309,22 @@ func TestARepositoryBorrowsFromAnotherRootOfItsProject(t *testing.T) {
 			}
 			folder := req.TargetRootDirs["p"]
 			var chosen adapter.Adapter = adapter.NewEagerCopyAdapter()
-			finish := func() error { return nil }
+			mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
+			testutil.FailErr(t, "privategit.NewManager", err)
 			if kind == "mounted" {
-				mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
-				testutil.FailErr(t, "privategit.NewManager", err)
 				chosen, _ = overBudgetChoice(t, platform.NewSelector(platform.Config{Confinement: availableConfinement{}}), filepath.Join(base, "probe"), borrower)
 				req.GitInterceptor = mgr
 				req.QuiesceHook = func(context.Context, string) error { return nil }
 				req.FlushClientHook = func(context.Context, string) error { return nil }
 				prepareOn(t, chosen, req)
-				_, done, managed, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, folder, "job-borrower")
-				if err != nil || !managed {
-					t.Fatalf("a repository that borrows from another root: managed=%v err=%v", managed, err)
-				}
-				finish = done
 			} else {
-				prepareOn(t, chosen, req)
+				req.GitObjectStore = mgr.Store()
+				view := prepareOn(t, chosen, req)
+				testutil.FailErr(t, "bind copied git", adapter.BindCopiedGit(t.Context(), mgr, view, req.WorkerID, req.BranchDir))
+			}
+			_, finish, managed, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, folder, "job-borrower")
+			if err != nil || !managed {
+				t.Fatalf("a repository that borrows from another root: managed=%v err=%v", managed, err)
 			}
 			testutil.FailErr(t, "branch in the view", exitOK(gitexec.Run(t.Context(), folder, []string{"branch", "own-work"}, gitexec.Opts{})))
 			testutil.FailErr(t, "finish", finish())
@@ -336,11 +336,12 @@ func TestARepositoryBorrowsFromAnotherRootOfItsProject(t *testing.T) {
 	}
 }
 
-func prepareOn(t *testing.T, chosen adapter.Adapter, req adapter.PrepareRequest) {
+func prepareOn(t *testing.T, chosen adapter.Adapter, req adapter.PrepareRequest) *adapter.PreparedView {
 	t.Helper()
 	view, err := chosen.Prepare(t.Context(), req)
 	testutil.FailErr(t, "Prepare", err)
 	t.Cleanup(func() { _, _ = chosen.Release(context.Background(), view.ViewID) })
+	return view
 }
 
 // Each root of a mounted view has its own private repository, and source metadata stays out of reach.

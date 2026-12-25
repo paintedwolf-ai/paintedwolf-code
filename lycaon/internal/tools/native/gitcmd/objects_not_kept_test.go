@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -86,6 +89,7 @@ func TestABorrowingRepositoryNamesTheFolderToAttach(t *testing.T) {
 func TestTheFactsNameWhatWasNotKeptAndWhy(t *testing.T) {
 	t.Parallel()
 	own, other := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(own, "file"), []byte("x\n"), 0o644))
 	gittest.InitCommit(t, own, "initial")
 	failed := errors.New("failed")
 	p := Prepared{command: &command{dirs: []string{own}}}

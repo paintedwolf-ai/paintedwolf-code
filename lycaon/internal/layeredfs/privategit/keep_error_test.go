@@ -100,7 +100,9 @@ func TestAnUnchangedRepositoryIsNotCheckedAgain(t *testing.T) {
 	if again := lease(); again != first {
 		t.Fatalf("checked again without a change: %s after %s", again, first)
 	}
-	blob := strings.TrimSpace(h.run("rev-parse", "HEAD:file"))
+	stagedFile := filepath.Join(t.TempDir(), "staged")
+	testutil.FailErr(t, "write staged", os.WriteFile(stagedFile, []byte("staged\n"), 0o644))
+	blob := h.run("hash-object", "-w", stagedFile)
 	for name, change := range map[string]func(){
 		"a commit":      func() { h.run("update-ref", "HEAD", h.commit("next", h.run("rev-parse", "HEAD"))) },
 		"a new ref":     func() { h.run("update-ref", "refs/tags/tree", h.run("rev-parse", "HEAD^{tree}")) },
