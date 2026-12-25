@@ -2,6 +2,7 @@
 package workerseed
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -40,7 +41,8 @@ func Send(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, task api
 	return SendNext(t, database, queue, receipt.WorkerID, task)
 }
 
-// SendNext sends a recorded worker its next round.
+// SendNext sends a recorded worker its next round. The task works in the
+// project's primary folder unless it names another.
 func SendNext(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, workerID string, task api.WorkerTask) Sent {
 	t.Helper()
 	if task.ID == "" {
@@ -53,6 +55,13 @@ func SendNext(t testing.TB, database db.ReadHandle, queue *worker.SQLQueue, work
 		parent, err := sessionstore.NewSQL(database).Sessions.Get(t.Context(), task.ParentSessionID)
 		testutil.FailErr(t, "read parent chat", err)
 		task.ProjectID = parent.ProjectID
+	}
+	if task.WorkspacePath == "" {
+		root, err := db.New(database).GetPrimaryProjectRoot(t.Context(), task.ProjectID)
+		if !errors.Is(err, sql.ErrNoRows) {
+			testutil.FailErr(t, "read project folder", err)
+			task.WorkspaceRootID, task.WorkspacePath = root.ID, root.Path
+		}
 	}
 	sent, err := worker.SendRound(t.Context(), queue, workerrecords.New(database), task, worker.RoundAdmission{
 		Actor: coordinator(task), Op: workerrecords.Op{ID: "seed-round:" + task.ID}, WorkerID: workerID,

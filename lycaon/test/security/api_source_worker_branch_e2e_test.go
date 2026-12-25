@@ -30,7 +30,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 	project := CreateAPIProjectAtPath(t, base, projectDir)
 	session := CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 
-	workerID := workerseed.Send(t, h.DB, h.Workers.Queue, wire.WorkerTask{
+	sent := workerseed.Send(t, h.DB, h.Workers.Queue, wire.WorkerTask{
 		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
@@ -38,8 +38,9 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 		ParentSessionID: session.ID,
 		WorkspacePath:   projectDir,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
-	}).JobID
-	workspaceKey := workeridentity.WorkspaceKey(project.ID, "", workerID)
+	})
+	workerID := sent.JobID
+	workspaceKey := workeridentity.WorkspaceKey(project.ID, sent.WorkerID, workerID)
 
 	// The first isolating operation provisions the private branch.
 	claimed, err := h.Workers.Queue.ClaimNext(t.Context(), worker.ClaimRequest{

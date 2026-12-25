@@ -72,7 +72,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 		t.Fatalf("changes = %v", changed)
 	}
 	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
-	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
+	out, err := svc.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if out.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %q conflicts=%+v", out.Status, out.Conflicts)

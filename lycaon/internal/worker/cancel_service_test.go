@@ -220,6 +220,7 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 
 func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	testdbseed.InsertWorkflowRun(t, seedDatabase(t, q), "run-slow", "parent", testdbseed.DefaultProjectID)
 	q.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	exec := &slowUnwindingExecutor{
 		started: make(chan struct{}),
