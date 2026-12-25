@@ -42,15 +42,16 @@ func (e *ItemError) Unwrap() error { return e.Err }
 // once.
 type Items struct{ left []*ItemError }
 
-// Settled records err as the failure of one item. It returns an error only when ctx has ended,
-// which ends the recovery and says nothing about the item.
+// Settled records err as the failure of one item. It returns an error only when err is non-nil
+// and ctx has ended, which ends the recovery and says nothing about the item.
 func (i *Items) Settled(ctx context.Context, kind ItemKind, id string, err error) error {
+	if err == nil {
+		return nil
+	}
 	if ended := ctx.Err(); ended != nil {
 		return ended
 	}
-	if err != nil {
-		i.add(&ItemError{Kind: kind, ID: id, Err: err})
-	}
+	i.add(&ItemError{Kind: kind, ID: id, Err: err})
 	return nil
 }
 

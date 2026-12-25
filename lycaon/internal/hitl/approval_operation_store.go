@@ -179,7 +179,7 @@ func (s *SQLStore) rollbackApprovalOperation(ctx context.Context, checkpointID s
 	})
 }
 
-func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state toolcontract.ReviewStateAdmission, visit func(preparedApprovalOperation) error) error {
+func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state toolcontract.ReviewStateAdmission, visit func(preparedApprovalOperation) error, onFailure func(checkpointID string) error) error {
 	var left bootrecovery.Items
 	err := s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
 		settle := func(row db.ListPreparedApprovalOperationsRow) error {
@@ -198,7 +198,11 @@ func (s *SQLStore) eachPreparedApprovalOperation(ctx context.Context, state tool
 			return visit(op)
 		}
 		return snapshot.queries.ScanPreparedApprovalOperations(ctx, func(row db.ListPreparedApprovalOperationsRow) error {
-			return left.Settled(ctx, bootrecovery.ItemApproval, row.CheckpointID, settle(row))
+			settleErr := settle(row)
+			if settleErr != nil && onFailure != nil {
+				settleErr = errors.Join(settleErr, onFailure(row.CheckpointID))
+			}
+			return left.Settled(ctx, bootrecovery.ItemApproval, row.CheckpointID, settleErr)
 		})
 	})
 	return errors.Join(err, left.Err())

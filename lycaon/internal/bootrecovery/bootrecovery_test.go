@@ -114,6 +114,10 @@ func TestTheEndOfTheStartIsNoItemsFailure(t *testing.T) {
 	if left := r.Unsettled(); len(left) != 0 {
 		t.Errorf("unsettled = %+v, want nothing", left)
 	}
+	var items Items
+	if err := items.Settled(ctx, ItemChat, "b", nil); err != nil {
+		t.Errorf("settled nil error under canceled context = %v, want nil", err)
+	}
 }
 
 func TestNextPageReadsOnWhileItemsStay(t *testing.T) {
