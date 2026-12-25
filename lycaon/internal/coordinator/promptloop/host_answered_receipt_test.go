@@ -534,10 +534,8 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 						if rec.OwnerStarted || !rec.NotInvoked() {
 							t.Fatalf("before_start receipt = %+v, want owner_started=false invoked=false", rec)
 						}
-						if mode != "user_stop_cancel" {
-							if rec.Status != api.InvocationStatusInterrupted || rec.Failure == nil || !rec.Failure.Retryable {
-								t.Fatalf("before_start receipt = %+v, want interrupted retryable=true", rec)
-							}
+						if rec.Status != api.InvocationStatusInterrupted || rec.Failure == nil || rec.Failure.Code != policycode.ToolOwnerInterrupted.String() || !rec.Failure.Retryable {
+							t.Fatalf("before_start receipt = %+v, want interrupted TOOL_OWNER_INTERRUPTED retryable=true", rec)
 						}
 						if ops[0].EffectState != episode.EffectsNone {
 							t.Fatalf("before_start EffectState = %q, want %q", ops[0].EffectState, episode.EffectsNone)
@@ -570,5 +568,63 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestCanceledToolRunWithLiveParentContextSettlesAsInterrupted(t *testing.T) {
+	for _, toolName := range []string{"read", "write"} {
+		t.Run(toolName, func(t *testing.T) {
+			database := testdbfixture.Open(t, "canceled-live-parent.db")
+			testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
+			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+			recorder := invocation.NewSQLRecorder(database)
+			sessionStore := store.NewSQL(database)
+
+			sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			contract, ok := toolcontract.Lookup(toolName)
+			if !ok {
+				t.Fatalf("%s contract missing", toolName)
+			}
+			args := map[string]any{"path": "a.txt"}
+			if toolName == "write" {
+				args["content"] = "hello"
+			}
+
+			reg := toolstest.NewRegistry()
+			testutil.FailErr(t, "register "+toolName, reg.Register(toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return "", context.Canceled
+			}))
+
+			deps := promptloop.StoreDeps(sessionStore)
+			deps.Context.Limits = loopTestLimits(2)
+			deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("run tool", []llm.MockToolCall{
+				{ID: "tc-1", Name: toolName, Args: args},
+			})})
+			deps.Context.Tools = reg
+			deps.Tools.Invocations = recorder
+
+			loop := promptloop.NewPromptLoopForTest(deps)
+			_, err = loop.Run(t.Context(), promptloop.PromptRunInput{
+				SessionID: sess.ID, Session: sess,
+				History: userHistory("run tool"), ProfileID: "implement",
+			})
+			testutil.FailErr(t, "loop.Run", err)
+
+			receipts, err := recorder.ListSession(t.Context(), sess.ID)
+			testutil.FailErr(t, "list receipts", err)
+			if len(receipts) != 1 {
+				t.Fatalf("receipts = %d, want 1", len(receipts))
+			}
+			rec := receipts[0]
+			wantRetryable := contract.Recovery() == toolcontract.RecoveryNone
+			if rec.Status != api.InvocationStatusInterrupted || !rec.OwnerStarted || !rec.InvokedUnknown() {
+				t.Fatalf("receipt = %+v, want interrupted owner_started=true invoked=unknown", rec)
+			}
+			if rec.Failure == nil || rec.Failure.Code != policycode.ToolOwnerInterrupted.String() || rec.Failure.Class != "interrupted" || rec.Failure.Retryable != wantRetryable {
+				t.Fatalf("failure = %+v, want TOOL_OWNER_INTERRUPTED retryable=%v", rec.Failure, wantRetryable)
+			}
+		})
 	}
 }

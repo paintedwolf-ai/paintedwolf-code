@@ -313,6 +313,16 @@ func (l *toolInvocations) executeToolCall(
 	}
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				interrupted := failedInvocation(err.Error(), toolCaptures{})
+				interrupted.receipt, interrupted.contract = receipt, def.Contract
+				interrupted.failure = &api.InvocationFailure{
+					Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
+					Retryable: true, OwnerRef: strings.TrimSpace(def.Contract.Owner),
+				}
+				interrupted.facts = interrupted.facts.WithFeedback(policycode.ToolOwnerInterrupted, nil, nil)
+				return interrupted
+			}
 			// A hook's unrendered rejection takes the same curation as argument checks.
 			if _, rendered := guidance.RefusalFromError(err); !rendered {
 				if reject := toolrejection.AsToolReject(err); reject != nil {

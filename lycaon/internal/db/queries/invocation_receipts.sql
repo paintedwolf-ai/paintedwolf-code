@@ -141,13 +141,23 @@ LIMIT 256;
 
 -- name: SettleInvocationReceipt :execrows
 UPDATE invocation_receipts
-SET status = ?,
-	owner_started = MAX(owner_started, ?),
-	invoked = ?, evidence_kind = ?, evidence_ref = ?, owner_ref = ?,
-	failure_code = ?, failure_class = ?, failure_retryable = ?, failure_owner_ref = ?,
-	isolation_code = ?, isolation_disposition = ?,
-	source_revision = ?, source_root_digest = ?, source_verdict = ?, settled_at = ?
-WHERE id = ? AND status = 'running';
+SET status = sqlc.arg(status),
+	owner_started = CASE WHEN owner_started = 1 OR CAST(sqlc.arg(owner_started) AS INTEGER) = 1 THEN 1 ELSE 0 END,
+	invoked = sqlc.arg(invoked),
+	evidence_kind = sqlc.arg(evidence_kind),
+	evidence_ref = sqlc.arg(evidence_ref),
+	owner_ref = sqlc.arg(owner_ref),
+	failure_code = sqlc.arg(failure_code),
+	failure_class = sqlc.arg(failure_class),
+	failure_retryable = sqlc.arg(failure_retryable),
+	failure_owner_ref = sqlc.arg(failure_owner_ref),
+	isolation_code = sqlc.arg(isolation_code),
+	isolation_disposition = sqlc.arg(isolation_disposition),
+	source_revision = sqlc.arg(source_revision),
+	source_root_digest = sqlc.arg(source_root_digest),
+	source_verdict = sqlc.arg(source_verdict),
+	settled_at = sqlc.arg(settled_at)
+WHERE id = sqlc.arg(id) AND status = 'running';
 
 -- name: InterruptRunningInvocationReceipts :execrows
 UPDATE invocation_receipts
