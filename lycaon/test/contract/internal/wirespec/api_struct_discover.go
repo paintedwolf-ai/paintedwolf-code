@@ -307,11 +307,12 @@ var StructGoInternal = map[string]string{
 	"WorkerResultRef":           "host settlement binding passed to AppendWorkerNotice",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 
-	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",
-	"WorkerPromoteResolution": "promote_overlay tool argument member",
-	"WorkerTaskCharter":       "task tool argument member",
-	"WorkerCancelResult":      "cancel tool response; Den renders worker events instead",
-	"OverlayRejectOutcome":    "reject_overlay tool response; Den renders worker events instead",
+	"PromoteOverlayInput":         "promote_overlay tool arguments, not an HTTP body",
+	"WorkerPromoteResolution":     "promote_overlay tool argument member",
+	"WorkerPromoteHunkResolution": "promote_overlay tool argument member",
+	"WorkerTaskCharter":           "task tool argument member",
+	"WorkerCancelResult":          "cancel tool response; Den renders worker events instead",
+	"OverlayRejectOutcome":        "reject_overlay tool response; Den renders worker events instead",
 }
 
 // Union carriers use variant-level checks because their fields span multiple schemas.

@@ -20,25 +20,25 @@ schema:
           action:
             type: string
             enum: [keep_both, keep_theirs, keep_ours, drop]
-            description: keep_both=your merged content or hunks · keep_theirs=worker · keep_ours=primary · drop=leave project path as-is
+            description: keep_both=content or hunks · keep_theirs=worker · keep_ours=primary · drop=leave project path as-is
           content:
             type: string
             description: Optional — your own merged file (overrides action)
           hunks:
             type: array
-            description: Replacements for the conflicting lines of an overlapping_edit; the worker's other changes to the file still land
+            description: Replacements for conflicting lines; the worker's other changes still land
             items:
               type: object
               additionalProperties: false
               properties:
                 start_line:
-                  description: "1-based start line in the project's file, as the conflict hunk gives it."
+                  description: "1-based start line in the project's file."
                   type: integer
                 end_line:
-                  description: "1-based last line; the start line when left out."
+                  description: "1-based last line; default start_line."
                   type: integer
                 content:
-                  description: "Replacement text for these lines; empty removes them."
+                  description: "Replacement text; empty removes the lines."
                   type: string
               required: [start_line, content]
         required: [path]
