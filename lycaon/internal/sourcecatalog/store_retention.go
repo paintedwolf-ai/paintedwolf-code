@@ -560,9 +560,9 @@ type TreeStores struct {
 	// resolveRoot overrides filepath.EvalSymlinks in tests; nil uses filepath.EvalSymlinks.
 	resolveRoot func(string) (string, error)
 	// places is the single owner of each root path's resolved physical directory.
-	places       rootPlaces
-	onPlaceMoved func(rootPath string, oldPhys, newPhys PhysicalDir)
-	Directories  *Directories
+	places          rootPlaces
+	onPlaceMoved    func(rootPath string, oldPhys, newPhys PhysicalDir)
+	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
 	sharedStructure sharedStructureCoordinator

@@ -63,11 +63,11 @@ type storeCore struct {
 	instance  uint64
 	projectID string
 	mu        storeMutex
-	root Root
+	root      Root
 	// places points to TreeStores.places, the single owner of resolved physical directories.
 	places *rootPlaces
 	file   string
-	status    TreeStatus
+	status TreeStatus
 	// loading is open while the first opener reads the store's file.
 	loading  chan struct{}
 	building bool
