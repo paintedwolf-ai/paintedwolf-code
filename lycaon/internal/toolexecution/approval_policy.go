@@ -81,7 +81,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 	if approval.Denied {
 		return ruleDenyDecision(eval, approval)
 	}
-	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
+	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval) {
 		return &platform.PolicyDecision{
 			Allowed:            false,
 			RequiresApproval:   true,

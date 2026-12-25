@@ -14,7 +14,7 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Files.StandingWriteRoots = nil
 	tc.Files.PolicyWriteGrants = nil
 	tc.Execution.ProcessReview = nil
-	tc.Files.FileChangeReview = nil
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = nil, nil
 	tc.Files.contentReviews = &contentReviews{}
 }
 
