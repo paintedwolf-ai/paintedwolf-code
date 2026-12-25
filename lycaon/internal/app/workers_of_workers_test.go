@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -62,22 +63,37 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 		})
 		testutil.FailErr(t, "create "+n.name, err)
 		n.workerID = created.WorkerID
+		filesJSON, err := json.Marshal([]string{n.path})
+		testutil.FailErr(t, "marshal files "+n.name, err)
+		resultJSON, err := json.Marshal(api.WorkerResult{
+			Status: "complete",
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus: "complete",
+				Brief:     "report from " + n.name,
+			},
+		})
+		testutil.FailErr(t, "marshal result "+n.name, err)
 		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', 'running', 'p', 'b', ?)`, n.jobID, testdbseed.DefaultProjectID, n.parentID, n.sessionID, now)
+			id, project_id, parent_session_id, child_session_id, workspace_root_id,
+			agent_type, status, prompt, brief, overlay_id, files_json, result_json, created_at
+		) VALUES (?, ?, ?, ?, 'root-vis', 'implementer', 'running', 'p', 'b', ?, ?, ?, ?)`,
+			n.jobID, testdbseed.DefaultProjectID, n.parentID, n.sessionID, "res-"+n.name, string(filesJSON), string(resultJSON), now)
 		testutil.FailErr(t, "insert job "+n.jobID, err)
 		admitRunningRound(t, recStore, n.coord, n.workerID, n.jobID)
-		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = ?, summary = ? WHERE job_id = ?`, n.ckptID, "report from "+n.name, n.jobID)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = ? WHERE job_id = ?`, n.ckptID, n.jobID)
 		testutil.FailErr(t, "update round "+n.jobID, err)
 		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (
-			id, worker_job_id, status, summary, checkpoint_id, overlay_state, created_at
-		) VALUES (?, ?, 'complete', ?, ?, 'pending', ?)`, "res-"+n.name, n.jobID, "result from "+n.name, n.ckptID, now)
+			id, worker_job_id, status, created_at
+		) VALUES (?, ?, 'complete', ?)`, "res-"+n.name, n.jobID, now)
 		testutil.FailErr(t, "insert result "+n.name, err)
 		manifests[n.ckptID] = checkpoint.Manifest{
 			CheckpointID: n.ckptID,
-			WorkspaceDir: "/project",
-			Files: []layeredfs.FileEntry{
-				{Path: n.path, Root: "/project", Change: layeredfs.ChangeModified, ExistedInBase: true},
+			Entries: []checkpoint.ManifestEntry{
+				{
+					Path: layeredfs.QualifiedPath{RootID: "root-vis", Rel: n.path},
+					Kind: layeredfs.EntryRegular,
+					Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular},
+				},
 			},
 		}
 		byName[n.name] = n
@@ -183,9 +199,11 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 
 	// Verify coordination records (workers, worker_rounds, worker_reports, worker_paths,
 	// overlay_paths) across root, middle workers, and leaf workers.
-	taskReads := worker.NewTaskReads(sqlDB)
+	services := worker.NewSQLServices(sqlDB, 2)
 	roster := appWorkerRosterSource{
+		projectID:   testdbseed.DefaultProjectID,
 		rootSession: "sess-root",
+		tasks:       services.Tasks,
 		records:     recStore,
 		namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 			var out []api.BoardWorker
@@ -201,20 +219,37 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 			return out, nil
 		},
 	}
+	mergePlanFor := func(_ context.Context, sessionID string, _ []api.WorkerTask) *api.OverlayMergePlan {
+		var entries []api.OverlayMergePlanEntry
+		for _, n := range nodes {
+			if n.parentID != sessionID {
+				continue
+			}
+			entries = append(entries, api.OverlayMergePlanEntry{
+				OverlayID:    "res-" + n.name,
+				Worker:       n.name,
+				ChangedPaths: []string{n.path},
+			})
+		}
+		return &api.OverlayMergePlan{PendingCount: len(entries), Entries: entries}
+	}
 	checkRecords := func(label, sessionID, parentID, workerID string, isWorker bool, wantNames []string) {
 		t.Helper()
 		want := map[string]bool{}
+		wantJobs := map[string]bool{}
 		for _, name := range wantNames {
 			want[byName[name].workerID] = true
+			wantJobs[byName[name].jobID] = true
 		}
 		overlaySrc := appOverlaySource{
-			rootSession:    "sess-root",
+			projectID:      testdbseed.DefaultProjectID,
 			isWorker:       isWorker,
 			workerID:       workerID,
 			childSessionID: sessionID,
-			taskReads:      taskReads,
+			tasks:          services.Tasks,
 			records:        recStore,
 			checkpoints:    stubCheckpointLoader{manifests: manifests},
+			mergePlan:      mergePlanFor,
 		}
 		readers := &recordrelations.Readers{}
 		coordinationrecords.Bind(readers, coordinationrecords.Deps{
@@ -223,9 +258,9 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 			RootSessionID:   "sess-root",
 			IsWorker:        isWorker,
 			WorkerID:        workerID,
+			VisibleRoots:    map[string]bool{"root-vis": true},
 			Workers:         roster,
 			Overlays:        overlaySrc,
-			Checkpoints:     stubCheckpointLoader{manifests: manifests},
 		})
 
 		workers, _, err := readers.Workers(ctx, recordrelations.Request{})
@@ -255,20 +290,30 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 		testutil.FailErr(t, label+" worker_reports", err)
 		gotReports := map[string]bool{}
 		for _, row := range reports {
-			gotReports[row.WorkerId] = true
+			gotReports[row.TaskId] = true
 		}
-		if len(gotReports) != len(want) {
-			t.Fatalf("%s worker_reports = %v, want %v", label, gotReports, want)
+		if len(gotReports) != len(wantJobs) {
+			t.Fatalf("%s worker_reports = %v, want %v", label, gotReports, wantJobs)
+		}
+		for jid := range wantJobs {
+			if !gotReports[jid] {
+				t.Fatalf("%s missing task %s in worker_reports", label, jid)
+			}
 		}
 
 		paths, _, err := readers.WorkerPaths(ctx, recordrelations.Request{})
 		testutil.FailErr(t, label+" worker_paths", err)
 		gotPaths := map[string]bool{}
 		for _, row := range paths {
-			gotPaths[row.WorkerId] = true
+			gotPaths[row.TaskId] = true
 		}
-		if len(gotPaths) != len(want) {
-			t.Fatalf("%s worker_paths = %v, want %v", label, gotPaths, want)
+		if len(gotPaths) != len(wantJobs) {
+			t.Fatalf("%s worker_paths = %v, want %v", label, gotPaths, wantJobs)
+		}
+		for jid := range wantJobs {
+			if !gotPaths[jid] {
+				t.Fatalf("%s missing task %s in worker_paths", label, jid)
+			}
 		}
 
 		overlays, _, err := readers.OverlayPaths(ctx, recordrelations.Request{})
@@ -279,6 +324,11 @@ func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
 		}
 		if len(gotOverlays) != len(want) {
 			t.Fatalf("%s overlay_paths = %v, want %v", label, gotOverlays, want)
+		}
+		for wid := range want {
+			if !gotOverlays[wid] {
+				t.Fatalf("%s missing worker %s in overlay_paths", label, wid)
+			}
 		}
 	}
 
