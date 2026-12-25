@@ -51,6 +51,13 @@ type FactQuery struct {
 	unread    *filefacts.Unread
 }
 
+// keepsFailures reports whether files that failed and have not changed stay
+// failed. A lookup cannot try them again. A question leaves that to the
+// background, because a parse that ran out of time would take as long each time.
+func (q Query) keepsFailures() bool {
+	return q.WarmOnly || q.facts.read != nil && !q.BackgroundWarm
+}
+
 // ReadFacts brings the rows of req's files up to date and gives read one state
 // of them. What read learned holds only when ReadFacts returns no error. The
 // admission alone decides which files those are, so directories that wait to be

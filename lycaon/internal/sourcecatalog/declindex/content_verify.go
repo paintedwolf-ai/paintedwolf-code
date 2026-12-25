@@ -37,7 +37,7 @@ type persistedRows struct {
 	stampOf func(os.FileInfo) FileStamp
 	floorOf func(*os.File) ChangeFloor
 	// keepFailures also accepts a stored failure to read or analyze a file that
-	// has not changed. A lookup that scans tries such a file again instead.
+	// has not changed. Otherwise such a file is tried again.
 	keepFailures bool
 }
 

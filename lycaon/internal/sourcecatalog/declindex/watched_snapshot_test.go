@@ -434,7 +434,8 @@ func (e *passingFailure) ExtractDeclarations(_ context.Context, rel string, _ []
 }
 
 // A failure that may pass is not settled by unchanged files: a scan tries that
-// file again and only that one, and a lookup that cannot scan says so.
+// file again and only that one. A lookup that cannot scan says so, and so does a
+// question about facts, which leaves the file to the background.
 func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
 	for _, proof := range []string{"watch", "catalog"} {
 		t.Run(proof, func(t *testing.T) {
@@ -449,9 +450,9 @@ func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
 				testutil.FailErr(t, "stat "+rel, err)
 				files = append(files, DiscoveredFile{Path: rel, Size: info.Size(), RevisionKey: FormatRevisionKey(info, mgr.stampOf(info))})
 			}
-			ask := func(warmOnly bool) DeclarationResult {
+			ask := func(way string) DeclarationResult {
 				ext.read = nil
-				req := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: ext, WarmOnly: warmOnly}
+				req := Query{ProjectID: "p", RootID: "r", RootPath: root, Scope: Scope{HumanAudience: true, IncludeHidden: true}, Extractor: ext, WarmOnly: way == "lookup", BackgroundWarm: way == "filling"}
 				if proof == "watch" {
 					req.WatchState = func(context.Context) WatchProof {
 						return WatchProof{BootID: "boot", Epoch: 1, Opened: 1, PolicyIdentity: "policy", Valid: true}
@@ -461,8 +462,13 @@ func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
 						return &stubCleanIndex{instance: 1, revision: 1, files: files}, true
 					}
 				}
+				if way == "question" || way == "filling" {
+					res, err := mgr.ReadFacts(t.Context(), "k", req, FactQuery{}, func(FactSnapshot) error { return nil })
+					testutil.FailErr(t, way, err)
+					return res
+				}
 				res, err := mgr.Enumerate(t.Context(), "k", req)
-				testutil.FailErr(t, "enumerate", err)
+				testutil.FailErr(t, way, err)
 				return res
 			}
 			check := func(step string, res DeclarationResult, open bool, rows int, read ...string) {
@@ -472,9 +478,11 @@ func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
 						step, res.Retry, res.Incomplete, res.Unscanned, len(res.Rows), ext.read, open, rows, read)
 				}
 			}
-			ask(false)
-			check("lookup without a scan", ask(true), true, 1)
-			check("scan while the cause lasts", ask(false), true, 1, "late.go")
+			ask("scan")
+			check("lookup without a scan", ask("lookup"), true, 1)
+			check("scan while the cause lasts", ask("scan"), true, 1, "late.go")
+			check("question while the cause lasts", ask("question"), true, 0)
+			check("filling while the cause lasts", ask("filling"), true, 0, "late.go")
 
 			started, release := make(chan struct{}), make(chan struct{})
 			mgr.Warm(t.Context(), Tree{Key: "k", ProjectID: "p", RootID: "r", RootPath: root}, ext, func(context.Context) {
@@ -482,14 +490,17 @@ func TestPassingFailureStaysOpenUnderAnUnchangedProof(t *testing.T) {
 				<-release
 			})
 			testutil.AwaitClosed(t, "warm worker admitted", started)
-			check("lookup during a scan", ask(true), true, 1)
+			check("lookup during a scan", ask("lookup"), true, 1)
 			close(release)
 
 			ext.gone = true
-			check("lookup before a scan", ask(true), true, 1)
-			check("scan after the cause", ask(false), false, 2, "late.go")
-			check("lookup after the scan", ask(true), false, 2)
-			check("another scan", ask(false), false, 2)
+			check("lookup before a scan", ask("lookup"), true, 1)
+			check("question before a scan", ask("question"), true, 0)
+			check("filling after the cause", ask("filling"), false, 0, "late.go")
+			check("question after it", ask("question"), false, 0)
+			check("scan after it", ask("scan"), false, 2)
+			check("lookup after the scan", ask("lookup"), false, 2)
+			check("another scan", ask("scan"), false, 2)
 		})
 	}
 }

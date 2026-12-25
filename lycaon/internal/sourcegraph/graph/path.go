@@ -184,6 +184,7 @@ func (s *Source) filesUnder(ctx context.Context, view PrefixInventory, prefix st
 // loadBound analyzes the files under a prefix and what they refer to.
 func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string, tables []string, prefix string) (relation.Snapshot, error) {
 	if facts, ok := s.view.(FactView); ok {
+		s.dropInventory()
 		var out relation.Snapshot
 		ok, err := facts.ReadFacts(ctx, relation.Question{Prefix: prefix}, func(files []File, partial bool, reader *filefacts.Reader) error {
 			s.dropSubset()

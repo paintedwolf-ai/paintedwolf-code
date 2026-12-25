@@ -526,7 +526,7 @@ type coverageSnapshot struct {
 	// bounded marks a lookup that left out the lazy directories.
 	bounded bool
 	// retry says that a file failed for a reason that may pass. Its failure is
-	// not settled, so only a lookup that cannot scan may answer from here.
+	// not settled, so only a query that keeps failures may answer from here.
 	retry bool
 }
 
@@ -554,7 +554,7 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	}
 	for _, ws := range s.coverage {
 		if ws.proof != proof || ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
-			req.Scope.Mask()&^ws.verifiedScope != 0 || ws.bounded && req.Boundary == nil || ws.retry && !req.WarmOnly {
+			req.Scope.Mask()&^ws.verifiedScope != 0 || ws.bounded && req.Boundary == nil || ws.retry && !req.keepsFailures() {
 			continue
 		}
 		if ws.complete || ws.admitsKey != "" && ws.admitsKey == req.facts.AdmitsKey {
