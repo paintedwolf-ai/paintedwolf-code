@@ -40,10 +40,7 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		return
 	}
 	p, err := s.Registry.Get(ctx, projectID)
-	if err != nil || p == nil {
-		return
-	}
-	if p.Promotion == nil {
+	if err != nil || p == nil || p.Promotion == nil {
 		return
 	}
 	quiescent, err := s.Sessions.ProjectControl.ProjectPromoteQuiescent(ctx, projectID)
@@ -68,6 +65,12 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 		return
 	}
 	slog.WarnContext(ctx, "project promotion deferred", "project_id", projectID, "err", err)
+}
+
+// SchedulePromotion tries TryRunPromotion in the background: moving a project's
+// files takes as long as its disk, and a turn or worker that ends waits for neither.
+func (s *Promotion) SchedulePromotion(ctx context.Context, projectID string) {
+	s.background.Go(ctx, func(ctx context.Context) { s.TryRunPromotion(ctx, projectID) })
 }
 
 func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (*project.Project, error) {
@@ -147,5 +150,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
+	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootAttached)
 }

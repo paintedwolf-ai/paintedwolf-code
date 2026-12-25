@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -82,12 +82,11 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 			return workspace.ErrStale
 		}
 	} else {
-		var current string
-		err := tx.QueryRowContext(ctx, investigationResult, task.ID, task.Attempt).Scan(&current)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		current, err := settledResultID(ctx, look, task)
+		if err != nil {
 			return err
 		}
-		if result != current {
+		if result != current || row.Status != string(api.WorkerStatusComplete) {
 			return workspace.ErrStale
 		}
 	}
@@ -97,14 +96,20 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	return publish()
 }
 
-// The assignment and successful attempt own settlement. Round cards are
-// optional projections and may not have been created when delivery is lost.
-// Each round keeps its own database, so a later round neither changes nor
-// contains this one. Only a rejection withdraws it.
-const investigationResult = `SELECT r.id FROM worker_results r JOIN worker_attempts a
- ON a.id=r.worker_attempt_id AND a.worker_job_id=r.worker_job_id
- WHERE r.worker_job_id=? AND r.status='complete' AND a.attempt=? AND a.status='succeeded'
- AND NOT EXISTS (SELECT 1 FROM worker_result_dispositions d WHERE d.result_id=r.id AND d.change_state='` + workerrecords.ChangeRejected + `')`
+// settledResultID finds the result that the task's own attempt completed and
+// nobody rejected. Each round keeps its own database, so a later round neither
+// changes nor contains this one.
+func settledResultID(ctx context.Context, queries *db.Queries, task api.WorkerTask) (string, error) {
+	id, err := queries.GetWorkerAttemptResultID(ctx, db.GetWorkerAttemptResultIDParams{
+		WorkerJobID: task.ID, ResultStatus: string(api.WorkerStatusComplete),
+		Attempt: int64(task.Attempt), AttemptStatus: string(db.WorkerAttemptStatusSucceeded),
+		RejectedState: workerrecords.ChangeRejected,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
 
 func (q *investigationAssignments) InvestigationTasks(ctx context.Context, project, parent string) ([]api.WorkerTask, error) {
 	if q == nil || q.store == nil {
@@ -120,9 +125,8 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 			continue
 		}
 		if t.Status == api.WorkerStatusComplete {
-			var id string
-			err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			id, err := settledResultID(ctx, q.store.queries, t)
+			if err != nil {
 				return nil, err
 			}
 			if id == "" || t.ResultHandle != "" && t.ResultHandle != id {
@@ -140,15 +144,15 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 // DatabaseAssignment projects only durable identity, without hydrating a
 // task, its evidence, or any result data in the project registry guard. An
 // empty settled job selects the child's current one.
-func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, ok bool) {
+func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, err error) {
 	if r == nil || r.store == nil {
-		return "", 0, "", false
+		return "", 0, "", nil
 	}
 	row, ok, err := r.store.databaseJob(ctx, r.store.queries, project, parent, child, settled)
 	if err != nil || !ok {
-		return "", 0, "", false
+		return "", 0, "", err
 	}
-	return row.ID, row.Attempt, api.WorkerStatus(row.Status), true
+	return row.ID, row.Attempt, api.WorkerStatus(row.Status), nil
 }
 
 // Work belongs to the child's current job. A finished round is read by its own
@@ -186,9 +190,6 @@ func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child st
 	if status != api.WorkerStatusRunning || row.ClaimToken.String == "" {
 		return false
 	}
-	if !row.LeaseExpiresAt.Valid {
-		return true
-	}
-	until, err := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
-	return err == nil && s.now().Before(until)
+	until, err := db.TimePtrFromNull(row.LeaseExpiresAt)
+	return err == nil && jobstate.LeaseHeld(until, s.now())
 }

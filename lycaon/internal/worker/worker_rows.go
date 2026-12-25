@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -298,7 +299,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 		return out, nil
 	}
 	reason, _ := r.Values["stop_reason"].(string)
-	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, workerrecords.StopReason{Text: reason, Copied: r.Copied})
+	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, workerops.StopReason{Text: reason, Copied: r.Copied})
 	if err != nil {
 		name, _ := r.Before["name"].(string)
 		return out, ToolRejectFromError("worker_cancel", name, "", err)
@@ -336,11 +337,15 @@ func (w *WorkerRows) Committed(ctx context.Context, c recordcommits.Commit, rows
 }
 
 func (w *WorkerRows) cancelStopped(ctx context.Context, c recordcommits.Commit, row recordcommits.RowResult) error {
-	worker, err := w.starts.deps.WorkerRecords.Worker(ctx, rowActor(c), row.RowID)
+	stop, err := w.starts.deps.WorkerRecords.JobStop(ctx, row.JobID)
 	if err != nil {
 		return err
 	}
-	_, err = w.stops.Cancel.CancelForSession(ctx, c.SessionID, row.JobID, worker.StopReason)
+	reason := ""
+	if stop != nil {
+		reason = stop.Reason
+	}
+	_, err = w.stops.Cancel.CancelForSession(ctx, c.SessionID, row.JobID, reason)
 	return err
 }
 

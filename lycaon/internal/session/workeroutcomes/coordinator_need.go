@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,8 +20,8 @@ type WorkerRoundFact struct {
 	WorkerRecordID    string
 	WorkerHandle      string
 	WorkerClosed      bool
-	StopRequested     bool
 	JobID             string
+	AgentType         string
 	Round             int
 	Settled           bool
 	JobStatus         api.WorkerStatus
@@ -42,6 +43,7 @@ type WorkerCoordinatorNeed struct {
 	WorkerRecordID    string
 	WorkerHandle      string
 	JobID             string
+	AgentType         string
 	Round             int
 	Status            api.WorkerSummaryStatus
 	LegStatus         string
@@ -162,6 +164,7 @@ func DeriveWorkerOutcomes(rounds []WorkerRoundFact) []WorkerCoordinatorNeed {
 			WorkerRecordID:      g.workerRecordID,
 			WorkerHandle:        g.workerHandle,
 			JobID:               strings.TrimSpace(r.JobID),
+			AgentType:           r.AgentType,
 			Round:               r.Round,
 			Status:              status,
 			LegStatus:           legStatus,
@@ -231,6 +234,18 @@ func HasSettledWorkerCompletion(rounds []WorkerRoundFact) bool {
 		}
 	}
 	return false
+}
+
+// FinishedWorkerJobs names the job of each worker whose latest round delivered
+// a complete or partial result and that has no round running or queued.
+func FinishedWorkerJobs(rounds []WorkerRoundFact) []surface.FinishedWorkerJob {
+	var out []surface.FinishedWorkerJob
+	for _, w := range DeriveWorkerOutcomes(rounds) {
+		if w.Status.IsFinished() && !w.HasUnsettledRound && w.JobID != "" {
+			out = append(out, surface.FinishedWorkerJob{JobID: w.JobID, AgentType: w.AgentType})
+		}
+	}
+	return out
 }
 
 // WorkerRoundStoppedWithWorkLeft reports whether a worker's latest round fact

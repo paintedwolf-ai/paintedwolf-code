@@ -3,6 +3,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +49,8 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	sites := map[string]bool{}
 	for rows.Next() {
 		var values [4]any
-		n := len(s.store.policy.Objects[table].Columns)
+		columns := s.store.policy.Objects[table].Columns
+		n := len(columns)
 		if n != 3 && n != 4 {
 			return errors.New("unexpected request schema")
 		}
@@ -59,15 +61,15 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		if err := rows.Scan(args...); err != nil {
 			return err
 		}
-		var text [4]string
+		text := make(map[string]string, n)
 		for i, v := range values[:n] {
 			x, ok := v.(string)
 			if !ok || x == "" || len(x) > 512 || !utf8.ValidString(x) || strings.IndexByte(x, 0) >= 0 {
 				return errors.New("invalid request field")
 			}
-			text[i] = x
+			text[columns[i].Name] = x
 		}
-		if text[0] != intent.SnapshotID {
+		if text["snapshot_id"] != intent.SnapshotID {
 			return errors.New("stale request snapshot")
 		}
 		switch table {
@@ -75,13 +77,14 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 			if intent.Rename != nil {
 				return errors.New("ambiguous rename")
 			}
-			intent.Rename = &relation.Rename{DefinitionID: text[1], NewName: text[2]}
+			intent.Rename = &relation.Rename{DefinitionID: text["definition_id"], NewName: text["new_name"]}
 		case "retarget_requests":
-			if sites[text[1]] || len(sites) >= 256 {
+			site := text["site_id"]
+			if sites[site] || len(sites) >= 256 {
 				return errors.New("duplicate or excessive retarget selection")
 			}
-			sites[text[1]] = true
-			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: text[1], ExpectedCalleeID: text[2], ReplacementID: text[3]})
+			sites[site] = true
+			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: site, ExpectedCalleeID: text["expected_callee_id"], ReplacementID: text["replacement_id"]})
 		default:
 			return errors.New("unknown request")
 		}
@@ -108,76 +111,51 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	return nil
 }
 
-type outboxRow struct{ id, payload string }
-
-func (s *workspaceStore) loadPendingOutboxRows(ctx context.Context) (pending []outboxRow, err error) {
-	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		err = errors.Join(err, rows.Close())
-	}()
-	for rows.Next() {
-		var r outboxRow
-		if scanErr := rows.Scan(&r.id, &r.payload); scanErr != nil {
-			return nil, scanErr
-		}
-		pending = append(pending, r)
-	}
-	return pending, rows.Err()
-}
-
 // Drain only after a durable commit or on a writable reopen. A crash between
 // enqueue and deletion is safe because the host deduplicates by PlanID.
 func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if s.policy.ReadOnly || s.in.Previews == nil {
 		return nil
 	}
-	pending, err := s.loadPendingOutboxRows(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range pending {
-		if err := s.deliverPreviewOutbox(ctx, r.id, r.payload); err != nil {
+	for {
+		var id, payload string
+		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid LIMIT 1").Scan(&id, &payload)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var intent relation.Intent
+		if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
+			return errors.New("invalid pending preview")
+		}
+		expected, canonical, err := intent.Outbox()
+		if err != nil {
+			return err
+		}
+		if expected != id || !bytes.Equal(canonical, []byte(payload)) {
+			return errors.New("invalid pending preview identity")
+		}
+		intent.PlanID = id
+		if err := s.leases["main"].Validate(ctx); err != nil {
+			return err
+		}
+		if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
+			return err
+		}
+		if err := s.acquireWriter(ctx); err != nil {
+			return err
+		}
+		err = s.in.Broker.Guard(ctx, []string{intent.RootID}, func() error {
+			_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
+			return err
+		})
+		s.releaseWriter()
+		if err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-func (s *workspaceStore) deliverPreviewOutbox(ctx context.Context, id, payload string) error {
-	var intent relation.Intent
-	if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
-		return errors.New("invalid pending preview")
-	}
-	expected, canonical, err := intent.Outbox()
-	if err != nil {
-		return err
-	}
-	if expected != id || !bytes.Equal(canonical, []byte(payload)) {
-		return errors.New("invalid pending preview identity")
-	}
-	intent.PlanID = id
-	if err := s.leases["main"].Validate(ctx); err != nil {
-		return err
-	}
-	if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
-		return err
-	}
-	return s.deleteOutboxRow(ctx, intent.RootID, id)
-}
-
-func (s *workspaceStore) deleteOutboxRow(ctx context.Context, rootID, id string) error {
-	if err := s.acquireWriter(ctx); err != nil {
-		return err
-	}
-	err := s.in.Broker.Guard(ctx, []string{rootID}, func() error {
-		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
-		return err
-	})
-	s.releaseWriter()
-	return err
 }
 
 func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans bool) error {

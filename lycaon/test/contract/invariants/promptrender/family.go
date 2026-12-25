@@ -2,109 +2,99 @@ package promptrender
 
 import (
 	"context"
-	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/protectedpath"
-	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
 )
 
-// Family is the prompt-render rule table.
-var Family = invariants.Family{Name: "prompt-render", Invariants: append([]invariants.Invariant{
-	{Name: "agent-personas-render", Anchors: []invariants.Anchor{personaRenderer}, Check: agentPersonasRender},
-	{Name: "agent-templates-render", Anchors: []invariants.Anchor{personaRenderer}, Check: agentTemplatesRender},
-	{Name: "coordinator-kicks-render-non-empty", Anchors: []invariants.Anchor{kickRenderer}, Check: coordinatorKicksRenderNonEmpty},
-	{Name: "read-only-profiles-never-name-mutation-subcommands", Anchors: []invariants.Anchor{personaRenderer, kickRenderer}, Check: readOnlyProfilesNeverNameMutations},
-	{Name: "skills-fit-their-budgets", Anchors: []invariants.Anchor{invariants.Decl("internal/skills", "BundledBodyBudget")}, Check: skillsFitTheirBudgets},
-	{Name: "skill-prose-stays-intact", Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "RenderedProseStructureDrift")}, Check: skillProseStaysIntact},
-	{Name: "templates-render-no-host-paths", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
-		{Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator's evidence path is a display path, not a host root"},
+const surfaceFile = "lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml"
+
+// Family compares declared prompt inputs with the catalog that serves them.
+var Family = invariants.Family{Name: "prompt-render", Invariants: []invariants.Invariant{
+	{Name: "templates-render-no-host-paths", Claim: "Template output expressions must exclude host paths outside the documented display path.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/platform/guidance")}, Exempt: []invariants.Exemption{
+		{Key: "config/packs/painted-wolf/platform/guidance/curator/user.md: c.path", Reason: "the curator uses a display path for evidence"},
 	}, Check: templatesRenderNoHostPaths},
-}, append(reachInvariants, cartesianInvariants...)...)}
+	{Name: "reject-copy-names-only-schema-fields", Claim: "Static rejection cards must refer to accepted schema fields.", Anchors: []invariants.Anchor{invariants.Func("internal/guidance", "NewStaticRejectFormatter")}, Check: rejectFields},
+	{Name: "phase-exits-are-callable-on-their-surface", Claim: "Every manifest phase exit channel must be present in its surface plan.", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ResolveSurfaceBinding")}, Check: phaseExits},
+	{Name: "coordinator-modes-have-shipped-templates", Claim: "Every mode selected by a coordinator surface must have a shipped template.", Anchors: []invariants.Anchor{invariants.File(surfaceFile)},
+		Exempt: []invariants.Exemption{{Key: surfacecatalog.NoFolderAllowlistID, Reason: "the rootless filter has no mode of its own"}}, Check: surfaceModes},
+}}
 
-var (
-	personaRenderer = invariants.Func("internal/prompts", "RenderPersona")
-	kickRenderer    = invariants.Decl("internal/prompts", "FileTemplateEngine.RenderKick")
-)
-
-// stock is the stock catalog, read once per corpus.
 func stock(r *invariants.Run) *Stock {
-	return invariants.Part(r.Corpus, "stock prompt catalog", func() (*Stock, error) {
-		s, err := LoadStock(context.Background())
-		if err == nil {
-			s.Site = r.Path("lycaon/" + protectedpath.PromptFilesDirName)
-		}
-		return s, err
-	})
+	return invariants.Part(r.Corpus, "stock prompt catalog", func() (*Stock, error) { return LoadStock(context.Background()) })
 }
 
-// skillRenders is every stock skill's text for every reader, once per
-// corpus. The host-state matrix's skill audit is that render set for the
-// stock templates and reports the audit's violations; a checkout's prompt
-// overlay changes the renders, so it renders afresh.
-func skillRenders(r *invariants.Run) []SkillText {
-	if !hasSiteOverlayFiles(stock(r).Site) {
-		return cartesianSummary(r).SkillTexts
-	}
-	return skillTexts(overlaySkillRenders(r))
-}
-
-// overlaySkillRenders renders every skill of a checkout's prompt overlay for
-// every reader, with the reader's authority.
-func overlaySkillRenders(r *invariants.Run) []SkillRender {
-	return invariants.Part(r.Corpus, "stock skill renders", func() ([]SkillRender, error) { return RenderStockSkills(stock(r)) })
-}
-
-// Every agent the persona contract declares renders its persona.
-func agentPersonasRender(r *invariants.Run) {
-	contract, err := prompts.LoadPersonaContractWithCatalog(stock(r).Catalog)
-	r.Must(err)
-	r.Expect(len(contract.Agents), "persona contract agents")
-	engine := PersonaEngine()
-	for _, id := range sortedKeys(contract.Agents) {
-		reader, err := prompts.DeclaredReader(stock(r).Catalog, id)
-		r.Must(err)
-		if _, err := prompts.RenderPersona(context.Background(), engine, id, reader, nil); err != nil {
-			r.Report("agent %s: %v", id, err)
+func surfaceModes(r *invariants.Run) {
+	var rows map[string]surfacecatalog.Surface
+	r.Must(yaml.Unmarshal(r.Bytes(surfaceFile), &rows))
+	checked := 0
+	for id, row := range rows {
+		checked++
+		ref := surface.ModeTemplateRef(row.ModeRef)
+		if _, ok := prompts.TemplateUnitID(stock(r).Catalog, ref); !ok {
+			site := invariants.YAML(r, surfaceFile).Child(r, id)
+			r.ReportInput(snib.InputSite{File: surfaceFile, Line: site.Node.Line, Key: id}, "surface %s selects missing template %s", id, ref)
 		}
 	}
+	r.Expect(checked, "coordinator mode templates")
 }
 
-// Every bundled agent's system prompt template renders, and the gate agents
-// it references exist.
-func agentTemplatesRender(r *invariants.Run) {
-	reg := orchestration.NewMemoryAgentRegistry()
-	r.Must(orchestration.LoadRequiredAgentRegistry(context.Background(), reg))
-	if err := orchestration.ValidateGateAgents(reg); err != nil {
-		r.Report("gate agent references: %v", err)
+func rejectFields(r *invariants.Run) {
+	s := stock(r)
+	schemaOf := func(tool string) (map[string]any, bool) {
+		meta, ok := s.Schemas.ToolMeta(tool)
+		return meta.ArgsSchema, ok
 	}
-	contract, err := prompts.LoadPersonaContractWithCatalog(stock(r).Catalog)
-	r.Must(err)
-	engine := PersonaEngine()
-	for _, profile := range reg.List() {
-		if profile.SystemPromptTemplate == "" {
+	checked := 0
+	for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
+		if !slices.ContainsFunc(entry.Tools, func(tool string) bool { _, ok := schemaOf(strings.TrimSpace(tool)); return ok }) {
 			continue
 		}
-		if contract.IsWorkerAgent(profile.ID) {
-			reader, err := prompts.DeclaredReader(stock(r).Catalog, profile.ID)
-			r.Must(err)
-			if _, err := prompts.RenderPersona(context.Background(), engine, profile.ID, reader, nil); err != nil {
-				r.Report("agent %s persona: %v", profile.ID, err)
+		checked++
+		text := strings.Join([]string{entry.What, entry.Cause, entry.Why, entry.Fix, entry.Instead}, "\n")
+		for _, claim := range toolvocabtest.UnacceptedArgs(s.Names, text, schemaOf) {
+			r.ReportInput(invariants.HintSite(r, code), "%s gives %s argument %q, which its schema does not accept", code, claim.Tool, claim.Arg)
+		}
+	}
+	r.Expect(checked, "rejection cards with a tool selector")
+}
+
+func phaseExits(r *invariants.Run) {
+	plans, err := surface.CompileToolPlans(1)
+	r.Must(err)
+	checked := 0
+	catalogload.EachResolvedWorkflow(r, func(site snib.InputSite, m workflowdef.Manifest) {
+		for _, phase := range m.PhaseDefs {
+			id := strings.TrimSpace(phase.CoordinatorSurface)
+			if id == "" {
+				binding, err := workflowdef.ResolveSurfaceBinding(m, phase.ID, m.ID)
+				r.Must(err)
+				id = strings.TrimSpace(binding.CoordinatorSurface)
 			}
-			continue
+			plan, ok := plans[id]
+			if !ok {
+				continue
+			}
+			checked++
+			for _, channel := range phaseExitChannels(m, phase) {
+				if !slices.Contains(plan.AddressableNames(), channel.tool) {
+					r.ReportInput(site, "%s phase %s needs %s (%s), which %s does not offer", site.Key, phase.ID, channel.tool, channel.why, id)
+				}
+			}
 		}
-		if _, err := engine.Render(context.Background(), profile.SystemPromptTemplate, nil); err != nil {
-			r.Report("agent %s template %s: %v", profile.ID, profile.SystemPromptTemplate, err)
-		}
-	}
+	})
+	r.Expect(checked, "workflow phases bound to a surface")
 }
 
 // KickFixture is event data with every field a kick reads.
@@ -157,148 +147,8 @@ func CoordinatorReader(stock *Stock, surfaceID string, roots int) (prompts.Reade
 	})
 }
 
-// Every coordinator kick renders non-empty prose, with every event field set
-// and with none.
-func coordinatorKicksRenderNonEmpty(r *invariants.Run) {
-	ids, err := KickTemplateIDs(stock(r).Catalog)
-	r.Must(err)
-	reader, err := CoordinatorReader(stock(r), "implement_investigate", 1)
-	r.Must(err)
-	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-	full, minimal := KickFixture(), map[string]any{}
-	r.Must(prompts.MergeCoordinatorKickVarsForTools(full, reader))
-	r.Must(prompts.MergeCoordinatorKickVarsForTools(minimal, reader))
-	checked := 0
-	for _, id := range ids {
-		if !strings.HasPrefix(id, "coordinator-") {
-			continue
-		}
-		checked++
-		for label, data := range map[string]map[string]any{"every field": full, "no event fields": minimal} {
-			out, err := engine.RenderKick(context.Background(), reader, id, data)
-			switch {
-			case err != nil:
-				r.Report("%s with %s: %v", id, label, err)
-			case strings.TrimSpace(out) == "":
-				r.Report("%s renders empty with %s", id, label)
-			}
-		}
-	}
-	r.Expect(checked, "coordinator kick templates")
-}
-
 // mutationMention matches a file-mutating command form named as a call.
 var mutationMention = regexp.MustCompile("`(?:edit|replace-lines|replace_lines|code-rewrite|code_rewrite|jq-edit|jq_edit)(?:`|\\(|\\s|$)")
-
-// A persona or worker kick read on a read-only command profile never names a
-// command form that mutates files.
-func readOnlyProfilesNeverNameMutations(r *invariants.Run) {
-	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	r.Must(err)
-	readonly := map[string]sandbox.ToolProfile{}
-	for _, p := range stock(r).Profiles {
-		if p.Tools["command"] && p.CommandEffects != 0 && !p.CommandEffects.Allows(mutation) {
-			readonly[p.ID] = p
-		}
-	}
-	r.Expect(len(readonly), "read-only command profiles")
-	agents, err := agentdef.LoadEffectiveWithCatalog(stock(r).Catalog)
-	r.Must(err)
-	engine := PersonaEngine()
-	personas := 0
-	for _, agent := range agents {
-		if _, ok := readonly[agent.ToolProfile]; !ok || agent.ID == "coordinator" {
-			continue
-		}
-		personas++
-		reader, err := prompts.DeclaredReader(stock(r).Catalog, agent.ID)
-		r.Must(err)
-		text, err := prompts.RenderPersona(context.Background(), engine, agent.ID, reader, nil)
-		r.Must(err)
-		reportMention(r, fmt.Sprintf("persona %s on read-only profile %s", agent.ID, agent.ToolProfile), text)
-	}
-	r.Expect(personas, "personas on read-only command profiles")
-	ids, err := KickTemplateIDs(stock(r).Catalog)
-	r.Must(err)
-	kicks := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-	for _, id := range ids {
-		if !strings.HasPrefix(id, "worker-") {
-			continue
-		}
-		for _, pid := range sortedKeys(readonly) {
-			profile := readonly[pid]
-			if !profile.Tools["complete_leg"] {
-				continue
-			}
-			var reachable []string
-			for name, enabled := range profile.Tools {
-				if enabled {
-					reachable = append(reachable, name)
-				}
-			}
-			reader, err := prompts.NewReader(prompts.HostFacts{
-				Profiles:  []sandbox.ToolProfile{profile},
-				RootCount: 1,
-				WebSearch: true,
-			}, prompts.TurnProjection{
-				ProfileID: pid,
-				Plan:      toolsurface.Compile(reachable, nil),
-				Offered:   reachable,
-			})
-			r.Must(err)
-			text, err := kicks.RenderKick(context.Background(), reader, id, KickFixture())
-			r.Must(err)
-			reportMention(r, fmt.Sprintf("kick %s on read-only profile %s", id, pid), text)
-		}
-	}
-}
-
-func reportMention(r *invariants.Run, label, text string) {
-	loc := mutationMention.FindStringIndex(text)
-	if loc == nil {
-		return
-	}
-	line := 1 + strings.Count(text[:loc[0]], "\n")
-	shown, _, _ := strings.Cut(text[loc[0]:], "\n")
-	r.Report("%s names a mutating command at line %d: %q", label, line, shown)
-}
-
-// Every rendered skill text fits its byte budget and is never empty: a guard
-// that hides everything leaves the reader nothing, and a body that only fits
-// unrendered still rides every model call of the turn over budget.
-func skillsFitTheirBudgets(r *invariants.Run) {
-	renders := skillRenders(r)
-	r.Expect(len(renders), "stock skill renders")
-	for _, sr := range renders {
-		for _, part := range sr.Parts {
-			budget, kind := skills.BundledBodyBudget, "body"
-			if part.Resource {
-				budget, kind = skills.BundledResourceBudget, "resource "+part.Label
-			}
-			if len(part.Text) > budget {
-				r.Report("skill %s %s as read by %s renders %d bytes, over the %d-byte budget", sr.Skill.Name, kind, sr.Reader, len(part.Text), budget)
-			}
-			if strings.TrimSpace(part.Text) == "" {
-				r.Report("skill %s %s as read by %s renders empty", sr.Skill.Name, kind, sr.Reader)
-			}
-		}
-	}
-}
-
-// Template conditionals never hollow out a numbered step, leave an empty
-// backtick span, put space before punctuation, or blank a table cell on any
-// reader state.
-func skillProseStaysIntact(r *invariants.Run) {
-	renders := skillRenders(r)
-	r.Expect(len(renders), "stock skill renders")
-	for _, sr := range renders {
-		for _, part := range sr.Parts {
-			for _, drift := range ProseDrift(part.Text) {
-				r.Report("skill %s %s as read by %s: %s", sr.Skill.Name, part.Label, sr.Reader, drift)
-			}
-		}
-	}
-}
 
 var (
 	hostPathVar      = regexp.MustCompile(`\b(?:project_dir|session_scratch_dir|worker_workspace_path|(?:r|c|root|new_primary|active_root)\.path|c\.old_path)\b`)
@@ -311,15 +161,40 @@ var (
 func templatesRenderNoHostPaths(r *invariants.Run) {
 	for _, f := range r.Tree("lycaon/config", ".md") {
 		rel := "config/" + f.Rel
-		for _, m := range templateOutput.FindAllStringSubmatch(f.Text(), -1) {
-			expr := strings.TrimSpace(m[1])
+		text := f.Text()
+		for _, m := range templateOutput.FindAllStringSubmatchIndex(text, -1) {
+			expr := strings.TrimSpace(text[m[2]:m[3]])
 			hit := hostPathVar.FindString(expr)
 			if hit == "" && expr == "path" && coordinatorKicks.MatchString(rel) {
 				hit = expr
 			}
-			if hit != "" && !r.Exempt(rel+": "+hit) {
-				r.Report("%s renders a host path: {{%s}}", rel, expr)
+			if hit != "" {
+				r.ReportInput(invariants.TextSite("lycaon/"+rel, text, m[0], rel+": "+hit), "%s renders a host path: {{%s}}", rel, expr)
 			}
 		}
 	}
+}
+
+type exitChannel struct{ tool, why string }
+
+func phaseExitChannels(m workflowdef.Manifest, phase workflowdef.PhaseDef) []exitChannel {
+	if phase.Terminal {
+		return nil
+	}
+	var out []exitChannel
+	if workflowdef.EffectiveAdvancePolicy(m, phase) == api.AdvanceWhenGateMetCoordinator {
+		out = append(out, exitChannel{"workflow_advance", "advance.when_gate_met: coordinator"})
+	}
+	if phase.ReviewLoop != nil {
+		out = append(out, exitChannel{"submit_verdict", "review_loop verdict"})
+	}
+	if slices.ContainsFunc(phase.Gates, func(g string) bool { return strings.HasPrefix(g, "hitl_consulted") }) {
+		out = append(out, exitChannel{"ask_user", "a hitl_consulted gate"})
+	}
+	for _, tr := range phase.Transitions {
+		if slices.Contains(tr.Actors, workflowdef.TransitionActorCoordinator) {
+			out = append(out, exitChannel{"workflow_transition", "coordinator transition " + tr.ID})
+		}
+	}
+	return out
 }

@@ -372,11 +372,11 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 	reg, err := tools.NewCatalogRegistry(schemas)
 	testutil.FailErr(t, "new catalog registry", err)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
-		Cancel:     services.Queue.Cancel,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          services.Queue.ReleaseAdmitted,
+		Cancel:           services.Queue.Cancel,
 	}
 	testutil.FailErr(t, "register production worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 		Ops:     ops,

@@ -6200,6 +6200,8 @@ type LeaveEditorDocumentRequest struct {
 type LocalDataBucketStatus struct {
 	ID      LocalDataBucketId `json:"id"`
 	Present bool              `json:"present"`
+	// Whether the host makes this content again after it is cleared. Clearing any other group loses it.
+	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
 	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
@@ -14067,6 +14069,13 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	InvestigationTransferDigestMinLength              = 64
+	InvestigationTransferDigestMaxLength              = 64
+	InvestigationTransferDestinationMinLength         = 1
+	InvestigationTransferDestinationMaxLength         = 256
+	DatabaseArchiveRequestTableMaxLength              = 256
+	DatabaseArchiveRequestDigestMaxLength             = 64
+	DatabaseArchiveRequestImageMaxLength              = 11184812
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1

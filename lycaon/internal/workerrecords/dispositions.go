@@ -280,9 +280,6 @@ func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Act
 		q = s.q.WithTx(tx)
 	}
 	w, owner, err := resultOwner(ctx, q, actor, resultID)
-	if errors.Is(err, ErrCoordinatorOnly) {
-		return ResultRef{}, ErrResultNotFound
-	}
 	if err != nil {
 		return ResultRef{}, err
 	}

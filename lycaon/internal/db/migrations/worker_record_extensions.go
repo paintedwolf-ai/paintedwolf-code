@@ -33,7 +33,7 @@ func WorkerRoundBrief() Part { return sqlPart(workerRoundBriefSQL, 0) }
 func WorkerRoundSettlement() Part { return sqlPart(workerRoundSettlementSQL, 0) }
 
 // WorkerStoppingAndBounds stores each worker's results_ahead bound and
-// worker-level stop request timestamp on the workers row.
+// stops recorded for a worker's jobs.
 func WorkerStoppingAndBounds() Part { return sqlPart(workerStoppingAndBoundsSQL, 0) }
 
 // WorkerParentGenerations adds sessions.worker_generation, a durable monotonic

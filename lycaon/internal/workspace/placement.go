@@ -153,19 +153,23 @@ func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (stri
 // nothing placed is ever unknown to the registry. A placed branch also keeps a
 // layout record under its logical address: backups retain it, and on another
 // device, where no registry names the volume, the job rebuilds from it.
-func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, jobID string, decision workerplacement.Decision) (*Binding, error) {
+func (m *Manager) createPlacedSkeleton(ctx context.Context, hold *BranchHold, logicalRoot string, layout SandboxLayout, decision workerplacement.Decision) (*Binding, error) {
+	branchRoot, jobID := hold.Root(), hold.JobID()
 	if decision.Folder != nil {
 		projectKey, _ := branchIdentity(logicalRoot)
 		if err := workerplacement.RecordBranch(ctx, m.stateRoot, decision.Folder.ID, projectKey, jobID); err != nil {
 			return nil, err
 		}
 		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
-			return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
+			return nil, errors.Join(err, forgetRemovedBranch(ctx, m.stateRoot, hold))
 		}
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
+	binding, _, err := m.createBranchSkeleton(ctx, hold, layout)
 	if err != nil {
-		return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
+		if _, statErr := os.Lstat(branchRoot); errors.Is(statErr, os.ErrNotExist) {
+			err = errors.Join(err, forgetRemovedBranch(ctx, m.stateRoot, hold))
+		}
+		return nil, err
 	}
 	return binding, nil
 }
@@ -175,8 +179,13 @@ func branchIdentity(branchRoot string) (projectKey, jobID string) {
 	return filepath.Base(filepath.Dir(branchRoot)), filepath.Base(branchRoot)
 }
 
-// forgetPlacedBranch clears what a placed branch keeps in the state folder.
-func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error {
+// forgetRemovedBranch clears what the engine keeps elsewhere about a branch of which nothing is left at
+// its place, and lets its lock files go with the hold. The branch is gone, so a caller that gave up since
+// does not stop it.
+func forgetRemovedBranch(ctx context.Context, stateRoot string, hold *BranchHold) error {
+	ctx = context.WithoutCancel(ctx)
+	branchRoot := hold.Root()
+	hold.gone = true
 	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {
 		return nil
 	}
@@ -184,8 +193,14 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		_ = os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical))
-		removeBranchLocks(logical)
+		// Someone who has this place writes a record of their own there.
+		if held, err := hold.tryAlso(ctx, logical); err != nil {
+			return err
+		} else if held {
+			if err := removeBranchRecord(logical); err != nil {
+				return err
+			}
+		}
 	}
 	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
 }

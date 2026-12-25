@@ -340,14 +340,19 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
 	if m.state != nil {
-		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
-			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
-			rc.PartialWorkers = len(names)
-			rc.PartialWorkerNames = names
+		rounds, _, err := m.state.WorkerRounds(ctx, sessionID)
+		if err != nil {
+			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load worker rounds: %w", err)
 		}
+		names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+		rc.PartialWorkers = len(names)
+		rc.PartialWorkerNames = names
 	}
 	if !sess.IsWorkerChild() {
-		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
+		paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
+		if err != nil {
+			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load landed worker changes: %w", err)
+		}
 		if len(paths) > 0 {
 			rc.PromotedPaths = paths
 		}
@@ -405,27 +410,30 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 }
 
 // Only the active phase contributes open workflow obligations.
-func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) bool {
+func (m *Service) WorkflowObligationsOpen(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || m.workflows == nil || m.frame == nil {
-		return false
+		return false, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return false
+		return false, nil
 	}
 	run, err := m.workflows.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return false
+		return false, err
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return false
+	if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess == nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	frame, err := m.frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return len(unsatisfiedFrameGateLeaves(frame)) > 0
+	return len(unsatisfiedFrameGateLeaves(frame)) > 0, nil
 }
 
 // Persisted failed leaves cover phases without runtime gate rows.

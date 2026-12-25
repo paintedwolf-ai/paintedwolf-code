@@ -82,6 +82,14 @@ func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID stri
 	})
 }
 
+func (s appWorkerRosterSource) WorkerStops(ctx context.Context, sessionID string) (map[string]*workerrecords.JobStop, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if s.records == nil || sessionID == "" {
+		return nil, nil
+	}
+	return s.records.SessionStops(ctx, sessionID)
+}
+
 func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
 		return nil, nil, nil

@@ -45,8 +45,8 @@ func TestRevisionEvidenceThroughCommand(t *testing.T) {
 		t.Fatalf("invented history: %q", got)
 	}
 	c.base = workspace{"shop.py": w["shop.py"]}
-	if got := c.query(t, delta, 0); got != "" || c.p.ParseCount() != 1 {
-		t.Fatalf("identity: %q, parses %d", got, c.p.ParseCount())
+	if got := c.query(t, delta, 0); got != "" || c.parses.Load() != 1 {
+		t.Fatalf("identity: %q, parses %d", got, c.parses.Load())
 	}
 	if got := c.query(t, "SELECT count(*),sum(before_id=after_id) FROM definition_pairs;", 0); got != "2|0\n" {
 		t.Fatalf("cross-generation identity: %q", got)
@@ -115,8 +115,8 @@ func TestChangedValuesDoNotShiftAcrossEdits(t *testing.T) {
 					t.Fatalf("misattributed value: %q expected %q", got, tc.expected)
 				}
 			}
-			if c.p.ParseCount() != 2 {
-				t.Fatalf("warm comparison parsed %d trees", c.p.ParseCount())
+			if c.parses.Load() != 2 {
+				t.Fatalf("warm comparison parsed %d trees", c.parses.Load())
 			}
 		})
 	}
@@ -167,8 +167,8 @@ ORDER BY x.kind;`
 			if lang == "vue" {
 				expected = 4
 			}
-			if c.p.ParseCount() != expected {
-				t.Fatalf("warm comparison parsed %d trees, expected %d", c.p.ParseCount(), expected)
+			if c.parses.Load() != expected {
+				t.Fatalf("warm comparison parsed %d trees, expected %d", c.parses.Load(), expected)
 			}
 		})
 	}

@@ -54,6 +54,11 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			if attemptStatus != "suspended" {
 				t.Fatalf("attempt = %s, want suspended", attemptStatus)
 			}
+			spent, _, err := queue.reads.AttemptsSpent(t.Context(), jobID)
+			testutil.FailErr(t, "count attempts", err)
+			if spent != 0 {
+				t.Fatalf("a question spent %d attempts", spent)
+			}
 			decision, _, err := decisions.Get(t.Context(), "child")
 			testutil.FailErr(t, "reload decision", err)
 			resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
@@ -70,7 +75,8 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
 	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		input, ok := results.TaskByID(held.ID)
+		input, ok, err := results.TaskByID(ctx, held.ID)
+		testutil.FailErr(t, "read worker task", err)
 		if !ok {
 			t.Fatal("worker task unavailable")
 		}

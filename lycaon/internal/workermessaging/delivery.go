@@ -154,18 +154,29 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 }
 
 // CommitMessages records read facts for the exact messages shown in an
-// answered request.
+// answered request, each as the side of the session that receives it.
 func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID string, pending []assembly.PendingMessageRead) error {
-	if d == nil || d.Records == nil || len(pending) == 0 {
+	if d == nil || d.Records == nil {
 		return nil
 	}
-	role := workerrecords.RoleCoordinator
-	if pending[0].Recipient == inject.RecipientWorker {
-		role = workerrecords.RoleWorker
+	for _, side := range []struct {
+		recipient inject.WorkerMessageRecipient
+		role      workerrecords.Role
+	}{{inject.RecipientWorker, workerrecords.RoleWorker}, {inject.RecipientCoordinator, workerrecords.RoleCoordinator}} {
+		actor := workerrecords.Actor{SessionID: sessionID, Role: side.role, PrincipalID: sessionID}
+		if err := d.commitReceived(ctx, actor, side.recipient, responseID, pending); err != nil {
+			return err
+		}
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}
+	return nil
+}
+
+func (d *Delivery) commitReceived(ctx context.Context, actor workerrecords.Actor, recipient inject.WorkerMessageRecipient, responseID string, pending []assembly.PendingMessageRead) error {
 	var outcomes workerrecords.MessageOutcomes
 	for _, item := range pending {
+		if item.Recipient != recipient {
+			continue
+		}
 		ref := workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq}
 		switch item.Outcome {
 		case assembly.MessagePresented:
@@ -188,8 +199,8 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 	return err
 }
 
-// Unread keeps the messages that a coordinator session receives and has yet to
-// read. A worker reads its instructions from its round, never by query.
+// Unread keeps the messages that sessionID receives as a coordinator and has
+// yet to read. A worker reads its instructions from its round, never by query.
 func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.CommandMessageRead) ([]api.CommandMessageRead, error) {
 	if d == nil || d.Records == nil || len(messages) == 0 {
 		return nil, nil

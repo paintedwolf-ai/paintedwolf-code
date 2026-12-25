@@ -212,13 +212,13 @@ func recordFailure(err error) error {
 	}
 }
 
-// beginRequests checks the saved-copy rule and marks the point a failed
-// statement returns to.
-func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
+// stageRequests runs a statement that may write record relations under the
+// saved-copy rule. A failed statement leaves none of its requests behind.
+func (s *session) stageRequests(p *admit.Plan, nonPersistable []string, run func() error) error {
 	if !p.HasRequestWrites() {
-		return nil
+		return run()
 	}
-	sources := nonPersistableExcludingTargets(nonPersistable, p.RequestWrites)
+	sources := slices.DeleteFunc(slices.Clone(nonPersistable), p.WritesRequests)
 	if err := s.copyState.checkRequest(p, sources); err != nil {
 		return err
 	}
@@ -231,35 +231,43 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, nil, sources)
 	})
 	s.records.BeginStatementWrite()
+	err := run()
+	s.records.SetCopyCheck(nil)
+	s.records.SetStatement(recordsql.StatementWrite{})
+	if err != nil {
+		s.records.RollbackStatementWrite()
+		return err
+	}
+	s.records.CommitStatementWrite()
 	return nil
 }
 
-// endRequests keeps a statement's requests, or drops them when it failed. It
-// returns why the statement failed.
-func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, failed error) error {
-	if !p.HasRequestWrites() {
-		return failed
+// recordSavedReads notes the saved rows a statement read from relations it may
+// write. Rows staged by the call itself are not among them.
+func (s *session) recordSavedReads(p *admit.Plan, returnsRows bool) {
+	for name, rel := range s.store.policy.WritableRecords {
+		// A write looks up its own rows, and hands none of them on.
+		if !rel.Persistable && s.records.ReadSavedRows(name) && (returnsRows || !p.WritesRequests(name)) {
+			s.copyState.RecordRead(name)
+		}
 	}
-	s.records.SetCopyCheck(nil)
-	s.records.SetStatement(recordsql.StatementWrite{})
-	switch {
-	case failed == nil:
-		s.records.CommitStatementWrite()
-	case auto:
-		return s.rollbackAfter(ctx, failed)
-	default:
-		s.records.RollbackStatementWrite()
+}
+
+// approvedRequests returns the open transaction's requests once they may be
+// applied, or nil when it has none.
+func (s *session) approvedRequests(ctx context.Context) (*recordcommits.Proposal, error) {
+	staged := s.records.StagedRequests()
+	if len(staged) == 0 {
+		return nil, nil
 	}
-	return failed
+	if refusal, refused := s.copyState.Refused(); refused {
+		return nil, classify(RecordsCopyRefused, refusal)
+	}
+	return s.store.in.Records.approved(ctx, s.store.in.OperationID, staged)
 }
 
 // commitRequests applies the requests of a transaction that changed no root.
-// SQLite has committed first, because a deferred constraint on a TEMP table can
-// still refuse the transaction.
 func (s *workspaceStore) commitRequests(ctx context.Context, proposal *recordcommits.Proposal) (*recordcommits.Record, error) {
-	if proposal == nil {
-		return nil, nil
-	}
 	record, err := s.in.Records.call.Commit(ctx, proposal)
 	return &record, err
 }
@@ -269,9 +277,6 @@ func (s *workspaceStore) prepareRequests(ctx context.Context, generation int64, 
 		return nil, nil
 	}
 	pending, err := s.in.Records.call.Prepare(ctx, proposal, s.leases["main"].RootID, generation)
-	if errors.Is(err, recordcommits.ErrUncertain) {
-		s.unsettled = err
-	}
 	return pending, recordFailure(err)
 }
 
@@ -287,17 +292,12 @@ func (s *workspaceStore) finishRequests(ctx context.Context, pending *recordcomm
 	if !committed {
 		ctx := context.WithoutCancel(ctx)
 		verdict = recordcommits.RootUnknown
-		if s.endTransaction(ctx) == nil {
+		if s.rollback(ctx) == nil {
 			// The answer stays unknown when the root cannot be read.
 			verdict, _ = rootVerdict(ctx, s.c, s.in.OperationID, generation)
 		}
 	}
 	record, err := pending.Finish(ctx, verdict)
-	if err != nil {
-		// Another commit of this operation could look like this one in the
-		// root's history, so the connection takes no more work.
-		s.unsettled = err
-	}
 	if verdict == recordcommits.RootUntouched {
 		return nil, err
 	}

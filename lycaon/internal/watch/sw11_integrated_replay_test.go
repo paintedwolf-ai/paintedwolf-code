@@ -42,7 +42,7 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 		After:          []byte("v0\n"),
 	}))
 
-	testdbseed.InsertSession(t, store.db, "worker-child-sw11", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, store.db, "worker-child-sw11", "session-1")
 	_, err := store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs
 		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES ('job-sw11', ?, 'session-1', 'worker-child-sw11', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
@@ -59,14 +59,10 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 	testutil.FailErr(t, "seed worker round", err)
 
 	decStore := sessiondecisions.NewSQL(store.db)
-	decStore.SetWatchHooks(
-		func(ctx context.Context, dec api.WorkerDecisionRequest) {
-			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "scout", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "scout", "job-sw11", "closed")
-		},
-	)
+	nameWorker(t, store, "scout", "job-sw11")
+	decStore.SetOnChanged(func(ctx context.Context, childSessionID string) {
+		testutil.FailErr(t, "tell the watches of the decision", store.RecordWorkerDecisions(ctx, childSessionID))
+	})
 	trunkAuth := Authority{
 		ProjectDir: trunkDir,
 		Roots:      []WatchRootGrant{{Label: "app", RootID: rootID, Path: trunkDir}},

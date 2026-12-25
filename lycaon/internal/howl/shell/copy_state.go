@@ -33,26 +33,19 @@ type HostRequest struct {
 }
 
 // CopyState tracks non-persistable record reads, untrusted row fetches, and
-// latched copy refusals across every connection, prepared statement, and
-// cursor of one host invocation. Request staging and settlement belong to each
-// connection's transaction and savepoints.
+// latched copy refusals across every connection and cursor of one host
+// invocation.
 type CopyState struct {
 	mu             sync.Mutex
 	nonPersistable map[string]bool
-	refused        bool
 	refusal        *CopyRefusedError
 	untrusted      bool
-	nextDiscardID  int
-	discards       map[int]func()
 }
 
 // NewCopyState creates one host-invocation copy state shared across all
 // connections and statements of that invocation.
 func NewCopyState() *CopyState {
-	return &CopyState{
-		nonPersistable: map[string]bool{},
-		discards:       map[int]func(){},
-	}
+	return &CopyState{nonPersistable: map[string]bool{}}
 }
 
 // RecordRead records relation in the invocation copy state if it is a
@@ -68,22 +61,6 @@ func (cs *CopyState) RecordRead(relation string) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	cs.nonPersistable[string(rel.Name)] = true
-}
-
-// RelationsRead returns the sorted non-persistable record relations read so
-// far in this invocation.
-func (cs *CopyState) RelationsRead() []string {
-	if cs == nil {
-		return nil
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	if len(cs.nonPersistable) == 0 {
-		return nil
-	}
-	out := slices.Collect(maps.Keys(cs.nonPersistable))
-	slices.Sort(out)
-	return out
 }
 
 // HasNonPersistable reports whether the invocation has read any
@@ -126,70 +103,56 @@ func (cs *CopyState) Refused() (*CopyRefusedError, bool) {
 	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if !cs.refused || cs.refusal == nil {
-		return nil, false
-	}
-	cp := &CopyRefusedError{
-		Relations: slices.Clone(cs.refusal.Relations),
-		Target:    cs.refusal.Target,
-	}
-	return cp, true
+	refusal := cs.latched()
+	return refusal, refusal != nil
 }
 
-// RegisterDiscard registers a callback invoked whenever a copy refusal
-// discards uncommitted work across the invocation. The returned function
-// unregisters the callback.
-func (cs *CopyState) RegisterDiscard(fn func()) func() {
-	if cs == nil || fn == nil {
-		return func() {}
+// latched returns a copy of the first refusal, or nil. The caller holds mu.
+func (cs *CopyState) latched() *CopyRefusedError {
+	if cs.refusal == nil {
+		return nil
+	}
+	return &CopyRefusedError{Relations: slices.Clone(cs.refusal.Relations), Target: cs.refusal.Target}
+}
+
+// Commit runs commit unless a copy was refused. A refusal waits for a commit
+// that has started, so nothing is saved after the refusal.
+func (cs *CopyState) Commit(commit func() error) error {
+	if cs == nil {
+		return commit()
 	}
 	cs.mu.Lock()
-	cs.nextDiscardID++
-	id := cs.nextDiscardID
-	cs.discards[id] = fn
-	cs.mu.Unlock()
-	return func() {
-		cs.mu.Lock()
-		delete(cs.discards, id)
-		cs.mu.Unlock()
+	defer cs.mu.Unlock()
+	if refusal := cs.latched(); refusal != nil {
+		return classify(RecordsCopyRefused, refusal)
 	}
+	return commit()
 }
 
 // CheckWrite enforces the saved-copy rule for a persistent write target before
 // stepping. If the invocation has read (or this statement reads) any
 // non-persistable relation, or if a prior refusal already latched, it latches
-// refusal, discards all uncommitted requests and registered staged changes,
-// and returns a typed *CopyRefusedError.
+// the refusal and returns a typed *CopyRefusedError. Each session rolls back
+// its own work: the one refused here at once, any other at its next commit.
 func (cs *CopyState) CheckWrite(target string, extraNonPersistable []string) error {
 	if cs == nil {
 		return nil
 	}
 	cs.mu.Lock()
+	defer cs.mu.Unlock()
 	for _, name := range extraNonPersistable {
 		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
 			cs.nonPersistable[string(rel.Name)] = true
 		}
 	}
-	if !cs.refused && len(cs.nonPersistable) == 0 {
-		cs.mu.Unlock()
+	if cs.refusal == nil && len(cs.nonPersistable) == 0 {
 		return nil
 	}
-	rels := slices.Collect(maps.Keys(cs.nonPersistable))
-	slices.Sort(rels)
-	cs.refused = true
-	err := &CopyRefusedError{Relations: rels, Target: target}
+	rels := slices.Sorted(maps.Keys(cs.nonPersistable))
 	if cs.refusal == nil {
 		cs.refusal = &CopyRefusedError{Relations: slices.Clone(rels), Target: target}
 	}
-	callbacks := make([]func(), 0, len(cs.discards))
-	for _, fn := range cs.discards {
-		callbacks = append(callbacks, fn)
-	}
-	cs.mu.Unlock()
-	for _, fn := range callbacks {
-		fn()
-	}
-	return err
+	return &CopyRefusedError{Relations: rels, Target: target}
 }
 
 // CopyColumnDomain classifies whether a writable host column can carry
@@ -408,7 +371,7 @@ func (cs *CopyState) checkFrozenHostRequest(frozen HostRequest, isMintedID func(
 // using the authoritative WritableColumnSpecs contract and value/ID
 // validation. Content-free writes whose values validate are permitted after a
 // protected read unless a refusal has already latched; protected, unknown, or
-// invalid writes are refused and discard all uncommitted work.
+// invalid writes are refused.
 func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, column, id string) bool, extraNonPersistable []string) error {
 	if cs == nil {
 		return nil

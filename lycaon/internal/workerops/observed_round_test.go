@@ -19,6 +19,7 @@ import (
 // part, and rounds an instruction starts after a finished one.
 type observedChain struct {
 	queue   *worker.SQLQueue
+	tasks   *worker.TaskReads
 	records *workerrecords.Store
 	svc     *workerops.Service
 	coord   workerrecords.Actor
@@ -28,14 +29,11 @@ type observedChain struct {
 
 func newObservedChain(t *testing.T) *observedChain {
 	t.Helper()
-	_, q, records, svc, coord, child, workerID := newOrderedFixture(t)
-	c := &observedChain{queue: q, records: records, svc: svc, coord: coord, child: child, worker: workerID}
+	_, services, records, svc, coord, child, workerID := newOrderedFixture(t)
+	c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 	c.admit(t, "job-1")
 	return c
 }
-
-// tasks reads the jobs c's queue holds.
-func (c *observedChain) tasks() worker.WorkerTasks { return c.svc.Reader.Jobs.(worker.WorkerTasks) }
 
 // hold queues the job of a round that is still to be admitted, as every caller
 // of the service does.
@@ -259,7 +257,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 				tc.meantime(t, c)
 				return c.hold(t, "queued")
 			})
-			job, ok := c.tasks().Get("queued")
+			job, ok := c.tasks.Get("queued")
 			if !ok {
 				t.Fatal("queued job is gone")
 			}
@@ -276,7 +274,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 			if job.Status != api.WorkerStatusCanceled {
 				t.Errorf("job = %s, want it ended", job.Status)
 			}
-			pending, err := c.tasks().ListPendingOutcomes(t.Context())
+			pending, err := c.tasks.ListPendingOutcomes(t.Context())
 			testutil.FailErr(t, "pending outcomes", err)
 			if slices.ContainsFunc(pending, func(task api.WorkerTask) bool { return task.ID == "queued" }) {
 				t.Error("the job that never began reports an outcome")

@@ -39,7 +39,7 @@ func checkProgressUntilClose(t *testing.T) {
 	}
 	for _, q := range []string{"SELECT sum(i) FROM seq", "SELECT i FROM seq"} {
 		seen := 0
-		err := meter(context.Background(), c, 12, StatementDeadline, nil, func(_ context.Context) error {
+		err := meter(context.Background(), c, 12, StatementDeadline, func(_ context.Context) error {
 			rows, err := c.QueryContext(context.Background(), series+q)
 			if err != nil {
 				return err
@@ -212,41 +212,83 @@ func TestManagedRowPreflight(t *testing.T) {
 	}
 }
 
-func TestMeterWithClockEnforcesInjectedDeadline(t *testing.T) {
+func TestMeterStopsAtItsDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := connection(t, sqlite.NewPrivateDriver())
+		testutil.FailErr(t, "apply limits", Limits(c))
+		start := time.Now()
+		err := Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+			<-ctx.Done()
+			var n int
+			return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
+		})
+		if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != StatementDeadline {
+			t.Fatalf("stopped after %v with %v, want %v after %v", waited, err, context.DeadlineExceeded, StatementDeadline)
+		}
+		checkUnmetered(t, c)
+	})
+}
+
+// A limit that passes while the work completes does not turn it into a failure:
+// its effects are there.
+func TestMeterKeepsFinishedWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := connection(t, sqlite.NewPrivateDriver())
+		testutil.FailErr(t, "finished work", Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+			_, err := c.ExecContext(ctx, "BEGIN")
+			<-ctx.Done()
+			return err
+		}))
+		checkUnmetered(t, c)
+	})
+}
+
+// aliveOnce is a context that ends right after it was first asked.
+type aliveOnce struct {
+	context.Context
+	asked bool
+}
+
+func (a *aliveOnce) Err() error {
+	if a.asked {
+		return context.Canceled
+	}
+	a.asked = true
+	return nil
+}
+
+func (*aliveOnce) Done() <-chan struct{} {
+	ended := make(chan struct{})
+	close(ended)
+	return ended
+}
+
+// Once begun, a statement that changes the connection takes effect and says so,
+// whatever becomes of its context.
+func TestChangeRunsToItsEnd(t *testing.T) {
 	c := connection(t, sqlite.NewPrivateDriver())
-	if err := Limits(c); err != nil {
-		testutil.FailErr(t, "apply limits", err)
+	for _, step := range []struct {
+		statement      string
+		open, attached bool
+	}{
+		{"ATTACH DATABASE ':memory:' AS more", false, true},
+		{"BEGIN", true, true},
+		{"SAVEPOINT a", true, true},
+		{"RELEASE a", true, true},
+		{"COMMIT", false, true},
+		{"SAVEPOINT a", true, true},
+		{"ROLLBACK", false, true},
+		{"DETACH DATABASE more", false, false},
+	} {
+		testutil.FailErr(t, step.statement, Change(&aliveOnce{Context: t.Context()}, c, step.statement))
+		var open, attached bool
+		testutil.FailErr(t, "read transaction", Access(c, func(raw Control) error { open = !raw.Autocommit(); return nil }))
+		testutil.FailErr(t, "list databases", c.QueryRowContext(t.Context(), "SELECT EXISTS(SELECT 1 FROM pragma_database_list WHERE name='more')").Scan(&attached))
+		if open != step.open || attached != step.attached {
+			t.Fatalf("after %q: transaction %t, attached %t", step.statement, open, attached)
+		}
+		if err := Change(&aliveOnce{Context: t.Context(), asked: true}, c, "BEGIN"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("statement of an ended context: %v", err)
+		}
 	}
-
-	var gotLimit time.Duration
-	stopped := false
-	err := MeterWithClock(t.Context(), c, StatementDeadline, func(limit time.Duration) (<-chan time.Time, func()) {
-		gotLimit = limit
-		ch := make(chan time.Time)
-		return ch, func() { stopped = true }
-	}, func(ctx context.Context) error {
-		var n int
-		return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
-	})
-	testutil.FailErr(t, "unfired clock query", err)
-	if gotLimit != StatementDeadline {
-		t.Fatalf("clock limit = %v, want %v", gotLimit, StatementDeadline)
-	}
-	if !stopped {
-		t.Fatal("clock timer stop was not called")
-	}
-
-	fire := make(chan time.Time, 1)
-	err = MeterWithClock(t.Context(), c, StatementDeadline, func(time.Duration) (<-chan time.Time, func()) {
-		return fire, func() {}
-	}, func(ctx context.Context) error {
-		fire <- time.Time{}
-		<-ctx.Done()
-		var n int
-		return c.QueryRowContext(ctx, "SELECT 1").Scan(&n)
-	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("fired clock err = %v, want %v", err, context.DeadlineExceeded)
-	}
-	checkUnmetered(t, c)
 }

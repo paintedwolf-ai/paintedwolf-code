@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,9 +53,6 @@ type Worker struct {
 	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
 	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
 	ResultsAhead      int64                 `json:"results_ahead"`
-	StopRequestedAt   string                `json:"stop_requested_at,omitempty"`
-	StopRequestedSeq  int64                 `json:"stop_requested_seq,omitempty"`
-	StopReason        string                `json:"stop_reason,omitempty"`
 	// TextCopied means that the worker holds text that its coordinator copied.
 	TextCopied bool   `json:"text_copied,omitempty"`
 	CreatedAt  string `json:"created_at"`
@@ -71,9 +69,8 @@ func workerFromRow(w db.Workers) Worker {
 		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
-		ResultsAhead: w.ResultsAhead, StopRequestedAt: w.StopRequestedAt.String, StopRequestedSeq: w.StopRequestedSeq.Int64, StopReason: w.StopReason,
-		TextCopied: w.TextCopied != 0,
-		CreatedAt:  w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		ResultsAhead: w.ResultsAhead, TextCopied: w.TextCopied != 0,
+		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 
@@ -214,14 +211,8 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 			return err
 		}
 	}
-	if spec.WorkflowRunID != "" {
-		owner, err := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-		if db.IsNoRows(err) || (err == nil && owner != sessionID) {
-			return ErrBindingInvalid
-		}
-		if err != nil {
-			return err
-		}
+	if err := checkRun(ctx, q, sessionID, spec.WorkflowRunID); err != nil {
+		return err
 	}
 	if spec.WorkflowWorkID == "" {
 		return nil
@@ -242,6 +233,21 @@ func checkCreateBindings(ctx context.Context, q *db.Queries, sessionID string, s
 		}
 	}
 	return nil
+}
+
+// checkRun confirms the run belongs to the session and still takes workers.
+func checkRun(ctx context.Context, q *db.Queries, sessionID, runID string) error {
+	if runID == "" {
+		return nil
+	}
+	owner, err := q.GetWorkflowRunSessionID(ctx, runID)
+	if db.IsNoRows(err) || (err == nil && owner != sessionID) {
+		return ErrBindingInvalid
+	}
+	if err != nil {
+		return err
+	}
+	return runstate.RequireOpenRun(ctx, q, runID)
 }
 
 func checkChildSession(ctx context.Context, q *db.Queries, sessionID, childSessionID string) error {
@@ -353,7 +359,7 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 	if reason == "" {
 		return CloseReceipt{}, ErrReasonRequired
 	}
-	return run(ctx, s, actor, op, db.WorkerOperationCloseWorker, []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
+	return run(ctx, s, actor, op, "close_worker", []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return CloseReceipt{}, err
@@ -378,6 +384,30 @@ func (s *Store) WithdrawPlanned(ctx context.Context, actor Actor, op Op, workerI
 	return err == nil, err
 }
 
+// WithdrawPlanned closes every worker of a run that has started no round, with
+// the queries of the caller's transaction.
+func WithdrawPlanned(ctx context.Context, q *db.Queries, runID, at string) error {
+	if err := q.DeletePlannedRunWorkerProducerDependencies(ctx, nullString(runID)); err != nil {
+		return err
+	}
+	return q.ClosePlannedRunWorkers(ctx, db.ClosePlannedRunWorkersParams{
+		ClosedAt: nullString(at), ClosedReason: CloseWithdrawn, WorkflowRunID: nullString(runID),
+	})
+}
+
+// WithdrawPlannedOfRun is WithdrawPlanned in a transaction of its own.
+func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := WithdrawPlanned(ctx, s.q.WithTx(tx), runID, s.stamp()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func closeWorker(ctx context.Context, q *db.Queries, workerID, closedBy, reason, now string) error {
 	if err := q.DeleteRoundlessWorkerProducerDependencies(ctx, workerID); err != nil {
 		return err
@@ -389,26 +419,13 @@ func closeWorker(ctx context.Context, q *db.Queries, workerID, closedBy, reason,
 	return err
 }
 
-// SettleWithdrawal closes a worker whose withdrawal its last round has now
-// settled for. Any other worker stays open.
-func SettleWithdrawal(ctx context.Context, q *db.Queries, w db.Workers, now string) error {
-	if w.StopWithdraws == 0 || w.ClosedAt.Valid {
-		return nil
-	}
-	return closeWorker(ctx, q, w.ID, w.SessionID, withdrawalReason(w.StopReason), now)
-}
-
-func withdrawalReason(reason string) string {
-	if reason = strings.TrimSpace(reason); reason != "" {
-		return reason
-	}
-	return CloseWithdrawn
-}
-
-// Self returns the worker whose child session the actor runs in.
+// Self returns the worker that the actor is.
 func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
+	}
+	if actor.Role != RoleWorker {
+		return Worker{}, ErrWorkerNotFound
 	}
 	w, err := s.q.GetWorkerByChildSession(ctx, nullString(actor.SessionID))
 	if db.IsNoRows(err) {
@@ -450,8 +467,7 @@ type ResultsAheadReceipt struct {
 }
 
 // SetResultsAhead updates a worker's results_ahead bound in any worker state.
-// It sends no message, starts and stops no round, accounts for nothing, and
-// does not clear a recorded stop request.
+// It sends no message, starts and stops no round, and accounts for nothing.
 func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerID string, resultsAhead int64) (ResultsAheadReceipt, error) {
 	if resultsAhead < 0 {
 		return ResultsAheadReceipt{}, ErrInvalidResultsAhead
@@ -481,87 +497,10 @@ func (s *Store) TextCopied(ctx context.Context, jobID string) (bool, error) {
 	return copied != 0, err
 }
 
-// StopReason is why a coordinator stops a worker. Copied means that the
-// coordinator copied the text, which the worker then holds.
-type StopReason struct {
-	Text   string
-	Copied bool
-}
-
-// RequestStop records a stop request and its reason on the worker's row and
-// returns the job ID of its unsettled round as read in the same transaction, or
-// empty when the worker currently has no unsettled round. A running round reads
-// the request before its next step and closes out; a round that no executor
-// holds is fenced here, so nothing can claim it afterwards.
-func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string, reason StopReason) (string, error) {
-	return s.requestStop(ctx, actor, workerID, reason, false)
-}
-
-// Withdraw stops a worker that has not run and closes it, at once or together
-// with the settlement of its waiting round, whose job it returns.
-func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID string, reason StopReason) (string, error) {
-	jobID, err := s.requestStop(ctx, actor, workerID, reason, true)
-	if err != nil || jobID != "" {
-		return jobID, err
-	}
-	_, err = s.Close(ctx, actor, op, workerID, withdrawalReason(reason.Text))
-	return "", err
-}
-
-func (s *Store) requestStop(ctx context.Context, actor Actor, workerID string, reason StopReason, withdraw bool) (string, error) {
-	if err := actor.check(); err != nil {
-		return "", err
-	}
-	withdraws := int64(0)
-	if withdraw {
-		withdraws = 1
-	}
-	var jobID string
-	err := s.transact(ctx, func(q *db.Queries, _ *sql.Tx) error {
-		w, err := coordinatorWorker(ctx, q, actor, workerID)
-		if err != nil {
-			return err
-		}
-		now := s.stamp()
-		text := strings.TrimSpace(reason.Text)
-		if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
-			RequestedAt: now,
-			Reason:      text,
-			Withdraws:   withdraws,
-			ID:          w.ID,
-		}); err != nil {
-			return err
-		}
-		if reason.Copied && text != "" {
-			if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
-				return err
-			}
-		}
-		round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
-		if db.IsNoRows(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		jobID = round.JobID
-		_, err = q.FenceIdleWorkerJob(ctx, db.FenceIdleWorkerJobParams{RequestedAt: nullString(now), ID: jobID})
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	return jobID, nil
-}
-
-// RequestedStop returns the reason of the coordinator's stop that the round in
-// childSessionID has yet to close out for.
-func (s *Store) RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error) {
-	reason, err = s.q.GetRequestedWorkerStop(ctx, nullString(strings.TrimSpace(childSessionID)))
-	if db.IsNoRows(err) {
-		return "", false, nil
-	}
-	return reason, err == nil, err
+// MarkTextCopied records that the worker now holds text that its coordinator copied.
+func (s *Store) MarkTextCopied(ctx context.Context, workerID string) error {
+	_, err := s.q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: s.stamp(), ID: workerID})
+	return err
 }
 
 // OpenLaneRoots lists the current lane of every open worker, for the host
@@ -622,14 +561,8 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
-		if spec.WorkflowRunID != "" {
-			owner, oErr := q.GetWorkflowRunSessionID(ctx, spec.WorkflowRunID)
-			if db.IsNoRows(oErr) || (oErr == nil && owner != w.SessionID) {
-				return Worker{}, ErrBindingInvalid
-			}
-			if oErr != nil {
-				return Worker{}, oErr
-			}
+		if err := checkRun(ctx, q, w.SessionID, spec.WorkflowRunID); err != nil {
+			return Worker{}, err
 		}
 		now := s.stamp()
 		var runID sql.NullString

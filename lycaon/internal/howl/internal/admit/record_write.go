@@ -16,6 +16,16 @@ func (p *Plan) HasRequestWrites() bool {
 	return p != nil && p.Explain == 0 && len(p.RequestWrites) > 0
 }
 
+// WritesRequests reports whether p changes the writable relation of that name.
+func (p *Plan) WritesRequests(name string) bool {
+	for o := range p.RequestWrites {
+		if o.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (a Policy) isRecordsSchema(db string) bool {
 	db = Fold(db)
 	if a.Records && db == "main" {

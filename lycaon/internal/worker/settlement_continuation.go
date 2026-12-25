@@ -131,6 +131,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
+	stop, err := workerrecords.ReadJobStop(ctx, q, jobID)
+	if err != nil {
+		return settlementOutcome{}, err
+	}
+
 	var opening workerrecords.OutstandingPage
 	var postStopCount int
 	if s.records != nil {
@@ -138,8 +143,8 @@ func (s *SQLStore) settleWorkerRoundTx(
 		if err != nil {
 			return settlementOutcome{}, err
 		}
-		if w.StopRequestedAt.Valid && w.StopRequestedSeq.Valid {
-			postStop, err := s.records.Messages.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64, 1, workerrecords.MaxFrameInstructionBytes)
+		if stop != nil {
+			postStop, err := s.records.Messages.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, stop.MessageSeq, 1, workerrecords.MaxFrameInstructionBytes)
 			if err != nil {
 				return settlementOutcome{}, err
 			}
@@ -149,13 +154,13 @@ func (s *SQLStore) settleWorkerRoundTx(
 
 	facts := workerstate.SettlementFacts{
 		JobCanceled:             settledRow.CancelRequestedAt.Valid || settledRow.Status == string(api.WorkerStatusCanceled) || result.Status == string(api.WorkerStatusCanceled),
-		JobFailed:               result.Status == string(api.WorkerSummaryStatusFailed),
+		JobFailed:               settledRow.Status == string(api.WorkerStatusFailed) || result.Status == string(api.WorkerSummaryStatusFailed),
 		Provenance:              api.WorkerResultProvenance(strings.TrimSpace(string(result.Provenance))),
 		LegStatus:               legStatus,
 		OutstandingInstructions: len(opening.Messages),
 		PostStopInstructions:    postStopCount,
 		WorkerClosed:            w.ClosedAt.Valid,
-		StopRequested:           w.StopRequestedAt.Valid,
+		StopRequested:           stop != nil,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
 		ResultsAhead:            int(w.ResultsAhead),
@@ -182,7 +187,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 
 	decision := workerstate.DecideSettlement(facts)
 	if !decision.AdmitNext || s.records == nil {
-		if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+		if err := settleRoundRow(ctx, q, db.SettleWorkerRoundByJobParams{
 			SettledAt:    db.NullString(completedAt),
 			CheckpointID: checkpointID,
 			NextRound:    sql.NullInt64{},
@@ -193,14 +198,14 @@ func (s *SQLStore) settleWorkerRoundTx(
 		}
 		// The coordinator knows how a round it stopped itself ended. A refused
 		// instruction is news to it.
-		if facts.JobCanceled && w.StoppedByCoordinator != 0 && decision.Refused == "" {
+		if facts.JobCanceled && stop != nil && stop.ByCoordinator && decision.Refused == "" {
 			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
 				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
 			}); err != nil {
 				return settlementOutcome{}, err
 			}
 		}
-		if err := workerrecords.SettleWithdrawal(ctx, q, w, completedAt); err != nil {
+		if err := workerrecords.SettleWithdrawal(ctx, q, w, stop, completedAt); err != nil {
 			return settlementOutcome{}, err
 		}
 		return settlementOutcome{nextRefused: decision.Refused}, nil
@@ -209,7 +214,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	nextJobID := NextRoundJobID(jobID)
 	expectedOrdinal := w.NextRoundOrdinal
 
-	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+	if err := settleRoundRow(ctx, q, db.SettleWorkerRoundByJobParams{
 		SettledAt:    db.NullString(completedAt),
 		CheckpointID: checkpointID,
 		NextRound:    sql.NullInt64{Int64: expectedOrdinal, Valid: true},
@@ -249,6 +254,15 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 	return settlementOutcome{nextJobID: nextJobID, nextRound: receipt.Ordinal}, nil
+}
+
+// settleRoundRow settles the round that settlement just read in its transaction.
+func settleRoundRow(ctx context.Context, q *db.Queries, params db.SettleWorkerRoundByJobParams) error {
+	n, err := q.SettleWorkerRoundByJob(ctx, params)
+	if err == nil && n != 1 {
+		err = fmt.Errorf("round of worker job %s was already settled", params.JobID)
+	}
+	return err
 }
 
 func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.WorkerTask {

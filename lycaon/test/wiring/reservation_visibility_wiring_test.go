@@ -104,7 +104,8 @@ func TestHandoffReserveVisibleOnPackBoardAndPeerLegWiring(t *testing.T) {
 		t.Fatalf("pack_board missing reservation: %q", out)
 	}
 
-	peer := h.Sessions.Manager.Workers.Workspaces.PeerReservations(ctx, childB.ID)
+	peer, err := h.Sessions.Manager.Workers.Workspaces.PeerReservations(workercontext.WithJob(ctx, f.jobB), childB.ID)
+	testutil.FailErr(t, "peer reservations", err)
 	if len(peer) != 1 || peer[0].Path != reservedPath {
 		t.Fatalf("peer reservations = %+v", peer)
 	}

@@ -3,9 +3,12 @@ package loopwake
 import (
 	"context"
 	"strings"
+	"testing"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,4 +60,15 @@ func waitLeaseOpenForTest(l *Waits, sessionID string) bool {
 func evaluateForTest(l *Admission, ctx context.Context, sessionID string, wake anchor.ID) (allow bool, busy bool) {
 	state, reason, _ := l.decision(ctx, sessionID, dispatchWake)
 	return state == "" || reason == api.WakeReasonPromptActive, reason == api.WakeReasonPromptActive
+}
+
+// takeEndedWaits is a session's next turn opening with its ended waits.
+func takeEndedWaits(t *testing.T, loop *LoopEngine, sessionID string) []awaitstore.Condition {
+	t.Helper()
+	var ended []awaitstore.Condition
+	testutil.FailErr(t, "deliver ended waits", loop.Deliveries.DeliverEndedWaits(t.Context(), sessionID, func(wait EndedWait) error {
+		ended = append(ended, wait.Condition)
+		return nil
+	}))
+	return ended
 }

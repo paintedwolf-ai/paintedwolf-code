@@ -29,9 +29,6 @@ type Plan struct {
 	Explain int
 	Reads   map[Object]map[string]bool
 	Writes  map[Object]bool
-	// Records holds the reads that are of the host's record relations. A user's
-	// own table of the same name is not among them.
-	Records map[Object]recordrelations.Relation
 	// ThroughView holds the objects a view read on the statement's behalf.
 	ThroughView        map[Object]bool
 	RequestWrites      map[Object]bool
@@ -150,6 +147,27 @@ func (a Policy) Object(db, name string) schema.Object {
 	return root
 }
 
+// Record returns the record relation that schema db serves as name. A table
+// someone saved under a relation's name is not one.
+func (a Policy) Record(db, name string) (recordrelations.Relation, bool) {
+	name = Fold(name)
+	if a.Object(Fold(db), name).Kind != schema.Record {
+		return recordrelations.Relation{}, false
+	}
+	return recordrelations.Lookup(name)
+}
+
+// MayRead decides whether the actor may read what schema db holds as name.
+func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableError) {
+	if a.Reach == nil || db == "temp" || db == schema.CatalogSchema {
+		return true, nil
+	}
+	if _, ok := a.Record(db, name); ok {
+		return a.Reach.CanReadObject(Fold(name), !a.Sourceless[db])
+	}
+	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
+}
+
 // Reserved reports a name saved and TEMP objects may not take. The records
 // database holds no saved work, so its own relation names stay free elsewhere.
 func (a Policy) Reserved(name string) bool {
@@ -172,7 +190,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		return nil, errors.New("invalid statement length")
 	}
 	verb := strings.ToUpper(tokens[0])
-	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, ThroughView: map[Object]bool{}, Records: map[Object]recordrelations.Relation{}, actions: map[Action]bool{}}
+	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, ThroughView: map[Object]bool{}, actions: map[Action]bool{}}
 	switch verb {
 	case "CREATE", "ALTER", "DROP":
 		p.DDL = true
@@ -199,7 +217,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
-			if code == sqlite.AuthRead && db == "" && !a.metadata {
+			if db == "" && !a.metadata && (code == sqlite.AuthRead || code == sqlite.AuthPragma) {
 				unqualified = append(unqualified, action)
 				p.actions[action] = true
 				return sqlite.AuthorizerOK
@@ -261,11 +279,6 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	}
 	if err := a.readUnqualified(ctx, c, p, unqualified); err != nil {
 		return nil, err
-	}
-	for o := range p.Reads {
-		if a.Object(o.DB, o.Name).Kind == schema.Record {
-			p.Records[o], _ = recordrelations.Lookup(o.Name)
-		}
 	}
 	return p, nil
 }
@@ -483,9 +496,6 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 			return nil
 		}
 		target = y
-		if db == "" {
-			db = "main"
-		}
 	default:
 		return nil
 	}
@@ -495,7 +505,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	if !a.Schemas[db] {
 		return nil
 	}
-	if allowed, err := a.Reach.CanReadObject(target, !a.Sourceless[db]); !allowed {
+	if allowed, err := a.MayRead(db, target); !allowed {
 		return err
 	}
 	return nil

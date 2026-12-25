@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,11 +221,14 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if s.afterBranchCreated != nil {
 		s.afterBranchCreated(viewID, binding.Root)
 	}
+	// A branch is given back before it is evicted: an eviction waits for its preparation to end.
 	if closed, err := s.isClosed(ctx, req.Actor, req.WorkerID); err != nil {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
+		releasePrep()
+		s.evict(ctx, binding.Root)
 		return Binding{}, err
 	} else if closed {
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
+		releasePrep()
+		s.evict(ctx, binding.Root)
 		return Binding{}, ErrClosed
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
@@ -232,12 +236,21 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}); err != nil {
 		return Binding{}, err
 	}
+	releasePrep()
 	if hadLane && previous.Root != "" && previous.Root != binding.Root {
-		// Retention refuses a branch that holds the only copy of a result
-		// or unsettled work; the lane has already moved on either way.
-		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), previous.Root)
+		s.evict(ctx, previous.Root)
 	}
 	return Binding{Root: binding.Root, Generation: generation, Action: sel.Action}, nil
+}
+
+// evict offers a branch the lane left to retention. A branch whose checkpoint
+// does not have everything in its tree is refused and stays; reconciliation
+// moves that work to the recovery folder before it removes the branch.
+func (s *Service) evict(ctx context.Context, root string) {
+	err := s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), root)
+	if err != nil {
+		slog.InfoContext(ctx, "earlier worker workspace stays", "path", root, "reason", err)
+	}
 }
 
 // current reads the worker's recorded lane binding.

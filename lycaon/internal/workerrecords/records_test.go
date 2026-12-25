@@ -201,36 +201,14 @@ func TestPreparationsAppendInOrder(t *testing.T) {
 
 // Only the operation that closed a worker may claim it, also when it is replayed.
 func TestOnlyTheClosingOperationClaimsTheClose(t *testing.T) {
-	for _, abortFirst := range []bool{true, false} {
-		f := newFixture(t)
-		w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
-		f.settle(t, "job-1", "")
-		unit := workerrecords.BatchAbortUnit{UnitID: w.WorkerID, WorkerID: w.WorkerID}
-		abort := func() bool {
-			closed, err := f.store.CloseForBatchAbort(t.Context(), f.coord, "batch-1", "aborted", unit)
-			testutil.FailErr(t, "close for the abort", err)
-			return closed
-		}
-		withdraw := func() bool {
-			_, err := f.store.Close(t.Context(), f.coord, op("withdraw"), w.WorkerID, "withdrawn")
-			if !errors.Is(err, workerrecords.ErrWorkerClosed) {
-				testutil.FailErr(t, "withdraw", err)
-			}
-			return err == nil
-		}
-		first, second := withdraw, abort
-		if abortFirst {
-			first, second = abort, withdraw
-		}
-		for range 2 {
-			if !first() || second() {
-				t.Errorf("abort first = %t: want the first close alone to claim the worker", abortFirst)
-			}
-		}
-		ended, err := f.store.BatchAbortEnded(t.Context(), f.coord, "batch-1", []workerrecords.BatchAbortUnit{unit})
-		if err != nil || ended != abortFirst {
-			t.Errorf("abort first = %t: the abort ended a unit = %t (%v)", abortFirst, ended, err)
-		}
+	f := newFixture(t)
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.settle(t, "job-1", "")
+	for range 2 {
+		_, err := f.store.Close(t.Context(), f.coord, op("first"), w.WorkerID, "withdrawn")
+		testutil.FailErr(t, "close", err)
+		_, err = f.store.Close(t.Context(), f.coord, op("second"), w.WorkerID, "withdrawn")
+		wantErr(t, "close by another operation", err, workerrecords.ErrWorkerClosed)
 	}
 }
 

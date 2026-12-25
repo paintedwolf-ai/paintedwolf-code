@@ -724,8 +724,8 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiR
 	}
 
 	merge := &MergeService{
-		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
-		Sessions: q.reads, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
+		Queue: services.Tasks, Branches: q.Branches, Store: services.Promotions,
+		Sessions: services.Tasks, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
 	}
 	return &retainedLaneFixture{
 		source: source, extraRoot: extraRoot, roots: roots, db: sqlDB, queue: q,
@@ -774,11 +774,8 @@ func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) 
 	return done
 }
 
-func (f *retainedLaneFixture) restartEngine(t *testing.T, branchRoot string) {
+func (f *retainedLaneFixture) restartEngine(t *testing.T) {
 	t.Helper()
-	if branchRoot != "" {
-		f.manager.DropInMemoryViewState(branchRoot)
-	}
 	nextMgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, err := nextMgr.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "recover worker views after restart", err)
@@ -984,9 +981,7 @@ func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 
 	stop := func(jobID string) *api.WorkerTask {
 		t.Helper()
-		result, err := cancellationResultForJob(t.Context(), f.queue.reads, jobID, "", ChangeReportDeps{})
-		testutil.FailErr(t, "report "+jobID, err)
-		testutil.FailErr(t, "stop "+jobID, f.queue.FinishCanceled(t.Context(), jobID, result))
+		testutil.FailErr(t, "stop "+jobID, f.queue.FinishCanceled(t.Context(), jobID, nil))
 		testutil.FailErr(t, "deliver outcome "+jobID, f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 		stopped, ok := f.queue.reads.Get(jobID)
 		if !ok {

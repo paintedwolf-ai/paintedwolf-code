@@ -113,6 +113,17 @@ func (e *LocalWorkerExecutor) SetPhaseTouchPaths(src session.WorkerPhaseTouchPat
 	}
 }
 
+var parkedResult = api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}
+
+// isWaiting reports whether the job's session waits on something.
+func (e *LocalWorkerExecutor) isWaiting(ctx context.Context, jobID, sessionID string) (bool, error) {
+	if e.Waits == nil || sessionID == "" {
+		return false, nil
+	}
+	lease, armed, err := e.Waits.ForSession(ctx, sessionID)
+	return armed && lease.WorkerJobID == jobID, err
+}
+
 func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error) {
 	if e.Sessions == nil {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("session manager not configured")}
@@ -131,6 +142,10 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	agentType := strings.TrimSpace(task.AgentType)
 	if agentType == "" {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing agent_type")}
+	}
+	// An attempt that ended before its job was parked leaves the wait open.
+	if parked, err := e.isWaiting(ctx, task.ID, task.ChildSessionID); err != nil || parked {
+		return parkedResult, err
 	}
 	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
 	if err != nil {
@@ -188,28 +203,26 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 			return e.Waits.MarkResumeDelivered(ctx, waitLeaseID)
 		})
 	} else {
-		promptText := ""
+		assignment, delivered := "", false
 		if reused {
-			promptText, err = e.assignmentForReusedChild(ctx, child.ID, task.ID, prompt)
+			assignment, delivered, err = e.resumeReusedChild(ctx, child.ID, task.ID, prompt)
 			if err != nil {
 				return api.WorkerResult{}, err
 			}
 		}
-		if isContinuation {
-			turn, err = e.Prompts.PromptWorkerContinuation(ctx, child.ID, task.ID, promptText)
-		} else {
-			turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, promptText)
+		switch {
+		case delivered:
+		case isContinuation:
+			turn, err = e.Prompts.PromptWorkerContinuation(ctx, child.ID, task.ID, assignment)
+		default:
+			turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, assignment)
 		}
 	}
 	if err != nil {
 		return api.WorkerResult{}, err
 	}
-	if e.Waits != nil {
-		if _, active, waitErr := e.Waits.ForSession(ctx, child.ID); waitErr != nil {
-			return api.WorkerResult{}, waitErr
-		} else if active {
-			return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
-		}
+	if parked, err := e.isWaiting(ctx, task.ID, child.ID); err != nil || parked {
+		return parkedResult, err
 	}
 
 	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
@@ -258,21 +271,27 @@ func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobI
 	return e.SettlementRounds.SettlementRoundStartedBy(ctx, jobID)
 }
 
+// resumeReusedChild reads what a job claimed again still needs. A job whose
+// report was accepted needs no turn: delivered is true and it only settles.
+//
 // Retries reuse the job's persisted assignment or continuation entry, found by its declared kind.
 // A row released builds wrote carries no kind and reads as an ordinary user
 // row, which never stands in for the assignment: the host sends the job's own
 // assignment again rather than trust an undeclared row.
-func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
+func (e *LocalWorkerExecutor) resumeReusedChild(ctx context.Context, childID, jobID, prompt string) (assignment string, delivered bool, err error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
-		return "", fmt.Errorf("read worker assignment history: %w", err)
+		return "", false, fmt.Errorf("read worker job history: %w", err)
+	}
+	if _, _, accepted := workercompletion.AcceptedWorkerReport(messages, jobID); accepted {
+		return "", true, nil
 	}
 	for _, message := range messages {
 		if message.Kind == api.MessageKindWorkerAssignment || message.Kind == api.MessageKindWorkerContinuation {
-			return "", nil
+			return "", false, nil
 		}
 	}
-	return prompt, nil
+	return prompt, false, nil
 }
 
 func (e *LocalWorkerExecutor) workerFinalizeOpts(

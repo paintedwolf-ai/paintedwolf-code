@@ -147,24 +147,6 @@ func (o *WorkflowObligation) ExplainFullPass(ctx context.Context, run *api.Workf
 	return &api.WorkflowExplainFullPass{AssessmentID: passes[0].ID, ProjectID: projectID}, nil
 }
 
-// VerifyPassProofs evaluates whether a set of per-root host proofs satisfies
-// the project-wide scan gate for passID against the durable frozen pass record.
-func (o *WorkflowObligation) VerifyPassProofs(ctx context.Context, passID string, proofs []PassProof, expected GateExpectation) error {
-	if o == nil || o.Passes == nil {
-		return &GateProofError{Reason: "pass_store_unavailable"}
-	}
-	passes, err := o.Passes.ListAllPasses(ctx)
-	if err != nil {
-		return err
-	}
-	for _, p := range passes {
-		if p.PassID == strings.TrimSpace(passID) {
-			return VerifyProjectWideGate(p, proofs, expected)
-		}
-	}
-	return &GateProofError{Reason: "pass_not_found"}
-}
-
 // Status reports bound scan coverage or evaluates deltas since the run began.
 func (o *WorkflowObligation) Status(ctx context.Context, workflowRunID, phase string) (api.WorkflowRunObligation, error) {
 	out := api.WorkflowRunObligation{Kind: WorkflowObligationKind}

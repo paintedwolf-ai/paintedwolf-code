@@ -29,7 +29,7 @@ func TestPromptWorkerContinuationUsesHostSignal(t *testing.T) {
 			seen = append(seen, in)
 			return &promptresult.Result{MessageID: "m1"}, nil
 		}, nil, func(context.Context, string) bool { return true },
-		func(context.Context, string) bool { return false })
+		func(context.Context, string) (bool, error) { return false, nil })
 
 	_, err = svc.PromptWorkerContinuation(t.Context(), sess.ID, "job-2", "continuation opening")
 	testutil.FailErr(t, "prompt continuation with text", err)

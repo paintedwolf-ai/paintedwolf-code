@@ -46,6 +46,7 @@ type SQLQueue struct {
 	cancelReports     ChangeReportDeps
 	runnable          *wakeSignal
 	outcomes          *wakeSignal
+	waitLoop          WaitLoop
 	changes           *jobChanges
 }
 

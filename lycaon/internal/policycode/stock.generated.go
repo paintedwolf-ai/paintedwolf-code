@@ -124,6 +124,7 @@ var stock = map[string]Code{
 	"COMMAND_RECORDS_FILTER_REQUIRED":                  {"COMMAND_RECORDS_FILTER_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_RECORDS_NOT_AVAILABLE":                    {"COMMAND_RECORDS_NOT_AVAILABLE", api.ToolResultUiVisibilityBenign},
 	"COMMAND_RECORDS_READ_ONLY":                        {"COMMAND_RECORDS_READ_ONLY", api.ToolResultUiVisibilityBenign},
+	"COMMAND_RECORDS_VERSION_UNREADABLE":               {"COMMAND_RECORDS_VERSION_UNREADABLE", api.ToolResultUiVisibilityBenign},
 	"COMMAND_REDIRECTION_UNSUPPORTED":                  {"COMMAND_REDIRECTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_REVISION_CONFLICT":                        {"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign},
 	"COMMAND_SCRATCH_OPERAND_RETIRED":                  {"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign},

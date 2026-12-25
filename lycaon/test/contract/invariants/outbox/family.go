@@ -9,9 +9,9 @@ import (
 // Family is the outbox-closure rule table: every durable transition that
 // carries an event is enqueued inside the transaction that makes it durable.
 var Family = invariants.Family{Name: "outbox-closure", Invariants: []invariants.Invariant{
-	{Name: "mutators-announce-their-transition", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
-	{Name: "enqueues-take-a-mutation-transaction", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
-	{Name: "outbox-bearing-stores-are-wired", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
+	{Name: "mutators-announce-their-transition", Claim: "Every event table mutation announces the transition in the transaction making it durable.", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
+	{Name: "enqueues-take-a-mutation-transaction", Claim: "EnqueueTx receives a transaction held by its enclosing mutation.", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
+	{Name: "outbox-bearing-stores-are-wired", Claim: "The application wires each concrete store that declares an outbox setter.", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},
 }}
 
 var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
@@ -25,7 +25,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
 	{Key: "internal/workerrecords/workers.go:SetCharter", Reason: "changes a worker's charter, which no event payload carries"},
 	{Key: "internal/workerrecords/workers.go:SetResultsAhead", Reason: "changes how many results a worker may deliver ahead; the roster reads worker records on each request and no event payload carries the setting"},
-	{Key: "internal/workerrecords/workers.go:requestStop", Reason: "records the stop that keeps a worker from starting another round; the round's job announces its own cancellation"},
+	{Key: "internal/workerrecords/stops.go:requestStop", Reason: "records the stop that keeps a worker from starting another round; the round's job announces its own cancellation"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
@@ -100,9 +100,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
 
 	// Worker and workflow internal receipts and leases.
-	{Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
-	{Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "fences a job's claims and outcomes before its runtime stops; the job announces when cancellation settles"},
 	{Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "prepares an internal replay/recovery receipt; the workflow transition announces atomically when the verdict commits"},
 	{Key: "internal/workflow/persistence/verdicts.go:MarkVerdictEvidencePublished", Reason: "marks the internal accepted receipt's evidence delivery; the verdict commit already announced the run projection"},
 	{Key: "internal/workflow/persistence/verdicts.go:ResolveVerdictOperationDiverged", Reason: "terminally resolves an internal recovery receipt without changing the run; diagnostic recovery state is not a workflow wire transition"},
@@ -121,18 +119,19 @@ func mutatorsAnnounceTheirTransition(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	silent := scan.silentMutators()
 	for _, key := range sortedKeys(silent) {
-		if !r.Exempt(key) {
-			r.Report("%s writes %s and announces nothing; enqueue the transition with EnqueueTx in the transaction that makes it durable", key, scan.describeTables(silent[key]))
-		}
+		fn := silent[key]
+		r.ReportAt(fn.pos, key, "%s writes %s and announces nothing; enqueue the transition in the transaction that makes it durable", key, scan.describeTables(fn.tableNames(scan.eventTables)))
 	}
 }
 
+// This lexical check follows the transaction binding up to each enqueue.
+// It does not analyze control flow or prove that the transaction is still open.
 func enqueuesTakeAMutationTransaction(r *invariants.Run) {
 	scan := scanOf(r, lycaonOutbox)
 	r.Expect(len(scan.enqueueSites), "EnqueueTx call sites")
 	for _, site := range scan.enqueueSites {
 		if !site.heldTx {
-			r.Report("%s: enqueues through %s, not a transaction the function holds", site.where, site.arg)
+			r.ReportAt(site.pos, site.key, "enqueue uses %s outside the transaction held by this function", site.arg)
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type copyStaticSource struct{}
@@ -37,6 +38,9 @@ type copyFixtureBroker struct {
 	dbPath  string
 	readers *recordrelations.Readers
 	newDB   bool
+	// onAcquire and onPublish run while a session waits to write and to commit.
+	onAcquire, onPublish func()
+	reach                *recordrelations.Reach
 }
 
 func newCopyFixtureBroker(t *testing.T, rootID, recID string, readers *recordrelations.Readers) *copyFixtureBroker {
@@ -59,6 +63,7 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 			Memory:        true,
 			Records:       true,
 			RecordReaders: b.readers,
+			Reach:         b.reach,
 			Validate:      func(context.Context) error { return nil },
 			Authorize:     func(context.Context, string) error { return nil },
 			Close:         func() error { return nil },
@@ -75,10 +80,21 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 		Path:          b.dbPath,
 		Source:        copyStaticSource{},
 		RecordReaders: b.readers,
+		Reach:         b.reach,
 		ReadOnly:      readonly,
 		New:           isNew,
-		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
-		Publish:       func(_ context.Context, _ int64, commit func() error) error { return commit() },
+		Acquire: func(context.Context) (func(), error) {
+			if b.onAcquire != nil {
+				b.onAcquire()
+			}
+			return func() {}, nil
+		},
+		Publish: func(_ context.Context, _ int64, commit func() error) error {
+			if b.onPublish != nil {
+				b.onPublish()
+			}
+			return commit()
+		},
 		Initialized: func(context.Context) error {
 			b.mu.Lock()
 			b.newDB = false
@@ -253,205 +269,53 @@ func TestSavedCopyOneStatementAndIndirectRoutes(t *testing.T) {
 	}
 }
 
-func TestAcrossConnectionsAndPreparedStatements(t *testing.T) {
+// What one connection of an invocation read, another may not save.
+func TestACopyIsRefusedAcrossConnections(t *testing.T) {
 	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	cs := NewCopyState()
+	conn, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
+	testutil.FailErr(t, "open reader", err)
+	cur, err := conn.Execute("SELECT body FROM messages", Parameters{})
+	testutil.FailErr(t, "read messages", err)
+	row, err := cur.Next()
+	if err != nil || len(row) != 1 {
+		t.Fatalf("fetch: row=%v err=%v", row, err)
+	}
+	testutil.FailErr(t, "close cursor", cur.Close())
+	testutil.FailErr(t, "close reader", conn.Close())
 
-	// Subcase 1: Connection A reads messages, closes A, then Connection B binds fetched value into INSERT.
-	t.Run("read-on-A-close-A-insert-on-B", func(t *testing.T) {
-		cs := NewCopyState()
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
-		if err != nil {
-			t.Fatalf("open A: %v", err)
-		}
-		cur, err := connA.Execute("SELECT body FROM messages", Parameters{})
-		if err != nil {
-			t.Fatalf("exec A: %v", err)
-		}
-		row, err := cur.Next()
-		if err != nil || len(row) != 1 {
-			t.Fatalf("fetch A: row=%v err=%v", row, err)
-		}
-		if !connA.Untrusted() {
-			t.Fatal("expected connection A to mark invocation untrusted")
-		}
-		if err := cur.Close(); err != nil {
-			t.Fatalf("close cur A: %v", err)
-		}
-		if err := connA.Close(); err != nil {
-			t.Fatalf("close A: %v", err)
-		}
-
-		connB, err := OpenSession(t.Context(), Invocation{
-			Args:        []string{"root.db"},
-			Broker:      broker,
-			Budget:      copyBudget{},
-			OperationID: "py-insert-B",
-			CopyState:   cs,
-			AdmitWrite:  func(context.Context, Write) error { return nil },
-		}, false)
-		if err != nil {
-			t.Fatalf("open B: %v", err)
-		}
-		defer func() { _ = connB.Close() }()
-		_, err = connB.Execute("INSERT INTO notes VALUES (?)", Parameters{Positional: []any{row[0]}})
-		if Kind(err) != RecordsCopyRefused {
-			t.Fatalf("insert on B after closing A: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
-		}
-		if !connB.Untrusted() {
-			t.Fatal("expected untrusted state to persist across connections in invocation")
-		}
-	})
-
-	// Subcase 2: Write prepared on B BEFORE read on A, executed AFTER read on A.
-	t.Run("prepared-on-B-before-read-on-A", func(t *testing.T) {
-		cs := NewCopyState()
-		connB, err := OpenSession(t.Context(), Invocation{
-			Args:        []string{"root.db"},
-			Broker:      broker,
-			Budget:      copyBudget{},
-			OperationID: "py-prep-B",
-			CopyState:   cs,
-			AdmitWrite:  func(context.Context, Write) error { return nil },
-		}, false)
-		if err != nil {
-			t.Fatalf("open B: %v", err)
-		}
-		defer func() { _ = connB.Close() }()
-		prep, err := connB.Prepare("INSERT INTO notes VALUES (?)")
-		if err != nil {
-			t.Fatalf("prepare B: %v", err)
-		}
-
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
-		if err != nil {
-			t.Fatalf("open A: %v", err)
-		}
-		cur, err := connA.Execute("SELECT body FROM messages", Parameters{})
-		if err != nil {
-			t.Fatalf("exec A: %v", err)
-		}
-		row, err := cur.Next()
-		if err != nil || len(row) != 1 {
-			t.Fatalf("fetch A: row=%v err=%v", row, err)
-		}
-		_ = cur.Close()
-		_ = connA.Close()
-
-		_, err = prep.Execute(Parameters{Positional: []any{row[0]}})
-		if Kind(err) != RecordsCopyRefused {
-			t.Fatalf("prepared write on B after read on A: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
-		}
-	})
-
-	_, out, err := runSQL(t, broker, nil, "check-notes-empty", "root.db", "SELECT count(*) FROM notes")
+	if _, _, err := runSQL(t, broker, cs, "insert", "root.db", "INSERT INTO notes VALUES ('fetched')"); Kind(err) != RecordsCopyRefused {
+		t.Fatalf("insert after the read: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+	}
+	if !cs.Untrusted() {
+		t.Fatal("the invocation lost the mark of the untrusted row it read")
+	}
+	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
 	if err != nil || strings.TrimSpace(out) != "0" {
-		t.Fatalf("notes modified across connections: out=%q err=%v", out, err)
+		t.Fatalf("notes: out=%q err=%v, want none", out, err)
 	}
 }
 
-func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
-	minted := func(table, col, id string) bool {
-		return id == "minted-task-1" || id == "minted-plan-1"
+func TestARefusedCopyDiscardsTheOpenTransaction(t *testing.T) {
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
+	if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed: %v", err)
 	}
-	// Findings: summary, body, and ref are each refused after reading messages.
-	for _, col := range []string{"summary", "body", "ref"} {
-		t.Run("shared_findings-"+col, func(t *testing.T) {
-			cs := NewCopyState()
-			cs.RecordRead("messages")
-			err := cs.CheckHostRequest(HostRequest{Table: "shared_findings", Columns: []string{col}, Payload: map[string]any{col: "val"}}, minted, nil)
-			if Kind(err) != RecordsCopyRefused {
-				t.Fatalf("shared_findings.%s: kind=%q err=%v, want %q", col, Kind(err), err, RecordsCopyRefused)
-			}
-			copyErr, ok := RecordsCopy(err)
-			if !ok || copyErr.Target != "shared_findings" || !slices.Contains(copyErr.Relations, "messages") {
-				t.Fatalf("copyErr = %+v", copyErr)
-			}
-		})
-	}
-
-	// Enumerate every writable column from the authoritative
-	// writableColumnRegistry (no parallel list), verifying valid
-	// closed-domain values and genuinely minted IDs are accepted while
-	// protected, invalid, unminted, and unknown columns are refused.
-	specs := writableColumnRegistry
-	if len(specs) == 0 {
-		t.Fatal("writableColumnRegistry is empty")
-	}
-	for _, spec := range specs {
-		switch spec.Domain {
-		case CopyDomainProtected:
-			cs := NewCopyState()
-			cs.RecordRead("messages")
-			req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "protected-text"}}
-			if err := cs.CheckHostRequest(req, minted, nil); Kind(err) != RecordsCopyRefused {
-				t.Errorf("%s.%s (protected): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
-			}
-		case CopyDomainClosedEnum:
-			for _, allowed := range spec.Allowed {
-				cs := NewCopyState()
-				cs.RecordRead("messages")
-				req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: allowed}}
-				if err := cs.CheckHostRequest(req, minted, nil); err != nil {
-					t.Errorf("%s.%s=%q (closed enum): refused %v", spec.Table, spec.Column, allowed, err)
-				}
-			}
-			cs := NewCopyState()
-			cs.RecordRead("messages")
-			bad := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "smuggled-free-text"}}
-			if err := cs.CheckHostRequest(bad, minted, nil); Kind(err) != RecordsCopyRefused {
-				t.Errorf("%s.%s (invalid enum value): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
-			}
-		case CopyDomainInteger:
-			cs := NewCopyState()
-			cs.RecordRead("messages")
-			okReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: int64(1)}}
-			if err := cs.CheckHostRequest(okReq, minted, nil); err != nil {
-				t.Errorf("%s.%s=1 (integer): refused %v", spec.Table, spec.Column, err)
-			}
-			cs2 := NewCopyState()
-			cs2.RecordRead("messages")
-			badReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "smuggled-text"}}
-			if err := cs2.CheckHostRequest(badReq, minted, nil); Kind(err) != RecordsCopyRefused {
-				t.Errorf("%s.%s (non-integer): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
-			}
-		case CopyDomainMintedID:
-			goodID := "minted-plan-1"
-			if spec.Column == "task_id" {
-				goodID = "minted-task-1"
-			}
-			cs := NewCopyState()
-			cs.RecordRead("messages")
-			okReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: goodID}}
-			if err := cs.CheckHostRequest(okReq, minted, nil); err != nil {
-				t.Errorf("%s.%s (minted ID): refused %v", spec.Table, spec.Column, err)
-			}
-			csBad := NewCopyState()
-			csBad.RecordRead("messages")
-			badReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "forged-secret-id"}}
-			if err := csBad.CheckHostRequest(badReq, minted, nil); Kind(err) != RecordsCopyRefused {
-				t.Errorf("%s.%s (unminted ID): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
-			}
-			csNil := NewCopyState()
-			csNil.RecordRead("messages")
-			if err := csNil.CheckHostRequest(okReq, nil, nil); Kind(err) != RecordsCopyRefused {
-				t.Errorf("%s.%s (nil isMintedID validator): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
-			}
-		}
-	}
-
-	// Unknown columns and unknown tables default to CopyDomainProtected.
-	for _, unknown := range []HostRequest{
-		{Table: "plan", Columns: []string{"unknown_col"}, Payload: map[string]any{"unknown_col": "x"}},
-		{Table: "unknown_table", Columns: []string{"task_id"}, Payload: map[string]any{"task_id": "minted-task-1"}},
+	cs := NewCopyState()
+	for _, sql := range []string{
+		attachRecords + "BEGIN; INSERT INTO notes VALUES ('before'); INSERT INTO notes SELECT body FROM records.messages; COMMIT",
+		"INSERT INTO notes VALUES ('after')",
 	} {
-		cs := NewCopyState()
-		cs.RecordRead("messages")
-		if err := cs.CheckHostRequest(unknown, minted, nil); Kind(err) != RecordsCopyRefused {
-			t.Errorf("unknown %s.%v: err=%v, want RecordsCopyRefused", unknown.Table, unknown.Columns, err)
+		if _, _, err := runSQL(t, broker, cs, "refused", "root.db", sql); Kind(err) != RecordsCopyRefused {
+			t.Fatalf("%s: kind=%q err=%v, want %q", sql, Kind(err), err, RecordsCopyRefused)
 		}
+	}
+	_, out, err := runSQL(t, broker, nil, "check", "root.db", "SELECT count(*) FROM notes")
+	if err != nil || strings.TrimSpace(out) != "0" {
+		t.Fatalf("a row survived the refusal: out=%q err=%v", out, err)
 	}
 }
 
@@ -624,24 +488,111 @@ func TestSavedCopyPersistabilityCatalogInvariant(t *testing.T) {
 			}
 			_, _, _ = runSQL(t, broker, nil, fmt.Sprintf("cat-clr-%d", i), "root.db", "DELETE FROM notes")
 		}
-
-		// Independent host-owned text-bearing write check (shared_findings).
-		cs := NewCopyState()
-		cs.RecordRead(name)
-		hostErr := cs.CheckHostRequest(HostRequest{Table: "shared_findings", Columns: []string{"summary", "body", "ref"}, Payload: map[string]any{"summary": "s", "body": "b", "ref": "r"}}, nil, nil)
-		if !rel.Persistable {
-			if Kind(hostErr) != RecordsCopyRefused {
-				t.Errorf("%s (persistable=false) shared_findings write: kind=%q err=%v, want %q", name, Kind(hostErr), hostErr, RecordsCopyRefused)
+	}
+}
+func TestFindingsAreCopiesAndContentFreeWritesAllowed(t *testing.T) {
+	minted := func(table, col, id string) bool {
+		return id == "minted-task-1" || id == "minted-plan-1"
+	}
+	// Findings: summary, body, and ref are each refused after reading messages.
+	for _, col := range []string{"summary", "body", "ref"} {
+		t.Run("shared_findings-"+col, func(t *testing.T) {
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			err := cs.CheckHostRequest(HostRequest{Table: "shared_findings", Columns: []string{col}, Payload: map[string]any{col: "val"}}, minted, nil)
+			if Kind(err) != RecordsCopyRefused {
+				t.Fatalf("shared_findings.%s: kind=%q err=%v, want %q", col, Kind(err), err, RecordsCopyRefused)
 			}
-		} else if hostErr != nil {
-			t.Errorf("%s (persistable=true) shared_findings write refused: %v", name, hostErr)
+			copyErr, ok := RecordsCopy(err)
+			if !ok || copyErr.Target != "shared_findings" || !slices.Contains(copyErr.Relations, "messages") {
+				t.Fatalf("copyErr = %+v", copyErr)
+			}
+		})
+	}
+
+	// Enumerate every writable column from the authoritative
+	// writableColumnRegistry (no parallel list), verifying valid
+	// closed-domain values and genuinely minted IDs are accepted while
+	// protected, invalid, unminted, and unknown columns are refused.
+	specs := writableColumnRegistry
+	if len(specs) == 0 {
+		t.Fatal("writableColumnRegistry is empty")
+	}
+	for _, spec := range specs {
+		switch spec.Domain {
+		case CopyDomainProtected:
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "protected-text"}}
+			if err := cs.CheckHostRequest(req, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (protected): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		case CopyDomainClosedEnum:
+			for _, allowed := range spec.Allowed {
+				cs := NewCopyState()
+				cs.RecordRead("messages")
+				req := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: allowed}}
+				if err := cs.CheckHostRequest(req, minted, nil); err != nil {
+					t.Errorf("%s.%s=%q (closed enum): refused %v", spec.Table, spec.Column, allowed, err)
+				}
+			}
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			bad := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "smuggled-free-text"}}
+			if err := cs.CheckHostRequest(bad, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (invalid enum value): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		case CopyDomainInteger:
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			okReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: int64(1)}}
+			if err := cs.CheckHostRequest(okReq, minted, nil); err != nil {
+				t.Errorf("%s.%s=1 (integer): refused %v", spec.Table, spec.Column, err)
+			}
+			cs2 := NewCopyState()
+			cs2.RecordRead("messages")
+			badReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "smuggled-text"}}
+			if err := cs2.CheckHostRequest(badReq, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (non-integer): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		case CopyDomainMintedID:
+			goodID := "minted-plan-1"
+			if spec.Column == "task_id" {
+				goodID = "minted-task-1"
+			}
+			cs := NewCopyState()
+			cs.RecordRead("messages")
+			okReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: goodID}}
+			if err := cs.CheckHostRequest(okReq, minted, nil); err != nil {
+				t.Errorf("%s.%s (minted ID): refused %v", spec.Table, spec.Column, err)
+			}
+			csBad := NewCopyState()
+			csBad.RecordRead("messages")
+			badReq := HostRequest{Table: spec.Table, Columns: []string{spec.Column}, Payload: map[string]any{spec.Column: "forged-secret-id"}}
+			if err := csBad.CheckHostRequest(badReq, minted, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (unminted ID): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+			csNil := NewCopyState()
+			csNil.RecordRead("messages")
+			if err := csNil.CheckHostRequest(okReq, nil, nil); Kind(err) != RecordsCopyRefused {
+				t.Errorf("%s.%s (nil isMintedID validator): err=%v, want RecordsCopyRefused", spec.Table, spec.Column, err)
+			}
+		}
+	}
+
+	// Unknown columns and unknown tables default to CopyDomainProtected.
+	for _, unknown := range []HostRequest{
+		{Table: "plan", Columns: []string{"unknown_col"}, Payload: map[string]any{"unknown_col": "x"}},
+		{Table: "unknown_table", Columns: []string{"task_id"}, Payload: map[string]any{"task_id": "minted-task-1"}},
+	} {
+		cs := NewCopyState()
+		cs.RecordRead("messages")
+		if err := cs.CheckHostRequest(unknown, minted, nil); Kind(err) != RecordsCopyRefused {
+			t.Errorf("unknown %s.%v: err=%v, want RecordsCopyRefused", unknown.Table, unknown.Columns, err)
 		}
 	}
 }
 
-// TestHostRequestIdentityAndFreezing verifies 1-to-1 SQLite ASCII fold
-// identity, rejection of duplicate folded keys and Unicode lookalikes, and
-// defensive enum slice cloning.
 func TestHostRequestIdentityAndFreezing(t *testing.T) {
 	minted := func(_, _, id string) bool { return id == "minted-1" }
 

@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -89,13 +90,13 @@ func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWork
 	return listInterruptedRecords(c, workerID)
 }
 
-// InterruptedRecordOfView returns the record of the work moved out of one of a worker's views, or nil.
+// InterruptedRecordOfView returns the latest record of the work moved out of one of a worker's views, or nil.
 func (c *Coordinator) InterruptedRecordOfView(workerID, viewID string) (*InterruptedWorkingRecord, error) {
 	records, err := listInterruptedRecords(c, workerID)
 	if err != nil {
 		return nil, err
 	}
-	for i := range records {
+	for i := range slices.Backward(records) {
 		if records[i].ViewID == viewID {
 			return &records[i], nil
 		}
@@ -128,7 +129,7 @@ func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorki
 		}
 	}
 	slices.SortFunc(out, func(a, b InterruptedWorkingRecord) int {
-		return strings.Compare(a.ID, b.ID)
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
 	return out, nil
 }

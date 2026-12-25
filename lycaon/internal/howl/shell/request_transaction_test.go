@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -95,9 +96,10 @@ func (h *writableRecordsHost) runWith(op string, reqs *RecordRequestHost, args .
 
 func (h *writableRecordsHost) session(t *testing.T, op string, records *RecordRequests) *Reader {
 	t.Helper()
-	conn, err := OpenSession(t.Context(), Invocation{Args: []string{recordsPath}, Broker: h, Budget: h.testHost, OperationID: op, Records: records}, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h.testHost, OperationID: op, Records: records, Stdout: io.Discard, Stderr: io.Discard}, recordsPath, false)
 	testutil.FailErr(t, "open session", err)
-	return conn
+	return &Reader{ctx: ctx, cancel: cancel, parent: t.Context(), s: s}
 }
 
 func executeAll(conn *Reader, sql string) ([][]any, error) {

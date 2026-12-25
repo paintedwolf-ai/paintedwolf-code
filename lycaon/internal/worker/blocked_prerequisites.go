@@ -109,7 +109,7 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	return true
 }
 
-// forget lets a later check raise the notice again.
+// forget lets a later check raise the notice for key.
 func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

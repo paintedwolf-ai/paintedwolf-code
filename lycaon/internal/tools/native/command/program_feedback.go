@@ -19,9 +19,9 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// feedback renders the first native owner rejection through the program
+// programFeedback renders the first native owner rejection through the program
 // feedback boundary, with the program's completed and uncertain effects.
-func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
+func programFeedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
 	defer func() {
 		if release == nil {
 			release = func() {}

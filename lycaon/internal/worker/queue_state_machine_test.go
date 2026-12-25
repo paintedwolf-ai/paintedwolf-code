@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"pgregory.net/rapid"
 )
@@ -196,7 +197,7 @@ func (m *queueMachine) drawJob(rt *rapid.T) *modelJob {
 func (m *queueMachine) fence(rt *rapid.T) {
 	job := m.drawJob(rt)
 	want := !job.status.IsTerminal()
-	won, err := m.queue.RequestCancellation(context.Background(), job.id)
+	won, err := m.queue.RequestCancellation(context.Background(), job.id, workerrecords.NewStop(workerrecords.StopByPerson, ""))
 	if err != nil || won != want {
 		rt.Fatalf("fence %s won=%v err=%v; want %v (model %+v)", job.id, won, err, want, *job)
 	}

@@ -48,8 +48,8 @@ func (f *Frame) withWrites(ctx context.Context, e Entry, peers map[string]int64,
 	if f == nil || f.area.directory == nil || e.root.ReadOnly {
 		return ErrUnavailable
 	}
-	if current, err := f.Lookup(e.Name); err != nil || current != e {
-		return ErrStale
+	if err := f.holds(e); err != nil {
+		return err
 	}
 	keys := append(slices.Sorted(maps.Keys(peers)), e.Key)
 	return f.Guard(ctx, keys, func() error {
@@ -81,31 +81,41 @@ func (f *Frame) peerStamp(peers map[string]int64) string {
 // No SQLite access while holding a queue or registry lock. Reopen peers in
 // read-only mode, revalidate their saved dependencies and compare the exact
 // generations. Historical-only inputs still require current root authority.
-func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) bool {
+// A peer that could not be read is an error, because the approval still waits.
+func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) (bool, error) {
 	if len(c.peers) == 0 {
-		return true
+		return true, nil
 	}
 	if c.peerAuthority == "" || f.peerStamp(c.peers) != c.peerAuthority {
-		return false
+		return false, nil
 	}
+	err := f.Guard(ctx, slices.Sorted(maps.Keys(c.peers)), func() error { return nil })
 	for _, e := range f.entries {
+		if err != nil {
+			break
+		}
 		generation, needed := c.peers[e.Key]
 		if !needed || generation < 0 {
 			continue
 		}
-		in, err := f.ReviewOperand(e, budget, false)
-		if err != nil {
-			return false
+		var in shell.Invocation
+		if in, err = f.ReviewOperand(e, budget, false); err != nil {
+			break
 		}
-		meta, err := shell.Inspect(ctx, in)
-		if err != nil || generation != meta.Generation {
-			return false
+		var meta shell.Metadata
+		if meta, err = shell.Inspect(ctx, in); err == nil && generation != meta.Generation {
+			return false, nil
 		}
 	}
-	return true
+	if Withdrawn(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
-func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
+// waiting lists the undecided challenges at one generation, before their peers
+// are checked.
+func (f *Frame) waiting(ctx context.Context, e Entry, generation int64) ([]WriteChallenge, error) {
 	var items []WriteChallenge
 	err := f.withWrites(ctx, e, nil, func(q *writeQueue) error {
 		for _, c := range q.items {
@@ -116,13 +126,22 @@ func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, bu
 		}
 		return nil
 	})
+	return items, err
+}
+
+func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
+	items, err := f.waiting(ctx, e, generation)
 	if err != nil {
 		return nil, err
 	}
 	live := items[:0]
 	keys := map[string]int64{}
 	for _, c := range items {
-		if f.currentPeers(ctx, c, budget) {
+		current, err := f.currentPeers(ctx, c, budget)
+		if err != nil {
+			return nil, err
+		}
+		if current {
 			live = append(live, c)
 			maps.Copy(keys, c.peers)
 		}
@@ -138,18 +157,20 @@ func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, bu
 
 func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, digest string, allow bool, budget relation.Budget) (WriteChallenge, error) {
 	var out WriteChallenge
-	live, err := f.PendingWrites(ctx, e, generation, budget)
+	items, err := f.waiting(ctx, e, generation)
 	if err != nil {
 		return out, err
 	}
-	var selected *WriteChallenge
-	for i, c := range live {
-		if c.ID == id && c.Digest == digest {
-			selected = &live[i]
-			break
-		}
+	i := slices.IndexFunc(items, func(c WriteChallenge) bool { return c.ID == id && c.Digest == digest })
+	if i < 0 {
+		return out, ErrUnavailable
 	}
-	if selected == nil {
+	selected := items[i]
+	current, err := f.currentPeers(ctx, selected, budget)
+	if err != nil {
+		return out, err
+	}
+	if !current {
 		return out, ErrUnavailable
 	}
 	err = f.withWrites(ctx, e, selected.peers, func(q *writeQueue) error {

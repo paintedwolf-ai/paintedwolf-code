@@ -140,7 +140,10 @@ func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if round.SettledAt == "" || round.ResultID == "" {
 			continue
 		}
-		job, _ := r.job(round.JobID)
+		job, _, err := r.readJob(ctx, round.JobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
 		d := snap.Dispositions[round.ResultID]
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
@@ -222,7 +225,10 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		f.Role = workerstate.RoleReviewer
 	}
 	for _, jobID := range summary.UnaccountedJobs {
-		job, _ := r.job(jobID)
+		job, _, err := r.readJob(ctx, jobID)
+		if err != nil {
+			return Snapshot{}, err
+		}
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
 			break
@@ -331,18 +337,24 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 	if !ok || latest.SettledAt == "" {
 		return w.Name, false, nil
 	}
-	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(r.roundFact(w, snap.Dispositions, latest)), nil
+	fact, err := r.roundFact(ctx, w, snap.Dispositions, latest)
+	if err != nil {
+		return "", false, err
+	}
+	return w.Name, workeroutcomes.WorkerRoundStoppedWithWorkLeft(fact), nil
 }
 
 // roundFact reads one round as the fact worker outcomes derive from.
-func (r Reader) roundFact(w workerrecords.Worker, dispositions map[string]workerrecords.Disposition, round workerrecords.Round) workeroutcomes.WorkerRoundFact {
-	job, _ := r.job(round.JobID)
+func (r Reader) roundFact(ctx context.Context, w workerrecords.Worker, dispositions map[string]workerrecords.Disposition, round workerrecords.Round) (workeroutcomes.WorkerRoundFact, error) {
+	job, _, err := r.readJob(ctx, round.JobID)
+	if err != nil {
+		return workeroutcomes.WorkerRoundFact{}, err
+	}
 	disp := dispositions[round.ResultID]
 	return workeroutcomes.WorkerRoundFact{
 		WorkerRecordID: w.ID,
 		WorkerHandle:   w.Name,
 		WorkerClosed:   w.ClosedAt != "",
-		StopRequested:  w.StopRequestedAt != "",
 		JobID:          round.JobID,
 		Round:          int(round.Ordinal),
 		Settled:        round.SettledAt != "",
@@ -354,30 +366,34 @@ func (r Reader) roundFact(w workerrecords.Worker, dispositions map[string]worker
 		NextRefused:    round.NextRefused,
 		Accounted:      disp.AccountedAt != "",
 		ChangeState:    disp.ChangeState,
-	}
+	}, nil
 }
 
-func (r Reader) job(jobID string) (api.WorkerTask, bool) {
+// readJob returns false without an error when there is no such job.
+func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool, error) {
 	if r.Jobs == nil {
-		return api.WorkerTask{}, false
+		return api.WorkerTask{}, false, nil
 	}
-	job, ok := r.Jobs.Get(jobID)
-	if !ok || job == nil {
-		return api.WorkerTask{}, false
+	job, ok, err := r.Jobs.ReadTask(ctx, jobID)
+	if err != nil || !ok || job == nil {
+		return api.WorkerTask{}, false, err
 	}
-	return *job, true
+	return *job, true, nil
 }
 
 // PrerequisitePending reports a job one of whose producers has no ready
 // assignment yet. A long-lived producer is judged on its latest round and
 // whether any settled result still has open or shelved changes.
-func PrerequisitePending(ctx context.Context, producerState func(context.Context, string) (workerrecords.ProducerState, error), lookup func(string) (*api.WorkerTask, bool), job api.WorkerTask) (bool, error) {
+func PrerequisitePending(ctx context.Context, producerState func(context.Context, string) (workerrecords.ProducerState, error), lookup func(context.Context, string) (*api.WorkerTask, bool, error), job api.WorkerTask) (bool, error) {
 	for _, id := range job.AfterWorkers {
 		state, err := producerState(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		upstream, _ := lookup(state.LatestJobID)
+		upstream, _, err := lookup(ctx, state.LatestJobID)
+		if err != nil {
+			return false, err
+		}
 		if !api.WorkerAssignmentReady(state.Facts(upstream)) {
 			return true, nil
 		}
@@ -398,7 +414,10 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 // admittedRound reads the facts of the latest round that decide what the worker
 // admits.
 func (r Reader) admittedRound(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error) {
-	job, found := r.job(latest.JobID)
+	job, found, err := r.readJob(ctx, latest.JobID)
+	if err != nil {
+		return nil, err
+	}
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		out.Reported = slices.Contains(api.AllCompletionLegStatusValues(), api.CompletionLegStatus(api.WorkerTaskLegStatus(job)))
@@ -423,7 +442,7 @@ func (r Reader) admittedRound(ctx context.Context, w workerrecords.Worker, lates
 			out.Held = !out.DecisionPending
 		case api.WorkerStatusPending:
 			// A job waits on its prerequisites before it queues for a slot.
-			waiting, err := PrerequisitePending(ctx, r.Records.ProducerStateForJob, r.Jobs.Get, job)
+			waiting, err := PrerequisitePending(ctx, r.Records.ProducerStateForJob, r.Jobs.ReadTask, job)
 			if err != nil {
 				return nil, err
 			}
@@ -487,7 +506,11 @@ func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) (
 }
 
 func (r Reader) landingUnsettled(ctx context.Context, jobID string) (bool, error) {
-	if job, ok := r.job(jobID); ok && (job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing) {
+	job, ok, err := r.readJob(ctx, jobID)
+	if err != nil {
+		return false, err
+	}
+	if ok && (job.MergeStatus == api.WorkerMergeStatusApplying || job.MergeStatus == api.WorkerMergeStatusRebasing) {
 		return true, nil
 	}
 	if r.Landings == nil {

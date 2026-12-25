@@ -11,31 +11,32 @@ import (
 )
 
 var authorities = []invariants.Invariant{{
-	// Loopback decided from a host string has one authority, internal/egress.
-	// Deciding it from a resolved netip.Addr is the floor and needs none.
+	// A resolved netip.Addr needs no authority.
 	Name:    "loopback-from-a-name-has-one-authority",
+	Claim:   "Loopback decided from a host string has one authority, internal/egress.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "SyntacticLoopback"), invariants.Func("internal/egress", "LoopbackLiteral")},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/egress/loopback.go", Reason: "defines the shared name and literal loopback predicates"},
 		{Key: "internal/hostproxy/policy.go", Reason: "proxy bypass also treats the RFC 6761 *.localhost names as local, which suits skipping a proxy and not deciding what to bind"},
 		{Key: "internal/projectstack/doclinks.go", Reason: "asks whether a documentation URL is public, covering private, unspecified and link-local ranges too"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/egress") || !fileDecidesLoopbackFromAString(f.Syntax()) || r.Exempt(f.Rel) {
+			pos := loopbackPredicate(f.Syntax())
+			if !pos.IsValid() {
 				continue
 			}
-			r.Report("%s decides loopback from a host string: use egress.SyntacticLoopback for a name, egress.LoopbackLiteral for an address literal", f.Rel)
+			r.ReportAt(pos, f.Rel, "%s decides loopback from a host string: use egress.SyntacticLoopback for a name, egress.LoopbackLiteral for an address literal", f.Rel)
 		}
 	},
 }, {
-	// A file that consults a classification authority resolves paths through
-	// fspath.CanonicalPath: EvalSymlinks cannot see the /System/Volumes/Data
-	// firmlink or a case-insensitive volume, so one location keeps two names.
+	// EvalSymlinks sees neither the /System/Volumes/Data firmlink nor a
+	// case-insensitive volume.
 	Name:    "path-identity-has-one-authority",
+	Claim:   "Classification uses fspath.CanonicalPath so path aliases cannot split identity.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/fspath", "CanonicalPath")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/projectsource/source_lifecycle.go", Reason: "lifecycle writes reject dangling parent links and retain the selected directory entry"},
-		{Key: "internal/fseffect/transaction_windows.go", Reason: "atomic replace refuses symlink components rather than following them"},
 	},
 	Check: func(r *invariants.Run) {
 		classifiers := []string{
@@ -43,27 +44,30 @@ var authorities = []invariants.Invariant{{
 			"github.com/lycaon/lycaon/internal/settingsoverlay",
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			if invariants.Under(f, "internal/fspath") || !callsFilepath(r, f, f.Syntax(), "EvalSymlinks") || r.Exempt(f.Rel) {
+			pos := filepathRef(r, f, f.Syntax(), "EvalSymlinks")
+			if !pos.IsValid() {
 				continue
 			}
 			for _, p := range classifiers {
 				if f.Imports(p) {
-					r.Report("%s consults %s and resolves paths itself; use fspath.CanonicalPath", f.Rel, p)
+					r.ReportAt(pos, f.Rel, "%s consults %s and resolves paths itself; use fspath.CanonicalPath", f.Rel, p)
 					break
 				}
 			}
 			if resolvesByClimbing(r, f) {
-				r.Report("%s resolves a missing path tail by climbing parents; use fspath.CanonicalPath", f.Rel)
+				r.ReportAt(pos, f.Rel, "%s resolves a missing path tail by climbing parents; use fspath.CanonicalPath", f.Rel)
 			}
 		}
 	},
 }}
 
-// callsFilepath reports a path/filepath.name reference below node.
-func callsFilepath(r *invariants.Run, f *invariants.GoFile, node ast.Node, name string) bool {
-	found := false
-	r.RefsTo(f, node, func(invariants.Reference) {
-		found = true
+// filepathRef locates a path/filepath.name reference below node.
+func filepathRef(r *invariants.Run, f *invariants.GoFile, node ast.Node, name string) token.Pos {
+	var found token.Pos
+	r.RefsTo(f, node, func(ref invariants.Reference) {
+		if !found.IsValid() {
+			found = ref.Pos
+		}
 	}, invariants.Identity{Pkg: "path/filepath", Name: name})
 	return found
 }
@@ -82,18 +86,18 @@ func resolvesByClimbing(r *invariants.Run, f *invariants.GoFile) bool {
 		default:
 			return !found
 		}
-		found = found || callsFilepath(r, f, body, "EvalSymlinks") && callsFilepath(r, f, body, "Dir")
+		found = found || filepathRef(r, f, body, "EvalSymlinks").IsValid() && filepathRef(r, f, body, "Dir").IsValid()
 		return !found
 	})
 	return found
 }
 
-// fileDecidesLoopbackFromAString finds predicates that infer loopback from a name.
+// loopbackPredicate finds predicates that infer loopback from a name.
 // Predicates over resolved addresses are outside this rule.
-func fileDecidesLoopbackFromAString(f *ast.File) bool {
-	found := false
+func loopbackPredicate(f *ast.File) token.Pos {
+	var found token.Pos
 	ast.Inspect(f, func(n ast.Node) bool {
-		if found {
+		if found.IsValid() {
 			return false
 		}
 		fn, ok := n.(*ast.FuncDecl)
@@ -101,7 +105,7 @@ func fileDecidesLoopbackFromAString(f *ast.File) bool {
 			return true
 		}
 		if bodyDecidesLoopback(fn.Body) {
-			found = true
+			found = fn.Pos()
 			return false
 		}
 		return true
@@ -200,9 +204,8 @@ var confinementProducers = []invariants.Exemption{
 }
 
 var confinement = []invariants.Invariant{{
-	// Execution boundaries consult one refusal predicate, and durable roots
-	// never come from a string literal.
 	Name:    "write-root-producers-share-one-predicate",
+	Claim:   "Execution boundaries consult one refusal predicate, and durable roots never come from a string literal.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "AttachedWriteRootRefused"), invariants.Decl("internal/confine", "Confinement.Roots")},
 	Check: func(r *invariants.Run) {
 		consulted := false
@@ -216,8 +219,8 @@ var confinement = []invariants.Invariant{{
 				case *ast.Ident:
 					consulted = consulted || node.Name == "AttachedWriteRootRefused" && invariants.Under(f, "internal/confine")
 				case *ast.CompositeLit:
-					if !invariants.Under(f, "internal/confine") && invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
-						r.ReportAt(node.Pos(), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
+					if invariants.TypeName(node.Type) == "Confinement" && literalRoots(node) {
+						r.ReportAt(node.Pos(), f.Site(node.Pos()), "Confinement.Roots built from a string literal; roots come through AttachedWriteRootRefused gates")
 					}
 				}
 				return true
@@ -228,9 +231,8 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every file that builds a confinement is reviewed with its roots'
-	// provenance; new producers route roots through tools.ConfineRootsForAction.
 	Name:    "confinement-producers-are-inventoried",
+	Claim:   "Every file that builds a confinement is reviewed with its roots' provenance; new producers route roots through tools.ConfineRootsForAction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "DefaultConfinement"), invariants.Func("internal/tools", "ConfineRootsForAction")},
 	Exempt:  confinementProducers,
 	Check: func(r *invariants.Run) {
@@ -240,27 +242,28 @@ var confinement = []invariants.Invariant{{
 			{Pkg: "github.com/lycaon/lycaon/internal/tools/safecmd", Name: "Confine"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			produces := false
-			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
-				produces = true
+			var produces token.Pos
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !produces.IsValid() {
+					produces = ref.Pos
+				}
 			}, confinementTargets...)
-			if !produces {
+			if !produces.IsValid() {
 				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 					if lit, ok := n.(*ast.CompositeLit); ok && invariants.TypeName(lit.Type) == "Confinement" {
-						produces = true
+						produces = lit.Pos()
 					}
-					return !produces
+					return !produces.IsValid()
 				})
 			}
-			if produces && !r.Exempt(f.Rel) {
-				r.Report("%s builds a confinement outside the reviewed producers", f.Rel)
+			if produces.IsValid() {
+				r.ReportAt(produces, f.Rel, "%s builds a confinement outside the reviewed producers", f.Rel)
 			}
 		}
 	},
 }, {
-	// The toolchain catalog is the one definition of toolchain cache, opt-out
-	// and home variables and of residual state paths; code reads them from it.
 	Name:    "toolchain-facts-come-from-the-catalog",
+	Claim:   "The toolchain catalog alone names toolchain cache, opt-out and home variables and residual state paths, so a second copy cannot drift from it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolchain", "All")},
 	Exempt:  []invariants.Exemption{{Key: "internal/toolchain/catalog.generated.go", Reason: "the table generated from the catalog is its compiled form"}},
 	Check: func(r *invariants.Run) {
@@ -269,8 +272,8 @@ var confinement = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				for _, needle := range needles {
-					if containsToken(value, needle) && !r.Exempt(f.Rel) {
-						r.ReportAt(lit.Pos(), "names the toolchain fact %s: read it from internal/toolchain", needle)
+					if containsToken(value, needle) {
+						r.ReportAt(lit.Pos(), f.Rel, "names the toolchain fact %s: read it from internal/toolchain", needle)
 					}
 				}
 			})

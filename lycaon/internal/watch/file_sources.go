@@ -243,7 +243,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
-	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+	if ok, err := authorizeSourceRead(ctx, s, reg, cond.Kind); !ok || err != nil {
 		return true, err
 	}
 	if exceeded {

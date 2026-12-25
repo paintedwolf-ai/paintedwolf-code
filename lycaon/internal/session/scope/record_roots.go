@@ -18,7 +18,10 @@ func (r recordRoots) HoldRoot(ctx context.Context, sessionID, rootID string) (re
 	if m.databases == nil {
 		return nil, workspace.ErrUnavailable
 	}
-	root, ok := m.rootAuthority(ctx, sessionID)
+	root, ok, err := m.rootAuthority(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, workspace.ErrUnavailable
 	}

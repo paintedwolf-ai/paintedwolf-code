@@ -17,14 +17,16 @@ import (
 
 // SessionOutcomeBridge wakes the session loop after a worker completes or fails.
 type SessionOutcomeBridge struct {
-	Workers               WorkerTerminalEvents
-	Loop                  WorkerLegWakes
-	Results               WorkerResultProjection
-	State                 WorkerCycleWakeState
-	Closure               ProgressClosureArm
-	Inner                 OutcomeProjection
-	OnJobSettled          func(ctx context.Context, childSessionID, jobID string) error
-	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
+	Workers      WorkerTerminalEvents
+	Loop         WorkerLegWakes
+	Results      WorkerResultProjection
+	State        WorkerCycleWakeState
+	Closure      ProgressClosureArm
+	Inner        OutcomeProjection
+	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
+	// OnWorkerWatchTerminal reports whether a watch tells the parent. On an
+	// error that is open, and the outcome stays to be delivered.
+	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) (bool, error)
 }
 
 // OnWorkerComplete projects the result before waking its parent.
@@ -35,7 +37,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 		return b.Inner.OnWorkerComplete(ctx, jobID, result)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, err := b.Results.TaskByID(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	status := strings.TrimSpace(result.Status)
 	var errs []error
@@ -73,8 +78,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	task.Provenance = result.Provenance
 	standing := task.Standing(status)
 	watchClaimed := false
-	if b.OnWorkerWatchTerminal != nil && !standing.CarriesOn() {
-		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+	if !standing.CarriesOn() {
+		if watchClaimed, err = b.watchesTell(ctx, parentID, jobID, status, result.Summary); err != nil {
+			return err
+		}
 	}
 	if !standing.StartsCoordinatorTurn() {
 		return errors.Join(errs...)
@@ -94,7 +101,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		return b.Inner.OnWorkerFailed(ctx, jobID, err)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, readErr := b.Results.TaskByID(ctx, jobID)
+	if readErr != nil {
+		return readErr
+	}
 	if !ok {
 		return errors.Join(errs...)
 	}
@@ -127,15 +137,26 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		if err != nil {
 			summary = err.Error()
 		}
-		watchClaimed := false
-		if b.OnWorkerWatchTerminal != nil {
-			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		watchClaimed, watchErr := b.watchesTell(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		if watchErr != nil {
+			return watchErr
 		}
 		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (b *SessionOutcomeBridge) watchesTell(ctx context.Context, parentID, jobID, status, summary string) (bool, error) {
+	if b.OnWorkerWatchTerminal == nil {
+		return false, nil
+	}
+	told, err := b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, summary)
+	if err != nil {
+		return false, fmt.Errorf("tell the watches on worker %s: %w", jobID, err)
+	}
+	return told, nil
 }
 
 // OnOutcomeDelivered releases parent deferrals after the queue acknowledgement is visible.
@@ -196,7 +217,7 @@ type WorkerCycleWakeState interface {
 	ShouldNudge(context.Context, string, string, string) bool
 }
 type WorkerResultProjection interface {
-	TaskByID(string) (workeroutcomes.SummaryInput, bool)
+	TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error)
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error

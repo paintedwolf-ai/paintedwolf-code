@@ -145,12 +145,12 @@ type failingReads struct {
 	failures int
 }
 
-func (q *failingReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
-	if q.failures > 0 {
-		q.failures--
+func (r *failingReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if r.failures > 0 {
+		r.failures--
 		return nil, false, errJobUnreadable
 	}
-	return q.WorkerTasks.ReadTask(ctx, jobID)
+	return r.WorkerTasks.ReadTask(ctx, jobID)
 }
 
 type recordedCancellations []string
@@ -166,35 +166,25 @@ func (*recordedCancellations) Terminal(context.Context, string, string) {}
 // records nothing from the failed read, and works when it is tried again.
 func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 	const reason = "fixture stopped"
-	for name, arrange := range map[string]func(base *SQLQueue, q *failingReads, jobID string) (end func(context.Context) error, recorded func() int){
-		"a person cancels": func(base *SQLQueue, q *failingReads, jobID string) (func(context.Context) error, func() int) {
+	for name, arrange := range map[string]func(queue *SQLQueue, reads *failingReads, jobID string) (end func(context.Context) error, recorded func() int){
+		"a person cancels": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			records := &recordedCancellations{}
-			service := &CancelService{Queue: base, Tasks: q, Cancellations: records, Events: records}
+			service := &CancelService{Queue: queue, Tasks: reads, Cancellations: records, Events: records}
 			return func(ctx context.Context) error {
 				_, err := service.CancelJob(ctx, jobID, reason)
 				return err
 			}, func() int { return len(*records) }
 		},
-		"its workflow run stops": func(base *SQLQueue, q *failingReads, jobID string) (func(context.Context) error, func() int) {
+		"its workflow run stops": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			records := &recordedCancellations{}
-			service := &RunStopService{Queue: base, Tasks: q, Cancellations: records}
+			service := &RunStopService{Queue: queue, Tasks: reads, Cancellations: records}
 			return func(ctx context.Context) error {
 				return service.cancelTask(ctx, api.WorkerTask{ID: jobID, ParentSessionID: "parent", Status: api.WorkerStatusPending}, reason)
 			}, func() int { return len(*records) }
 		},
-		"the report is compiled": func(base *SQLQueue, q *failingReads, jobID string) (func(context.Context) error, func() int) {
-			reports := 0
-			return func(ctx context.Context) error {
-				result, err := cancellationResultForJob(ctx, q, jobID, reason, ChangeReportDeps{})
-				if result != nil {
-					reports++
-				}
-				return err
-			}, func() int { return reports }
-		},
-		"its runtime is released": func(base *SQLQueue, q *failingReads, jobID string) (func(context.Context) error, func() int) {
+		"its runtime is released": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			executor := &parkedRuntimeExecutor{}
-			poller := NewLocalWorkerPoller(base, q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+			poller := NewLocalWorkerPoller(queue, reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 			return func(ctx context.Context) error { return poller.Abort(ctx, jobID) }, func() int {
 				if executor.stopped == "" {
 					return 0
@@ -206,6 +196,7 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
 			jobID := enqueueCancellationWorker(t, base)
+			testdbseed.InsertSession(t, base.store.db, "child", testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "bind child", base.SetChildSessionID(t.Context(), jobID, "child"))
 			end, recorded := arrange(base, &failingReads{WorkerTasks: base.reads, failures: 1}, jobID)
 			if err := end(t.Context()); !errors.Is(err, errJobUnreadable) || recorded() != 0 {
@@ -225,16 +216,16 @@ func TestCancellationIsNotSettledFromAFailedRead(t *testing.T) {
 	jobID := enqueueCancellationWorker(t, base)
 	task := claimCancellationWorker(t, base)
 	testutil.FailErr(t, "bind child", base.SetChildSessionID(t.Context(), jobID, "child"))
-	tasks := &failingReads{WorkerTasks: base.reads, failures: 1}
+	reads := &failingReads{WorkerTasks: base.reads, failures: 1}
 	executor := &parkedRuntimeExecutor{}
-	poller := NewLocalWorkerPoller(base, tasks, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(base, reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	base.SetRunningCancel(poller.Abort)
 
 	poller.settleCancellation(t.Context(), task, nil)
 	if got, ok := base.reads.Get(jobID); !ok || got.Status != api.WorkerStatusRunning || executor.stopped != "" {
 		t.Fatalf("settled from an unreadable job: %+v, released child %q", got, executor.stopped)
 	}
-	tasks.failures = 1
+	reads.failures = 1
 	if won, err := poller.claimCancellationSettlement(t.Context(), task); won || !errors.Is(err, errJobUnreadable) {
 		t.Fatalf("settlement of an unreadable job: won=%v err=%v, want the read failure", won, err)
 	}

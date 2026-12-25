@@ -54,7 +54,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 		Status:          api.WorkerStatusPending,
 	})
 	testutil.FailErr(t, "enqueue", err)
-	requested, err := queue.RequestCancellation(ctx, jobID)
+	requested, err := queue.RequestCancellation(ctx, jobID, askedByPerson())
 	testutil.FailErr(t, "request cancellation", err)
 	if !requested {
 		t.Fatal("cancellation request rejected")

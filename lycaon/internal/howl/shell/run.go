@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 
@@ -74,7 +73,6 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
-	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			if s.records.HasAnyAsk() {
@@ -162,7 +160,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 		d, err := s.classifyStatement(toks)
 		if err != nil {
 			return err
@@ -175,7 +173,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.store.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		case stmtEmpty, stmtSQL:
 		}
-		p, err := s.compile(ctx, text, toks)
+		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -188,18 +186,6 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(ctx, toks, err)
 	}
 	return err
-}
-
-// compile prepares one statement. On first connect SQLite also authorizes
-// primary key reads from the module's trusted schema declaration, so it
-// prepares again once declarations settle, to tell those from the statement's own.
-func (s *session) compile(ctx context.Context, text string, toks []string) (*admit.Plan, error) {
-	before := s.module.Declarations()
-	p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
-	if err == nil && before != s.module.Declarations() {
-		p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
-	}
-	return p, err
 }
 
 // executePlan runs one compiled statement for the command and the guest reader.
@@ -215,7 +201,8 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
 	defer s.records.End()
-	s.records.SetReadColumns(recordReadColumns(p))
+	s.records.SetReadColumns(recordReadColumns(s.store.policy, p))
+	s.records.SetStated(s.statedText(p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) != 0 {
 		// Any write may add temp pages: its own, or the evidence the
@@ -236,97 +223,50 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return err
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
-	nonPersistable := nonPersistableRelations(p, deps)
-	var deferredRecordReads []string
+	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
-			return classify(RecordsCopyRefused, copyErr)
+			return s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
-			if _, writable := s.store.policy.WritableRecords[rel]; writable {
-				deferredRecordReads = append(deferredRecordReads, rel)
-				continue
+			// The rows a statement reads decide for a relation it may write.
+			if _, writable := s.store.policy.WritableRecords[rel]; !writable {
+				s.copyState.RecordRead(rel)
 			}
-			s.copyState.RecordRead(rel)
 		}
-	}
-	if err := s.beginRequests(p, nonPersistable); err != nil {
-		return err
 	}
 	if s.reader != nil && deps.incomplete() {
-		return s.endRequests(ctx, p, false, ErrPartial)
+		return ErrPartial
 	}
-	auto, err := s.beginWrite(ctx, p, deps)
-	if err != nil {
-		return s.endRequests(ctx, p, false, err)
-	}
-	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
-	}
-	s.inStep = true
-	returnsRows, execErr := s.execute(ctx, p, deps)
-	s.inStep = false
-	if s.pendingRollback {
-		s.pendingRollback = false
-		execErr = s.rollbackAfter(ctx, execErr)
-	}
-	if !returnsRows {
-		// A write looks up its own rows, and hands none of them on.
-		deferredRecordReads = nonPersistableExcludingTargets(deferredRecordReads, p.RequestWrites)
-	}
-	for _, rel := range deferredRecordReads {
-		if s.records.ReadSavedRows(rel) {
-			s.copyState.RecordRead(rel)
-		}
-	}
-	if execErr = s.endRequests(ctx, p, auto, execErr); execErr != nil {
-		if s.records.Untrusted() {
-			s.result.Untrusted = true
-			s.copyState.MarkUntrusted()
-		}
-		if cause := s.records.Failure(); cause != nil {
-			return errors.Join(cause, execErr)
-		}
-		return execErr
-	}
-	if s.records.Untrusted() {
-		s.result.Untrusted = true
-		s.copyState.MarkUntrusted()
-	}
-	for _, cov := range s.records.StatementCoverage() {
-		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
-		s.result.Coverage = append(s.result.Coverage, cov.Entry)
-	}
-	if len(s.records.StatementCoverageReads()) > 0 {
-		if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
+	if err := s.transact(ctx, func(own bool) error {
+		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if err := s.store.authorize(ctx, deps); err != nil {
+		if p.Intent != "" && deps.incomplete() {
+			return errors.New("incomplete edit selection")
+		}
+		if err := s.stageRequests(p, nonPersistable, func() error { return s.executeReporting(ctx, p, deps) }); err != nil {
 			return err
 		}
-	}
-	if p.Persistent() && p.Intent == "" {
-		// The gaps a read reported while it ran belong to the commit too.
-		s.store.tx.mark(deps)
-		if !p.DDL {
-			s.store.tx.affected += s.changes
+		if p.Persistent() && p.Intent == "" {
+			// The gaps a read reported while it ran belong to the commit too.
+			s.store.tx.mark(deps)
+			if !p.DDL {
+				s.store.tx.affected += s.changes
+			}
 		}
-	}
-	if p.Intent != "" {
-		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-			return err
+		if p.Intent != "" {
+			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
+				return err
+			}
 		}
-	}
-	if p.Explain == 0 && len(p.Writes) != 0 {
-		if err := s.store.record(ctx, p, deps); err != nil {
-			return err
+		if p.Explain == 0 && len(p.Writes) != 0 {
+			return s.store.record(ctx, p, deps)
 		}
-	}
-	if auto {
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return err
-		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	s.store.retainViews()
 	stmt := StatementResult{Index: s.statements}
@@ -345,48 +285,69 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
-func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
-	out := map[string]map[string]bool{}
-	for o := range p.Records {
-		if out[o.Name] == nil {
-			out[o.Name] = map[string]bool{}
+// executeReporting runs p and adds what its record reads reported to deps and
+// to the result.
+func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof) error {
+	err := s.execute(ctx, p, deps)
+	if s.records.Untrusted() {
+		s.result.Untrusted = true
+		s.copyState.MarkUntrusted()
+	}
+	if err != nil {
+		if cause := s.records.Failure(); cause != nil {
+			return errors.Join(cause, err)
 		}
-		maps.Copy(out[o.Name], p.Reads[o])
+		return err
+	}
+	for _, cov := range s.records.StatementCoverage() {
+		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
+		s.result.Coverage = append(s.result.Coverage, cov.Entry)
+	}
+	if len(s.records.StatementCoverageReads()) == 0 {
+		return nil
+	}
+	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
+		return err
+	}
+	return s.store.authorize(ctx, deps)
+}
+
+func recordReadColumns(policy admit.Policy, p *admit.Plan) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for o, cols := range p.Reads {
+		if _, ok := policy.Record(o.DB, o.Name); !ok {
+			continue
+		}
+		dst := out[o.Name]
+		if dst == nil {
+			dst = map[string]bool{}
+			out[o.Name] = dst
+		}
+		for c := range cols {
+			dst[c] = true
+		}
 	}
 	return out
 }
 
-// nonPersistableRelations names the host relations whose rows may not be saved
-// that p reads itself or through the lineage of saved work.
-func nonPersistableRelations(p *admit.Plan, deps proof) []string {
+// nonPersistableRelations lists the relations whose text p may not save. A saved
+// or TEMP object holds one when its recorded sources do, whatever its name.
+func nonPersistableRelations(policy admit.Policy, p *admit.Plan, deps proof) []string {
 	seen := map[string]bool{}
-	for _, rel := range p.Records {
-		if !rel.Persistable {
+	var out []string
+	add := func(rel recordrelations.Relation, ok bool) {
+		if ok && !rel.Persistable && !seen[string(rel.Name)] {
 			seen[string(rel.Name)] = true
+			out = append(out, string(rel.Name))
 		}
+	}
+	for o := range p.Reads {
+		add(policy.Record(o.DB, o.Name))
 	}
 	for _, src := range deps {
-		if rel, ok := recordrelations.Lookup(src.Relation); ok && !rel.Persistable {
-			seen[string(rel.Name)] = true
-		}
+		add(recordrelations.Lookup(src.Relation))
 	}
-	return slices.Sorted(maps.Keys(seen))
-}
-
-func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {
-	if len(rels) == 0 || len(targets) == 0 {
-		return rels
-	}
-	targetNames := make(map[string]bool, len(targets))
-	for o := range targets {
-		targetNames[o.Name] = true
-	}
-	var out []string
-	for _, r := range rels {
-		if !targetNames[r] {
-			out = append(out, r)
-		}
-	}
+	slices.Sort(out)
 	return out
 }
 
@@ -401,11 +362,9 @@ func persistentTarget(p *admit.Plan) string {
 	return strings.Join(names, ", ")
 }
 
-// execute runs one statement and reports whether it hands rows to the program,
-// as a SELECT and a RETURNING list do.
-func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (returnsRows bool, err error) {
+func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
 	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
-		return false, err
+		return err
 	}
 	defer func() { err = errors.Join(err, sqlconn.Authorize(s.store.c, nil)) }()
 	// Catalog writes and receipt inserts share this connection. Restore
@@ -417,7 +376,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 		raw.SetStatementColumns(func(info []sqlite.ColumnInfo) { colInfo = info })
 		return nil
 	}); err != nil {
-		return false, err
+		return err
 	}
 	defer func() {
 		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
@@ -426,14 +385,14 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 			return nil
 		}))
 	}()
+	defer func() { s.recordSavedReads(p, len(colInfo) > 0) }()
 	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	returnsRows = len(colInfo) > 0
 	if s.reader != nil {
-		return returnsRows, s.reader.consume(ctx, rows, deps)
+		return s.reader.consume(ctx, rows, deps)
 	}
 	plans := planRows(p, colInfo, s.records.BoundTableAliases)
 	credit := &plans.credit
@@ -450,13 +409,13 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 		if len(credit.uncredited) > 0 {
 			s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
 		}
-		return returnsRows, streamErr
+		return streamErr
 	}
 	s.delivered += out.rows
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
-			return returnsRows, errors.New("truncated write output")
+			return errors.New("truncated write output")
 		}
 		credit.noteCut()
 		s.result.OutputTruncated = true
@@ -466,7 +425,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 	if len(credit.uncredited) > 0 {
 		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
 	}
-	return returnsRows, nil
+	return nil
 }
 func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	if len(b) == 0 {
@@ -511,6 +470,26 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		}
 	}
 	return nil
+}
+
+// statedText returns the text values the statement contains, as literals or
+// parameters.
+func (s *session) statedText(p *admit.Plan) map[string]bool {
+	out := map[string]bool{}
+	for _, token := range p.Tokens {
+		if len(token) > 1 && token[0] == '\'' {
+			out[strings.ReplaceAll(token[1:len(token)-1], "''", "'")] = true
+		}
+	}
+	for _, value := range s.arguments {
+		if named, ok := value.(sql.NamedArg); ok {
+			value = named.Value
+		}
+		if text, ok := value.(string); ok {
+			out[text] = true
+		}
+	}
+	return out
 }
 
 func (s *session) bind(p *admit.Plan) error {

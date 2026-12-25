@@ -35,7 +35,7 @@ Git pathspecs stay repository-relative because they name index entries and revis
 
 ## Command programs
 
-A `command` call is an ordinary bash program (pipes, loops, functions, substitutions, redirects, background jobs) with no shell behind it. Catalogued utilities run as native operations; other programs launch under confinement, and `external --` selects an installed program where a native form exists. An unsupported form refuses with a typed code; it never falls back to an installed binary or a shell.
+A `command` call is an ordinary bash program (pipes, loops, functions, substitutions, redirects, background jobs) with no shell behind it. Catalogued utilities run as native operations; other programs launch under confinement, and `external --` selects an installed program where a native form exists. `sqlite3` is native on a [chat database](chat-databases.md) and the installed client on an ordinary file. An unsupported form refuses with a typed code, never falling back to an installed binary or shell.
 
 - **Each reached statement is admitted when it is reached**, by the owner of its effect, with its own approval and receipt. An outer permit admits nothing on its behalf.
 - **Programs are not transactions.** A refusal or failure stops what follows; earlier effects remain and the result says which completed. Ordinary non-zero status stays handleable; a host stop cannot be masked by `exit 0`.
@@ -48,9 +48,11 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
+`rg`, `find`, `fzf` and `readtags` read the source catalog in-process ([search utilities](search.md#search-utilities-in-programs)).
+
 ### HTTP actions
 
-HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.
+HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks, not polling loops.
 
 ### Web research sources
 
@@ -58,7 +60,7 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 ## Python
 
-The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
+The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. It needs no Python install and starts no host subprocesses.
 
 - **A fresh guest per call.** No interpreter state, open file, or secret value survives across calls.
 - **Host-spelled mounts.** Admitted project folders, session scratch, and read-only session output mount at their host paths (workers see their branch view); direct Python receives usable folder variables in `os.environ`. Literal `/workspace` and `/tmp` name host paths when admitted, not synthetic storage. Reserved image subtrees (`/usr/local/lib`, `/packages`, `/dev`, `/.pw_http`) are never shadowed; attachments under them use host file tools.
@@ -99,13 +101,13 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 Programs and repository walks return handles after a bounded foreground wait.
 
-- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output. `command_stop` requests cancellation of the program and its jobs, limited to host-launched processes. Check `running` separately from `stop_requested`.
+- **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output; `command_stop` cancels the program and its host-launched jobs. Check `running` separately from `stop_requested`.
 - **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
 - **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)
 
-`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority is frozen when the process starts; a later need opens a new process.
+`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority freezes at process start; a later need opens a new process.
 
 ## Evidence and provenance
 
@@ -113,7 +115,7 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. The design is in [Files live](files-live.md).
 
-Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract` (refusing members without contracts). OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state` or `handoff`). A tool belongs to a class only through its catalogued contract, so an MCP or other uncatalogued tool belongs to none. File-changing tools are those declaring `file_change`.
+Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract` (refusing members without contracts). OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state` or `handoff`). A tool belongs to a class only through its catalogued contract, so an uncatalogued tool, such as an MCP one, has none. File-changing tools are those declaring `file_change`.
 
 ### Source provenance
 
@@ -121,7 +123,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Recall
 
-`recall` returns what a session and its worker legs already observed, as bounded, citable records ([Search](search.md#recall)). Scope derives from session topology, never from the agent's claim: a worker sees its own leg, and a root session may widen to the project. A partial result never proves absence.
+`recall` returns what a session and its worker legs already observed, as bounded, citable records ([Search](search.md#recall)). Scope derives from session topology, never from the agent's claim: a worker sees its own leg, and a root session may widen to the project. Partial results never prove absence.
 
 ### Worker scope coordination
 
@@ -133,7 +135,7 @@ Promotion checks current evidence, conflicts and syntax health of prepared bytes
 
 ### Scan visibility (host inject)
 
-The host projects scan summary and freshness into the board and workflow. Findings stay behind the scan tools, so the prompt never grows with the repository ([Scan findings](scan-findings.md)).
+The host projects scan summary and freshness into the board and workflow; findings stay behind the scan tools, so prompts never grow with the repository ([Scan findings](scan-findings.md)).
 
 ## Authority declared up front
 
@@ -153,20 +155,20 @@ Secret tools return references, never values, and in a program each managed secr
 
 ## Adding a tool
 
-Choose by dependency:
+By dependency:
 
 - **First-party Go operation** via `command` when it reads, writes, or runs within ordinary boundaries.
 - **Structured tool with a subsystem owner** only for host lifecycle (database state, journals, live resources, or a person in the loop).
 - **Confined MCP server** for external logic; the host confines it, advertises `roots` at launch, and applies caps, shaping, and the code bridge per call (remote servers get the per-call part). See the website's SDK MCP page.
 
-Every tool except the worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only its catalog entry.
+Every tool except worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only a catalog entry.
 
 ### Safe-command envelope
 
-Every bounded capability shares one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation whose only dependencies are the boundary and read roots must use it, and `forbidden-calls/envelope-only-tools-use-safecmd` enforces that. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
+Bounded capabilities share one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation whose only dependencies are the boundary and read roots must use it, and `forbidden-calls/envelope-only-tools-use-safecmd` enforces that. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
 
 - Choose `projectpaths.ResolveRead`, `ResolveWrite` or `ResolveGitStage` by the effect on the source. Mutations go through the write door after review; never hold a destination lock while awaiting a person.
-- Caps are shipping constants. Change one as a deliberate product decision, never to make a call fit.
+- Caps are shipping constants. Change one as a product decision, never to make a call fit.
 - Return a machine code with typed data, and add `policy/<CODE>.yaml` for each. The host never infers a code from prose; an MCP error's declared `code` becomes `mcp_error_code`, and an undeclared one gets the generic contract.
-- Metadata is catalog data: the schema, the `native-tools.yaml` entry, command forms in `command-language-v1/`, profile and surface membership, and presentation. Run `./task codegen:native-tool-contracts` and its drift check.
+- Metadata is catalog data: schema, `native-tools.yaml` entry, command forms in `command-language-v1/`, profile and surface membership, and presentation. Run `./task codegen:native-tool-contracts` and its drift check.
 - The host never redirects a program to a structured tool.

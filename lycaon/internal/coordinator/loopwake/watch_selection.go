@@ -152,27 +152,29 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		if readErr != nil {
 			return "", readErr
 		}
-		var err error
-		selResult, err = watchStore.SelectOrPark(ctx, watch.SelectRequest{
-			Owner:                 owner,
-			Handles:               request.WatchHandles,
-			DirectWinner:          directWinner,
-			AllowPark:             directWinner == nil,
-			ParentGenerationGuard: genGuard,
-			ParkLease: awaitstore.Lease{
-				SessionID:     sessionID,
-				RootSessionID: rootSessionID(tctx),
-				ProjectID:     tctx.Identity.ProjectID,
-				ProjectDir:    tctx.ActiveRootPath(),
-				ToolCallID:    tctx.Identity.ToolCallID,
-				WorkerJobID:   tctx.Identity.WorkerJobID,
-				ProfileID:     tctx.Identity.Agent,
-				Deadline:      until,
-				UntilComplete: request.UntilComplete,
-				Conditions:    request.Conditions,
-				LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...),
-				Reason:        request.Reason,
-			},
+		err := loop.endings.arm(sessionID, func() (parked bool, err error) {
+			selResult, err = watchStore.SelectOrPark(ctx, watch.SelectRequest{
+				Owner:                 owner,
+				Handles:               request.WatchHandles,
+				DirectWinner:          directWinner,
+				AllowPark:             directWinner == nil,
+				ParentGenerationGuard: genGuard,
+				ParkLease: awaitstore.Lease{
+					SessionID:     sessionID,
+					RootSessionID: rootSessionID(tctx),
+					ProjectID:     tctx.Identity.ProjectID,
+					ProjectDir:    tctx.ActiveRootPath(),
+					ToolCallID:    tctx.Identity.ToolCallID,
+					WorkerJobID:   tctx.Identity.WorkerJobID,
+					ProfileID:     tctx.Identity.Agent,
+					Deadline:      until,
+					UntilComplete: request.UntilComplete,
+					Conditions:    request.Conditions,
+					LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...),
+					Reason:        request.Reason,
+				},
+			})
+			return selResult.Parked, err
 		})
 		if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 			if attempt+1 == maxGenerationCommitAttempts {

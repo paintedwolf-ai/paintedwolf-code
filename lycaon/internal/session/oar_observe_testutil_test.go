@@ -11,14 +11,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
@@ -270,34 +268,8 @@ var repairOnlyStates = map[string]struct{}{
 	string(api.WorkerSummaryStatusFailed): {},
 }
 
-func envelopeMessageForState(state string) api.Message {
-	jobID := "j-" + state
-	childSessionID := "child-" + state
-	status := api.WorkerSummaryStatus(state)
-	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		JobID:          jobID,
-		ChildSessionID: childSessionID,
-		AgentType:      "implementer",
-		State:          state,
-	})
-	return api.Message{
-		Role: api.MessageRoleAssistant,
-		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID:       jobID,
-			ChildSessionID: childSessionID,
-			AgentType:      "implementer",
-			Status:         status,
-			Envelope:       envelope,
-		},
-	}
-}
-
 func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 	for _, state := range knownWorkerEnvelopeStates {
-		msg := envelopeMessageForState(state)
-		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
-		since := api.UserIntentBoundary(history)
-
 		fact := workeroutcomes.WorkerRoundFact{
 			WorkerRecordID: "w-" + state,
 			JobID:          "job-" + state,
@@ -318,7 +290,7 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 		}
 		outcomes := workeroutcomes.DeriveWorkerOutcomes([]workeroutcomes.WorkerRoundFact{fact})
 		blocks := len(outcomes) == 1 && (outcomes[0].HasUnsettledRound || outcomes[0].HasOpenChanges)
-		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
+		finishedLeg := len(workeroutcomes.FinishedWorkerJobs([]workeroutcomes.WorkerRoundFact{fact})) == 1
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 

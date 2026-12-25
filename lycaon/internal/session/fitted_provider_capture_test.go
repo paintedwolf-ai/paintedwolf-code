@@ -161,6 +161,11 @@ func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {
 	return nil, false
 }
 
+func (l *fittedCycleLedger) ReadTask(_ context.Context, id string) (*wire.WorkerTask, bool, error) {
+	task, ok := l.Get(id)
+	return task, ok, nil
+}
+
 var _ workeroutcomes.CycleLedger = (*fittedCycleLedger)(nil)
 
 func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any) wire.Message {

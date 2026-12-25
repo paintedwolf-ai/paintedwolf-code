@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -32,9 +31,6 @@ type Invocation struct {
 	// Records makes record relations writable for the tool call. Nil leaves
 	// every record relation read-only.
 	Records *RecordRequests
-	// DeadlineAfter optionally supplies statement deadline timers in place of
-	// the wall clock. Production callers leave it nil.
-	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -112,7 +108,6 @@ type UncreditedRecordRead struct {
 	Relation     string
 	EvidenceKind string
 	Reason       string
-	DirectQuery  string
 }
 
 // StatementResult holds one completed statement's typed identity, status,

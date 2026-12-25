@@ -28,7 +28,6 @@ type Role string
 const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
-	RolePerson      Role = "person"
 	RoleHost        Role = "host"
 )
 
@@ -235,15 +234,20 @@ func (s side) recipient() Role {
 	return RoleWorker
 }
 
+// actorSide requires the role to match the session it acts in; a mismatch has
+// no side. The host settles rounds in the coordinator's session.
 func actorSide(w db.Workers, actor Actor) side {
-	switch {
-	case actor.SessionID == w.SessionID:
-		return sideCoordinator
-	case w.ChildSessionID.Valid && actor.SessionID == w.ChildSessionID.String:
-		return sideWorker
-	default:
-		return sideNone
+	switch actor.Role {
+	case RoleCoordinator, RoleHost:
+		if actor.SessionID == w.SessionID {
+			return sideCoordinator
+		}
+	case RoleWorker:
+		if w.ChildSessionID.Valid && actor.SessionID == w.ChildSessionID.String {
+			return sideWorker
+		}
 	}
+	return sideNone
 }
 
 // loadWorker returns the worker when the actor may see it.
@@ -275,7 +279,8 @@ func coordinatorWorkerAnyState(ctx context.Context, q *db.Queries, actor Actor, 
 	return w, nil
 }
 
-// coordinatorWorker returns an open worker for its coordinator.
+// coordinatorWorker returns an open worker for its coordinator, or for the host
+// that settles its rounds.
 func coordinatorWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
 	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {

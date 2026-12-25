@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -246,7 +247,7 @@ type ProgramServices struct {
 	Provenance     command.ProgramProvenance
 	SourceObserver invocation.ProgramSourceObserver
 	// UnreadMessages finds the worker messages a program's output may complete.
-	UnreadMessages command.UnreadMessages
+	UnreadMessages messagereads.Unread
 	// SourceRuns records the run evidence of a program that ended parked.
 	SourceRuns command.SourceRunRecorder
 	// ExternalHidden withdraws the explicit external selector.
@@ -332,10 +333,10 @@ func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Sessi
 
 // ProgramReceiptResult reports a program the host no longer runs from its
 // durable receipts.
-func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
+func (r *CommandServices) ProgramReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
 	programs := r.programs()
 	if programs == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	return programs.ReceiptResult(ctx, sessionID, programID)
 }

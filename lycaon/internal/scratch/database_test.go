@@ -29,12 +29,17 @@ func TestDatabaseStateIsPrivateAndReclaimedWithSession(t *testing.T) {
 	n, err := file.WriteString("private")
 	testutil.FailErr(t, "data", err)
 	testutil.FailErr(t, "close", file.Close())
-	present, size, err := f.Inventory(t.Context())
+	present, size, err := f.Inventory(t.Context(), scratch.Investigations)
 	testutil.FailErr(t, "inventory", err)
 	if !present || size != int64(n) {
 		t.Fatal(present, size)
 	}
-	kept, err := f.Reclaim(t.Context(), func(s string) (func(), bool) { return nil, false })
+	kept, err := f.Reclaim(t.Context(), scratch.WorkFiles, func(string) (func(), bool) { return func() {}, true })
+	testutil.FailErr(t, "clear work files", err)
+	if _, err := os.Stat(file.Name()); err != nil || len(kept) != 0 {
+		t.Fatalf("clearing work files reached saved investigations: kept=%v err=%v", kept, err)
+	}
+	kept, err = f.Reclaim(t.Context(), scratch.Investigations, func(string) (func(), bool) { return nil, false })
 	testutil.FailErr(t, "preserve active", err)
 	if len(kept) != 1 || kept[0] != "investigation" {
 		t.Fatal(kept)

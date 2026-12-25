@@ -12,15 +12,39 @@ import (
 //go:embed source_history_epoch.sql
 var sourceHistoryEpochSQL []byte
 
+//go:embed source_history_epoch.go
+var sourceHistoryEpochImplementation []byte
+
 // SourceHistoryEpoch adds the opaque source-history epoch on projects and
 // records epoch and change_class on source_effects.
 func SourceHistoryEpoch() Part {
 	return Part{
-		Source:   sourceHistoryEpochSQL,
+		Source:   append(append([]byte(nil), sourceHistoryEpochSQL...), sourceHistoryEpochImplementation...),
 		Apply:    migrateSourceHistoryEpoch,
 		Validate: validateSourceHistoryEpoch,
-		Writes:   func(context.Context, DBTX, uint64) (uint64, error) { return 0, nil },
+		Writes:   sourceHistoryEpochWrites,
 	}
+}
+
+// sourceHistoryEpochColumnBytes is the most an epoch and a change class add to
+// one row, with room for the pages that split to hold them.
+const sourceHistoryEpochColumnBytes = 128
+
+// sourceHistoryEpochWrites bounds the two passes over every recorded effect,
+// each with the page images its rows had before, and the rebuilt index.
+func sourceHistoryEpochWrites(ctx context.Context, store DBTX, _ uint64) (uint64, error) {
+	var pages, rows uint64
+	if err := store.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(d.pgsize), 0)
+		FROM dbstat d JOIN sqlite_schema s ON s.name = d.name
+		WHERE s.tbl_name IN ('source_effects', 'projects')`).Scan(&pages); err != nil {
+		return 0, err
+	}
+	if err := store.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM source_effects) + (SELECT COUNT(*) FROM projects)`).Scan(&rows); err != nil {
+		return 0, err
+	}
+	const passes = 3
+	return storageSum(passes*pages, passes*rows*sourceHistoryEpochColumnBytes, recoveryStorageWriteBytes)
 }
 
 func migrateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {

@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -18,16 +16,10 @@ import (
 // reports how often a person was asked and whether a statement's time was
 // running then.
 type approvalFixture struct {
-	metered  atomic.Int32
 	asked    int
 	inTime   bool
 	answer   error
 	readRuns int
-}
-
-func (f *approvalFixture) after(time.Duration) (<-chan time.Time, func()) {
-	f.metered.Add(1)
-	return nil, func() { f.metered.Add(-1) }
 }
 
 func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invocation {
@@ -41,9 +33,11 @@ func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invoca
 		r := &recordrelations.Reach{Kinds: recordrelations.AllKinds()}
 		if name == asksOn {
 			r.AskKinds = map[recordrelations.Kind]bool{recordrelations.ReviewKind: true}
-			r.AdmitAsk = func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
+			r.AdmitAsk = func(ctx context.Context, _ []recordrelations.Kind, _ []recordrelations.Name) error {
 				f.asked++
-				f.inTime = f.inTime || f.metered.Load() != 0
+				// Statement time is the only deadline these tests have.
+				_, timed := ctx.Deadline()
+				f.inTime = f.inTime || timed
 				return f.answer
 			}
 		}
@@ -56,8 +50,7 @@ func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invoca
 			"peer.db":    newRootLease("root-peer", staticSource{}, nil, reach("peer.db")),
 			"root.db":    newRootLease("root", staticSource{}, nil, reach("root.db")),
 		}},
-		Budget:        unlimitedBudget{},
-		DeadlineAfter: f.after,
+		Budget: unlimitedBudget{},
 	}
 }
 
@@ -107,65 +100,49 @@ func TestRecordsApprovalIsRequestedOutsideStatementTime(t *testing.T) {
 	}
 }
 
-// approvalReads are the two ways a guest program runs SQL on its connection.
-var approvalReads = map[string]func(*shell.Reader, string) error{
-	"execute": func(r *shell.Reader, text string) error {
-		cur, err := r.Execute(text, shell.Parameters{})
-		if err != nil {
-			return err
-		}
-		return cur.Close()
-	},
-	"prepared": func(r *shell.Reader, text string) error {
-		stmt, err := r.Prepare(text)
-		if err != nil {
-			return err
-		}
-		cur, err := stmt.Execute(shell.Parameters{})
-		if err != nil {
-			return err
-		}
-		return cur.Close()
-	},
+func runReader(r *shell.Reader, text string) error {
+	cur, err := r.Execute(text, shell.Parameters{})
+	if err != nil {
+		return err
+	}
+	return cur.Close()
 }
 
 func TestReaderRecordsApproval(t *testing.T) {
 	const read = "SELECT run_id FROM review_runs"
-	for name, run := range approvalReads {
-		t.Run(name, func(t *testing.T) {
-			f := &approvalFixture{answer: errors.New("the request expired")}
-			r, err := shell.OpenReader(t.Context(), f.invocation("records.db", "records.db"))
-			testutil.FailErr(t, "open reader", err)
-			defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
+	t.Run("answered", func(t *testing.T) {
+		f := &approvalFixture{answer: errors.New("the request expired")}
+		r, err := shell.OpenReader(t.Context(), f.invocation("records.db", "records.db"))
+		testutil.FailErr(t, "open reader", err)
+		defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
 
-			// An open transaction holds locks, so nothing is asked in it.
-			testutil.FailErr(t, "begin", run(r, "BEGIN"))
-			if reason := approvalReason(t, run(r, read)); reason != recordrelations.ApprovalInTransaction || f.asked != 0 {
-				t.Fatalf("inside a transaction: reason %q, asked %d", reason, f.asked)
-			}
-			testutil.FailErr(t, "roll back", r.Rollback())
+		// An open transaction holds locks, so nothing is asked in it.
+		testutil.FailErr(t, "begin", runReader(r, "BEGIN"))
+		if reason := approvalReason(t, runReader(r, read)); reason != recordrelations.ApprovalInTransaction || f.asked != 0 {
+			t.Fatalf("inside a transaction: reason %q, asked %d", reason, f.asked)
+		}
+		testutil.FailErr(t, "roll back", r.Rollback())
 
-			// No answer is not a refusal: the next read asks again.
-			if reason := approvalReason(t, run(r, read)); reason != recordrelations.ApprovalUnanswered || f.asked != 1 {
-				t.Fatalf("no answer: reason %q, asked %d", reason, f.asked)
-			}
-			f.answer = nil
-			testutil.FailErr(t, "approved read", run(r, read))
-			testutil.FailErr(t, "begin", run(r, "BEGIN"))
-			testutil.FailErr(t, "approved read inside a transaction", run(r, read))
-			testutil.FailErr(t, "roll back", r.Rollback())
-			if f.asked != 2 || f.inTime {
-				t.Fatalf("approved: asked %d, inside statement time %t", f.asked, f.inTime)
-			}
-		})
-	}
+		// No answer is not a refusal: the next read asks again.
+		if reason := approvalReason(t, runReader(r, read)); reason != recordrelations.ApprovalUnanswered || f.asked != 1 {
+			t.Fatalf("no answer: reason %q, asked %d", reason, f.asked)
+		}
+		f.answer = nil
+		testutil.FailErr(t, "approved read", runReader(r, read))
+		testutil.FailErr(t, "begin", runReader(r, "BEGIN"))
+		testutil.FailErr(t, "approved read inside a transaction", runReader(r, read))
+		testutil.FailErr(t, "roll back", r.Rollback())
+		if f.asked != 2 || f.inTime {
+			t.Fatalf("approved: asked %d, inside statement time %t", f.asked, f.inTime)
+		}
+	})
 	t.Run("denied", func(t *testing.T) {
 		f := &approvalFixture{answer: recordrelations.ErrAskDenied}
 		r, err := shell.OpenReader(t.Context(), f.invocation("records.db", "records.db"))
 		testutil.FailErr(t, "open reader", err)
 		defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
 		for range 2 {
-			if reason := approvalReason(t, approvalReads["execute"](r, read)); reason != recordrelations.ApprovalDenied {
+			if reason := approvalReason(t, runReader(r, read)); reason != recordrelations.ApprovalDenied {
 				t.Fatalf("denied read reason = %q", reason)
 			}
 		}

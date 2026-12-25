@@ -21,7 +21,6 @@ type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
 	total, reserved int64
-	audits          int
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -60,7 +59,6 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 	}
 	d.usage.files, d.usage.total = files, total
-	d.usage.audits++
 	return nil
 }
 
@@ -85,8 +83,19 @@ func (d *Directory) admitWriter(ctx context.Context, key string) error {
 
 // acquireReader takes the writer lease of a root that will not grow. It takes
 // the file as it is now, so a file that left or came back since the inventory
-// changes only its own entry and no other root's writer is disturbed.
-func (d *Directory) acquireReader(ctx context.Context, key string) (func(), error) {
+// changes only its own entry and no other root's writer is disturbed. Opening
+// the file can finish an interrupted transaction, so it claims the file too.
+func (d *Directory) acquireReader(ctx context.Context, key string) (_ func(), err error) {
+	path := filepath.Join(d.dir, key+".sqlite")
+	free, err := claimWrite(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			free()
+		}
+	}()
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()
 	if err := d.admitWriter(ctx, key); err != nil {
@@ -97,12 +106,13 @@ func (d *Directory) acquireReader(ctx context.Context, key string) (func(), erro
 	return sync.OnceFunc(func() {
 		d.publishMu.Lock()
 		defer d.publishMu.Unlock()
+		defer free()
 		delete(u.writers, key)
 		if u.files == nil {
 			return
 		}
 		var size int64
-		if info, err := os.Lstat(filepath.Join(d.dir, key+".sqlite")); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 			size = info.Size()
 		}
 		u.total += size - u.files[key]
@@ -113,17 +123,28 @@ func (d *Directory) acquireReader(ctx context.Context, key string) (func(), erro
 // Root growth and its rollback journal have a separate transient ceiling.
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
-func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
-	d.publishMu.Lock()
-	defer d.publishMu.Unlock()
+func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// The claim can wait for a copy of this file. Other databases of the chat
+	// keep publishing meanwhile.
+	path := filepath.Join(d.dir, key+".sqlite")
+	free, err := claimWrite(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			free()
+		}
+	}()
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
 	if err := d.admitWriter(ctx, key); err != nil {
 		return nil, err
 	}
 	u := &d.usage
-	path := filepath.Join(d.dir, key+".sqlite")
 	before := u.files[key]
 	info, err := os.Lstat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && (!info.Mode().IsRegular() || info.Size() != before) || err != nil && before != 0 {
@@ -139,6 +160,7 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	return sync.OnceFunc(func() {
 		d.publishMu.Lock()
 		defer d.publishMu.Unlock()
+		defer free()
 		delete(u.writers, key)
 		u.reserved -= charge
 		info, err := os.Lstat(path)

@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
+	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,7 +73,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	}
 	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
 	for i := range staged {
-		if err := r.attachProgramStream(ctx, run, outputs, &staged[i]); err != nil {
+		if err := attachProgramStream(ctx, r.Recorder, r.UnreadMessages, run, outputs, &staged[i]); err != nil {
 			return ProgramOutcome{}, err
 		}
 	}
@@ -115,7 +117,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
-	messageReads, err := staged.messageReads(ctx, run.memory)
+	messageReads, err := staged.messageReads(ctx, run)
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -251,10 +253,11 @@ type screenedProgramOutput struct {
 	budget        int
 	redacted      bool
 	redactions    []secretmatch.StreamSpan
-	sample        outputSample
+	sample        outputwindow.Sample
+	messages      messagereads.Rows
 	inline        string
 	window        api.CommandProgramOutputWindow
-	ranges        []deliveredOutputPart
+	ranges        []outputwindow.Part
 	releaseSample func()
 
 	releaseMessages []func()
@@ -264,8 +267,8 @@ type screenedProgramOutputs []screenedProgramOutput
 
 // observeRedactions keeps where a stream's screening notices are, so an unread
 // message one of them replaced is known. Only stdout carries message rows.
-func (o *screenedProgramOutput) observeRedactions(r *ProgramRuntime, run *programRun) func(context.Context, secretmatch.StreamSpan) error {
-	if r.UnreadMessages == nil || o.name != "stdout" {
+func (o *screenedProgramOutput) observeRedactions(run *programRun) func(context.Context, secretmatch.StreamSpan) error {
+	if o.name != "stdout" {
 		return nil
 	}
 	return func(ctx context.Context, span secretmatch.StreamSpan) error {
@@ -276,6 +279,57 @@ func (o *screenedProgramOutput) observeRedactions(r *ProgramRuntime, run *progra
 		o.redactions, o.releaseMessages = append(o.redactions, span), append(o.releaseMessages, release)
 		return nil
 	}
+}
+
+// complete reports whether the retained copy holds the whole stream.
+func (o *screenedProgramOutput) complete() bool {
+	return !o.stream.truncated && o.spill.Complete
+}
+
+// unreadMessages finds the messages the stream carries that the session has yet
+// to read. A redacted stream keeps no mappings, so its rows can only be screened.
+func (o *screenedProgramOutput) unreadMessages(ctx context.Context, run *programRun, unread messagereads.Unread, mappings []toolcontract.StreamSourceMapping) (messagereads.Rows, error) {
+	if unread == nil || o.name != "stdout" {
+		return messagereads.Rows{}, nil
+	}
+	rows := messagereads.Shown(mappings)
+	if o.redacted {
+		raw, err := o.stream.snapshotMappings(ctx, o.stream.Len())
+		if err != nil {
+			return messagereads.Rows{}, err
+		}
+		defer func() { _ = raw.Close() }()
+		rows = messagereads.Screened(raw.Mappings, o.redactions)
+	}
+	return rows.KeepUnread(ctx, run.tc.Identity.SessionID, unread)
+}
+
+// deliver cuts the stream to what sample shows of it.
+func (o *screenedProgramOutput) deliver(ctx context.Context, run *programRun, sample outputwindow.Sample) error {
+	program := run.root.Identity.ProgramID
+	readCommand, err := o.messages.ReadCommand(ctx, run.memory, sample.Parts(), CommandOutputBudget(run.tc.Host.ModelContextWindow))
+	if err != nil {
+		return err
+	}
+	o.inline, o.window, o.ranges, err = sample.Window(ctx, programRunOutputReach(ctx, run), outputwindow.Stream{
+		Name: o.name, Ref: invocation.ProgramOutputReference(program, o.name), Path: "$output/" + program + "." + o.name,
+		Complete: o.complete(), ReadCommand: readCommand,
+	})
+	if err != nil {
+		return err
+	}
+	o.window.Limit = outputDeliveryLimit(o.spill.Failure)
+	return nil
+}
+
+// messageReads states what the delivered stdout carries of unread messages.
+func (outputs screenedProgramOutputs) messageReads(ctx context.Context, run *programRun) (*api.CommandMessageReads, error) {
+	for _, output := range outputs {
+		if output.name == "stdout" {
+			return output.messages.Reads(ctx, run.memory, output.ranges, CommandOutputBudget(run.tc.Host.ModelContextWindow), output.inline)
+		}
+	}
+	return nil, nil
 }
 
 func (outputs screenedProgramOutputs) close() {
@@ -332,7 +386,11 @@ func (r *ProgramRuntime) screenProgramOutputs(ctx context.Context, run *programR
 		if output.stream.Len() == 0 {
 			continue
 		}
-		spill, redacted, err := r.retainProgramStream(ctx, run, output.stream, output.name, scope, output.observeRedactions(r, run))
+		var observe func(context.Context, secretmatch.StreamSpan) error
+		if r.UnreadMessages != nil {
+			observe = output.observeRedactions(run)
+		}
+		spill, redacted, err := r.retainProgramStream(ctx, run, output.stream, output.name, scope, observe)
 		if err != nil {
 			if spill != nil {
 				_ = spill.Close()
@@ -363,12 +421,8 @@ func programRunOutputReach(ctx context.Context, run *programRun) toolreach.Reque
 		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas)
 }
 
-func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
-	stream, spill, name, redacted := output.stream, output.spill, output.name, output.redacted
-	program := run.root.Identity.ProgramID
-	reference := invocation.ProgramOutputReference(program, name)
-	outputPath := "$output/" + program + "." + name
-	body, err := spill.Open(ctx)
+func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, unread messagereads.Unread, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
+	body, err := output.spill.Open(ctx)
 	if err != nil {
 		return err
 	}
@@ -378,33 +432,29 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 		return err
 	}
 	output.releaseSample = releaseSample
-	sample, err := sampleOutput(body, output.budget)
+	output.sample, err = outputwindow.Read(body, output.budget)
 	if err := errors.Join(err, body.Close()); err != nil {
 		return err
 	}
-	complete := !stream.truncated && spill.Complete
+	complete := output.complete()
 	var mappings []toolcontract.StreamSourceMapping
-	if !redacted && complete {
-		snapshot, err := stream.snapshotMappings(ctx, spill.Blob.Size)
+	if !output.redacted && complete {
+		snapshot, err := output.stream.snapshotMappings(ctx, output.spill.Blob.Size)
 		if err == nil && snapshot != nil {
-			resolved := resolveOutputMappings(ctx, r.Recorder, run, snapshot.Mappings, spill.Blob.Size)
+			resolved := resolveOutputMappings(ctx, recorder, run, snapshot.Mappings, output.spill.Blob.Size)
 			_ = snapshot.Close()
 			output.releaseMessages = append(output.releaseMessages, resolved.Close)
-			mappings = resolved.values
+			mappings = resolved.Values()
 		}
 	}
-	if sample.messages, err = r.messageRowsIn(ctx, run, output, mappings); err != nil {
+	if output.messages, err = output.unreadMessages(ctx, run, unread, mappings); err != nil {
 		return err
 	}
-	sample.memory = run.memory
-	output.sample = sample
-	output.inline, output.window, output.ranges, err = sample.window(ctx, programRunOutputReach(ctx, run), name, reference, outputPath, complete)
-	if err != nil {
+	if err := output.deliver(ctx, run, output.sample); err != nil {
 		return err
 	}
-	output.window.Limit = outputDeliveryLimit(spill.Failure)
-	retained := invocation.RetainedOutput{Stream: name, Reference: reference, Complete: complete, Redacted: redacted, Mappings: mappings}
-	_, err = outputs.Attach(ctx, program, retained, spill)
+	retained := invocation.RetainedOutput{Stream: output.name, Reference: output.window.Ref, Complete: complete, Redacted: output.redacted, Mappings: mappings}
+	_, err = outputs.Attach(ctx, run.root.Identity.ProgramID, retained, output.spill)
 	return err
 }
 
@@ -419,7 +469,7 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	defer resolved.Close()
 	creditedRecords := map[string]bool{}
 	for _, part := range output.ranges {
-		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}}, creditedRecords)
+		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.Data, resolved.Mappings, [][2]int64{{part.Start, part.Start + int64(len(part.Data))}}, creditedRecords)
 	}
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)

@@ -15,6 +15,7 @@ func (j blockedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bo
 	return t, ok, nil
 }
 
+// unreadableOnce fails its first read.
 type unreadableOnce struct {
 	blockedJobs
 	failed bool
@@ -23,14 +24,14 @@ type unreadableOnce struct {
 func (j *unreadableOnce) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	if !j.failed {
 		j.failed = true
-		return nil, false, errJobUnreadable
+		return nil, false, errors.New("job unreadable")
 	}
 	return j.blockedJobs.ReadTask(ctx, id)
 }
 
 // Each waiting job whose prerequisite cannot be met is reported to its
-// coordinator once, naming its producer and why, also when its first read fails.
-// A notice that could not be recorded does not count.
+// coordinator once, naming its producer and why, also after its job could not
+// be read the first time. A notice that could not be recorded does not count.
 func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	type notice struct{ parent, consumer, producer, reason string }
 	var got []notice

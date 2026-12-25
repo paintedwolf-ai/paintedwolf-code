@@ -441,6 +441,8 @@ type InvocationHost struct {
 	// invocation's pinned reach.
 	BindRecordReadersForReach func(recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	RecordRequests            *shell.RecordRequestHost                              `json:"-"`
+	// DatabasesUnread is why Databases was not read. It is nil when there are none.
+	DatabasesUnread error `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

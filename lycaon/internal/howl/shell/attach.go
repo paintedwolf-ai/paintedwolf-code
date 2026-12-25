@@ -81,7 +81,7 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 func (s *session) executeAttach(ctx context.Context, req attachRequest) (err error) {
 	alias := req.alias
 	if !req.add {
-		if _, err := s.store.c.ExecContext(ctx, "DETACH DATABASE \""+alias+"\""); err != nil {
+		if err := sqlconn.Change(ctx, s.store.c, "DETACH DATABASE \""+alias+"\""); err != nil {
 			return err
 		}
 		s.module.Unbind(alias)
@@ -110,7 +110,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		}
 		if attached {
 			// A failed schema check must never leave a queryable peer in a long-lived reader.
-			if _, drop := s.store.c.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE \""+alias+"\""); drop != nil {
+			if drop := sqlconn.Change(context.WithoutCancel(ctx), s.store.c, "DETACH DATABASE \""+alias+"\""); drop != nil {
 				err = errors.Join(err, drop)
 				// Keep the lease until teardown and poison the reader. Even a
 				// subsequent query of main must not run with an untrusted peer.
@@ -164,7 +164,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	if l.Records && len(s.store.policy.WritableRecords) > 0 {
 		s.records.BindWritable(alias, s.store.policy.WritableRecords, s.store.in.Records.host.writeHost())
 	}
-	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
+	if err := sqlconn.Change(ctx, s.store.c, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return fail(Admission, "cannot open authorized peer")
 	}
 	attached = true

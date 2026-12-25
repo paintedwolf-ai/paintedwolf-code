@@ -347,6 +347,10 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if invalid, ok := PlanInvalidRefusal(err); ok {
 		return invalid.Table, true
 	}
+	if coded, ok := RecordsCodedReject(err); ok {
+		relation, _ := coded.RejectData()["database_relation"].(string)
+		return relation, true
+	}
 	switch reason {
 	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded, DatabaseHostOwned, PlanInvalid:
 		return "", true

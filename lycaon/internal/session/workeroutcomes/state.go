@@ -24,6 +24,7 @@ type CycleLedger interface {
 	ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListPendingOutcomes(context.Context) ([]api.WorkerTask, error)
 	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 
 type WorkflowVars interface {
@@ -522,12 +523,12 @@ func (m *State) ShouldNudge(
 // HasWakeablePendingOverlay reports whether any worker with no round running or
 // queued has open changes waiting to land, including changes from an earlier
 // part once the worker has stopped or finished.
-func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session) bool {
+func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session) (bool, error) {
 	if m == nil || sess == nil {
-		return false
+		return false, nil
 	}
 	reading, err := m.ReadParent(ctx, sess)
-	return err == nil && len(reading.WakeableOverlayJobs()) > 0
+	return err == nil && len(reading.WakeableOverlayJobs()) > 0, err
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths from merged write workers.
@@ -535,18 +536,18 @@ func ParentSessionMergedWriteChangedPaths(
 	ctx context.Context,
 	list CycleLedger,
 	projectID, parentSessionID string,
-) []string {
+) ([]string, error) {
 	if list == nil {
-		return nil
+		return nil, nil
 	}
 	parentSessionID = strings.TrimSpace(parentSessionID)
 	projectID = strings.TrimSpace(projectID)
 	if parentSessionID == "" || projectID == "" {
-		return nil
+		return nil, nil
 	}
 	tasks, err := list.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	seen := map[string]struct{}{}
 	var out []string
@@ -574,7 +575,7 @@ func ParentSessionMergedWriteChangedPaths(
 		}
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
 
 // CountsForSession returns lightweight worker and result counts/IDs for live
@@ -663,6 +664,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 		}
 	}
 	state.WorkersNeedingCoordinatorNames = WorkersNeedingCoordinatorNames(rounds)
+	state.FinishedWorkerJobs = FinishedWorkerJobs(rounds)
 	if m.sessionStore != nil && m.transcriptStore != nil {
 		msgs, err := m.transcriptStore.GetMessages(ctx, sess.ID)
 		if err == nil {

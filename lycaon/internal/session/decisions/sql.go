@@ -21,8 +21,7 @@ import (
 type SQL struct {
 	db      db.Handle
 	queries *db.Queries
-	onPut   func(ctx context.Context, decision api.WorkerDecisionRequest)
-	onClear func(ctx context.Context, childSessionID string)
+	changed func(ctx context.Context, childSessionID string)
 }
 
 // NewSQL returns a durable decision store.
@@ -33,13 +32,11 @@ func NewSQL(database db.Handle) *SQL {
 	return &SQL{db: database, queries: db.New(database)}
 }
 
-// SetWatchHooks attaches post-commit observers for decision creation and clearance.
-func (s *SQL) SetWatchHooks(onPut func(ctx context.Context, decision api.WorkerDecisionRequest), onClear func(ctx context.Context, childSessionID string)) {
-	if s == nil {
-		return
+// SetOnChanged attaches a post-commit observer of a worker's stored decision.
+func (s *SQL) SetOnChanged(changed func(ctx context.Context, childSessionID string)) {
+	if s != nil {
+		s.changed = changed
 	}
-	s.onPut = onPut
-	s.onClear = onClear
 }
 
 func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
@@ -163,8 +160,8 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 	if err := tx.Commit(); err != nil {
 		return api.WorkerDecisionRequest{}, err
 	}
-	if s.onPut != nil {
-		s.onPut(ctx, decision)
+	if s.changed != nil {
+		s.changed(ctx, decision.ChildSessionID)
 	}
 	return decision, nil
 }
@@ -254,8 +251,8 @@ func (s *SQL) Clear(ctx context.Context, childSessionID string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if s.onClear != nil {
-		s.onClear(ctx, childID)
+	if s.changed != nil {
+		s.changed(ctx, childID)
 	}
 	return nil
 }

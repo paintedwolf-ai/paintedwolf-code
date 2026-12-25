@@ -66,7 +66,7 @@ func (m *Service) AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principal
 	for _, h := range handles {
 		h = strings.TrimSpace(h)
 		ref, err := m.accounts.ResolveResultForAckTx(ctx, tx, actor, h)
-		if errors.Is(err, workerrecords.ErrResultNotFound) || errors.Is(err, workerrecords.ErrCoordinatorOnly) {
+		if errors.Is(err, workerrecords.ErrResultNotFound) {
 			unknown = append(unknown, h)
 			continue
 		}

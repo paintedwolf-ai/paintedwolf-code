@@ -104,7 +104,7 @@ func (a Policy) Holder(ctx context.Context, c *sql.Conn, name string) (string, e
 }
 
 // readUnqualified admits the reads that SQLite reported without a schema, such
-// as those of count(*), under the schema that each name means. A saved view
+// as those of count(*) and of a PRAGMA, under the schema that each name means. A saved view
 // means its own schema. A common table expression inside a view hides which view
 // it is in, so the name then also counts for the schema of every view read.
 func (a Policy) readUnqualified(ctx context.Context, c *sql.Conn, p *Plan, reads []Action) error {
@@ -121,6 +121,9 @@ func (a Policy) readUnqualified(ctx context.Context, c *sql.Conn, p *Plan, reads
 	}
 	for _, read := range reads {
 		name, origin := Fold(read.X), Fold(read.Origin)
+		if read.Code == sqlite.AuthPragma {
+			name = Fold(read.Y)
+		}
 		aliases := s.savedViewSchemas(origin)
 		if s.saved[Object{"temp", origin}] || len(aliases) == 0 {
 			if origin != "" && len(aliases) == 0 {
@@ -139,7 +142,7 @@ func (a Policy) readUnqualified(ctx context.Context, c *sql.Conn, p *Plan, reads
 				return &Refusal{Code: read.Code, NotAvailable: denied}
 			}
 			if !a.record(p, read) {
-				return &Refusal{Code: sqlite.AuthRead}
+				return &Refusal{Code: read.Code}
 			}
 		}
 	}

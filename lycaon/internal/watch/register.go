@@ -209,7 +209,7 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	hasTimer := false
 	for i, cond := range req.Conditions {
 		kind := strings.TrimSpace(cond.Kind)
-		if kind == "" || kind == ConditionWatchMatch || kind == "program_done" {
+		if kind == "" || kind == ConditionWatchMatch || kind == awaitstore.ConditionProgramDone {
 			return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.kind", i), Message: fmt.Sprintf("condition kind %q is not allowed on watch", kind)}
 		}
 		if kind == "timer" {
@@ -395,6 +395,11 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	for _, match := range initial {
 		alreadyAdmitted := false
 		existingReceipt := ""
+		if stands, err := decisionStandsTx(ctx, tx, match); err != nil {
+			return RegisterReceipt{}, Registration{}, false, err
+		} else if !stands {
+			continue
+		}
 		if match.ClaimPresentation {
 			decision, err := claimPresentationTx(ctx, tx, now, req.Owner, match.OccurrenceID, ClaimWatchEvidence, false, "")
 			if err != nil {

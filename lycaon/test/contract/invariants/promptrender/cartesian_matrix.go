@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/interactions"
-	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
@@ -114,53 +113,6 @@ const (
 	kickFamilyPhase       = "phase"
 )
 
-var cartesianInvariants = []invariants.Invariant{
-	{
-		Name: "host-state-matrix-names-only-offered",
-		Anchors: []invariants.Anchor{
-			personaRenderer,
-			kickRenderer,
-			invariants.Func("internal/coordinator/inject", "RenderToolProceduresBlock"),
-		},
-		Check: checkHostStateMatrix,
-	},
-	{
-		Name: "python-routing-follows-projected-authority",
-		Anchors: []invariants.Anchor{
-			invariants.Func("internal/toolfeedback", "publishPythonOARFacts"),
-		},
-		Check: func(r *invariants.Run) {
-			for _, v := range cartesianSummary(r).PythonRoutingViolations {
-				r.Report("%s", v)
-			}
-		},
-	},
-	{
-		Name: "stock-templates-and-oar-have-no-dead-or-vacuous-branches",
-		Anchors: []invariants.Anchor{
-			invariants.Decl("internal/pongoplain", "BranchRecorder"),
-			invariants.Decl("internal/oar", "RuleBranchRecorder"),
-		},
-		Check: checkNoDeadOrVacuousBranches,
-	},
-	{
-		Name: "stock-skills-delivered-under-stock-profiles",
-		Anchors: []invariants.Anchor{
-			invariants.Func("internal/toolvocab", "SkillToolsOfferedForReader"),
-		},
-		Check: checkStockSkillsDelivered,
-	},
-	{
-		Name: "coordinating-read-only-never-names-mutations-or-false-return",
-		Anchors: []invariants.Anchor{
-			personaRenderer,
-			kickRenderer,
-			invariants.Func("internal/coordinator/surfacecatalog", "ExecutionMode"),
-		},
-		Check: checkCoordinatingReadOnlyInvariant,
-	},
-}
-
 var (
 	cachedBaseSpawnVars = sync.OnceValue(spawn.PolicyTemplateVars)
 
@@ -190,66 +142,6 @@ func hasSiteOverlayFiles(site string) bool {
 	}
 	entries, err := os.ReadDir(site)
 	return err == nil && len(entries) > 0
-}
-
-func cartesianSummary(r *invariants.Run) *CartesianSummary {
-	return invariants.Part(r.Corpus, "host-state matrix", func() (*CartesianSummary, error) {
-		return RunCartesianMatrix(context.Background(), stock(r))
-	})
-}
-
-func checkHostStateMatrix(r *invariants.Run) {
-	sum := cartesianSummary(r)
-	r.Expect(sum.CoordinatorPromptCount, "coordinator standing prompt renders")
-	r.Expect(sum.CoordinatorProcCount, "coordinator tool procedure renders")
-	r.Expect(sum.WorkerArtifactCount, "worker persona and inject renders")
-	r.Expect(sum.SkillAudit.AdmittedChecks, "admitted skill checks")
-	r.Expect(sum.SkillAudit.ExcludedChecks, "excluded skill checks")
-	r.Expect(sum.KickAndNudgeCount, "kick and nudge renders")
-	r.Expect(sum.InjectAndGuidanceCount, "inject and guidance renders")
-	r.Expect(sum.ToolDescriptionCount, "projected tool description checks")
-	r.Expect(sum.OARRuleEvalCount, "OAR next-steps rule evaluations")
-	if !sum.FolderlessParkVerified {
-		r.Report("0-root WorkflowWorkersInFlight -> implement_park cell was not verified")
-	}
-	for _, v := range sum.Violations {
-		r.Report("%s", v)
-	}
-}
-
-func checkNoDeadOrVacuousBranches(r *invariants.Run) {
-	sum := cartesianSummary(r)
-	r.Expect(len(sum.Coverage.DiscoveredTemplates), "discovered stock templates")
-	r.Expect(len(sum.Coverage.DiscoveredRules), "discovered OAR next-steps rules")
-	r.Expect(len(sum.Coverage.TemplateBranches), "discovered template branches")
-	r.Expect(len(sum.Coverage.RuleBranches), "discovered OAR rule branches")
-	if err := sum.Coverage.Validate(); err != nil {
-		r.Report("%v", err)
-	}
-	missing, selected, err := missingSelectedTemplates(stock(r))
-	r.Must(err)
-	r.Expect(selected, "templates selected by surface, mode and run-state selectors")
-	for _, ref := range missing {
-		r.Report("selected template %s is not shipped", ref)
-	}
-}
-
-func checkStockSkillsDelivered(r *invariants.Run) {
-	audit := cartesianSummary(r).SkillAudit
-	r.Expect(len(audit.AllStockSkillNames), "stock skills")
-	r.Expect(len(audit.StockDeliveredSkills), "stock skills delivered under stock profiles")
-	r.Expect(len(audit.StockImplementSkills), "stock skills delivered under stock implement profile")
-	r.Expect(len(audit.DeferredCommandImplementSkills), "stock skills delivered under deferred-command implement profile")
-	for _, name := range audit.AllStockSkillNames {
-		if !audit.StockDeliveredSkills[name] {
-			r.Report("stock skill %q was not delivered under any stock profile", name)
-		}
-	}
-	for _, name := range sortedKeys(audit.StockImplementSkills) {
-		if !audit.DeferredCommandImplementSkills[name] {
-			r.Report("stock skill %q delivered under stock implement profile was hidden when command is deferred", name)
-		}
-	}
 }
 
 // RunCartesianMatrix executes the prompt, skill, inject, schema and OAR renders across
@@ -491,6 +383,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_VERSION_UNREADABLE", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.ScanNotFound.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse,

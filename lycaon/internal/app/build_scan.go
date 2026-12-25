@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,17 +29,17 @@ func (b *serveBuilder) wireScan() error {
 			owed, oErr := b.scanning.Store.FullPasses.FullPassOwedForSession(ctx, sessionID)
 			return oErr != nil || owed
 		},
-		Requested: func(ctx context.Context, sessionID, scanID string) bool {
+		Requested: func(ctx context.Context, sessionID, scanID string) (bool, error) {
 			requested, qErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
 			if qErr != nil {
-				return false
+				return false, qErr
 			}
 			for _, requestedScan := range requested {
 				if requestedScan.ID == scanID {
-					return true
+					return true, nil
 				}
 			}
-			return false
+			return false, nil
 		},
 	}
 	b.sessions.Manager.SetScanGuidance(b.scanning.Guidance)
@@ -61,6 +62,9 @@ func (b *serveBuilder) wireScan() error {
 		Coordinator: b.scanning.Coordinator,
 		Passes:      b.scanning.Store.FullPasses,
 		Accounting:  workflowAccountingAdapter{inv: b.workflows.Manager.Inventory},
+		Selected: func(ctx context.Context, canonicalPath string) ([]string, error) {
+			return scanbase.SelectedScannerIDs(ctx, b.scanning.Registry, canonicalPath)
+		},
 		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) string {
 			snapshots := b.storage.SourceLedger.Snapshots
 			entry, found, err := snapshots.Lookup(ctx, revision, rootPath, path)
@@ -81,7 +85,7 @@ func (b *serveBuilder) wireScan() error {
 	})
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(func(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
 		scanProvider.BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
-			return roots.sessionScope(ctx, tctx.Identity)
+			return roots.sessionScope(ctx, tctx)
 		})
 	})
 	if err := b.scanning.RegisterTools(b.execution.Host.Registry, b.execution.Rejections, b.settings.Service, b.workflows.Manager.Inventory); err != nil {

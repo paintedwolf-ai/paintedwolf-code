@@ -147,7 +147,8 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
-		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		// Unread databases refuse database work and leave the other tools usable.
+		tctx.Host.Databases, tctx.Host.DatabasesUnread = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
 		tctx.Host.BindRecordReadersForReach = m.recordReadersForReach
 		tctx.Host.BindRecords = m.recordBinding(sess)
 	}

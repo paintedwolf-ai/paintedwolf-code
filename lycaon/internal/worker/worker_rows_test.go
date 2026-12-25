@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -467,7 +468,7 @@ func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
 	testutil.FailErr(t, "resolve", err)
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin", err)
-	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, workerrecords.StopReason{Text: "not needed"})
+	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, workerops.StopReason{Text: "not needed"})
 	testutil.FailErr(t, "record the stop", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 	if !stop.Withdrawn || stop.JobID == "" {

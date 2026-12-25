@@ -1,6 +1,7 @@
 package workerrecords_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -116,6 +117,14 @@ func countRows(t *testing.T, sqlDB *db.Store, query string, args ...any) int {
 	var n int
 	testutil.FailErr(t, "count", sqlDB.QueryRowContext(t.Context(), query, args...).Scan(&n))
 	return n
+}
+
+// replyRequests reads a worker's stored reply requests in order.
+func (f *fixture) replyRequests(t *testing.T, workerID string) []db.WorkerReplyRequests {
+	t.Helper()
+	rows, err := db.New(f.db).ListWorkerReplyRequestsRange(t.Context(), db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
+	testutil.FailErr(t, "reply requests", err)
+	return rows
 }
 
 // settle ends a round as the completion transaction does.
