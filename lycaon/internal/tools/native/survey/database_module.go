@@ -28,16 +28,15 @@ func (m *moduleRequest) close() {
 	*m = moduleRequest{}
 }
 
-func (m *moduleRequest) capture(ctx context.Context, v *DatabaseView, draft tools.EditorDocumentState) {
-	if m.blocked || draft.DraftBytes > moduleLimit || m.item.close != nil {
-		m.blocked = true
-		return
+func (v *DatabaseView) captureModule(ctx context.Context, draft tools.EditorDocumentState, blocked bool) (databaseCapture, bool) {
+	if blocked || draft.DraftBytes > moduleLimit || v.module.item.close != nil {
+		return databaseCapture{}, true
 	}
 	item, err := v.capture(ctx, "go.mod", draft)
 	if err != nil {
-		return
+		return databaseCapture{}, false
 	}
-	m.item = item
+	return item, false
 }
 
 // Capture the root manifest with admitted Go input. Parse only for explicit

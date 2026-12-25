@@ -171,10 +171,15 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	delete(drafts, "go.mod")
 	pinModule := moduleDraft.Absent
 	moduleBlocked := v.module.blocked
+	var manifests manifestState
 	added := map[string]databaseCapture{}
-	closeAdded := func() {
+	var moduleItem databaseCapture
+	closeTentative := func() {
 		for _, s := range added {
 			s.close()
+		}
+		if moduleItem.close != nil {
+			moduleItem.close()
 		}
 	}
 	var files []graph.File
@@ -184,8 +189,15 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
-		if selected == "" && (e.Path == "go.work" || e.Path == "vendor") {
-			moduleBlocked = true
+		if selected == "" {
+			switch e.Path {
+			case "go.work":
+				manifests.goWork = true
+				moduleBlocked = true
+			case "vendor":
+				manifests.vendor = true
+				moduleBlocked = true
+			}
 		}
 		if e.Path == "go.mod" && moduleDraft.Absent {
 			moduleBlocked = true
@@ -200,6 +212,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 			return sourcecatalog.WalkSkip
 		}
 		if selected == "" && e.Path == "go.mod" {
+			manifests.goMod = true
 			pinModule = e.Size <= moduleLimit
 			return sourcecatalog.WalkContinue
 		}
@@ -254,26 +267,29 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		}
 	}
 	if revoked {
-		closeAdded()
+		closeTentative()
 		return nil, graph.ErrRevoked
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		closeAdded()
+		closeTentative()
 		return nil, ctxErr
 	}
-	if confirmErr := v.confirmRead(ctx, initial, selected, added, err != nil || partial); confirmErr != nil {
-		closeAdded()
+	if selected == "" && pinModule && !partial && err == nil {
+		for _, file := range files {
+			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
+				moduleItem, moduleBlocked = v.captureModule(ctx, moduleDraft, moduleBlocked)
+				break
+			}
+		}
+	}
+	if confirmErr := v.confirmRead(ctx, initial, selected, added, moduleItem, manifests, err != nil || partial); confirmErr != nil {
+		closeTentative()
 		return nil, confirmErr
 	}
 	maps.Copy(v.files, added)
 	v.module.blocked = moduleBlocked
-	if selected == "" && pinModule && !partial && err == nil {
-		for _, file := range files {
-			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
-				v.module.capture(ctx, v, moduleDraft)
-				break
-			}
-		}
+	if moduleItem.close != nil {
+		v.module.item = moduleItem
 	}
 	if selected != "" {
 		if err != nil || partial {
