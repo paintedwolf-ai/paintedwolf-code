@@ -228,14 +228,14 @@ func TestFailedReleaseIsRetriedBeforeEvictingNewerOutput(t *testing.T) {
 		return nil
 	})
 
-	if _, err := space.ReserveText(t.Context(), 40); err == nil {
+	if _, err := space.ReserveText(t.Context(), 50); err == nil {
 		t.Fatal("first request succeeded while deletion of old output failed")
 	}
 	if got, want := c.states(t), "newer present 30, old releasing 50"; got != want {
 		t.Fatalf("after failed release: states %s; want %s", got, want)
 	}
 
-	release, err := space.ReserveText(t.Context(), 40)
+	release, err := space.ReserveText(t.Context(), 50)
 	testutil.FailErr(t, "second request retries failed release", err)
 	release()
 	if got, want := c.states(t), "newer present 30, old released 0"; got != want {
