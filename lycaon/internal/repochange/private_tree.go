@@ -69,7 +69,7 @@ func IsPrivatePathByKey(rootKey, rel string) bool {
 	if fseffect.IsStaging(filepath.Dir(abs), filepath.Base(abs)) {
 		return true
 	}
-	if settingsoverlay.HasRecoverySegment(abs) || settingsoverlay.IsRecoveryOnlyDir(abs) {
+	if settingsoverlay.HasRecoverySegment(abs) {
 		return true
 	}
 	privateTrees.RLock()
