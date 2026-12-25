@@ -39,6 +39,7 @@ func newKernel() (*kernel, error) {
 		lease.Release()
 		return nil, fmt.Errorf("open kernel notices: %w", err)
 	}
+	lease.Attach(uintptr(fd))
 	return &kernel{queue: os.NewFile(uintptr(fd), "inotify"), fd: fd, lease: lease}, nil
 }
 
@@ -72,6 +73,7 @@ func (k *kernel) remove(id int, _ *descriptors.Lease) {
 }
 
 func (k *kernel) stop() {
+	k.lease.BeforeClose()
 	_ = k.queue.Close()
 	k.lease.Release()
 }

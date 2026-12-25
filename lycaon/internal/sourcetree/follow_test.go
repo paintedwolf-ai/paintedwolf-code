@@ -79,3 +79,35 @@ func TestShownFoldersMatchTheDiskWithoutFileEvents(t *testing.T) {
 		})
 	}
 }
+
+// refollow followed by a narrowed Follow drops folders that are no longer shown.
+func TestRefollowThenNarrowedFollowDropsUnshownFolder(t *testing.T) {
+	view, root := viewFixture(t)
+	repochangetest.ControlStream(t, root.Path, repochange.SettleUnproven)
+	subPath := filepath.Join(root.Path, "sub")
+	testutil.FailErr(t, "create folder", os.Mkdir(subPath, 0o700))
+	testutil.FailErr(t, "create file", os.WriteFile(filepath.Join(subPath, "old"), nil, 0o600))
+	for _, dir := range []string{".", "sub"} {
+		testutil.FailErr(t, "open folder", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: dir}, Disclosure: Disclosure{Open: true}}))
+	}
+	shown := captureForTest(t, view)
+	_, extent := shown.Revision()
+	testutil.FailErr(t, "follow both folders", view.Follow(t.Context(), "pane", shown, 0, extent.Rows))
+
+	view.mu.Lock()
+	view.live.dirty[Address{Root: root.ID, Path: "sub"}] = true
+	view.mu.Unlock()
+	view.refollow()
+
+	// Narrow to row 0 ("."), leaving "sub" unshown.
+	testutil.FailErr(t, "narrow follow to root", view.Follow(t.Context(), "pane", shown, 0, 1))
+
+	view.live.following.Lock()
+	pane := view.live.panes["pane"]
+	added, err := pane.set.Arm(subPath)
+	view.live.following.Unlock()
+	testutil.FailErr(t, "re-arm unshown folder", err)
+	if !added {
+		t.Fatal("unshown folder remained followed after refollow and narrowed Follow")
+	}
+}
