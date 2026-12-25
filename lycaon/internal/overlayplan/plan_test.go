@@ -33,8 +33,8 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 		}
 	}
 	latest := map[string]overlayplan.LatestResult{
-		"job-themes": {Worker: "themes", Handle: "r-themes"}, "job-timing": {Worker: "timing", Handle: "r-timing"},
-		"job-history": {Worker: "history", Handle: "r-history"}, "job-alias": {Worker: "alias", Handle: "r-alias"},
+		"job-themes": {Worker: "themes", Handle: "r-themes", CanPromote: true}, "job-timing": {Worker: "timing", Handle: "r-timing", CanPromote: true},
+		"job-history": {Worker: "history", Handle: "r-history", CanPromote: true}, "job-alias": {Worker: "alias", Handle: "r-alias", CanPromote: true},
 	}
 	plan := overlayplan.Build("sess-1", tasks, preview, latest)
 	if plan.PendingCount != 4 {
@@ -60,16 +60,19 @@ func TestOverlayPlansOnlyPreviewRecognizedLiveJobs(t *testing.T) {
 	var eligible, excluded []api.WorkerTask
 	latest := make(map[string]overlayplan.LatestResult)
 	expected := make(map[string]string)
+	expectedPromotable := make(map[string]bool)
 	for _, status := range append(api.AllWorkerMergeStatusValues(), "", "future") {
 		id := "job-" + string(status)
 		task := api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: status}
-		latest[id] = overlayplan.LatestResult{Handle: "result-" + id}
+		canPromote := status == api.WorkerMergeStatusPending
+		latest[id] = overlayplan.LatestResult{Handle: "result-" + id, CanPromote: canPromote}
 		if slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
 			eligible = append(eligible, task)
 			expected[id] = latest[id].Handle
+			expectedPromotable[id] = canPromote
 			task.Status = api.WorkerStatusRunning
 			task.ID += "-active"
-			latest[task.ID] = overlayplan.LatestResult{Handle: "result-" + task.ID}
+			latest[task.ID] = overlayplan.LatestResult{Handle: "result-" + task.ID, CanPromote: canPromote}
 		}
 		excluded = append(excluded, task)
 	}
@@ -89,12 +92,16 @@ func TestOverlayPlansOnlyPreviewRecognizedLiveJobs(t *testing.T) {
 		t.Fatalf("excluded tasks entered the plan: %+v", empty)
 	}
 	plan := overlayplan.Build("s", append(excluded, eligible...), preview, latest)
-	if plan.PendingCount != len(eligible) || len(plan.Entries) != len(eligible) || len(plan.PromoteSequence) != len(eligible) {
+	if plan.PendingCount != len(eligible) || len(plan.Entries) != len(eligible) {
 		t.Fatalf("mixed plan: %+v", plan)
 	}
 	for id, handle := range expected {
-		if !previewed[id] || !slices.Contains(plan.PromoteSequence, handle) {
-			t.Errorf("missing preview or promotion of %q", id)
+		if !previewed[id] {
+			t.Errorf("missing preview of %q", id)
+		}
+		inSeq := slices.Contains(plan.PromoteSequence, handle)
+		if inSeq != expectedPromotable[id] {
+			t.Errorf("promote_sequence contains %q = %v, want %v", id, inSeq, expectedPromotable[id])
 		}
 	}
 }
@@ -132,7 +139,7 @@ func TestPromotionRequiresEachSuppliedWorkerGradeToAgree(t *testing.T) {
 		t.Helper()
 		plan := overlayplan.Build("s", []api.WorkerTask{task}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
 			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-		}, map[string]overlayplan.LatestResult{"job": {Handle: "result"}})
+		}, map[string]overlayplan.LatestResult{"job": {Handle: "result", CanPromote: true}})
 		if plan.PendingCount != 1 || len(plan.Entries) != 1 || plan.Entries[0].OverlayID != "result" {
 			t.Fatalf("unresolved overlay disappeared: %+v", plan)
 		}
@@ -179,7 +186,7 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 	}
 	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
 		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}, map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a"}, "job-blocked": {Worker: "b", Handle: "r-b"}})
+	}, map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a", CanPromote: true}, "job-blocked": {Worker: "b", Handle: "r-b", CanPromote: true}})
 	if plan.PendingCount != 2 {
 		t.Fatalf("pending_count = %d, want 2", plan.PendingCount)
 	}
@@ -204,7 +211,7 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
 		}
 		return overlayplan.PreviewSnapshot{}, false
-	}, map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer"}, "docs-1": {Worker: "docs", Handle: "r-docs"}})
+	}, map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer", CanPromote: true}, "docs-1": {Worker: "docs", Handle: "r-docs", CanPromote: true}})
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -244,10 +251,10 @@ func TestPromoteSequenceExcludesEntriesWaitingOnNonRecommendedResults(t *testing
 		},
 	}
 	latest := map[string]overlayplan.LatestResult{
-		"job-failed":       {Worker: "w-failed", Handle: "r-failed"},
-		"job-after-failed": {Worker: "w-after", Handle: "r-after"},
-		"job-transitive":   {Worker: "w-trans", Handle: "r-trans"},
-		"job-independent":  {Worker: "w-indep", Handle: "r-indep"},
+		"job-failed":       {Worker: "w-failed", Handle: "r-failed", CanPromote: true},
+		"job-after-failed": {Worker: "w-after", Handle: "r-after", CanPromote: true},
+		"job-transitive":   {Worker: "w-trans", Handle: "r-trans", CanPromote: true},
+		"job-independent":  {Worker: "w-indep", Handle: "r-indep", CanPromote: true},
 	}
 	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
 		switch jobID {
@@ -264,5 +271,45 @@ func TestPromoteSequenceExcludesEntriesWaitingOnNonRecommendedResults(t *testing
 	}
 	if len(plan.PromoteSequence) != 1 || plan.PromoteSequence[0] != "r-indep" {
 		t.Fatalf("promote_sequence = %v, want [r-indep]", plan.PromoteSequence)
+	}
+}
+
+// A result whose promotion is already in flight (DeriveResult withholds
+// OpPromote) remains visible in entries and shared_paths, is excluded from
+// promote_sequence, and blocks dependents that wait on it.
+func TestBuildExcludesInFlightPromotionAndItsDependentsFromPromoteSequence(t *testing.T) {
+	tasks := []api.WorkerTask{
+		{
+			ID: "job-applying", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying,
+			Result: &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}},
+		},
+		{
+			ID: "job-dependent", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}},
+		},
+		{
+			ID: "job-independent", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"other.go"}}},
+		},
+	}
+	latest := map[string]overlayplan.LatestResult{
+		"job-applying":    {Worker: "w-apply", Handle: "r-apply", CanPromote: false},
+		"job-dependent":   {Worker: "w-dep", Handle: "r-dep", CanPromote: true},
+		"job-independent": {Worker: "w-indep", Handle: "r-indep", CanPromote: true},
+	}
+	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
+		if jobID == "job-dependent" {
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"job-applying"}}, true
+		}
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+	}, latest)
+	if plan.PendingCount != 3 || len(plan.Entries) != 3 {
+		t.Fatalf("in-flight overlay must stay visible: pending=%d entries=%d", plan.PendingCount, len(plan.Entries))
+	}
+	if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "shared.go" {
+		t.Fatalf("shared_paths = %+v, want shared.go", plan.SharedPaths)
+	}
+	if !slices.Equal(plan.PromoteSequence, []string{"r-indep"}) {
+		t.Fatalf("promote_sequence = %v, want [r-indep] (excluding applying and its dependent)", plan.PromoteSequence)
 	}
 }

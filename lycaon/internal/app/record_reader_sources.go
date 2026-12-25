@@ -120,7 +120,7 @@ type appOverlaySource struct {
 	isWorker       bool
 	workerID       string
 	childSessionID string
-	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	tasks          *worker.TaskReads
 	records        *workerrecords.Store
 	checkpoints    checkpointManifestLoader
@@ -168,7 +168,14 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	if err != nil {
 		return nil, err
 	}
-	plan := s.mergePlan(ctx, sessionID, tasks)
+	plan, err := s.mergePlan(ctx, sessionID, tasks)
+	if err != nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     err,
+		}
+	}
 	if plan == nil || len(plan.Entries) == 0 {
 		return nil, nil
 	}

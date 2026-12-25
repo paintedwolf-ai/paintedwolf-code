@@ -725,8 +725,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1", CanPromote: true},
+			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2", CanPromote: true},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
 			snap, ok := previews[jobID]
@@ -788,8 +788,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1", CanPromote: true},
+			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2", CanPromote: true},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
 			snap, ok := previews[jobID]

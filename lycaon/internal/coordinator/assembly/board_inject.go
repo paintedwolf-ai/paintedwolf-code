@@ -42,7 +42,7 @@ type BoardEngine struct {
 	omitDelegation     func() bool
 	includeScanLegend  func() bool
 	promotePathOverlay func(sessionID string) []api.WorkerPromoteJobPathStatus
-	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	activeReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	changedSummary     func(jobID string) (*api.ChangedPathSummary, bool)
 	now                func() time.Time
@@ -88,7 +88,7 @@ func (b *BoardEngine) SetPromotePathOverlay(fn func(sessionID string) []api.Work
 	b.promotePathOverlay = fn
 }
 
-func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan) {
+func (b *BoardEngine) SetOverlayMergePlan(fn func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)) {
 	if b == nil {
 		return
 	}

@@ -1,6 +1,8 @@
 package packboard_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -362,6 +364,42 @@ func TestBoardOrientationNamesNoJob(t *testing.T) {
 				t.Fatalf("line names job %s: %q", task.ID, line)
 			}
 		}
+	}
+}
+
+func TestOverlayMergePlanUnreadDistinctFromEmptyPlan(t *testing.T) {
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	var snap api.BoardSnapshot
+	before := packboard.PulseFingerprint(snap, now)
+
+	// No plan: not unread, no Overlay plan line, fingerprint unchanged.
+	packboard.EnrichSnapshotOverlay(t.Context(), "s1", &snap, nil, func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return nil, nil
+	})
+	if packboard.OverlayMergePlanUnread(snap) || packboard.PulseFingerprint(snap, now) != before {
+		t.Fatalf("empty plan marked unread=%v", packboard.OverlayMergePlanUnread(snap))
+	}
+	for _, line := range packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now}) {
+		if strings.Contains(line, "Overlay plan:") {
+			t.Fatalf("empty plan emitted overlay plan line: %q", line)
+		}
+	}
+
+	// Unreadable plan: marked unread, fingerprint changes, and orientation reports unavailable.
+	packboard.EnrichSnapshotOverlay(t.Context(), "s1", &snap, nil, func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return nil, errors.New("round store unreadable")
+	})
+	if !packboard.OverlayMergePlanUnread(snap) || packboard.PulseFingerprint(snap, now) == before {
+		t.Fatalf("unreadable plan did not mark unread or update pulse")
+	}
+	foundUnavailable := false
+	for _, line := range packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now}) {
+		if line == "Overlay plan: unavailable" {
+			foundUnavailable = true
+		}
+	}
+	if !foundUnavailable {
+		t.Fatalf("unreadable plan missing 'Overlay plan: unavailable' line")
 	}
 }
 

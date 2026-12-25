@@ -260,7 +260,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 				}}, nil
 			},
 		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{
 				PendingCount:    1,
 				PromoteSequence: []string{"r-builder"},
@@ -270,7 +270,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 					AgentType:    "implementer",
 					ChangedPaths: allPaths,
 				}},
-			}
+			}, nil
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-3574" {
@@ -350,7 +350,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				Paths:    []api.WorkerPromotePathStatus{{Path: longPaths[0], Status: api.WorkerPromotePathOutcomeClean}},
 			}}
 		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{
 				PendingCount:    1,
 				PromoteSequence: []string{"r-old"},
@@ -363,7 +363,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 					CleanPaths:    longPaths,
 					ConflictPaths: longPaths,
 				}},
-			}
+			}, nil
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {

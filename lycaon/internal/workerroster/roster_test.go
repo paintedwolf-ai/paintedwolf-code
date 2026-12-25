@@ -2,6 +2,7 @@ package workerroster_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -446,5 +447,71 @@ func TestLatestResultsKeepsFailedRoundOpenAfterChangeFreeRound(t *testing.T) {
 	}
 	if len(plan.PromoteSequence) != 0 {
 		t.Fatalf("promote_sequence = %v, want empty for failed round", plan.PromoteSequence)
+	}
+}
+
+type failingJobs struct {
+	jobs
+	fail map[string]error
+}
+
+func (j failingJobs) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	if err, ok := j.fail[id]; ok {
+		return nil, false, err
+	}
+	return j.jobs.ReadTask(ctx, id)
+}
+
+// LatestResults skips already-disposed older rounds without reading their jobs,
+// returns an error if an undecided round cannot be read, and derives CanPromote
+// from workerstate.DeriveResult so in-flight promotions stay visible without
+// being recommended again.
+func TestLatestResultsSkipsDisposedOldRoundsFailsOnUnreadableOpenRoundAndDerivesPromote(t *testing.T) {
+	f := newFixture(t)
+	fj := failingJobs{jobs: f.jobs, fail: map[string]error{}}
+	f.source.Reader.Jobs = fj
+
+	w := f.worker(t, "fixer", "implementer")
+	// Round 1: landed in dispositions, and its old job record is unreadable.
+	f.admit(t, w, "job-old", api.WorkerStatusComplete)
+	f.settle(t, w, "job-old", "cp-old", []string{"old.go"})
+	_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "reject-old"}, "result-job-old", workerrecords.Change{
+		State: workerrecords.ChangeRejected,
+	})
+	testutil.FailErr(t, "reject old round", err)
+	fj.fail["job-old"] = errors.New("corrupt historical job")
+
+	// Round 2: open pending round — LatestResults must find it without reading job-old.
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, merge_status, prompt, brief, created_at)
+		VALUES ('job-open', ?, 'coord', 'child-fixer', 'implementer', 'complete', 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
+	testutil.FailErr(t, "insert job-open", err)
+	f.jobs["job-open"] = &api.WorkerTask{ID: "job-open", ParentSessionID: "coord", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
+	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-open"}, w, workerrecords.RoundSpec{
+		JobID: "job-open", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "next",
+	})
+	testutil.FailErr(t, "admit job-open", err)
+	f.settle(t, w, "job-open", "cp-open", []string{"open.go"})
+
+	latestMap, err := f.source.LatestResults(t.Context(), "coord")
+	testutil.FailErr(t, "latest results with unreadable old disposed round", err)
+	got, ok := latestMap["job-open"]
+	if !ok || got.Worker != "fixer" || got.Handle != "result-job-open" || !got.CanPromote {
+		t.Fatalf("latestMap[job-open] = %+v (ok=%v), want fixer/result-job-open/CanPromote=true", got, ok)
+	}
+
+	// While promotion is in flight (applying), DeriveResult withholds OpPromote:
+	// the handle stays in latestMap (visible) with CanPromote=false.
+	f.jobs["job-open"].MergeStatus = api.WorkerMergeStatusApplying
+	latestMap, err = f.source.LatestResults(t.Context(), "coord")
+	testutil.FailErr(t, "latest results while applying", err)
+	got = latestMap["job-open"]
+	if got.Handle != "result-job-open" || got.CanPromote {
+		t.Fatalf("while applying latestMap[job-open] = %+v, want visible with CanPromote=false", got)
+	}
+
+	// If the undecided open round itself cannot be read, LatestResults returns an error.
+	fj.fail["job-open"] = errors.New("open round unreadable")
+	if _, err := f.source.LatestResults(t.Context(), "coord"); err == nil {
+		t.Fatal("LatestResults returned nil error when open round job was unreadable")
 	}
 }

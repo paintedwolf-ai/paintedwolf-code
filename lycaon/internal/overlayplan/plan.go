@@ -19,9 +19,12 @@ type PreviewSnapshot struct {
 	ConflictPaths []string
 }
 
-// LatestResult names a job whose result is its worker's latest.
+// LatestResult names a job whose result is its worker's latest open change,
+// and records whether workerstate.DeriveResult currently admits promoting it.
 type LatestResult struct {
-	Worker, Handle string
+	Worker     string
+	Handle     string
+	CanPromote bool
 }
 
 // Build assembles a session-level promote sequence and overlap graph over each
@@ -93,7 +96,7 @@ func Build(
 			entry.PreviewStale = true
 		}
 		entries = append(entries, entry)
-		if promotableOverlayLeg(task) {
+		if named.CanPromote && promotableOverlayLeg(task) {
 			promotableSet[named.Handle] = struct{}{}
 			promotableEntries = append(promotableEntries, entry)
 		}

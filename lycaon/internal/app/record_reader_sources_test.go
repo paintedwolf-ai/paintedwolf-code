@@ -160,8 +160,8 @@ func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, plan ...api.O
 		tasks:       f.tasks,
 		records:     f.records,
 		checkpoints: f.checkpoints,
-		mergePlan: func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}
+		mergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return &api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}, nil
 		},
 	}
 	deps := coordinationrecords.Deps{SessionID: "sess-coord", VisibleRoots: map[string]bool{"root-vis": true}}
@@ -241,6 +241,37 @@ func TestWorkerOverlayPathsCoverOnlyItsOwnVisibleChanges(t *testing.T) {
 				t.Fatalf("change kinds = %v, want main.go=added edited.go=modified removed.go=deleted", gotKinds)
 			}
 		})
+	}
+}
+
+func TestOverlayPathsDistinguishesEmptyPlanFromUnreadableMergePlan(t *testing.T) {
+	f := newOverlayFixture(t)
+	// Empty plan: zero rows and nil error.
+	rows, err := f.overlayPaths(t, false)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("empty plan = (%v, %v), want (empty, nil)", rows, err)
+	}
+	// Unreadable merge plan: surfaces typed OverlayDataUnavailableError instead of empty rows.
+	wantErr := errors.New("job store unreadable")
+	source := appOverlaySource{
+		projectID:   testdbseed.DefaultProjectID,
+		tasks:       f.tasks,
+		records:     f.records,
+		checkpoints: f.checkpoints,
+		mergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return nil, wantErr
+		},
+	}
+	deps := coordinationrecords.Deps{SessionID: "sess-coord", VisibleRoots: map[string]bool{"root-vis": true}, Overlays: source}
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, deps)
+	rows, _, err = readers.OverlayPaths(t.Context(), recordrelations.Request{})
+	if len(rows) != 0 {
+		t.Fatalf("unreadable merge plan returned rows: %+v", rows)
+	}
+	var unavailable *coordinationrecords.OverlayDataUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.Stage != "merge_plan" || !errors.Is(err, wantErr) {
+		t.Fatalf("unreadable merge plan err = %v, want OverlayDataUnavailableError(stage=merge_plan)", err)
 	}
 }
 

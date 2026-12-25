@@ -30,7 +30,7 @@ type ToolDeps struct {
 	Findings           func() findings.Store
 	RootSession        func(context.Context, string) string
 	PromotePaths       func(sessionID string) []api.WorkerPromoteJobPathStatus
-	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	ActiveReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	ChangedSummary     ChangedSummaryLookup
 }
@@ -105,7 +105,11 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		pageBoardWorkers(&view, offset)
 		if deps.OverlayMergePlan != nil {
 			tasks := packboard.WorkerTasksFromSnapshot(*snap)
-			if plan := deps.OverlayMergePlan(ctx, sessionID, tasks); plan != nil && plan.PendingCount > 0 {
+			plan, planErr := deps.OverlayMergePlan(ctx, sessionID, tasks)
+			if planErr != nil {
+				return "", planErr
+			}
+			if plan != nil && plan.PendingCount > 0 {
 				view.OverlayMergePlan = plan
 			}
 		}

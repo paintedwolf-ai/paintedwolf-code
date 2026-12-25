@@ -114,6 +114,83 @@ func (s Snapshot) LatestOpenChange() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
+// LatestOpenChange finds w's newest settled round whose file changes are open
+// and derives whether workerstate.DeriveResult currently admits promoting it.
+// Rounds already disposed in worker_result_dispositions are skipped without
+// reading their jobs, and scanning stops as soon as the latest open change is
+// found.
+func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (workerrecords.Round, bool, bool, error) {
+	if w.ClosedAt != "" {
+		return workerrecords.Round{}, false, false, nil
+	}
+	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
+	if err != nil {
+		return workerrecords.Round{}, false, false, err
+	}
+	if len(rounds) == 0 {
+		return workerrecords.Round{}, false, false, nil
+	}
+	dispositions, err := r.Records.Dispositions(ctx, actor, w.ID)
+	if err != nil {
+		return workerrecords.Round{}, false, false, err
+	}
+	dispByResult := make(map[string]workerrecords.Disposition, len(dispositions))
+	for _, d := range dispositions {
+		dispByResult[d.ResultID] = d
+	}
+	for i := len(rounds) - 1; i >= 0; i-- {
+		round := rounds[i]
+		if round.SettledAt == "" || round.ResultID == "" {
+			continue
+		}
+		d := dispByResult[round.ResultID]
+		if isDisposedChangeState(d.ChangeState) {
+			continue
+		}
+		job, _, err := r.readJob(ctx, round.JobID)
+		if err != nil {
+			return workerrecords.Round{}, false, false, err
+		}
+		if roundChange(round, job, d) != workerstate.ResultChangeOpen {
+			continue
+		}
+		inFlight, err := r.lineagePromotionInFlightRounds(ctx, rounds, dispByResult, i)
+		if err != nil {
+			return workerrecords.Round{}, false, false, err
+		}
+		facts := workerstate.Facts{
+			SessionUnusable: w.ChildSessionID == "",
+		}
+		if r.Readiness != nil {
+			if facts.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
+				return workerrecords.Round{}, false, false, err
+			}
+		}
+		rf := workerstate.ResultFacts{
+			Settled:           true,
+			Change:            workerstate.ResultChangeOpen,
+			Reviewable:        round.CheckpointID != "",
+			Accounted:         d.AccountedAt != "",
+			PromotionInFlight: inFlight,
+		}
+		for _, later := range rounds[i+1:] {
+			if later.SettledAt == "" {
+				rf.LaterRoundUnsettled = true
+				break
+			}
+		}
+		ops := workerstate.DeriveResult(facts, rf)
+		return round, slices.Contains(ops, workerstate.OpPromote), true, nil
+	}
+	return workerrecords.Round{}, false, false, nil
+}
+
+func isDisposedChangeState(state string) bool {
+	return state == string(workerstate.ResultChangeLanded) ||
+		state == string(workerstate.ResultChangeShelved) ||
+		state == string(workerstate.ResultChangeRejected)
+}
+
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
 	snap := Snapshot{
@@ -514,17 +591,29 @@ func (r Reader) ResultOps(ctx context.Context, snap Snapshot, resultID string) (
 }
 
 func (r Reader) lineagePromotionInFlight(ctx context.Context, snap Snapshot, idx int) (bool, error) {
+	return r.lineagePromotionInFlightRounds(ctx, snap.Rounds, snap.Dispositions, idx)
+}
+
+func (r Reader) lineagePromotionInFlightRounds(ctx context.Context, rounds []workerrecords.Round, dispositions map[string]workerrecords.Disposition, idx int) (bool, error) {
 	for i := idx; i >= 0; i-- {
-		rd := snap.Rounds[i]
+		rd := rounds[i]
+		d := dispositions[rd.ResultID]
+		if i != idx && (d.ChangeState == string(workerstate.ResultChangeLanded) || d.ChangeState == string(workerstate.ResultChangeRejected)) {
+			continue
+		}
+		if i == idx {
+			inFlight, err := r.jobPromotionInFlight(ctx, rd.JobID)
+			if err != nil || inFlight {
+				return inFlight, err
+			}
+			continue
+		}
 		job, _, err := r.readJob(ctx, rd.JobID)
 		if err != nil {
 			return false, err
 		}
-		change := roundChange(rd, job, snap.Dispositions[rd.ResultID])
-		if change == workerstate.ResultChangeNone {
-			continue
-		}
-		if i != idx && (change == workerstate.ResultChangeLanded || change == workerstate.ResultChangeRejected) {
+		change := roundChange(rd, job, d)
+		if change == workerstate.ResultChangeNone || change == workerstate.ResultChangeLanded || change == workerstate.ResultChangeRejected {
 			continue
 		}
 		inFlight, err := r.jobPromotionInFlight(ctx, rd.JobID)
