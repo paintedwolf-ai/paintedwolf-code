@@ -115,7 +115,7 @@ func nohupOperation(spec toolcontract.CommandSpecification, nested commandprogra
 				})
 			}
 		}
-		return func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			if len(inner) == 0 {
 				return usageStatus(streams, 125, "nohup: missing operand", "Try 'nohup --help' for more information.")
 			}

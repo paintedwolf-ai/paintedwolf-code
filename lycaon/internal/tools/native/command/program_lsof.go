@@ -35,7 +35,6 @@ type listenerInspection struct {
 	sessionID string
 	jobs      *SessionJobs
 	ports     PortInventory
-	review    tools.ProcessReviewer
 }
 
 func (o listenerInspection) operation(spec toolcontract.CommandSpecification) NativeOperation {
@@ -45,8 +44,8 @@ func (o listenerInspection) operation(spec toolcontract.CommandSpecification) Na
 			return nil, err
 		}
 		terse := len(bound.Options("-t")) > 0
-		return func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return o.inspect(ctx, query, terse, streams)
+		return func(ctx context.Context, step tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			return o.inspect(ctx, step.Execution.ProcessReview, query, terse, streams)
 		}, nil
 	})
 }
@@ -70,7 +69,7 @@ func lsofQuery(bound commandprogram.BoundArgv) (lineage.ListenerQuery, error) {
 }
 
 // inspect discloses holders outside the session only after process review.
-func (o listenerInspection) inspect(ctx context.Context, query lineage.ListenerQuery, terse bool, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (o listenerInspection) inspect(ctx context.Context, review tools.ProcessReviewer, query lineage.ListenerQuery, terse bool, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if o.ports == nil {
 		err := errors.New("host listener inventory is not configured")
 		return ownerFailure(err), err
@@ -86,10 +85,8 @@ func (o listenerInspection) inspect(ctx context.Context, query lineage.ListenerQ
 	case len(shown) == len(holders):
 	case query.Port == 0:
 		uninspected = "lsof: only this session's listeners are listed; name a port with -i :PORT to include other processes\n"
-	case o.review == nil:
-		uninspected = fmt.Sprintf("lsof: port %d is held outside this session; host process inspection is unavailable here, so those holders were not inspected\n", query.Port)
 	default:
-		err := o.review(ctx, "list", nil)
+		err := review(ctx, "list", nil)
 		if err == nil {
 			shown = holders
 			break

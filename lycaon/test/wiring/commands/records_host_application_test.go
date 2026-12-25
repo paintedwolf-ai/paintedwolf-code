@@ -129,7 +129,7 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 	}
 }
 
-// One approval of process control shows other programs' ports in the records
+// lsof alone asks before it names another program. One approval of process control shows other programs' ports in the records
 // and in lsof, whether it is given for the call or for the chat.
 func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 	admissiontest.Enable(t)
@@ -141,7 +141,20 @@ func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 	t.Cleanup(func() { _ = foreign.Close() })
 	port := foreign.Addr().(*net.TCPAddr).Port
 	p := newProgramHost(t)
-	program := fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "SELECT pid FROM listening_ports WHERE port = %d"; lsof -t -iTCP:%d -sTCP:LISTEN`, port, port)
+	listing := fmt.Sprintf("lsof -t -iTCP:%d -sTCP:LISTEN", port)
+	for answer, want := range map[string]string{"once": fmt.Sprintf("%d\n", os.Getpid()), "decline": ""} {
+		t.Run("lsof alone "+answer, func(t *testing.T) {
+			s := p.programWithArgs(t, map[string]any{"command": listing}, wire.CreateSessionRequest{}, "")
+			cards := runCommandWithApprovals(t, s, answer)
+			if targets := cards[0].ToolApproval.Plan.Subject.Targets; len(targets) != 1 || targets[0].Kind != wire.ApprovalTargetKindProcessInventory {
+				t.Fatalf("approval targets = %+v", targets)
+			}
+			if got := s.outcome(t, "program-1"); got.Stdout != want {
+				t.Fatalf("outcome = %+v, want stdout %q", got, want)
+			}
+		})
+	}
+	program := fmt.Sprintf(`sqlite3 -readonly "$db/records.db" "SELECT pid FROM listening_ports WHERE port = %d"; %s`, port, listing)
 	for _, answer := range []string{"once", "recommended"} {
 		t.Run(answer, func(t *testing.T) {
 			s := p.programWithArgs(t, map[string]any{

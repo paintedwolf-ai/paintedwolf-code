@@ -283,7 +283,7 @@ func pgrepOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 		oldest := len(bound.Options("-o")) > 0
 		listName := len(bound.Options("-l")) > 0
 		listFull := len(bound.Options("-a")) > 0
-		return func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			matches, err := matchProcessCandidates(ctx, jobs, pattern, fullMatch)
 			if err != nil {
 				return ownerFailure(err), err
@@ -334,7 +334,7 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 		if option, ok := bound.Last("-s"); ok && len(option.Values) > 0 {
 			signal = strings.TrimPrefix(strings.ToUpper(option.Values[0].Value), "SIG")
 		}
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			matches, err := matchProcessCandidates(ctx, jobs, pattern, fullMatch)
 			if err != nil {
 				return ownerFailure(err), err

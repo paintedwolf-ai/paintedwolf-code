@@ -30,7 +30,7 @@ func sleepOperation(spec toolcontract.CommandSpecification) NativeOperation {
 			total += duration
 		}
 		statement := strings.Join(request.Argv.Values(), " ")
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			if err := request.Wait.Until(ctx, request.Wait.Now().Add(total), statement); err != nil {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
 					return refusedResult(reject.Code), err
