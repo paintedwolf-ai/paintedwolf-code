@@ -3643,6 +3643,31 @@ func (q *Queries) SessionHasMessageBeforeOrd(ctx context.Context, arg SessionHas
 	return has_more, err
 }
 
+const sessionHoldsToolCall = `-- name: SessionHoldsToolCall :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM messages result
+    WHERE result.session_id = ?1 AND result.tool_result_call_id = ?2
+) OR EXISTS (
+    SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+    WHERE assistant.session_id = ?1
+      AND assistant.role = 'assistant'
+      AND assistant.tool_calls_json <> ''
+      AND json_extract(call.value, '$.id') = ?2
+) AS INTEGER) AS held
+`
+
+type SessionHoldsToolCallParams struct {
+	SessionID  string         `json:"session_id"`
+	ToolCallID sql.NullString `json:"tool_call_id"`
+}
+
+func (q *Queries) SessionHoldsToolCall(ctx context.Context, arg SessionHoldsToolCallParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHoldsToolCall, arg.SessionID, arg.ToolCallID)
+	var held int64
+	err := row.Scan(&held)
+	return held, err
+}
+
 const sessionScratchName = `-- name: SessionScratchName :one
 SELECT scratch_name FROM sessions WHERE id = ?
 `

@@ -9198,7 +9198,12 @@ export interface components {
             file_edits_omitted?: number;
             overlay_promotion?: components["schemas"]["OverlayPromotion"];
             visual?: components["schemas"]["VisualArtifact"];
+            /** @description The newest decision on the call. */
             checkpoint_decision?: components["schemas"]["CheckpointDecisionMeta"];
+            /** @description True when checkpoint_decision came after the decision the result was recorded with, or after a result recorded without one. The model reads every further decision in its own person_decision message. */
+            further_decision?: boolean;
+            /** @description With further_decision, the decision the result was recorded with. */
+            recorded_decision?: components["schemas"]["CheckpointDecisionMeta"];
             /** @description Bounded exceptional external-access detail for this tool result when the host recorded mediated endpoints, local-socket authority, direct IP, or detection citations on the action. */
             external_access?: components["schemas"]["ExternalAccess"];
             /** @description Resolved skill behind a skills_read activation. The host stamps every field from the same catalog entry the activation envelope was rendered from, so the skill chicklet never parses that envelope's prose. */
@@ -13347,8 +13352,6 @@ export interface components {
             grant_scope?: components["schemas"]["ApprovalGrantScope"];
             /** @description Reviewed host title of the selected lease. */
             grant_title?: string;
-            /** @description The decision came after the call's result was recorded. The model reads it in a later person_decision message, not in this result. */
-            after_result?: boolean;
         };
         SkillActivation: {
             /** @description Skill id from SKILL.md frontmatter. */

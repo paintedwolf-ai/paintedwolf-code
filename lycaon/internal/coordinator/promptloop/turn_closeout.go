@@ -312,9 +312,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 		assistantMsg.ToolCalls = answeredToolCalls(history, assistantMsg.ID, calls)
 		history = patchAssistantToolCalls(history, assistantMsg.ID, assistantMsg.ToolCalls)
 		if workerCompletionAccepted(history, assistantMsg.ID) {
-			if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID); err != nil {
-				return history, "", "", err
-			}
+			st.closeCoordinatorDraftSlot(assistantMsg.ID)
 			return history, assistantMsg.ID, assistantMsg.Content, nil
 		}
 	} else if completion != nil && len(completion.ToolCalls) > 0 {
@@ -374,9 +372,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 		return history, "", "", err
 	}
 	history[len(history)-1] = committed
-	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, committed.ID); err != nil {
-		return history, "", "", err
-	}
+	st.closeCoordinatorDraftSlot(committed.ID)
 	return history, committed.ID, committed.Content, nil
 }
 
@@ -488,59 +484,9 @@ func (l *turnNudges) appendHostNudge(
 	if err != nil {
 		return nil, err
 	}
-	if deferUserNudgeStore(st) && hostNudge.DraftID == "" {
-		st.deferredUserNudges = append(st.deferredUserNudges, nudge)
-		return append(history, nudge), nil
-	}
 	nudge, err = l.Projection.appendMessage(ctx, sessionID, nudge)
 	if err != nil {
 		return nil, err
 	}
 	return append(history, nudge), nil
-}
-
-func deferUserNudgeStore(st *promptLoopTurnState) bool {
-	return st != nil && st.draftSlotID != "" && st.draftSlotAppended
-}
-
-func (l *turnNudges) flushDeferredUserNudges(ctx context.Context, sessionID string, st *promptLoopTurnState) error {
-	if l == nil || st == nil || len(st.deferredUserNudges) == 0 {
-		return nil
-	}
-	if l.Projection.Deps.AppendMessages == nil {
-		return fmt.Errorf("append messages not configured")
-	}
-	pending := make([]api.Message, 0, len(st.deferredUserNudges))
-	for _, nudge := range st.deferredUserNudges {
-		nudge.Content = strings.TrimSpace(nudge.Content)
-		if nudge.Content == "" {
-			continue
-		}
-		pending = append(pending, nudge)
-	}
-	if len(pending) == 0 {
-		st.deferredUserNudges = nil
-		return nil
-	}
-	if err := l.Projection.Deps.AppendMessages(ctx, sessionID, pending...); err != nil {
-		return err
-	}
-	for _, stamped := range pending {
-		for i := range st.history {
-			if st.history[i].ID == stamped.ID {
-				st.history[i].Ord = stamped.Ord
-				st.history[i].Seq = stamped.Seq
-				break
-			}
-		}
-	}
-	st.deferredUserNudges = nil
-	return nil
-}
-
-func (l *turnNudges) closeCoordinatorDraftSlot(ctx context.Context, sessionID string, st *promptLoopTurnState, messageID string) error {
-	if st != nil {
-		st.closeCoordinatorDraftSlot(messageID)
-	}
-	return l.flushDeferredUserNudges(ctx, sessionID, st)
 }

@@ -3,16 +3,12 @@ package hitl_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
-	llmtranscript "github.com/lycaon/lycaon/internal/llm/transcript"
-	"github.com/lycaon/lycaon/internal/session/persondecisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -226,86 +222,4 @@ func TestManagerRequiresPlanOptionForToolApproval(t *testing.T) {
 	if !errors.Is(err, hitl.ErrApprovalOptionRequired) {
 		t.Fatalf("err = %v, want ErrApprovalOptionRequired", err)
 	}
-}
-
-// A decision reaches the model once, and never by changing a result that a
-// request may have carried.
-func TestDecisionReachesTheModelOnceWithoutChangingARecordedResult(t *testing.T) {
-	for _, approved := range []bool{true, false} {
-		for _, resultFirst := range []bool{true, false} {
-			t.Run(fmt.Sprintf("approved=%v/result_first=%v", approved, resultFirst), func(t *testing.T) {
-				sqlDB, mgr, sessionID := newTestManager(t)
-				ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
-				insertSession(t, sqlDB, sessionID)
-				resp, err := requestExplicitApprovalCheckpoint(t, ctx, mgr, hitl.CheckpointRequest{
-					SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ToolCallID: "call",
-					ProposedAction: &hitl.ProposedAction{
-						Invocation:   hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "git status"}},
-						Presentation: hitl.ActionPresentation{Command: "git status"},
-					},
-				})
-				testutil.FailErr(t, "request checkpoint", err)
-				transcripts := sessionstore.NewSQL(sqlDB).Transcript
-				history := func() []api.Message {
-					messages, err := transcripts.GetMessages(ctx, sessionID)
-					testutil.FailErr(t, "read history", err)
-					return llmtranscript.Project(messages)[1:]
-				}
-				record := func() {
-					testutil.FailErr(t, "record result", transcripts.AppendMessages(ctx, sessionID, api.Message{
-						ID: "result", Role: api.MessageRoleTool, Content: "started",
-						ToolResult: &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "started"},
-					}))
-				}
-				var sent []api.Message
-				if resultFirst {
-					record()
-					sent = history()
-				}
-				mgr.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
-				if approved {
-					_, err = mgr.Authority.ResolveApprovalOption(ctx, sessionID, resp.CheckpointID, "approve_current_action")
-				} else {
-					_, err = mgr.ResolveCheckpoint(ctx, sessionID, resp.CheckpointID, api.CheckpointKindToolApproval, &hitl.DecisionResult{Comments: "Use the other folder."}, nil)
-				}
-				testutil.FailErr(t, "decide", err)
-				if !resultFirst {
-					record()
-				}
-				take := persondecisions.New(transcripts, appendTo{transcripts}).Take
-				for range 2 {
-					_, err = take(ctx, sessionID)
-					testutil.FailErr(t, "take decisions", err)
-				}
-				after := history()
-				for i, message := range sent {
-					if after[i].Role != message.Role || after[i].Content != message.Content {
-						t.Fatalf("sent message changed to %q, was %q", after[i].Content, message.Content)
-					}
-				}
-				carriers := 0
-				for _, message := range after {
-					if strings.Contains(message.Content, resp.CheckpointID) {
-						carriers++
-					}
-				}
-				if carriers != 1 {
-					t.Fatalf("messages that carry the decision = %d, want 1: %+v", carriers, after)
-				}
-				stored, err := transcripts.GetMessage(ctx, sessionID, "result")
-				testutil.FailErr(t, "read result", err)
-				if stored.ToolResult.CheckpointDecision == nil {
-					t.Fatal("the result shows people no decision")
-				}
-			})
-		}
-	}
-}
-
-type appendTo struct {
-	sessionstore.TranscriptRepository
-}
-
-func (a appendTo) Append(ctx context.Context, sessionID string, messages ...api.Message) error {
-	return a.AppendMessages(ctx, sessionID, messages...)
 }

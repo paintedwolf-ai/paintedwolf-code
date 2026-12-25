@@ -10,46 +10,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestAppendUserNudgeDefersStoreWhileDraftSlotOpen(t *testing.T) {
-	var appended []api.Message
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Projection: ProjectionDeps{
-			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
-				appended = append(appended, msgs...)
-				return nil
-			},
-		},
-	})
-	st := &promptLoopTurnState{draftSlotID: "slot-1", draftSlotAppended: true}
-	history, err := loop.Nudges.appendHostNudge(context.Background(), "s1", nil, HostNudge{Content: "Rejected: cite evidence"}, "", st)
-	testutil.FailErr(t, "append host nudge", err)
-	if len(history) != 1 || history[0].Content != "Rejected: cite evidence" {
-		t.Fatalf("history = %+v want one in-memory nudge", history)
-	}
-	if len(appended) != 0 {
-		t.Fatalf("store append = %d want 0 while slot open", len(appended))
-	}
-	if len(st.deferredUserNudges) != 1 {
-		t.Fatalf("deferred = %d want 1", len(st.deferredUserNudges))
-	}
-	if err := loop.Nudges.closeCoordinatorDraftSlot(context.Background(), "s1", st, "slot-1"); err != nil {
-		testutil.FailErr(t, "closeCoordinatorDraftSlot", err)
-	}
-	if len(appended) != 1 {
-		t.Fatalf("store append after close = %d want 1", len(appended))
-	}
-	if appended[0].Content != "Rejected: cite evidence" {
-		t.Fatalf("persisted nudge = %q", appended[0].Content)
-	}
-}
-
 // A repeated notice replaces the earlier one only while no request has carried
-// it, wherever the earlier one is held.
+// it, whether or not a draft is open.
 func TestRepeatedNoticeReplacesOnlyWhatNoRequestCarried(t *testing.T) {
 	const code = "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT"
-	for _, deferred := range []bool{false, true} {
+	for _, drafting := range []bool{false, true} {
 		for _, carried := range []bool{false, true} {
-			t.Run(fmt.Sprintf("deferred=%v/carried=%v", deferred, carried), func(t *testing.T) {
+			t.Run(fmt.Sprintf("drafting=%v/carried=%v", drafting, carried), func(t *testing.T) {
 				stored := map[string]api.Message{}
 				loop := NewPromptLoopForTest(PromptLoopDeps{
 					Projection: ProjectionDeps{
@@ -67,7 +34,7 @@ func TestRepeatedNoticeReplacesOnlyWhatNoRequestCarried(t *testing.T) {
 				})
 				st := &promptLoopTurnState{history: []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "go"}}}
 				st.markCarried(st.history)
-				if deferred {
+				if drafting {
 					st.draftSlotID, st.draftSlotAppended = "slot-1", true
 				}
 				notice := func(content string) {
@@ -90,7 +57,6 @@ func TestRepeatedNoticeReplacesOnlyWhatNoRequestCarried(t *testing.T) {
 				} else if len(after) != 2 || after[1].Content != "second" {
 					t.Fatalf("history = %+v, want only the second notice", after)
 				}
-				testutil.FailErr(t, "close slot", loop.Nudges.closeCoordinatorDraftSlot(t.Context(), "s1", st, st.draftSlotID))
 				for _, msg := range after[1:] {
 					if row, ok := stored[msg.ID]; !ok || row.DraftStatus.IsDiscarded() {
 						t.Fatalf("stored row of %q = %+v", msg.Content, row)
@@ -98,29 +64,6 @@ func TestRepeatedNoticeReplacesOnlyWhatNoRequestCarried(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestFlushDeferredUserNudgesOneBatch(t *testing.T) {
-	var batches []int
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Projection: ProjectionDeps{
-			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
-				batches = append(batches, len(msgs))
-				return nil
-			},
-		},
-	})
-	st := &promptLoopTurnState{draftSlotID: "slot-1", draftSlotAppended: true}
-	history, err := loop.Nudges.appendHostNudge(context.Background(), "s1", nil, HostNudge{Content: "Rejected: a\nCode: ALPHA\n"}, "", st)
-	testutil.FailErr(t, "alpha", err)
-	_, err = loop.Nudges.appendHostNudge(context.Background(), "s1", history, HostNudge{Content: "Rejected: b\nCode: BETA\n"}, "", st)
-	testutil.FailErr(t, "beta", err)
-	if err := loop.Nudges.closeCoordinatorDraftSlot(context.Background(), "s1", st, "slot-1"); err != nil {
-		testutil.FailErr(t, "close slot", err)
-	}
-	if len(batches) != 1 || batches[0] != 2 {
-		t.Fatalf("flush batches = %v want one batch of 2", batches)
 	}
 }
 
@@ -172,7 +115,7 @@ func TestDraftRecoveryPersistsBeforeRetryAndKeepsOneActiveRepair(t *testing.T) {
 	nudge := HostNudge{DraftID: "draft", Content: "retry", Feedback: &api.ToolFeedback{Code: "TEST_RECOVERY"}}
 	history, err := loop.Nudges.appendHostNudge(t.Context(), "session", nil, nudge, api.MessageKindCoordinatorGuidance, st)
 	testutil.FailErr(t, "persist recovery", err)
-	if len(stored) != 1 || len(st.deferredUserNudges) != 0 {
+	if len(stored) != 1 {
 		t.Fatal("recovery must survive interruption before the retry finishes")
 	}
 	nudge.Content = "revised recovery"
@@ -199,7 +142,7 @@ func TestDraftRecoveryPersistsBeforeRetryAndKeepsOneActiveRepair(t *testing.T) {
 	}
 }
 
-func TestAppendAndFlushHostNudgesStampCanonicalOrdinals(t *testing.T) {
+func TestHostNudgesCarryTheirStoredOrdinals(t *testing.T) {
 	var nextOrd int64
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Projection: ProjectionDeps{
@@ -223,13 +166,9 @@ func TestAppendAndFlushHostNudgesStampCanonicalOrdinals(t *testing.T) {
 
 	st.draftSlotID = "slot-1"
 	st.draftSlotAppended = true
-	st.history, err = loop.Nudges.appendHostNudge(t.Context(), "s1", st.history, HostNudge{Content: "Deferred nudge\nCode: DEFERRED\n"}, "", st)
-	testutil.FailErr(t, "append deferred nudge", err)
-	if len(st.history) != 2 || st.history[1].Ord != 0 {
-		t.Fatalf("deferred nudge before flush = %+v, want Ord=0", st.history[1])
-	}
-	testutil.FailErr(t, "close draft slot and flush deferred nudges", loop.Nudges.closeCoordinatorDraftSlot(t.Context(), "s1", st, "slot-1"))
-	if st.history[1].Ord != 2 || st.history[1].Seq != 2 {
-		t.Fatalf("flushed deferred nudge in history = (ord=%d, seq=%d), want (2, 2)", st.history[1].Ord, st.history[1].Seq)
+	st.history, err = loop.Nudges.appendHostNudge(t.Context(), "s1", st.history, HostNudge{Content: "Nudge while drafting\nCode: DRAFTING\n"}, "", st)
+	testutil.FailErr(t, "append nudge while drafting", err)
+	if len(st.history) != 2 || st.history[1].Ord != 2 || st.history[1].Seq != 2 {
+		t.Fatalf("nudge while drafting = %+v, want ord 2 and seq 2", st.history[1:])
 	}
 }

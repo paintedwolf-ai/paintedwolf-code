@@ -329,6 +329,14 @@ func (s *HarnessControl) handleHarnessAskUserLastResponse(w http.ResponseWriter,
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	if s.Workflow != nil && s.Workflow.Asks != nil {
+		waiting, err := s.Workflow.Asks.UndeliveredAnswers(r.Context(), sessionID)
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
+		msgs = append(msgs, waiting...)
+	}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
 		if msg.Kind != wire.MessageKindPersonDecision {

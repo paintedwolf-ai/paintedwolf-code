@@ -44,7 +44,7 @@ type TranscriptRepository interface {
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
 	GetWorkerJobMessages(ctx context.Context, sessionID, workerJobID string) ([]api.Message, error)
 	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
-	LateDecisions(ctx context.Context, sessionID string) ([]LateDecision, error)
+	UndeliveredDecisions(ctx context.Context, sessionID string) ([]WaitingDecision, error)
 	LastAssistantMessageContent(ctx context.Context, sessionID string) (string, error)
 	LastTurnMessageContent(ctx context.Context, sessionID string) (string, error)
 	ListDraftVersions(ctx context.Context, sessionID, slotID string) ([]api.DraftVersion, error)
@@ -60,9 +60,9 @@ type TranscriptRepository interface {
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
 	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	SettleLateDecision(ctx context.Context, sessionID string, late LateDecision) error
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
+	HoldsToolCall(ctx context.Context, sessionID, toolCallID string) (bool, error)
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	UserIntentBefore(ctx context.Context, sessionID string, before time.Time) (time.Time, error)
 }

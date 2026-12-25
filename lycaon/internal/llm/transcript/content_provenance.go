@@ -231,8 +231,8 @@ func resultDecisionParts(msg api.Message) []api.MessageContentPart {
 	if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 		return nil
 	}
-	decision := msg.ToolResult.CheckpointDecision
-	if decision == nil || decision.AfterResult {
+	decision := msg.ToolResult.AsModelReads().CheckpointDecision
+	if decision == nil {
 		return nil
 	}
 	return CheckpointDecisionParts(*decision)
@@ -277,7 +277,6 @@ func CheckpointDecisionParts(decision api.CheckpointDecisionMeta) []api.MessageC
 
 func checkpointReceiptParts(decision api.CheckpointDecisionMeta) []api.MessageContentPart {
 	decision.Guidance = ""
-	decision.AfterResult = false
 	body, err := literaljson.Marshal(struct {
 		Decision api.CheckpointDecisionMeta `json:"human_checkpoint"`
 	}{Decision: decision})

@@ -11,8 +11,9 @@ func ReplacesGuidance(newer, older Message) bool {
 	if !isReplaceableGuidance(older) || !isReplaceableGuidance(newer) {
 		return false
 	}
-	signal := strings.TrimSpace(newer.HostSignalID)
-	return (signal != "" && strings.TrimSpace(older.HostSignalID) == signal) ||
+	_, signal, _ := ParseHostSignal(strings.TrimSpace(newer.HostSignalID))
+	_, olderSignal, _ := ParseHostSignal(strings.TrimSpace(older.HostSignalID))
+	return (signal != "" && olderSignal == signal) ||
 		(IsActiveRepair(newer) && IsActiveRepair(older))
 }
 
@@ -42,7 +43,10 @@ func dropOutdatedGuidance(messages []Message) []Message {
 		if isPolicyFeedbackMessage(msg) {
 			return isConsumedPolicyFeedback(msg, i, lastReply, lastDecision)
 		}
-		return answers[DraftRecoveryTarget(msg)] ||
+		// The reply to a refused draft takes the draft's place or, when that
+		// was withdrawn, one behind the refusal.
+		target := DraftRecoveryTarget(msg)
+		return answers[target] || (target != "" && i < lastReply) ||
 			(IsActiveRepair(msg) && i < request-1) ||
 			slices.ContainsFunc(messages[i+1:], func(later Message) bool { return ReplacesGuidance(later, msg) })
 	}

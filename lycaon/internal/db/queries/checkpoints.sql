@@ -93,26 +93,28 @@ FROM approval_operations
 WHERE status = 'prepared'
 ORDER BY created_at, checkpoint_id;
 
--- name: UpsertCheckpointDecisionStamp :exec
+-- name: InsertCheckpointDecisionStamp :exec
 INSERT INTO checkpoint_decision_stamps (
-    session_id, tool_call_id, decision_json, created_at
-) VALUES (?, ?, ?, ?)
-ON CONFLICT(session_id, tool_call_id) DO UPDATE SET
-    decision_json = excluded.decision_json,
-    created_at = excluded.created_at;
+    session_id, checkpoint_id, tool_call_id, decision_json, after_result, created_at
+) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: DeleteCheckpointDecisionStamp :exec
 DELETE FROM checkpoint_decision_stamps
+WHERE session_id = ? AND checkpoint_id = ?;
+
+-- name: ListLateCheckpointDecisions :many
+SELECT checkpoint_id, tool_call_id, decision_json, created_at FROM checkpoint_decision_stamps
+WHERE session_id = ? AND after_result = 1
+ORDER BY created_at, checkpoint_id;
+
+-- name: ListCallCheckpointDecisions :many
+SELECT decision_json FROM checkpoint_decision_stamps
+WHERE session_id = ? AND tool_call_id = ? AND after_result = 0
+ORDER BY created_at, checkpoint_id;
+
+-- name: MarkCallCheckpointDecisionsLate :exec
+UPDATE checkpoint_decision_stamps SET after_result = 1
 WHERE session_id = ? AND tool_call_id = ?;
-
--- name: ListCheckpointDecisionStamps :many
-SELECT tool_call_id, decision_json FROM checkpoint_decision_stamps
-WHERE session_id = ?
-ORDER BY created_at, tool_call_id;
-
--- name: SettleCheckpointDecisionStamp :exec
-DELETE FROM checkpoint_decision_stamps
-WHERE session_id = sqlc.arg(session_id) AND tool_call_id = sqlc.arg(tool_call_id) AND decision_json = sqlc.arg(decision_json);
 
 -- name: ListSessionToolResults :many
 SELECT id, tool_result_json
@@ -124,10 +126,6 @@ ORDER BY ord, ts;
 UPDATE messages
 SET tool_result_json = sqlc.arg(tool_result_json)
 WHERE id = sqlc.arg(id) AND session_id = sqlc.arg(session_id);
-
--- name: GetCheckpointDecisionStamp :one
-SELECT decision_json FROM checkpoint_decision_stamps
-WHERE session_id = ? AND tool_call_id = ?;
 
 -- name: ListParentPendingCheckpoints :many
 SELECT c.id, c.session_id, c.project_dir, c.kind, c.status, c.type, c.title, c.description,

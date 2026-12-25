@@ -19,6 +19,9 @@ var progressVerificationSQL []byte
 //go:embed python_receipts.sql
 var pythonReceiptsSQL []byte
 
+//go:embed checkpoint_decision_stamps.sql
+var checkpointDecisionStampsSQL []byte
+
 // RecoveryFormat adds the recovery storage marker table.
 func RecoveryFormat() Part { return sqlPart(recoveryFormatSQL, recoveryStorageWriteBytes) }
 
@@ -27,6 +30,12 @@ func ProgressVerification() Part { return sqlPart(progressVerificationSQL, recov
 
 // PythonReceipts adds the python_receipts table.
 func PythonReceipts() Part { return sqlPart(pythonReceiptsSQL, recoveryStorageWriteBytes) }
+
+// CheckpointDecisionStamps keeps every waiting decision of a call, not only
+// the newest one.
+func CheckpointDecisionStamps() Part {
+	return sqlPart(checkpointDecisionStampsSQL, recoveryStorageWriteBytes)
+}
 
 func sqlPart(source []byte, writeBytes uint64) Part {
 	return Part{
