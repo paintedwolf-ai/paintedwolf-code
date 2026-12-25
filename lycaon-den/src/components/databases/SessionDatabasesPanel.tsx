@@ -1,4 +1,4 @@
-import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
+import { archives, DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { DatabaseGap, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
@@ -11,8 +11,9 @@ import { databaseGapCopy } from "./database-gap-copy.ts";
 import {
   databaseReviewCopy, databaseReviewNextStep, databaseReviewOperationCopy, databaseWriteEffectCopy,
 } from "./database-review-copy.ts";
-import { InvestigationActions } from "./InvestigationActions.tsx";
+import { copies, InvestigationActions } from "./InvestigationActions.tsx";
 import { requestKey } from "./pending-requests.ts";
+import { ReadOnlyRequestStatus } from "./ReadOnlyRequestStatus.tsx";
 
 type Props = {
   client: LycaonClient;
@@ -76,6 +77,17 @@ export function SessionDatabasesPanel(props: Props) {
     void refresh(target);
   });
 
+  const keyOf = (row: SessionDatabase) => requestKey(props.client, props.projectId, props.sessionId, row.root_id);
+
+  /** Reads the list again. What has ended was seen above it, and goes. */
+  function refreshSeen() {
+    for (const row of entries()) {
+      const key = keyOf(row);
+      if (key) for (const requests of [archives, copies]) requests.forgetEnded(key);
+    }
+    void refresh();
+  }
+
   async function decide(row: SessionDatabase, plan: DatabasePlan, action: DatabaseReviewAction) {
     if (loaded !== scope() || client !== props.client || !entries().includes(row) || !row.plans.includes(plan) || busy() || !plan.allowed_actions.includes(action)) return;
     if (action === DATABASE_REVIEW_ACTION.APPLY && selection()?.plan.digest !== plan.digest) return;
@@ -113,7 +125,7 @@ export function SessionDatabasesPanel(props: Props) {
         {props.review ? "Database reviews" : "Databases"}
       </DenButton>
       <Show when={open()}>
-        <DenButton compact variant="ghost" disabled={busy()} onClick={() => void refresh()}>Refresh</DenButton>
+        <DenButton compact variant="ghost" disabled={busy()} onClick={refreshSeen}>Refresh</DenButton>
         <p role="status">{status()}</p>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <Show when={!busy() && !error() && !entries().length && !gaps().length}><p>No available databases</p></Show>
@@ -128,11 +140,13 @@ export function SessionDatabasesPanel(props: Props) {
             <strong>{row.name}</strong> · {row.label}
             <p>Generation {row.generation}{row.bytes ? ` · ${formatBytes(row.bytes)}` : ""}{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
-            <Show when={!props.review && !row.read_only && requestKey(props.client, props.projectId, props.sessionId, row.root_id)} keyed>{(key) => <>
+            <Show when={!props.review && keyOf(row)} keyed>{(key) => <Show when={!row.read_only} fallback={
+              <ReadOnlyRequestStatus requestKey={key} client={props.client} />
+            }>
               <DatabaseArchiveActions requestKey={key} client={props.client} sessionId={props.sessionId} row={row} />
               <InvestigationActions requestKey={key} client={props.client} sessionId={props.sessionId} rootId={row.root_id}
                 name={row.name} generation={row.generation} />
-            </>}</Show>
+            </Show>}</Show>
             <For each={row.plans}>{(plan) => {
               const offers = (action: DatabaseReviewAction) => plan.allowed_actions.includes(action);
               return (
