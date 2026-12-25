@@ -62,8 +62,15 @@ func TestUnrecordedVerificationEndMatchesTasksAndDetails(t *testing.T) {
 		srcHash, now, now, srcHash, now, now)
 	testutil.FailErr(t, "seed terminal programs", err)
 	_, err = storeDB.ExecContext(t.Context(), `
-		INSERT INTO invocation_program_executions (id, program_id, ordinal, command_name, argv_json, cwd, exit_code, owner_invoked, started_at, finished_at)
-		VALUES ('child-exit-1', 'prog-exit', 1, 'go', '["test"]', '.', 2, 1, ?, ?)`, now, now)
+		INSERT INTO invocation_program_executions (
+			id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json,
+			operation_id, definition_digest, arguments_representation, arguments_digest,
+			arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, started_at, settled_at
+		) VALUES (
+			'child-exit-1', 'prog-exit', 'node-1', 1, 'root-exit', 'actor-1', '{}',
+			'op:command', 'def', 'operation_arguments_v1', 'argd',
+			'output:args', 'go test', 'completed', 'processes', 'durable_job', 1, 2, ?, ?
+		)`, now, now)
 	testutil.FailErr(t, "seed child execution", err)
 
 	testutil.FailErr(t, "record exit binding", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
