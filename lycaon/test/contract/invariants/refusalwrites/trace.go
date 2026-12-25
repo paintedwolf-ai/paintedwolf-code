@@ -59,6 +59,8 @@ func (o origin) String() string {
 		return "that cannot be followed: " + o.why
 	case foreign:
 		return "whose facts it did not make"
+	case made:
+		return "it made"
 	}
 	return "it made"
 }
@@ -95,7 +97,7 @@ type tracer struct {
 	modulePrefix  string
 	memberStructs map[*types.Struct]bool
 	summaries     map[question]origins
-	closures  map[*ssa.Function][]*ssa.MakeClosure
+	closures      map[*ssa.Function][]*ssa.MakeClosure
 	// assigned are the statements of each function that replace a refusal or
 	// the whole map of its facts.
 	assigned map[*ssa.Function][]*ssa.Store
@@ -250,7 +252,7 @@ func (t *tracer) trace(v ssa.Value, a aspect, at ssa.Instruction, seen map[visit
 	seen[key] = true
 	out := origins{}
 	if a == facts {
-		settled := false
+		var settled bool
 		if out, settled = t.storedFacts(v, "", at, seen); settled {
 			return out
 		}

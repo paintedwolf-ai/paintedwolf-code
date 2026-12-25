@@ -309,7 +309,7 @@ func Amend(err error) (*ToolReject, error) {
 		return nil, err
 	}
 	amended := reject.Clone()
-	if err == error(reject) {
+	if direct, ok := err.(*ToolReject); ok && direct == reject {
 		return amended, amended
 	}
 	return amended, Restate(err, amended)

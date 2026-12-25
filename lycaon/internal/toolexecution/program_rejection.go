@@ -14,7 +14,7 @@ func completeNativeRejection(bound toolcontract.BoundOperation, err error) error
 		return err
 	}
 	completed := completedNativeRejection(bound, rejected)
-	if err == error(rejected) {
+	if direct, ok := err.(*toolrejection.ToolReject); ok && direct == rejected {
 		return completed
 	}
 	return toolrejection.Restate(err, completed)

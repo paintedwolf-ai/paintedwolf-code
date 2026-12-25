@@ -549,7 +549,7 @@ func programResourceRefusal(reject *toolrejection.ToolReject) bool {
 
 func enrichProgramReject(reject *toolrejection.ToolReject, defaultCommand string, defaultSpan toolcontract.SourceSpan) *toolrejection.ToolReject {
 	if reject == nil {
-		return reject
+		return nil
 	}
 	reject = reject.Clone()
 	if _, ok := reject.Data["tool"]; !ok {

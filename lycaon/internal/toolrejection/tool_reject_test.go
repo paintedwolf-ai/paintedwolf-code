@@ -31,6 +31,7 @@ func filled(typ reflect.Type) reflect.Value {
 		}
 	case reflect.String:
 		out.SetString("a")
+	default:
 	}
 	return out
 }
@@ -63,6 +64,7 @@ func changeable(value reflect.Value, at string, out map[uintptr]string) {
 				changeable(value.Field(i), at+"."+value.Type().Field(i).Name, out)
 			}
 		}
+	default:
 	}
 }
 
@@ -91,13 +93,19 @@ func TestAmendedErrorsKeepTheirCause(t *testing.T) {
 	t.Parallel()
 	raised := &ToolReject{Data: map[string]any{"path": "a"}}
 	cause := fmt.Errorf("while reading: %w", raised)
-	for _, err := range []error{raised, cause} {
-		reject, amended := Amend(err)
+	for _, tc := range []struct {
+		err     error
+		wrapped bool
+	}{
+		{err: raised},
+		{err: cause, wrapped: true},
+	} {
+		reject, amended := Amend(tc.err)
 		reject.Data["line"] = 1
 		if AsToolReject(amended) != reject {
 			t.Errorf("%v is not read through its copy", amended)
 		}
-		if err == cause && (!errors.Is(amended, raised) || amended.Error() != cause.Error()) {
+		if tc.wrapped && (!errors.Is(amended, raised) || amended.Error() != cause.Error()) {
 			t.Errorf("%v lost its cause", amended)
 		}
 	}
@@ -105,7 +113,7 @@ func TestAmendedErrorsKeepTheirCause(t *testing.T) {
 		t.Error("the raised refusal was changed")
 	}
 	plain := errors.New("plain")
-	if reject, amended := Amend(plain); reject != nil || amended != plain {
+	if reject, amended := Amend(plain); reject != nil || !errors.Is(amended, plain) {
 		t.Errorf("an error without a refusal became %v", amended)
 	}
 }

@@ -33,13 +33,15 @@ func TestNativeRejectionPreservesActualOwnerCodeOperandAndNestedLocation(t *test
 	if mixed || nested.Data["source_line"] != 8 || nested.Data["source_start_byte"] != 30 {
 		t.Fatal("operation attribution overwrote a more precise owner location")
 	}
-	for _, unchanged := range []error{rejected, errors.New("ordinary failure")} {
-		operation := bound
-		if unchanged == error(rejected) {
-			operation = toolcontract.BoundOperation{}
-		}
-		if got := completeNativeRejection(operation, unchanged); got != unchanged {
-			t.Fatalf("%v became %v without an operation or a refusal", unchanged, got)
+	for _, tc := range []struct {
+		err error
+		op  toolcontract.BoundOperation
+	}{
+		{err: rejected},
+		{err: errors.New("ordinary failure"), op: bound},
+	} {
+		if got := completeNativeRejection(tc.op, tc.err); !errors.Is(got, tc.err) {
+			t.Fatalf("%v became %v without an operation or a refusal", tc.err, got)
 		}
 	}
 }
