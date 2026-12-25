@@ -176,12 +176,9 @@ func PrepareProgramFailure(ctx context.Context, frame ProgramFrame, ledger Progr
 	if err != nil {
 		return nil, err
 	}
-	clone := *rejected
-	clone.Data = make(map[string]any, len(screened)+len(facts)+16)
-	for name, value := range screened {
-		clone.Data[name] = value
-	}
-	completeNativeRejection(operation, &clone)
+	shown := *rejected
+	shown.Data = screened
+	clone := completedNativeRejection(operation, &shown).Clone()
 	for name, value := range facts {
 		clone.Data[name] = value
 	}
@@ -202,7 +199,7 @@ func PrepareProgramFailure(ctx context.Context, frame ProgramFrame, ledger Progr
 	if policy != nil && !policy.MatchesOperation(operation) {
 		return nil, fmt.Errorf("program policy copy belongs to another execution")
 	}
-	return &PreparedProgramFailure{policy: policy, Rejection: &clone, diagnostic: diagnostic, operation: operation, identity: tc.Identity, memory: memory, release: func() { retained.Close(); releaseDiag(); releaseFrame() }}, nil
+	return &PreparedProgramFailure{policy: policy, Rejection: clone, diagnostic: diagnostic, operation: operation, identity: tc.Identity, memory: memory, release: func() { retained.Close(); releaseDiag(); releaseFrame() }}, nil
 }
 
 func prepareFeedbackDiagnostic(ctx context.Context, memory *toolcontract.ProgramMemory, screen ProgramDiagnosticScreen, ownerData map[string]any) (toolcontract.NativeValue, map[string]any, func(), error) {

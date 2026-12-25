@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"sync"
 
@@ -259,7 +260,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	}
 	releases = append(releases, release)
 	clone := *rejected
-	clone.Data = screened
+	clone.Data = maps.Clone(screened)
 	if ledger != nil {
 		retained, readErr := ledger.ReadProgramOutcomeFeedback(ctx, tc.Identity.SessionID, frame.lifetime.facts.parent.Identity.ProgramID, 2, memory)
 		if readErr != nil {

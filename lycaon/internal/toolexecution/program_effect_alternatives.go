@@ -32,15 +32,12 @@ var compiledAlternativeSpecs = sync.OnceValues(func() (map[string]toolcontract.C
 	return index, nil
 })
 
-// enrichNativeEffectRejection attaches mode attribution and a validated
+// enrichNativeEffectRejection adds mode attribution and a validated
 // operation-specific read-only alternative to native child-effect refusals.
-func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, effect NativeEffect, tc tools.ToolContext, err error) {
-	rejected := toolrejection.AsToolReject(err)
+func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, effect NativeEffect, tc tools.ToolContext, err error) error {
+	rejected, amended := toolrejection.Amend(err)
 	if rejected == nil || (rejected.Code != policycode.CommandEffectNotAllowed && rejected.Code != policycode.CommandOperationNotAllowed) {
-		return
-	}
-	if rejected.Data == nil {
-		rejected.Data = map[string]any{}
+		return err
 	}
 	if tc.Source.AskMode {
 		if _, ok := rejected.Data[commandsurface.RejectSessionMode]; !ok {
@@ -63,16 +60,16 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 	}
 	if !reach.Known() {
 		delete(rejected.Data, "expected_form")
-		return
+		return amended
 	}
 	switch reach.Status(toolreach.ProgramTool) {
 	case toolreach.Absent:
 		delete(rejected.Data, "expected_form")
-		return
+		return amended
 	case toolreach.Loadable:
 		if reach.Status(toolreach.LoaderTool) != toolreach.Callable {
 			delete(rejected.Data, "expected_form")
-			return
+			return amended
 		}
 		rejected.Data["tool_loadable"] = true
 		rejected.Data["can_request_tools"] = true
@@ -84,11 +81,12 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 	if codeInstead != "" && nextAction != "" {
 		rejected.Data["code_instead"] = codeInstead
 		rejected.Data["next_action"] = nextAction
-		return
+		return amended
 	}
 	if cmd, _ := rejected.Data["command"].(string); cmd != "" && !reach.Program(cmd) {
 		delete(rejected.Data, "expected_form")
 	}
+	return amended
 }
 
 func buildValidatedReadOnlyAlternative(ctx context.Context, surface ProgramSurface, effect NativeEffect, tc tools.ToolContext, reach toolreach.Request) (string, string) {

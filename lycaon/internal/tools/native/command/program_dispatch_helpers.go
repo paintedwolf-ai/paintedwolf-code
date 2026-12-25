@@ -424,13 +424,11 @@ func programResourceRefusal(reject *toolrejection.ToolReject) bool {
 	}
 }
 
-func enrichProgramReject(reject *toolrejection.ToolReject, defaultCommand string, defaultSpan toolcontract.SourceSpan) {
+func enrichProgramReject(reject *toolrejection.ToolReject, defaultCommand string, defaultSpan toolcontract.SourceSpan) *toolrejection.ToolReject {
 	if reject == nil {
-		return
+		return reject
 	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+	reject = reject.Clone()
 	if _, ok := reject.Data["tool"]; !ok {
 		reject.Data["tool"] = "command"
 	}
@@ -462,6 +460,7 @@ func enrichProgramReject(reject *toolrejection.ToolReject, defaultCommand string
 	if _, ok := reject.Data["source_end_byte"]; !ok {
 		reject.Data["source_end_byte"] = defaultSpan.EndByte
 	}
+	return reject
 }
 
 func firstStringFact(data map[string]any, keys ...string) string {

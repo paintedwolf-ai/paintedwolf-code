@@ -11,11 +11,11 @@ func ReferenceEchoesInError(secrets *secretcap.Resolution, err error) error {
 	if err == nil {
 		return nil
 	}
-	if reject := toolrejection.AsToolReject(err); reject != nil {
-		if data, ok := secrets.ReferenceEchoesIn(reject.Data).(map[string]any); ok {
-			reject.Data = data
+	if reject, amended := toolrejection.Amend(err); reject != nil {
+		for name, value := range reject.Data {
+			reject.Data[name] = secrets.ReferenceEchoesIn(value)
 		}
-		return err
+		return amended
 	}
 	if text := secrets.ReferenceEchoes(err.Error()); text != err.Error() {
 		return echoRewrittenError{text: text, err: err}

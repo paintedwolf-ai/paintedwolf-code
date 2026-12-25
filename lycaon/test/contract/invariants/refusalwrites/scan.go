@@ -35,6 +35,7 @@ func Scan(prog *ssa.Program, reject *types.Named) []Write {
 	t := &tracer{
 		reject: reject, summaries: map[question]origins{},
 		closures: map[*ssa.Function][]*ssa.MakeClosure{}, assigned: map[*ssa.Function][]*ssa.Store{},
+		methods: map[string][]*ssa.Function{},
 	}
 	var functions []*ssa.Function
 	for fn := range ssautil.AllFunctions(prog) {
@@ -70,6 +71,9 @@ func Scan(prog *ssa.Program, reject *types.Named) []Write {
 }
 
 func (t *tracer) index(fn *ssa.Function) {
+	if fn.Signature.Recv() != nil {
+		t.methods[fn.Name()] = append(t.methods[fn.Name()], fn)
+	}
 	for _, block := range fn.Blocks {
 		for _, instr := range block.Instrs {
 			switch instr := instr.(type) {
@@ -87,7 +91,7 @@ func (t *tracer) index(fn *ssa.Function) {
 }
 
 // containerWrites lists the maps and lists an instruction changes.
-func containerWrites(instr ssa.Instruction, written writers) []ssa.Value {
+func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []ssa.Value {
 	switch instr := instr.(type) {
 	case *ssa.MapUpdate:
 		return []ssa.Value{instr.Map}
@@ -107,8 +111,11 @@ func containerWrites(instr ssa.Instruction, written writers) []ssa.Value {
 			return common.Args[:1]
 		}
 		var out []ssa.Value
-		for index := range written[common.StaticCallee()] {
-			out = append(out, common.Args[index])
+		callees, given := t.callees(common)
+		for _, callee := range callees {
+			for index := range written[callee] {
+				out = append(out, given[index])
+			}
 		}
 		return out
 	}
@@ -132,7 +139,7 @@ func (t *tracer) parameterWriters(functions []*ssa.Function) writers {
 		for _, fn := range functions {
 			for _, block := range fn.Blocks {
 				for _, instr := range block.Instrs {
-					for _, target := range containerWrites(instr, out) {
+					for _, target := range t.containerWrites(instr, out) {
 						index := parameterIndex(target)
 						if index < 0 || out[fn][index] {
 							continue
@@ -176,13 +183,16 @@ func (t *tracer) changes(fn *ssa.Function, written writers) []change {
 					out = append(out, change{at: instr, pos: store.Pos(), target: store.Addr, aspect: refusal})
 				}
 			}
-			for _, target := range containerWrites(instr, written) {
+			for _, target := range t.containerWrites(instr, written) {
 				if t.fromFacts(target, map[ssa.Value]bool{}) {
 					out = append(out, change{at: instr, pos: instr.Pos(), target: target, aspect: container})
 				}
 			}
 			call, ok := instr.(ssa.CallInstruction)
-			if !ok || call.Common().StaticCallee() != nil {
+			if !ok {
+				continue
+			}
+			if callees, _ := t.callees(call.Common()); len(callees) > 0 {
 				continue
 			}
 			if _, builtin := call.Common().Value.(*ssa.Builtin); builtin {

@@ -102,11 +102,13 @@ func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
 	}
 }
 
-// CompleteFailureMetadata fills invocation failure fields.
+// CompleteFailureMetadata returns the refusal with the failure fields of its
+// invocation.
 func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject {
 	if reject == nil {
 		return nil
 	}
+	reject = reject.Clone()
 	outcome, isolationReject := isolation.Lookup(strings.TrimSpace(reject.Code.String()))
 	if isolationReject {
 		reject.FailureClass = api.FailureClassIsolationRejection
@@ -116,9 +118,6 @@ func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject
 	}
 	if strings.TrimSpace(reject.OwnerRef) == "" {
 		reject.OwnerRef = strings.TrimSpace(owner)
-	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
 	}
 	if _, ok := reject.Data["tool"]; !ok {
 		reject.Data["tool"] = strings.TrimSpace(tool)
@@ -271,6 +270,34 @@ func (e *ToolReject) Clone() *ToolReject {
 	}
 	return &clone
 }
+
+// Amend returns a copy of the refusal the error carries, to add to, and the
+// error read through that copy. Whoever raised or keeps the refusal still has it
+// as it was. It returns nil and the error itself when there is none.
+func Amend(err error) (*ToolReject, error) {
+	reject := AsToolReject(err)
+	if reject == nil {
+		return nil, err
+	}
+	amended := reject.Clone()
+	if err == error(reject) {
+		return amended, amended
+	}
+	return amended, Restate(err, amended)
+}
+
+// restated is an error read through a changed copy of its refusal.
+type restated struct {
+	error
+	refusal error
+}
+
+// Restate returns the cause with the refusal in place of the one it carries.
+func Restate(cause, refusal error) error {
+	return &restated{error: cause, refusal: refusal}
+}
+
+func (r *restated) Unwrap() []error { return []error{r.refusal, r.error} }
 
 // AsToolReject retains the structured cause of a rendered refusal.
 func AsToolReject(err error) *ToolReject {

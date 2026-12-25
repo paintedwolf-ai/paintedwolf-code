@@ -284,7 +284,7 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 			"shape":   strings.TrimSpace(primary.match.GenericShape),
 		},
 	}
-	toolrejection.AttachUserGuidance(reject, resolution.Guidance)
+	reject = toolrejection.WithUserGuidance(reject, resolution.Guidance)
 	return nil, mcpRedactionReceipt{}, reject
 }
 

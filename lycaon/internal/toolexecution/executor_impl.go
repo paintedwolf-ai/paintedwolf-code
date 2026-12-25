@@ -80,8 +80,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		tc.Source.ReadOnly = true
 		if !registered || !tools.AllowedInAsk(definition.Meta) {
 			reject := tools.AskModeReject(qualifiedName)
-			stampAskModeRejectState(ctx, tc, reject)
-			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, withAskModeState(ctx, tc, reject))
 		}
 	}
 	if retained, entry := e.programEntries[qualifiedName]; entry && (tc.Source.AskMode || retained == nil || !retained(args)) {
@@ -189,8 +188,7 @@ func (e *Executor) validateInvocation(
 	}
 	if tc.Source.AskMode {
 		if reject := tools.AskModeCommandFieldReject(qualifiedName, args); reject != nil {
-			stampAskModeRejectState(ctx, *tc, reject)
-			return reject
+			return withAskModeState(ctx, *tc, reject)
 		}
 	}
 	if reject := toolcommand.ArgvShapeReject(qualifiedName, args); reject != nil {
@@ -233,19 +231,16 @@ func (e *Executor) validateInvocation(
 	return tools.ValidateCapabilityPathAuthority(args, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
 }
 
-func stampAskModeRejectState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) {
-	if reject == nil {
-		return
-	}
-	if reject.Data == nil {
-		reject.Data = map[string]any{}
-	}
+// withAskModeState adds the mode the chat has now, when it left ask mode since.
+func withAskModeState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	reject = reject.Clone()
 	chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
 	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 	if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
 		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
 		reject.Data[commandsurface.RejectModeDenied] = true
 	}
+	return reject
 }
 
 func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
@@ -311,8 +306,7 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext) (string, error) {
 	if tc.Source.AskMode {
 		if reject := tools.AskModeCommandFieldReject(tool, args); reject != nil {
-			stampAskModeRejectState(ctx, tc, reject)
-			return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+			return "", e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, withAskModeState(ctx, tc, reject))
 		}
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}

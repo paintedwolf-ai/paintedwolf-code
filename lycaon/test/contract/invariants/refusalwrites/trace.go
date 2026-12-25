@@ -91,7 +91,27 @@ type tracer struct {
 	// assigned are the statements of each function that replace a refusal or
 	// the whole map of its facts.
 	assigned map[*ssa.Function][]*ssa.Store
+	methods  map[string][]*ssa.Function
 	changed  bool
+}
+
+// callees returns the functions a call can reach, and what it gives to their
+// parameters. It returns none for a function value.
+func (t *tracer) callees(call *ssa.CallCommon) ([]*ssa.Function, []ssa.Value) {
+	if fn := call.StaticCallee(); fn != nil {
+		return []*ssa.Function{fn}, call.Args
+	}
+	if !call.IsInvoke() {
+		return nil, nil
+	}
+	contract := call.Value.Type().Underlying().(*types.Interface)
+	var out []*ssa.Function
+	for _, method := range t.methods[call.Method.Name()] {
+		if types.Implements(method.Signature.Recv().Type(), contract) {
+			out = append(out, method)
+		}
+	}
+	return out, append([]ssa.Value{call.Value}, call.Args...)
 }
 
 func (t *tracer) isRefusal(typ types.Type) bool {
@@ -166,6 +186,8 @@ func (t *tracer) initial(v ssa.Value, a aspect, at ssa.Instruction, seen map[vis
 		return one(origin{kind: param, aspect: a, index: slices.Index(v.Parent().Params, v)})
 	case *ssa.Alloc:
 		return t.allocated(v, a, seen)
+	case *ssa.FieldAddr:
+		return t.embedded(v, a, seen)
 	case *ssa.MakeMap, *ssa.MakeSlice:
 		return one(origin{kind: made})
 	case *ssa.Phi:
@@ -311,6 +333,25 @@ func (t *tracer) allocated(v *ssa.Alloc, a aspect, seen map[visit]bool) origins 
 		}
 	}
 	return out
+}
+
+// embedded covers a refusal that is a field of another value.
+func (t *tracer) embedded(v *ssa.FieldAddr, a aspect, seen map[visit]bool) origins {
+	outer := v.X
+	for {
+		field, ok := outer.(*ssa.FieldAddr)
+		if !ok {
+			break
+		}
+		outer = field.X
+	}
+	if _, local := outer.(*ssa.Alloc); local && t.holdsRefusal(v) {
+		if a == facts {
+			return origins{}
+		}
+		return one(origin{kind: made})
+	}
+	return t.kept("the field "+fieldName(v.X.Type(), v.Field), a)
 }
 
 func storesTo(address ssa.Value) []*ssa.Store {

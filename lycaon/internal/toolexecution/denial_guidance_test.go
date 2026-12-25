@@ -84,13 +84,13 @@ func TestCapabilityDenialRecordedWithoutGuidanceOrError(t *testing.T) {
 	}
 }
 
-func TestAttachUserGuidanceSetsAgentPublicKey(t *testing.T) {
+func TestUserGuidanceSetsAgentPublicKey(t *testing.T) {
 	reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied}
-	toolrejection.AttachUserGuidance(reject, "  Use the public endpoint.  ")
+	reject = toolrejection.WithUserGuidance(reject, "  Use the public endpoint.  ")
 	if got := reject.Data[toolrejection.UserGuidanceKey]; got != "Use the public endpoint." {
 		t.Fatalf("reject guidance = %#v", got)
 	}
-	toolrejection.AttachUserGuidance(reject, "   ")
+	reject = toolrejection.WithUserGuidance(reject, "   ")
 	if got := reject.Data[toolrejection.UserGuidanceKey]; got != "Use the public endpoint." {
 		t.Fatalf("blank direction overwrote the attached one: %#v", got)
 	}

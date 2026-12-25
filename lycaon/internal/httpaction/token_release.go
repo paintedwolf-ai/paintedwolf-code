@@ -58,7 +58,7 @@ func releaseForeignTokens(
 			"surface": "http_request", "rule_id": secretmatch.ManagedRuleID, "host": destinationLabel,
 			"shape": secretmatch.GenericShape(foreign[0].token.Value), "tokens": names, "issuers": issuers,
 		}}
-		toolrejection.AttachUserGuidance(reject, resolution.Guidance)
+		reject = toolrejection.WithUserGuidance(reject, resolution.Guidance)
 		return secretmatch.Resolution{}, reject
 	}
 	return resolution, nil

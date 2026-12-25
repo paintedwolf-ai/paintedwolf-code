@@ -134,34 +134,20 @@ type dispatchShared struct {
 
 // note keeps the program's first refusal and returns it with the command and
 // the place it refused. A refusal that names them already, as one a wait passes
-// on from its job, keeps them. The program keeps a copy of its own, because
-// commands that ran the refused one may still add to what is returned.
+// on from its job, keeps them.
 func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error) error {
 	reject := toolrejection.AsToolReject(cause)
 	if reject == nil {
 		return cause
 	}
-	complete := reject.Clone()
-	enrichProgramReject(complete, operation.Command(), operation.Invocation().Span)
+	cause = toolrejection.Restate(cause, enrichProgramReject(reject, operation.Command(), operation.Invocation().Span))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rejected == nil {
-		s.rejected = &nativeRejection{operation: operation, cause: restate(cause, complete.Clone())}
+		s.rejected = &nativeRejection{operation: operation, cause: cause}
 	}
-	return restate(cause, complete)
+	return cause
 }
-
-// restatedRefusal is an error read through a changed copy of its refusal.
-type restatedRefusal struct {
-	error
-	refusal error
-}
-
-func restate(cause, refusal error) error {
-	return &restatedRefusal{error: cause, refusal: refusal}
-}
-
-func (r *restatedRefusal) Unwrap() []error { return []error{r.refusal, r.error} }
 
 // placeRefusal places the refusal of a job another program started at the
 // statement that met it: the job's own place is one in that program's text.
@@ -170,17 +156,16 @@ func placeRefusal(cause error, at toolcontract.OperationInvocation) error {
 	if errors.As(cause, &evaluation) {
 		placed := *evaluation
 		placed.SourceUnitID, placed.Node = at.SourceUnitID, commandsurface.SyntaxLocation{ID: commandsurface.NodeID(at.Identity.NodeID), Span: at.Span}
-		return restate(cause, &placed)
+		return toolrejection.Restate(cause, &placed)
 	}
-	reject := toolrejection.AsToolReject(cause)
-	if reject == nil {
+	placed, cause := toolrejection.Amend(cause)
+	if placed == nil {
 		return cause
 	}
-	placed := reject.Clone()
 	placed.Data["source_unit_id"] = at.SourceUnitID
 	placed.Data["source_start_byte"], placed.Data["source_end_byte"] = at.Span.StartByte, at.Span.EndByte
 	placed.Data["source_line"], placed.Data["source_column"] = at.Span.Line, at.Span.Column
-	return restate(cause, placed)
+	return cause
 }
 
 // evaluatedChild is a recorded execution the evaluator runs itself.
@@ -377,7 +362,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				}
 			}
 		}
-		enrichProgramReject(reject, command, request.Invocation.Span)
+		reject = enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
@@ -720,18 +705,15 @@ type programChild struct {
 }
 
 func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, command string, request commandprogram.OperationRequest, cause error) (toolcontract.ProducerResult, error) {
-	reject := toolrejection.AsToolReject(cause)
+	reject, cause := toolrejection.Amend(cause)
 	if reject == nil {
 		var limit *toolcontract.ProgramMemoryLimitError
 		if errors.As(cause, &limit) {
-			cause = toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"command": command, "limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed, "held_bytes": limit.Held, "requested_bytes": limit.Requested, "resource_phase": string(limit.Phase)})
-			reject = toolrejection.AsToolReject(cause)
+			reject = toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"command": command, "limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed, "held_bytes": limit.Held, "requested_bytes": limit.Requested, "resource_phase": string(limit.Phase)})
+			cause = reject
 		}
 	}
 	if reject != nil {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
 		reject.Data["command"] = command
 		span := request.Invocation.Span
 		reject.Data["source_start_byte"], reject.Data["source_end_byte"] = span.StartByte, span.EndByte
