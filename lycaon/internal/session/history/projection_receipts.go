@@ -87,12 +87,53 @@ func buildDisjointReceiptsWithKind(ords []int64, kind modelcall.PromptChangeRece
 	return out
 }
 
+// coverageNoticeSnapshot captures the identity, covered interval, and digest of
+// one history coverage notice present in a dispatched request.
+type coverageNoticeSnapshot struct {
+	sourceID string
+	from     int64
+	through  int64
+	digest   [sha256.Size]byte
+}
+
+func snapshotCoverageNotices(rows []api.Message) []coverageNoticeSnapshot {
+	var out []coverageNoticeSnapshot
+	for _, row := range rows {
+		if !messageview.IsHistoryCoverageNotice(row) {
+			continue
+		}
+		from, through, _ := parseCoverageNoticeInterval(row)
+		digest, _ := fittedMessageDigest(row)
+		out = append(out, coverageNoticeSnapshot{
+			sourceID: "history:" + row.ID,
+			from:     from,
+			through:  through,
+			digest:   digest,
+		})
+	}
+	return out
+}
+
+// fittedOmissionIntervals merges canonical intervals omitted during request
+// fitting with the intervals already represented by coverage notices in the
+// fitted history (such as tail or working-set cuts applied before FitRequest).
+func fittedOmissionIntervals(fitOmissions []modelcall.HistoryOmissionInterval, notices []coverageNoticeSnapshot) []modelcall.HistoryOmissionInterval {
+	raw := slices.Clone(fitOmissions)
+	for _, n := range notices {
+		if n.from > 0 && n.through >= n.from {
+			raw = append(raw, modelcall.HistoryOmissionInterval{From: n.from, Through: n.through})
+		}
+	}
+	return mergeOmissionIntervals(raw)
+}
+
 // buildCutoffReceipts translates a cutoff state transition into scoped
 // PromptChangeReceipts with exact affected ordinal intervals and IDs.
 func buildCutoffReceipts(
 	prev, cur cutoffState,
 	view *store.CompactionView,
-	omissions []modelcall.HistoryOmissionInterval,
+	fitOmissions []modelcall.HistoryOmissionInterval,
+	curNotices []coverageNoticeSnapshot,
 	fitted []api.Message,
 ) []modelcall.PromptChangeReceipt {
 	var receipts []modelcall.PromptChangeReceipt
@@ -184,28 +225,49 @@ func buildCutoffReceipts(
 		}
 	}
 
-	if len(omissions) > 0 {
-		for _, iv := range omissions {
-			receipts = append(receipts, modelcall.PromptChangeReceipt{
-				Kind:       modelcall.ReceiptOmissionInterval,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    iv.From,
-				OrdThrough: iv.Through,
-				Reason:     cur.change,
-				Revision:   rev,
-			})
-		}
-		for _, row := range fitted {
-			if messageview.IsHistoryCoverageNotice(row) {
-				receipts = append(receipts, modelcall.PromptChangeReceipt{
-					Kind:     modelcall.ReceiptOmissionInterval,
-					Tier:     modelcall.PromptSourceTierHistory,
-					SourceID: "history:" + row.ID,
-					Reason:   cur.change,
-					Revision: rev,
-				})
+	noticeReason := cur.change
+	if noticeReason == "" {
+		noticeReason = "omission_changed"
+	}
+	prevNotices := make(map[string]coverageNoticeSnapshot, len(prev.notices))
+	for _, n := range prev.notices {
+		prevNotices[n.sourceID] = n
+	}
+	curNoticeByID := make(map[string]coverageNoticeSnapshot, len(curNotices))
+	changedIntervals := slices.Clone(fitOmissions)
+	var changedNoticeIDs []string
+	for _, n := range curNotices {
+		curNoticeByID[n.sourceID] = n
+		if prior, existed := prevNotices[n.sourceID]; !existed || prior != n {
+			changedNoticeIDs = append(changedNoticeIDs, n.sourceID)
+			if n.from > 0 && n.through >= n.from {
+				changedIntervals = append(changedIntervals, modelcall.HistoryOmissionInterval{From: n.from, Through: n.through})
 			}
 		}
+	}
+	for _, p := range prev.notices {
+		if _, stillPresent := curNoticeByID[p.sourceID]; !stillPresent {
+			changedNoticeIDs = append(changedNoticeIDs, p.sourceID)
+		}
+	}
+	for _, iv := range mergeOmissionIntervals(changedIntervals) {
+		receipts = append(receipts, modelcall.PromptChangeReceipt{
+			Kind:       modelcall.ReceiptOmissionInterval,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    iv.From,
+			OrdThrough: iv.Through,
+			Reason:     noticeReason,
+			Revision:   rev,
+		})
+	}
+	for _, sid := range changedNoticeIDs {
+		receipts = append(receipts, modelcall.PromptChangeReceipt{
+			Kind:     modelcall.ReceiptOmissionInterval,
+			Tier:     modelcall.PromptSourceTierHistory,
+			SourceID: sid,
+			Reason:   noticeReason,
+			Revision: rev,
+		})
 	}
 
 	if cur.change == cutoffLineageChanged || cur.change == cutoffConfigChanged || cur.change == cutoffRebuilt {
