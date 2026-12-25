@@ -151,18 +151,12 @@ func snapshotFromJobMeta(branchRoot string, meta JobMeta) claim.WorkspaceStateSn
 			RootID: r.ID, Label: r.Label, SourcePath: r.Path, WorkspacePath: branchRoot, IsPrimary: r.IsPrimary,
 		})
 	}
-	gitState := claim.GitInitInitialized
-	if meta.PendingGitInit {
-		gitState = claim.GitInitLazyPending
-	}
 	return claim.WorkspaceStateSnapshot{
 		Identity:       claim.ClaimIdentity{WorkerID: jobIDForBranch(branchRoot), ViewID: meta.ViewID, SourceGeneration: uint64(max(meta.SourceGeneration, 0))},
 		Readiness:      claim.StateReady,
 		Adapter:        claim.AdapterMetadataFacts{AdapterID: meta.AdapterID, PreparationKind: meta.PreparationKind, SourceVisibility: meta.VisibilityMode, CopiedEntries: meta.CopiedEntries, CopiedBytes: meta.CopiedBytes, PendingGitInit: meta.PendingGitInit},
 		SelectedRoots:  roots,
 		FocusPathHints: append([]string(nil), meta.FocusPathHints...),
-		GitInit:        gitState,
-		Command:        claim.CommandIdle,
 		Checkpoint:     claim.CheckpointStatus{State: claim.CheckpointNone},
 	}
 }

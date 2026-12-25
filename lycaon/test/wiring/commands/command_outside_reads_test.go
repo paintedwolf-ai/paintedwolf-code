@@ -92,11 +92,12 @@ func TestWalkedSearchRecordsOnlyMatchingFiles(t *testing.T) {
 
 // runCommandApprovingAll runs the program, answering every approval card with
 // its recommended option.
-func runCommandApprovingAll(t *testing.T, s *commandProgramSession) {
+func runCommandApprovingAll(t *testing.T, s *commandProgramSession) []wire.CheckpointEvent {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- s.prompt(t.Context()) }()
 	kind := wire.CheckpointKindToolApproval
+	var cards []wire.CheckpointEvent
 	var runErr error
 	testutil.WaitFor(t, "the command ends, approving each card", func() bool {
 		select {
@@ -111,10 +112,12 @@ func runCommandApprovingAll(t *testing.T, s *commandProgramSession) {
 		for _, checkpoint := range pending {
 			_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, checkpoint.ToolApproval.Plan.RecommendedOptionID)
 			testutil.FailErr(t, "answer approval", err)
+			cards = append(cards, checkpoint)
 		}
 		return false
 	})
 	testutil.FailErr(t, "complete command", runErr)
+	return cards
 }
 
 func (s *commandProgramSession) readFiles(t *testing.T) int {

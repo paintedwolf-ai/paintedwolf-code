@@ -334,10 +334,11 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 			name:     "write_file",
 			badPaths: badDestFilePaths,
 			runBad: func(bad string) (string, error) {
-				return writeTool.Run(ctx, map[string]any{"path": bad, "content": "pwn\n"}, f.tctx)
+				_, err := writeTool.Apply(ctx, native.WriteInput{Path: bad, Content: "pwn\n"}, f.tctx)
+				return "", err
 			},
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
-				_, err := writeTool.Run(ctx, map[string]any{"path": prefix + "written.txt", "content": "ok\n"}, f.tctx)
+				_, err := writeTool.Apply(ctx, native.WriteInput{Path: prefix + "written.txt", Content: "ok\n"}, f.tctx)
 				if err != nil {
 					return err
 				}

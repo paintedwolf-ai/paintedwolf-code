@@ -94,9 +94,6 @@ func (s *pythonEditorDocsStub) PreviewAgentEdits(_ context.Context, _ string, ed
 	}
 	return out, nil
 }
-func (*pythonEditorDocsStub) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
-	return nil, nil
-}
 func (*pythonEditorDocsStub) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }

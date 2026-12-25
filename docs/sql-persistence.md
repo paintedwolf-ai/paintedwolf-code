@@ -97,7 +97,7 @@ A table is a fact only if losing it loses user history.
 
 | Shape | Recovery rule |
 |---|---|
-| Turns, attempts, settled model outputs, tool receipts, worker results, workflow runs, evidence, authorization events | Durable facts; retention or deletion is explicit |
+| Turns, attempts, settled model outputs, tool receipts, command runs, worker results, workflow runs, evidence, authorization events | Durable facts; retention or deletion is explicit |
 | Human and host message payloads, session entries | Durable transcript facts; rewind deletes an explicit suffix |
 | Model-backed message fields and worker activity rows | Read projections, repairable from settled outputs and worker results |
 | Search rows, compaction views, derived counts | Rebuildable projections; canonical facts remain |
@@ -108,6 +108,8 @@ Projections update in the source transaction when cheap and deterministic; other
 This is a fact-plus-head design, not event sourcing: small mutable heads answer current-state questions, immutable attempts, outputs and receipts preserve what audit and recovery need, and nothing replays whole history at boot. A retry creates a new fenced attempt under the same semantic turn or worker job.
 
 Workers follow the same rule. A small job head schedules, every claim is a fenced attempt, and each job has one immutable terminal result. A worker call appears in its parent chat as an ordinary activity row, projected after the result commits; a projector failure leaves a pending delivery, not a failed worker. What happened to a result's changes (landed, set aside) is recorded separately from the result itself.
+
+Commands follow it too. A command's start commits before its handle is shown, and its one terminal record commits after its final output is in and before anyone is told that it ended. The next launch records a run left open as lost, which does not claim that its processes stopped.
 
 Prompt compaction stores a view over canonical messages and never rewrites them; an edit or rewind of covered history invalidates the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
 

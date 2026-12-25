@@ -89,7 +89,7 @@ type receiptPart struct {
 	selection  executionSelection
 	executions int
 	nodes      int
-	untaken    int
+	reached    int
 	first      int
 }
 
@@ -202,7 +202,7 @@ func loadReceiptPart(ctx context.Context, tx *sql.Tx, sessionID string, scope Re
 	if err != nil {
 		return part, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(SUM(state='untaken'),0) FROM invocation_program_nodes WHERE program_id=?`, scope.ProgramID).Scan(&part.nodes, &part.untaken)
+	err = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(SUM(state='reached'),0) FROM invocation_program_nodes WHERE program_id=?`, scope.ProgramID).Scan(&part.nodes, &part.reached)
 	return part, err
 }
 
@@ -219,7 +219,7 @@ func writeReceiptRevision(digest hash.Hash, part receiptPart) {
 		settled = program.SettledAt.UTC().Format(time.RFC3339Nano)
 	}
 	for _, field := range []string{part.scope.String(), string(program.State), status, program.StopCode, program.DetailRef, settled,
-		strconv.FormatInt(program.ActivityRevision, 10), string(program.ProgressState), program.ProgressRef, strconv.Itoa(part.untaken)} {
+		strconv.FormatInt(program.ActivityRevision, 10), string(program.ProgressState), program.ProgressRef, strconv.Itoa(part.reached)} {
 		_, _ = digest.Write([]byte(field))
 		_, _ = digest.Write([]byte{0})
 	}

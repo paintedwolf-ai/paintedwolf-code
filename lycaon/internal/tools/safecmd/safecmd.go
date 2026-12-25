@@ -47,20 +47,10 @@ const (
 	JQMaxInputBytes     = 64 << 20
 	JQTimeout           = 5 * time.Second
 	JQMaxResults        = 2000
-	JQZoomBytes         = 64 << 10
 	JQScanCap           = 20000
 	GrepMaxMatches      = 2000
-	GrepTimeout         = 60 * time.Second
 	GrepMaxPatternLen   = 512
 	GrepMaxContextLines = 5
-	// FindListingDepth shapes a find without name_glob; a name search walks every depth.
-	FindListingDepth    = 8
-	FindMaxResults      = 2000
-	ListDirMaxEntries   = 2000
-	ListDirMaxDepth     = 8
-	StatMaxPaths        = 50
-	WCMaxFiles          = 50
-	WCMaxRecursiveFiles = 500
 	MCPTimeout          = 60 * time.Second
 	MCPMaxOutputBytes   = 256 << 10
 	MCPZoomBytes        = 64 << 10

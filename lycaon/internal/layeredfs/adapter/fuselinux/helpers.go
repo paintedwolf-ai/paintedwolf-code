@@ -59,40 +59,6 @@ func classifyBarrierError(err error) adapter.ReasonCode {
 	return adapter.ReasonBarrierFailed
 }
 
-// TrackDirtyClientPath registers a relative path under (viewID, rootID) in the bounded client flush set.
-func (a *Adapter) TrackDirtyClientPath(viewID, rootID, relPath string) {
-	a.mu.RLock()
-	st := a.views[viewID]
-	a.mu.RUnlock()
-	if st == nil {
-		return
-	}
-	if rootID == "" {
-		rootID = st.primaryRoot
-	}
-	clean := cleanFuseRel(relPath)
-	st.dirtyMu.Lock()
-	if st.dirtyPaths[rootID] == nil {
-		st.dirtyPaths[rootID] = make(map[string]struct{})
-	}
-	st.dirtyPaths[rootID][clean] = struct{}{}
-	st.dirtyMu.Unlock()
-}
-
-// LastFlushStatsForView returns the bounded count of regular files and directories synced
-// during the most recent FlushClientData or CheckpointBarrier for viewID.
-func (a *Adapter) LastFlushStatsForView(viewID string) (filesSynced, dirsSynced int) {
-	a.mu.RLock()
-	st := a.views[viewID]
-	a.mu.RUnlock()
-	if st == nil {
-		return 0, 0
-	}
-	st.dirtyMu.Lock()
-	defer st.dirtyMu.Unlock()
-	return st.lastFilesSynced, st.lastDirsSynced
-}
-
 // syncClientPath flushes one path through the mount so kernel dirty pages reach the server.
 // A worker's own file modes can make a path unopenable, which must not wedge checkpoints; the
 // whole mount is written back instead, and the path's data is then covered by the server flush.

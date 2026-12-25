@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -22,8 +21,8 @@ import (
 type queryLedger struct {
 	*testHost
 	loads []string
-	rows  int64
-	pause time.Duration // what each load takes
+	rows   int64
+	onLoad func(context.Context) // optional hook run before each load
 }
 type querySource struct {
 	owner *queryLedger
@@ -40,7 +39,9 @@ func (h *queryLedger) Open(ctx context.Context, path string, ro bool) (*Lease, e
 }
 func (q querySource) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
 	h := q.owner
-	time.Sleep(h.pause)
+	if h.onLoad != nil {
+		h.onLoad(ctx)
+	}
 	h.loads = append(h.loads, q.root+"."+strings.Join(names, "+"))
 	tables := map[string][][]any{}
 	for _, name := range names {

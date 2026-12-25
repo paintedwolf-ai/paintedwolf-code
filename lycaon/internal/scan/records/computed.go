@@ -126,7 +126,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
-	return rows, append(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)...), nil
+	return rows, slices.Concat(unrecorded, scanGaps(scope.RootID, withheld, []api.CodeScan{*rec}, nil)), nil
 }
 
 func (s RootScope) proofDigest(answer answerScope, proof scanbase.PassProof) string {
@@ -145,7 +145,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	passID := reqString(req, "pass_id")
-	passes, _, err := p.statementPasses(ctx, scope, cache)
+	passes, err := p.statementPasses(ctx, scope, cache)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -325,7 +325,7 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
-	incomplete := append(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil)...)
+	incomplete := slices.Concat(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil))
 	if cmpResult.Truncated {
 		incomplete = append(incomplete, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
 	}

@@ -73,7 +73,10 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return name, err
+	if err != nil {
+		return "", refusedLedger(filepath.Join(dir, ledgerName), err)
+	}
+	return name, nil
 }
 
 // Directory owns one session's name map and lease count. The map starts in
@@ -186,7 +189,7 @@ func (d *Directory) open(ctx context.Context) error {
 	}
 	if stored != nil {
 		if err := d.transfer(ctx, db, true); err != nil {
-			return refusedLedger(filepath.Join(d.dir, ledgerName), err)
+			return err
 		}
 	}
 	d.stored = stored
@@ -196,10 +199,17 @@ func (d *Directory) open(ctx context.Context) error {
 
 // Only the spelling ledger is projected in memory. Activation records always
 // come from the authoritative backing store at the time of a managed open.
-func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result error) {
+func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) error {
 	if _, err := ledgerFile(d.dir); err != nil {
 		return err
 	}
+	if err := d.copyNames(ctx, db, load); err != nil {
+		return refusedLedger(filepath.Join(d.dir, ledgerName), err)
+	}
+	return nil
+}
+
+func (d *Directory) copyNames(ctx context.Context, db *sql.DB, load bool) (result error) {
 	mode, to, from := "rw", "durable", "main"
 	if load {
 		mode, to, from = "ro", from, to
@@ -222,7 +232,7 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 			d.closed = true
 			_ = conn.Close()
 			_ = db.Close()
-			result = ErrUnavailable
+			result = errors.Join(result, err)
 		}
 	}()
 	// database/sql takes back the transaction of an ended context at a time of
@@ -247,28 +257,34 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	return tx.Commit()
 }
 
-func (d *Directory) validLocked() bool {
+// unchangedLocked fails unless the folder and the ledger are the ones this chat
+// opened.
+func (d *Directory) unchangedLocked() error {
 	if d.closed {
-		return false
+		return errors.New("the chat's databases are closed")
 	}
 	for path, expected := range map[string]os.FileInfo{d.dir: d.info, filepath.Join(d.dir, ledgerName): d.stored} {
 		current, err := os.Lstat(path)
-		if expected == nil && (errors.Is(err, os.ErrNotExist) || err == nil && path != d.dir && current.Size() == 0) {
+		if expected == nil && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
-			return false
+		if err != nil {
+			return err
+		}
+		if expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
+			return fmt.Errorf("%s was replaced", path)
 		}
 	}
-	return true
+	return nil
 }
 func (d *Directory) persisted() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.stored != nil }
 
 func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.validLocked() {
-		return nil, ErrUnavailable
+	path := filepath.Join(d.dir, ledgerName)
+	if err := d.unchangedLocked(); err != nil {
+		return nil, refusedLedger(path, err)
 	}
 	if write {
 		if d.info == nil {
@@ -278,11 +294,15 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			// The folder, like the ledger below, can be there although its
 			// creation reports a failure.
 			created := d.create()
-			if info, err := os.Lstat(d.dir); err == nil && info.IsDir() {
+			info, err := os.Lstat(d.dir)
+			if err == nil && !info.IsDir() {
+				err = fmt.Errorf("%s is not a folder", d.dir)
+			}
+			if err == nil {
 				d.info = info
 			}
-			if created != nil || d.info == nil {
-				return nil, errors.Join(ErrUnavailable, created)
+			if err := errors.Join(created, err); err != nil {
+				return nil, refusedLedger(path, err)
 			}
 		}
 		free, err := d.claimLedger(ctx)
@@ -296,12 +316,15 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			if err == nil {
 				d.stored = stored
 			}
-			if created != nil || err != nil {
-				return nil, errors.Join(ErrUnavailable, created, err)
+			if created != nil {
+				return nil, refusedLedger(path, created)
+			}
+			if err != nil {
+				return nil, err
 			}
 		}
 		if err := d.transfer(ctx, d.ledger.db, false); err != nil {
-			return nil, ErrUnavailable
+			return nil, err
 		}
 	}
 	d.holds++
@@ -356,10 +379,8 @@ func (d *Directory) releaseLocked() {
 }
 
 // ledgerFile finds the ledger in a chat's folder, or nothing while the chat has
-// saved nothing yet. Earlier versions could stop between creating the file and
-// writing to it, so an empty one counts as nothing too. Beside a database, a
-// missing or empty ledger is a loss. Recovery and sidecar handling must never be
-// implicit in a read operation.
+// saved nothing yet. Beside a database, a missing ledger is a loss. Recovery and
+// sidecar handling must never be implicit in a read operation.
 func ledgerFile(dir string) (os.FileInfo, error) {
 	path := filepath.Join(dir, ledgerName)
 	for _, sidecar := range enginepaths.SQLiteFiles(path)[1:] {
@@ -371,7 +392,7 @@ func ledgerFile(dir string) (os.FileInfo, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && !privateFile(path, info) {
 		return nil, refusedLedger(path, err)
 	}
-	if err == nil && info.Size() > 0 {
+	if err == nil {
 		return info, nil
 	}
 	entries, err := os.ReadDir(dir)
@@ -379,7 +400,7 @@ func ledgerFile(dir string) (os.FileInfo, error) {
 		return nil, refusedLedger(path, err)
 	}
 	for _, entry := range entries {
-		if entry.Name() != ledgerName && filepath.Ext(entry.Name()) == ".sqlite" {
+		if filepath.Ext(entry.Name()) == ".sqlite" {
 			return nil, refusedLedger(path, nil)
 		}
 	}

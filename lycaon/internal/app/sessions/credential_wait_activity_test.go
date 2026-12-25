@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -52,12 +51,7 @@ func (r *recordedActivity) none(t *testing.T) {
 func blockedCredentialWait(t *testing.T) (*credentialFiles, *recordedActivity, chan time.Time, func()) {
 	t.Helper()
 	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	// Keep watcher startup and its timeout separate from the lease timer.
-	files.index.register = func(context.Context, string) func() { return func() {} }
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Root: root, Watching: true, Registered: true, Complete: true, Incarnation: 1}
-	}
+	attachCredentialRoot(t, files)
 	recorder := &recordedActivity{events: make(chan api.ActivityEvent, 8)}
 	ticks := make(chan time.Time)
 	files.index.events = recorder
