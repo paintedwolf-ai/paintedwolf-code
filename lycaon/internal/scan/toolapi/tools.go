@@ -86,8 +86,8 @@ func RegisterScanTools(reg *tools.DefaultRegistry, coord scanbase.ScanCoordinato
 	return nil
 }
 
-func packCategoryHintList(reg scanbase.CodeScannerRegistry) string {
-	cats := RegistryPackCategories(reg)
+func packCategoryHintList(installed []scanbase.ScannerMeta) string {
+	cats := PackCategories(installed)
 	cats = append(cats, scanbase.CategoryAll)
 	sort.Strings(cats)
 	return strings.Join(cats, ", ")

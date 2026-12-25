@@ -277,7 +277,8 @@ func TestNoScanRelationHidesAMissingResult(t *testing.T) {
 }
 
 // Once a pass has a result from every scanner selected today, nothing that came
-// before leaves a gap.
+// before leaves a gap, except that a run's accounting lacks what its own scan
+// failed to find.
 func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 	const complete, failed = api.CodeScanStatusComplete, api.CodeScanStatusFailed
 	first := answerScan("scan-0", "pass-0", "opengrep").CreatedAt
@@ -290,6 +291,7 @@ func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 		return s
 	}
 	kept := at("kept", "pass-0", "opengrep", complete, 1)
+	const ownScans = "its own earlier scans"
 	oneFile := at("one-file", "pass-files", "opengrep", complete, 5, "a.go")
 	for before, scans := range map[string][]api.CodeScan{
 		"a pass that never began":                   nil,
@@ -298,7 +300,7 @@ func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 		"a failure of a scanner no longer selected": {at("bad", "pass-1", "gitleaks", failed, 3)},
 	} {
 		for how, last := range map[string]api.CodeScan{"scanned again": at("new", "pass-2", "opengrep", complete, 7), "took over an older scan": kept} {
-			for run, inRun := range map[string][]api.CodeScan{"no scan": nil, "one file": {oneFile}, "the last pass": {last}} {
+			for run, inRun := range map[string][]api.CodeScan{"no scan": nil, "one file": {oneFile}, "the last pass": {last}, ownScans: scans} {
 				both := []string{"opengrep", "gitleaks"}
 				provider := answerProvider(inRun,
 					answerPass{"pass-2", "settled", []string{"opengrep"}, []api.CodeScan{last}}, answerPass{"pass-files", "settled", nil, []api.CodeScan{oneFile}},
@@ -306,7 +308,7 @@ func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 				for i, hour := range []int{6, 4, 2, 0} {
 					provider.Passes.(*stubPassStore).passes[i].StartedAt = first.Add(time.Duration(hour) * time.Hour).Format(time.RFC3339)
 				}
-				provider.Selected = func(context.Context, string) ([]string, bool) { return []string{"opengrep"}, true }
+				provider.Selected = func(context.Context, string) ([]string, error) { return []string{"opengrep"}, nil }
 				inventory, err := runAccounting{scans: inRun}.RunInventory(t.Context(), "", scanfindings.InventoryScope{RootPath: answerRoot})
 				testutil.FailErr(t, "revision", err)
 				readers := answerReaders(provider, allPaths)
@@ -317,8 +319,10 @@ func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 				} {
 					_, res, err := recordtest.Query(t.Context(), readers, strings.Contains(sql, "scan_status"), sql)
 					testutil.FailErr(t, sql, err)
-					if res.IncompleteEvidence {
-						t.Errorf("%s, then a pass that %s, run with %s: %s still lacks %v", before, how, run, sql, res.Coverage)
+					// The run still lacks the findings of its own scan that failed.
+					lacks := run == ownScans && strings.Contains(sql, "scan_accounting") && len(scans) > 0 && scans[0].ScannerID == "opengrep"
+					if res.IncompleteEvidence != lacks {
+						t.Errorf("%s, then a pass that %s, run with %s: %s lacks %v, want a gap %v", before, how, run, sql, res.Coverage, lacks)
 					}
 				}
 			}
@@ -326,7 +330,8 @@ func TestACompletePassEndsEveryEarlierGap(t *testing.T) {
 	}
 }
 
-// A failure ends as a gap only when it is known that nobody owes the result.
+// A failure ends as a gap once nobody owes the result, and stays one when that
+// cannot be read.
 func TestAnUnselectedScannerOwesNothing(t *testing.T) {
 	failure := answerScan("bad", "pass-1", "gitleaks")
 	failure.Status = api.CodeScanStatusFailed
@@ -334,20 +339,21 @@ func TestAnUnselectedScannerOwesNothing(t *testing.T) {
 	const sql = "SELECT scan_id FROM scan_findings"
 	for state, tc := range map[string]struct {
 		selected []string
-		known    bool
+		err      error
 		lacks    recordrelations.IncompleteReason
 	}{
-		"still selected":      {[]string{"gitleaks", "opengrep"}, true, recordrelations.ReasonNotCompleted},
-		"no longer selected":  {[]string{"opengrep"}, true, ""},
-		"selection not known": {nil, false, recordrelations.ReasonNotCompleted},
+		"still selected":         {[]string{"gitleaks", "opengrep"}, nil, recordrelations.ReasonNotCompleted},
+		"no longer selected":     {[]string{"opengrep"}, nil, ""},
+		"every scanner is off":   {nil, nil, ""},
+		"selection not readable": {nil, scanbase.ErrSelectionUnread, recordrelations.ReasonNotCompleted},
 	} {
-		provider.Selected = func(context.Context, string) ([]string, bool) { return tc.selected, tc.known }
+		provider.Selected = func(context.Context, string) ([]string, error) { return tc.selected, tc.err }
 		recordtest.CheckAnswers(t, answerReaders(provider, allPaths), false, []recordtest.Answer{{State: state, SQL: sql, Lacks: tc.lacks}})
 	}
 
 	// Without any other result the folder is one that was never scanned.
 	provider = answerProvider(nil, answerPass{"pass-1", "settled", []string{"gitleaks"}, []api.CodeScan{failure}})
-	provider.Selected = func(context.Context, string) ([]string, bool) { return []string{"opengrep"}, true }
+	provider.Selected = func(context.Context, string) ([]string, error) { return []string{"opengrep"}, nil }
 	recordtest.CheckAnswers(t, answerReaders(provider, allPaths), false, []recordtest.Answer{{State: "nothing else", SQL: sql, Lacks: recordrelations.ReasonNotStarted}})
 }
 

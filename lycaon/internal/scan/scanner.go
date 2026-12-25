@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,38 +43,55 @@ type CodeScanner interface {
 type CodeScannerRegistry interface {
 	Register(s CodeScanner) error
 	Get(id string) (CodeScanner, error)
-	List(categories ...api.ScanCategory) []ScannerMeta
+	List(categories ...api.ScanCategory) ([]ScannerMeta, error)
 	RunBest(ctx context.Context, categories []api.ScanCategory, req ScanRequest) (*scanoutput.Result, error)
 }
 
 // ProjectScannerRegistry resolves project scanner selection.
 type ProjectScannerRegistry interface {
 	CodeScannerRegistry
-	ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) []ScannerMeta
+	ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error)
 }
+
+// ErrSelectionUnread means that which scanners are selected could not be read,
+// which is not the same as none being selected.
+var ErrSelectionUnread = errors.New("scanner selection could not be read")
 
 // Project-aware registries resolve project selection; other registries use device selection.
-func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) []ScannerMeta {
+func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error) {
+	list := registry.List
 	if projectRegistry, ok := registry.(ProjectScannerRegistry); ok {
-		return projectRegistry.ListForProject(ctx, projectDir, categories...)
+		list = func(categories ...api.ScanCategory) ([]ScannerMeta, error) {
+			return projectRegistry.ListForProject(ctx, projectDir, categories...)
+		}
 	}
-	return registry.List(categories...)
+	selected, err := list(categories...)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSelectionUnread, err)
+	}
+	return selected, nil
 }
 
-// SelectedScannerIDs names the scanners a new pass of projectDir would use. An
-// empty selection cannot be told from one that could not be read, so it is not
-// known.
-func SelectedScannerIDs(ctx context.Context, registry CodeScannerRegistry, projectDir string) (ids []string, known bool) {
-	for _, scanner := range ListSelectedScanners(ctx, registry, projectDir) {
+// SelectedScannerIDs names the scanners a new pass of projectDir would use.
+func SelectedScannerIDs(ctx context.Context, registry CodeScannerRegistry, projectDir string) ([]string, error) {
+	selected, err := ListSelectedScanners(ctx, registry, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(selected))
+	for _, scanner := range selected {
 		ids = append(ids, scanner.ID)
 	}
-	return ids, len(ids) > 0
+	return ids, nil
 }
 
 // SelectedScannerContract resolves the selected scanner definition.
 func SelectedScannerContract(ctx context.Context, registry CodeScannerRegistry, projectDir, scannerID string, categories ...api.ScanCategory) (scancatalog.ScannerContract, error) {
 	id := strings.TrimSpace(scannerID)
-	selected := ListSelectedScanners(ctx, registry, projectDir, categories...)
+	selected, err := ListSelectedScanners(ctx, registry, projectDir, categories...)
+	if err != nil {
+		return scancatalog.ScannerContract{}, err
+	}
 	if id == "" && len(selected) == 1 {
 		id = selected[0].ID
 	}

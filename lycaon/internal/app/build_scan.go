@@ -62,7 +62,7 @@ func (b *serveBuilder) wireScan() error {
 		Coordinator: b.scanning.Coordinator,
 		Passes:      b.scanning.Store.FullPasses,
 		Accounting:  workflowAccountingAdapter{inv: b.workflows.Manager.Inventory},
-		Selected: func(ctx context.Context, canonicalPath string) ([]string, bool) {
+		Selected: func(ctx context.Context, canonicalPath string) ([]string, error) {
 			return scanbase.SelectedScannerIDs(ctx, b.scanning.Registry, canonicalPath)
 		},
 		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) string {
