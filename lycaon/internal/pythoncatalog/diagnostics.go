@@ -48,11 +48,12 @@ type diagnosticTexts struct {
 	ScriptAbsent       helpPage       `yaml:"script_absent"`
 	PipUsage           helpPage       `yaml:"pip_usage"`
 	PipUnsupported     helpPage       `yaml:"pip_unsupported"`
+	DatabaseLimit      helpPage       `yaml:"database_limit"`
 }
 
 func (d diagnosticTexts) required() []helpPage {
 	pages := []helpPage{
-		d.Format, d.Alternatives, d.EmptyName, d.Omitted, d.PipUsage, d.PipUnsupported,
+		d.Format, d.Alternatives, d.EmptyName, d.Omitted, d.PipUsage, d.PipUnsupported, d.DatabaseLimit,
 		d.ScriptUnadvertised, d.ScriptUnreadable, d.ScriptRepeated, d.ScriptInvalid, d.ScriptAbsent,
 	}
 	for _, text := range []diagnosticText{d.DistributionName, d.ImportAlias, d.ImportCasing, d.Missing, d.Mutation} {
@@ -125,4 +126,10 @@ func DiagnoseMutation(command string) Diagnostic {
 	out := mustHelpText().guidance.Diagnostics.Mutation.diagnose(DiagnosticImageMutation, command, nil)
 	out.ExternalRoute = ExternalPythonRoute
 	return out
+}
+
+// DatabaseLimit says which limit of the host ended a database statement: its
+// time in seconds, or its work in SQLite instructions.
+func DatabaseLimit(seconds, instructions int64) string {
+	return mustHelpText().guidance.Diagnostics.DatabaseLimit.render(map[string]any{"seconds": seconds, "instructions": instructions})
 }

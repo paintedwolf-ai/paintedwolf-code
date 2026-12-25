@@ -15,12 +15,24 @@ import (
 const (
 	MaxSQL            = 64 << 10
 	MaxValue          = 16 << 20
-	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
+	MaxTicks          = 25_000 // Calls of the driver's progress hook.
 	StorageDeadline   = 5 * time.Second
 	StatementDeadline = 15 * time.Second
 )
 
-var ErrBudget = errors.New("SQLite instruction budget exhausted")
+// Limit is the bound of the host that ended a statement: its time, or its work
+// in SQLite instructions. One of the two is set.
+type Limit struct {
+	Time         time.Duration
+	Instructions int64
+}
+
+func (l *Limit) Error() string {
+	if l.Time > 0 {
+		return fmt.Sprintf("SQLite statement reached its limit of %v", l.Time)
+	}
+	return fmt.Sprintf("SQLite statement reached its limit of %d instructions", l.Instructions)
+}
 
 // Control is used only while inside Conn.Raw. It requires the staged driver.
 type Control interface {
@@ -97,11 +109,16 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		// A limit names why the work stopped. Work that finished stays done.
-		if err != nil && spent.Load() >= ticks {
-			err = ErrBudget
-		} else if e := limited.Err(); err != nil && e != nil {
-			err = e
+		// A limit names why the work stopped, and so does a caller that left
+		// first. Work that finished stays done.
+		if err != nil {
+			if spent.Load() >= ticks {
+				err = &Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}
+			} else if e := ctx.Err(); e != nil {
+				err = e
+			} else if limited.Err() != nil {
+				err = &Limit{Time: limit}
+			}
 		}
 		if clearErr != nil {
 			err = errors.Join(err, clearErr)

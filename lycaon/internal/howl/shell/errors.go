@@ -39,6 +39,9 @@ const (
 	AlreadyPublished ErrorKind = "already_published"
 )
 
+// Limit is the bound of the host that ended a statement.
+type Limit = sqlconn.Limit
+
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
@@ -69,10 +72,15 @@ func Kind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
+	// The host's own limit is not an interruption by the caller.
+	var limit *Limit
+	if errors.As(err, &limit) {
+		return BudgetExceeded
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted
 	}
-	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
+	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
 	if errors.Is(err, graphsql.ErrGeneration) {

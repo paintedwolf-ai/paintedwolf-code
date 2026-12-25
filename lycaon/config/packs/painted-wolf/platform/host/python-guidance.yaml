@@ -260,3 +260,5 @@ diagnostics:
     Read-only inventory for the immutable Portable Python image.
   pip_unsupported: |
     pip subcommand {{ requested }} is unsupported in the read-only Portable Python image; supported read-only forms are: list, list --format=json, show NAME, freeze, help.
+  database_limit: >-
+    The statement reached its limit of {% if seconds %}{{ seconds }} seconds{% else %}{{ instructions }} SQLite instructions{% endif %}.
