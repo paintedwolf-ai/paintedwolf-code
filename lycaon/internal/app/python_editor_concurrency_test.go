@@ -151,6 +151,8 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 		happens func(*testing.T, personWindow)
 		writes  bool
 	}{
+		// An open document keeps the change that its file cannot take.
+		"sealed":  {func(t *testing.T, p personWindow) { seal(t, p.path()) }, false},
 		"nothing": {func(*testing.T, personWindow) {}, false},
 		"opened":  {func(t *testing.T, p personWindow) { p.open(t) }, false},
 		"closed":  {func(t *testing.T, p personWindow) { service.DisconnectClient(t.Context(), "window") }, false},
@@ -189,9 +191,10 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 				call := calls
 				t.Run(programName+"/"+startName+"/"+eventName, func(t *testing.T) {
 					person := personWindow{
-						service: service, dir: dir, rel: fmt.Sprintf("file-%d.txt", call),
+						service: service, dir: dir, rel: fmt.Sprintf("folder-%d/file.txt", call),
 						project: &projectmodel.Project{ID: project.ID, Roots: []projectmodel.Root{{ID: rootID, ProjectID: project.ID, Path: dir, IsPrimary: true}}},
 					}
+					testutil.FailErr(t, "make the folder", os.Mkdir(filepath.Dir(person.path()), 0o700))
 					if program.exists {
 						testutil.FailErr(t, "write the file", os.WriteFile(person.path(), []byte("base\n"), 0o600))
 					}
@@ -248,13 +251,26 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						if reject == nil || !slices.Equal(namedUnsaved(reject), []string{person.rel}) || reject.Data["program_completed_effects"] != int64(1) {
 							t.Errorf("only the document holds the change, and the answer is %v", runErr)
 						}
-					} else if !event.writes && !(eventName == "opened" && !program.exists) && !saved {
+					} else if !event.writes && eventName != "sealed" && !(eventName == "opened" && !program.exists) && !saved {
 						t.Errorf("a change that meets nothing is not saved: %v, %s", runErr, raw)
 					}
 				})
 			}
 		}
 	}
+}
+
+// seal takes away the right to change a file and its folder until the test ends.
+func seal(t *testing.T, path string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("permission bits do not bind the superuser")
+	}
+	if err := os.Chmod(path, 0o400); err != nil && !os.IsNotExist(err) {
+		testutil.FailErr(t, "seal the file", err)
+	}
+	testutil.FailErr(t, "seal the folder", os.Chmod(filepath.Dir(path), 0o500))
+	t.Cleanup(func() { testutil.FailErr(t, "open the folder", os.Chmod(filepath.Dir(path), 0o700)) })
 }
 
 // namedUnsaved lists the documents whose change the answer says is not on disk.
