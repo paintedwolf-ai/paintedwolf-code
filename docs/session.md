@@ -131,6 +131,18 @@ An agent reads its session's work as tables of `records.db`: `tasks` for what ru
 
 Rows about workers and rows about scans need different permissions. The person is asked about each kind the table can hold before anything is read. If one kind is denied, the other rows are returned and `coverage` names the missing kind with the reason `withheld_kind`. A stored record the host cannot decode is named there as `unreadable_record`, and the other rows stay complete.
 
+### Watching a question
+
+`wait DATABASE "SELECT …"` holds a command until a question has an answer, and `subscribe` returns a handle that `wait HANDLE` reads. `lycaon/internal/watch/queryengine` runs both.
+
+- **No change is missed.** A write stores its revision and a wake row in its own transaction. A subscription is stored together with its first answer and the revisions that answer read, and an evaluation that finds other revisions at its end reads again. After a restart every subscription is evaluated once, so a file that changed while the host was down is found too. The wait of a command ends with the host, since nobody is left to read it.
+- **Nothing is told twice.** The new position and the fires are stored in one transaction, and the stored message that shows a fire closes it. A fire is shown whole or not at all: while the engine looks, a fire it may take back is held from every reader.
+- **Rights are read at every evaluation.** When they change, unread fires are withdrawn and made again from what the reader may see now.
+- **Amounts are bounded, and the reader is told.** Rows that do not fit into a fire come in the next one or are counted. A session whose unread fires are full stops collecting and goes on from the same place once one is read.
+- **A subscription cannot keep itself alive.** `--deliver wake` counts against the session's limit of ambient wakes an hour, and a question about what its own delivery writes is refused.
+
+A question is refused when the host could not tell that its answer changed. The catalog states for each relation which writes change it.
+
 ## Machine truth
 
 | Concern | Authority |
