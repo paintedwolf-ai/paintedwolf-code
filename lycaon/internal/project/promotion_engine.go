@@ -607,13 +607,21 @@ func rollbackInstall(ctx context.Context, promotion *Promotion) error {
 				return fmt.Errorf("uninstall promoted workspace: %w", err)
 			}
 		}
-		if err := verifyUninstalled(ctx, promotion); err != nil {
+		// A recorded install that is not in place was taken out by an earlier
+		// rollback. Without the record, the install may never have put it there.
+		uninstalled := destinationExists || promotion.Phase == PromotionInstalled
+		reinstall := func() error {
+			if !uninstalled {
+				return nil
+			}
 			// A rename replaces no folder that holds files.
-			return errors.Join(err, os.Rename(promotion.StagePath, promotion.DestinationPath))
+			return os.Rename(promotion.StagePath, promotion.DestinationPath)
+		}
+		if err := verifyUninstalled(ctx, promotion); err != nil {
+			return errors.Join(err, reinstall())
 		}
 		if err := os.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
-			_ = os.Rename(promotion.StagePath, promotion.DestinationPath)
-			return fmt.Errorf("restore chosen folder: %w", err)
+			return errors.Join(fmt.Errorf("restore chosen folder: %w", err), reinstall())
 		}
 	}
 	if err := os.RemoveAll(promotion.StagePath); err != nil {
@@ -630,7 +638,7 @@ func verifyUninstalled(ctx context.Context, promotion *Promotion) error {
 		return fmt.Errorf("hash uninstalled workspace: %w", err)
 	}
 	if digest != promotion.ManifestSHA256 {
-		return fmt.Errorf("installed workspace changed; it was preserved")
+		return fmt.Errorf("prepared workspace changed; it was preserved")
 	}
 	return nil
 }

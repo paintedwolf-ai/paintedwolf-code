@@ -58,7 +58,7 @@ func dirIsEmpty(dir string) (bool, error) {
 }
 
 // leftoverDraft returns the project's old draft path unless the folder there is
-// known to be gone or empty; then a moved draft that could not go back is named.
+// known to be gone or empty; then a moved draft that was not removed is named.
 // The folder itself is the record. Until cleanup ends or stops, the draft there
 // is only waiting to be removed.
 func leftoverDraft(p *Project) (string, error) {
@@ -70,11 +70,7 @@ func leftoverDraft(p *Project) (string, error) {
 		return "", fmt.Errorf("old draft workspace: %w", err)
 	}
 	draft := enginepaths.DraftWorkspaceUnder(base, p.ID)
-	places := []string{draft}
-	if p.Promotion != nil && !p.Promotion.DraftMoved {
-		places = append(places, promotedDraftRemovalPath(draft))
-	}
-	for _, path := range places {
+	for _, path := range []string{draft, promotedDraftRemovalPath(draft)} {
 		empty, err := dirIsEmpty(path)
 		if errors.Is(err, os.ErrNotExist) || (err == nil && empty) {
 			continue
