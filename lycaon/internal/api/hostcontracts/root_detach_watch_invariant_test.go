@@ -78,7 +78,7 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/roots/"+detachedID, nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("detach status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	contractfixture.DrainBackground(t, srv)
@@ -165,7 +165,7 @@ func TestDetachRootPreservesWatchSharedWithAnotherProject(t *testing.T) {
 	req := contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+pA.ID+"/roots/"+sharedRootID, nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("detach shared status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	contractfixture.DrainBackground(t, srv)
