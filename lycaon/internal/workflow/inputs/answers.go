@@ -164,13 +164,14 @@ func answerMessageID(ask runstate.CoordinatorAsk) string {
 }
 
 func answerMessage(ask runstate.CoordinatorAsk) (api.Message, error) {
+	prompt := ""
+	if ask.ToolCallID == "" {
+		prompt = ask.Prompt
+	}
 	body := AskUserAnswerBody{
-		Status: string(runstate.CoordinatorAskAnswered), PhaseID: ask.ID, Response: ask.Response, Variable: ask.SecretVariable,
+		Status: string(runstate.CoordinatorAskAnswered), PhaseID: ask.ID, Prompt: prompt, Response: ask.Response, Variable: ask.SecretVariable,
 		Choices: append([]string(nil), ask.Choices...), ResponseType: ask.AnswerType,
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy, OffMenu: answeredAskOffMenu(ask),
-	}
-	if ask.ToolCallID == "" {
-		body.Prompt = ask.Prompt
 	}
 	if ask.SecretVariable != "" {
 		body.Usage = secretcap.Usage(ask.SecretVariable, nil).AnyTool
