@@ -246,8 +246,8 @@ func TestOneCardNamesAndOpensEveryFile(t *testing.T) {
 }
 
 // A program that got every answer it asked for does its work: nothing the
-// person just allowed is refused afterwards. OUT is a folder outside the
-// attached one, which holds a file, a folder and a file in that.
+// person just allowed is refused afterwards, or asked again. OUT is a folder
+// outside the attached one, which holds a file, a folder and a file in that.
 func TestNoApprovedProgramIsRefused(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	for _, tc := range []struct {
@@ -266,22 +266,22 @@ func TestNoApprovedProgramIsRefused(t *testing.T) {
 		{command: "ls OUT; grep -rn alpha OUT; find OUT -name '*.txt'", says: "b.txt"},
 		{command: "grep -rn alpha OUT && cat OUT/sub/b.txt", says: "alpha"},
 		{command: "cd OUT && grep -rn alpha .", says: "b.txt"},
+		{command: "cat < OUT/a.txt; cat OUT/a.txt; wc -l < OUT/a.txt", says: "alpha\nalpha\n"},
+		{command: "grep -rn alpha OUT | cat - OUT/a.txt", says: "b.txt"},
+		{command: "for f in a.txt sub/b.txt; do ls OUT; cat OUT/$f; done", says: "alpha"},
 		{command: "rm -r OUT/sub", after: map[string]string{"sub/b.txt": gone, "a.txt": "alpha\n"}},
 		{command: "mv OUT/sub OUT/moved", after: map[string]string{"sub": gone, "moved/b.txt": "alpha\n"}},
 		{command: "mkdir -p OUT/new/deep && echo beta > OUT/new/deep/c.txt", after: map[string]string{"new/deep/c.txt": "beta\n"}},
 		{command: "cp plain.txt OUT/sub", after: map[string]string{"sub/plain.txt": "alpha\n"}},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
-			outside := outsideCommandFolder(t)
-			testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Join(outside, "sub"), 0o755))
-			for _, path := range []string{"a.txt", "sub/b.txt"} {
-				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(outside, path), []byte("alpha\n"), 0o644))
-			}
+			outside := outsideWithFiles(t)
 			_, s := savedFolder(t, p, strings.ReplaceAll(tc.command, "OUT", outside), "")
 			plans := allowEveryCard(t, s)
 			if len(plans) == 0 {
 				t.Error("a folder outside was opened and nobody was asked")
 			}
+			requireNoReadAskedTwice(t, plans)
 			outcome := s.outcome(t, "program-1")
 			if outcome.State != "completed" || outcome.Status != 0 || outcome.StopCode != "" || outcome.Refusal != nil {
 				t.Errorf("refused after %d answers: %+v %+v", len(plans), outcome, outcome.Refusal)
@@ -294,4 +294,92 @@ func TestNoApprovedProgramIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// outsideWithFiles is a folder outside the attached one with two files.
+func outsideWithFiles(t *testing.T) string {
+	t.Helper()
+	outside := outsideCommandFolder(t)
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Join(outside, "sub"), 0o755))
+	for _, path := range []string{"a.txt", "sub/b.txt"} {
+		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(outside, path), []byte("alpha\n"), 0o644))
+	}
+	return outside
+}
+
+// requireNoReadAskedTwice checks that no question about reading names a place
+// an earlier answer of the same program already opened.
+func requireNoReadAskedTwice(t *testing.T, plans []wire.ApprovalPlan) {
+	t.Helper()
+	var opened []wire.ApprovalPathSubject
+	for _, plan := range plans {
+		for _, subject := range plan.PathSubjects {
+			if subject.Access != "read" {
+				continue
+			}
+			for _, before := range opened {
+				if subject.Path == before.Path || before.Folder && strings.HasPrefix(subject.Path, before.Path+"/") {
+					t.Errorf("asked to read %s after %s was allowed", subject.Path, before.Path)
+				}
+			}
+			opened = append(opened, subject)
+		}
+	}
+}
+
+// A yes to reading a folder ends where its card says: another place, a write
+// and another call ask on their own. OUT is the folder, BESIDE its sibling.
+func TestAProgramReadEndsWhereItsCardSays(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for name, commands := range map[string][]string{
+		"a sibling folder":  {"ls OUT; ls BESIDE"},
+		"a link out of it":  {"ls OUT; cat OUT/link"},
+		"a write into it":   {"ls OUT; echo beta > OUT/a.txt"},
+		"a removal from it": {"ls OUT; rm OUT/a.txt"},
+		"the next call":     {"ls OUT", "cat OUT/a.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := programCalls(t, p, readsBesideALink(t), commands)
+			if plans := allowEveryCard(t, s); len(plans) != 2 {
+				t.Errorf("%d approvals, want one for the folder and one for what it does not cover", len(plans))
+			}
+		})
+	}
+	t.Run("a worker of the chat", func(t *testing.T) {
+		s := programCalls(t, p, readsBesideALink(t), []string{"cat OUT/a.txt"})
+		if plans := allowEveryCard(t, s); len(plans) != 1 {
+			t.Fatalf("%d approvals for the chat, want 1", len(plans))
+		}
+		parent, err := s.h.Store.Sessions.Get(t.Context(), s.session)
+		testutil.FailErr(t, "read chat", err)
+		child, err := s.h.Store.Sessions.CreateChild(t.Context(), parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Read the file."})
+		testutil.FailErr(t, "create worker", err)
+		worker := *s
+		worker.session = child.ID
+		if plans := allowEveryCard(t, &worker); len(plans) != 1 {
+			t.Errorf("%d approvals for the worker, want its own", len(plans))
+		}
+	})
+}
+
+// readsBesideALink returns the folder and its sibling; the folder holds a link
+// to a file in the sibling.
+func readsBesideALink(t *testing.T) *strings.Replacer {
+	t.Helper()
+	outside, beside := outsideWithFiles(t), outsideWithFiles(t)
+	testutil.FailErr(t, "link out of the folder", os.Symlink(filepath.Join(beside, "a.txt"), filepath.Join(outside, "link")))
+	return strings.NewReplacer("OUT", outside, "BESIDE", beside)
+}
+
+// programCalls starts a chat whose one turn makes a call for each command.
+func programCalls(t *testing.T, p *programHost, places *strings.Replacer, commands []string) *commandProgramSession {
+	t.Helper()
+	calls := make([]llm.MockToolCall, len(commands))
+	for i, command := range commands {
+		calls[i] = llm.MockToolCall{ID: fmt.Sprintf("program-%d", i+1), Name: "command", Args: map[string]any{"command": places.Replace(command)}}
+	}
+	model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", ToolCalls: calls, FollowUpText: "Done."}}})
+	s := p.withClientAt(t, t.TempDir(), model, wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+	return s
 }

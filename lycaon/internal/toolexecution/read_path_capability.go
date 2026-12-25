@@ -51,7 +51,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 		return tc, err
 	}
 	reviewed := tc
-	reviewed.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), access...)
+	reviewed.Files.ApprovedFileAccess = access
 	if err := e.authorizeReadPath(ctx, "command", args, &reviewed, path); err != nil {
 		return tc, err
 	}
@@ -64,25 +64,41 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 }
 
 // reviewOutsideRead evaluates one outside file read through the action gate
-// and returns the exact access an approval installs for this invocation.
+// and returns the exact access this invocation has once it is allowed.
 func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
-	action.Presentation.Command = args["command"].(string)
-	result, err := e.evaluateOutsideFile(ctx, tc, action)
-	if err != nil || result == nil {
-		return nil, err
-	}
-	if result.Required() {
-		if _, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result); err != nil {
+	tc.AdoptProgramReads()
+	for {
+		action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
+		action.Presentation.Command = args["command"].(string)
+		result, err := e.evaluateOutsideFile(ctx, tc, action)
+		if err != nil {
 			return nil, err
 		}
+		if result == nil {
+			return tc.Files.ApprovedFileAccess, nil
+		}
+		if result.Required() {
+			answered, err := tc.Files.ProgramReads.Ask(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if tc.AdoptProgramReads() {
+				answered()
+				continue
+			}
+			_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+			answered()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...), nil
 	}
-	return result.FileAccess, nil
 }
 
 // evaluateOutsideFile puts the opening of one file before the action gate.

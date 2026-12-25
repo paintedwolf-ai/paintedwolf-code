@@ -324,6 +324,8 @@ type InvocationFiles struct {
 	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
 	ApprovedFileAccess []pathgrant.Path
+	// ProgramReads is shared by the commands of one program.
+	ProgramReads *ProgramReads `json:"-"`
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
 	// OutputApproval is the answer a redirect's destination got before its

@@ -9,6 +9,10 @@ approval_explanations:
         who_affected: Paths outside the attached folder boundary.
         if_wrong: Not confined to project undo — may affect other repos or system files.
         allow_line: '{% if only_read %}reading{% else %}changing{% endif %} files outside attached folders'
+        program_read:
+            coverage: reading what is named here, by every command of this program
+            expires_when: when this program ends
+            reask_when: a different place, a write, or the next program
         scenarios:
             - id: default
               vars:

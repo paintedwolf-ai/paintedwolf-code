@@ -71,7 +71,7 @@ A gate is a pure predicate over typed facts: containment, subject path, destinat
 
 ## Grants
 
-Authority beyond the project is a grant: a subject (a path, port, socket, direct network, host or capability), what it allows, a scope and an expiry. One store holds every grant, one matcher decides coverage, and one card asks once per tool call. A one-use permit is a grant with scope `once`, consumed by the action it was approved for.
+Authority beyond the project is a grant: a subject (a path, port, socket, direct network, host or capability), what it allows, a scope and an expiry. One store holds every grant, one matcher decides coverage, and one card asks once per tool call. A one-use permit is a grant with scope `once`, consumed by the action it was approved for. A read outside the project that is allowed once is open to the later commands of the same program as well.
 
 An option installs one of four authority kinds: `current_action` continues exactly the held action; `grant` installs a capability grant whose subject says what it is; `ask_quiet` suppresses a matching ask for a bounded scope; `trust_destination` records a standing trust decision about a destination, such as a provider trusted with credentials.
 
@@ -102,7 +102,7 @@ Direct network, host execution, process control and OS credential store access a
 - **Chat** authority covers the root chat and its workers, survives Stop and restart, ends when the chat is deleted, and never reaches another chat.
 - **Project** authority binds stable project identity and expires.
 - **Device** authority exists only for subjects defined that way and expires.
-- **Once** authority binds a digest of the exact action and changes with any material argument.
+- **Once** authority binds a digest of the exact action and changes with any material argument. Reading outside the project is the exception inside a program: a yes holds for its later commands, for exactly the places the card named, and ends with the call. It is never stored. It answers only that question: a rule, a sensitive or protected file, a send and every write ask on their own. The card says so.
 
 **Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in src/"), its scope and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
 
