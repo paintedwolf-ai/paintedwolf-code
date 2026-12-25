@@ -52,8 +52,6 @@ type PythonExecutionResponse struct {
 	StopCode                 policycode.Code
 	StopMsg                  string
 	Untrusted                bool
-	CopyRelations            []string
-	CopyTarget               string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
 	CompletedEffects         int
@@ -228,12 +226,6 @@ func runManagedPython(
 		}
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
-		}
-		if len(resp.CopyRelations) > 0 {
-			facts["database_copy_relations"] = resp.CopyRelations
-		}
-		if resp.CopyTarget != "" {
-			facts["database_copy_target"] = resp.CopyTarget
 		}
 		refused := refusedResult(resp.StopCode)
 		refused.EffectCertainty = resp.certainty()
