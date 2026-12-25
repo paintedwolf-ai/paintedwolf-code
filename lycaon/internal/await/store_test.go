@@ -4,6 +4,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 	"time"
 )
@@ -216,26 +218,21 @@ func TestBoundedCompletionLeaseKeepsModeAndDeadline(t *testing.T) {
 // the worker's resume then reads; a worker with no armed wait is untouched.
 func TestSettleWorkerWaitResolvesOnlyThatWorkersWait(t *testing.T) {
 	store := testStore(t)
-	_, err := store.DB.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES ('job-1', ?, 'session-1', 'implementer', 'waiting', 'p', 'b', '2026-11-14T00:00:00Z')`, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "insert job", err)
-	_, err = store.Arm(t.Context(), Lease{
-		SessionID: "session-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-w", ProfileID: "implement",
-		WorkerJobID: "job-1", Reason: "server", Deadline: time.Now().UTC().Add(10 * time.Minute),
-		Conditions: []Condition{{Kind: "port_ready", Host: "127.0.0.1", Port: 8080}}, LoopbackPorts: []uint16{8080},
-	})
-	testutil.FailErr(t, "arm worker wait", err)
+	workers := workerport.Workers(t)
+	testdbseed.InsertProjectRoot(t, store.DB, testdbseed.DefaultProjectID, t.TempDir())
+	_, job := workers.Send(t, store.DB, api.WorkerTask{ParentSessionID: "session-1", AgentType: "implementer", Prompt: "p", Brief: "b"})
+	workers.Reach(t, store.DB, workers.Claim(t, store.DB, job), api.WorkerStatusWaiting)
 	won, err := store.SettleWorkerWait(t.Context(), "job-other", Condition{Kind: "instruction", Outcome: "received"})
 	testutil.FailErr(t, "settle another job", err)
 	if won {
 		t.Fatal("settled a wait the job does not hold")
 	}
-	won, err = store.SettleWorkerWait(t.Context(), "job-1", Condition{Kind: "instruction", Outcome: "received"})
+	won, err = store.SettleWorkerWait(t.Context(), job, Condition{Kind: "instruction", Outcome: "received"})
 	testutil.FailErr(t, "settle", err)
 	if !won {
 		t.Fatal("parked wait was not settled")
 	}
-	_, winner, ok, err := store.PendingWorkerResume(t.Context(), "job-1")
+	_, winner, ok, err := store.PendingWorkerResume(t.Context(), job)
 	testutil.FailErr(t, "pending resume", err)
 	if !ok || winner.Kind != "instruction" || winner.Outcome != "received" {
 		t.Fatalf("resume = %v %+v", ok, winner)

@@ -45,6 +45,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+	"github.com/lycaon/lycaon/internal/workerseed"
+	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -101,35 +103,16 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
-	primary, overlay, scope := overlaySourceFixture(t, sessionStore.DB())
-	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
-	testutil.FailErr(t, "CreateChild", err)
-	testutil.FailErr(t, "AppendMessages", sessionStore.Transcript.AppendMessages(ctx, child.ID, currentVerifyPassedMessage(overlay)))
-
-	uncheckedPrimary, uncheckedOverlay, uncheckedScope := overlaySourceFixture(t, sessionStore.DB())
-	uncheckedChild, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
-	testutil.FailErr(t, "CreateChild unchecked", err)
-
-	checkedID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt:          "fixture",
-		Brief:           "fixture",
-		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
-		AgentType: "implementer", Status: api.WorkerStatusComplete,
-		MergeStatus: api.WorkerMergeStatusPending, Scope: &scope,
-	})
-	testutil.FailErr(t, "enqueue checked", err)
-	bindWorkerFixture(t, sessionStore.DB(), checkedID, overlay, primary, api.WorkerMergeStatusPending)
-	uncheckedID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt:          "fixture",
-		Brief:           "fixture",
-		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: uncheckedPrimary, WorkspaceRoot: uncheckedOverlay, ChildSessionID: uncheckedChild.ID,
-		AgentType: "implementer", Status: api.WorkerStatusComplete,
-		MergeStatus: api.WorkerMergeStatusPending, Scope: &uncheckedScope,
-	})
-	testutil.FailErr(t, "enqueue unchecked", err)
-	bindWorkerFixture(t, sessionStore.DB(), uncheckedID, uncheckedOverlay, uncheckedPrimary, api.WorkerMergeStatusPending)
+	finish := func(verified bool) {
+		_, overlay, claimed, child := startOverlayWorker(t, database, parent.ID)
+		if verified {
+			testutil.FailErr(t, "AppendMessages", sessionStore.Transcript.AppendMessages(ctx, child.ID, currentVerifyPassedMessage(overlay)))
+		}
+		workerseed.Finish(t, database, q, claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+		testutil.FailErr(t, "mark outcome delivered", q.MarkOutcomeDelivered(ctx, claimed.ID))
+	}
+	finish(true)
+	finish(false)
 
 	state := mgr.Workers.State.ForSession(ctx, parent)
 	if len(state.PendingOverlayIDs) != 2 {
@@ -149,24 +132,9 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
-	primary, overlay, scope := overlaySourceFixture(t, sessionStore.DB())
-	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt:          "fixture",
-		Brief:           "fixture",
-		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay,
-		AgentType: "implementer", Status: api.WorkerStatusPending,
-		Scope: &scope,
-	})
-	testutil.FailErr(t, "enqueue worker", err)
-	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "claim worker", err)
-	won, err := q.Complete(ctx, claimed, api.WorkerResult{Status: "partial", Summary: "unmet verify"})
-	testutil.FailErr(t, "complete", err)
-	if !won {
-		t.Fatal("completion claim lost")
-	}
+	_, _, claimed, _ := startOverlayWorker(t, database, parent.ID)
+	jobID := claimed.ID
+	workerseed.Finish(t, database, q, claimed, api.WorkerResult{Status: "partial", Summary: "unmet verify"})
 	// Real host wakes run after outcome delivery is acknowledged.
 	testutil.FailErr(t, "mark outcome delivered", q.MarkOutcomeDelivered(ctx, jobID))
 
@@ -450,37 +418,29 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 
 func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *testing.T) {
 	ctx := context.Background()
-	sessionStore, reg, mgr, q, qReads := newObservationHost(t)
+	sessionStore, reg, mgr, qReads := newObservationHost(t)
 
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
-	primary, overlay, scope := overlaySourceFixture(t, sessionStore.DB())
+	primary, overlay, claimed, child := startOverlayWorker(t, sessionStore.DB(), parent.ID)
+	jobID := claimed.ID
 	rev, rootDigest := invocation.SourceRevisionForRoot(overlay)
 	curRev := workercompletion.SourceRevision{Revision: rev, RootDigest: rootDigest}
 	mgr.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
 		return rev, rootDigest
 	})
 
-	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
-	testutil.FailErr(t, "CreateChild", err)
 	child.WorkspacePath = primary
 	child.ProjectID = testdbseed.DefaultProjectID
 
-	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
-		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &scope,
-	})
-	testutil.FailErr(t, "EnqueueWithProjectID", err)
-	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
 	task, ok := qReads.Get(jobID)
 	if !ok || task == nil {
 		t.Fatalf("expected task %s in queue", jobID)
 	}
 
 	// A second worker on an unrelated root verifies repochange root isolation.
-	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, q, qReads, reg, parent, rev, rootDigest)
+	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, qReads, reg, parent, rev, rootDigest)
 
 	workerCtx := workercontext.WithJob(ctx, jobID)
 	tctx, err := mgr.Workers.Workspaces.Enrich(workerCtx, child, tools.ToolContext{
@@ -660,7 +620,7 @@ type unrelatedWorker struct {
 	primary string
 }
 
-func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry, *session.Host, *worker.SQLQueue, *worker.TaskReads) {
+func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry, *session.Host, *worker.TaskReads) {
 	t.Helper()
 	database := testdbfixture.Open(t, "session-workers.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -685,7 +645,7 @@ func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry,
 	q, qReads := workertest.OnDatabase(t, database, 4)
 	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 
-	return sessionStore, reg, mgr, q, qReads
+	return sessionStore, reg, mgr, qReads
 }
 
 func provisionUnrelatedWorker(
@@ -693,28 +653,19 @@ func provisionUnrelatedWorker(
 	ctx context.Context,
 	sessionStore *store.Repositories,
 	mgr *session.Host,
-	q *worker.SQLQueue,
 	qReads *worker.TaskReads,
 	reg *toolstest.Registry,
 	parent *api.Session,
 	rev, rootDigest string,
 ) unrelatedWorker {
 	t.Helper()
-	otherPrimary, otherOverlay, otherScope := overlaySourceFixture(t, sessionStore.DB())
-	otherChild, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
-	testutil.FailErr(t, "CreateChild other", err)
+	otherPrimary, otherOverlay, claimed, otherChild := startOverlayWorker(t, sessionStore.DB(), parent.ID)
+	otherJobID := claimed.ID
 	otherChild.WorkspacePath = otherPrimary
 	otherChild.ProjectID = testdbseed.DefaultProjectID
-	otherJobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt: "other", Brief: "other", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: otherPrimary, WorkspaceRoot: otherOverlay, ChildSessionID: otherChild.ID,
-		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &otherScope,
-	})
-	testutil.FailErr(t, "EnqueueWithProjectID other", err)
-	bindWorkerFixture(t, sessionStore.DB(), otherJobID, otherOverlay, otherPrimary, "")
 	otherTask, _ := qReads.Get(otherJobID)
 	otherCtx := workercontext.WithJob(ctx, otherJobID)
-	_, err = mgr.Workers.Workspaces.BindViewCapabilities(
+	_, err := mgr.Workers.Workspaces.BindViewCapabilities(
 		observation.ViewCapabilityDescriptor{ViewID: otherJobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},
 		otherJobID,
 	)
@@ -889,6 +840,19 @@ func TestWorkerReadAndWriteStructuredFactsWithoutSecondReadAndUnknownEvidence(t 
 	if !freshness.Stale {
 		t.Fatalf("expected receipt bound to uncertain unknown-digest observation to refuse freshness certification, got %+v", freshness)
 	}
+}
+
+// startOverlayWorker sends a write worker a round, gives it the edited branch
+// overlaySourceFixture prepares, and starts it in its chat.
+func startOverlayWorker(t *testing.T, database db.Handle, parentID string) (primary, overlay string, claimed *api.WorkerTask, child *api.Session) {
+	t.Helper()
+	primary, overlay, scope := overlaySourceFixture(t, database)
+	workers := workerport.Workers(t)
+	_, jobID := workers.Send(t, database, api.WorkerTask{
+		ParentSessionID: parentID, WorkspacePath: primary, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &scope,
+	})
+	bindWorkerFixture(t, database, jobID, overlay, primary, "")
+	return primary, overlay, workers.Claim(t, database, jobID), workers.OpenChat(t, database, jobID)
 }
 
 func bindWorkerFixture(t *testing.T, database db.Handle, jobID, branch, primary string, merge api.WorkerMergeStatus) {
