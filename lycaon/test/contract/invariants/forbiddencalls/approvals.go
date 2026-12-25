@@ -280,7 +280,7 @@ var person = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/api/harness_control.go:registerHarnessRoutes", Reason: "harness control plane for driven test stacks"},
 		{Key: "internal/api/harness_preparation.go:registerHarnessPreparation", Reason: "harness preparation for driven test stacks"},
-		{Key: "internal/api/routes.go:registerV1Operation", Reason: "records the person action before dispatch"},
+		{Key: "internal/api/operation_registration.go:registerV1Operation", Reason: "records the person action before dispatch"},
 		{Key: "internal/api/routes.go:registerRootOperation", Reason: "root-operations-are-reads checks the method of each supplied operation"},
 	},
 	Check: func(r *invariants.Run) {
