@@ -364,6 +364,7 @@ func TestAnEndInProgressHoldsUpNoOtherCaller(t *testing.T) {
 // What a program starts in answer to a stop is its own way to finish. It is not asked
 // to exit, and it has the rest of the time. Then it is killed like everyone else.
 func TestAnAnswerToAStopHasTheRestOfTheTime(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		cleanup string
 		want    []syscall.Signal
@@ -395,6 +396,7 @@ func TestAnAnswerToAStopHasTheRestOfTheTime(t *testing.T) {
 // once, wherever the program stands, whoever sends the request and whether or not
 // the first look shows it. A program that starts later is not sent it.
 func TestARequestReachesEachProgramThatRanOnce(t *testing.T) {
+	t.Parallel()
 	const report = `echo $! > "$0.tmp" && mv "$0.tmp" "$0"; `
 	programs := map[string]struct {
 		script string
@@ -585,14 +587,9 @@ func TestAStopReachesACommandThatWasNotIdentifiedAtFirst(t *testing.T) {
 			return osprocess.Incarnation{}, false
 		}
 	}
+	closeListed := sync.OnceFunc(func() { close(listed) })
 	guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
-		defer sync.OnceFunc(func() {
-			select {
-			case <-listed:
-			default:
-				close(listed)
-			}
-		})()
+		defer closeListed()
 		return members(sid)
 	}
 	testutil.FailErr(t, "start", cmd.Start())

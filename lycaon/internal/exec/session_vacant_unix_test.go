@@ -301,10 +301,8 @@ func TestGuardAndCompanionEndSessionsAcrossEdgeCases(t *testing.T) {
 					if err := guard.release(); err != nil {
 						t.Fatalf("guard.release() = %v, want nil", err)
 					}
-				} else {
-					if !removesDirectory(t, trackedGroup(leader, known...), ops) {
-						t.Fatal("companion kept directory after all owned programs should have ended")
-					}
+				} else if !removesDirectory(t, trackedGroup(leader, known...), ops) {
+					t.Fatal("companion kept directory after all owned programs should have ended")
 				}
 
 				for _, inc := range wantEnded {

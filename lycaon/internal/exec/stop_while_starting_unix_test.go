@@ -22,6 +22,7 @@ import (
 // gone. The moment is short: on macOS one signal to the group misses such a program
 // in about 7 of 1000 ends, so many commands are ended there.
 func TestAStopEndsAProgramThatIsJustBeingStarted(t *testing.T) {
+	t.Parallel()
 	const workers, stops = 4, 300
 	for by, begin := range map[string]func(t *testing.T, script []string) (leader int, end func()){
 		"the engine": func(t *testing.T, script []string) (int, func()) {

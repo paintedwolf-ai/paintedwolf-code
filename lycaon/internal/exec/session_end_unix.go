@@ -291,6 +291,7 @@ func (e *sessionEnd) signal(inc osprocess.Incarnation, sig syscall.Signal) {
 		e.asked = appendIncarnation(e.asked, inc)
 	case syscall.SIGKILL:
 		e.killed = appendIncarnation(e.killed, inc)
+	default:
 	}
 }
 

@@ -137,7 +137,7 @@ func (RecordedProcessController) SettleProcesses(_ context.Context, workerID, vi
 	var ending sync.WaitGroup
 	for i, process := range recorded {
 		if first, thisBoot := process.Incarnation(); thisBoot {
-			ending.Go(func() { ends[i] = exec.EndRecorded(first) })
+			ending.Go(func() { ends[i] = exec.EndRecorded(first) }) //nolint:contextcheck // EndRecorded bounds its own process settlement.
 		}
 	}
 	ending.Wait()

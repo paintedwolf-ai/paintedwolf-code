@@ -41,7 +41,7 @@ func AwaitExit(pid int) bool {
 		return false
 	}
 	// Registration is refused with ESRCH once a process has begun to exit.
-	if events[0].Flags&unix.EV_ERROR != 0 && unix.Errno(events[0].Data) != unix.ESRCH {
+	if events[0].Flags&unix.EV_ERROR != 0 && unix.Errno(events[0].Data) != unix.ESRCH { //nolint:gosec // G115: EV_ERROR data holds a kernel errno.
 		return false
 	}
 	return awaitCollectable(pid)
@@ -54,6 +54,7 @@ func awaitCollectable(pid int) bool {
 	var info [16]uint64 // siginfo_t takes 104 bytes; its content is not used.
 	for {
 		// #nosec G103 -- The kernel writes only the siginfo_t that info has room for.
+		//nolint:staticcheck // SA1019: darwin has no x/sys/unix Waitid wrapper for WNOWAIT.
 		_, _, errno := unix.Syscall6(unix.SYS_WAITID, waitidPID, uintptr(pid), uintptr(unsafe.Pointer(&info)),
 			unix.WEXITED|unix.WNOWAIT, 0, 0)
 		if errno != unix.EINTR {
