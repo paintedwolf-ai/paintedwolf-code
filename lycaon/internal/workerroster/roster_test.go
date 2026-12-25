@@ -473,9 +473,12 @@ func TestLatestResultsSkipsDisposedOldRoundsFailsOnUnreadableOpenRoundAndDerives
 
 	w := f.worker(t, "fixer", "implementer")
 	// Round 1: landed in dispositions, and its old job record is unreadable.
-	f.admit(t, w, "job-old", api.WorkerStatusComplete)
+	f.admit(t, w, "job-old", api.WorkerStatusRunning)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-old'`)
+	testutil.FailErr(t, "complete job-old", err)
+	f.jobs["job-old"].Status = api.WorkerStatusComplete
 	f.settle(t, w, "job-old", "cp-old", []string{"old.go"})
-	_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "reject-old"}, "result-job-old", workerrecords.Change{
+	_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "reject-old"}, "result-job-old", workerrecords.Change{
 		State: workerrecords.ChangeRejected,
 	})
 	testutil.FailErr(t, "reject old round", err)
@@ -483,13 +486,15 @@ func TestLatestResultsSkipsDisposedOldRoundsFailsOnUnreadableOpenRoundAndDerives
 
 	// Round 2: open pending round — LatestResults must find it without reading job-old.
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, merge_status, prompt, brief, created_at)
-		VALUES ('job-open', ?, 'coord', 'child-fixer', 'implementer', 'complete', 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
+		VALUES ('job-open', ?, 'coord', 'child-fixer', 'implementer', 'running', 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
 	testutil.FailErr(t, "insert job-open", err)
 	f.jobs["job-open"] = &api.WorkerTask{ID: "job-open", ParentSessionID: "coord", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-open"}, w, workerrecords.RoundSpec{
 		JobID: "job-open", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "next",
 	})
 	testutil.FailErr(t, "admit job-open", err)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-open'`)
+	testutil.FailErr(t, "complete job-open", err)
 	f.settle(t, w, "job-open", "cp-open", []string{"open.go"})
 
 	latestMap, err := f.source.LatestResults(t.Context(), "coord")

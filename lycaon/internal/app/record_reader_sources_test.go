@@ -529,7 +529,7 @@ func (f *boundWorkerFixture) finishJob(t *testing.T, sqlDB *db.Store, workerID, 
 		jobID, testdbseed.DefaultProjectID, childSessionID, string(filesJSON), string(resultJSON), recordsSeedTime)
 	testutil.FailErr(t, "insert job "+jobID, err)
 	f.admitRound(t, workerID, jobID)
-	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
 	testutil.FailErr(t, "complete job "+jobID, err)
 	f.message(t, workerID, "op-message-"+jobID, "round one of "+jobID)
 }
