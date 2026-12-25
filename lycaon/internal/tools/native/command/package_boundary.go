@@ -20,6 +20,9 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 		}
 		launch = launch.WithExtraEnv(lycexec.ScratchEnv(scratch)...)
 	}
+	if execution := tctx.Files.PackageExecution; execution != nil {
+		launch = launch.WithExtraEnv(execution.Environment...)
+	}
 	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
 	launch.RecordStart = tctx.Source.RecordViewProcess
 	if confinement != nil && confinement.CredentialStore {

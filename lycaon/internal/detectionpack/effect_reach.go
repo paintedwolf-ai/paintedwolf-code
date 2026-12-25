@@ -11,6 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
@@ -521,14 +522,8 @@ func readNpmrcRegistry(args map[string]any, projectDir string, roots []string) s
 		if !ok {
 			continue
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-				continue
-			}
-			if strings.HasPrefix(line, "registry=") {
-				return strings.TrimSpace(strings.TrimPrefix(line, "registry="))
-			}
+		if named, err := registrysettings.ParseNpmrc(data); err == nil && named.Default != "" {
+			return named.Default
 		}
 	}
 	return ""

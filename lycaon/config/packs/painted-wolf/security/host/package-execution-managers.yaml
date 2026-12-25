@@ -41,6 +41,24 @@ wrappers:
     mode: shell_command
     command_flags: [-Command, -c]
 
+# Closed registry files (ask-triggers/paths.yaml) that hold sign-ins only, or
+# that no manager below reads. Every other one is some manager's registry_files.
+token_files:
+  - "~/.pypirc"
+  - "~/.cargo/credentials.toml"
+  - "~/.gradle/gradle.properties"
+  - "~/.gem/credentials"
+  - "~/.composer/auth.json"
+  - "~/.dart/pub-credentials.json"
+
+# `registry_files` are settings in which a manager may name registries: ~/ is the
+# person's file, / is the machine's, anything else lies in the command's folder or above it in the
+# project. Reader `none` refuses the run while the file exists. An
+# `added_registry_flags` entry searches beside the default registry.
+# `scope_environment` is the variable that names the registry of one name scope.
+# `registry_environment` (any letter case) names a default registry unread, so the
+# command has to name it. `settings_environment` and `settings_flags` name other
+# settings files, which refuse the run.
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
 # action's boundary allows them.
@@ -51,6 +69,13 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    scope_environment: "npm_config_{scope}:registry"
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
+    registry_environment: [npm_config_registry]
+    settings_environment: [npm_config_userconfig, npm_config_globalconfig]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: npx
         operation: remote_execute
@@ -88,6 +113,12 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
+    registry_environment: [npm_config_registry]
+    settings_environment: [npm_config_userconfig, npm_config_globalconfig]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: pnpx
         operation: remote_execute
@@ -119,6 +150,14 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
+      - {path: "~/.yarnrc.yml", reader: yarnrc}
+      - {path: .yarnrc.yml, reader: yarnrc}
+    registry_environment: [npm_config_registry, yarn_registry, yarn_npm_registry_server]
+    settings_environment: [npm_config_userconfig, npm_config_globalconfig, yarn_rc_filename]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: yarn
         verbs: [dlx]
@@ -138,6 +177,14 @@ managers:
     system: NPM
     spec_syntax: at_suffix
     registry: npm
+    registry_files:
+      - {path: "~/.npmrc", reader: npmrc}
+      - {path: .npmrc, reader: npmrc}
+      - {path: "~/.bunfig.toml", reader: bunfig}
+      - {path: bunfig.toml, reader: bunfig}
+    registry_environment: [npm_config_registry, bun_config_registry]
+    settings_environment: [npm_config_userconfig, npm_config_globalconfig]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: bunx
         operation: remote_execute
@@ -167,12 +214,22 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
+    registry_files:
+      - {path: "~/.config/pip/pip.conf", reader: pip}
+      - {path: "~/.pip/pip.conf", reader: pip}
+      - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: "/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: /etc/pip.conf, reader: pip}
+      - {path: /etc/xdg/pip/pip.conf, reader: pip}
+    registry_environment: [pip_index_url, pip_extra_index_url, pip_find_links]
+    settings_environment: [pip_config_file]
     commands:
       - executable: pip
         verbs: [install]
         operation: dependency_install
         package_mode: all_positionals
         registry_flags: [--index-url, -i, --extra-index-url]
+        added_registry_flags: [--extra-index-url]
         value_flags:
           - -r
           - --requirement
@@ -224,6 +281,7 @@ managers:
         operation: dependency_install
         package_mode: all_positionals
         registry_flags: [--index-url, -i, --extra-index-url]
+        added_registry_flags: [--extra-index-url]
         value_flags:
           - -r
           - --requirement
@@ -275,6 +333,15 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
+    registry_files:
+      - {path: "~/.config/pip/pip.conf", reader: pip}
+      - {path: "~/.pip/pip.conf", reader: pip}
+      - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: "/Library/Application Support/pip/pip.conf", reader: pip}
+      - {path: /etc/pip.conf, reader: pip}
+      - {path: /etc/xdg/pip/pip.conf, reader: pip}
+    registry_environment: [pip_index_url, pip_extra_index_url, pip_find_links]
+    settings_environment: [pip_config_file]
     commands:
       - executable: pipx
         verbs: [run]
@@ -288,6 +355,9 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
+    registry_environment: [uv_index_url, uv_extra_index_url, uv_default_index, uv_index]
+    settings_environment: [uv_config_file]
+    settings_flags: [--config-file]
     commands:
       - executable: uvx
         operation: remote_execute
@@ -387,6 +457,8 @@ managers:
     system: NUGET
     spec_syntax: name_only
     registry: nuget
+    registry_files:
+      - {path: "~/.nuget/NuGet/NuGet.Config", reader: nuget}
     commands:
       - executable: dotnet
         verbs: [tool, install]
@@ -394,6 +466,7 @@ managers:
         package_mode: first_positional
         version_flags: [--version]
         registry_flags: [--add-source]
+        added_registry_flags: [--add-source]
         value_flags: [--version, --configfile, --tool-path, --framework]
       - executable: dotnet
         verbs: [add, package]
@@ -407,11 +480,17 @@ managers:
         operation: tool_install
         package_mode: first_positional
         registry_flags: [--add-source, --nuget-source]
+        added_registry_flags: [--add-source, --nuget-source]
 
   - id: gem
     system: RUBYGEMS
     spec_syntax: name_only
     registry: rubygems
+    registry_files:
+      - {path: "~/.bundle/config", reader: bundler, executables: [bundle]}
+      - {path: .bundle/config, reader: bundler, executables: [bundle]}
+    registry_environment: [bundle_mirror__all]
+    settings_environment: [bundle_config, bundle_user_config, bundle_user_home, bundle_app_config]
     commands:
       - executable: gem
         verbs: [exec]
@@ -439,6 +518,8 @@ managers:
     system: MAVEN
     spec_syntax: coordinates
     registry: maven-central
+    registry_files:
+      - {path: "~/.m2/settings.xml", reader: maven}
     commands:
       - executable: mvn
         operation: plugin_execute
@@ -511,6 +592,8 @@ managers:
   - id: hex
     spec_syntax: at_suffix
     registry: hex
+    registry_files:
+      - {path: "~/.config/hex", reader: none}
     commands:
       - executable: mix
         verbs: [archive.install, hex]
