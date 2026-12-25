@@ -3,14 +3,12 @@ package packageexec
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,23 +16,12 @@ import (
 // registryFile is one settings file in which a manager may name registries.
 type registryFile struct {
 	// Path starts with ~/ for the person's file and / for the machine's;
-	// otherwise it is a file name
-	// looked for from the command's folder up to the project.
+	// otherwise it is looked for from the command's folder up to the project.
 	Path string `yaml:"path"`
-	// Reader is a key of registryReaders or none, which refuses the run.
+	// Reader is a reader of registrysettings; none refuses the run.
 	Reader string `yaml:"reader"`
 	// Executables limits the file to these programs of the manager.
 	Executables []string `yaml:"executables"`
-}
-
-var registryReaders = map[string]func([]byte) (pkgregistry.Settings, error){
-	"npmrc":   pkgregistry.ParseNpmrc,
-	"yarnrc":  pkgregistry.ParseYarnrc,
-	"bunfig":  pkgregistry.ParseBunfig,
-	"pip":     pkgregistry.ParsePipConfig,
-	"maven":   pkgregistry.ParseMavenSettings,
-	"nuget":   pkgregistry.ParseNugetConfig,
-	"bundler": pkgregistry.ParseBundlerConfig,
 }
 
 // RegistryRefusalReason says why the registry of a package run is not settled.
@@ -53,12 +40,6 @@ const (
 	RegistryUnsupported RegistryRefusalReason = "unsupported"
 )
 
-// Problems of a settings file beside those its reader reports.
-const (
-	ProblemAccess   = "access"
-	ProblemNoReader = "no_reader"
-)
-
 // RegistryRefusal stops a run whose package could come from the wrong registry.
 type RegistryRefusal struct {
 	Reason  RegistryRefusalReason
@@ -66,7 +47,7 @@ type RegistryRefusal struct {
 	// File is where the registry is named, home-relative for the person's file.
 	File string
 	// Problem says what is wrong with an unreadable file.
-	Problem string
+	Problem registrysettings.SettingsProblem
 	// Address is the registry the command would have to name, when known.
 	Address string
 	// Flag is the manager's own way to name it.
@@ -75,7 +56,7 @@ type RegistryRefusal struct {
 
 // registrySettings are a manager's merged settings and the file of each entry.
 type registrySettings struct {
-	pkgregistry.Settings
+	registrysettings.Settings
 	defaultFile, extraFile string
 	scopeFiles             map[string]string
 	// defaultConflict is the file whose default registry differs from another's.
@@ -87,34 +68,16 @@ type registrySettings struct {
 // take part in the manager's own order of precedence. A file the host cannot
 // read refuses every run: it may name the registry of a scope a dependency uses.
 func readRegistrySettings(m manager, rule commandRule, places registryPlaces) (registrySettings, *RegistryRefusal) {
-	out := registrySettings{Settings: pkgregistry.Settings{Scopes: map[string]string{}}, scopeFiles: map[string]string{}}
+	out := registrySettings{Settings: registrysettings.Settings{Scopes: map[string]string{}}, scopeFiles: map[string]string{}}
 	for _, declared := range m.RegistryFiles {
 		if len(declared.Executables) > 0 && !slices.Contains(declared.Executables, rule.Executable) {
 			continue
 		}
 		for _, path := range places.paths(declared.Path) {
-			raw, err := os.ReadFile(path) // #nosec G304 -- a declared settings file in the home folder or project
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			read, known := registryReaders[declared.Reader]
-			var named pkgregistry.Settings
-			problem := ""
-			switch {
-			case !known:
-				problem = ProblemNoReader
-			case err != nil:
-				problem = ProblemAccess
-			default:
-				if named, err = read(raw); err != nil {
-					problem = string(pkgregistry.ProblemFormat)
-					var reported pkgregistry.SettingsProblem
-					if errors.As(err, &reported) {
-						problem = string(reported)
-					}
-				}
-			}
-			if problem != "" {
+			named, err := registrysettings.Read(path, declared.Reader)
+			if err != nil {
+				problem := registrysettings.ProblemFormat
+				errors.As(err, &problem)
 				return out, &RegistryRefusal{Reason: RegistryUnreadable, Manager: m.ID, File: declared.Path, Problem: problem}
 			}
 			if named.Default != "" {

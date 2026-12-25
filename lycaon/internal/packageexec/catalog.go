@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 )
 
 type catalogFile struct {
@@ -120,7 +121,7 @@ func loadCatalog() (*catalog, error) {
 		}
 		m.registryHosts = registry.Hosts
 		for _, file := range m.RegistryFiles {
-			if _, known := registryReaders[file.Reader]; file.Path == "" || (!known && file.Reader != "none") {
+			if file.Path == "" || !registrysettings.Declarable(file.Reader) {
 				return nil, fmt.Errorf("package execution catalog: %s registry file %q has unknown reader %q", m.ID, file.Path, file.Reader)
 			}
 			out.registryPaths[file.Path] = struct{}{}
@@ -373,7 +374,7 @@ func classifyRule(candidate compiledRule, args []string) (classified, bool) {
 				if host := registryHost(value); host != "" {
 					registryHosts = append(registryHosts, host)
 				}
-				address, err := pkgregistry.Address(value)
+				address, err := registrysettings.Address(value)
 				if err != nil {
 					// A folder or a configured name: not public, and shown by its flag.
 					address = "named with " + key

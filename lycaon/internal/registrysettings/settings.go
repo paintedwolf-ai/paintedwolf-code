@@ -1,13 +1,55 @@
-package pkgregistry
+// Package registrysettings reads which registries package managers' own
+// settings files name.
+package registrysettings
 
 import (
 	"encoding/xml"
+	"errors"
+	"io/fs"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/pkgregistry"
 )
+
+// NoReader declares a file whose format the host does not read.
+const NoReader = "none"
+
+var readers = map[string]func([]byte) (Settings, error){
+	"npmrc":   ParseNpmrc,
+	"yarnrc":  ParseYarnrc,
+	"bunfig":  ParseBunfig,
+	"pip":     ParsePipConfig,
+	"maven":   ParseMavenSettings,
+	"nuget":   ParseNugetConfig,
+	"bundler": ParseBundlerConfig,
+}
+
+// Declarable reports whether a catalog may name reader.
+func Declarable(reader string) bool {
+	_, known := readers[reader]
+	return known || reader == NoReader
+}
+
+// Read reads the settings file at path. A missing file names nothing.
+func Read(path, reader string) (Settings, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- a declared settings file in the home folder or project
+	if errors.Is(err, fs.ErrNotExist) {
+		return Settings{}, nil
+	}
+	read, known := readers[reader]
+	if !known {
+		return Settings{}, ProblemNoReader
+	}
+	if err != nil {
+		return Settings{}, ProblemAccess
+	}
+	return read(raw)
+}
 
 // SettingsProblem says why the host cannot tell which registry settings name.
 type SettingsProblem string
@@ -21,6 +63,10 @@ const (
 	ProblemAddress SettingsProblem = "address"
 	// ProblemSeveral: one file names several default registries.
 	ProblemSeveral SettingsProblem = "several"
+	// ProblemAccess: the host cannot open the file.
+	ProblemAccess SettingsProblem = "access"
+	// ProblemNoReader: the host does not read this manager's format.
+	ProblemNoReader SettingsProblem = "no_reader"
 )
 
 func (p SettingsProblem) Error() string { return "package registry settings: " + string(p) }
@@ -79,8 +125,12 @@ func ParsePipConfig(raw []byte) (Settings, error) {
 		value := text
 		continued := line[0] == ' ' || line[0] == '\t'
 		if !continued {
-			if strings.HasPrefix(text, "[") {
-				section, key = strings.Trim(text, "[]"), ""
+			if name, header := strings.CutPrefix(text, "["); header {
+				name, closed := strings.CutSuffix(name, "]")
+				if !closed {
+					return Settings{}, ProblemFormat
+				}
+				section, key = name, ""
 				continue
 			}
 			at := strings.IndexAny(text, "=:")
@@ -260,7 +310,7 @@ func ParseNugetConfig(raw []byte) (Settings, error) {
 	if err := xml.Unmarshal(raw, &file); err != nil {
 		return Settings{}, ProblemFormat
 	}
-	registries, err := Bundled()
+	registries, err := pkgregistry.Bundled()
 	if err != nil {
 		return Settings{}, err
 	}

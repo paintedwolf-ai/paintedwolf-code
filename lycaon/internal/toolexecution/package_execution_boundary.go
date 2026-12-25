@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 
 	"github.com/lycaon/lycaon/internal/packageexec"
-	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -148,7 +148,7 @@ func packageBoundaryWidening(request *capabilityrequest.CapabilityRequest, socks
 
 func registryRefusalFacts(refusal *packageexec.RegistryRefusal, command string) map[string]any {
 	unreadable := refusal.Reason == packageexec.RegistryUnreadable
-	problem := func(kind string) bool { return unreadable && refusal.Problem == kind }
+	problem := func(kind registrysettings.SettingsProblem) bool { return unreadable && refusal.Problem == kind }
 	return map[string]any{
 		"manager": refusal.Manager, "command": command, "registry_file": refusal.File,
 		"registry_address": refusal.Address, "registry_flag": refusal.Flag,
@@ -156,11 +156,11 @@ func registryRefusalFacts(refusal *packageexec.RegistryRefusal, command string) 
 		"registry_conflict":       refusal.Reason == packageexec.RegistryConflict,
 		"registry_unsupported":    refusal.Reason == packageexec.RegistryUnsupported,
 		"registry_source_unread":  refusal.Reason == packageexec.RegistryUnread,
-		"registry_file_variable":  problem(string(pkgregistry.ProblemVariable)),
-		"registry_file_address":   problem(string(pkgregistry.ProblemAddress)),
-		"registry_file_several":   problem(string(pkgregistry.ProblemSeveral)),
-		"registry_file_format":    problem(string(pkgregistry.ProblemFormat)),
-		"registry_file_closed":    problem(packageexec.ProblemAccess),
-		"registry_file_no_reader": problem(packageexec.ProblemNoReader),
+		"registry_file_variable":  problem(registrysettings.ProblemVariable),
+		"registry_file_address":   problem(registrysettings.ProblemAddress),
+		"registry_file_several":   problem(registrysettings.ProblemSeveral),
+		"registry_file_format":    problem(registrysettings.ProblemFormat),
+		"registry_file_closed":    problem(registrysettings.ProblemAccess),
+		"registry_file_no_reader": problem(registrysettings.ProblemNoReader),
 	}
 }

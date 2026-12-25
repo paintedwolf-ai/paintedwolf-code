@@ -1,4 +1,4 @@
-package pkgregistry
+package registrysettings
 
 import (
 	"errors"
@@ -45,6 +45,7 @@ func TestSettingsInAnUnreadFormAreAnError(t *testing.T) {
 		"bunfig broken":          {ParseBunfig, "[install\n", ProblemFormat},
 		"pip two defaults":       {ParsePipConfig, "[global]\nindex-url = https://a.example.test/\n[install]\nindex-url = https://b.example.test/\n", ProblemSeveral},
 		"pip folder":             {ParsePipConfig, "[global]\nfind-links = ./wheels\n", ProblemAddress},
+		"pip open section":       {ParsePipConfig, "[global\nindex-url = https://a.example.test/\n", ProblemFormat},
 		"pip broken":             {ParsePipConfig, "[global]\nindex-url\n", ProblemFormat},
 	}
 	for name, test := range cases {

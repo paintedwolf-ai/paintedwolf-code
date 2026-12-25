@@ -11,7 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/lycaon/lycaon/internal/egress"
-	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
@@ -522,7 +522,7 @@ func readNpmrcRegistry(args map[string]any, projectDir string, roots []string) s
 		if !ok {
 			continue
 		}
-		if named, err := pkgregistry.ParseNpmrc(data); err == nil && named.Default != "" {
+		if named, err := registrysettings.ParseNpmrc(data); err == nil && named.Default != "" {
 			return named.Default
 		}
 	}
