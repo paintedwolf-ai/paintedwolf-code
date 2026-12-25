@@ -43,7 +43,11 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 }
 
 func taskLatestCheckpointID(task *api.WorkerTask, store *checkpoint.Store) (string, error) {
-	if _, published, ok := taskBranchCheckpoint(task); ok {
+	_, published, ok, err := taskBranchCheckpoint(task)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		return published, nil
 	}
 	return store.LatestCheckpointID()
