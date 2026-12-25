@@ -23,6 +23,10 @@ type hostFixture struct {
 	launches  map[int]lineage.ID
 	// refuses holds live processes the host does not describe.
 	refuses map[int]bool
+	// parents are what the host tells about a process it does not describe.
+	parents map[int]int
+	// hidden holds processes whose descriptors the host keeps from the walk.
+	hidden map[int]bool
 	// atWalk runs as the session's descendants are counted.
 	atWalk func()
 }
@@ -40,6 +44,8 @@ func (h *hostFixture) service() *Service {
 			}
 			return process, nil
 		},
+		parent: func(pid int) (int, bool) { parent, ok := h.parents[pid]; return parent, ok },
+		hidden: func(pid int) bool { return h.hidden[pid] },
 		launches: func(string) (map[int]lineage.ID, error) {
 			found := maps.Clone(h.launches)
 			if h.atWalk != nil {
@@ -103,9 +109,17 @@ func TestCaptureOwnsAProcessOnlyAcrossTheWalk(t *testing.T) {
 // The session's own view is partial only where something of its own is missing,
 // and the whole host's wherever the host held anything back.
 func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
-	live, first := os.Getpid(), Process{PID: 1}
-	otherUser := uint32(os.Geteuid()) + 1 //nolint:gosec // A user ID fits.
-	unnamed := lineage.Listener{Protocol: lineage.ProtocolTCP, Addr: netip.MustParseAddrPort("127.0.0.1:4000"), UID: otherUser}
+	live, parent, first := os.Getpid(), os.Getppid(), Process{PID: 1}
+	// below is a host where shell is the session's and starts the others.
+	const shell, elevated, below = fixturePID, fixturePID + 1, fixturePID + 2
+	started := func(more ...Process) map[int]Process {
+		running := map[int]Process{1: first, shell: {PID: shell, ParentPID: 1}}
+		for _, process := range more {
+			running[process.PID] = process
+		}
+		return running
+	}
+	mine := map[int]lineage.ID{shell: "launch"}
 	type missing struct {
 		unread, own                  int
 		processes, listeners, ownSet bool
@@ -121,10 +135,14 @@ func TestCaptureSaysWhoseProcessesAndSocketsAreMissing(t *testing.T) {
 			missing{unread: 1, processes: true, listeners: true, ownSet: true}},
 		{"the session's program withheld", &hostFixture{running: map[int]Process{1: first, live: {PID: live}}, refuses: map[int]bool{live: true},
 			launches: map[int]lineage.ID{live: "launch"}}, missing{unread: 1, own: 1, processes: true, listeners: true}},
-		{"a socket of the user the session's program runs as", &hostFixture{running: map[int]Process{1: first, fixturePID: {PID: fixturePID, UID: otherUser}},
-			launches: map[int]lineage.ID{fixturePID: "launch"}, listeners: []lineage.Listener{unnamed}}, missing{processes: true, listeners: true}},
-		{"a socket of a user the session does not run as", &hostFixture{running: map[int]Process{1: first, fixturePID: {PID: fixturePID, UID: otherUser}},
-			listeners: []lineage.Listener{unnamed}}, missing{processes: true, listeners: true, ownSet: true}},
+		{"another user's programs below the session's", &hostFixture{launches: mine, hidden: map[int]bool{elevated: true, below: true},
+			running: started(Process{PID: elevated, ParentPID: shell}, Process{PID: below, ParentPID: elevated})}, missing{own: 2, processes: true, listeners: true}},
+		{"such a program the host does not describe", &hostFixture{launches: mine, hidden: map[int]bool{parent: true}, parents: map[int]int{parent: shell},
+			refuses: map[int]bool{parent: true}, running: started(Process{PID: parent})}, missing{unread: 1, own: 1, processes: true, listeners: true}},
+		{"such a program that ended", &hostFixture{launches: mine, hidden: map[int]bool{elevated: true},
+			running: started(Process{PID: elevated, ParentPID: shell, Stats: ProcessStats{State: "Z"}})}, missing{processes: true, listeners: true, ownSet: true}},
+		{"another user's program below another program", &hostFixture{launches: mine, hidden: map[int]bool{below: true},
+			running: started(Process{PID: elevated, ParentPID: shell}, Process{PID: below, ParentPID: elevated})}, missing{processes: true, listeners: true, ownSet: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.host.service().Capture(t.Context(), "session")

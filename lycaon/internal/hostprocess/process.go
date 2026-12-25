@@ -108,11 +108,15 @@ type Service struct {
 	launches func(session string) (map[int]lineage.ID, error)
 	list     func() ([]int, error)
 	inspect  func(pid int) (Process, error)
+	// parent reads the parent of a process inspect cannot describe.
+	parent func(pid int) (int, bool)
+	// hidden reports a process whose descent the host keeps from the walk.
+	hidden func(pid int) bool
 }
 
 // New returns the service over this host.
 func New() *Service {
-	return &Service{listeners: lineage.Listeners, launches: lineage.SessionLaunches, list: listPIDs, inspect: inspect}
+	return &Service{listeners: lineage.Listeners, launches: lineage.SessionLaunches, list: listPIDs, inspect: inspect, parent: parentOf, hidden: lineage.DescentHidden}
 }
 
 func (s *Service) owns(session string, pid int) error {

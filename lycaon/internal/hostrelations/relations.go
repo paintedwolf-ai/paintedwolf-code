@@ -118,13 +118,14 @@ func (s *Source) processes(ctx context.Context, req recordrelations.Request) ([]
 		}
 		row := recordrelations.ProcessesRow{
 			Pid: int64(p.PID), Incarnation: p.Instance, Ppid: int64(p.ParentPID), Name: p.Name,
-			State: known(p.Stats.State, p.Stats.State != ""), Owned: flag(p.Owned), JobId: c.run(p),
+			State: known(p.Stats.State, p.Stats.State != ""), Owned: known(flag(p.Owned), !p.DescentUnknown), JobId: c.run(p),
 			StartedAt:     known(timelayout.Format(p.Stats.Started), !p.Stats.Started.IsZero()),
 			CpuMs:         known(p.Stats.CPUTime.Milliseconds(), p.Stats.Available),
 			ResidentBytes: size(p.Stats.ResidentBytes, p.Stats.Available),
 			CapturedAt:    timelayout.Format(c.At), RowUntrusted: true,
 		}
 		gaps.note("state", row.State == nil)
+		gaps.note("owned", row.Owned == nil)
 		gaps.note("started_at", row.StartedAt == nil)
 		gaps.note("cpu_ms", row.CpuMs == nil)
 		gaps.note("resident_bytes", row.ResidentBytes == nil)
@@ -157,11 +158,12 @@ func (s *Source) listeningPorts(ctx context.Context, req recordrelations.Request
 			CapturedAt: timelayout.Format(c.At),
 		}
 		if h := l.Process; h != nil {
-			row.Pid, row.Incarnation, row.Owned, row.JobId = new(int64(h.PID)), &h.Instance, new(flag(h.Owned)), c.run(*h)
+			row.Pid, row.Incarnation, row.Owned, row.JobId = new(int64(h.PID)), &h.Instance, known(flag(h.Owned), !h.DescentUnknown), c.run(*h)
 		}
-		for _, column := range []string{"pid", "incarnation", "owned"} {
+		for _, column := range []string{"pid", "incarnation"} {
 			gaps.note(column, l.Process == nil)
 		}
+		gaps.note("owned", row.Owned == nil)
 		rows = append(rows, row)
 	}
 	if s.External && !c.ListenersComplete || !s.External && !c.OwnListenersComplete {

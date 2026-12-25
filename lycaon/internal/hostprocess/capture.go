@@ -16,6 +16,9 @@ type CapturedProcess struct {
 	Process
 	// Launch is empty for a process the session did not start.
 	Launch lineage.ID
+	// DescentUnknown marks a process the session may have started: the host
+	// keeps from the walk what would say so.
+	DescentUnknown bool
 }
 
 // Capture is one observation of the host's processes and listening sockets, so
@@ -24,13 +27,13 @@ type Capture struct {
 	At        time.Time
 	Processes []CapturedProcess
 	Listeners []PortHolder
-	// Unread counts live processes the host refused to describe, and OwnUnread
-	// those of them the session may have started.
+	// Unread counts live processes the host refused to describe. OwnUnread
+	// counts those the session may have started, described or not.
 	Unread, OwnUnread int
 	// ProcessesComplete is false when the host left processes out of its list.
 	ProcessesComplete bool
 	// ListenersComplete is false when the host withheld sockets, and
-	// OwnListenersComplete when one it could not attribute may be the session's.
+	// OwnListenersComplete when a process the session may have started can hold one.
 	ListenersComplete, OwnListenersComplete bool
 }
 
@@ -55,22 +58,23 @@ func (s *Service) Capture(ctx context.Context, session string) (Capture, error) 
 	if err != nil {
 		return Capture{}, err
 	}
-	holders := seen.holders(table)
+	s.addHidden(&seen, pids)
 	return Capture{
-		At: at, Processes: seen.sorted(), Listeners: holders, Unread: seen.unread, OwnUnread: seen.ownUnread,
+		At: at, Processes: seen.sorted(), Listeners: seen.holders(table), Unread: seen.unread, OwnUnread: len(seen.undecided),
 		// The first process always runs, so a list without it is a partial one.
 		ProcessesComplete:    slices.Contains(pids, 1),
 		ListenersComplete:    table.Complete,
-		OwnListenersComplete: seen.ownUnread == 0 && !seen.mayHoldUnnamed(holders, uint32(os.Geteuid())), //nolint:gosec // A user ID fits.
+		OwnListenersComplete: len(seen.undecided) == 0,
 	}, nil
 }
 
 // observed is a set of processes read in one pass, with their descent.
 type observed struct {
 	processes map[int]*CapturedProcess
-	// unread counts live processes that could not be described, and ownUnread
-	// those whose number the walk found among the session's descendants.
-	unread, ownUnread int
+	// unread counts live processes that could not be described.
+	unread int
+	// undecided are live processes the session may have started.
+	undecided map[int]bool
 }
 
 // attribute reads the processes at pids and says which the session started. A
@@ -78,7 +82,7 @@ type observed struct {
 // after the walk that found it among the session's descendants: the walk names
 // a number, which the host can reuse.
 func (s *Service) attribute(ctx context.Context, session string, pids []int) (observed, error) {
-	seen := observed{processes: make(map[int]*CapturedProcess, len(pids))}
+	seen := observed{processes: make(map[int]*CapturedProcess, len(pids)), undecided: map[int]bool{}}
 	refused := map[int]bool{}
 	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
@@ -104,7 +108,7 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 		before := seen.processes[pid]
 		if before == nil {
 			if refused[pid] {
-				seen.ownUnread++
+				seen.undecided[pid] = true
 			}
 			continue
 		}
@@ -115,7 +119,7 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 			delete(seen.processes, pid)
 			if err == nil || ProcessExists(pid) {
 				seen.unread++
-				seen.ownUnread++
+				seen.undecided[pid] = true
 			}
 			continue
 		}
@@ -123,6 +127,56 @@ func (s *Service) attribute(ctx context.Context, session string, pids []int) (ob
 		seen.processes[pid] = &CapturedProcess{Process: after, Launch: launch}
 	}
 	return seen, nil
+}
+
+// addHidden finds the processes whose descent the host hides from the walk,
+// such as one started through sudo, and whose parents lead to the session.
+func (s *Service) addHidden(seen *observed, pids []int) {
+	hidden := map[int]bool{}
+	isHidden := func(pid int) bool {
+		if _, asked := hidden[pid]; !asked {
+			hidden[pid] = s.hidden(pid)
+		}
+		return hidden[pid]
+	}
+	parent := func(pid int) (int, bool) {
+		if process := seen.processes[pid]; process != nil {
+			return process.ParentPID, true
+		}
+		return s.parent(pid)
+	}
+	// Parents on the way are hidden too: a readable one that is not the
+	// session's shows that nothing below it is.
+	fromSession := func(pid int) bool {
+		for range len(pids) {
+			next, ok := parent(pid)
+			if !ok || next <= 1 {
+				return false
+			}
+			if process := seen.processes[next]; next == os.Getpid() || process != nil && process.Owned {
+				return true
+			}
+			if !isHidden(next) {
+				return false
+			}
+			pid = next
+		}
+		return false
+	}
+	for _, pid := range pids {
+		process := seen.processes[pid]
+		// A process that ended holds nothing, and Linux refuses its descriptors.
+		if process != nil && (process.Owned || process.Stats.State == "Z") || seen.undecided[pid] || pid == os.Getpid() {
+			continue
+		}
+		if !fromSession(pid) || !isHidden(pid) {
+			continue
+		}
+		seen.undecided[pid] = true
+		if process != nil {
+			process.DescentUnknown = true
+		}
+	}
 }
 
 // sorted lists the processes in PID order.
@@ -159,18 +213,6 @@ func (o observed) holders(table lineage.ListenerTable) []PortHolder {
 			a.Socket.Address.Compare(b.Socket.Address), cmp.Compare(holderPID(a), holderPID(b)))
 	})
 	return out
-}
-
-// mayHoldUnnamed reports whether a socket without a named holder may be the
-// session's: another user runs one of its processes and owns that socket.
-func (o observed) mayHoldUnnamed(holders []PortHolder, self uint32) bool {
-	others := map[uint32]bool{}
-	for _, process := range o.processes {
-		if process.Owned && process.UID != self {
-			others[process.UID] = true
-		}
-	}
-	return slices.ContainsFunc(holders, func(h PortHolder) bool { return h.Process == nil && others[h.Socket.UID] })
 }
 
 func holderPID(h PortHolder) int {

@@ -546,7 +546,7 @@ type ProcessesRow struct {
 	Ppid          int64
 	Name          string
 	State         *string
-	Owned         int64
+	Owned         *int64
 	JobId         *string
 	StartedAt     *string
 	CpuMs         *int64
@@ -557,7 +557,7 @@ type ProcessesRow struct {
 }
 
 func (r ProcessesRow) values() []any {
-	return []any{r.Pid, r.Incarnation, r.Ppid, r.Name, text(r.State), r.Owned, text(r.JobId), text(r.StartedAt), integer(r.CpuMs), integer(r.ResidentBytes), r.CapturedAt}
+	return []any{r.Pid, r.Incarnation, r.Ppid, r.Name, text(r.State), integer(r.Owned), text(r.JobId), text(r.StartedAt), integer(r.CpuMs), integer(r.ResidentBytes), r.CapturedAt}
 }
 func (r ProcessesRow) isUntrusted() bool { return r.RowUntrusted }
 

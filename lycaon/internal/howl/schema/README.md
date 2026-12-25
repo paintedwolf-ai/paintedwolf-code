@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 d49d5d72cec1b256e98cd3c8e5632bdc4b2df488f4ceffcb9357747118fc2dbf
+DDL SHA-256 1d3487788116f231a95d4e0117ebc24976793e804e04ab4a79ba2671857bd38e
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -564,7 +564,7 @@ CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL /* for a
 ## records.processes
 
 ```sql
-CREATE TABLE processes(pid INTEGER NOT NULL /* only what this session started, unless the call requests process_control */, incarnation TEXT NOT NULL /* tells this process from others that had its pid */, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
+CREATE TABLE processes(pid INTEGER NOT NULL /* only what this session started, unless the call requests process_control */, incarnation TEXT NOT NULL /* tells this process from others that had its pid */, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER /* NULL when the host hides what started it */, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
 ```
 
 ## records.listening_ports

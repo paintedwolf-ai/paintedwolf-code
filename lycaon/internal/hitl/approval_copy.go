@@ -55,6 +55,8 @@ const (
 	ReaskWhenActionRunsAgain        = "the action runs again"
 	ReaskWhenQuietRevoked           = "Revoke it in Saved approvals, or start a new chat"
 	CoverageOnlyThisExactAction     = "only this exact action"
+	CoverageRestOfThisCall          = "every such listing until this call ends"
+	ReaskWhenCallRunsAgain          = "another call lists host processes"
 	CoverageOnlyExactActionArgs     = "only this exact action and arguments, apart from time limits and output framing"
 	CoverageOnlyEnumeratedActions   = "only the enumerated actions shown here"
 	ReaskWhenDifferentPath          = "a different path, direction, or project"
@@ -171,8 +173,8 @@ const (
 
 const (
 	ProcessListTitle     = "Inspect host processes"
-	ProcessListWhat      = "Reads process names, executable paths, owners, and process identities from this machine. Arguments and environment are not read."
-	ProcessListIfWrong   = "Process metadata can reveal other applications and work on this machine."
+	ProcessListWhat      = "Lists the names, owners, process IDs and open ports of other programs on this machine. Arguments and environment are not read."
+	ProcessListIfWrong   = "What it lists can reveal other applications and work on this machine."
 	ProcessSignalTitle   = "Signal processes this session started"
 	ProcessSignalWhat    = "Sends the requested signal to these exact process instances. The host rechecks identity before signaling; it does not signal by name or process group."
 	ProcessSignalIfWrong = "Signals can interrupt work or discard unsaved data. A delivered signal does not mean the process has exited."

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -119,8 +120,8 @@ func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.Too
 		HostResources: len(tc.Host.HostResources) > 0, HostProcesses: tc.ObservesHostProcesses(),
 		Offered: offered,
 	}
-	if gate := e.Approvals.approvalGate; gate != nil {
-		call.Live = capabilitygrants.LiveScopes(gate.ListGrants(tc.ChatSessionID()), tc.Identity.ProjectID, time.Now())
+	if approvals := e.Approvals.approvalGate; approvals != nil {
+		call.Live = capabilitygrants.LiveScopes(approvals.ListGrants(tc.ChatSessionID()), tc.Identity.ProjectID, time.Now())
 	}
 	return call.Standings(func(capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
 		return e.executionVerdict(ctx, tc, capability)
@@ -151,13 +152,17 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		who = hitl.WhoAgentAction
 		title, impact, consequence = hitl.ProcessSignalTitle, hitl.ProcessSignalWhat, hitl.ProcessSignalIfWrong
 		targets = action.Execution.ProcessTargets
-		if action.Execution.ProcessAccess == "list" {
+		if action.Execution.ProcessAccess == gate.ProcessAccessList {
 			title, impact, consequence = hitl.ProcessListTitle, hitl.ProcessListWhat, hitl.ProcessListIfWrong
 		} else {
 			subject = hitl.ApprovalSubjectActionSet
 		}
 	}
-	options := []hitl.ApprovalOption{hitl.CurrentActionOption()}
+	once := hitl.CurrentActionOption()
+	if action.Execution.ProcessAccess == gate.ProcessAccessList {
+		once.Coverage, once.ReaskWhen = hitl.CoverageRestOfThisCall, hitl.ReaskWhenCallRunsAgain
+	}
+	options := []hitl.ApprovalOption{once}
 	offers := e.Approvals.grantOffers(action, result)
 	for _, offer := range offers {
 		options = append(options, hitl.GrantOption(offer))
