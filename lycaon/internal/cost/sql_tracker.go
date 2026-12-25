@@ -50,7 +50,7 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 	ctx = ledgerCtx(ctx)
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return UnreadSpending(err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	guarded, err := t.checkWatchCall(ctx, tx, evt)

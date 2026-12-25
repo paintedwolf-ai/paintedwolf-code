@@ -42,7 +42,7 @@ const (
 type Store struct {
 	sqlDB          db.Handle
 	queries        *db.Queries
-	withheld       func(ctx context.Context, projectID, rootID, rel string) bool
+	withheld       func(ctx context.Context, projectID, rootID, rel string) (bool, error)
 	people         *peoplestore.Store
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
@@ -89,6 +89,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.Checkpoints = &Checkpoints{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.Retention = &Retention{baselines: baselines, objects: blobs, queries: queries, snapshots: snapshots, sqlDB: sqlDB}
+	s.Commands.retention.prepare = s.prepareContentAt
 	s.Inventory.commands = s.Commands
 	s.Inventory.git = s.Git
 	s.Inventory.retention = s.Retention

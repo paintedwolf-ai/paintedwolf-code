@@ -31630,6 +31630,8 @@ components:
         - security_disabled
         - grounding_escalated
         - session_spend_ceiling_reached
+        - spending_unreadable
+        - command_start_not_recorded
         - coordinator_not_continued
         - turn_settlement_pending
         - prompt_file_limit
@@ -32351,6 +32353,7 @@ components:
       type: string
       enum:
         - attachment_scanned_no_text
+        - command_start_not_recorded
         - coordinator_not_continued
         - grounding_escalated
         - host_fault
@@ -32372,6 +32375,7 @@ components:
         - provider_unreachable
         - session_preparation_failed
         - session_spend_ceiling_reached
+        - spending_unreadable
         - thinking_override_unavailable
         - turn_closeout_tool_call
         - turn_settlement_pending
@@ -41825,6 +41829,7 @@ components:
         - from_path
         - entry_kind
         - op
+        - before_content_not_kept
         - origin
         - session_id
         - worker_id
@@ -41881,6 +41886,9 @@ components:
           x-go-pointer: true
           type: string
           format: uuid
+        before_content_not_kept:
+          type: boolean
+          description: True when neither history nor a commit holds the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
         after_version_id:
           type: string
           format: uuid

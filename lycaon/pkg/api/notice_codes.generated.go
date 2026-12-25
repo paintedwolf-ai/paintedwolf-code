@@ -4,6 +4,7 @@ package api
 
 const (
 	NoticeCodeAttachmentScannedNoText      NoticeCode = "attachment_scanned_no_text"
+	NoticeCodeCommandStartNotRecorded      NoticeCode = "command_start_not_recorded"
 	NoticeCodeCoordinatorNotContinued      NoticeCode = "coordinator_not_continued"
 	NoticeCodeGroundingEscalated           NoticeCode = "grounding_escalated"
 	NoticeCodeHostFault                    NoticeCode = "host_fault"
@@ -25,6 +26,7 @@ const (
 	NoticeCodeProviderUnreachable          NoticeCode = "provider_unreachable"
 	NoticeCodeSessionPreparationFailed     NoticeCode = "session_preparation_failed"
 	NoticeCodeSessionSpendCeilingReached   NoticeCode = "session_spend_ceiling_reached"
+	NoticeCodeSpendingUnreadable           NoticeCode = "spending_unreadable"
 	NoticeCodeThinkingOverrideUnavailable  NoticeCode = "thinking_override_unavailable"
 	NoticeCodeTurnCloseoutToolCall         NoticeCode = "turn_closeout_tool_call"
 	NoticeCodeTurnSettlementPending        NoticeCode = "turn_settlement_pending"

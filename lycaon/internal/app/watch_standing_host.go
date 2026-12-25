@@ -413,6 +413,9 @@ func dispatchStandingWatchRun(
 		case runErr != nil:
 			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
 			_ = finish(watch.RunFailed)
+		case resp != nil && resp.Unread != nil:
+			slog.WarnContext(runCtx, "standing watch run turn was held", "run_id", runID, "session_id", sid, "error", resp.Unread)
+			_ = finish(watch.RunFailed)
 		case !admitted:
 			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
 			_ = finish(watch.RunFailed)

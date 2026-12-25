@@ -11,17 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/editoroutbox"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceholding"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
 // The captured database determines which bodies the archive needs.
-const retainedFilesQuery = `
-SELECT 'source', '', content_sha256 FROM source_versions
-WHERE capture_state = 'stored' AND content_sha256 != ''
-UNION SELECT 'source', '', sha256 FROM worker_baseline_objects
-UNION SELECT 'source', '', sha256 FROM source_command_window_objects
-UNION SELECT 'source', '', sha256 FROM checkpoint_object_refs
-UNION SELECT 'source', '', sha256 FROM source_recovery_objects
+var retainedFilesQuery = `
+SELECT 'source', '', sha256 FROM (` + sourceholding.Irreplaceable() + `)
 UNION SELECT 'model', project_id, content_blob_sha256 FROM model_outputs WHERE content_blob_sha256 != ''
 UNION SELECT 'model', project_id, content_blob_sha256 FROM evidence_records WHERE content_blob_sha256 != ''
 UNION SELECT 'artifact', project_id, content_hash FROM artifacts WHERE deleted_at IS NULL

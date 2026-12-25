@@ -308,6 +308,58 @@ func TestReadVersionGitSourceNamesTheCommit(t *testing.T) {
 	}
 }
 
+// Content that a commit supplied can be put back from the commit after history
+// has let go of its bytes. Any other content is lost with them.
+func TestContentOfACommitIsNotLostWithItsStoredBytes(t *testing.T) {
+	store, ctx := openLedger(t)
+	reader := &fakeGitReader{states: map[string]gitstate.State{
+		"/tmp/source-ledger-test": {Repo: gitstate.RepoPresent, HeadCommit: "aaa", HeadRef: "main"},
+	}}
+	store.Git.SetGitReader(reader)
+	_, err := store.Git.ObserveGitState(ctx, "p1", testRoots)
+	testutil.FailErr(t, "seed git state", err)
+	reader.states["/tmp/source-ledger-test"] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "bbb", HeadRef: "work"}
+	moved, err := store.Git.ObserveGitState(ctx, "p1", testRoots)
+	testutil.FailErr(t, "observe checkout", err)
+	for i, content := range []string{"ours\n", "theirs\n", "ours again\n", "last\n"} {
+		in := RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"}, ProjectID: "p1",
+			Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, After: []byte(content),
+		}
+		if i == 1 {
+			in.Origin, in.Cause, in.CaptureQuality = api.SourceChangeOriginExternal, "filesystem_reconcile", "reconciled"
+			in.GitTransitionID = moved["r1"]
+		}
+		mustRecord(t, store, ctx, in)
+	}
+	_, err = store.sqlDB.ExecContext(ctx, `UPDATE source_versions SET capture_state = 'metadata_only' WHERE capture_state = 'stored'`)
+	testutil.FailErr(t, "let go of the stored bytes", err)
+
+	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{}, 200, 0, CommitLens{})
+	testutil.FailErr(t, "read the walk", err)
+	kept, lost := 0, 0
+	for _, file := range page.Files {
+		for _, effect := range file.Effects {
+			if effect.BeforeVersionID == "" {
+				continue
+			}
+			_, err := store.History.ReadVersionGitSource(ctx, "p1", effect.BeforeVersionID)
+			fromCommit := err == nil
+			if fromCommit {
+				kept++
+			} else {
+				lost++
+			}
+			if effect.BeforeContentNotKept == fromCommit {
+				t.Errorf("content from a commit %v, lost %v: %+v", fromCommit, effect.BeforeContentNotKept, effect)
+			}
+		}
+	}
+	if kept != 1 || lost == 0 {
+		t.Fatalf("earlier content from a commit %d, lost %d", kept, lost)
+	}
+}
+
 func TestCheckpointsCarryRecordedGitPositions(t *testing.T) {
 	store, ctx := openLedger(t)
 	store.Git.SetGitReader(&fakeGitReader{states: map[string]gitstate.State{

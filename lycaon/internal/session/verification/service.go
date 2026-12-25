@@ -29,7 +29,7 @@ type Workers interface {
 	Get(string) (*api.WorkerTask, bool)
 }
 type Workflow interface {
-	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) bool
+	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) (bool, error)
 }
 
 // WorkspaceTrackerProvider resolves worker-workspace-scoped observation trackers and check bindings.
@@ -94,9 +94,9 @@ func (m *Service) ReadSourceRecords(ctx context.Context, sess *api.Session) ([]e
 	runID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
 	return m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 }
-func (m *Service) RequiresPhaseVerify(ctx context.Context, sessionID string) bool {
+func (m *Service) RequiresPhaseVerify(ctx context.Context, sessionID string) (bool, error) {
 	if m == nil || m.workflows == nil {
-		return false
+		return false, nil
 	}
 	return m.workflows.ActivePhaseRequiresEvidence(ctx, sessionID, "verify")
 }

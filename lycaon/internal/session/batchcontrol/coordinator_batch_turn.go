@@ -37,7 +37,7 @@ func (m *Service) AcceptSynthesis(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
-	if state.WorkerReadUnknown {
+	if state.WorkersUnread != nil {
 		return
 	}
 	seq := state.BatchSeq

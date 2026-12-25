@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourceholding"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,24 +29,16 @@ const recordingsCandidates = `SELECT a.id, a.project_id, COALESCE(a.session_id,'
  THEN a.stored_size ELSE 0 END reclaimable_bytes
  FROM artifacts a WHERE a.retention_class = 'recording' AND a.deleted_at IS NULL`
 
-const checkpointCandidates = `SELECT c.session_id || ':' || c.anchor_id id, c.project_id, c.session_id, c.anchor_id, '' sha,
+var checkpointCandidates = `SELECT c.session_id || ':' || c.anchor_id id, c.project_id, c.session_id, c.anchor_id, '' sha,
  c.sealed_at created_at,
  COALESCE((SELECT SUM(original_size) FROM checkpoint_object_refs WHERE session_id = c.session_id AND anchor_id = c.anchor_id),0) logical_bytes,
  COALESCE((SELECT SUM(b.stored_size) FROM source_blob_objects b WHERE EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.session_id = c.session_id AND r.anchor_id = c.anchor_id AND r.sha256 = b.sha256)
- AND NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256 = b.sha256 AND (r.session_id != c.session_id OR r.anchor_id != c.anchor_id))
- AND NOT EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256 = b.sha256 AND v.capture_state = 'stored')
- AND NOT EXISTS(SELECT 1 FROM worker_baseline_objects w WHERE w.sha256 = b.sha256)
- AND NOT EXISTS(SELECT 1 FROM source_command_window_objects w WHERE w.sha256 = b.sha256)
- AND NOT EXISTS(SELECT 1 FROM source_manifest_entries e WHERE e.sha256 = b.sha256 AND e.sha256 != '')),0) reclaimable_bytes
+ AND NOT ` + sourceholding.HeldByOthers("b.sha256", sourceholding.Checkpoint, "= c.session_id || ':' || c.anchor_id") + `),0) reclaimable_bytes
  FROM checkpoint_anchors c WHERE c.pruned_at = ''`
 
-const revisionCandidates = `SELECT v.id, v.project_id, COALESCE(o.session_id,'') session_id, '' anchor_id, v.content_sha256 sha,
+var revisionCandidates = `SELECT v.id, v.project_id, COALESCE(o.session_id,'') session_id, '' anchor_id, v.content_sha256 sha,
  v.created_ts created_at, v.byte_size logical_bytes,
- CASE WHEN NOT EXISTS(SELECT 1 FROM source_versions other WHERE other.content_sha256 = v.content_sha256 AND other.capture_state = 'stored' AND other.id != v.id)
- AND NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256 = v.content_sha256)
- AND NOT EXISTS(SELECT 1 FROM worker_baseline_objects w WHERE w.sha256 = v.content_sha256)
- AND NOT EXISTS(SELECT 1 FROM source_command_window_objects w WHERE w.sha256 = v.content_sha256)
- AND NOT EXISTS(SELECT 1 FROM source_manifest_entries e WHERE e.sha256 = v.content_sha256 AND e.sha256 != '')
+ CASE WHEN NOT ` + sourceholding.HeldByOthers("v.content_sha256", sourceholding.History, "= v.id") + `
  THEN b.stored_size ELSE 0 END reclaimable_bytes
  FROM source_versions v JOIN source_blob_objects b ON b.sha256 = v.content_sha256 LEFT JOIN source_operations o ON o.id = v.operation_id
  WHERE v.capture_state = 'stored' AND NOT EXISTS(SELECT 1 FROM source_branch_heads h WHERE h.version_id = v.id AND h.state != 'absent')`

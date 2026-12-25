@@ -25,7 +25,7 @@ func (s *Walk) EffectsByID(ctx context.Context, projectID string, ids []string) 
 	for _, r := range rows {
 		out = append(out, effectFromFields(effectFieldsOf(r.EffectID, r.ProjectID, r.OperationID, r.FileID, r.BeforeVersionID, r.AfterVersionID, r.RootID, r.Path, r.FromRootID, r.FromPath, r.Op, r.EntryKind, r.Ordinal, r.CreatedTs, r.BranchID, r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn, r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
-	return out, s.hydrateEffectAuthors(ctx, projectID, out)
+	return out, s.hydrateEffects(ctx, projectID, out)
 }
 
 // EffectsInGroup reads, oldest first, the effects one command window or one
@@ -47,7 +47,7 @@ func (s *Walk) EffectsInGroup(ctx context.Context, projectID, commandWindowID, g
 	for _, r := range rows {
 		out = append(out, effectFromFields(effectFieldsOf(r.EffectID, r.ProjectID, r.OperationID, r.FileID, r.BeforeVersionID, r.AfterVersionID, r.RootID, r.Path, r.FromRootID, r.FromPath, r.Op, r.EntryKind, r.Ordinal, r.CreatedTs, r.BranchID, r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn, r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
-	return out, s.hydrateEffectAuthors(ctx, projectID, out)
+	return out, s.hydrateEffects(ctx, projectID, out)
 }
 
 // ErrGroupTooLarge reports a group with more effects than one read returns.

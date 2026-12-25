@@ -2,6 +2,7 @@ package sourceledger
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -13,6 +14,30 @@ type Contributor struct {
 	Origin                                                       api.SourceChangeOrigin
 	SessionID, PersonID, ActorLabel, ToolCallID, ToolName, JobID string
 	Turn                                                         int
+}
+
+// hydrateEffects adds what an effect's own row does not hold: its authors, and
+// whether the content it replaced is kept.
+func (s *Walk) hydrateEffects(ctx context.Context, projectID string, effects []Effect) error {
+	if err := s.hydrateEffectAuthors(ctx, projectID, effects); err != nil || len(effects) == 0 {
+		return err
+	}
+	ids := make([]string, len(effects))
+	for i := range effects {
+		ids[i] = effects[i].ID
+	}
+	raw, err := jsonArray(ids)
+	if err != nil {
+		return err
+	}
+	lost, err := s.queries.ListSourceEffectsWithoutPriorContent(ctx, db.ListSourceEffectsWithoutPriorContentParams{ProjectID: projectID, EffectIds: raw})
+	if err != nil {
+		return err
+	}
+	for i := range effects {
+		effects[i].BeforeContentNotKept = slices.Contains(lost, effects[i].ID)
+	}
+	return nil
 }
 
 func (s *Walk) hydrateEffectAuthors(ctx context.Context, projectID string, effects []Effect) error {

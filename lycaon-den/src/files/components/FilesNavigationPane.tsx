@@ -7,7 +7,7 @@ import { ReviewLens } from "../review/ReviewLens.tsx";
 import { FilesTree } from "../tree/FilesTree.tsx";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import type { ActiveFile, FilesTreeProps } from "../tree/files-tree-context.ts";
-import { isAddedInScope, isInScope, resolvedScope, scopeBaseline } from "../tree/scope-resolution.ts";
+import { changeIsRevertableInScope, isAddedInScope, isInScope, resolvedScope, scopeBaseline } from "../tree/scope-resolution.ts";
 import { leaveWalk } from "../walk/walk-store.ts";
 import { FilesTreePane } from "./FilesTreePane.tsx";
 import { chatLocation, ledgerAddress, treeAddress } from "../source/chat-locations.ts";
@@ -130,6 +130,11 @@ export function FilesNavigationPane(props: Props) {
               void props.scopeMarksVersion;
               const address = toLedger(rootId, path);
               return isAddedInScope(props.projectId, address.rootId, address.path);
+            }}
+            changeIsRevertable={(rootId, path) => {
+              void props.scopeMarksVersion;
+              const address = toLedger(rootId, path);
+              return changeIsRevertableInScope(props.projectId, address.rootId, address.path);
             }}
             onOpenFile={(selection, intent) => {
               if (selection.workspaceKey) {

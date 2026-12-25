@@ -186,7 +186,7 @@ components:
         worker_id: {type: string, format: uuid}
     SourceWalkEffect:
       x-go-generate: true
-      x-go-field-order: ["id", "project_id", "operation_id", "file_id", "before_version_id", "after_version_id", "workspace_kind", "root_id", "path", "from_root_id", "from_path", "entry_kind", "op", "origin", "session_id", "worker_id", "turn", "tool_call_id", "tool_name", "batch_id", "ordinal", "cause", "capture_quality", "actor_label", "git_change_id", "command_id", "observed_at", "contributors"]
+      x-go-field-order: ["id", "project_id", "operation_id", "file_id", "before_version_id", "after_version_id", "workspace_kind", "root_id", "path", "from_root_id", "from_path", "entry_kind", "op", "before_content_not_kept", "origin", "session_id", "worker_id", "turn", "tool_call_id", "tool_name", "batch_id", "ordinal", "cause", "capture_quality", "actor_label", "git_change_id", "command_id", "observed_at", "contributors"]
       type: object
       required: [id, project_id, operation_id, file_id, after_version_id, workspace_kind, root_id, path, entry_kind, op, origin, turn, ordinal, cause, capture_quality, observed_at, contributors]
       additionalProperties: false
@@ -197,6 +197,9 @@ components:
         operation_id: {type: string, format: uuid}
         file_id: {type: string, format: uuid}
         before_version_id: { x-go-pointer: true, type: string, format: uuid}
+        before_content_not_kept:
+          type: boolean
+          description: True when neither history nor a commit holds the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
         after_version_id: {type: string, format: uuid}
         workspace_kind:
           x-go-type: "SourceWorkspaceKind"

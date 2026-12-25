@@ -39,6 +39,7 @@ function actions(
     showTabChanges: vi.fn(),
     openFile: vi.fn(),
     revertChangedFile: vi.fn(),
+    changeIsRevertable: () => true,
     copyPathLine: vi.fn(),
     copyRelativePathLine: vi.fn(),
     addPathLineToChat: vi.fn(),

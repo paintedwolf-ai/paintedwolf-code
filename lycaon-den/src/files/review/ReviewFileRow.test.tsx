@@ -16,6 +16,7 @@ function listRow(overrides: Partial<ReviewListRow> = {}): ReviewListRow {
     attribution: "",
     steps: [],
     tip: { state: "absent" },
+    revertable: true,
     unpresentedAgentEffects: 0,
     presentationEffectId: null,
     presentationOrdinal: null,
@@ -41,6 +42,14 @@ describe("ReviewFileRow revert", () => {
       onToggleSteps={() => {}} onOpenStep={() => {}} onRowMenu={() => {}} />);
     expect(screen.getByText("Fix auth")).toBeTruthy();
     expect(screen.getByText("Add tests")).toBeTruthy();
+  });
+
+  it("offers no Revert for a change that cannot go back", () => {
+    render(() => (
+      <ReviewFileRow row={listRow({ revertable: false })} reserveStat={false} expanded={false} stepsOpen={false}
+        onOpen={() => {}} onRevert={() => {}} onToggleSteps={() => {}} onOpenStep={() => {}} onRowMenu={() => {}} />
+    ));
+    expect(screen.queryByTestId("changes-row-revert")).toBeNull();
   });
 
   it("keeps Revert visible on a tombstone", () => {

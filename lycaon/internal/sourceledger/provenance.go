@@ -107,7 +107,7 @@ func (s *History) EffectsBetweenOnBranch(
 			r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn,
 			r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
-	if err := s.walk.hydrateEffectAuthors(ctx, projectID, out); err != nil {
+	if err := s.walk.hydrateEffects(ctx, projectID, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -221,7 +221,7 @@ func (s *History) QueryFileEffects(
 		out.Effects = out.Effects[:limit]
 		out.NextBeforeOrdinal = out.Effects[len(out.Effects)-1].Ordinal
 	}
-	if err := s.walk.hydrateEffectAuthors(ctx, projectID, out.Effects); err != nil {
+	if err := s.walk.hydrateEffects(ctx, projectID, out.Effects); err != nil {
 		return FileEffectsResult{}, err
 	}
 	return out, nil

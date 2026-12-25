@@ -68,6 +68,12 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		}
 	}
 	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions, b.server.Coordinator.CoordinatorLoop())
+	if b.storage.SourceLedger != nil && b.sessions != nil && b.sessions.Manager != nil {
+		b.storage.SourceLedger.Commands.SetLateObservation(tellLateObservation(b.sessions.Manager.Coordinator.Guidance))
+		if err := b.registerLateObservationRecovery(); err != nil {
+			return err
+		}
+	}
 	if watchStore != nil {
 		if b.execution.Host != nil && b.execution.Host.Commands != nil {
 			b.execution.Host.Commands.SetDerivedWatches(derivedCommandWatchAdapter{store: watchStore})

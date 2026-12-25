@@ -8,11 +8,19 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/noticeerr"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrWatchAccounting blocks a further paid call when the charged run cannot
 // be priced or recorded. In-flight calls may still complete.
 var ErrWatchAccounting = errors.New("standing watch accounting unavailable, review pricing and usage before running again")
+
+// UnreadSpending reports spending that could not be read. Whether a limit
+// allows another call is then unknown, so no paid call starts.
+func UnreadSpending(cause error) error {
+	return &noticeerr.UnreadError{Fact: "spending", Notice: api.NoticeCodeSpendingUnreadable, Cause: cause}
+}
 
 type RunSpend struct {
 	RunID    string
@@ -32,7 +40,7 @@ func ActiveWatchSpend(ctx context.Context, q db.DBTX, sessionID string) (RunSpen
 		return RunSpend{}, nil
 	}
 	if err != nil {
-		return RunSpend{}, fmt.Errorf("%w: %w", ErrWatchAccounting, err)
+		return RunSpend{}, UnreadSpending(err)
 	}
 	if missing || spend.LimitUSD <= 0 {
 		return RunSpend{}, ErrWatchAccounting
@@ -49,11 +57,14 @@ func (t *SQLTracker) checkWatchCall(ctx context.Context, q db.DBTX, evt UsageEve
 		return false, nil
 	}
 	spend, err := ActiveWatchSpend(ctx, q, evt.SessionID)
+	if err != nil {
+		return false, err
+	}
 	if required != "" && required != spend.RunID {
 		return false, ErrWatchAccounting
 	}
-	if err != nil || spend.LimitUSD == 0 {
-		return false, err
+	if spend.LimitUSD == 0 {
+		return false, nil
 	}
 	if float64(spend.NanoUSD)/1e9 >= spend.LimitUSD {
 		return false, fmt.Errorf("%w: run limit reached", ErrWatchAccounting)
@@ -72,7 +83,8 @@ func WithRequiredLedger(ctx context.Context, runID string) context.Context {
 }
 
 // OpenReceipt keeps ordinary accounting best-effort. A charged watch
-// requires a recorded call before the provider can run.
+// requires a recorded call before the provider can run, and a chat whose
+// charged watch cannot be read may have one.
 func OpenReceipt(ctx context.Context, dep any, evt UsageEvent) (string, error) {
 	_, required := ctx.Value(requiredLedgerKey{}).(string)
 	ledger, ok := dep.(CallLedger)
@@ -83,6 +95,10 @@ func OpenReceipt(ctx context.Context, dep any, evt UsageEvent) (string, error) {
 		return "", nil
 	}
 	if err := ledger.BeginCall(ctx, evt); err != nil {
+		var unread *noticeerr.UnreadError
+		if errors.As(err, &unread) {
+			return "", err
+		}
 		if required {
 			return "", errors.Join(ErrWatchAccounting, err)
 		}

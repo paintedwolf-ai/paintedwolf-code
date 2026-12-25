@@ -89,6 +89,7 @@ type openCommandWindow struct {
 	turn           int
 	toolCallID     string
 	toolName       string
+	commandLine    string
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -106,13 +107,18 @@ type openCommandWindow struct {
 	mu            sync.Mutex
 	startChecked  bool
 	startMissing  bool
+	start         sourcesnapshot.Snapshot
 	admissionMode string
-	// attachedBoundaries are the folders the last claiming pass did not enter.
+	// attachedBoundaries are what the window's start or its last claiming pass
+	// did not observe.
 	attachedBoundaries []sourcesnapshot.Boundary
 	// missedLaunch means a process of the window's program ran unwatched.
 	missedLaunch bool
 	// coverage is the attached roots' coverage once settlement decides it.
 	coverage []FolderCoverage
+	// unkept is what settlement found of UnkeptContent, unless it could not be read.
+	unkept       UnkeptContent
+	unkeptUnread bool
 
 	// The fields below are guarded by Commands.windowsMu.
 
@@ -138,21 +144,20 @@ func entryKey(rootID, path string) string {
 	return rootID + "\x00" + path
 }
 
-// startSnapshot names the generation the window opened on. A start the
-// store no longer holds excludes untracked files from admission.
-func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (string, bool) {
+// startSnapshot returns the generation the window opened on. A start the
+// store no longer holds excludes untracked files from admission, and coverage
+// says so; one that could not be read is an error, and the next pass reads again.
+func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (sourcesnapshot.Snapshot, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.startChecked {
-		w.startChecked = true
-		w.startMissing = false
-		if _, err := snapshots.Get(ctx, w.startSnapshotID); err != nil {
-			w.startMissing = true
-			slog.WarnContext(ctx, "command window start snapshot unavailable; untracked files stay out of history",
-				"window_id", w.id, "snapshot_id", w.startSnapshotID, "err", err)
+		start, err := snapshots.Get(ctx, w.startSnapshotID)
+		if err != nil && !errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
+			return sourcesnapshot.Snapshot{}, false, err
 		}
+		w.start, w.startMissing, w.startChecked = start, err != nil, true
 	}
-	return w.startSnapshotID, !w.startMissing
+	return w.start, !w.startMissing, nil
 }
 
 // moveStart re-bases the window, so later admissions begin at snapshotID.
@@ -174,6 +179,11 @@ func (w *openCommandWindow) currentStart() string {
 // window's start, and records the window on the project's source clock. It
 // opens active, held by its opener until ReleaseOpener or Close.
 func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput) (*OpenCommandWindow, error) {
+	open, err := s.openCommandWindow(ctx, in)
+	return open, startFailure(ctx, err)
+}
+
+func (s *Commands) openCommandWindow(ctx context.Context, in CommandWindowInput) (*OpenCommandWindow, error) {
 	if s == nil || s.sqlDB == nil {
 		return nil, fmt.Errorf("ledger not configured")
 	}
@@ -210,7 +220,7 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 		sessionID:      strings.TrimSpace(in.SessionID),
 		jobID:          strings.TrimSpace(in.JobID),
 		sessionScratch: strings.TrimSpace(in.SessionScratch),
-		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
+		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName, commandLine: in.CommandLine,
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
 		active:          true,
@@ -223,12 +233,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if snapshotID != "" {
 		starts = append(starts, snapshotID)
 	}
-	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
-	if len(starts) > 0 {
-		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
-			// No window opens, so nothing else would end the row.
-			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
-		}
+	outsideStarts, err := s.baselineOutside(ctx, window, in.Outside)
+	if err == nil {
+		err = s.retention.Retain(ctx, window, append(starts, outsideStarts...)...)
+	}
+	if err != nil {
+		// No window opens, so nothing else would end the row.
+		return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
 	}
 	s.windowsMu.Lock()
 	s.openWindows[in.ProjectID] = append(s.openWindows[in.ProjectID], window)
@@ -357,7 +368,7 @@ func (o *OpenCommandWindow) PrepareReceipt() bool {
 	w := o.window
 	w.receiptMu.Lock()
 	defer w.receiptMu.Unlock()
-	if w.receiptPruned || o.IsSettled() {
+	if w.receiptPruned || (o.IsSettled() && w.unkeptKnown()) {
 		return true
 	}
 	w.receiptRequested = true
@@ -490,7 +501,10 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 // attributing, and makes the row final. A failure anywhere leaves the window
 // listed as incomplete until the next completed pass.
 func (s *Commands) settleCommandWindow(ctx context.Context, w *openCommandWindow, ended time.Time) error {
-	defer close(w.settled)
+	defer func() {
+		close(w.settled)
+		s.reportLate(ctx, &OpenCommandWindow{ID: w.id, store: s, window: w})
+	}()
 	release, passErr, lockErr := s.settleWindowObservations(ctx, w)
 	if release != nil {
 		defer release()
@@ -499,6 +513,7 @@ func (s *Commands) settleCommandWindow(ctx context.Context, w *openCommandWindow
 	w.active = false
 	s.windowsMu.Unlock()
 	attached := w.attachedCoverage(passErr)
+	s.settleUnkeptContent(ctx, w)
 	w.mu.Lock()
 	w.coverage = attached
 	admission := w.admissionMode
@@ -563,14 +578,26 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	}
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
+	tx, err := s.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.queries.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
+	if err := q.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
+	if _, err := q.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
+	if _, err := q.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
+		return err
+	}
+	if err := q.CoverInterruptedSourceCommandWindows(ctx, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.windowsRecovered = true
@@ -687,6 +714,8 @@ type Commands struct {
 	queries     *db.Queries
 	recordMu    *sync.Mutex
 	retention   *startRetention
+	// lateObservation receives what settles after a result. Guarded by windowsMu.
+	lateObservation func(context.Context, LateObservation)
 	// startQuietWait bounds a window start's watcher barrier settle.
 	startQuietWait   time.Duration
 	sqlDB            db.Handle
@@ -704,7 +733,7 @@ type Commands struct {
 type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
-	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
+	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, start, end sourcesnapshot.Snapshot) ([]string, error)
 	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy sourcescope.OutsideRecordingPolicy) error
 	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }

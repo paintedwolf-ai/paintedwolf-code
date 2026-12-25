@@ -22,23 +22,6 @@ SELECT object.sha256, object.git_oid_sha1, object.git_oid_sha256
 FROM requested
 JOIN source_blob_objects object ON object.sha256 = requested.sha256;
 
--- name: ListSourceBlobReclaimCandidates :many
-SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
-       CAST(EXISTS (
-           SELECT 1 FROM source_versions version
-           WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
-       ) OR EXISTS (
-           SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
-       ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
-       OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
-       OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
-FROM source_blob_reclaim_queue queue
-JOIN source_blob_objects object ON object.sha256 = queue.sha256
-ORDER BY queue.sha256
-LIMIT ?;
-
 -- name: DeleteSourceBlobReclaimCandidate :exec
 DELETE FROM source_blob_reclaim_queue WHERE sha256 = ?;
 
@@ -902,11 +885,54 @@ WHERE state != 'running'
     SELECT 1 FROM messages m,
       json_each(m.tool_result_json, '$.card_facts') fact,
       json_each(fact.value, '$.source_windows') ref
-    WHERE source_command_windows.state = 'ended' AND m.session_id = source_command_windows.session_id
+    WHERE m.session_id = source_command_windows.session_id
       AND m.tool_result_call_id != '' AND m.tool_result_call_id = source_command_windows.tool_call_id
       AND json_extract(fact.value, '$.kind') = 'source_observation'
       AND ref.value = source_command_windows.id
   );
+
+-- The comparison of an interrupted window never ended, so none of the project's
+-- folders was compared.
+-- name: CoverInterruptedSourceCommandWindows :exec
+INSERT INTO source_command_window_coverage (window_id, root_id, path, coverage, reason)
+SELECT w.id, r.id, '', 'not_observed', 'canceled'
+FROM source_command_windows w
+JOIN project_roots r ON r.project_id = w.project_id AND r.kind != 'outside'
+WHERE w.state = 'interrupted' AND w.ended_ts = sqlc.arg(ended_ts)
+ON CONFLICT(window_id, root_id, path) DO NOTHING;
+
+-- Finished windows whose command's result was published before they ended, in
+-- chats where no later turn was answered: a turn opens with what was queued.
+-- name: ListUnheardSourceCommandWindows :many
+SELECT w.id, w.project_id, w.session_id, w.tool_call_id, w.command_line
+FROM source_command_windows w
+WHERE w.state != 'running' AND w.tool_call_id != ''
+  AND EXISTS (
+    SELECT 1 FROM messages m,
+      json_each(m.tool_result_json, '$.card_facts') fact,
+      json_each(fact.value, '$.source_windows') ref
+    WHERE m.session_id = w.session_id AND m.tool_result_call_id != '' AND m.tool_result_call_id = w.tool_call_id
+      AND json_extract(fact.value, '$.kind') = 'source_observation'
+      AND ref.value = w.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM messages
+    WHERE session_id = w.session_id AND
+      -- codegen:UserIntentMessage:start
+      role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
+      -- codegen:UserIntentMessage:end
+      AND julianday(ts) > julianday(w.ended_ts)
+      AND EXISTS (
+        SELECT 1 FROM messages answer
+        WHERE answer.session_id = w.session_id AND answer.role = 'assistant' AND answer.ord > messages.ord
+      )
+  )
+ORDER BY w.project_id, w.ordinal;
+
+-- name: SessionHasHostSignal :one
+SELECT EXISTS (
+    SELECT 1 FROM messages WHERE session_id = sqlc.arg(session_id) AND host_signal_id = sqlc.arg(host_signal_id)
+) AS found;
 
 -- name: UpsertSourceCommandWindowCoverage :exec
 INSERT INTO source_command_window_coverage (
@@ -927,6 +953,18 @@ SELECT c.window_id, c.root_id, c.path, c.coverage, c.reason, c.boundaries_json, 
 FROM requested
 JOIN source_command_window_coverage c ON c.window_id = requested.id
 ORDER BY c.window_id, c.root_id, c.path;
+
+-- Files a window changed whose earlier content history does not hold, so the
+-- change cannot be undone. A move that keeps its content loses nothing.
+-- name: ListSourceCommandWindowUnkeptContent :many
+SELECT DISTINCT b.root_id, b.path
+FROM source_operations o
+JOIN source_effects e ON e.operation_id = o.id
+JOIN source_versions b ON b.id = e.before_version_id
+JOIN source_versions a ON a.id = e.after_version_id
+WHERE o.command_window_id = sqlc.arg(window_id)
+  AND b.capture_state = 'metadata_only' AND b.content_sha256 != a.content_sha256
+ORDER BY b.root_id, b.path;
 
 -- Windows with a folder left uncompared, in a walk page's ordinal span, for
 -- one chat or turn when session_id is set.
@@ -1070,6 +1108,20 @@ SELECT a.effect_id,a.contribution_id,a.origin,a.session_id,a.turn,a.person_id,a.
 FROM source_effect_authors a
 WHERE a.project_id=sqlc.arg(project_id) AND a.effect_id IN (SELECT id FROM requested)
 ORDER BY a.effect_id,a.created_ts,a.contribution_id;
+
+-- Named effects that replaced content neither history nor a commit holds.
+-- name: ListSourceEffectsWithoutPriorContent :many
+WITH page AS (SELECT CAST(sqlc.arg(effect_ids) AS TEXT) AS ids),
+requested(id) AS (SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.ids) AS entry)
+SELECT e.id
+FROM source_effects e
+JOIN source_versions b ON b.id = e.before_version_id
+WHERE e.project_id = sqlc.arg(project_id) AND e.id IN (SELECT id FROM requested)
+  AND b.capture_state = 'metadata_only'
+  AND NOT EXISTS (
+    SELECT 1 FROM source_operations o JOIN source_git_transitions t ON t.id = o.git_transition_id
+    WHERE o.id = b.operation_id AND t.to_commit != '' AND b.state = 'content'
+  );
 
 -- ListSourceEffectsByIDs reads named effects of one project; callers bound
 -- the id list.

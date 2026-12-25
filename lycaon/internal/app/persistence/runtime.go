@@ -2,6 +2,8 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -125,20 +127,28 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 }
 
 // floorCatalogContent withholds the bytes of files the key-material and
-// credential-store floors protect, so history keeps their identity only.
-func floorCatalogContent(queries *db.Queries) func(context.Context, string, string, string) bool {
-	return func(ctx context.Context, projectID, rootID, rel string) bool {
+// credential-store floors protect, so history keeps their identity only. A path
+// whose root is gone can never be classified, and is withheld.
+func floorCatalogContent(queries *db.Queries) func(context.Context, string, string, string) (bool, error) {
+	return func(ctx context.Context, projectID, rootID, rel string) (bool, error) {
 		var abs string
-		if outside, err := queries.GetProjectOutsideRootID(ctx, projectID); err == nil && outside == rootID {
+		outside, err := queries.GetProjectOutsideRootID(ctx, projectID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("read project outside root: %w", err)
+		}
+		if err == nil && outside == rootID {
 			abs = projectroot.OutsideAbs(rel)
 		} else {
 			root, err := queries.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: rootID, ProjectID: projectID})
+			if errors.Is(err, sql.ErrNoRows) {
+				return true, nil
+			}
 			if err != nil {
-				return false
+				return false, fmt.Errorf("read project root: %w", err)
 			}
 			abs = filepath.Join(root.Path, filepath.FromSlash(rel))
 		}
-		return confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary
+		return confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary, nil
 	}
 }
 

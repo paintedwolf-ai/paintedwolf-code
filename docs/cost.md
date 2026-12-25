@@ -34,7 +34,7 @@ The ceiling fences before the next call. At or above it, a new prompt or worker 
 
 Before it stops anything, an armed ceiling warns once at a configured share of the limit. The agent is told to finish the change in flight and name what remains, never given a figure, because it cannot price its next call and an amount would be a number it could not act on.
 
-The ceiling is honest about coverage. When usage is `unpriced`, the ceiling is not enforced and Den says so; it never fails open silently. A `lower_bound` still enforces, because a lower bound crossing the ceiling is a real crossing.
+The ceiling is honest about coverage. When usage is `unpriced`, the ceiling is not enforced and Den says so; it never fails open silently. A `lower_bound` still enforces, because a lower bound crossing the ceiling is a real crossing. When spending cannot be read, it is not known whether the ceiling is reached: the turn is held before its next call with `spending_unreadable`, and the next message or update checks again.
 
 ## Pricing sources and resolution
 

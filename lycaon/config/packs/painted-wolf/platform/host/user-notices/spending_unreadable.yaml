@@ -1,0 +1,14 @@
+surfaces: [http, host_error, closeout_blocked]
+notification: { tier: non_catastrophic, scope: session }
+title: Could not check the spending limit
+message: >-
+  Painted Wolf Code could not read what this session has spent. It stopped before
+  the next model call, because the spending limit may already be reached.
+suggested_action: >-
+  Send a message to continue. If this keeps happening, restart Painted Wolf Code.
+actions:
+  - '{% if turn_progress == "made" %}prompt_keep_going{% elif turn_progress == "none" %}prompt_retry{% endif %}'
+  - '{% if turn_progress == "made" %}prompt_rewind_and_retry{% endif %}'
+scenarios:
+  - id: default
+    vars: {}

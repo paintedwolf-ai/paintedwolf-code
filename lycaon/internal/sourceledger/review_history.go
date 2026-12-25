@@ -57,7 +57,7 @@ func (s *History) ReviewPathHistory(ctx context.Context, projectID string, branc
 			r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn,
 			r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
-	if err := s.walk.hydrateEffectAuthors(ctx, projectID, effects); err != nil {
+	if err := s.walk.hydrateEffects(ctx, projectID, effects); err != nil {
 		return ReviewHistory{}, err
 	}
 	commands, err := s.walk.walkCommandWindows(ctx, effects)

@@ -94,6 +94,7 @@ var (
 	CommandNativeFormUnsupported                = Code{"COMMAND_NATIVE_FORM_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandNotArgv                              = Code{"COMMAND_NOT_ARGV", api.ToolResultUiVisibilityBenign}
 	CommandNotFound                             = Code{"COMMAND_NOT_FOUND", api.ToolResultUiVisibilityBenign}
+	CommandObservationIncomplete                = Code{"COMMAND_OBSERVATION_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandOperandInvalid                       = Code{"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandOperationNotAllowed                  = Code{"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
@@ -106,6 +107,7 @@ var (
 	CommandRevisionConflict                     = Code{"COMMAND_REVISION_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandScratchOperandRetired                = Code{"COMMAND_SCRATCH_OPERAND_RETIRED", api.ToolResultUiVisibilityBenign}
 	CommandSettledProcesses                     = Code{"COMMAND_SETTLED_PROCESSES", api.ToolResultUiVisibilityBenign}
+	CommandStartNotRecorded                     = Code{"COMMAND_START_NOT_RECORDED", api.ToolResultUiVisibilityBenign}
 	CommandSyntaxInvalid                        = Code{"COMMAND_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandSyntaxUnsupported                    = Code{"COMMAND_SYNTAX_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandTlsVerificationRequired              = Code{"COMMAND_TLS_VERIFICATION_REQUIRED", api.ToolResultUiVisibilityBenign}

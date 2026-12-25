@@ -1055,6 +1055,22 @@ host_facts:
    type: bool
    observation: True when every record is searched by byte comparison.
    diagnostic: true
+ - name: paintedwolf.unrestorable_files
+   type: list<string>
+   observation: Files a finished command changed whose earlier content history does not hold, by host path.
+   diagnostic: true
+ - name: paintedwolf.unrestorable_files_omitted
+   type: int
+   observation: Further such files past the listed ones.
+   diagnostic: true
+ - name: paintedwolf.uncompared_folders
+   type: list<string>
+   observation: Folders whose state before and after a finished command was not compared completely.
+   diagnostic: true
+ - name: paintedwolf.earlier_content_unread
+   type: bool
+   observation: True when the host could not read which earlier content of a command's changes it kept.
+   diagnostic: true
  - name: paintedwolf.grep_stopped_count
    type: int
    observation: Inputs a completed multi-file grep stopped on a record budget.

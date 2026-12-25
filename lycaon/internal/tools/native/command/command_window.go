@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -10,8 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,6 +27,8 @@ const commandWindowCloseBudget = 45 * time.Second
 // every method a no-op.
 type commandWindow struct {
 	open *sourceledger.OpenCommandWindow
+	// unrecorded is set when the host's stores failed to record the start.
+	unrecorded *sourceledger.StartNotRecordedError
 	// unobserved lists the folders a window was due to cover when it could not
 	// open; empty when one opened or none was due.
 	unobserved       []api.CommandFolderCoverage
@@ -33,8 +38,9 @@ type commandWindow struct {
 
 // openCommandWindow opens the window for a primary-tree command, or an
 // outside-only window for an isolated worker command that carries outside
-// write roots (leaving worker overlay writes to promotion). A failure never
-// blocks the command; it runs unobserved.
+// write roots (leaving worker overlay writes to promotion). A command that can
+// change files does not run when the window is unrecorded; after any other
+// failure it runs unobserved.
 func openCommandWindow(ctx context.Context, tctx tools.ToolContext, toolName, commandLine string) commandWindow {
 	return openCommandWindowWithOutside(ctx, tctx, toolName, commandLine, outsideRootSpecs(tctx))
 }
@@ -72,10 +78,19 @@ func openCommandWindowWithOutside(ctx context.Context, tctx tools.ToolContext, t
 	if err != nil {
 		slog.WarnContext(ctx, "command window open", "tool", toolName, "session_id", tctx.Identity.SessionID, "err", err)
 		fallback.unobserved = unobservedFolders(tctx, outside, outsideOnly)
+		_ = errors.As(err, &fallback.unrecorded)
 		return fallback
 	}
 	fallback.open = open
 	return fallback
+}
+
+// startNotRecordedReject refuses a command whose changes could not be undone.
+func startNotRecordedReject(cause *sourceledger.StartNotRecordedError) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.CommandStartNotRecorded, FailureClass: api.FailureClassOwnerError,
+		Retryable: true, BeforeEffect: true, Data: map[string]any{"reason": cause.Error()},
+	}
 }
 
 // outsideRootSpecs are the write roots beyond the project the window
@@ -189,7 +204,11 @@ func (w commandWindow) fact() *hostcmd.SourceWindow {
 		}
 		return nil
 	}
-	return &hostcmd.SourceWindow{ID: w.open.ID, Settled: w.open.PrepareReceipt(), Coverage: coverageFact(w.open.Coverage())}
+	fact := &hostcmd.SourceWindow{ID: w.open.ID, Settled: w.open.PrepareReceipt(), Coverage: coverageFact(w.open.Coverage())}
+	if unkept := w.open.UnkeptContent(); len(unkept.Paths) > 0 {
+		fact.EarlierContentNotKept = &hostcmd.EarlierContentNotKept{Paths: unkept.Paths, Omitted: unkept.Omitted}
+	}
+	return fact
 }
 
 // closeOnExit ends the window when a promoted or background process exits.

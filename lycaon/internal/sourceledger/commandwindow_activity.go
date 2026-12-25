@@ -13,7 +13,8 @@ const windowSettlePassBudget = 45 * time.Second
 // Hold marks one external process of the window's program as live, so the window
 // may claim drift until the returned release and its settle grace. A window that
 // has gone idle re-anchors first, so drift from the gap is not claimed; the wait
-// ends with ctx, and an error means this process runs unobserved.
+// ends with ctx. A *StartNotRecordedError means that this process may not change
+// files; with any other error it runs unobserved.
 func (o *OpenCommandWindow) Hold(ctx context.Context) (func(), error) {
 	if o == nil || o.store == nil {
 		return func() {}, nil
@@ -79,14 +80,12 @@ func (s *Commands) reanchorWindow(ctx context.Context, w *openCommandWindow, anc
 		snapshotID, err = s.anchorStart(ctx, w.projectID, w.roots)
 		if err == nil {
 			w.moveStart(snapshotID)
-			if retainErr := s.retention.Retain(ctx, w.id, w.retained, snapshotID); retainErr != nil {
-				slog.WarnContext(ctx, "command window start retention", "window_id", w.id, "err", retainErr)
-			}
+			err = s.retention.Retain(ctx, w, snapshotID)
 		}
 	}
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
-	w.anchoring, anchor.err = nil, err
+	w.anchoring, anchor.err = nil, startFailure(ctx, err)
 	close(anchor.done)
 }
 

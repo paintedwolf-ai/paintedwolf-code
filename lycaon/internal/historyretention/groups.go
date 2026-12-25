@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourceholding"
 )
 
 // Connected owners commit together within a bounded batch.
@@ -114,18 +115,15 @@ func groupReclaimable(ctx context.Context, database db.DBTX, class string, membe
    AND NOT EXISTS(SELECT 1 FROM artifact_refs ref JOIN artifacts owner ON owner.id=ref.artifact_id WHERE owner.id IN (SELECT value FROM json_each(?)) AND (ref.kind='project_cover' OR COALESCE(ref.session_id,'') != COALESCE(owner.session_id,'')))`, ids, ids, ids).Scan(&size)
 		return size, err
 	}
-	refs := `SELECT sha256 FROM checkpoint_object_refs WHERE session_id || ':' || anchor_id IN (SELECT value FROM json_each(?))`
-	outside := `NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256 AND r.session_id || ':' || r.anchor_id NOT IN (SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256=b.sha256 AND v.capture_state='stored')`
+	purpose := sourceholding.Checkpoint
 	if class == ClassSourceRevisions {
-		refs = `SELECT content_sha256 FROM source_versions WHERE id IN (SELECT value FROM json_each(?)) AND capture_state='stored'`
-		outside = `NOT EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256=b.sha256 AND v.capture_state='stored' AND v.id NOT IN (SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`
+		purpose = sourceholding.History
 	}
+	const chosen = `IN (SELECT value FROM json_each(?1))`
 	var size int64
-	err = database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b WHERE b.sha256 IN (`+refs+`) AND `+outside+`
-	AND NOT EXISTS(SELECT 1 FROM worker_baseline_objects w WHERE w.sha256=b.sha256)
-	AND NOT EXISTS(SELECT 1 FROM source_command_window_objects w WHERE w.sha256=b.sha256)
- AND NOT EXISTS(SELECT 1 FROM source_recovery_objects r WHERE r.sha256=b.sha256)
-	AND NOT EXISTS(SELECT 1 FROM source_manifest_entries e WHERE e.sha256=b.sha256 AND e.sha256!='')`, ids, ids).Scan(&size)
+	err = database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b
+	 WHERE b.sha256 IN (`+sourceholding.HeldBy(purpose, chosen)+`)
+	 AND NOT `+sourceholding.HeldByOthers("b.sha256", purpose, chosen), ids).Scan(&size)
 	return size, err
 }
 
