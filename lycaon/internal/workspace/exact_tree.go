@@ -32,8 +32,11 @@ type TreeEntry struct {
 }
 
 // CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
-// destination.
+// destination. When TempName is non-empty, each regular file is written under
+// TempName in its parent directory and atomically renamed to its planned name
+// once its contents and permissions are complete.
 type CopyTreeRecorder struct {
+	TempName      string
 	OnRootCreated func(stageID string) error
 	OnDir         func(rel string) error
 	OnSymlink     func(rel, target string) error
@@ -267,7 +270,16 @@ func copyPlannedRegularFile(
 		return err
 	}
 	defer func() { _ = input.Close() }()
-	output, err := destination.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	writeRel := rel
+	if rec != nil && rec.TempName != "" {
+		dir := filepath.Dir(rel)
+		if dir == "." {
+			writeRel = rec.TempName
+		} else {
+			writeRel = filepath.Join(dir, rec.TempName)
+		}
+	}
+	output, err := destination.OpenFile(writeRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -321,7 +333,13 @@ func copyPlannedRegularFile(
 	if err := output.Close(); err != nil {
 		return err
 	}
-	return destination.Chmod(rel, entry.Mode)
+	if err := destination.Chmod(writeRel, entry.Mode); err != nil {
+		return err
+	}
+	if writeRel != rel {
+		return destination.Rename(writeRel, rel)
+	}
+	return nil
 }
 
 // FlushTree makes a complete tree stable on its volume: every file, then every
