@@ -16,7 +16,8 @@ var operandRefusalReasons = []invariants.Invariant{{
 	// The policy of a refused operand says why from its declared reason. The
 	// functions of one file, and a PathError with its reason, make every such
 	// refusal, so none reaches the model without a cause.
-	Name: "operand-refusals-declare-their-reason",
+	Name:  "operand-refusals-declare-their-reason",
+	Claim: "Operand refusals are built through internal/tools/projectpaths/operand_refusal.go or a PathError with a declared reason.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/policycode", "CommandOperandInvalid"),
 		invariants.Func("internal/tools/projectpaths", "RefuseOperand"),
