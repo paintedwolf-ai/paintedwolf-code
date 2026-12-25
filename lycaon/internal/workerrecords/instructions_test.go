@@ -102,7 +102,8 @@ func TestAdmitRoundAppliesProfileChanges(t *testing.T) {
 	if n := countRows(t, f.db, `SELECT COUNT(*) FROM sessions WHERE id = 'child-1' AND agent_type = 'repo-researcher'`); n != 1 {
 		t.Fatal("child session kept its old agent")
 	}
-	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-3"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "x"})
+	f.insertJob(t, "job-3", coordSession, "child-1", "pending")
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-3"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-3", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "x"})
 	wantErr(t, "second round while one runs", err, workerrecords.ErrRoundUnsettled)
 	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-4"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-3", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "x", AgentType: "implementer"})
 	wantErr(t, "agent without scope", err, workerrecords.ErrInvalidProfile)

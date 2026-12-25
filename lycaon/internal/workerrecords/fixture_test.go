@@ -69,10 +69,14 @@ func (f *fixture) insertJob(t *testing.T, id, parent, child, status string) {
 	if child != "" {
 		childID = child
 	}
+	holdReason := ""
+	if status == string(api.WorkerStatusHeld) {
+		holdReason = "round_admission"
+	}
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES (?, ?, ?, ?, 'implementer', ?, 'prompt', 'brief', ?)`,
-		id, testdbseed.DefaultProjectID, parent, childID, status, stamp())
+			id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at
+		) VALUES (?, ?, ?, ?, 'implementer', ?, ?, 'prompt', 'brief', ?)`,
+		id, testdbseed.DefaultProjectID, parent, childID, status, holdReason, stamp())
 	testutil.FailErr(t, "insert job "+id, err)
 }
 

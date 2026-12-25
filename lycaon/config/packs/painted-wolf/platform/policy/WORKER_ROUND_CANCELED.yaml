@@ -3,9 +3,8 @@ id: WORKER_ROUND_CANCELED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - instruct_worker
-    - task
+  x-paintedwolf-tools:
+    - {class: starts_worker_round}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKER_ROUND_CANCELED"
 effect: block

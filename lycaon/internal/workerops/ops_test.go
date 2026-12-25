@@ -490,8 +490,10 @@ func TestARepeatedInstructionFinishesWhatTheFirstLeft(t *testing.T) {
 				f.settle(t, "job-2", "complete", "")
 				receipt, err = f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-3"))
 				testutil.FailErr(t, "the same call after the round ended", err)
-				if late := read(t, f, receipt); late != got {
-					t.Fatalf("a late repeat changed the records:\n got %+v\nwant %+v", late, got)
+				wantLate := got
+				wantLate.receipt.State = workerstate.Delivered
+				if late := read(t, f, receipt); late != wantLate {
+					t.Fatalf("a late repeat changed the records:\n got %+v\nwant %+v", late, wantLate)
 				}
 			})
 		}

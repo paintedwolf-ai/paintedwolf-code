@@ -13,9 +13,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -459,6 +461,7 @@ func assertSameFiles(t *testing.T, after string, want, got map[string]fs.FileInf
 // A result is reviewed and landed while the worker's next round works in the same workspace. The preview
 // writes nothing, and landing leaves the round's files as they are.
 func TestAResultIsDecidedWhileTheNextRoundWorks(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	for _, kind := range []workspaceKind{{name: "copied"}, {name: "mounted", mounted: true}} {
 		for _, first := range []byte{'W', 'F'} {
 			for _, end := range []string{"complete", "stop"} {
