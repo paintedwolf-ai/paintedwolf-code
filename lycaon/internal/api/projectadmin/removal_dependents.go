@@ -29,14 +29,14 @@ func (s *Removal) remove(ctx context.Context, removal projectremoval.Removal) er
 	return err
 }
 
-// begin holds the project for a removal. The returned wait lasts until the
-// turns that were already admitted have ended.
-func (s *Removal) begin(ctx context.Context, id string) (release func(), wait func(context.Context) error, err error) {
+// begin holds the project for a removal. It returns the release, and a wait for
+// the end of the turns that were already admitted.
+func (s *Removal) begin(ctx context.Context, id string) (func(), func(context.Context) error, error) {
 	drain, err := s.MutationGate.BeginDrainingMutation(id)
 	if err != nil {
 		return nil, nil, err
 	}
-	release = func() { s.MutationGate.EndMutation(id) }
+	release := func() { s.MutationGate.EndMutation(id) }
 	if s.sourceWatch.SourceInventory == nil {
 		return release, drain, nil
 	}
