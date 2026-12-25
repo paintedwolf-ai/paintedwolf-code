@@ -102,7 +102,6 @@ const clearSessionIdleDisposition = `-- name: ClearSessionIdleDisposition :exec
 UPDATE sessions SET idle_disposition = NULL WHERE id = ?
 `
 
-// Permanent opener identities survive earlier rewinds.
 func (q *Queries) ClearSessionIdleDisposition(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, clearSessionIdleDisposition, id)
 	return err
@@ -868,6 +867,7 @@ JOIN messages m ON m.id = t.opening_message_id
 WHERE t.session_id = ? ORDER BY t.turn DESC LIMIT 1), 0) AS INTEGER)
 `
 
+// Permanent opener identities survive earlier rewinds.
 func (q *Queries) GetSessionUserTurnOrdinal(ctx context.Context, sessionID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, getSessionUserTurnOrdinal, sessionID)
 	var column_1 int64

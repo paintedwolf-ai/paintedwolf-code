@@ -143,10 +143,10 @@ UPDATE sessions SET pin_rank = NULL WHERE project_id = ? AND pin_rank IS NOT NUL
 UPDATE sessions SET title = ?, updated_at = ?
 WHERE id = ? AND (title IS NULL OR TRIM(title) = '');
 
--- Permanent opener identities survive earlier rewinds.
 -- name: ClearSessionIdleDisposition :exec
 UPDATE sessions SET idle_disposition = NULL WHERE id = ?;
 
+-- Permanent opener identities survive earlier rewinds.
 -- name: GetSessionUserTurnOrdinal :one
 SELECT CAST(COALESCE((SELECT t.turn FROM session_source_turns t
 JOIN messages m ON m.id = t.opening_message_id
