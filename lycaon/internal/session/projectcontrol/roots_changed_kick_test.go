@@ -237,7 +237,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 
 	workspace := sessionscope.New(nil)
 	workspace.SetProjects(reg)
-	prof := profiles.New(sessions, workspace)
+	prof := profiles.New(sessions, nil, workspace)
 	prof.SetProjects(reg)
 	prof.SetApprovals(approvals)
 	prof.SetPostureObserver(svc.ObserveSessionPosture)
