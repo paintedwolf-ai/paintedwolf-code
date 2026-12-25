@@ -185,6 +185,12 @@ func (r *repositoryRefs) follows(folder string) bool {
 // are compared at the next read of Git state.
 func (r *repositoryRefs) follow(folder string) {
 	if r.watches.recursive {
+		// The stream speaks for the shared Git folder and no other.
+		if !pathWithin(r.surfaces.commonDir, folder) && isFolder(folder) {
+			r.mu.Lock()
+			r.refused[folder] = struct{}{}
+			r.mu.Unlock()
+		}
 		return
 	}
 	cost, affordable := folderCost(folder)

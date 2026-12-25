@@ -80,11 +80,17 @@ var objectWriters = map[string]bool{
 	"git switch": true, "git restore": true, "git reset": true, "git stash": true,
 }
 
+// repositoryMakers create a repository and read none from the current folder.
+var repositoryMakers = map[string]bool{"git clone": true, "git init": true}
+
 // reportRepositoryRead tells the program's provenance that the command reads
 // the repository's object store, which a network transfer may have filled,
 // and keeps the repository for the files a mutation then places. A command whose
 // repository is not known would read a store that nobody was told about.
-func reportRepositoryRead(ctx context.Context, dir string) (context.Context, error) {
+func reportRepositoryRead(ctx context.Context, name, dir string) (context.Context, error) {
+	if repositoryMakers[name] {
+		return ctx, nil
+	}
 	repo, err := gitrepo.Discover(dir)
 	if errors.Is(err, gitrepo.ErrNotRepository) {
 		return ctx, nil

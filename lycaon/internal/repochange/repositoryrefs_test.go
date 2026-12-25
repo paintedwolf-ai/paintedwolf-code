@@ -526,7 +526,7 @@ func TestCallersAtOnceShareOneLook(t *testing.T) {
 		work()
 		return f.looks
 	}
-	alone := looksOf(func() { refs.compareUnwatched(t.Context()) })
+	alone := looksOf(func() { compareUnwatched(t.Context(), []*refObserver{refs}) })
 	together := looksOf(func() {
 		asked := refs.asked
 		refs.looking.Lock()
@@ -536,7 +536,7 @@ func TestCallersAtOnceShareOneLook(t *testing.T) {
 				if i%2 == 0 {
 					refs.arm(t.Context())
 				} else {
-					refs.compareUnwatched(t.Context())
+					compareUnwatched(t.Context(), []*refObserver{refs})
 				}
 			})
 		}
@@ -552,7 +552,7 @@ func TestCallersAtOnceShareOneLook(t *testing.T) {
 		t.Errorf("one caller looked %d times, eight at once %d times", alone, together)
 	}
 	f.failReads(nil)
-	refs.compareUnwatched(t.Context())
+	compareUnwatched(t.Context(), []*refObserver{refs})
 	if !refs.complete() || refs.repository == nil {
 		t.Error("the repository is not followed once its entry can be read")
 	}
@@ -624,15 +624,21 @@ func TestOpeningACheckoutReportsAnotherOnesChangeOutsideEveryLock(t *testing.T) 
 		return openPlatformWatcher(folder)
 	}
 	r.Ensure(t.Context(), main)
-	if coverage := r.Coverage(main); !coverage.Watching || coverage.GitComplete {
-		t.Fatalf("coverage without a stream for the repository: %+v", coverage)
+	gitComplete := func() bool {
+		r.mu.Lock()
+		w := r.byDir[main]
+		r.mu.Unlock()
+		return w.refs.complete()
+	}
+	if gitComplete() {
+		t.Fatal("a repository without a stream counts as watched")
 	}
 	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(main, ".git", "index"), []byte("staged"), 0o600))
-	answers := make(chan WatchCoverage, 16)
+	answers := make(chan bool, 16)
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
 		inEnsure := strings.Contains(string(debug.Stack()), "(*watcherRegistry).Ensure(")
 		if ev.Kind == IndexChanged && ev.ProjectDir == main && !inEnsure {
-			answers <- r.Coverage(main)
+			answers <- gitComplete()
 		}
 	}))
 	r.Ensure(t.Context(), linked[0])
@@ -644,8 +650,8 @@ func TestOpeningACheckoutReportsAnotherOnesChangeOutsideEveryLock(t *testing.T) 
 	if len(answers) != 1 {
 		t.Fatalf("the changed index was reported %d times outside Ensure, want once", len(answers))
 	}
-	if coverage := <-answers; !coverage.GitComplete {
-		t.Errorf("the observer saw %+v, want the repository watched", coverage)
+	if !<-answers {
+		t.Error("the observer saw the repository without a watch")
 	}
 }
 

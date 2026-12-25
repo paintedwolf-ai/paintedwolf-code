@@ -180,13 +180,16 @@ func (r *repositoryRefs) drop(reader *refObserver) {
 	defer r.unlock()
 	delete(r.readers, reader)
 	delete(r.moved, reader)
-	logs := reader.surfaces.logs()
 	for other := range r.readers {
-		if other.surfaces.logs() == logs {
+		if other.surfaces == reader.surfaces {
 			return
 		}
 	}
-	r.forget(logs)
+	if pathWithin(r.surfaces.commonDir, reader.surfaces.gitDir) {
+		r.forget(reader.surfaces.logs())
+	} else {
+		r.forget(reader.surfaces.gitDir)
+	}
 }
 
 // reopenLost replaces a stream that failed or whose folder was replaced.

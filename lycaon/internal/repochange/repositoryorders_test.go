@@ -5,6 +5,7 @@ package repochange
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,13 +23,18 @@ type orderedPath struct {
 	name, path string
 	// folder is what the path is, or will be when it is absent at the start.
 	folder, absent bool
+	// elsewhere is the content with which a pointer leads to another place that
+	// exists: the folder of the other open linked checkout, or a second repository.
+	elsewhere string
+	// holds means the path decides which repository holds a folder.
+	holds bool
 }
 
 var orderedPaths = []orderedPath{
-	{name: "Git folder", path: "main/.git", folder: true},
-	{name: "pointer of a linked checkout", path: "side-0/.git"},
-	{name: "common folder pointer", path: "main/.git/worktrees/side-0/commondir"},
-	{name: "common folder pointer in the common folder", path: "main/.git/commondir", absent: true},
+	{name: "Git folder", path: "main/.git", folder: true, holds: true},
+	{name: "pointer of a linked checkout", path: "side-0/.git", elsewhere: "gitdir: ../main/.git/worktrees/side-1\n", holds: true},
+	{name: "common folder pointer", path: "main/.git/worktrees/side-0/commondir", elsewhere: "../../../../other/.git\n", holds: true},
+	{name: "common folder pointer in the common folder", path: "main/.git/commondir", absent: true, elsewhere: "../../other/.git\n", holds: true},
 	{name: "HEAD", path: "main/.git/HEAD"},
 	{name: "packed refs", path: "main/.git/packed-refs", absent: true},
 	{name: "index", path: "main/.git/index"},
@@ -50,7 +56,7 @@ var orderedPaths = []orderedPath{
 type orderedStep struct{ change, noticed string }
 
 const (
-	fail, heal, replace, remove = "unreadable", "readable", "replaced", "removed"
+	fail, heal, replace, remove, lead = "unreadable", "readable", "replaced", "removed", "leads elsewhere"
 
 	// A notice that is late arrives after the read of Git state that follows
 	// its change.
@@ -58,7 +64,7 @@ const (
 )
 
 // orders returns every sequence of up to length steps that change something.
-func orders(length int, absent, failing bool) [][]orderedStep {
+func orders(length int, pointer, absent, failing bool) [][]orderedStep {
 	if length == 0 {
 		return nil
 	}
@@ -69,14 +75,17 @@ func orders(length int, absent, failing bool) [][]orderedStep {
 	if absent {
 		changes = changes[:2]
 	}
+	if pointer {
+		changes = append(changes, lead)
+	}
 	var sequences [][]orderedStep
 	for _, change := range changes {
 		for _, noticed := range []string{byNotice, byRead, byNoticeThenRead} {
 			first := []orderedStep{{change, noticed}}
 			sequences = append(sequences, first)
-			nowAbsent := change == remove || absent && change != replace
+			nowAbsent := change == remove || absent && change != replace && change != lead
 			nowFailing := change == fail || failing && change != heal
-			for _, rest := range orders(length-1, nowAbsent, nowFailing) {
+			for _, rest := range orders(length-1, pointer, nowAbsent, nowFailing) {
 				sequences = append(sequences, slices.Concat(first, rest))
 			}
 		}
@@ -84,12 +93,13 @@ func orders(length int, absent, failing bool) [][]orderedStep {
 	return sequences
 }
 
-// orderedRun is one repository with a main and a linked checkout open.
+// orderedRun is one repository with its main checkout, a folder inside that and
+// its linked checkouts open.
 type orderedRun struct {
 	*repositoryFixture
-	path      string
-	folder    bool
+	orderedPath
 	content   int
+	registry  *watcherRegistry
 	checkouts []*refObserver
 	// late holds the events of changes that only a read of Git state followed.
 	late []func()
@@ -118,8 +128,15 @@ func (r *orderedRun) follows() []func(fsnotify.Op) {
 	return told
 }
 
-func (r *orderedRun) step(step orderedStep) {
+// step reports whether the sequence differs from the same one with another way
+// of noticing: a read may have nothing to do, a notice may reach nobody, and a
+// late notice comes at once when the sequence ends.
+func (r *orderedRun) step(step orderedStep, last bool) (differs bool) {
 	told := r.follows()
+	silent := len(told) == 0 && len(r.late) == 0
+	if silent && step.noticed == byNoticeThenRead {
+		return false
+	}
 	_, err := os.Lstat(r.path)
 	existed := err == nil
 	ops := []fsnotify.Op{fsnotify.Chmod}
@@ -131,10 +148,15 @@ func (r *orderedRun) step(step orderedStep) {
 	default:
 		ops = []fsnotify.Op{fsnotify.Remove}
 		testutil.FailErr(r.t, "remove path", os.RemoveAll(r.path))
-		if step.change == replace {
+		switch step.change {
+		case replace:
 			ops = append(ops, fsnotify.Create)
 			r.folder = !r.folder
 			r.write()
+		case lead:
+			ops = append(ops, fsnotify.Create)
+			r.folder = false
+			testutil.FailErr(r.t, "write pointer", os.WriteFile(r.path, []byte(r.elsewhere), 0o600))
 		}
 	}
 	notify := func() {
@@ -148,14 +170,17 @@ func (r *orderedRun) step(step orderedStep) {
 		}
 	}
 	if step.noticed == byRead {
-		r.late = append(r.late, notify)
+		if len(told) > 0 {
+			r.late = append(r.late, notify)
+		}
 	} else {
 		r.settle()
 		notify()
 	}
-	if step.noticed != byNotice {
-		r.read()
+	if step.noticed == byNotice {
+		return true
 	}
+	return r.read() || step.noticed == byRead && !last && !silent
 }
 
 func (r *orderedRun) write() {
@@ -177,14 +202,31 @@ func (r *orderedRun) settle() {
 	r.late = nil
 }
 
-// read is what reading Git status does first.
-func (r *orderedRun) read() {
+// read is what reading Git status of every checkout does first, and reports
+// whether it could matter. Nobody reads the status of the folder inside one.
+func (r *orderedRun) read() (matters bool) {
+	type look struct {
+		layout     layoutState
+		repository *repositoryRefs
+		surfaces   refSurfaces
+	}
+	looks := func() (found []look) {
+		for _, checkout := range r.checkouts {
+			found = append(found, look{checkout.layout, checkout.repository, checkout.surfaces})
+		}
+		return found
+	}
+	before := looks()
 	for _, checkout := range r.checkouts {
-		if !checkout.complete() {
-			checkout.compareUnwatched(r.t.Context())
+		if !isInside(checkout) {
+			matters = matters || !checkout.complete()
+			r.registry.compareUnwatchedGit(r.t.Context(), checkout.root)
 		}
 	}
+	return matters || !slices.Equal(before, looks())
 }
+
+func isInside(checkout *refObserver) bool { return filepath.Base(checkout.root) == "inside" }
 
 // knownState is what a checkout holds about Git.
 func knownState(checkout *refObserver) string {
@@ -217,17 +259,23 @@ func difference(known, fresh string) string {
 	return strings.Join(differ, "\n")
 }
 
-// fresh reads everything again, as a watch that starts now does.
-func (r *orderedRun) fresh() []*refObserver {
+// freshState is what a watch that starts now finds.
+type freshState struct {
+	known            string
+	complete, failed bool
+}
+
+// fresh reads everything again.
+func (r *orderedRun) fresh() (found []freshState) {
 	f := newRepositoryFixture(r.t)
 	f.watches.recursive = r.watches.recursive
-	var checkouts []*refObserver
 	for _, checkout := range r.checkouts {
 		refs := &refObserver{root: checkout.root, repositories: f.watches, work: &f.work}
 		refs.arm(r.t.Context())
-		checkouts = append(checkouts, refs)
+		defer refs.close()
+		found = append(found, freshState{known: knownState(refs), complete: refs.complete(), failed: refs.lookFailed()})
 	}
-	return checkouts
+	return found
 }
 
 // Whatever happens to a path that is read to follow a repository, and in which
@@ -237,23 +285,31 @@ func (r *orderedRun) fresh() []*refObserver {
 func TestCompleteCoverageMeansAFreshReadingFindsTheSame(t *testing.T) {
 	const steps = 3
 	var mu sync.Mutex
-	reported := map[string]int{}
+	reports := map[string]int{}
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
 		mu.Lock()
 		defer mu.Unlock()
-		reported[ev.ProjectDir]++
+		reports[ev.ProjectDir]++
 	}))
+	// reported counts the reports for a root since the last call.
+	reported := func(root string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		count := reports[root]
+		delete(reports, root)
+		return count
+	}
 	for _, path := range orderedPaths {
 		for _, watch := range []string{"recursive", "by folder", "refused"} {
 			t.Run(path.name+" "+watch, func(t *testing.T) {
 				t.Parallel()
-				for _, sequence := range orders(steps, path.absent, false) {
-					base := runOrder(t, path, watch, sequence, func(root string) bool {
-						mu.Lock()
-						defer mu.Unlock()
-						return reported[root] > 0
-					})
-					testutil.FailErr(t, "remove folder", os.RemoveAll(base))
+				tree := newOrderedTree(t, path)
+				var repeated []orderedStep
+				for _, sequence := range orders(steps, path.elsewhere != "", path.absent, false) {
+					if len(repeated) > 0 && len(sequence) >= len(repeated) && slices.Equal(sequence[:len(repeated)], repeated) {
+						continue
+					}
+					repeated = sequence[:runOrder(t, tree, watch, sequence, reported)]
 					if t.Failed() {
 						return
 					}
@@ -263,53 +319,115 @@ func TestCompleteCoverageMeansAFreshReadingFindsTheSame(t *testing.T) {
 	}
 }
 
-func runOrder(t *testing.T, path orderedPath, watch string, sequence []orderedStep, reported func(root string) bool) (base string) {
+// orderedTree is the repository on disk that all sequences of one path share.
+type orderedTree struct {
+	orderedPath
+	// roots are the folders to open.
+	roots []string
+	// original holds the files at and below the path.
+	original map[string][]byte
+	// found holds what a fresh reading finds after a series of changes. How they
+	// were noticed is no matter to it.
+	found map[string][]freshState
+}
+
+func newOrderedTree(t *testing.T, path orderedPath) orderedTree {
 	t.Helper()
+	main, roots := newRepositoryFixture(t).repository(t, 1, 2)
+	if path.elsewhere == "" {
+		roots = roots[:1]
+	}
+	roots = append(roots, main)
+	if path.holds {
+		roots = append(roots, makeDir(t, filepath.Join(main, "inside")))
+	}
+	base := filepath.Dir(main)
+	other, _ := newRepositoryFixture(t).repository(t, 2, 0)
+	testutil.FailErr(t, "place the second repository", os.Rename(other, filepath.Join(base, "other")))
+	path.path = filepath.Join(base, filepath.FromSlash(path.path))
+	makeDir(t, filepath.Dir(path.path))
+	tree := orderedTree{orderedPath: path, roots: roots, original: map[string][]byte{}, found: map[string][]freshState{}}
+	if !path.absent {
+		testutil.FailErr(t, "keep the original", filepath.WalkDir(path.path, func(file string, entry fs.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				tree.original[file], err = os.ReadFile(file)
+			}
+			return err
+		}))
+	}
+	return tree
+}
+
+func (o orderedTree) restore(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "remove path", os.RemoveAll(o.path))
+	for file, content := range o.original {
+		makeDir(t, filepath.Dir(file))
+		testutil.FailErr(t, "restore file", os.WriteFile(file, content, 0o600))
+	}
+}
+
+// runOrder returns how many of the steps lead to a repetition of another
+// sequence, or zero.
+func runOrder(t *testing.T, tree orderedTree, watch string, sequence []orderedStep, reported func(root string) int) (repeated int) {
+	t.Helper()
+	tree.restore(t)
 	f := newRepositoryFixture(t)
 	f.watches.recursive = watch == "recursive"
-	main, linked := f.repository(t, 1, 1)
-	base = filepath.Dir(main)
-	r := &orderedRun{repositoryFixture: f, path: filepath.Join(base, filepath.FromSlash(path.path)), folder: path.folder}
-	if path.absent {
-		r.folder = !path.folder
+	r := &orderedRun{repositoryFixture: f, orderedPath: tree.orderedPath, registry: &watcherRegistry{byDir: map[string]*worktreeWatcher{}}}
+	if r.absent {
+		r.folder = !r.folder
 	}
-	makeDir(t, filepath.Dir(r.path))
 	if watch == "refused" {
 		folder := filepath.Dir(r.path)
 		f.refuseFolders(func(path string) bool { return path == folder || path == r.path })
 	}
-	for _, root := range append(linked, main) {
-		refs := &refObserver{root: root, repositories: f.watches, work: &f.work}
-		refs.arm(t.Context())
-		defer refs.close()
-		r.checkouts = append(r.checkouts, refs)
+	for _, root := range tree.roots {
+		w := &worktreeWatcher{root: root, refs: refObserver{root: root, repositories: f.watches, work: &f.work}}
+		r.registry.byDir[root] = w
+		r.checkouts = append(r.checkouts, &w.refs)
+		w.refs.arm(t.Context())
+		defer w.refs.close()
 	}
 	start := make([]string, len(r.checkouts))
 	for i, checkout := range r.checkouts {
 		start[i] = knownState(checkout)
+		takeChange(checkout)
+		reported(checkout.root)
 	}
-	for _, step := range sequence {
-		r.step(step)
+	changes := ""
+	for i, step := range sequence {
+		last := i == len(sequence)-1
+		if !r.step(step, last) {
+			if last && step.noticed == byRead {
+				// A longer sequence tells the late notice apart.
+				return 0
+			}
+			return i + 1
+		}
+		changes += step.change + "\n"
 	}
 	r.settle()
+	if tree.found[changes] == nil {
+		tree.found[changes] = r.fresh()
+	}
 	compare := func(moment string, healed bool) {
-		for i, truth := range r.fresh() {
+		for i, truth := range tree.found[changes] {
 			checkout := r.checkouts[i]
-			got, want := knownState(checkout), knownState(truth)
+			got, want := knownState(checkout), truth.known
 			switch {
-			case truth.lookFailed():
+			case truth.failed:
 				// The path leads nowhere now, so the repository from before stays.
 				if checkout.complete() {
 					t.Errorf("%v, %s, %s: complete, but a fresh reading finds no answer", sequence, moment, checkout.root)
 				}
 			case (checkout.complete() || healed) && got != want:
 				t.Errorf("%v, %s, %s: complete %t, but known and a fresh reading differ in\n%s", sequence, moment, checkout.root, checkout.complete(), difference(got, want))
-			case healed && checkout.complete() != truth.complete():
-				t.Errorf("%v, %s, %s: complete %t, a fresh watch %t", sequence, moment, checkout.root, checkout.complete(), truth.complete())
-			case healed && want != start[i] && takeChange(checkout) == 0 && !reported(checkout.root):
+			case healed && checkout.complete() != truth.complete:
+				t.Errorf("%v, %s, %s: complete %t, a fresh watch %t", sequence, moment, checkout.root, checkout.complete(), truth.complete)
+			case healed && want != start[i] && takeChange(checkout) == 0 && reported(checkout.root) == 0:
 				t.Errorf("%v, %s, %s: nothing was reported", sequence, moment, checkout.root)
 			}
-			truth.close()
 		}
 	}
 	compare("after the last event", false)
@@ -317,5 +435,5 @@ func runOrder(t *testing.T, path orderedPath, watch string, sequence []orderedSt
 	f.refuseFolders(nil)
 	r.read()
 	compare("once all can be read", true)
-	return base
+	return 0
 }

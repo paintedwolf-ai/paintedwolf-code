@@ -111,12 +111,17 @@ func (w *refObserver) look(ctx context.Context, asked uint64) (*repositoryRefs, 
 		w.mu.Unlock()
 		return nil, nil
 	}
-	answered, before, previous := w.asked, w.layout, w.repository
+	answered, before, repository := w.asked, w.layout, w.repository
+	var from refSurfaces
+	if repository != nil {
+		from = w.surfaces
+	}
 	w.mu.Unlock()
 	layout := w.read()
-	repository := previous
+	to := from
 	var changes []refChange
 	if layout.state != layoutFailed {
+		to = layout.surfaces
 		var joined bool
 		repository, joined = w.attach(layout.surfaces)
 		switch {
@@ -130,8 +135,8 @@ func (w *refObserver) look(ctx context.Context, asked uint64) (*repositoryRefs, 
 			layout.state = layoutFailed
 		}
 	}
-	if before != layoutUnread && repository != previous {
-		// Everything the root said about Git was about another repository, or none.
+	if before != layoutUnread && to != from {
+		// Everything the root said about Git was about another checkout, or none.
 		changes = append(changes, refChange{reader: w, kind: HeadMoved}, refChange{reader: w, kind: IndexChanged})
 	}
 	w.mu.Lock()
@@ -200,16 +205,22 @@ func (w *refObserver) lookFailed() bool {
 	return w.layout == layoutFailed
 }
 
-// compareUnwatched looks for the repository again if no event would tell that it
-// changed, and compares the files no event speaks for.
-func (w *refObserver) compareUnwatched(ctx context.Context) {
-	w.mu.Lock()
-	watched := w.layout == layoutWatched
-	w.mu.Unlock()
-	if !watched {
-		w.arm(ctx)
-	}
-	if repository, ok := w.watched(); ok {
+// compareUnwatched looks for the repository of each root again if no event would
+// tell that it changed, and compares the files no event speaks for.
+func compareUnwatched(ctx context.Context, roots []*refObserver) {
+	compared := map[*repositoryRefs]struct{}{}
+	for _, w := range roots {
+		w.mu.Lock()
+		watched := w.layout == layoutWatched
+		w.mu.Unlock()
+		if !watched {
+			w.arm(ctx)
+		}
+		repository, ok := w.watched()
+		if _, again := compared[repository]; !ok || again || repository.complete() {
+			continue
+		}
+		compared[repository] = struct{}{}
 		repository.compareUnwatched(ctx)
 	}
 }

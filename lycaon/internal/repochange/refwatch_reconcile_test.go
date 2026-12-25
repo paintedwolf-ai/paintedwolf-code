@@ -129,6 +129,33 @@ func TestRefsAreReconciledAfterADroppedEventWindow(t *testing.T) {
 	}
 }
 
+// The .git entry of a root may be replaced in a window the root's own stream
+// dropped. Whichever way the stream says so, the root follows its new repository.
+func TestARootLooksForItsRepositoryAfterADroppedEventWindow(t *testing.T) {
+	f := newGitWatchFixture(t)
+	entry, outside := f.gitDir, t.TempDir()
+	for i, gap := range []struct {
+		name string
+		end  func()
+	}{
+		{"resync", func() { f.platform.resync <- struct{}{} }},
+		{"overflow", func() { f.platform.errors <- fsnotify.ErrEventOverflow }},
+		{"stream error", func() { f.platform.errors <- errors.New("stream failed") }},
+	} {
+		gitDir, err := filepath.EvalSymlinks(outside)
+		testutil.FailErr(t, "resolve folder", err)
+		gitDir = makeDir(t, filepath.Join(gitDir, fmt.Sprint(i)))
+		testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+		testutil.FailErr(t, "remove entry", os.RemoveAll(entry))
+		testutil.FailErr(t, "write pointer", os.WriteFile(entry, []byte("gitdir: "+gitDir+"\n"), 0o644))
+		gap.end()
+		f.settle()
+		if got := f.watcher.refs.surfaces.gitDir; got != gitDir || !f.watcher.refs.complete() {
+			t.Errorf("%s: the root follows %s, complete %t; want %s", gap.name, got, f.watcher.refs.complete(), gitDir)
+		}
+	}
+}
+
 // Registration is observationally neutral. For each Git surface, inserting
 // directory replays between the disk change and its delivery must preserve
 // the same notification trace, even if only reconciliation sees the change.

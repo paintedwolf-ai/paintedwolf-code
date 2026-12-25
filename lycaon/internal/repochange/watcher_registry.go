@@ -82,8 +82,8 @@ func SeedExistingWatch(ctx context.Context, root string, directories []WatchDire
 const CoverageRevalidationInterval = 15 * time.Minute
 
 // WatchCoverage describes watcher completeness for one root. An equal epoch
-// proves that no file changed only when Complete is true, and that no Git state
-// changed only when GitComplete is.
+// proves that no file changed only when Complete is true. It says nothing about
+// Git state: CompareUnwatchedGit reports what changed there without an event.
 type WatchCoverage struct {
 	Root     string
 	Watching bool
@@ -93,12 +93,6 @@ type WatchCoverage struct {
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
 	PolicyUnwatched int
 	Complete        bool
-	// GitComplete is false while a root is opening, until it has joined the watch
-	// of its repository, and while a folder of the repository's refs, index or
-	// logs has no watch or could not be read. It is also false when it is not
-	// known which repository holds the root, or when that is decided in a folder
-	// above it. CompareUnwatchedGit reports what changed there.
-	GitComplete bool
 	// Faulted means the platform stream reported an error; events since then
 	// may be missing.
 	Faulted bool
@@ -163,20 +157,25 @@ func (r *watcherRegistry) Coverage(root string) WatchCoverage {
 	return w.coverage()
 }
 
-// CompareUnwatchedGit compares the Git files of root that have no watch and
-// reports what changed. A reader of Git state calls it when GitComplete is false.
+// CompareUnwatchedGit compares the Git files that have no watch or could not be
+// read, for root and every watched root below it, and reports what changed. A
+// reader of Git state calls it first: status is read for the top of a repository,
+// and the roots below have nothing that tells them about a .git entry above.
 func CompareUnwatchedGit(ctx context.Context, root string) {
 	processWatchers().compareUnwatchedGit(ctx, root)
 }
 
 func (r *watcherRegistry) compareUnwatchedGit(ctx context.Context, root string) {
+	top := canonicalDir(root)
+	var roots []*refObserver
 	r.mu.Lock()
-	w := r.byDir[canonicalDir(root)]
-	r.mu.Unlock()
-	if w == nil {
-		return
+	for dir, w := range r.byDir {
+		if top != "" && pathWithin(top, dir) {
+			roots = append(roots, &w.refs)
+		}
 	}
-	w.refs.compareUnwatched(ctx)
+	r.mu.Unlock()
+	compareUnwatched(ctx, slices.DeleteFunc(roots, (*refObserver).complete))
 }
 
 // DirWatched reports whether one root-relative directory is watched.
