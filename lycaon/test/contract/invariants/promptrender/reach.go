@@ -229,7 +229,8 @@ func coordinatorKicksNameOnlyOffered(r *invariants.Run) {
 	r.Must(err)
 	sweep := newKickSweep(stock(r), anchorReg, hoststate.NewRenderCache(), func(v string) { r.Report("%s", v) })
 	sweep.envelopes = canonicalKickEnvelope
-	r.Must(sweep.coordinatorKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), reps))
+	ctx := context.Background()
+	r.Must(sweep.coordinatorKicks(ctx, anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), newCoordinatorRecipients(ctx, reps)))
 	r.Expect(sweep.rendered, "coordinator kick renders")
 }
 
