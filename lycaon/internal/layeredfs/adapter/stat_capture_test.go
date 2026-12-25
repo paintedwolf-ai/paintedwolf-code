@@ -189,9 +189,13 @@ func TestCaptureNeverReadsUnchangedFiles(t *testing.T) {
 			t.Errorf("capture never read %s", p)
 		}
 	}
-	stats, ok := adp.LastCaptureStats("stat-capture")
+	state, ok := lookupEagerViewState("stat-capture")
+	if !ok {
+		t.Fatal("the captured view is not registered")
+	}
+	stats := state.capture.stats
 	// The directory, the 8 original files less one, and the new one.
-	if !ok || stats.EntriesWalked != 9 || stats.Removed != 1 {
+	if stats.EntriesWalked != 9 || stats.Removed != 1 {
 		t.Fatalf("stats = %+v", stats)
 	}
 	changes, err := view.Core.EnumerateChanges(true)

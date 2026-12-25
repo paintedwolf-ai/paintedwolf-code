@@ -286,7 +286,7 @@ func TestCompileFilesystemPlanReadsMountedViewPolicyFilesFromItsInventory(t *tes
 	testutil.FailErr(t, "write trunk-priv-unlink", os.WriteFile(filepath.Join(trunkDir, "trunk-priv-unlink", protectedpath.AgentsMDFileName), []byte("unlink"), 0o644))
 	testutil.FailErr(t, "write draft.txt", os.WriteFile(filepath.Join(trunkDir, "draft.txt"), []byte("draft"), 0o644))
 
-	parentLayer := layeredfs.NewMemoryParentLayer("parent-1")
+	parentLayer := layeredfs.NewMemoryParentLayer()
 	parentBacking := filepath.Join(t.TempDir(), "parent-agents.md")
 	testutil.FailErr(t, "write parent backing", os.WriteFile(parentBacking, []byte("parent"), 0o644))
 	parentLayer.SetEntry(layeredfs.QualifiedPath{RootID: "proj", Rel: "parent-dir"}, layeredfs.ParentEntry{Kind: layeredfs.EntryDirectory, Mode: 0o755})

@@ -178,6 +178,3 @@ func pickMode(a, b fs.FileMode) fs.FileMode {
 func pathKey(qp layeredfs.QualifiedPath) string {
 	return qp.RootID + ":" + qp.Rel
 }
-
-// SourceOps counts what this promoter's previews and directory work did to the target roots.
-func (pr *Promoter) SourceOps() *SourceOps { return pr.targets.ops }
