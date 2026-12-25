@@ -52,11 +52,7 @@ func TestProjectionRowsPropagatesPagerStorageFull(t *testing.T) {
 	defer projection.Close()
 	_, err = projection.db.ExecContext(t.Context(), `PRAGMA max_page_count=64`)
 	testutil.FailErr(t, "lower projection capacity", err)
-	rows := []ProjectionRecord{
-		{Rank: 0, Address: "a", Parent: ".", End: 1, Body: make([]byte, pagedview.MaxFrameBytes)},
-		{Rank: 1, Address: "b", Parent: ".", End: 2, Body: make([]byte, pagedview.MaxFrameBytes)},
-	}
-	err = projection.Write(t.Context(), rows, nil)
+	_, err = projection.db.ExecContext(t.Context(), `INSERT INTO projection_rows VALUES(?,0,'a','.',0,0,1,zeroblob(?))`, projection.id, 2*pagedview.MaxFrameBytes)
 	if !pagedview.StorageFull(err) {
 		t.Fatalf("projection storage ceiling error=%v", err)
 	}

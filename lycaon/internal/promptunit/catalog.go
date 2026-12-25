@@ -17,7 +17,6 @@ import (
 // Catalog is the validated set of units in the effective catalog.
 type Catalog struct {
 	units    []Unit
-	byID     map[string]Unit
 	revision string
 	// Rejected lists units from non-stock packs whose front matter did not
 	// validate; they are left out rather than failing the catalog.
@@ -38,7 +37,7 @@ func Load(eff *extpacks.EffectiveCatalog) (Catalog, error) {
 	if eff == nil {
 		return Catalog{}, errors.New("promptunit: effective catalog required")
 	}
-	cat := Catalog{byID: map[string]Unit{}}
+	var cat Catalog
 	var faults []string
 	for _, id := range eff.LoadedUnitIDs() {
 		if !strings.HasPrefix(id, UnitIDPrefix) {
@@ -65,7 +64,6 @@ func Load(eff *extpacks.EffectiveCatalog) (Catalog, error) {
 		unit.PackID = packID
 		unit.Stock = stock
 		cat.units = append(cat.units, unit)
-		cat.byID[unit.ID] = unit
 	}
 	if len(faults) > 0 {
 		sort.Strings(faults)
