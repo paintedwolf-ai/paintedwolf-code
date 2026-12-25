@@ -144,5 +144,5 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
+	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootAttached)
 }
