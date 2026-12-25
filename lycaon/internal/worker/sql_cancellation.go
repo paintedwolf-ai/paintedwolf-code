@@ -132,7 +132,7 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 			return false, settlementOutcome{}, fmt.Errorf("decode active decision for canceled job %s: %w", id, err)
 		}
 		if strings.TrimSpace(active.DecisionID) != "" {
-			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, active.DecisionID, questionledgers.DecisionCleared, "", time.Now().UTC()); err != nil {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, active.DecisionID, questionledgers.DecisionCleared, time.Now().UTC()); err != nil {
 				return false, settlementOutcome{}, err
 			}
 		}

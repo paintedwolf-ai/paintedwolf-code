@@ -92,7 +92,7 @@ func recordScanTaskTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID s
 	if err != nil || mapping.State != questionledgers.TaskDone {
 		return err
 	}
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "scan_finished",
 		TaskID:         scanID,
 		SourceRecordID: scanID,

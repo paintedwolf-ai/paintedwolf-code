@@ -236,7 +236,7 @@ func TestReadEventsKeepsToTheReadersEpoch(t *testing.T) {
 	}
 	epoch, err := questionledgers.CurrentEpochTx(ctx, wtx)
 	testutil.FailErr(t, "read the epoch of the store", err)
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-1",
 		Round:          1,
@@ -274,9 +274,11 @@ func TestReadEventsKeepsToTheReadersEpoch(t *testing.T) {
 	if err != nil || len(other) != 0 {
 		t.Fatalf("events of the store's own epoch = (%+v, %v), want none", other, err)
 	}
-	// Unknown kind filter must be refused.
-	if _, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "unknown_kind"}}); err == nil {
-		t.Fatal("ReadEvents accepted unknown kind filter, want error")
+	// SQLite passes on the values of a joined column too, so a value that no
+	// event has selects nothing.
+	none, err := questionrelations.ReadEvents(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
+	if err != nil || len(none) != 0 {
+		t.Fatalf("events of a kind that does not exist = (%+v, %v), want none", none, err)
 	}
 	// A notice neither starts nor settles a task.
 	tasks, err := questionrelations.ReadTasks(ctx, rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
@@ -317,7 +319,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 		testutil.FailErr(t, "begin write tx", err)
 	}
 	// 1. Unrelated event BEFORE job-1 starts (session-kind scan-1 -> seq 1).
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "scan_finished", TaskID: "scan-1", SourceRecordID: "scan-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append scan-1", err)
@@ -327,19 +329,19 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 		testutil.FailErr(t, "record task start", err)
 	}
 	// 3. Unrelated event AFTER job-1 started and BEFORE job-1's first event (scan-2 -> seq 2).
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "scan_finished", TaskID: "scan-2", SourceRecordID: "scan-2", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append scan-2", err)
 	}
 	// 4. First event of job-1 is completion itself (worker_finished -> seq 3) + result_published (seq 4),
 	// then settle watermark ONCE after result_published!
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "worker_finished", TaskID: "job-1", Round: 1, SourceRecordID: "res-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)
 	}
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "result_published", TaskID: "job-1", Round: 1, SourceRecordID: "res-1",
 	}); err != nil {
 		testutil.FailErr(t, "append result_published", err)
@@ -349,7 +351,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	}
 	// 5. Interleaved coordination notice (seq 5 under full grants), followed by a
 	// duplicate RecordTaskSettledTx callback: settled_seq MUST remain 4 (write-once)!
-	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
 		Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: "notice-1",
 	}); err != nil {
 		testutil.FailErr(t, "append notice-1", err)
@@ -584,13 +586,13 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 		testutil.FailErr(t, "begin write tx", err)
 	}
 	// Withheld session event before task start.
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "scan_finished", TaskID: "scan-pre", SourceRecordID: "scan-pre", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append withheld scan 1", err)
 	}
 	// Allowed coordination kind #1 before task start.
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "notice", TaskID: "job-1", SourceRecordID: "notice-pre",
 	}); err != nil {
 		testutil.FailErr(t, "append notice-pre", err)
@@ -600,18 +602,18 @@ func TestRestrictedBasisStableAcrossKindFilterAndLaterReads(t *testing.T) {
 		testutil.FailErr(t, "record start", err)
 	}
 	// Interleaved withheld session event.
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "scan_finished", TaskID: "scan-mid", SourceRecordID: "scan-mid", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append withheld scan 2", err)
 	}
 	// Allowed coordination kind #2 (worker_finished) and kind #3 (result_published).
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "job-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)
 	}
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "result_published", TaskID: "job-1", SourceRecordID: "res-1",
 	}); err != nil {
 		testutil.FailErr(t, "append result_published", err)
@@ -718,12 +720,12 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 		testutil.FailErr(t, "record initial start", err)
 	}
 	// Two unrelated visible events occur in worker-reused BEFORE it is bound to job-late.
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "scan_finished", TaskID: "scan-1", SourceRecordID: "scan-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append prior child event 1", err)
 	}
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "scan_finished", TaskID: "scan-2", SourceRecordID: "scan-2", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append prior child event 2", err)
@@ -739,7 +741,7 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-late'`); err != nil {
 		testutil.FailErr(t, "complete job-late", err)
 	}
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind: "worker_finished", TaskID: "job-late", SourceRecordID: "job-late", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)

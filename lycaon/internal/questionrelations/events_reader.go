@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
@@ -50,10 +50,7 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	}
 
 	kindFilter := stringFilter(req, "kind")
-	allowedKinds, err := allowedEventKinds(rc, kindFilter)
-	if err != nil {
-		return nil, err
-	}
+	allowedKinds := allowedEventKinds(rc, kindFilter)
 	if len(allowedKinds) == 0 {
 		return nil, nil
 	}
@@ -117,23 +114,16 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 	return out, rows.Err()
 }
 
-func allowedEventKinds(rc ReaderContext, kindFilter string) ([]string, error) {
-	if kindFilter != "" {
-		spec, ok := questionledgers.LookupEventKind(kindFilter)
-		if !ok {
-			return nil, fmt.Errorf("questionrelations: unknown event kind %q", kindFilter)
-		}
-		if !rc.canReadKind(recordrelations.Kind(spec.PermissionKind)) {
-			return nil, nil
-		}
-		return []string{spec.Kind}, nil
-	}
+// allowedEventKinds returns the kinds the reader may see that kindFilter leaves.
+// A filter that names no kind leaves none, like any other value a column never
+// holds.
+func allowedEventKinds(rc ReaderContext, kindFilter string) []string {
 	var allowed []string
 	for kind, spec := range questionledgers.EventKindSpecs() {
-		if rc.canReadKind(recordrelations.Kind(spec.PermissionKind)) {
+		if (kindFilter == "" || kind == kindFilter) && rc.canReadKind(recordrelations.Kind(spec.PermissionKind)) {
 			allowed = append(allowed, kind)
 		}
 	}
-	sort.Strings(allowed)
-	return allowed, nil
+	slices.Sort(allowed)
+	return allowed
 }

@@ -135,17 +135,28 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 	}
 	testutil.FailErr(t, "read round of the upgraded event", tx.QueryRow(
 		`SELECT round FROM event_log WHERE requirement_id = ?`, decisionID).Scan(&opening.Round))
-	repeat, err := questionledgers.AppendEventTx(t.Context(), tx, opening)
-	testutil.FailErr(t, "repeat the upgraded event", err)
-	if repeat.Inserted || repeat.SessionSeqs[parentID] != 1 || repeat.SessionSeqs[childID] != 1 {
-		t.Fatalf("repeated opening = %+v, want the upgraded event as each reader's first", repeat)
+	basis, _ := questionledgers.CanonicalBasis(nil)
+	requirePlace := func(source string, want int64) {
+		t.Helper()
+		for _, reader := range []string{parentID, childID} {
+			var place int64
+			testutil.FailErr(t, "read the place of "+source, tx.QueryRow(`
+				SELECT s.seq
+				FROM event_log e
+				JOIN event_log_visible_seq s ON s.global_seq = e.global_seq
+				JOIN event_log_visibility_epochs v ON v.visible_epoch = s.visible_epoch
+				WHERE e.source_record_id = ? AND v.session_id = ? AND v.basis_key = ?`,
+				source, reader, basis).Scan(&place))
+			if place != want {
+				t.Fatalf("place of %s for %s = %d, want %d", source, reader, place, want)
+			}
+		}
 	}
+	testutil.FailErr(t, "repeat the upgraded event", questionledgers.AppendEventTx(t.Context(), tx, opening))
+	requirePlace(decisionID, 1)
 	opening.RequirementID, opening.SourceRecordID = "later", "later"
-	later, err := questionledgers.AppendEventTx(t.Context(), tx, opening)
-	testutil.FailErr(t, "append after the upgraded event", err)
-	if !later.Inserted || later.SessionSeqs[parentID] != 2 || later.SessionSeqs[childID] != 2 {
-		t.Fatalf("next event = %+v, want each reader's second", later)
-	}
+	testutil.FailErr(t, "append after the upgraded event", questionledgers.AppendEventTx(t.Context(), tx, opening))
+	requirePlace("later", 2)
 	testutil.FailErr(t, "end ledger transaction", tx.Rollback())
 
 	// Verify the v1.0.2 armed wait_lease survived upgrade in its released format.

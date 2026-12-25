@@ -18,7 +18,6 @@ CREATE TABLE IF NOT EXISTS event_log (
     task_outcome TEXT,
     requirement_state TEXT,
     reason TEXT,
-    payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
     created_at TEXT NOT NULL
 ) STRICT;
 
@@ -112,7 +111,6 @@ CREATE TABLE IF NOT EXISTS worker_decision_log (
     blocker_class TEXT NOT NULL DEFAULT '',
     artifact_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(artifact_ids_json)),
     retry_of TEXT,
-    answer_json TEXT NOT NULL DEFAULT '' CHECK (answer_json = '' OR json_valid(answer_json)),
     created_at TEXT NOT NULL,
     PRIMARY KEY (decision_id, transition)
 ) STRICT, WITHOUT ROWID;
