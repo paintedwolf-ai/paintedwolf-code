@@ -132,14 +132,6 @@ func (m *Host) SetLoopbackProvenance(p LoopbackProvenanceResolver) {
 	}
 }
 
-// LoopbackProvenance returns the installed loopback provenance resolver.
-func (m *Host) LoopbackProvenance() LoopbackProvenanceResolver {
-	if m == nil {
-		return nil
-	}
-	return m.loopbackProv
-}
-
 // announceEndedWork tells turn admission when work that kept a project busy has
 // ended, so that a save waiting for it starts. A message can end without a turn,
 // which its state reports. Admission sees the end of a turn and of a chat's round,
