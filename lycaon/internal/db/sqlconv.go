@@ -99,13 +99,13 @@ func IsDamaged(err error) bool {
 	return errors.Is(err, ErrDamaged) || isCorrupt(err) || errors.As(err, &syntax) || errors.As(err, &kind) || errors.As(err, &at)
 }
 
-// DamagedRows are the stored rows that readers leave out until they are repaired.
+// DamagedRows are the stored rows that readers leave out until they are repaired, each with its last cause.
 type DamagedRows struct{ named sync.Map }
 
-// LeaveOut logs that the row with this key is left out, once until it is read again.
-func (d *DamagedRows) LeaveOut(ctx context.Context, key any, message string, args ...any) {
-	if _, named := d.named.LoadOrStore(key, true); !named {
-		slog.ErrorContext(ctx, message, args...)
+// LeaveOut logs that the row with this key is left out, once for each cause until it is read again.
+func (d *DamagedRows) LeaveOut(ctx context.Context, key any, cause error, message string, args ...any) {
+	if last, named := d.named.Swap(key, cause.Error()); !named || last != cause.Error() {
+		slog.ErrorContext(ctx, message, append(args, "error", cause)...)
 	}
 }
 

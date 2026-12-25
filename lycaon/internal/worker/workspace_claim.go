@@ -97,7 +97,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	}
 	stopPreparation()
 	if unclaimed {
-		b.changes.board(ctx, *task, task.ProjectID)
+		b.changes.board(ctx, *task)
 	}
 	return task, nil
 }
@@ -324,7 +324,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 		b.mu.Unlock()
 		if emit {
 			lastEmit, lastStage = now, progress.Stage
-			b.changes.board(context.WithoutCancel(ctx), snapshot, task.ProjectID)
+			b.changes.board(context.WithoutCancel(ctx), snapshot)
 		}
 	}), stop
 }

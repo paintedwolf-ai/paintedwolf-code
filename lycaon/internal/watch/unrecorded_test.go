@@ -148,16 +148,16 @@ func TestAWatchIsLoggedOncePerDamage(t *testing.T) {
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&entries, &slog.HandlerOptions{Level: slog.LevelError})))
 	t.Cleanup(func() { slog.SetDefault(before) })
-	for damages := 1; damages <= 2; damages++ {
+	for damages := range 2 {
 		for _, c := range []struct {
-			expiresAt string
-			readable  int
-		}{{"damaged", 0}, {"damaged", 0}, {reg.Lifecycle.ExpiresAt.Format(time.RFC3339Nano), 1}} {
+			expiresAt        string
+			readable, logged int
+		}{{"damaged", 0, 1}, {"damaged", 0, 1}, {"damaged otherwise", 0, 2}, {reg.Lifecycle.ExpiresAt.Format(time.RFC3339Nano), 1, 2}} {
 			_, err := store.db.ExecContext(t.Context(), `UPDATE watch_registrations SET expires_at = ? WHERE watch_id = ?`, c.expiresAt, reg.WatchID)
 			testutil.FailErr(t, "write the watch", err)
 			regs, err := queryRegistrations(t.Context(), store, store.db, `SELECT `+registrationColumns+` FROM watch_registrations`)
 			testutil.FailErr(t, "read the watches", err)
-			if logged := strings.Count(entries.String(), "watch_id="+reg.WatchID); len(regs) != c.readable || logged != damages {
+			if logged := strings.Count(entries.String(), "watch_id="+reg.WatchID); len(regs) != c.readable || logged != 2*damages+c.logged {
 				t.Fatalf("damage %d: %d watches read and %d entries", damages, len(regs), logged)
 			}
 		}

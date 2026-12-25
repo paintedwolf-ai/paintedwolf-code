@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -69,9 +68,14 @@ func decisionStandsTx(ctx context.Context, tx *sql.Tx, input MatchInput) (bool, 
 	return stored.occurrenceID() == input.decision.occurrenceID, nil
 }
 
+type damagedDecision struct {
+	OpenWorkerDecisionFact
+	cause error
+}
+
 // storedDecisions reads the decisions a coordinator's workers wait on now. One
 // that does not decode still has its worker waiting, so it is told apart.
-func storedDecisions(ctx context.Context, q db.DBTX, parentSessionID string) (open, damaged []OpenWorkerDecisionFact, err error) {
+func storedDecisions(ctx context.Context, q db.DBTX, parentSessionID string) (open []OpenWorkerDecisionFact, damaged []damagedDecision, err error) {
 	rows, err := q.QueryContext(ctx, openDecisionsSQL, parentSessionID)
 	if err != nil {
 		return nil, nil, err
@@ -83,8 +87,8 @@ func storedDecisions(ctx context.Context, q db.DBTX, parentSessionID string) (op
 		if err := rows.Scan(&fact.JobID, &fact.WorkerHandle, &fact.AskedAt, &childSessionID, &raw); err != nil {
 			return nil, nil, err
 		}
-		if json.Unmarshal([]byte(raw), &fact.Request) != nil {
-			damaged = append(damaged, fact)
+		if err := json.Unmarshal([]byte(raw), &fact.Request); err != nil {
+			damaged = append(damaged, damagedDecision{OpenWorkerDecisionFact: fact, cause: err})
 			continue
 		}
 		fact.Request.ChildSessionID = childSessionID
@@ -162,16 +166,15 @@ func closeAnsweredDecisions(ctx context.Context, s *Store, sessionID, watchID st
 	if err != nil {
 		return err
 	}
+	asking := map[string]bool{}
 	for _, decision := range damaged {
-		s.unreadable.LeaveOut(ctx, [2]string{decision.JobID, decision.AskedAt}, "a worker's question cannot be read and is left out until it is repaired",
+		asking[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
+		s.unreadable.LeaveOut(ctx, [2]string{decision.JobID, decision.AskedAt}, decision.cause, "a worker's question cannot be read and is left out until it is repaired",
 			"job_id", decision.JobID, "session_id", sessionID)
 	}
 	for _, decision := range open {
-		s.unreadable.Read([2]string{decision.JobID, decision.AskedAt})
-	}
-	asking := map[string]bool{}
-	for _, decision := range slices.Concat(open, damaged) {
 		asking[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
+		s.unreadable.Read([2]string{decision.JobID, decision.AskedAt})
 	}
 	regs, err := queryRegistrations(ctx, s, tx, `SELECT `+registrationColumns+` FROM watch_registrations
 		WHERE session_id=? AND owner_kind='session' AND slot_released=0 AND (?='' OR watch_id=?)`, sessionID, watchID, watchID)

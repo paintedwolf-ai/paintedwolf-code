@@ -33,8 +33,8 @@ func queryRegistrations(ctx context.Context, s *Store, q db.DBTX, query string, 
 		reg, err := scanRegistration(rows)
 		var unreadable *unreadableRegistrationError
 		if errors.As(err, &unreadable) {
-			s.unreadable.LeaveOut(ctx, unreadable.watchID, "a watch cannot be read and is left out until it is repaired",
-				"watch_id", unreadable.watchID, "session_id", unreadable.sessionID, "error", unreadable.cause)
+			s.unreadable.LeaveOut(ctx, unreadable.watchID, unreadable.cause, "a watch cannot be read and is left out until it is repaired",
+				"watch_id", unreadable.watchID, "session_id", unreadable.sessionID)
 			continue
 		}
 		if err != nil {

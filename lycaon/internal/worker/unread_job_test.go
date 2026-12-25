@@ -260,16 +260,24 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 // if it was stopped.
 func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 	for name, c := range map[string]struct {
-		stopped bool
-		want    api.WorkerStatus
+		stopped     bool
+		lastAttempt bool
+		want        api.WorkerStatus
 	}{
-		"interrupted": {want: api.WorkerStatusPending},
-		"stopped":     {stopped: true, want: api.WorkerStatusCanceled},
+		"interrupted":                     {want: api.WorkerStatusPending},
+		"interrupted in its last attempt": {lastAttempt: true, want: api.WorkerStatusFailed},
+		"stopped":                         {stopped: true, want: api.WorkerStatusCanceled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 				id := enqueueCancellationWorker(t, q)
 				claimCancellationWorker(t, q)
+				for spent := 1; c.lastAttempt && spent < maxWorkerExecutionAttempts; spent++ {
+					expireCancellationClaim(t, q, id)
+					_, err := q.RecoverExpiredClaims(t.Context())
+					testutil.FailErr(t, "spend an attempt", err)
+					claimCancellationWorker(t, q)
+				}
 				if c.stopped {
 					_, err := q.RequestCancellation(t.Context(), id)
 					testutil.FailErr(t, "request stop", err)
@@ -280,10 +288,10 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 				var err error
 				failed := during(func() { ended, err = q.RecoverExpiredClaims(t.Context()) })
 				got := jobStatus(t, q, id)
-				if err != nil && !failed || got != c.want && (got != api.WorkerStatusRunning || err == nil) {
+				if failed != (err != nil) || got != c.want && (got != api.WorkerStatusRunning || err == nil) {
 					t.Fatalf("the pass left the round %s and answered %v", got, err)
 				}
-				if named := slices.ContainsFunc(ended, func(task api.WorkerTask) bool { return task.ID == id }); err == nil && named != c.stopped {
+				if named := slices.ContainsFunc(ended, func(task api.WorkerTask) bool { return task.ID == id }); err == nil && named != (c.want != api.WorkerStatusPending) {
 					t.Fatalf("the pass settled the round as %s and named %+v", got, ended)
 				}
 				_, err = q.RecoverExpiredClaims(t.Context())
@@ -359,7 +367,7 @@ func errorEntries(t *testing.T, id string) func() int {
 // passes find it; a store that does not answer is the pass's own error.
 func TestAnUnreadResultKeepsNothingFromTheOthers(t *testing.T) {
 	const unanswered = "the store does not answer"
-	for _, cause := range []string{unanswered, "created_at", "started_at", "completed_at"} {
+	for _, cause := range []string{unanswered, "created_at", "started_at", "completed_at", "result_json"} {
 		for unread := range 2 {
 			t.Run(fmt.Sprintf("%s for result %d", cause, unread), func(t *testing.T) {
 				q, database := queueThatFailsOnce(t)
@@ -388,7 +396,11 @@ func TestAnUnreadResultKeepsNothingFromTheOthers(t *testing.T) {
 						_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+cause+` = ? WHERE id = ?`, value, ids[unread])
 						testutil.FailErr(t, "write "+cause, err)
 					}
-					set("damaged")
+					damage := "damaged"
+					if cause == "result_json" {
+						damage = `{"status":7}` // The table takes nothing but JSON here.
+					}
+					set(damage)
 					for range 3 {
 						pass()
 						testutil.FailErr(t, "deliver beside a damaged result", err)

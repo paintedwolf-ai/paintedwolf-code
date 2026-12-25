@@ -220,8 +220,8 @@ func (p *LocalWorkerPoller) leaveOutDamaged(ctx context.Context, err error) erro
 			unanswered = append(unanswered, outcome)
 			continue
 		}
-		p.damaged.LeaveOut(ctx, outcome.jobID, "a worker's result cannot be read and is left out until its job is repaired",
-			"job_id", outcome.jobID, "error", outcome.cause)
+		p.damaged.LeaveOut(ctx, outcome.jobID, outcome.cause, "a worker's result cannot be read and is left out until its job is repaired",
+			"job_id", outcome.jobID)
 	}
 	return errors.Join(unanswered...)
 }

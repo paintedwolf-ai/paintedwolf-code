@@ -51,7 +51,7 @@ func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task a
 		}
 		return "", err
 	}
-	q.changes.board(ctx, task, task.ProjectID)
+	q.changes.board(ctx, task)
 	q.NotifyRunnable()
 	return task.ID, nil
 }
@@ -139,7 +139,7 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	if task == nil {
 		return nil, fmt.Errorf("worker queue: claim returned no task")
 	}
-	q.changes.board(ctx, *task, task.ProjectID)
+	q.changes.board(ctx, *task)
 	return task, nil
 }
 
@@ -288,7 +288,7 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 		return err
 	}
 	if held {
-		q.changes.byID(ctx, jobID)
+		q.changes.board(ctx, *task)
 	}
 	return nil
 }
@@ -322,6 +322,6 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if kept == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
-	q.changes.byID(ctx, jobID)
+	q.changes.board(ctx, *task)
 	return nil
 }
