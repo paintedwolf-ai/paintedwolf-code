@@ -7065,3 +7065,13 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS watch_command_runners (
+    rerun_key TEXT PRIMARY KEY CHECK (rerun_key != ''),
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    state_json TEXT NOT NULL CHECK (json_valid(state_json))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_watch_command_runners_project_fk ON watch_command_runners(project_id);
+CREATE INDEX IF NOT EXISTS idx_watch_command_runners_session_fk ON watch_command_runners(session_id);

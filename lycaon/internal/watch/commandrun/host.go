@@ -67,10 +67,10 @@ type Config struct {
 
 // Stored is a runner as it is kept across restarts.
 type Stored struct {
-	Key    string
-	Target Target
-	Runner Runner
-	Ended  map[string]EndReason
+	Key    string               `json:"-"`
+	Target Target               `json:"target"`
+	Runner Runner               `json:"runner"`
+	Ended  map[string]EndReason `json:"ended,omitempty"`
 }
 
 // Store keeps runners.

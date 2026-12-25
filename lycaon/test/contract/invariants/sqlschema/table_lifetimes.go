@@ -281,6 +281,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"watch_query_subscriptions":       {Class: lifetimeReceiptWithRetention, Reason: "query subscription state and its terminal reason"},
 	"watch_query_deliveries":          cascadeOwnedBy("watch_query_subscriptions"),
 	"watch_query_retained_bodies":     {Class: lifetimeReceiptWithRetention, Reason: "delivered rows kept until their own expiry"},
+	"watch_command_runners":           cascadeOwnedBy("sessions"),
 	"watch_table_revisions":           {Class: lifetimeForever, Reason: "monotonic revision per watched table"},
 	"watch_wake_work":                 {Class: lifetimeCache, Reason: "committed revisions awaiting the query engine"},
 	"invocation_program_objectives":   cascadeOwnedBy("sessions"),
