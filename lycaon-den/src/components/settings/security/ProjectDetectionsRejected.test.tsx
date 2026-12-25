@@ -1,4 +1,3 @@
-/** @vitest-environment happy-dom */
 import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
