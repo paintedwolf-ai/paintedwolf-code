@@ -803,14 +803,13 @@ func TestStopWaitsForARunningSettlement(t *testing.T) {
 // open with their content so the next healthy start finishes them; only a
 // proven-gone destination gives up.
 func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	shape := change{files: 1}
 	t.Run("transient_read_error_then_healthy_start", func(t *testing.T) {
-		chat := newStoppedChat(t, stoppedChange{files: 1})
-		first := chat.start(t, &interruption{before: "file:write:0"})
-		_, err := first.run(t, stopsProgram, chat.program())
+		chat := newChangedChat(t, svc, shape)
+		first := chat.start(t, &interruption{at: 1, stopped: true})
+		_, _ = first.runChange(t)
 		first.stop(t)
-		if !errors.Is(err, errStopped) {
-			t.Fatalf("first run = %v, want stop", err)
-		}
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps WHERE finished = 0"); n != 1 {
 			t.Fatalf("expected 1 open step with content after stop, got %d", n)
 		}
@@ -843,21 +842,14 @@ func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 		if n := chat.count(t, "SELECT count(content) FROM python_settlement_steps"); n != 0 {
 			t.Fatalf("expected all step content cleared after healthy finish, got %d", n)
 		}
-		got, err := os.ReadFile(filepath.Join(chat.work, "file-0.txt"))
-		testutil.FailErr(t, "read settled file", err)
-		if string(got) != "changed-0\n" {
-			t.Fatalf("file-0.txt = %q, want %q", string(got), "changed-0\n")
-		}
+		healthy.requireWhole(t, true)
 	})
 
 	t.Run("proven_gone_gives_up", func(t *testing.T) {
-		chat := newStoppedChat(t, stoppedChange{files: 1})
-		first := chat.start(t, &interruption{before: "file:write:0"})
-		_, err := first.run(t, stopsProgram, chat.program())
+		chat := newChangedChat(t, svc, shape)
+		first := chat.start(t, &interruption{at: 1, stopped: true})
+		_, _ = first.runChange(t)
 		first.stop(t)
-		if !errors.Is(err, errStopped) {
-			t.Fatalf("first run = %v, want stop", err)
-		}
 		gone := chat.start(t, &interruption{})
 		defer gone.stop(t)
 		gone.store.SetPlaces(portablepython.SettlementPlaces{

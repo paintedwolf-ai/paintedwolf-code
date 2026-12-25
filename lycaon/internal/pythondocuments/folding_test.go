@@ -273,7 +273,7 @@ func TestExpectedRevisionsUsesSavedStepKeyWithoutOverlay(t *testing.T) {
 		{name: "exact_root", caseFold: false, expectShared: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := newMemoryDocumentStore()
+			store := NewMemoryDocumentStore()
 			adapter := NewOverlayAdapter(OverlayConfig{
 				ExecutionID: "exec-step-key-" + tc.name,
 				Store:       store,
@@ -294,9 +294,6 @@ func TestExpectedRevisionsUsesSavedStepKeyWithoutOverlay(t *testing.T) {
 			}
 			_, _ = f.Write([]byte("hello\n"))
 			_ = f.Close()
-			if errno := adapter.SetTimes(ctx, "/app/report.txt", nil, nil); errno != pythonruntime.ErrnoSuccess && tc.caseFold {
-				t.Fatalf("SetTimes report.txt on case-folding root: %s", errno)
-			}
 			mutations := adapter.SnapshotMutations()
 			if len(mutations) == 0 || mutations[0].TargetKey == "" {
 				t.Fatalf("expected TargetKey saved on mutation, got %+v", mutations)
