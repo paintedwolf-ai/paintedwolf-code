@@ -94,7 +94,7 @@ describe("editor line facts controller", () => {
     const parent = document.body.appendChild(document.createElement("div"));
     view = new EditorView({
       parent,
-      state: createSourceEditorState({ surface: "files", doc: "first\nthird\nFOURTH\n" }),
+      state: createSourceEditorState({ surface: "files", doc: "first\nthird\nFOURTH\n", editable: true }),
     });
     applyEditorScopeDiff(view, { original: "first\nsecond\nthird\nfourth\n" });
     setScopeDeletedLines(view, "folded");
