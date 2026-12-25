@@ -104,7 +104,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	beforeRaw := stage.mutation.Before
 	res, err := stage.Commit(ctx, d.tctx)
 	if res.Publication.Committed() {
-		recordOrigin(evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, Program: true})
+		recordOrigin(evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, Program: !req.HasOriginURLs, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs})
 	}
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
@@ -226,11 +226,13 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	if req.HasModifiedBytes {
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			Target:       req.Target,
-			BaseRevision: req.TargetBaseRevision,
-			Bytes:        req.Bytes,
-			Mode:         req.Mode,
-			Create:       req.TargetBaseRevision.Absent,
+			Target:        req.Target,
+			BaseRevision:  req.TargetBaseRevision,
+			Bytes:         req.Bytes,
+			Mode:          req.Mode,
+			Create:        req.TargetBaseRevision.Absent,
+			OriginURLs:    req.OriginURLs,
+			HasOriginURLs: req.HasOriginURLs,
 		})
 		if err != nil {
 			return writeRes, err

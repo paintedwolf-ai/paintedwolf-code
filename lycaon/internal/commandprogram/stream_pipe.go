@@ -51,6 +51,7 @@ type BytePipe struct {
 	completion    StreamCompletion
 	terminalError error
 	mapping       pipeMappings
+	origins       []string
 }
 
 // pipeMappings holds the producer's source mappings in stream coordinates.
@@ -228,6 +229,42 @@ func (p *BytePipe) CloseConsumer() error {
 	return nil
 }
 
+// AddOrigins records external origin URLs carried by bytes written into this pipe.
+func (p *BytePipe) AddOrigins(urls []string) {
+	if len(urls) == 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, u := range urls {
+		if u == "" {
+			continue
+		}
+		found := false
+		for _, existing := range p.origins {
+			if existing == u {
+				found = true
+				break
+			}
+		}
+		if !found {
+			p.origins = append(p.origins, u)
+		}
+	}
+}
+
+// Origins returns the external origin URLs carried by this pipe.
+func (p *BytePipe) Origins() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.origins) == 0 {
+		return nil
+	}
+	out := make([]string, len(p.origins))
+	copy(out, p.origins)
+	return out
+}
+
 // ConsumerClosed reports whether the downstream consumer closed this pipe.
 func (p *BytePipe) ConsumerClosed() bool {
 	p.mu.Lock()
@@ -256,6 +293,9 @@ func (c pipeConsumer) InputReady() bool {
 	return len(p.data) > 0 || p.closed
 }
 func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
+
+// Origins returns the external origin URLs carried by this pipe.
+func (c pipeConsumer) Origins() []string { return c.pipe.Origins() }
 
 // SettledSourceMappings implements MappedInput.
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {

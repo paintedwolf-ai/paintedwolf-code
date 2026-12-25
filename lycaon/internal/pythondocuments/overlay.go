@@ -47,6 +47,8 @@ type overlayNode struct {
 	parentOpID         string
 	writeOriginFrame   *pythonruntime.DeclaredFrame
 	flushCloseFrame    *pythonruntime.DeclaredFrame
+	originURLs         []string
+	originTracked      bool
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.

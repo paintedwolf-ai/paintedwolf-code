@@ -119,10 +119,12 @@ func (r *programRun) recordFileChange(change evidence.FileChange, tracker *opPro
 }
 
 func (r *programRun) originsOfContent(change evidence.FileChange, tracker *opProvenanceTracker, stored evidence.RecordedOrigins) []string {
+	if change.HasURLs {
+		return appendUniqueProvenanceStrings(nil, change.URLs...)
+	}
 	var urls []string
 	if change.Program {
 		urls = appendUniqueProvenanceStrings(urls, tracker.contentOrigins()...)
-		urls = appendUniqueProvenanceStrings(urls, r.pipedExternalURLs()...)
 	}
 	for _, path := range change.From {
 		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath(path), stored)...)

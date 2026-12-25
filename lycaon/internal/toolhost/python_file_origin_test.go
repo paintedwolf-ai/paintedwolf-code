@@ -66,6 +66,14 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 			`d = os.environ['scratch'] + '/.tmp/'; open(d + 'before', 'w').write('own'); data = open('page.txt').read(); open(d + 'after', 'w').write(data)`,
 			map[string]string{"@scratch/.tmp/before": "", "@scratch/.tmp/after": pageURL},
 		},
+		"write workspace before reading downloaded": {
+			`open('before.txt', 'w').write('own'); data = open('page.txt').read(); open('after.txt', 'w').write(data)`,
+			map[string]string{"before.txt": "", "after.txt": pageURL},
+		},
+		"rename temp file and folder while open": {
+			`d = os.environ['scratch'] + '/.tmp/'; os.makedirs(d + 'd1', exist_ok=True); f = open(d + 'd1/a', 'w'); os.rename(d + 'd1/a', d + 'd1/b'); os.rename(d + 'd1', d + 'd2'); f.write(open('page.txt').read()); f.close()`,
+			map[string]string{"@scratch/.tmp/d2/b": pageURL, "@scratch/.tmp/d1/a": ""},
+		},
 	} {
 		for _, direct := range []bool{true, false} {
 			t.Run(name+map[bool]string{true: " by python", false: " by pytest"}[direct], func(t *testing.T) {
@@ -90,8 +98,8 @@ func TestPythonFilesHaveTheOriginOfWhatTheProgramRead(t *testing.T) {
 	t.Run("piped", func(t *testing.T) {
 		f := originFixture(t)
 		usePython(f, svc)
-		runOriginCommand(t, f, `markdown-it page.txt | cat > new.html`, false)
-		assertFileOrigins(t, f, map[string]string{"new.html": pageURL})
+		runOriginCommand(t, f, `markdown-it page.txt | cat > new.html; echo own > own.txt`, false)
+		assertFileOrigins(t, f, map[string]string{"new.html": pageURL, "own.txt": ""})
 	})
 }
 

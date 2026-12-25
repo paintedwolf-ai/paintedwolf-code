@@ -27,6 +27,8 @@ type survivingMutation struct {
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	flushCloseFrame  *pythonruntime.DeclaredFrame
+	originURLs       []string
+	originTracked    bool
 }
 
 // Settle publishes surviving net workspace mutations in stable recorded
@@ -219,6 +221,8 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		created := n.createdInOverlay
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
+		originURLs := append([]string(nil), n.originURLs...)
+		originTracked := n.originTracked
 		n.mu.Unlock()
 
 		switch kind {
@@ -279,6 +283,8 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
+					originURLs:       originURLs,
+					originTracked:    originTracked,
 				})
 			} else if modified || created {
 				op := pythonruntime.WorkspaceWrite
@@ -296,6 +302,8 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
+					originURLs:       originURLs,
+					originTracked:    originTracked,
 				})
 			}
 		}
@@ -331,11 +339,13 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 	switch m.op {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			Bytes:        m.data,
-			Mode:         m.mode,
-			Create:       m.op == pythonruntime.WorkspaceCreate,
+			Target:        m.target,
+			BaseRevision:  baseRev,
+			Bytes:         m.data,
+			Mode:          m.mode,
+			Create:        m.op == pythonruntime.WorkspaceCreate,
+			OriginURLs:    m.originURLs,
+			HasOriginURLs: m.originTracked,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceDelete:
@@ -364,6 +374,8 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			HasModifiedBytes:   m.hasModifiedBytes,
 			Bytes:              m.data,
 			Mode:               m.mode,
+			OriginURLs:         m.originURLs,
+			HasOriginURLs:      m.originTracked,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMkdir:

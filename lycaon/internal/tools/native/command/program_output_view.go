@@ -12,9 +12,17 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+type originPipeWriter interface {
+	AddOrigins([]string)
+}
+
+type originPipeReader interface {
+	Origins() []string
+}
+
 type outputStreamClass struct {
 	topLevel bool
-	piped    bool
+	pipe     originPipeWriter
 	redirect *trackedStagedOutput
 }
 
@@ -148,7 +156,23 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 	if staged, ok := w.(*trackedStagedOutput); ok {
 		return outputStreamClass{redirect: staged}
 	}
-	return outputStreamClass{piped: true}
+	if pw, ok := locatedRoot(w).(originPipeWriter); ok {
+		return outputStreamClass{pipe: pw}
+	}
+	return outputStreamClass{}
+}
+
+func originPipeFromReader(r io.Reader) originPipeReader {
+	if r == nil {
+		return nil
+	}
+	if pr, ok := r.(originPipeReader); ok {
+		return pr
+	}
+	if tr, ok := r.(*trackedInputReader); ok {
+		return originPipeFromReader(tr.ReadCloser)
+	}
+	return nil
 }
 
 // countingStreamWriter records whether a producer wrote to its stream.

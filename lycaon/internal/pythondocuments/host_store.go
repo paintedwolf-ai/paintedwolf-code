@@ -402,7 +402,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 		if handled {
-			change := evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root.Dir, filepath.FromSlash(rel)), Program: true}
+			change := evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root.Dir, filepath.FromSlash(rel)), Program: !req.HasOriginURLs, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
 			if rev.UnsavedDraft { // The file on disk is still the old one.
 				change.Kind = evidence.FileJoined
 			}

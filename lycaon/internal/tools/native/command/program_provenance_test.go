@@ -207,23 +207,6 @@ func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
 		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
 	}
-	if run.provenance.pipedExternalOutput {
-		t.Fatal("active tracker short-circuit must not mark piped external output")
-	}
-
-	store := newFakeProvenanceStore()
-	store.seed("sess-1", "alpha.txt", "https://ext.example/a.txt")
-	storeRun := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "chat-9"}},
-		custody: store,
-	}
-	storeRun.noteInputRedirectRead(nil, "alpha.txt")
-	if !storeRun.provenance.pipedExternalOutput {
-		t.Fatal("custody-backed redirect read must mark piped external output")
-	}
-	if !slices.Equal(storeRun.provenance.externalURLs, []string{"https://ext.example/a.txt"}) {
-		t.Fatalf("externalURLs = %v, want [https://ext.example/a.txt]", storeRun.provenance.externalURLs)
-	}
 }
 
 func TestWrapProducerStreamsCountsAndFinishes(t *testing.T) {
@@ -232,7 +215,7 @@ func TestWrapProducerStreamsCountsAndFinishes(t *testing.T) {
 	var outBuf, errBuf bytes.Buffer
 	streams := commandprogram.Streams{Output: &outBuf, Error: &errBuf}
 	wrapped, finish := run.wrapProducerStreams(context.Background(), tracker,
-		outputStreamClass{topLevel: true}, outputStreamClass{piped: true}, streams)
+		outputStreamClass{topLevel: true}, outputStreamClass{}, streams)
 	if _, err := wrapped.Output.Write([]byte("hello")); err != nil {
 		t.Fatalf("wrapped output write: %v", err)
 	}
@@ -253,7 +236,7 @@ func TestProducerStreamRecordsMappingsOnlyForMappedSinks(t *testing.T) {
 	defer stream.Close()
 	var plain bytes.Buffer
 	wrapped, finish := run.wrapProducerStreams(context.Background(), run.beginOpTracker(),
-		outputStreamClass{topLevel: true}, outputStreamClass{piped: true}, commandprogram.Streams{Output: stream, Error: &plain})
+		outputStreamClass{topLevel: true}, outputStreamClass{}, commandprogram.Streams{Output: stream, Error: &plain})
 	defer finish()
 	if _, ok := wrapped.Error.(commandprogram.SourceMappingRecorder); ok {
 		t.Fatal("a sink without mappings became a mapping recorder")
@@ -366,18 +349,38 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 	}
 
 	run := &programRun{}
-	run.markPipedExternalOutput([]string{first})
+	pipe := &fakeOriginPipe{}
+	run.routeExternalStream(outputStreamClass{pipe: pipe}, []string{first})
+	// Downstream stage reading from pipe inherits its origin.
 	redirect := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "out.txt"}
-	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	downstream := run.beginOpTracker()
+	downstream.setInputPipe(pipe)
+	run.finishOpTracker(t.Context(), downstream, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
 	if !slices.Equal(redirect.urls, []string{first}) {
 		t.Fatalf("piped content brought %v", redirect.urls)
 	}
+	// An independent later command that does not read from pipe gets no origin.
+	independent := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "own.txt"}
+	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: independent}, true, outputStreamClass{}, false)
+	if len(independent.urls) != 0 {
+		t.Fatalf("independent command inherited pipe origins: %v", independent.urls)
+	}
 }
+
+type fakeOriginPipe struct {
+	urls []string
+}
+
+func (p *fakeOriginPipe) AddOrigins(urls []string) {
+	p.urls = appendUniqueProvenanceStrings(p.urls, urls...)
+}
+
+func (p *fakeOriginPipe) Origins() []string { return slices.Clone(p.urls) }
 
 func TestRouteExternalStreamClasses(t *testing.T) {
 	run := &programRun{}
 	run.routeExternalStream(outputStreamClass{}, []string{"https://x.example"})
-	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.origins.entries) != 0 {
+	if run.provenance.directExternalOutput || len(run.provenance.origins.entries) != 0 {
 		t.Fatal("unclassified stream with URLs must not route anywhere")
 	}
 
@@ -392,9 +395,10 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 		t.Fatalf("redirect routing custody = %v", redirect.urls)
 	}
 
-	run.routeExternalStream(outputStreamClass{piped: true}, []string{"https://x.example/pipe"})
-	if !run.provenance.pipedExternalOutput {
-		t.Fatal("piped routing must mark piped external output")
+	pipe := &fakeOriginPipe{}
+	run.routeExternalStream(outputStreamClass{pipe: pipe}, []string{"https://x.example/pipe"})
+	if !slices.Equal(pipe.Origins(), []string{"https://x.example/pipe"}) {
+		t.Fatalf("pipe routing = %v, want [https://x.example/pipe]", pipe.Origins())
 	}
 }
 

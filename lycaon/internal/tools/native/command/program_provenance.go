@@ -35,7 +35,6 @@ type ProgramProvenance interface {
 type programProvenanceState struct {
 	mu                   sync.Mutex
 	directExternalOutput bool
-	pipedExternalOutput  bool
 	externalURLs         []string
 	origins              fileOrigins
 	areasOnce            sync.Once
@@ -54,6 +53,8 @@ type opProvenanceTracker struct {
 	// originURLs are origins of files or network destinations the op has read;
 	// what it received from them may be in anything it writes.
 	originURLs []string
+	// inPipe is the upstream pipe this op reads from, if any.
+	inPipe originPipeReader
 }
 
 type opTrackerContextKey struct{}
@@ -98,15 +99,30 @@ func (t *opProvenanceTracker) addOrigins(urls []string) {
 	t.originURLs = appendUniqueProvenanceStrings(t.originURLs, urls...)
 }
 
+func (t *opProvenanceTracker) setInputPipe(p originPipeReader) {
+	if t == nil || p == nil {
+		return
+	}
+	t.mu.Lock()
+	t.inPipe = p
+	t.mu.Unlock()
+}
+
 // contentOrigins is where the content came from that the operation has read from
-// files, or received itself. It may be in anything that the operation writes.
+// files, an upstream pipe, or received itself. It may be in anything that the
+// operation writes.
 func (t *opProvenanceTracker) contentOrigins() []string {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return slices.Clone(t.originURLs)
+	urls := slices.Clone(t.originURLs)
+	inPipe := t.inPipe
+	t.mu.Unlock()
+	if inPipe != nil {
+		urls = appendUniqueProvenanceStrings(urls, inPipe.Origins()...)
+	}
+	return urls
 }
 
 func (r *programRun) projectDir() string {
@@ -215,9 +231,6 @@ func (r *programRun) noteInputRedirectRead(tracker *opProvenanceTracker, normPat
 		return
 	}
 	r.provenance.mu.Unlock()
-	if tracker == nil {
-		r.markPipedExternalOutput(urls)
-	}
 }
 
 func (r *programRun) beginOpTracker() *opProvenanceTracker {
@@ -234,10 +247,12 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
 	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.normalizeProvenancePath(path)) })
+	ctx = evidence.WithContentOriginsReader(ctx, tracker.contentOrigins)
 	return evidence.WithFileChangeObserver(ctx, changes)
 }
 
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
+	tracker.setInputPipe(originPipeFromReader(streams.Input))
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output)
 	streams.Error, errCounter = countProducerStream(streams.Error)
@@ -304,10 +319,6 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 			r.routeExternalStream(errClass, streamURLs)
 		}
 	}
-
-	if outClass.redirect != nil && len(opExternalURLs) == 0 && len(streamURLs) == 0 && outWrote {
-		outClass.redirect.addOrigin(r.pipedExternalURLs())
-	}
 }
 
 func (r *programRun) routeExternalStream(cls outputStreamClass, urls []string) {
@@ -319,8 +330,8 @@ func (r *programRun) routeExternalStream(cls outputStreamClass, urls []string) {
 		r.markDirectExternalOutput(urls)
 	case cls.redirect != nil:
 		cls.redirect.addOrigin(urls)
-	case cls.piped:
-		r.markPipedExternalOutput(urls)
+	case cls.pipe != nil:
+		cls.pipe.AddOrigins(urls)
 	}
 }
 
@@ -329,22 +340,6 @@ func (r *programRun) markDirectExternalOutput(urls []string) {
 	defer r.provenance.mu.Unlock()
 	r.provenance.directExternalOutput = true
 	r.provenance.externalURLs = appendUniqueProvenanceStrings(r.provenance.externalURLs, urls...)
-}
-
-func (r *programRun) markPipedExternalOutput(urls []string) {
-	r.provenance.mu.Lock()
-	defer r.provenance.mu.Unlock()
-	r.provenance.pipedExternalOutput = true
-	r.provenance.externalURLs = appendUniqueProvenanceStrings(r.provenance.externalURLs, urls...)
-}
-
-func (r *programRun) pipedExternalURLs() []string {
-	r.provenance.mu.Lock()
-	defer r.provenance.mu.Unlock()
-	if !r.provenance.pipedExternalOutput {
-		return nil
-	}
-	return append([]string(nil), r.provenance.externalURLs...)
 }
 
 func (r *programRun) recordCustodyError(err error) {
@@ -377,7 +372,7 @@ func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *program
 	prov := evidence.ProgramHTTPProvenance{ProgramID: run.root.Identity.ProgramID, Origins: origins}
 	run.provenance.mu.Lock()
 	defer run.provenance.mu.Unlock()
-	if run.provenance.directExternalOutput || (run.provenance.pipedExternalOutput && hasModelVisibleOutput) {
+	if run.provenance.directExternalOutput {
 		prov.UntrustedContent = true
 		prov.ObservedURLs = slices.Clone(run.provenance.externalURLs)
 	}

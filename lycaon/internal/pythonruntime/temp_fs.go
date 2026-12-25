@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -29,6 +30,9 @@ type ConfinedTempFS struct {
 
 	// Files learns what the program reads and changes in the directory.
 	Files TempFileObserver
+
+	mu        sync.Mutex
+	openFiles map[*confinedTempFile]struct{}
 }
 
 // TempFileObserver learns what a program does to the files of a temporary
@@ -181,7 +185,14 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 			}
 		}
 	}
-	return &confinedTempFile{fs: f, f: of, rel: rel, readOnly: f.readOnly}, 0
+	hf := &confinedTempFile{fs: f, f: of, rel: rel, readOnly: f.readOnly}
+	f.mu.Lock()
+	if f.openFiles == nil {
+		f.openFiles = map[*confinedTempFile]struct{}{}
+	}
+	f.openFiles[hf] = struct{}{}
+	f.mu.Unlock()
+	return hf, 0
 }
 
 func (f *ConfinedTempFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
@@ -281,6 +292,15 @@ func (f *ConfinedTempFS) Rename(from, to string) experimentalsys.Errno {
 	if err := f.root.Rename(filepath.FromSlash(src), filepath.FromSlash(dst)); err != nil {
 		return osErrToSysErrno(err)
 	}
+	f.mu.Lock()
+	for hf := range f.openFiles {
+		if hf.rel == src {
+			hf.rel = dst
+		} else if rest, ok := strings.CutPrefix(hf.rel, src+"/"); ok {
+			hf.rel = dst + "/" + rest
+		}
+	}
+	f.mu.Unlock()
 	if f.Files != nil {
 		f.Files.Moved(src, dst, info.IsDir())
 	}
@@ -446,13 +466,19 @@ func (hf *confinedTempFile) Pread(buf []byte, off int64) (int, experimentalsys.E
 	return n, osErrToSysErrno(err)
 }
 
+func (hf *confinedTempFile) currentRel() string {
+	hf.fs.mu.Lock()
+	defer hf.fs.mu.Unlock()
+	return hf.rel
+}
+
 func (hf *confinedTempFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	if errno := hf.checkWriteAllowed(); errno != 0 {
 		return 0, errno
 	}
 	n, err := hf.f.Write(buf)
 	if n > 0 && hf.fs.Files != nil {
-		hf.fs.Files.Changed(hf.rel, false)
+		hf.fs.Files.Changed(hf.currentRel(), false)
 	}
 	return n, osErrToSysErrno(err)
 }
@@ -463,7 +489,7 @@ func (hf *confinedTempFile) Pwrite(buf []byte, off int64) (int, experimentalsys.
 	}
 	n, err := hf.f.WriteAt(buf, off)
 	if n > 0 && hf.fs.Files != nil {
-		hf.fs.Files.Changed(hf.rel, false)
+		hf.fs.Files.Changed(hf.currentRel(), false)
 	}
 	return n, osErrToSysErrno(err)
 }
@@ -483,7 +509,7 @@ func (hf *confinedTempFile) Truncate(size int64) experimentalsys.Errno {
 	}
 	err := hf.f.Truncate(size)
 	if err == nil && hf.fs.Files != nil {
-		hf.fs.Files.Changed(hf.rel, size == 0)
+		hf.fs.Files.Changed(hf.currentRel(), size == 0)
 	}
 	return osErrToSysErrno(err)
 }
@@ -508,7 +534,7 @@ func (hf *confinedTempFile) Utimens(atim, mtim int64) experimentalsys.Errno {
 	if err != nil {
 		return osErrToSysErrno(err)
 	}
-	relOS := filepath.FromSlash(hf.rel)
+	relOS := filepath.FromSlash(hf.currentRel())
 	curInfo, err := hf.fs.root.Lstat(relOS)
 	if err != nil {
 		return osErrToSysErrno(err)
@@ -549,5 +575,8 @@ func (hf *confinedTempFile) Readdir(n int) ([]experimentalsys.Dirent, experiment
 }
 
 func (hf *confinedTempFile) Close() experimentalsys.Errno {
+	hf.fs.mu.Lock()
+	delete(hf.fs.openFiles, hf)
+	hf.fs.mu.Unlock()
 	return osErrToSysErrno(hf.f.Close())
 }

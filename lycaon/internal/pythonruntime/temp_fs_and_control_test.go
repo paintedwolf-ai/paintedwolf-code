@@ -693,4 +693,23 @@ func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
 	if len(obs.changes) != 1 || obs.changes[0] != "join:sub/note.txt" {
 		t.Fatalf("append write reported changes=%v, want [join:sub/note.txt]", obs.changes)
 	}
+
+	// Renaming an open file or its parent folder updates subsequent writes to the new name.
+	of, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open for rename while open: errno=%v", errno)
+	}
+	if errno := tfs.Rename("sub/note.txt", "sub/renamed.txt"); errno != 0 {
+		t.Fatalf("rename open file: errno=%v", errno)
+	}
+	if errno := tfs.Rename("sub", "moved"); errno != 0 {
+		t.Fatalf("rename parent dir of open file: errno=%v", errno)
+	}
+	if _, errno := of.Write([]byte("?")); errno != 0 {
+		t.Fatalf("write after renames: errno=%v", errno)
+	}
+	_ = of.Close()
+	if got := obs.changes[len(obs.changes)-1]; got != "join:moved/renamed.txt" {
+		t.Fatalf("write after renames reported %q, want join:moved/renamed.txt", got)
+	}
 }
