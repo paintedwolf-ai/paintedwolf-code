@@ -75,6 +75,7 @@ func isDoorTestSupport(f *invariants.GoFile) bool {
 var doorExemptions = []invariants.Exemption{
 
 	{Key: "internal/fileclone/probe.go", Reason: "O_EXCL volume-capability probe in a private temporary directory; its fsynced input and clone are removed before return, never published as durable content"},
+	{Key: "internal/git/index_lock.go", Reason: "Git .git/index.lock exclusive creation (Link/O_EXCL) and ModTime-preserving staged swap under the index lock"},
 	{Key: "internal/scan/installed/verify.go", Reason: "ephemeral installed-scanner fixtures in an owned temporary directory removed before return"},
 	// Content-addressed stores determine the destination after streaming.
 	{Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},

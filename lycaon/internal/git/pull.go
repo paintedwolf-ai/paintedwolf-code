@@ -25,15 +25,18 @@ const (
 	PullUpstreamMissing    = "pull_upstream_missing"
 	PullRemoteWithoutRef   = "pull_remote_without_branch"
 	PullSeveralBranches    = "pull_several_branches"
+	PullBranchesDiverged   = "pull_branches_diverged"
 	pullFetchHeadMalformed = "pull_fetch_head_malformed"
 )
 
-// PullRefusal is a pull whose fetch marked no single branch to take.
+// PullRefusal is a pull that took nothing although its fetch succeeded.
 type PullRefusal struct {
 	Reason string
 	Upstream
 	// NamedRemote is the remote a command named without a branch.
 	NamedRemote string
+	// Mode is how the refused pull was to join, for the commands named instead.
+	Mode PullMode
 }
 
 func (e *PullRefusal) Error() string         { return "Git pull took nothing: " + e.Reason }
@@ -41,8 +44,14 @@ func (e *PullRefusal) Code() policycode.Code { return policycode.GitPullNothingT
 
 // Data are the facts the refusal's copy is written from.
 func (e *PullRefusal) Data() map[string]any {
+	command := "git pull" + e.Mode.flag()
+	remote := e.Remote
+	if remote == "." {
+		// Git's name for this repository, when the upstream is a local branch.
+		remote = ""
+	}
 	data := map[string]any{
-		"reason": e.Reason, "git_pull_branch": e.Branch, "git_pull_remote": e.Remote, "git_pull_named_remote": e.NamedRemote,
+		"reason": e.Reason, "git_pull_command": command, "git_pull_branch": e.Branch, "git_pull_remote": remote, "git_pull_named_remote": e.NamedRemote,
 	}
 	switch {
 	case e.Reason == PullUpstreamMissing:
@@ -50,7 +59,7 @@ func (e *PullRefusal) Data() map[string]any {
 	case e.Reason == PullSeveralBranches && e.NamedRemote == "":
 		var commands []string
 		for _, branch := range e.Branches {
-			commands = append(commands, "git pull "+e.Remote+" "+branch)
+			commands = append(commands, command+" "+e.Remote+" "+branch)
 		}
 		data["git_pull_commands"] = commands
 	}
@@ -74,6 +83,17 @@ const (
 	PullFastForward
 	PullRebase
 )
+
+func (m PullMode) flag() string {
+	switch m {
+	case PullFastForward:
+		return " --ff-only"
+	case PullRebase:
+		return " --rebase"
+	case PullMerge:
+	}
+	return ""
+}
 
 // Operation joins the source to the current branch and records it as a pull.
 func (s PullSource) Operation(mode PullMode) OperationRequest {
@@ -263,6 +283,14 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	if code != 0 {
 		return fmt.Errorf("git fetch failed: %s", bytes.TrimSpace(diagnostics))
 	}
+	state, err := readRepositoryMetadata(ctx, dir)
+	if err != nil {
+		return err
+	}
+	moves, err := m.fastForwards(ctx, dir, state.Head, source.Commit)
+	if err != nil || !moves {
+		return err
+	}
 	plan, err := planOperation(ctx, dir, source.Operation(PullFastForward))
 	if err != nil {
 		return err
@@ -294,4 +322,22 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	}
 	notifyRepoChange(effect, dir, repochange.HeadMoved)
 	return nil
+}
+// fastForwards reports whether the pull moves the branch: not when head already
+// holds commit. A diverged branch is refused before anything is fetched for it.
+func (m *Manager) fastForwards(ctx context.Context, dir, head, commit string) (bool, error) {
+	if head == "" {
+		return true, nil
+	}
+	if held, err := m.IsAncestor(ctx, dir, commit, head); held || err != nil {
+		return false, err
+	}
+	if behind, err := m.IsAncestor(ctx, dir, head, commit); behind || err != nil {
+		return behind, err
+	}
+	up, err := currentUpstream(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	return false, &PullRefusal{Reason: PullBranchesDiverged, Upstream: up, Mode: PullFastForward}
 }

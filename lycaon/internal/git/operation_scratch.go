@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -93,11 +94,11 @@ func repoConversionConfigCacheKey(repo gitrepo.Repo) string {
 
 func (p *preparedOperation) copyIndex(effect gitstate.Effect, repo gitrepo.Repo, scratch string) error {
 	if shared, err := filepath.Glob(filepath.Join(repo.GitDir, "sharedindex.*")); err == nil && len(shared) == 0 {
-		return p.copyFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
+		return p.copyIndexFile(filepath.Join(repo.GitDir, "index"), filepath.Join(scratch, ".git", "index"))
 	}
 	// The private index expands shared-index objects without changing the live index.
 	tempIndex := filepath.Join(p.scratch, "source.index")
-	if err := p.copyFile(filepath.Join(repo.GitDir, "index"), tempIndex); err != nil {
+	if err := p.copyIndexFile(filepath.Join(repo.GitDir, "index"), tempIndex); err != nil {
 		return err
 	}
 	opts := p.opts
@@ -105,7 +106,19 @@ func (p *preparedOperation) copyIndex(effect gitstate.Effect, repo gitrepo.Repo,
 	if _, err := changeGit(effect, repo.Root, opts, "update-index", "--no-split-index"); err != nil {
 		return err
 	}
-	return p.copyFile(tempIndex, filepath.Join(scratch, ".git", "index"))
+	return p.copyIndexFile(tempIndex, filepath.Join(scratch, ".git", "index"))
+}
+
+// copyIndexFile is copyFile for an index, which keeps its time.
+func (p *preparedOperation) copyIndexFile(source, dest string) error {
+	info, err := os.Stat(source)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := p.copyFile(source, dest); err != nil || info == nil {
+		return err
+	}
+	return os.Chtimes(dest, time.Time{}, info.ModTime())
 }
 
 func (p *preparedOperation) copyStashes(effect gitstate.Effect, source, scratch string) error {

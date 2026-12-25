@@ -18,7 +18,7 @@ import (
 
 func initWorktreeRepo(t *testing.T) (mgr *Manager, dir string) {
 	t.Helper()
-	mgr = NewManager()
+	mgr = NewManagerAt(t.TempDir())
 	dir = CloneFixtureRepo(t, "worktree-base", func(seed string) {
 		ctx := context.Background()
 		testutil.FailErr(t, "init", mgr.Init(ctx, seed))

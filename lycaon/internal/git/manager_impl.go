@@ -38,6 +38,11 @@ type Manager struct {
 type gitBranchManager struct{ CommandReader }
 
 type gitCommitManager struct {
+	// lockRecords is the folder that names the index locks this program holds.
+	lockRecords string
+	// did, in tests, hears of every step of a commit that reached the disk.
+	did func()
+
 	histories immutableCache[[]GitFileCommit]
 	commits   immutableCache[CommitDetails]
 	reviews   immutableCache[commitReviewSnapshot]
@@ -48,6 +53,12 @@ type gitDiffStatusManager struct{}
 
 func NewManager() *Manager {
 	return &Manager{}
+}
+
+// NewManagerAt returns a manager that can also commit files. It keeps the
+// records of the commits it is making in lockRecords.
+func NewManagerAt(lockRecords string) *Manager {
+	return &Manager{gitCommitManager: gitCommitManager{lockRecords: lockRecords}}
 }
 
 // Status returns a porcelain git status summary.
@@ -442,7 +453,7 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	writes, err := overwrites(ctx, dir, "")
+	writes, err := stashWrites(ctx, dir)
 	if err != nil {
 		return err
 	}
