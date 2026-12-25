@@ -10,10 +10,6 @@ import (
 )
 
 func TestDirectoryRulesAreKnownOrAnError(t *testing.T) {
-	prevMax := maxIgnoreFileBytes
-	t.Cleanup(func() { maxIgnoreFileBytes = prevMax })
-	maxIgnoreFileBytes = 64
-
 	t.Run("valid ignore file loads patterns", func(t *testing.T) {
 		root := t.TempDir()
 		testutil.FailErr(t, "write .gitignore", os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.tmp\n"), 0o644))
@@ -32,25 +28,28 @@ func TestDirectoryRulesAreKnownOrAnError(t *testing.T) {
 		}
 	})
 
-	for name, spoil := range map[string]func(path string) error{
-		"unreadable": func(path string) error { return os.Chmod(path, 0) },
-		"oversized":  func(path string) error { return os.WriteFile(path, []byte(strings.Repeat("a", 128)+"\n"), 0o644) },
-	} {
-		for _, file := range []string{".gitignore", ".ignore", ".git/info/exclude"} {
-			t.Run(name+" "+file, func(t *testing.T) {
-				if name == "unreadable" && os.Geteuid() == 0 {
-					t.Skip("root reads every file")
-				}
-				root := t.TempDir()
-				path := filepath.Join(root, filepath.FromSlash(file))
-				testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(path), 0o755))
-				testutil.FailErr(t, "write "+file, os.WriteFile(path, []byte("*.tmp\n"), 0o644))
-				testutil.FailErr(t, "spoil "+file, spoil(path))
-				scope := New(root, Options{Plane: Plane{IgnoreFiles: true}})
-				if dir, err := scope.UnreadRules("a/b"); err == nil || dir != "." {
-					t.Fatalf("unread rules = %q, %v, want the root's", dir, err)
-				}
-			})
+	t.Run("every rule of a large file counts", func(t *testing.T) {
+		root := t.TempDir()
+		rules := "#" + strings.Repeat("a", 2<<20) + "\r\nsecret.txt\r\n"
+		testutil.FailErr(t, "write .gitignore", os.WriteFile(filepath.Join(root, ".gitignore"), []byte(rules), 0o644))
+		if New(root, Options{Plane: Plane{IgnoreFiles: true}}).AdmitPath("secret.txt", false) {
+			t.Fatal("a rule behind a long line was lost")
 		}
+	})
+
+	for _, file := range []string{".gitignore", ".ignore", ".git/info/exclude"} {
+		t.Run("unreadable "+file, func(t *testing.T) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads every file")
+			}
+			root := t.TempDir()
+			path := filepath.Join(root, filepath.FromSlash(file))
+			testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(path), 0o755))
+			testutil.FailErr(t, "write "+file, os.WriteFile(path, []byte("*.tmp\n"), 0))
+			scope := New(root, Options{Plane: Plane{IgnoreFiles: true}})
+			if dir, err := scope.UnreadRules("a/b"); err == nil || dir != "." {
+				t.Fatalf("unread rules = %q, %v, want the root's", dir, err)
+			}
+		})
 	}
 }

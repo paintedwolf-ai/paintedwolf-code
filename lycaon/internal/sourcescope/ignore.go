@@ -1,7 +1,6 @@
 package sourcescope
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"fmt"
@@ -39,9 +38,6 @@ var ignoreFiles = struct {
 	mu    sync.Mutex
 	files map[ignoreCacheKey][]gitignore.Pattern
 }{files: make(map[ignoreCacheKey][]gitignore.Pattern)}
-
-// maxIgnoreFileBytes caps a single ignore file read.
-var maxIgnoreFileBytes int64 = 1 << 20
 
 // directoryRules are the ignore rules a folder declares itself. An error means
 // that it has rules which could not be read, so nothing below it can be decided.
@@ -103,14 +99,7 @@ func readIgnoreFile(root *os.Root, rel string, found os.FileInfo) ([]byte, error
 	if !os.SameFile(found, opened) {
 		return nil, fmt.Errorf("%s was replaced while it was read", filepath.ToSlash(rel))
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxIgnoreFileBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxIgnoreFileBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", filepath.ToSlash(rel), maxIgnoreFileBytes)
-	}
-	return data, nil
+	return io.ReadAll(f)
 }
 
 // behindLink reports that a folder on the way to rel is a link, which no rule
@@ -126,10 +115,8 @@ func behindLink(root *os.Root, rel string) bool {
 
 func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
 	var out []gitignore.Pattern
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
+	for raw := range bytes.Lines(data) {
+		line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
