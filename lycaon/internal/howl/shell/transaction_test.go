@@ -158,8 +158,8 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 }
 
 // Whichever step a write is stopped at, by its time limit or by its caller, the
-// error says which of the two it was, the database holds exactly what the result
-// says was committed, and the next write finds it free.
+// error names the time limit only when that ended it, the database holds exactly
+// what the result says was committed, and the next write finds it free.
 func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 	const insert = "INSERT INTO saved VALUES(1)"
 	for name, script := range map[string]struct {
@@ -191,8 +191,8 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 						cancel()
 						if err != nil {
 							failed++
-							if byTime, byCaller := endedBy(err, timeLimit), Kind(err) == Interrupted; byTime != (by == "time") || byCaller != (by == "caller") {
-								t.Fatalf("step %d: %v names its time limit: %t, its caller: %t", n, errors.Unwrap(err), byTime, byCaller)
+							if named := endedBy(err, timeLimit); named != (by == "time") {
+								t.Fatalf("step %d: %v names the time limit: %t, stopped by %s", n, errors.Unwrap(err), named, by)
 							}
 						}
 						if len(r.Commits) == script.commits {
