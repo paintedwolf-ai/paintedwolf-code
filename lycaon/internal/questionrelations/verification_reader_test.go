@@ -62,6 +62,18 @@ func TestUnrecordedVerificationEndMatchesTasksAndDetails(t *testing.T) {
 		srcHash, now, now, srcHash, now, now)
 	testutil.FailErr(t, "seed terminal programs", err)
 	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_sources (program_id, source_unit_id, source_id, revision, representation, sha256, start_byte, end_byte, detail_ref)
+		VALUES ('prog-exit', 'submitted', 'inline', '1', 'utf8-no-bom', ?, 0, 12, 'output:exit')`, srcHash)
+	testutil.FailErr(t, "seed program source", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_nodes (program_id, node_id, source_unit_id, start_byte, end_byte, line, column_number, state)
+		VALUES ('prog-exit', 'node-1', 'submitted', 0, 12, 1, 1, 'reached')`)
+	testutil.FailErr(t, "seed program node", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_definitions (program_id, definition_digest, operation_id, owner, lifecycle, definition_json)
+		VALUES ('prog-exit', 'def', 'op:command', 'processes', 'durable_job', '{}')`)
+	testutil.FailErr(t, "seed program definition", err)
+	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT INTO invocation_program_executions (
 			id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json,
 			operation_id, definition_digest, arguments_representation, arguments_digest,
