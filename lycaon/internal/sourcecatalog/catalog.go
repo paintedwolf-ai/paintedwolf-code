@@ -306,6 +306,8 @@ func (c *TreeStores) declManager() *declindex.Manager {
 		c.decl = declindex.NewManager(declindex.Host{
 			DirPath:       c.declarationDirPath,
 			IsRootFenced:  c.isRootFenced,
+			WaitFile:      c.waitStoreFile,
+			TouchInterval: treeTouchInterval,
 			MaxOpenStores: defaultRootRecordLimit,
 			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
 				if c.broker == nil {
@@ -578,8 +580,8 @@ func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
 	c.declManager().Clear(ctx)
 }
 
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	c.declManager().ReleaseRoot(ctx, rootPath)
+func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) error {
+	return c.declManager().ReleaseRoot(ctx, rootPath)
 }
 
 func (c *TreeStores) suspendProjectDeclarations(projectID string) {

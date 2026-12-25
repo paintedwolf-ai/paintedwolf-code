@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
@@ -185,6 +186,8 @@ type Host struct {
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
+	WaitFile        func(ctx context.Context, rootPath, file string) error
+	TouchInterval   time.Duration
 	MaxOpenStores   int
 }
 
