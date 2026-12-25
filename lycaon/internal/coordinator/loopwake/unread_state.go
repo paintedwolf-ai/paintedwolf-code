@@ -11,6 +11,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,6 +71,19 @@ func (l *Nudges) holdUnread(ctx context.Context, sessionID string, wake pendingL
 // RetrySettlementCheck repeats the settlement decision without starting another prompt.
 func (l *Nudges) RetrySettlementCheck(sessionID string, cause error) UserTurnContinuation {
 	return l.retrySettlementRead(sessionID, nil, cause)
+}
+
+// holdSettlement holds the settlement of a turn that has ended. A turn that
+// reported a blocker needs only the check; any other may still have work to do.
+func (l *Nudges) holdSettlement(sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
+	if l == nil || (l.Turns.loopDeps().RunPrompt == nil && l.loopDeps().OnStateNeedsRepair == nil) {
+		return UserTurnContinues
+	}
+	if facts.ReportedBlocker {
+		return l.RetrySettlementCheck(sessionID, cause)
+	}
+	pending := newSettlementWake(facts.RunID)
+	return l.retrySettlementRead(sessionID, &pending, cause)
 }
 
 // retrySettlementRead holds a settlement whose state could not be read. The
@@ -232,12 +246,12 @@ func (l *WaitSubscriptions) AskAgain(ctx context.Context) {
 
 // RecordOrHold tells the session's waits and watches of something that
 // happened, again at each pass until what it needs can be read.
-func (l *WaitSubscriptions) RecordOrHold(ctx context.Context, record func(context.Context) error) {
+func (l *WaitSubscriptions) RecordOrHold(ctx context.Context, h watch.Happening) {
 	if watches := l.WatchStore(); watches != nil {
-		watches.RecordOrHold(ctx, record)
+		watches.RecordOrHold(ctx, h)
 		return
 	}
-	_ = record(ctx)
+	_ = h.Record(ctx)
 }
 
 // recheckRecoveredWait judges a recovered wait on all workers whose state could

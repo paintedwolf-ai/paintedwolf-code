@@ -50,14 +50,10 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 	testutil.FailErr(t, "seed worker job", err)
 
 	decStore := sessiondecisions.NewSQL(store.db)
-	decStore.SetWatchHooks(
-		func(ctx context.Context, dec api.WorkerDecisionRequest) {
-			_, _ = store.RecordWorkerDecisionOpened(ctx, "session-1", "scout", dec.WorkerID, dec)
-		},
-		func(ctx context.Context, _ string) {
-			_ = store.RecordWorkerDecisionClosed(ctx, "session-1", "scout", "job-sw11", "closed")
-		},
-	)
+	nameWorker(t, store, "scout", "job-sw11")
+	decStore.SetOnChanged(func(ctx context.Context, childSessionID string) {
+		testutil.FailErr(t, "tell the watches of the decision", store.RecordWorkerDecisions(ctx, childSessionID))
+	})
 	trunkAuth := Authority{
 		ProjectDir: trunkDir,
 		Roots:      []WatchRootGrant{{Label: "app", RootID: rootID, Path: trunkDir}},

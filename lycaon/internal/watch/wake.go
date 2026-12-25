@@ -244,24 +244,11 @@ func checkHourlyWakeBudget(rawJSON string, now time.Time) ([]string, time.Time) 
 }
 
 func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID string, now time.Time) (CollectedBatch, bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations
+	regs, err := queryRegistrations(ctx, s, tx, `SELECT `+registrationColumns+` FROM watch_registrations
 		WHERE session_id = ? AND owner_kind = 'session' ORDER BY (delivery='wake') DESC,seq ASC`, sessionID)
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	defer func() { _ = rows.Close() }()
-	var regs []Registration
-	for rows.Next() {
-		reg, err := scanRegistration(rows)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		regs = append(regs, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return CollectedBatch{}, false, err
-	}
-	_ = rows.Close()
 
 	var claimed []RecordedMatch
 	var matchIDs, watchIDs []string
