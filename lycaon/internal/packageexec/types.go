@@ -43,6 +43,12 @@ type Execution struct {
 	AllowedHosts      []string  `json:"allowed_hosts,omitempty"`
 	SensitiveReads    []string  `json:"-"`
 	ApprovedReadPaths []string  `json:"approved_read_paths,omitempty"`
+	// Environment tells the manager which registries its closed settings name.
+	Environment []string `json:"-"`
+	// RegistryRefusal stops the run before it starts.
+	RegistryRefusal *RegistryRefusal `json:"-"`
+
+	matches []classified
 }
 
 // ExactIdentity returns the package identity included in approval/grant keys.

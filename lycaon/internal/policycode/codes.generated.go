@@ -385,6 +385,7 @@ var (
 	RemotePackageExecutionCapabilityDenied      = Code{"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionDestinationDenied     = Code{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionRequiresFreshBoundary = Code{"REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY", api.ToolResultUiVisibilityBenign}
+	RemotePackageRegistryNotSettled             = Code{"REMOTE_PACKAGE_REGISTRY_NOT_SETTLED", api.ToolResultUiVisibilityBenign}
 	RenderAssetDenied                           = Code{"RENDER_ASSET_DENIED", api.ToolResultUiVisibilityBenign}
 	RenderAssetNotFound                         = Code{"RENDER_ASSET_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	RenderAssetTooLarge                         = Code{"RENDER_ASSET_TOO_LARGE", api.ToolResultUiVisibilityBenign}

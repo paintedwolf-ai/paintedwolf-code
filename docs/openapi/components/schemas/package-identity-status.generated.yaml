@@ -10,3 +10,4 @@ components:
         - not_found
         - unavailable
         - unsupported
+        - private_registry

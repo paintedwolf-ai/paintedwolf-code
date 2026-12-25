@@ -2208,6 +2208,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "the package action `{{ paintedwolf.command }}` needs a fresh remote-package execution boundary."
     },
+    "REMOTE_PACKAGE_REGISTRY_NOT_SETTLED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "the package action `{{ paintedwolf.command }}` did not start."
+    },
     "RENDER_ASSET_DENIED": {
       "branch_instruction": "{% if paintedwolf.can_render_view %}Branch on Code RENDER_ASSET_DENIED; use an allowed path or clean the asset content, then retry render_view{% else %}Branch on Code RENDER_ASSET_DENIED; use an allowed path or clean the asset content{% endif %}",
       "category": "recoverable",

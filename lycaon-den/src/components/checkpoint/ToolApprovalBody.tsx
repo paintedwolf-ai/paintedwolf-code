@@ -60,6 +60,7 @@ const PACKAGE_IDENTITY_LINE = {
   not_found: APPROVALS_COPY.card.packageIdentity.notFound,
   unavailable: APPROVALS_COPY.card.packageIdentity.unavailable,
   unsupported: APPROVALS_COPY.card.packageIdentity.unsupported,
+  private_registry: APPROVALS_COPY.card.packageIdentity.privateRegistry,
 } as const satisfies Record<PackageIdentityStatus, string>;
 
 export function ToolApprovalBody(props: ApprovalCardProps) {
@@ -159,7 +160,9 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     const identity = status !== undefined && Object.hasOwn(PACKAGE_IDENTITY_LINE, status)
       ? PACKAGE_IDENTITY_LINE[status]
       : copy.packageIdentity.unknown;
-    const facts: string[] = [identity];
+    const facts: string[] = status === "private_registry" && typeof detail.registry === "string"
+      ? [detail.registry, identity]
+      : [identity];
     if (typeof detail.age_days === "number" && detail.age_days >= 0) {
       facts.push(detail.age_days === 0
         ? copy.packageIdentity.publishedToday

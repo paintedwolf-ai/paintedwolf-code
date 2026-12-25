@@ -2,20 +2,25 @@ package packageexec
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/registrysettings"
 )
 
 type catalogFile struct {
 	Version  int       `yaml:"version"`
 	Managers []manager `yaml:"managers"`
 	Wrappers []wrapper `yaml:"wrappers"`
+	// TokenFiles are closed registry files that decide no registry.
+	TokenFiles []string `yaml:"token_files"`
 }
 
 type wrapper struct {
@@ -35,6 +40,16 @@ type manager struct {
 	// DownloadHosts are general-purpose sites only a package action may reach.
 	DownloadHosts []string      `yaml:"download_hosts"`
 	Commands      []commandRule `yaml:"commands"`
+	// RegistryFiles are the settings in which this manager may name registries.
+	RegistryFiles []registryFile `yaml:"registry_files"`
+	// ScopeEnvironment names the variable for the registry of one name scope.
+	ScopeEnvironment string `yaml:"scope_environment"`
+	// RegistryEnvironment are variables, in lower case, that name registries.
+	RegistryEnvironment []string `yaml:"registry_environment"`
+	// SettingsEnvironment are variables, in lower case, and SettingsFlags are
+	// flags that name another settings file.
+	SettingsEnvironment []string `yaml:"settings_environment"`
+	SettingsFlags       []string `yaml:"settings_flags"`
 	// registryHosts is resolved from Registry at load.
 	registryHosts []string
 }
@@ -46,13 +61,17 @@ type commandRule struct {
 	PackageMode   string    `yaml:"package_mode"`
 	PackageFlags  []string  `yaml:"package_flags"`
 	RegistryFlags []string  `yaml:"registry_flags"`
-	VersionFlags  []string  `yaml:"version_flags"`
-	ValueFlags    []string  `yaml:"value_flags"`
+	// AddedRegistryFlags are RegistryFlags that leave the default registry in use.
+	AddedRegistryFlags []string `yaml:"added_registry_flags"`
+	VersionFlags       []string `yaml:"version_flags"`
+	ValueFlags         []string `yaml:"value_flags"`
 }
 
 type catalog struct {
 	byExecutable map[string][]compiledRule
 	wrappers     map[string]wrapper
+	// registryPaths are the declared registry files and token files.
+	registryPaths map[string]struct{}
 }
 
 type compiledRule struct {
@@ -76,7 +95,7 @@ func loadCatalog() (*catalog, error) {
 	if parsed.Version != 1 || len(parsed.Managers) == 0 {
 		return nil, fmt.Errorf("package execution catalog: unsupported or empty version")
 	}
-	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}}
+	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}, registryPaths: stringSet(parsed.TokenFiles)}
 	seenManager := map[string]struct{}{}
 	for i := range parsed.Managers {
 		m := parsed.Managers[i]
@@ -101,6 +120,12 @@ func loadCatalog() (*catalog, error) {
 			return nil, fmt.Errorf("package execution catalog: manager %q names unknown registry %q", m.ID, m.Registry)
 		}
 		m.registryHosts = registry.Hosts
+		for _, file := range m.RegistryFiles {
+			if file.Path == "" || !registrysettings.Declarable(file.Reader) {
+				return nil, fmt.Errorf("package execution catalog: %s registry file %q has unknown reader %q", m.ID, file.Path, file.Reader)
+			}
+			out.registryPaths[file.Path] = struct{}{}
+		}
 		for _, host := range m.DownloadHosts {
 			if owner, public := registries.ForHost(host); public {
 				return nil, fmt.Errorf("package execution catalog: %s lists %q as a download host, but it serves the %s registry", m.ID, host, owner.ID)
@@ -154,27 +179,30 @@ func validPackageMode(mode string) bool {
 	}
 }
 
-func (c *catalog) classify(stages []exec.Stage) (*Execution, bool) {
+func (c *catalog) classify(stages []exec.Stage, inherited ...string) (*Execution, bool) {
 	if c == nil {
 		return nil, false
 	}
-	matches := c.classifyStages(stages, 0)
+	matches := c.classifyStages(stages, inherited, 0)
 	if len(matches) == 0 {
 		return nil, false
 	}
 	return executionFromMatches(matches)
 }
 
-func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
+func (c *catalog) classifyStages(stages []exec.Stage, variables []string, depth int) []classified {
 	if depth > 4 {
 		return nil
 	}
 	var matches []classified
 	for _, stage := range stages {
 		executable := filepath.Base(strings.TrimSpace(stage.Name))
+		variables := slices.AppendSeq(slices.Clone(variables), maps.Keys(stage.Env))
 		matched := false
 		for _, candidate := range c.byExecutable[executable] {
 			if found, ok := classifyRule(candidate, stage.Args); ok {
+				found.readSources(variables, stage.Args)
+				found.wrapped = depth > 0
 				matches = append(matches, found)
 				matched = true
 				break
@@ -184,7 +212,14 @@ func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
 			continue
 		}
 		if inner, ok := unwrapStage(c.wrappers[executable], stage.Args); ok {
-			matches = append(matches, c.classifyStages(inner, depth+1)...)
+			if c.wrappers[executable].Mode == "command_after_options_and_assignments" {
+				for _, arg := range stage.Args {
+					if key, _, assigned := strings.Cut(arg, "="); assigned {
+						variables = append(variables, key)
+					}
+				}
+			}
+			matches = append(matches, c.classifyStages(inner, variables, depth+1)...)
 		}
 	}
 	return matches
@@ -213,6 +248,7 @@ func executionFromMatches(matches []classified) (*Execution, bool) {
 	if len(execution.Packages) == 0 {
 		return nil, false
 	}
+	execution.matches = matches
 	execution.Manager = strings.Join(sortedKeys(managerIDs), "+")
 	if len(operations) == 1 {
 		for op := range operations {
@@ -283,6 +319,15 @@ type classified struct {
 	packages      []string
 	version       string
 	registryHosts []string
+	// registryAddresses are the registries the command names.
+	registryAddresses []string
+	// replacesDefault reports that one of them replaces the default registry.
+	replacesDefault bool
+	// registryVariable names a default registry; settingsSource, a variable or
+	// flag, names another settings file or the registry of a scope.
+	registryVariable, settingsSource string
+	// wrapped reports that another program in the command starts the manager.
+	wrapped bool
 }
 
 func classifyRule(candidate compiledRule, args []string) (classified, bool) {
@@ -301,7 +346,9 @@ func classifyRule(candidate compiledRule, args []string) (classified, bool) {
 	registryFlags := stringSet(r.RegistryFlags)
 	versionFlags := stringSet(r.VersionFlags)
 	var packages []string
-	var registryHosts []string
+	var registryHosts, registryAddresses []string
+	replacesDefault := false
+	addedRegistryFlags := stringSet(r.AddedRegistryFlags)
 	version := ""
 	positional := make([]string, 0, len(rest))
 	for i := 0; i < len(rest); i++ {
@@ -326,8 +373,19 @@ func classifyRule(candidate compiledRule, args []string) (classified, bool) {
 				i++
 				value = rest[i]
 			}
-			if host := registryHost(value); host != "" {
-				registryHosts = append(registryHosts, host)
+			if value = strings.TrimSpace(value); value != "" {
+				if host := registryHost(value); host != "" {
+					registryHosts = append(registryHosts, host)
+				}
+				address, err := registrysettings.Address(value)
+				if err != nil {
+					// A folder or a configured name: not public, and shown by its flag.
+					address = "named with " + key
+				}
+				registryAddresses = append(registryAddresses, address)
+				if _, added := addedRegistryFlags[key]; !added {
+					replacesDefault = true
+				}
 			}
 			continue
 		}
@@ -386,7 +444,7 @@ func classifyRule(candidate compiledRule, args []string) (classified, bool) {
 	packages = normalizedStrings(packages)
 	return classified{
 		manager: candidate.manager, rule: r, packages: packages, version: version,
-		registryHosts: normalizedStrings(registryHosts),
+		registryHosts: normalizedStrings(registryHosts), registryAddresses: registryAddresses, replacesDefault: replacesDefault,
 	}, len(packages) > 0
 }
 

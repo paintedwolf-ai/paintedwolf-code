@@ -2026,6 +2026,59 @@ host_facts:
  - name: paintedwolf.glob_limit
    type: string
    diagnostic: true
+ - name: paintedwolf.registry_not_named
+   type: bool
+   diagnostic: true
+   observation: True when the settings name a registry the command does not use.
+ - name: paintedwolf.registry_conflict
+   type: bool
+   diagnostic: true
+   observation: True when two settings files name different registries.
+ - name: paintedwolf.registry_unsupported
+   type: bool
+   diagnostic: true
+   observation: True when the package manager cannot be given the registry its settings name.
+ - name: paintedwolf.registry_wrapped
+   type: bool
+   diagnostic: true
+   observation: True when another program in the command starts the package manager and can drop its registry variables.
+ - name: paintedwolf.registry_source_unread
+   type: bool
+   diagnostic: true
+   observation: True when a variable or flag names a registry or settings file the host does not read.
+ - name: paintedwolf.registry_file_variable
+   type: bool
+   diagnostic: true
+   observation: True when the settings file builds a registry address from a variable.
+ - name: paintedwolf.registry_file_address
+   type: bool
+   diagnostic: true
+   observation: True when the settings file names a registry that is not a plain web address.
+ - name: paintedwolf.registry_file_several
+   type: bool
+   diagnostic: true
+   observation: True when the settings file names several default registries.
+ - name: paintedwolf.registry_file_closed
+   type: bool
+   diagnostic: true
+   observation: True when the host cannot open the settings file.
+ - name: paintedwolf.registry_file_no_reader
+   type: bool
+   diagnostic: true
+   observation: True when the host has no reader for the settings file.
+ - name: paintedwolf.registry_file_format
+   type: bool
+   diagnostic: true
+   observation: True when the settings file is not in its expected format.
+ - name: paintedwolf.registry_file
+   type: string
+   diagnostic: true
+ - name: paintedwolf.registry_address
+   type: string
+   diagnostic: true
+ - name: paintedwolf.registry_flag
+   type: string
+   diagnostic: true
  - name: paintedwolf.ref
    type: string
    diagnostic: true
