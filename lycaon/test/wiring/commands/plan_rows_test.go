@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,7 +40,7 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		stdout, code  string
 	}{
 		{name: "committed", program: recordsProgram("BEGIN; " + editsPlan + readsPlan + "; COMMIT; " + readsPlan), plan: edited, stdout: read + read},
-		{name: "in Ask without a workflow", program: recordsProgram("INSERT INTO plan(label) VALUES ('answer the question')"), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: string(progress.WriteNoWorkflow)},
+		{name: "in Ask without a workflow", program: recordsProgram("INSERT INTO plan(label) VALUES ('answer the question')"), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: `"change_without_workflow":true`},
 		{name: "rolled back", program: recordsProgram("BEGIN; " + editsPlan + "ROLLBACK; " + readsPlan), plan: []string{seededPlan}, stdout: "1|pending||\n"},
 		{
 			name: "with an unknown result", plan: []string{seededPlan}, code: policycode.CommandPlanInvalid.String(),

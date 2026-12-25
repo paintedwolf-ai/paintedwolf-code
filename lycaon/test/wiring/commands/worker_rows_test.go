@@ -295,7 +295,7 @@ func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
 // runs ahead: neither value can carry what was read.
 func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
 	const (
-		reads  = `SELECT id FROM tasks; SELECT role FROM messages; SELECT name, outcome FROM workers; `
+		reads  = `SELECT id FROM tasks; SELECT brief FROM workers; SELECT name, outcome FROM workers; `
 		bounds = `UPDATE workers SET results_ahead = 3 WHERE name = 'helper'`
 		stops  = `UPDATE workers SET stop = 'requested' WHERE name = 'helper'`
 	)
