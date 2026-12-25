@@ -22,16 +22,6 @@ func refusedDatabase(err error) bool {
 	}
 }
 
-// sourceRefusal says why a proposal cannot change its files yet. The proposal
-// stays open.
-var sourceRefusal = map[workspace.SourceReason]string{
-	workspace.SourceOutOfScope:  "this chat may not change a file in the proposal",
-	workspace.SourceReadOnly:    "a file in the proposal is read-only; make it writable, then apply the proposal again",
-	workspace.SourceTooLarge:    "a file in the proposal is larger than the editing limit",
-	workspace.SourceUnavailable: "a file in the proposal is not available to this chat",
-	workspace.SourceIncomplete:  "the source could not be analyzed in full, so the proposal could not be checked against it",
-}
-
 // databaseFailure answers every cause that means the same on each database
 // route. It writes nothing for a refusedDatabase error and reports false.
 func (s *Lifecycle) databaseFailure(w http.ResponseWriter, r *http.Request, err error) bool {
@@ -43,7 +33,7 @@ func (s *Lifecycle) databaseFailure(w http.ResponseWriter, r *http.Request, err 
 	kind := shell.Kind(err)
 	switch {
 	case changing:
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseSourceRefused, sourceRefusal[source.Reason])
+		s.responses.FailDetails(w, wire.ApiErrorCodeDatabaseSourceRefused, map[string]any{"reason": string(source.Reason)}, "the proposal cannot change its files yet")
 	case errors.Is(err, workspace.ErrConflict):
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database operation")
 	case kind == shell.Uncertain || kind == shell.AlreadyPublished:
@@ -79,7 +69,7 @@ type databaseOperation struct{ session, id string }
 func (s *Lifecycle) beginDatabaseOperation(w http.ResponseWriter, session, id string) (end func(), ok bool) {
 	key := databaseOperation{session: session, id: id}
 	if _, running := s.databaseOperations.LoadOrStore(key, struct{}{}); running {
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change is still being saved; check it again in a moment")
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change may still be saved; check it before starting another one")
 		return nil, false
 	}
 	return func() { s.databaseOperations.Delete(key) }, true
