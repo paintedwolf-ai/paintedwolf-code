@@ -15,8 +15,8 @@ import (
 // Reach is decided by the values a program binds, each time it runs a statement.
 func TestRecordsReachFollowsBoundValues(t *testing.T) {
 	allObs := []recordrelations.ObservationsRow{
-		{HandleId: "h-own", SessionId: "sess-w1", WorkerId: strPtr("w1"), LegId: strPtr("leg-1"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:00Z"},
-		{HandleId: "h-other", SessionId: "sess-w2", WorkerId: strPtr("w2"), LegId: strPtr("leg-2"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},
+		{HandleId: "h-own", SessionId: "sess-w1", WorkerId: strPtr("w1"), LegId: strPtr("leg-1"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: new("2026-12-20T00:00:00Z")},
+		{HandleId: "h-other", SessionId: "sess-w2", WorkerId: strPtr("w2"), LegId: strPtr("leg-2"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: new("2026-12-20T00:00:01Z")},
 	}
 	readers := &recordrelations.Readers{
 		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
@@ -125,7 +125,7 @@ func TestRecordsOmittedSchemaAuthReadRespectsDatabaseKind(t *testing.T) {
 			return []recordrelations.MessagesRow{{MessageId: "m1", Ord: 1, Role: "user", CreatedAt: "2026-12-20T00:00:00Z", Body: "hello"}}, nil, nil
 		},
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.ObservationsRow{{HandleId: "h1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", CreatedAt: "2026-12-20T00:00:00Z"}}, nil, nil
+			return []recordrelations.ObservationsRow{{HandleId: "h1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", CreatedAt: new("2026-12-20T00:00:00Z")}}, nil, nil
 		},
 	}
 	rootReaders := &recordrelations.Readers{

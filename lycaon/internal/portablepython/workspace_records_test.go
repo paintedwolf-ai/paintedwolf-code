@@ -155,8 +155,8 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 	recReaders := &recordrelations.Readers{
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
-				{HandleId: "obs#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:00Z"},
-				{HandleId: "obs#2", SessionId: "s1", Tool: "command", Kind: "command", Status: "ok", Snippet: &snip, CreatedAt: "2026-12-20T00:00:01Z"},
+				{HandleId: "obs#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Snippet: &snip, CreatedAt: new("2026-12-20T00:00:00Z")},
+				{HandleId: "obs#2", SessionId: "s1", Tool: "command", Kind: "command", Status: "ok", Snippet: &snip, CreatedAt: new("2026-12-20T00:00:01Z")},
 			}, nil, nil
 		},
 	}

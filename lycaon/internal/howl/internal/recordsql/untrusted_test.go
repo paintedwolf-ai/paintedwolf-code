@@ -190,8 +190,8 @@ func TestUntrustedMarkingRequiresUntrustedRowAndReadColumn(t *testing.T) {
 	readers := &recordrelations.Readers{
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
-				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &snipLocal, CreatedAt: "2026-01-01T00:00:00Z"},
-				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &snipWeb, CreatedAt: "2026-01-01T00:00:01Z"},
+				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &snipLocal, CreatedAt: new("2026-01-01T00:00:00Z")},
+				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &snipWeb, CreatedAt: new("2026-01-01T00:00:01Z")},
 			}, nil, nil
 		},
 		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
