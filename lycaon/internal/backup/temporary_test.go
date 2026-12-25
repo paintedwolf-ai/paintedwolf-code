@@ -20,7 +20,9 @@ func TestInterruptedTransferCleanupPreservesRecoveryAndDoesNotFollowLinks(t *tes
 		testutil.FailErr(t, "seed recovery directory", os.Mkdir(filepath.Join(root, name), 0o700))
 	}
 	testutil.FailErr(t, "seed stale snapshot link", os.Symlink(outside, filepath.Join(root, ".backup-snapshot-123")))
-	testutil.FailErr(t, "cleanup", CleanupInterruptedTransfers(root))
+	if err := CleanupInterruptedTransfers(root); err == nil {
+		t.Fatal("cleanup did not report the marker it cannot read")
+	}
 	for _, name := range []string{".backup-export-123.zip", ".restore-upload-456.zip", ".backup-snapshot-123"} {
 		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
 			t.Fatalf("temporary path %s remains: %v", name, err)
