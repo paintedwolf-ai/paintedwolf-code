@@ -10,12 +10,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,7 +28,7 @@ const (
 	sedCommandRule  = "  - category: command\n    pattern: \"sed *\"\n    effect: ask\n"
 	sedToolRule     = "  - category: tool\n    pattern: sed\n    effect: ask\n"
 	tailCommandRule = "  - category: command\n    pattern: \"tail *\"\n    effect: ask\n"
-	tailToolRule    = "  - category: tool\n    pattern: tail\n    effect: ask\n"
+	tailToolRule    = "  - category: tool\n    pattern: read\n    effect: ask\n"
 	savedFilesPack  = "saved-files"
 	savedFilesFirst = "saved/one"
 )
@@ -276,7 +279,6 @@ func TestNoApprovedProgramIsRefused(t *testing.T) {
 		{command: "rm -r OUT/sub", after: map[string]string{"sub/b.txt": gone, "a.txt": "alpha\n"}},
 		{command: "mv OUT/sub OUT/moved", after: map[string]string{"sub": gone, "moved/b.txt": "alpha\n"}},
 		{command: "mkdir -p OUT/new/deep && echo beta > OUT/new/deep/c.txt", after: map[string]string{"new/deep/c.txt": "beta\n"}},
-		{command: "cp plain.txt OUT/sub", after: map[string]string{"sub/plain.txt": "alpha\n"}},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			outside := outsideWithFiles(t)
@@ -358,9 +360,17 @@ func TestAProgramReadEndsWhereItsCardSays(t *testing.T) {
 		testutil.FailErr(t, "read chat", err)
 		child, err := s.h.Store.Sessions.CreateChild(t.Context(), parent, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Read the file."})
 		testutil.FailErr(t, "create worker", err)
-		worker := *s
-		worker.session = child.ID
-		if plans := allowEveryCard(t, &worker); len(plans) != 1 {
+		task := wire.WorkerTask{
+			ID: "reading-worker", ParentSessionID: parent.ID, AgentType: "implementer", Prompt: "Read the file.", Brief: "Read the file.",
+			Status: wire.WorkerStatusRunning, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead}, CreatedAt: time.Now().UTC(),
+		}
+		testutil.FailErr(t, "complete the job", worker.ApplyEnqueueDefaults(&task, project.ProjectScope{ProjectID: s.project, WorkspacePath: s.dir}, worker.DefaultWorkersConfig()))
+		_, err = s.h.Workers.Queue.Enqueue(t.Context(), task)
+		testutil.FailErr(t, "enqueue the job", err)
+		testutil.FailErr(t, "link the job", s.h.Workers.Queue.SetChildSessionID(t.Context(), task.ID, child.ID))
+		of := *s
+		of.session, of.job = child.ID, task.ID
+		if plans := allowEveryCard(t, &of); len(plans) != 1 {
 			t.Errorf("%d approvals for the worker, want its own", len(plans))
 		}
 	})

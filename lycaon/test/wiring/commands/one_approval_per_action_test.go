@@ -124,6 +124,7 @@ func TestOneActionAsksOnce(t *testing.T) {
 				} {
 					testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
 					testutil.FailErr(t, "drop what the last case left", os.RemoveAll(path))
+					testutil.FailErr(t, "drop its compressed form", os.RemoveAll(path+".gz"))
 					testutil.FailErr(t, "seed file", os.WriteFile(path, []byte(body), 0o644))
 				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
