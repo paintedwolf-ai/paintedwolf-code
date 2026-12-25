@@ -3076,7 +3076,7 @@
       },
       "expected": {
         "stdout": "",
-        "stderr": "lsof: port 5432 is held outside this session; host process inspection was not approved, so those holders were not inspected\n",
+        "stderr": "lsof: port 5432 is held by a process not known to be of this session; host process inspection was not approved, so its holders are not shown\n",
         "status": 1,
         "diagnostic": null,
         "semantic_effects": [],

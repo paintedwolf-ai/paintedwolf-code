@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -16,7 +17,26 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-const listenerFixtureVerb = "fixture-listener"
+const (
+	listenerFixtureVerb  = "fixture-listener"
+	terminateFixtureVerb = "fixture-terminate"
+)
+
+// runTerminateFixture asks another process to end, and says when it may not.
+func runTerminateFixture(target string) int {
+	pid, err := strconv.Atoi(target)
+	if err != nil {
+		return 1
+	}
+	process, err := os.FindProcess(pid)
+	if err == nil {
+		err = process.Signal(syscall.SIGTERM)
+	}
+	if err != nil {
+		fmt.Println("refused")
+	}
+	return 0
+}
 
 // runListenerFixture listens on a loopback port until it is stopped.
 func runListenerFixture(port string) int {
@@ -156,7 +176,10 @@ func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 			}
 		})
 	}
-	// A yes for once lasts until the call that asked ends, in every step of it.
+	// A yes for once lasts until the call that asked ends, in every step of it. It
+	// lets none of them end the session's own job, which kill may end unasked.
+	self, err := os.Executable()
+	testutil.FailErr(t, "find test executable", err)
 	t.Run("several ports in one call", func(t *testing.T) {
 		var listings []string
 		for range 3 {
@@ -168,14 +191,14 @@ func TestProcessControlAsksOnceForEveryHostListing(t *testing.T) {
 		s := p.withClient(t, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 			Pattern: "run the program",
 			ToolCalls: []llm.MockToolCall{
-				{ID: "program-1", Name: "command", Args: map[string]any{"command": fmt.Sprintf("%s; %s | cat; %s; kill %d", listings[0], listings[1], listings[2], os.Getpid())}},
+				{ID: "program-1", Name: "command", Args: map[string]any{"command": fmt.Sprintf("external -- /bin/sleep 600 & %s; %s | cat; %s; external -- '%s' %s $!; kill $! && echo ended", listings[0], listings[1], listings[2], self, terminateFixtureVerb)}},
 				{ID: "program-2", Name: "command", Args: map[string]any{"command": listings[0]}},
 			},
 			FollowUpText: "Program finished.",
 		}}}), wire.CreateSessionRequest{}, "")
 		runCommandWithApprovals(t, s, "once", "once")
 		one := fmt.Sprintf("%d\n", os.Getpid())
-		for call, want := range map[string]string{"program-1": one + one + one, "program-2": one} {
+		for call, want := range map[string]string{"program-1": one + one + one + "refused\nended\n", "program-2": one} {
 			if got := s.outcome(t, call); got.Stdout != want {
 				t.Errorf("%s = %+v, want stdout %q", call, got, want)
 			}

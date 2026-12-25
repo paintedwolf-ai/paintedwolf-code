@@ -246,6 +246,10 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		if err != nil {
 			return err
 		}
+		reportHelpers, err := launchHelperReport()
+		if err != nil {
+			return err
+		}
 		args, inherited, err := pinnedNamespaceTransport(os.Args[1:])
 		if err != nil {
 			return err
@@ -262,7 +266,9 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		if marker != nil {
 			defer func() { _ = marker.Close() }()
 		}
-		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, marker, helperRefusalFile(), inherited)
+		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, linuxsandbox.Channels{
+			Marker: marker, Refusals: helperRefusalFile(), Inherited: inherited, Helpers: reportHelpers,
+		})
 		if err != nil {
 			return err
 		}

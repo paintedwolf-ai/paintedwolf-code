@@ -197,7 +197,7 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	defer cancel()
 	_ = state.readyWrite.Close()
 	_ = state.releaseRead.Close()
-	ready, err := readLaunchRecord(ctx, state.readyRead, 1)
+	ready, err := state.readReady(ctx)
 	if err != nil {
 		return fmt.Errorf("native helper readiness: %w", err)
 	}
@@ -261,7 +261,40 @@ const (
 	launchReady                  = 1
 	launchExecFailed             = 2 // an errno follows
 	launchStartFolderUnavailable = 3
+	launchHelpers                = 4 // a count and as many process IDs follow
 )
+
+// launchHelpersRecord names the sandbox's own processes to the host.
+func launchHelpersRecord(pids []int) []byte {
+	record := []byte{launchHelpers, byte(len(pids))} // #nosec G115 -- the sandbox runs two
+	for _, pid := range pids {
+		record = binary.LittleEndian.AppendUint32(record, uint32(pid)) // #nosec G115 -- a live PID
+	}
+	return record
+}
+
+// readReady returns the byte that says how far the helper came. A sandboxed
+// launch first names its own processes, which the lineage keeps.
+func (h *processHandoff) readReady(ctx context.Context) ([]byte, error) {
+	ready, err := readLaunchPart(ctx, h.readyRead, 1)
+	if err != nil || ready[0] != launchHelpers {
+		return ready, err
+	}
+	count, err := readLaunchPart(ctx, h.readyRead, 1)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := readLaunchPart(ctx, h.readyRead, 4*int(count[0]))
+	if err != nil {
+		return nil, err
+	}
+	pids := make([]int, 0, count[0])
+	for pid := range slices.Chunk(raw, 4) {
+		pids = append(pids, int(binary.LittleEndian.Uint32(pid)))
+	}
+	h.inputs.lineage.RecordHelpers(pids)
+	return readLaunchPart(ctx, h.readyRead, 1)
+}
 
 func launchExecRecord(record []byte) bool { return len(record) == 5 && record[0] == launchExecFailed }
 
@@ -272,20 +305,30 @@ func launchExecFailure(record []byte) error {
 	return fmt.Errorf("native exec: %w", syscall.Errno(binary.LittleEndian.Uint32(record[1:])))
 }
 
+// readLaunchPart reads exactly size bytes while the helper keeps the pipe open.
+func readLaunchPart(ctx context.Context, file *os.File, size int) ([]byte, error) {
+	return awaitLaunchRead(ctx, file, func() ([]byte, error) {
+		part := make([]byte, size)
+		_, err := io.ReadFull(file, part)
+		return part, err
+	})
+}
+
+// readLaunchRecord reads what the helper wrote until it closed the pipe.
 func readLaunchRecord(ctx context.Context, file *os.File, maximum int) ([]byte, error) {
+	return awaitLaunchRead(ctx, file, func() ([]byte, error) {
+		return io.ReadAll(io.LimitReader(file, int64(maximum+1)))
+	})
+}
+
+func awaitLaunchRead(ctx context.Context, file *os.File, read func() ([]byte, error)) ([]byte, error) {
 	type result struct {
 		bytes []byte
 		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		if maximum == 1 {
-			var b [1]byte
-			_, err := io.ReadFull(file, b[:])
-			done <- result{b[:], err}
-			return
-		}
-		bytes, err := io.ReadAll(io.LimitReader(file, int64(maximum+1)))
+		bytes, err := read()
 		done <- result{bytes, err}
 	}()
 	select {

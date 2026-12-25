@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/linuxbus"
@@ -137,6 +139,10 @@ type supervisor struct {
 	// performer creates, links, and moves names inside the sandbox; it
 	// arrives before the seccomp listener.
 	performer *performerClient
+	// helpers are the sandbox's own processes, as this process numbers them.
+	// announce receives them before the target can start.
+	helpers  []int
+	announce func(helpers []int)
 	// targets keeps sandbox processes' handles across their calls.
 	targets *targetHandles
 	// beforeSocketConnect is an in-process synchronization seam; it is never
@@ -224,6 +230,11 @@ func (s *supervisor) accept(h handoff, fd int) {
 	case handoffPerformer:
 		s.performer = newPerformerClient(fd)
 		s.track(s.performer)
+	case handoffPerformerProcess:
+		if pid, ok := processOf(fd); ok {
+			s.helpers = append(s.helpers, pid)
+		}
+		_ = unix.Close(fd)
 	case handoffProxy:
 		ap, err := netip.ParseAddrPort(h.Addr)
 		if err != nil || !ap.Addr().IsLoopback() {
@@ -262,11 +273,29 @@ func (s *supervisor) accept(h handoff, fd int) {
 		// launch relays are in place, and starts the target only then.
 		go func() {
 			s.relays.openLaunchRelays()
+			if s.announce != nil {
+				s.announce(s.helpers)
+			}
 			s.factory.ready()
 		}()
 	default:
 		_ = unix.Close(fd)
 	}
+}
+
+// processOf is the number this process knows a handle's process by.
+func processOf(pidfd int) (int, bool) {
+	info, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(pidfd))
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.Lines(string(info)) {
+		if value, ok := strings.CutPrefix(line, "Pid:"); ok {
+			pid, err := strconv.Atoi(strings.TrimSpace(value))
+			return pid, err == nil && pid > 0
+		}
+	}
+	return 0, false
 }
 
 // run serves fn until it returns; c, when set, closes with the supervisor.

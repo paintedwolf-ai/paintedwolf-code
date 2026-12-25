@@ -112,11 +112,13 @@ type Service struct {
 	parent func(pid int) (int, bool)
 	// hidden reports a process whose descent the host keeps from the walk.
 	hidden func(pid int) bool
+	// helpers are the sandbox's own processes beside the session's programs.
+	helpers func(session string) []lineage.ProcessIdentity
 }
 
 // New returns the service over this host.
 func New() *Service {
-	return &Service{listeners: lineage.Listeners, launches: lineage.SessionLaunches, list: listPIDs, inspect: inspect, parent: parentOf, hidden: lineage.DescentHidden}
+	return &Service{listeners: lineage.Listeners, launches: lineage.SessionLaunches, list: listPIDs, inspect: inspect, parent: parentOf, hidden: lineage.DescentHidden, helpers: lineage.SessionHelpers}
 }
 
 func (s *Service) owns(session string, pid int) error {
