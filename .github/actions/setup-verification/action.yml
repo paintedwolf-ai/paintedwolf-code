@@ -16,7 +16,10 @@ inputs:
     description: Shared offline inputs by default. Script suite lanes request verification for Python environments.
     default: go-tests
   runtime-engines:
-    description: Provision Git and OCR engines used by host behavior checks
+    description: Provision the pinned Git engine used by host behavior checks
+    default: 'true'
+  ocr-engine:
+    description: Provision the pinned text recognition engine used by OCR behavior checks on Linux
     default: 'true'
   notices:
     description: Restore tools for the lane's explicit licenses:notices check
@@ -67,6 +70,9 @@ outputs:
   opengrep-cache-hit:
     description: Exact native cache lookup result
     value: ${{ steps.opengrep.outputs.cache-hit }}
+  ocrengine-cache-hit:
+    description: Exact native cache lookup result
+    value: ${{ steps.ocrengine.outputs.cache-hit }}
   bun-cache-hit:
     description: Exact native cache lookup result
     value: ${{ steps.bun.outputs.cache-hit }}
@@ -265,10 +271,13 @@ runs:
       run: ./task gitengine:fetch
 
     # Text recognition tests resolve the pinned engine from engine-root on Linux.
-    - name: Fetch pinned text recognition engine
-      if: inputs.lookup-only != 'true' && (runner.os == 'Linux' && inputs.setup != 'frontend' && inputs.runtime-engines == 'true')
-      shell: bash
-      run: bash scripts/ocrengine-fetch.sh
+    - name: Set up pinned text recognition engine
+      id: ocrengine
+      if: runner.os == 'Linux' && inputs.setup != 'frontend' && (inputs.lookup-only == 'true' || inputs.ocr-engine == 'true')
+      uses: ./.github/actions/setup-ocrengine
+      with:
+        lookup-only: ${{ inputs.lookup-only }}
+        save: ${{ inputs.save-caches }}
 
     - name: Restore pinned frontend packages
       id: bun

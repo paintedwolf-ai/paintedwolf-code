@@ -161,6 +161,15 @@ class ProvisionTests(unittest.TestCase):
             planned = rows("nightly")
         self.assertEqual({name for name, row in planned.items() if not row["runtime_engines"]}, {"native"})
 
+    def test_ocr_engine_provision_is_limited_to_lanes_running_ocr_targets(self):
+        from verification_tests.ci.fixture_plan import live
+        fast = rows("fast")
+        nightly = rows("nightly")
+        self.assertTrue(fast[live(phase="admission-tests")]["ocr_engine"])
+        self.assertTrue(nightly[live(runs="test:full")]["ocr_engine"])
+        for target in ("validate:workflows", "test:confine:linux", "nix:check", "licenses:notices"):
+            self.assertFalse(nightly[live(runs=target)]["ocr_engine"], target)
+
     def test_analysis_restores_exactly_the_tool_sets_its_targets_use(self):
         provisions = {"analysis_lint": {"targets": {"lint:fast": []}},
                       "analysis_vulnerabilities": {"targets": {"lint:vuln": []}}}

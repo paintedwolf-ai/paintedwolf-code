@@ -46,6 +46,55 @@ class CachePayloadTests(unittest.TestCase):
             self.assertEqual(prefixes["ubuntu24", "20261101.1"], prefixes["ubuntu24", "20261102.1"], family)
             self.assertNotEqual(prefixes["ubuntu24", "20261101.1"], prefixes["ubuntu26", "20261101.1"], family)
 
+    def test_ocr_engine_cache_key_binds_platform_and_pin_digest(self):
+        import hashlib
+        import shutil
+        import yaml
+        root = Path(__file__).resolve().parents[3]
+        action = yaml.safe_load((root / ".github/actions/setup-ocrengine/action.yml").read_text())
+        identity = next(step for step in action["runs"]["steps"] if step.get("id") == "identity")
+        pin_rel = Path("lycaon/config/runtime/ocrengine/pin.yaml")
+
+        def run_identity(workspace, arch="X64"):
+            output = workspace / "github-output"
+            env_file = workspace / "github-env"
+            result = subprocess.run(
+                ["bash", "-e", "-c", identity["run"]],
+                cwd=workspace,
+                text=True,
+                capture_output=True,
+                check=False,
+                env={**os.environ, "RUNNER_OS": "Linux", "RUNNER_ARCH": arch,
+                     "GITHUB_WORKSPACE": str(workspace), "GITHUB_OUTPUT": str(output),
+                     "GITHUB_ENV": str(env_file), "OCRENGINE_CACHE_DIR": ""},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            exported = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+            return outputs, exported
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            (workspace / "scripts").mkdir()
+            shutil.copyfile(root / "scripts/artifact_paths.py", workspace / "scripts/artifact_paths.py")
+            (workspace / pin_rel).parent.mkdir(parents=True)
+            original = (root / pin_rel).read_bytes()
+            (workspace / pin_rel).write_bytes(original)
+            first_out, first_env = run_identity(workspace)
+            expected_sha = hashlib.sha256(original).hexdigest()
+            self.assertEqual(first_out["cache-key"], f"ocrengine-Linux-X64-{expected_sha}")
+            self.assertEqual(first_env["OCRENGINE_CACHE_DIR"], first_out["cache-directory"])
+
+            arm_out, _ = run_identity(workspace, arch="ARM64")
+            self.assertNotEqual(arm_out["cache-key"], first_out["cache-key"])
+
+            (workspace / pin_rel).write_bytes(original + b"\n# changed\n")
+            mutated_out, _ = run_identity(workspace)
+            self.assertNotEqual(mutated_out["cache-key"], first_out["cache-key"])
+
+        build_caches = (root / ".github/workflows/build-caches.yml").read_text()
+        self.assertIn("steps.probe.outputs.ocrengine-cache-hit", build_caches)
+
     def test_all_exact_hits_skip_preparation_on_push(self):
         records = {name: dict(active=True, hit="true") for name in ("go", "rust", "analysis")}
         records["release"] = dict(active=False, hit="")

@@ -1,0 +1,50 @@
+name: Set up pinned text recognition engine
+description: Restore or stage the pinned, verified OCR engine and trained language models
+inputs:
+  lookup-only:
+    description: Check the pinned cache identity without staging the engine
+    default: 'false'
+  save:
+    description: Save a staged engine (main only); every other run restores without saving
+    default: 'false'
+outputs:
+  cache-hit:
+    description: Whether the exact pinned OCR engine cache exists
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Read OCR engine cache identity
+      id: identity
+      shell: bash
+      run: |
+        set -euo pipefail
+        CACHE_DIR="${OCRENGINE_CACHE_DIR:-$(python3 scripts/artifact_paths.py bin "${GITHUB_WORKSPACE}")/ocrengine}"
+        case "${CACHE_DIR}" in
+          /*) ;;
+          *) CACHE_DIR="${GITHUB_WORKSPACE}/${CACHE_DIR}" ;;
+        esac
+        PIN_SHA="$(shasum -a 256 lycaon/config/runtime/ocrengine/pin.yaml | awk '{print $1}')"
+        printf 'cache-directory=%s\n' "${CACHE_DIR}" >> "${GITHUB_OUTPUT}"
+        printf 'cache-key=ocrengine-%s-%s-%s\n' "${RUNNER_OS}" "${RUNNER_ARCH}" "${PIN_SHA}" >> "${GITHUB_OUTPUT}"
+        printf 'OCRENGINE_CACHE_DIR=%s\n' "${CACHE_DIR}" >> "${GITHUB_ENV}"
+
+    - name: Restore OCR engine cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.identity.outputs.cache-directory }}
+        key: ${{ steps.identity.outputs.cache-key }}
+        lookup-only: ${{ inputs.lookup-only == 'true' }}
+
+    - name: Stage and verify pinned OCR engine
+      if: inputs.lookup-only != 'true'
+      shell: bash
+      run: bash scripts/ocrengine-fetch.sh
+
+    - name: Cache verified OCR engine
+      if: inputs.lookup-only != 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.identity.outputs.cache-directory }}
+        key: ${{ steps.identity.outputs.cache-key }}

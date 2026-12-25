@@ -90,6 +90,7 @@ jobs:
              "Notices tools":{"active":true,"hit":"${{ steps.probe.outputs.notices-cache-hit }}"},
              "Bun packages":{"active":true,"hit":"${{ steps.probe.outputs.bun-cache-hit }}"},
              "OpenGrep":{"active":true,"hit":"${{ steps.probe.outputs.opengrep-cache-hit }}"},
+             "OCR engine":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.ocrengine-cache-hit }}"},
              "Release Rust":{"active":${{ runner.os == 'macOS' }},"hit":"${{ steps.probe-release.outputs.cache-hit }}"},
              "WebKitGTK images":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe-images.outputs.cache-hit }}"},
              "Native package archives":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.native-cache-hit }}"}}
