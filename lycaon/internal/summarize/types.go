@@ -84,6 +84,7 @@ type PackIdentity struct {
 	Parses        *bool
 	Errors        []string // bounded syntax diags
 	ErrorKind     string   // ErrorKindUnexpected | ErrorKindIncomplete (parse-flagged only)
+	FaultLine     int      // first line that could not be read, in any language, or 0
 	LogDigest     string
 	ImportPath    string
 }
@@ -198,6 +199,7 @@ type DefinitionItem struct {
 	Parses        *bool
 	Errors        []string
 	ErrorKind     string
+	FaultLine     int
 	LogDigest     string
 	ImportPath    string
 	// Structured root identity of RelPath; empty when no root identity is available.
@@ -282,6 +284,7 @@ type StructureCandidate struct {
 	Parses        *bool
 	Errors        []string
 	ErrorKind     string
+	FaultLine     int
 	LogDigest     string
 	// Structured root identity of RelPath; empty when no root identity is available.
 	RootID     string

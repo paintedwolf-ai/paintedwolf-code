@@ -89,6 +89,7 @@ func (g *summarySources) structureFromContent(ctx context.Context, display, root
 		RootID:        rootID,
 		ScopeRel:      scopeRel,
 		Parses:        outline.Parses,
+		FaultLine:     outline.FaultLine,
 	}
 	if outline.TotalLines > 0 {
 		sc.LineCount = outline.TotalLines
@@ -200,6 +201,9 @@ func (g *summarySources) structureFromStream(ctx context.Context, abs, display, 
 		g.noteParseFailure(display, "source chunk", outline.ParseFailure)
 		if outline.Parses != nil && !*outline.Parses {
 			sc.Parses = outline.Parses
+		}
+		if sc.FaultLine == 0 && outline.FaultLine > 0 {
+			sc.FaultLine = startLine + outline.FaultLine - 1
 		}
 		if sc.Language == "" {
 			sc.Language = outline.Language

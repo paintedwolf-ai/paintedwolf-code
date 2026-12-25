@@ -1,12 +1,15 @@
 package repomap
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestMarkdownDefinitionBlockMatrix(t *testing.T) {
@@ -54,6 +57,46 @@ func TestMarkdownDefinitionsHandleProseAndTables(t *testing.T) {
 	}
 }
 
+// endingContext ends when it has been asked a number of times.
+type endingContext struct {
+	context.Context
+	asked, last int
+}
+
+func (c *endingContext) Err() error {
+	c.asked++
+	if c.asked > c.last {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A document is read no further when the time for it is over, wherever in a
+// line that is, and what was read of it is never an answer.
+func TestADocumentIsLeftWhenItsTimeIsOver(t *testing.T) {
+	markdown := grammars.DetectLanguageByName("markdown")
+	for _, unit := range []string{"> ", ">", "- ", "1. ", "> - ", "line\n", "| a | b |\n", "# heading\n", "```\n", "[a]: b\n", "    code\n"} {
+		src := []byte("# first\n\n" + strings.Repeat(unit, 400))
+		whole := &endingContext{Context: t.Context(), last: math.MaxInt}
+		if got := defaultTaggerCache.tag(whole, *markdown, src); got.failure != nil || len(got.facts.Tags) == 0 {
+			t.Fatalf("%q: %v, %d headings", unit, got.failure, len(got.facts.Tags))
+		}
+		if whole.asked < 400 {
+			t.Errorf("%q: asked %d times whether to go on", unit, whole.asked)
+		}
+		for last := range 60 {
+			ctx := &endingContext{Context: t.Context(), last: last}
+			got := defaultTaggerCache.tag(ctx, *markdown, src)
+			if got.failure == nil || got.failure.Reason != tsparse.ReasonCanceled || got.failure.Final() || len(got.facts.Tags) != 0 {
+				t.Errorf("%q: ended after %d: %v, %d headings", unit, last, got.failure, len(got.facts.Tags))
+			}
+			if ctx.asked > last+20 {
+				t.Errorf("%q: asked %d times more after the end", unit, ctx.asked-last)
+			}
+		}
+	}
+}
+
 func FuzzMarkdownDefinitionRanges(f *testing.F) {
 	for _, seed := range []string{"# Heading\n", "> ## café 🐺\r\n", "first\nsecond\n===\n", "````\n# hidden\n````\n", "\x00\xff\n# after bytes\n", "# \v", "# \f"} {
 		f.Add(seed)
@@ -64,7 +107,7 @@ func FuzzMarkdownDefinitionRanges(f *testing.F) {
 		}
 		src := []byte(source)
 		previousEnd := 0
-		parsed := markdownTags(src)
+		parsed := markdownTags(t.Context(), src)
 		if parsed.failure != nil {
 			testutil.FailErr(t, "parse bounded Markdown input", parsed.failure)
 		}

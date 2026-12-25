@@ -177,7 +177,7 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		return tagParseResult{failure: failure}
 	}
 	if entry.Name == "markdown" {
-		parsed := markdownTags(src)
+		parsed := markdownTags(ctx, src)
 		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 			return tagParseResult{failure: failure}
 		}

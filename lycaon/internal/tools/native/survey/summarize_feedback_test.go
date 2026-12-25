@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
 func TestSummarizeErrorKind(t *testing.T) {
@@ -58,6 +59,40 @@ func TestBuildSummarizeResponseSurfacesFeedbackFields(t *testing.T) {
 	for _, diagnostic := range []string{"parse_health", "errors", "parses", "error_kind"} {
 		if strings.Contains(string(raw), "\""+diagnostic+"\"") {
 			t.Fatalf("parser diagnostic leaked: %s", raw)
+		}
+	}
+}
+
+// A briefing says of each source what the outline says of it, also when the
+// source is read in pieces.
+func TestBriefingNamesASourceReadInPart(t *testing.T) {
+	for path, text := range map[string]string{
+		"a.go":     "package a\n\nfunc lost(a, = b) {}\n",
+		"a.sql":    "CREATE TABLE kept (y INT);\n\nCREATE TABLE (y INT);\n",
+		"A.vue":    "<template><p>x</p></template>\n\n<script lang=\"coffee\">go = -> 1</script>\n",
+		"whole.go": "package a\n\nfunc Kept() {}\n",
+	} {
+		outline, err := fileoutline.BuildContent(t.Context(), path, []byte(text), 0)
+		testutil.FailErr(t, "outline", err)
+		if (outline.ReadInPart() == "") != (path == "whole.go") {
+			t.Errorf("%s: the outline says %q", path, outline.ReadInPart())
+		}
+		for _, pieces := range []bool{false, true} {
+			dir := t.TempDir()
+			writeFile(t, dir, path, strings.Repeat("\n", 200)+text)
+			tool := testSummarizeTool(t, dir)
+			if pieces {
+				tool.Caps.Gather.FileChunkBytes = 200
+			}
+			resp, _, err := tool.Summarize(t.Context(), SummarizeRequest{Path: path}, nativefixture.Context(dir))
+			testutil.FailErr(t, "brief", err)
+			want := ""
+			if outline.FaultLine > 0 {
+				want = fileoutline.ReadInPart(200 + outline.FaultLine)
+			}
+			if len(resp.Pack.Identity) != 1 || resp.Pack.Identity[0].Partial != want {
+				t.Errorf("%s, in pieces %t: %+v, want %q", path, pieces, resp.Pack.Identity, want)
+			}
 		}
 	}
 }

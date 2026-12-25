@@ -61,6 +61,7 @@ type summarizePackIdentity struct {
 	LineCount     int    `json:"line_count,omitempty"`
 	Language      string `json:"language,omitempty"`
 	OutlineSource string `json:"outline_source,omitempty"`
+	Partial       string `json:"partial,omitempty"`
 	ImportPath    string `json:"import_path,omitempty"`
 	LogDigest     string `json:"log_digest,omitempty"`
 }
@@ -405,7 +406,8 @@ func estimateWireEnvelopeTokens(caps summarize.Caps) int {
 	return caps.EstimateTokens(string(raw))
 }
 
-// packWire exposes source material; parser diagnostics stay host-side.
+// packWire exposes source material and where it was read in part. Parser
+// diagnostics stay host-side.
 func packWire(pack summarize.ContextPack) summarizePack {
 	out := summarizePack{}
 	for _, id := range pack.Identity {
@@ -413,6 +415,7 @@ func packWire(pack summarize.ContextPack) summarizePack {
 			Path: id.Path, Kind: id.Kind, LineCount: id.LineCount,
 			Language:      id.Language,
 			OutlineSource: id.OutlineSource, ImportPath: id.ImportPath,
+			Partial:   fileoutline.ReadInPart(id.FaultLine),
 			LogDigest: id.LogDigest,
 		})
 	}

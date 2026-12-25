@@ -16,7 +16,7 @@ func correctedHTML(ctx context.Context, src []byte) []byte {
 		switch {
 		case out[i] == '>':
 			inTag = false
-		case out[i] == '&' && !inTag && len(rest) > 1 && htmlSpace(rest[1]):
+		case out[i] == '&' && !inTag && !startsReference(rest):
 			out[i] = 'x'
 		case out[i] != '<' || len(rest) < 2:
 		case rest[1] == '?' || bytes.HasPrefix(rest, []byte("<!--")) || rawHTML(rest) != nil:
@@ -34,6 +34,15 @@ func correctedHTML(ctx context.Context, src []byte) []byte {
 		}
 	}
 	return out
+}
+
+// startsReference reports whether the & that starts text is the start of a
+// character reference. Any other stands for itself.
+func startsReference(text []byte) bool {
+	if len(text) > 2 && text[1] == '#' {
+		return text[2] == 'x' || text[2] == 'X' || '0' <= text[2] && text[2] <= '9'
+	}
+	return len(text) > 1 && ('a' <= text[1]|0x20 && text[1]|0x20 <= 'z')
 }
 
 // closedHTML is the length of the instruction, comment or raw element at the

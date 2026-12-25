@@ -121,6 +121,9 @@ script is read once with its own grammar, so it lists the same as a file of its
 own. A script that is malformed, in an unsupported language or past a limit of the
 parser marks the file as read in part and leaves the rest of it.
 
+Markdown is read for its headings with the parser that renders reports, inside
+the same time limit as every other file.
+
 ## Package registries
 
 [`package-registries.yaml`](../lycaon/config/packs/painted-wolf/security/host/package-registries.yaml)

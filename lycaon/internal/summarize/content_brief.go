@@ -28,6 +28,7 @@ func BriefContent(ctx context.Context, input ContentInput, caps Caps) (Result, e
 		Language:      outline.Language,
 		OutlineSource: outline.Source,
 		Parses:        outline.Parses,
+		FaultLine:     outline.FaultLine,
 	}
 	if structure.LineCount <= 0 {
 		structure.LineCount = strings.Count(input.Content, "\n") + 1
