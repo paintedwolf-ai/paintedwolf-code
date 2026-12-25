@@ -447,7 +447,7 @@ describe("FocusedSessionList", () => {
     flush();
     fireEvent.click(screen.getByTestId("session-menu-export-md"));
     flush();
-    expect(exportSessionTranscript).toHaveBeenCalledWith(client, "s1", "md");
+    expect(exportSessionTranscript).toHaveBeenCalledWith(client, "s1", "md", "p1");
   });
 
   it("groups pinned chats above the rest, in pin order", () => {

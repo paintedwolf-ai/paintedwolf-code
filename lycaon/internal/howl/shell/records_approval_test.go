@@ -35,7 +35,7 @@ func (f *approvalFixture) invocation(asksOn string, args ...string) shell.Invoca
 			r.AskKinds = map[recordrelations.Kind]bool{recordrelations.ReviewKind: true}
 			r.AdmitAsk = func(ctx context.Context, _ []recordrelations.Kind, _ []recordrelations.Name) error {
 				f.asked++
-				// Only a statement's time limits these contexts.
+				// Statement time is the only deadline these tests have.
 				_, timed := ctx.Deadline()
 				f.inTime = f.inTime || timed
 				return f.answer
@@ -100,65 +100,49 @@ func TestRecordsApprovalIsRequestedOutsideStatementTime(t *testing.T) {
 	}
 }
 
-// approvalReads are the two ways a guest program runs SQL on its connection.
-var approvalReads = map[string]func(*shell.Reader, string) error{
-	"execute": func(r *shell.Reader, text string) error {
-		cur, err := r.Execute(text, shell.Parameters{})
-		if err != nil {
-			return err
-		}
-		return cur.Close()
-	},
-	"prepared": func(r *shell.Reader, text string) error {
-		stmt, err := r.Prepare(text)
-		if err != nil {
-			return err
-		}
-		cur, err := stmt.Execute(shell.Parameters{})
-		if err != nil {
-			return err
-		}
-		return cur.Close()
-	},
+func runReader(r *shell.Reader, text string) error {
+	cur, err := r.Execute(text, shell.Parameters{})
+	if err != nil {
+		return err
+	}
+	return cur.Close()
 }
 
 func TestReaderRecordsApproval(t *testing.T) {
 	const read = "SELECT run_id FROM review_runs"
-	for name, run := range approvalReads {
-		t.Run(name, func(t *testing.T) {
-			f := &approvalFixture{answer: errors.New("the request expired")}
-			r, err := shell.OpenReader(t.Context(), f.invocation("records.db", "records.db"))
-			testutil.FailErr(t, "open reader", err)
-			defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
+	t.Run("answered", func(t *testing.T) {
+		f := &approvalFixture{answer: errors.New("the request expired")}
+		r, err := shell.OpenReader(t.Context(), f.invocation("records.db", "records.db"))
+		testutil.FailErr(t, "open reader", err)
+		defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
 
-			// An open transaction holds locks, so nothing is asked in it.
-			testutil.FailErr(t, "begin", run(r, "BEGIN"))
-			if reason := approvalReason(t, run(r, read)); reason != recordrelations.ApprovalInTransaction || f.asked != 0 {
-				t.Fatalf("inside a transaction: reason %q, asked %d", reason, f.asked)
-			}
-			testutil.FailErr(t, "roll back", r.Rollback())
+		// An open transaction holds locks, so nothing is asked in it.
+		testutil.FailErr(t, "begin", runReader(r, "BEGIN"))
+		if reason := approvalReason(t, runReader(r, read)); reason != recordrelations.ApprovalInTransaction || f.asked != 0 {
+			t.Fatalf("inside a transaction: reason %q, asked %d", reason, f.asked)
+		}
+		testutil.FailErr(t, "roll back", r.Rollback())
 
-			// No answer is not a refusal: the next read asks again.
-			if reason := approvalReason(t, run(r, read)); reason != recordrelations.ApprovalUnanswered || f.asked != 1 {
-				t.Fatalf("no answer: reason %q, asked %d", reason, f.asked)
-			}
-			f.answer = nil
-			testutil.FailErr(t, "approved read", run(r, read))
-			testutil.FailErr(t, "begin", run(r, "BEGIN"))
-			testutil.FailErr(t, "approved read inside a transaction", run(r, read))
-			testutil.FailErr(t, "roll back", r.Rollback())
-			if f.asked != 2 || f.inTime {
-				t.Fatalf("approved: asked %d, inside statement time %t", f.asked, f.inTime)
-			}
-		})
-	}
+		// No answer is not a refusal: the next read asks again.
+		if reason := approvalReason(t, runReader(r, read)); reason != recordrelations.ApprovalUnanswered || f.asked != 1 {
+			t.Fatalf("no answer: reason %q, asked %d", reason, f.asked)
+		}
+		f.answer = nil
+		testutil.FailErr(t, "approved read", runReader(r, read))
+		testutil.FailErr(t, "begin", runReader(r, "BEGIN"))
+		testutil.FailErr(t, "approved read inside a transaction", runReader(r, read))
+		testutil.FailErr(t, "roll back", r.Rollback())
+		if f.asked != 2 || f.inTime {
+			t.Fatalf("approved: asked %d, inside statement time %t", f.asked, f.inTime)
+		}
+	})
 	t.Run("denied", func(t *testing.T) {
 		f := &approvalFixture{answer: recordrelations.ErrAskDenied}
 		r, err := shell.OpenReader(t.Context(), f.invocation("records.db", "records.db"))
 		testutil.FailErr(t, "open reader", err)
 		defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
 		for range 2 {
-			if reason := approvalReason(t, approvalReads["execute"](r, read)); reason != recordrelations.ApprovalDenied {
+			if reason := approvalReason(t, runReader(r, read)); reason != recordrelations.ApprovalDenied {
 				t.Fatalf("denied read reason = %q", reason)
 			}
 		}

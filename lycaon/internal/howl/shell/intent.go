@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,158 +119,10 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	return nil
 }
 
-const hostRequestOutboxPrefix = "hostreq:"
-
-type outboxScalarValue struct {
-	Kind  string  `json:"k"`
-	Text  string  `json:"s,omitempty"`
-	Int   int64   `json:"i,omitempty"`
-	Float float64 `json:"f,omitempty"`
-	Bool  bool    `json:"b,omitempty"`
-	Bytes *[]byte `json:"y,omitempty"`
-}
-
-type hostRequestOutboxItem struct {
-	Table   string                       `json:"table"`
-	Columns []string                     `json:"columns"`
-	Payload map[string]outboxScalarValue `json:"payload"`
-}
-
-type hostRequestOutboxEnvelope struct {
-	RootID      string                  `json:"root_id"`
-	OperationID string                  `json:"operation_id"`
-	Ordinal     int                     `json:"ordinal"`
-	Requests    []hostRequestOutboxItem `json:"requests"`
-}
-
-func encodeOutboxScalar(v any) (outboxScalarValue, error) {
-	switch x := v.(type) {
-	case nil:
-		return outboxScalarValue{Kind: "null"}, nil
-	case string:
-		if !utf8.ValidString(x) {
-			return outboxScalarValue{}, errors.New("invalid utf-8 host request scalar")
-		}
-		return outboxScalarValue{Kind: "text", Text: x}, nil
-	case bool:
-		return outboxScalarValue{Kind: "bool", Bool: x}, nil
-	case int64:
-		return outboxScalarValue{Kind: "int", Int: x}, nil
-	case float64:
-		return outboxScalarValue{Kind: "float", Float: x}, nil
-	case []byte:
-		if x == nil {
-			return outboxScalarValue{Kind: "null"}, nil
-		}
-		cp := make([]byte, len(x))
-		copy(cp, x)
-		return outboxScalarValue{Kind: "blob", Bytes: &cp}, nil
-	default:
-		return outboxScalarValue{}, errors.New("unsupported host request scalar")
-	}
-}
-
-func decodeOutboxScalar(v outboxScalarValue) (any, error) {
-	switch v.Kind {
-	case "null":
-		return nil, nil
-	case "text":
-		if !utf8.ValidString(v.Text) {
-			return nil, errors.New("invalid utf-8 host request outbox scalar")
-		}
-		return v.Text, nil
-	case "bool":
-		return v.Bool, nil
-	case "int":
-		return v.Int, nil
-	case "float":
-		return v.Float, nil
-	case "blob":
-		if v.Bytes == nil {
-			return nil, errors.New("missing blob bytes in host request outbox")
-		}
-		cp := make([]byte, len(*v.Bytes))
-		copy(cp, *v.Bytes)
-		return cp, nil
-	default:
-		return nil, errors.New("invalid host request outbox scalar")
-	}
-}
-
-func encodeHostRequestOutbox(rootID, opID string, ordinal int, reqs []HostRequest) (string, []byte, error) {
-	items := make([]hostRequestOutboxItem, 0, len(reqs))
-	for _, r := range reqs {
-		frozen, ok := freezeHostRequest(r)
-		if !ok {
-			return "", nil, errors.New("invalid host request for outbox")
-		}
-		encPayload := make(map[string]outboxScalarValue, len(frozen.Payload))
-		for k, v := range frozen.Payload {
-			sv, err := encodeOutboxScalar(v)
-			if err != nil {
-				return "", nil, err
-			}
-			encPayload[k] = sv
-		}
-		items = append(items, hostRequestOutboxItem{
-			Table:   frozen.Table,
-			Columns: frozen.Columns,
-			Payload: encPayload,
-		})
-	}
-	env := hostRequestOutboxEnvelope{
-		RootID:      rootID,
-		OperationID: opID,
-		Ordinal:     ordinal,
-		Requests:    items,
-	}
-	payload, err := json.Marshal(env)
-	if err != nil {
-		return "", nil, err
-	}
-	sum := sha256.Sum256(payload)
-	return hostRequestOutboxPrefix + hex.EncodeToString(sum[:]), payload, nil
-}
-
-func decodeHostRequestOutbox(id, raw, wantRoot string) (string, []HostRequest, error) {
-	var env hostRequestOutboxEnvelope
-	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.RootID != wantRoot || env.OperationID == "" || env.Ordinal <= 0 || len(env.Requests) == 0 {
-		return "", nil, errors.New("invalid pending host request")
-	}
-	reqs := make([]HostRequest, 0, len(env.Requests))
-	for i, item := range env.Requests {
-		payload := make(map[string]any, len(item.Payload))
-		for k, sv := range item.Payload {
-			v, err := decodeOutboxScalar(sv)
-			if err != nil {
-				return "", nil, err
-			}
-			payload[k] = v
-		}
-		reqs = append(reqs, HostRequest{
-			ID:      fmt.Sprintf("%s#%d", id, i),
-			Table:   item.Table,
-			Columns: item.Columns,
-			Payload: payload,
-		})
-	}
-	expectedID, canonical, err := encodeHostRequestOutbox(env.RootID, env.OperationID, env.Ordinal, reqs)
-	if err != nil || expectedID != id || !bytes.Equal(canonical, []byte(raw)) {
-		return "", nil, errors.New("invalid pending host request identity")
-	}
-	return env.OperationID, reqs, nil
-}
-
-type heldRequests struct {
-	id, operation string
-	requests      []HostRequest
-}
-
 // outbox is what a database's committed requests still wait for. A row whose
 // content does not match its identity asks for nothing that can be carried out.
 type outbox struct {
 	previews []relation.Intent
-	hosts    []heldRequests
 	invalid  []string
 }
 
@@ -290,12 +140,7 @@ func (s *workspaceStore) loadOutbox(ctx context.Context) (held outbox, err error
 		if err := rows.Scan(&id, &payload); err != nil {
 			return held, err
 		}
-		if strings.HasPrefix(id, hostRequestOutboxPrefix) {
-			if operation, requests, err := decodeHostRequestOutbox(id, payload, root); err == nil {
-				held.hosts = append(held.hosts, heldRequests{id, operation, requests})
-				continue
-			}
-		} else if intent, ok := decodePreviewOutbox(id, payload, root); ok {
+		if intent, ok := decodePreviewOutbox(id, payload, root); ok {
 			held.previews = append(held.previews, intent)
 			continue
 		}
@@ -316,10 +161,10 @@ func decodePreviewOutbox(id, payload, root string) (relation.Intent, bool) {
 
 // deliverIntents hands committed requests to the host, after a commit and on a
 // writable open. A crash before the row is removed is safe, because the host
-// deduplicates by PlanID or HostRequest.ID. A request that cannot be settled
+// deduplicates by PlanID. A request that cannot be settled
 // yet stays for the next time. Only the operation that made it is told.
 func (s *workspaceStore) deliverIntents(ctx context.Context) error {
-	if s.policy.ReadOnly {
+	if s.policy.ReadOnly || s.in.Previews == nil {
 		return nil
 	}
 	held, err := s.loadOutbox(ctx)
@@ -328,37 +173,21 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	}
 	done := held.invalid
 	var own []error
-	settle := func(id, operation string, err error) {
-		if err == nil {
-			done = append(done, id)
-		} else if operation == s.in.OperationID {
-			own = append(own, err)
-		}
-	}
-	if s.in.Previews != nil && len(held.previews) != 0 {
+	if len(held.previews) != 0 {
 		current := s.leases["main"].Validate(ctx)
 		var waiting map[string]error
 		if current == nil {
 			waiting = s.in.Previews.Enqueue(ctx, held.previews)
 		}
 		for _, intent := range held.previews {
-			settle(intent.PlanID, intent.OperationID, cmp.Or(current, waiting[intent.PlanID]))
+			if err := cmp.Or(current, waiting[intent.PlanID]); err == nil {
+				done = append(done, intent.PlanID)
+			} else if intent.OperationID == s.in.OperationID {
+				own = append(own, err)
+			}
 		}
 	}
-	for _, request := range held.hosts {
-		settle(request.id, request.operation, s.applyHostRequests(ctx, request.requests))
-	}
 	return errors.Join(errors.Join(own...), s.clearOutbox(ctx, done))
-}
-
-func (s *workspaceStore) applyHostRequests(ctx context.Context, requests []HostRequest) error {
-	if s.in.ApplyRequests == nil {
-		return fail(Admission, "host request owner unavailable")
-	}
-	if err := s.leases["main"].Validate(ctx); err != nil {
-		return err
-	}
-	return s.in.ApplyRequests(ctx, cloneHostRequests(requests))
 }
 
 // clearOutbox removes what the host took over. A row left behind is offered

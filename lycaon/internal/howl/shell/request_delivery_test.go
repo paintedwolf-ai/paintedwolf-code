@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"context"
-	"errors"
 	"os"
 	"testing"
 
@@ -47,17 +45,6 @@ func TestWaitingRequestBlocksNobodyElse(t *testing.T) {
 	if err == nil || len(r.Commits) != 1 {
 		t.Fatalf("maker was not told: %+v %v", r, err)
 	}
-	reader, err := OpenSession(t.Context(), requestInvocation(h, nil, "python"), false)
-	testutil.FailErr(t, "open connection", err)
-	testutil.FailErr(t, "stage", reader.Close())
-	hostRequest := requestInvocation(h, nil, "host")
-	hostRequest.ApplyRequests = func(context.Context, []HostRequest) error { return errors.New("host store closed") }
-	reader, err = OpenSession(t.Context(), hostRequest, false)
-	testutil.FailErr(t, "open connection", err)
-	if err := reader.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "a"}}); err == nil {
-		t.Fatal("maker was not told")
-	}
-	testutil.FailErr(t, "close", reader.Close())
 	for _, previews := range []*queue{q, nil} {
 		r, err := Run(t.Context(), requestInvocation(h, previews, "unrelated", "CREATE TABLE IF NOT EXISTS later(n); SELECT 1;"))
 		if Kind(err) != "" && Kind(err) != AlreadyPublished || len(r.Commits) == 0 {
@@ -83,31 +70,14 @@ func invokePreviews(t *testing.T, h *testHost, q *queue, text string) {
 // A process that dies between the commit and the delivery loses no request.
 // The next writable open delivers it, once.
 func TestRequestSurvivesDeathBeforeDelivery(t *testing.T) {
-	kinds := map[string]func(t *testing.T, in Invocation) error{
-		"rename": func(t *testing.T, in Invocation) error {
-			in.Args = append(in.Args, makeRename)
-			_, err := Run(t.Context(), in)
-			return err
-		},
-		"retarget": func(t *testing.T, in Invocation) error {
-			in.Args = append(in.Args, "INSERT INTO retarget_requests VALUES('pinned','a','b','c')")
-			_, err := Run(t.Context(), in)
-			return err
-		},
-		"host": func(t *testing.T, in Invocation) error {
-			r, err := OpenSession(t.Context(), in, false)
-			if err != nil {
-				return err
-			}
-			return errors.Join(r.StageHostRequest(HostRequest{Table: "plan", Columns: []string{"label"}, Payload: map[string]any{"label": "a"}}), r.Close())
-		},
+	kinds := map[string]string{
+		"rename":   makeRename,
+		"retarget": "INSERT INTO retarget_requests VALUES('pinned','a','b','c')",
 	}
-	unreached := func(context.Context, []HostRequest) error { return errors.New("delivered by the dead process") }
 	if kind := childPhase(); kind != "" {
 		h := openChildHost(t)
 		h.facts = graphHost(t).facts
-		in := requestInvocation(h, &queue{plans: map[string]relation.Intent{}}, "maker")
-		in.ApplyRequests = unreached
+		in := requestInvocation(h, &queue{plans: map[string]relation.Intent{}}, "maker", kinds[kind])
 		in.Broker = publicationProbe{h, func(_ string, _ int64, commit func() error) error {
 			if err := commit(); err != nil {
 				return err
@@ -115,21 +85,19 @@ func TestRequestSurvivesDeathBeforeDelivery(t *testing.T) {
 			os.Exit(interruptAfter)
 			return nil
 		}}
-		t.Fatal("commit not reached", kinds[kind](t, in))
+		_, err := Run(t.Context(), in)
+		t.Fatal("commit not reached", err)
 	}
 	for kind := range kinds {
 		t.Run(kind, func(t *testing.T) {
 			h := graphHost(t)
 			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE seeded(n)")
 			publicationChild(t, h, kind, interruptAfter)
-			q, applied := &queue{plans: map[string]relation.Intent{}}, 0
+			q := &queue{plans: map[string]relation.Intent{}}
 			for range 3 {
-				in := requestInvocation(h, q, "", "SELECT 1")
-				in.ApplyRequests = func(_ context.Context, requests []HostRequest) error { applied += len(requests); return nil }
-				_, err := Run(t.Context(), in)
-				testutil.FailErr(t, "open", err)
-				if q.deliveries+applied != 1 {
-					t.Fatalf("delivered %d proposals and %d host requests", q.deliveries, applied)
+				invokePreviews(t, h, q, "SELECT 1")
+				if q.deliveries != 1 {
+					t.Fatalf("delivered %d proposals", q.deliveries)
 				}
 			}
 		})

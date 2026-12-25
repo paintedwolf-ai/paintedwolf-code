@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -36,8 +37,8 @@ func Reference() string { return reference }
 // Inside the records database its relations live in main.
 const (
 	CatalogSchema = "catalog"
-	GraphModule   = "graph"
-	RecordModule  = "record"
+	GraphModule   = hardening.GraphModule
+	RecordModule  = hardening.RecordModule
 	RecordsSchema = "records"
 )
 

@@ -46,15 +46,18 @@ func (f FolderBinding) Matches(row map[string]any, profile string, standing bool
 type DatabaseCandidate struct {
 	FolderBinding
 	Operand        string
+	Records        string
 	RootGeneration int64
 	Writable       bool
 }
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
-// Operand is already quoted for the command runtime. Index marks the
-// one row that carries the discovery command.
+// Operand and Records, the chat's records database, are already quoted for
+// the command runtime. Index marks the one row that carries the discovery
+// command.
 type DatabaseClaim struct {
 	Operand         string
+	Records         string
 	Index, Writable bool
 }
 
@@ -113,10 +116,26 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
 			continue
 		}
-		row["database"] = DatabaseClaim{Operand: c.Operand, Index: first, Writable: writable && c.Writable}
+		row["database"] = DatabaseClaim{Operand: c.Operand, Records: c.Records, Index: first, Writable: writable && c.Writable}
 		first = false
 	}
 	return out
+}
+
+// RecordsOperand is the reader's quoted operand for records.db, or empty when
+// its request can open no database.
+func RecordsOperand(reader Reader) string {
+	facts, err := Vars(reader, nil)
+	if err != nil {
+		return ""
+	}
+	rows, _ := facts["workspace_roots"].([]map[string]any)
+	for _, row := range rows {
+		if claim, ok := row["database"].(DatabaseClaim); ok && claim.Records != "" {
+			return claim.Records
+		}
+	}
+	return ""
 }
 
 func clearDatabaseIdentity(row map[string]any) {

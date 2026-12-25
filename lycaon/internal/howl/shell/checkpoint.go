@@ -70,7 +70,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 		if err := s.store.acquireWriter(ctx); err != nil {
 			return err
 		}
-		if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+		if err := s.store.boundary(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
 		if err := s.store.pin(ctx); err != nil {
@@ -193,7 +193,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
-	plan, err := s.store.policy.Compile(s.store.c, text, toks)
+	plan, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 	if err != nil {
 		return err
 	}

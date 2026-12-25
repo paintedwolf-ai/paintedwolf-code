@@ -13,8 +13,8 @@ import (
 
 // TestDurablePassLifecycleAndWorkflowGateProofs exercises the real
 // FullPassStore persistence of frozen required roots, incarnations, and start
-// order across reopen/restart, and verifies project-wide proofs through the
-// real WorkflowObligation.VerifyPassProofs gate.
+// order across reopen/restart, and verifies project-wide proofs of a stored
+// pass.
 func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "passes.db")
@@ -55,7 +55,7 @@ func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 
 	// Query through real FullPassStore -> scan_current_assessment() must stay P1,
 	// scan_latest_attempt() must be P2, and P2 must preserve both frozen required roots.
-	passes, err := scanStore.FullPasses.ListPassesForRoot(ctx, "root-a")
+	passes, err := scanStore.FullPasses.ListPassesForScope(ctx, "proj-a", "root-a", "inc-a1", "/repo/a")
 	testutil.FailErr(t, "list passes for root-a", err)
 	if len(passes) != 2 || passes[0].PassID != "pass-2" || passes[0].Complete || len(passes[0].RequiredRoots) != 2 {
 		t.Fatalf("unexpected P2 after restart: %+v", passes)
@@ -64,8 +64,7 @@ func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 		t.Fatalf("unexpected P1 after restart: %+v", passes)
 	}
 
-	// Verify project-wide gate through the real WorkflowObligation.VerifyPassProofs.
-	obligation := &scanbase.WorkflowObligation{Passes: scanStore.FullPasses}
+	// Verify the project-wide gate against the stored passes.
 	resA := scanbase.ComputeResultDigest("scan_totals_for_pass", "s1|opengrep|complete|high|1")
 	resB := scanbase.ComputeResultDigest("scan_totals_for_pass", "s2|opengrep|complete|low|0")
 	mint := func(rootID, inc, op, resDigest string, complete, withheld, subtotal bool) scanbase.PassProof {
@@ -96,51 +95,51 @@ func TestDurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	}
 
 	// Valid two-root pass satisfies the real workflow obligation gate.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, expect); err != nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, proofB}, expect); err != nil {
 		t.Fatalf("valid two-root pass rejected by workflow gate: %v", err)
 	}
 
 	// Failing controls:
 	// 1. Missing root proof.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA}, expect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA}, expect); err == nil {
 		t.Fatal("control failed: gate accepted with root-b proof missing")
 	}
 	// 2. Duplicate root proof (two copies of root-a).
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofA}, expect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, proofA}, expect); err == nil {
 		t.Fatal("control failed: gate accepted duplicate root proof")
 	}
 	// 3. Substituted result digest on root-b.
 	subB := mint("root-b", "inc-b1", "scan_totals_for_pass", scanbase.ComputeResultDigest("scan_totals_for_pass", "forged"), true, false, false)
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, subB}, expect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, subB}, expect); err == nil {
 		t.Fatal("control failed: gate accepted substituted host result")
 	}
 	// 4. Withheld or partial proof.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, mint("root-b", "inc-b1", "scan_totals_for_pass", resB, true, true, true)}, expect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, mint("root-b", "inc-b1", "scan_totals_for_pass", resB, true, true, true)}, expect); err == nil {
 		t.Fatal("control failed: gate accepted withheld proof")
 	}
 	// 5. Rewound root incarnation.
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, mint("root-b", "inc-b2", "scan_totals_for_pass", resB, true, false, false)}, expect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, mint("root-b", "inc-b2", "scan_totals_for_pass", resB, true, false, false)}, expect); err == nil {
 		t.Fatal("control failed: gate accepted proof after root incarnation rewind")
 	}
 	// 6. Incomplete pass P2 cannot satisfy gate even with proofs.
-	if err := obligation.VerifyPassProofs(ctx, "pass-2", []scanbase.PassProof{proofA, proofB}, expect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[0], []scanbase.PassProof{proofA, proofB}, expect); err == nil {
 		t.Fatal("control failed: gate accepted incomplete pass P2")
 	}
 	// 7. Missing ExpectedRootResults entry for a frozen required root is rejected.
 	missingExpect := expect
 	missingExpect.ExpectedRootResults = map[string]string{"root-a": resA}
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, missingExpect); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, proofB}, missingExpect); err == nil {
 		t.Fatal("control failed: gate accepted absent ExpectedRootResults entry for root-b")
 	}
 	// 8. Missing expected operation or inventory revision is rejected.
 	noOp := expect
 	noOp.Operation = ""
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, noOp); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, proofB}, noOp); err == nil {
 		t.Fatal("control failed: gate accepted empty expected Operation")
 	}
 	noRev := expect
 	noRev.InventoryRevision = ""
-	if err := obligation.VerifyPassProofs(ctx, "pass-1", []scanbase.PassProof{proofA, proofB}, noRev); err == nil {
+	if err := scanbase.VerifyProjectWideGate(passes[1], []scanbase.PassProof{proofA, proofB}, noRev); err == nil {
 		t.Fatal("control failed: gate accepted empty expected InventoryRevision")
 	}
 }

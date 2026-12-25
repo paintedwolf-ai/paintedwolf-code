@@ -45,7 +45,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 		return out, fail(UnknownObject, "unavailable input")
 	}
 	err = sqlconn.Meter(ctx, source.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error {
-		if _, e := source.store.c.ExecContext(ctx, "BEGIN"); e != nil {
+		if e := source.store.boundary(ctx, "BEGIN"); e != nil {
 			return e
 		}
 		if e := source.store.pin(ctx); e != nil {
@@ -119,10 +119,13 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 				return fail(Admission, "destination occupied")
 			}
 			operation := &admit.Plan{SQL: "HANDOFF " + quote(target) + " " + stamp, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(target)}: true}}
-			if _, e := dest.beginWrite(ctx, operation, projected); e != nil {
-				return e
-			}
-			if target != name {
+			return dest.transact(ctx, func(own bool) error {
+				if e := dest.admitWrite(ctx, operation, projected, own); e != nil {
+					return e
+				}
+				if target == name {
+					return dest.restoreTable(ctx, source.store.c, name, projected)
+				}
 				plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
 				if e == nil {
 					e = copyValues(ctx, source.store.c, dest.store.c, name, target)
@@ -130,13 +133,8 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 				if e != nil {
 					return e
 				}
-				if e := dest.recordTransfer(ctx, plan, projected); e != nil {
-					return e
-				}
-			} else if e := dest.restoreTable(ctx, source.store.c, name, projected); e != nil {
-				return e
-			}
-			return dest.finish(ctx, "COMMIT")
+				return dest.recordTransfer(ctx, plan, projected)
+			})
 		})
 		return e
 	})

@@ -158,6 +158,9 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		)
 		if err != nil {
 			egressLease.Close(ctx)
+			if reject := projectpaths.StartFolderReject(ctx, err, in.Cwd); reject != nil {
+				return "", reject
+			}
 			return "", mapTerminalLifecycleReject(err, "")
 		}
 		ledgerCtx := context.WithoutCancel(ctx)

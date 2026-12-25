@@ -3,8 +3,10 @@ package sourceledger
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -108,6 +110,40 @@ func (s *History) ReadRestorableVersion(
 		return RestorableVersion{}, ErrVersionUnavailable
 	}
 	out.Content = raw
+	return out, nil
+}
+
+// StoredVersion places a version whose bytes are stored.
+type StoredVersion struct{ RootID, Path string }
+
+const storedVersionsPage = 5000
+
+// StoredVersions returns those of the versions whose bytes are stored, by id.
+// It reads no bytes: only a restore verifies them.
+func (s *History) StoredVersions(ctx context.Context, projectID string, versionIDs []string) (map[string]StoredVersion, error) {
+	if s == nil {
+		return nil, fmt.Errorf("ledger not configured")
+	}
+	out := make(map[string]StoredVersion, len(versionIDs))
+	for page := range slices.Chunk(versionIDs, storedVersionsPage) {
+		ids, err := json.Marshal(page)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := s.queries.ListStoredSourceVersions(ctx, db.ListStoredSourceVersionsParams{Versions: string(ids), ProjectID: projectID})
+		if err != nil {
+			return nil, fmt.Errorf("read stored versions: %w", err)
+		}
+		for _, row := range rows {
+			present, err := s.retention.holdsObject(row.StorageRelpath)
+			if err != nil {
+				return nil, fmt.Errorf("find stored version: %w", err)
+			}
+			if present {
+				out[row.ID] = StoredVersion{RootID: row.RootID, Path: row.Path}
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -327,9 +363,11 @@ type historyWalkPort interface {
 
 type historyRetentionPort interface {
 	readVerifiedBlob(ctx context.Context, sha256 string) ([]byte, bool, error)
+	holdsObject(storageRelpath string) (bool, error)
 }
 
 type historyComparisonsPort interface {
 	comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error)
+	versionTextState(ctx context.Context, versionID string) (*TextState, error)
 	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error)
 }

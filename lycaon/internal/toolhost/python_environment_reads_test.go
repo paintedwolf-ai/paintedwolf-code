@@ -47,14 +47,7 @@ func (c *bindingValueCounter) Get(id string) (credentialstore.SecretValue, bool)
 }
 
 func TestPythonBindingReadsPerCall(t *testing.T) {
-	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
-	}
-	testutil.FailErr(t, "discover Python runtime", err)
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "create Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(context.WithoutCancel(t.Context()))) })
+	svc := bundledPythonService(t)
 
 	f := programtest.New(t, programtest.Options{})
 	runner := &portablePythonRunner{boundary: f.Boundary}

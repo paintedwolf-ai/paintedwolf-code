@@ -17,8 +17,6 @@ import (
 	"modernc.org/sqlite"
 )
 
-func unlimited(context.Context, int64) (func(), error) { return func() {}, nil }
-
 type recorded struct {
 	calls map[recordrelations.Name]int
 	reqs  map[recordrelations.Name][]recordrelations.Request
@@ -83,7 +81,7 @@ func openRecordsWithReaders(t *testing.T, readers *recordrelations.Readers) (*Mo
 	t.Helper()
 	ctx := t.Context()
 	d := sqlite.NewPrivateDriver()
-	m, err := Register(d, unlimited)
+	m, err := Register(d)
 	testutil.FailErr(t, "register", err)
 	testutil.FailErr(t, "bind", m.Bind("main", readers))
 	db, c, err := sqlconn.Open(ctx, d, ":memory:")
@@ -301,7 +299,7 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 
 	d := sqlite.NewPrivateDriver()
-	m, err := Register(d, unlimited)
+	m, err := Register(d)
 	testutil.FailErr(t, "register", err)
 	testutil.FailErr(t, "bind", m.Bind("main", readers))
 	db, c, err := sqlconn.Open(ctx, d, ":memory:")
@@ -341,51 +339,78 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 
 	// 3. Distinct types (TEXT '1' vs INTEGER 1) do not collide in readCacheKey.
-	if readCacheKey("main", "git_commits", map[string]any{"parent_count": "1"}) == readCacheKey("main", "git_commits", map[string]any{"parent_count": int64(1)}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": "1"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": int64(1)}}) {
 		t.Fatal("string \"1\" and int64(1) collided in readCacheKey")
 	}
-	if readCacheKey("main", "git_commits", map[string]any{"sha": "a subject:b"}) == readCacheKey("main", "git_commits", map[string]any{"sha": "a", "subject": "b"}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a subject:b"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a", "subject": "b"}}) {
 		t.Fatal("colliding string constraint sets produced equal readCacheKey")
 	}
 }
 
-// Whatever a statement reads stays charged for as long as it is cached, and no
-// longer. A read that does not fit fails the statement.
-func TestCachedRowsStayCharged(t *testing.T) {
-	for _, name := range []recordrelations.Name{"observation_lines", "messages"} {
-		m, c := openRecords(t, &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}})
-		var held, limit int64
-		limit = 1 << 20
-		full := errors.New("no memory left")
-		m.reserve = func(_ context.Context, bytes int64) (func(), error) {
-			if held+bytes > limit {
-				return nil, full
-			}
-			held += bytes
-			return func() { held -= bytes }, nil
-		}
-		read := func(keys int) error {
+// The reader is given a limit only when the first rows it reads are the first
+// rows of the answer.
+func TestLimitReachesTheReaderOnlyForTheWholeCondition(t *testing.T) {
+	newest := []recordrelations.Order{{Column: "commit_time", Desc: true}}
+	for _, tc := range []struct {
+		query string
+		want  *recordrelations.First
+	}{
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT 5", &recordrelations.First{Count: 5, By: newest}},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT 5 OFFSET 2", &recordrelations.First{Count: 7, By: newest}},
+		{"SELECT sha FROM git_commits WHERE root_id = 'x' ORDER BY commit_time DESC, sha LIMIT 1", &recordrelations.First{Count: 1, By: append(slices.Clone(newest), recordrelations.Order{Column: "sha"})}},
+		{"SELECT sha FROM git_commits LIMIT 3", &recordrelations.First{Count: 3}},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC", nil},
+		{"SELECT sha FROM git_commits ORDER BY commit_time DESC LIMIT -1", nil},
+		{"SELECT sha FROM git_commits WHERE subject LIKE 'x%' ORDER BY commit_time DESC LIMIT 5", nil},
+		{"SELECT sha FROM git_commits WHERE commit_time > 'a' LIMIT 5", nil},
+		{"SELECT sha FROM git_commits WHERE sha IN ('x', 'y') ORDER BY commit_time DESC LIMIT 5", nil},
+		{"SELECT sha FROM git_commits ORDER BY lower(commit_time) DESC LIMIT 5", nil},
+		{"SELECT max(commit_time) FROM git_commits LIMIT 1", nil},
+		{"SELECT DISTINCT subject FROM git_commits LIMIT 1", nil},
+		{"SELECT c.sha FROM git_commits c JOIN git_refs r ON r.sha = c.sha LIMIT 1", nil},
+		{"SELECT sha FROM git_commits UNION ALL SELECT sha FROM git_commits WHERE parent_count = 7 LIMIT 1", &recordrelations.First{Count: 1}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+			m, c := openRecords(t, rec)
 			m.Begin(t.Context())
-			var n int
-			column := m.objects[string(name)].object.Columns[0].Name
-			return c.QueryRowContext(t.Context(), fmt.Sprintf(
-				"WITH RECURSIVE k(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM k WHERE v<%d) SELECT count(r.%s) FROM k JOIN %s r ON r.%s='x'||k.v", keys, column, name, column)).Scan(&n)
-		}
-		testutil.FailErr(t, "one read", read(1))
-		one := held
+			_, err := drain(t.Context(), c, tc.query)
+			m.End()
+			testutil.FailErr(t, "run", err)
+			reqs := rec.reqs[recordrelations.GitCommits]
+			if len(reqs) == 0 {
+				t.Fatal("the reader was not asked")
+			}
+			for _, req := range reqs {
+				if !reflect.DeepEqual(req.First, tc.want) {
+					t.Fatalf("limit given to the reader = %+v, want %+v", req.First, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestReaderLearnsWhichColumnsAreRead(t *testing.T) {
+	rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
+	m, c := openRecords(t, rec)
+	for _, tc := range []struct {
+		columns map[string]bool
+		reads   bool
+	}{
+		{nil, true},
+		{map[string]bool{"": true}, false},
+		{map[string]bool{"seq": true}, false},
+		{map[string]bool{"seq": true, "version_path": true}, true},
+	} {
+		rec.reqs[recordrelations.SourceChanges] = nil
+		m.Begin(t.Context())
+		m.SetReadColumns(map[string]map[string]bool{"source_changes": tc.columns})
+		_, err := drain(t.Context(), c, "SELECT count(*) FROM source_changes")
 		m.End()
-		testutil.FailErr(t, "many reads", read(20))
-		if one == 0 || held < 20*one || len(m.reads) != 20 {
-			t.Fatalf("%s: %d cached reads charge %d, one charges %d", name, len(m.reads), held, one)
+		testutil.FailErr(t, "count", err)
+		reqs := rec.reqs[recordrelations.SourceChanges]
+		if len(reqs) != 1 || reqs[0].Reads("version_path") != tc.reads {
+			t.Fatalf("columns %v reached the reader as %+v", tc.columns, reqs)
 		}
-		m.End()
-		if held != 0 {
-			t.Fatalf("%s: %d bytes held after the statement", name, held)
-		}
-		limit = 10 * one
-		if err := read(20); err == nil || !errors.Is(m.Failure(), full) {
-			t.Fatalf("%s: unbounded reads: %v", name, err)
-		}
-		m.End()
 	}
 }
