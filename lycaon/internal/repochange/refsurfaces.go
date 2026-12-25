@@ -1,6 +1,7 @@
 package repochange
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"errors"
@@ -97,42 +98,55 @@ func (s refSurfaces) mayHoldFiles(path string) bool {
 // changed when its size or time does.
 const maxHashedRefFile = 256 << 20
 
-// readRefFile reads a Git metadata file through gitrepo.File so pipes, devices,
-// and oversized files never hold up or exhaust the watcher.
-func readRefFile(path string) ([]byte, error) {
-	file, err := gitrepo.File(path).Open()
+// openRefFile opens a Git metadata file through gitrepo.File so pipes, devices,
+// and directories are refused without blocking.
+func openRefFile(path string) (*os.File, error) { return gitrepo.File(path).Open() }
+
+// read returns the state of one file that decides something, empty with every
+// error. Only an absent error says that the file is not there.
+func (s refSurfaces) read(path string, openFile func(string) (*os.File, error)) (refFileState, error) {
+	file, err := openFile(path)
 	if err != nil {
-		if errors.Is(err, gitrepo.ErrNotAFile) {
-			if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
-				return nil, syscall.EISDIR
-			}
-		}
-		return nil, err
+		return refFileState{}, err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return refFileState{}, err
 	}
 	if info.Size() > maxHashedRefFile {
-		return fmt.Appendf(nil, "%d %d", info.Size(), info.ModTime().UnixNano()), nil
+		digest := digestSizeAndTime(info)
+		if s.decides(path) == RefsChanged {
+			return refFileState{refs: digest}, nil
+		}
+		return refFileState{own: digest}, nil
 	}
-	return io.ReadAll(io.LimitReader(file, maxHashedRefFile))
+	limited := io.LimitReader(file, maxHashedRefFile)
+	if filepath.Base(path) == "packed-refs" {
+		return readPackedRefs(limited)
+	}
+	digest, err := digestStream(limited)
+	if err != nil {
+		return refFileState{}, err
+	}
+	if s.decides(path) == RefsChanged {
+		return refFileState{refs: digest}, nil
+	}
+	return refFileState{own: digest}, nil
 }
 
-// read returns the state of one file that decides something, empty with every
-// error. Only an absent error says that the file is not there.
-func (s refSurfaces) read(path string, readFile func(string) ([]byte, error)) (refFileState, error) {
-	raw, err := readFile(path)
-	switch {
-	case err != nil:
-		return refFileState{}, err
-	case filepath.Base(path) == "packed-refs":
-		return readPackedRefs(raw), nil
-	case s.decides(path) == RefsChanged:
-		return refFileState{refs: digestOf(raw)}, nil
+func digestSizeAndTime(info fs.FileInfo) fileDigest {
+	sum := sha256.New()
+	fmt.Fprintf(sum, "%d %d", info.Size(), info.ModTime().UnixNano())
+	return fileDigest{sum: [sha256.Size]byte(sum.Sum(nil)), exists: true}
+}
+
+func digestStream(r io.Reader) (fileDigest, error) {
+	sum := sha256.New()
+	if _, err := io.Copy(sum, r); err != nil {
+		return fileDigest{}, err
 	}
-	return refFileState{own: digestOf(raw)}, nil
+	return fileDigest{sum: [sha256.Size]byte(sum.Sum(nil)), exists: true}, nil
 }
 
 // absent reports an error that proves nothing of the wanted kind is at a path.
@@ -152,31 +166,42 @@ func isFolder(path string) bool {
 
 // readPackedRefs keeps tags and remote branches apart from the local branches
 // in the same file, so a fetch does not look like a moved branch.
-func readPackedRefs(raw []byte) refFileState {
-	var own, refs []byte
-	target := &own
-	for line := range bytes.Lines(raw) {
-		if bytes.HasPrefix(line, []byte("#")) {
-			continue
-		}
-		// A line that starts with ^ belongs to the ref above it.
-		if !bytes.HasPrefix(line, []byte("^")) {
-			target = &own
-			_, name, _ := strings.Cut(string(line), " ")
-			if strings.HasPrefix(name, "refs/tags/") || strings.HasPrefix(name, "refs/remotes/") {
-				target = &refs
+func readPackedRefs(r io.Reader) (refFileState, error) {
+	ownSum, refsSum := sha256.New(), sha256.New()
+	var hasOwn, hasRefs bool
+	toRefs := false
+	reader := bufio.NewReader(r)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 && !bytes.HasPrefix(line, []byte("#")) {
+			// A line that starts with ^ belongs to the ref above it.
+			if !bytes.HasPrefix(line, []byte("^")) {
+				_, name, _ := strings.Cut(string(line), " ")
+				toRefs = strings.HasPrefix(name, "refs/tags/") || strings.HasPrefix(name, "refs/remotes/")
+			}
+			if toRefs {
+				_, _ = refsSum.Write(line)
+				hasRefs = true
+			} else {
+				_, _ = ownSum.Write(line)
+				hasOwn = true
 			}
 		}
-		*target = append(*target, line...)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return refFileState{}, err
+		}
 	}
 	var state refFileState
-	if len(own) > 0 {
-		state.own = digestOf(own)
+	if hasOwn {
+		state.own = fileDigest{sum: [sha256.Size]byte(ownSum.Sum(nil)), exists: true}
 	}
-	if len(refs) > 0 {
-		state.refs = digestOf(refs)
+	if hasRefs {
+		state.refs = fileDigest{sum: [sha256.Size]byte(refsSum.Sum(nil)), exists: true}
 	}
-	return state
+	return state, nil
 }
 
 // refFileState is the content one file had. refs is set for what tags and remote
@@ -188,10 +213,6 @@ type refFileState struct {
 type fileDigest struct {
 	sum    [sha256.Size]byte
 	exists bool
-}
-
-func digestOf(raw []byte) fileDigest {
-	return fileDigest{sum: sha256.Sum256(raw), exists: true}
 }
 
 // below lists the shared files under one folder that exist now, and those a

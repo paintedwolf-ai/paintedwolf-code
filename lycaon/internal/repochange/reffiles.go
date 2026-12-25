@@ -12,7 +12,7 @@ import (
 // repository or the own ones of a checkout.
 type refFiles struct {
 	surfaces refSurfaces
-	readFile func(string) ([]byte, error)
+	openFile func(string) (*os.File, error)
 	readDir  func(string) ([]os.DirEntry, error)
 	states   map[string]refFileState
 	// unread holds the files whose last read failed and proved nothing. The
@@ -25,7 +25,7 @@ type refFiles struct {
 
 func (r *repositoryWatches) files(surfaces refSurfaces) refFiles {
 	return refFiles{
-		surfaces: surfaces, readFile: r.readFile, readDir: r.readDir,
+		surfaces: surfaces, openFile: r.openFile, readDir: r.readDir,
 		states: map[string]refFileState{}, unread: map[string]struct{}{},
 		listed: map[string]struct{}{}, unlisted: map[string]struct{}{},
 	}
@@ -46,7 +46,7 @@ func (f *refFiles) changed(path string) Kind {
 	if kind == 0 {
 		return 0
 	}
-	current, err := f.surfaces.read(path, f.readFile)
+	current, err := f.surfaces.read(path, f.openFile)
 	if err != nil && !absent(err) {
 		f.unread[path] = struct{}{}
 		return 0

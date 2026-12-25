@@ -22,7 +22,7 @@ type repositoryWatches struct {
 	budget   *descriptors.WatchRegistrations
 	work     *workscope.Group
 	open     func(string) (PlatformWatcher, error)
-	readFile func(string) ([]byte, error)
+	openFile func(string) (*os.File, error)
 	readDir  func(string) ([]os.DirEntry, error)
 	discover func(string) (gitrepo.Repo, error)
 	// recursive means one registration observes every folder beneath it.
@@ -34,7 +34,7 @@ type repositoryWatches struct {
 
 func newRepositoryWatches(maxDirs int, budget *descriptors.WatchRegistrations, work *workscope.Group) *repositoryWatches {
 	return &repositoryWatches{
-		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, readFile: readRefFile, readDir: os.ReadDir,
+		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, openFile: openRefFile, readDir: os.ReadDir,
 		discover:  gitrepo.Discover,
 		recursive: descriptors.RecursiveWatch, byFolder: map[string]*repositoryRefs{},
 	}

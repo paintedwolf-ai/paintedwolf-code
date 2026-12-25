@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 )
 
 // Limits for reading a repository's own files whole.
@@ -65,7 +66,11 @@ func ordinary(file *os.File, err error) (*os.File, error) {
 	}
 	info, err := file.Stat()
 	if err == nil && !info.Mode().IsRegular() {
-		err = fmt.Errorf("%s: %w", file.Name(), ErrNotAFile)
+		if info.IsDir() {
+			err = fmt.Errorf("%s: %w: %w", file.Name(), ErrNotAFile, syscall.EISDIR)
+		} else {
+			err = fmt.Errorf("%s: %w", file.Name(), ErrNotAFile)
+		}
 	}
 	if err != nil {
 		_ = file.Close()

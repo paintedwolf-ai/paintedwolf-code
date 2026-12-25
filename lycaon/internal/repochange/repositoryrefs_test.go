@@ -82,14 +82,14 @@ func newRepositoryFixture(t *testing.T) *repositoryFixture {
 		f.mu.Unlock()
 		return stream, nil
 	}
-	f.watches.readFile = func(path string) ([]byte, error) {
+	f.watches.openFile = func(path string) (*os.File, error) {
 		f.mu.Lock()
 		f.reads++
 		f.mu.Unlock()
 		if f.fails(path) {
 			return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EMFILE}
 		}
-		return os.ReadFile(path)
+		return openRefFile(path)
 	}
 	f.watches.discover = func(root string) (gitrepo.Repo, error) {
 		f.mu.Lock()
