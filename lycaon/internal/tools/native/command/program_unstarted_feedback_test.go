@@ -1,4 +1,4 @@
-package command
+package command_test
 
 import (
 	"fmt"
@@ -16,7 +16,7 @@ import (
 func TestRefusalStatesWhatItKeptFromStarting(t *testing.T) {
 	f := newAskComposedFixture(t)
 	testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("alpha\n"), 0o644))
-	long := "cat notes.txt " + strings.Repeat("notes.txt ", maxUnstartedText/8)
+	long := "cat notes.txt " + strings.Repeat("notes.txt ", 20)
 	for _, tc := range []struct {
 		name, command, text string
 		count, line         any
