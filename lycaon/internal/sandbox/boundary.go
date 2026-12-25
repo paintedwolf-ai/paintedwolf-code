@@ -23,9 +23,7 @@ const (
 
 // SandboxBoundary enforces path jail and tool allowlists.
 type SandboxBoundary interface {
-	AssertPathAllowed(ctx context.Context, projectDir, relPath string, op PathOp) error
 	AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error
-	AssertWriteScope(ctx context.Context, projectDir, relPath, profileID string) error
 	AssertToolAllowed(ctx context.Context, profileID, toolName string, access ToolAccess) error
 	// ToolDeferred reports whether the profile allows toolName but keeps its
 	// schema out of the upfront LLM surface (loaded on demand via request_tools).

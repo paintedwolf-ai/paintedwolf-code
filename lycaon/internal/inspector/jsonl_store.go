@@ -154,7 +154,3 @@ func Latest(records []evidence.Record) *evidence.Record {
 }
 
 var _ EvidenceStore = (*JSONLStore)(nil)
-
-func formatMissing(runID, slot string, gateType evidence.GateType) string {
-	return fmt.Sprintf("%s/%s/%s", runID, slot, gateType)
-}
