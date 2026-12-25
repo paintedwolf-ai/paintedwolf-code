@@ -193,7 +193,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		facts:       facts,
 		factTools:   factTools,
 		schemas:     effectiveSchemas,
-		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, authority, effectiveSchemas, host, resolved),
+		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, authority, recordReach, effectiveSchemas, host, resolved),
 	}, nil
 }
 
@@ -488,6 +488,7 @@ func computeReaderFingerprint(
 	offered, requestable []string,
 	commandOnFloor bool,
 	authority sandbox.CommandAuthority,
+	recordReach recordrelations.Reach,
 	effectiveSchemas map[string]map[string]any,
 	host HostFacts,
 	turn TurnProjection,
@@ -507,6 +508,10 @@ func computeReaderFingerprint(
 		CommandOnFloor         bool
 		Effects                uint8
 		CommandScope           recordrelations.CommandScope
+		RecordsDatabase        string
+		RecordKinds            map[recordrelations.Kind]bool
+		DeniedRecordKinds      map[recordrelations.Kind]bool
+		WithheldRecords        map[recordrelations.Name]bool
 		RootCount              int
 		HasGit                 bool
 		HasAnyGitRoot          bool
@@ -533,6 +538,10 @@ func computeReaderFingerprint(
 		CommandOnFloor:         commandOnFloor,
 		Effects:                uint8(authority.Effects),
 		CommandScope:           authority.Scope,
+		RecordsDatabase:        host.RecordsDatabase,
+		RecordKinds:            recordReach.Kinds,
+		DeniedRecordKinds:      recordReach.DeniedKinds,
+		WithheldRecords:        recordReach.Withheld,
 		RootCount:              host.RootCount,
 		HasGit:                 host.HasGit,
 		HasAnyGitRoot:          host.HasGit || host.HasAnyGitRoot,
