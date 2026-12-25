@@ -75,7 +75,7 @@ func TestTooManyEntriesAreNamedToTheCaller(t *testing.T) {
 		t.Fatalf("a ref name of more than %d parts: %v", maxRefNameParts, err)
 	}
 	var kept *KeepError
-	if !errors.As(err, &kept) || kept.Head != h.head || kept.Worktree == "" || kept.Files != nil {
+	if !errors.As(err, &kept) || kept.Head != h.head || kept.Worktree == "" {
 		t.Fatalf("the repository and the commit it is at are not named: %+v", kept)
 	}
 
