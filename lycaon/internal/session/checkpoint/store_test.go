@@ -271,6 +271,27 @@ func TestCheckpointsOutliveAMoveBehindALink(t *testing.T) {
 	}
 }
 
+// Earlier versions kept a rewind under the folder that the root named when it
+// began. One that was interrupted after a move is found there and not cleaned up.
+func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
+	store, dir := newTestCheckpointStore(t)
+	link := filepath.Join(t.TempDir(), "link")
+	testutil.FailErr(t, "link the old path", os.Symlink(dir, link))
+	op := sessionstore.RewindOperation{ID: "operation", SessionID: "session", AnchorMessageID: "anchor", ProjectDir: link}
+	cp := New(store.stateRoot, link, store.references)
+	journal, err := NewJournal(cp, &Manifest{SessionID: "session", AnchorMessageID: "anchor", ProjectDir: link}, op.ID, op.SessionID, &sourcerewind.Operation{})
+	testutil.FailErr(t, "start rewind", err)
+	testutil.FailErr(t, "write journal", journal.Write())
+	trees := enginepaths.SessionCheckpointsRootUnder(store.stateRoot)
+	testutil.FailErr(t, "keep it as an earlier version did", os.Rename(
+		filepath.Join(trees, enginepaths.SavedRootKey(link)), filepath.Join(trees, enginepaths.ProjectKey(link))))
+
+	_, err = ReconcileRoots(store.stateRoot, []string{link})
+	testutil.FailErr(t, "reconcile", err)
+	_, err = LoadOperationJournal(store.stateRoot, op)
+	testutil.FailErr(t, "find the interrupted rewind", err)
+}
+
 func projectTreeSnapshot(t *testing.T, root string) string {
 	t.Helper()
 	var paths []string
