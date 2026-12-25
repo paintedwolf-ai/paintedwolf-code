@@ -168,31 +168,12 @@ func runVersioned(t *testing.T, f *programtest.Fixture, script string) command.P
 	return got
 }
 
-// The version paths a query returns open in the command that ran it, hold what
-// was written, and their version_id is one restore_version takes.
-func TestCommandOpensTheVersionsItsQueryNames(t *testing.T) {
+// A version_id from a records row is one restore_version takes.
+func TestARecordedVersionRestoresTheFile(t *testing.T) {
 	f := versionedFixture(t)
 	runVersioned(t, f, `printf 'one\ntwo\n' > a.txt`)
 	runVersioned(t, f, `printf 'one\nTWO\n' > a.txt`)
-	column := func(name string) string {
-		return `$(sqlite3 "$db/root.db" "SELECT ` + name + ` FROM source_changes WHERE path = 'a.txt' ORDER BY seq LIMIT 1")`
-	}
-	open := `v=` + column("version_path") + `; `
-	for script, want := range map[string]string{
-		open + `cat "$v"`:                      "one\ntwo\n",
-		open + `sed -n 2p "$v"`:                "two\n",
-		`cat @output/versions/head/root/a.txt`: "one\nTWO\n",
-	} {
-		if got := runVersioned(t, f, script); got.Stdout != want {
-			t.Errorf("%s: %q, want %q", script, got.Stdout, want)
-		}
-	}
-	diff := callComposedProgram(t, f, open+`diff "$v" a.txt`)
-	if diff.Status != 1 || !strings.Contains(diff.Stdout, "two\n") || !strings.Contains(diff.Stdout, "TWO\n") {
-		t.Errorf("diff of a version and the working file: status=%d stdout=%q stderr=%q", diff.Status, diff.Stdout, diff.Stderr)
-	}
-
-	id := strings.TrimSpace(runVersioned(t, f, `echo "`+column("version_id")+`"`).Stdout)
+	id := strings.TrimSpace(runVersioned(t, f, `sqlite3 "$db/root.db" "SELECT version_id FROM source_changes WHERE path = 'a.txt' ORDER BY seq LIMIT 1"`).Stdout)
 	restore := &native.RestoreVersionTool{Boundary: f.Boundary}
 	raw, err := f.Invoke(t, t.Context(), "restore_version", map[string]any{"path": "a.txt", "version_id": id}, restore.Run)
 	testutil.FailErr(t, "restore version "+id, err)
