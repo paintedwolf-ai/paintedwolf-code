@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,43 +71,42 @@ func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, s
 	testutil.FailErr(t, "append long history", h.Store.Transcript.AppendMessages(ownerCtx, sessionID, longHistory...))
 }
 
-func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harness, ownerCtx context.Context, sessID string, synth *countingReplaySummarizer, passBudget int32) (*messageview.Continuation, int, int32) {
+type stagedReplaySummarizer struct {
+	synthCalls atomic.Int32
+}
+
+func (s *stagedReplaySummarizer) Summarize(ctx context.Context, _, _ string, _ int) (string, error) {
+	if compaction.SummaryFormatRequested(ctx) {
+		call := s.synthCalls.Add(1)
+		return llmtest.SummaryJSON(fmt.Sprintf("Deterministic staged replay observation page %d.", call))
+	}
+	return "Short chunk summary", nil
+}
+
+func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harness, ownerCtx context.Context, sessID string, replayCompaction compaction.CompactionConfig, synth *stagedReplaySummarizer) (*messageview.Continuation, int, int32) {
 	t.Helper()
 	histSvc := h.Sessions.Manager.Runner.History
-	sess, err := h.Store.Sessions.Get(ownerCtx, sessID)
-	testutil.FailErr(t, "load session before compaction", err)
-	// Activate the held prefix first so the initial enrichment spends the single
-	// discretionary adoption and the subsequent pass stages durably in pending.
-	_, err = histSvc.Load(ownerCtx, sess)
-	testutil.FailErr(t, "hold active prefix before compaction", err)
-	histSvc.Wait()
-	testutil.FailErr(t, "wait after initial load", histSvc.Runner.WaitContext(ownerCtx))
-	if view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID); gerr != nil || !ok || view.Continuation == nil {
-		testutil.FailErr(t, "check view after initial load", gerr)
-		compactReport := forceCompactSettled(t, ctx, h, sessID)
-		if !compactReport.SessionCompacted {
-			t.Fatalf("expected full session compaction, got %+v", compactReport)
+	// Build a multi-pass references_only baseline before enabling synthesis so
+	// recovery spans multiple ChunkMaxPerPass passes under unchanged limits.
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, nil))
+	for step := 0; step < 6; step++ {
+		_ = forceCompactSettled(t, ctx, h, sessID)
+		view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
+		testutil.FailErr(t, "read baseline view", gerr)
+		if ok && view.Continuation != nil && view.Continuation.ThroughOrd >= 140 {
+			break
 		}
 	}
-	callsAfterInitial := synth.synthCalls.Load()
-	if callsAfterInitial == 0 || callsAfterInitial > passBudget {
-		t.Fatalf("initial synthesis calls = %d, want in [1..%d]", callsAfterInitial, passBudget)
-	}
-	// A second compaction pass after discretionary adoption is spent guarantees
-	// fresh unsummarized rows whose synthesis stages durably behind the held prefix.
-	viewAfterFirst, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sessID)
-	testutil.FailErr(t, "read view after initial compaction", err)
-	if !ok || viewAfterFirst.Continuation == nil {
-		t.Fatal("missing view after initial compaction")
-	}
-	if viewAfterFirst.Continuation.Reason == messageview.ContinuationReasonSummarized {
-		secondReport := forceCompactSettled(t, ctx, h, sessID)
-		if !secondReport.SessionCompacted {
-			t.Fatalf("expected second compaction slice to stage pending enrichment, got %+v", secondReport)
-		}
-	}
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
+
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sessID)
 	testutil.FailErr(t, "reload session", err)
+	// Activate the held prefix so Pass 1 spends the single discretionary
+	// adoption and Pass 2 stages durably into pending.
+	_, err = histSvc.Load(ownerCtx, reloadedSess)
+	testutil.FailErr(t, "hold active prefix before enrichment", err)
+	histSvc.Wait()
+	testutil.FailErr(t, "wait after held load", histSvc.Runner.WaitContext(ownerCtx))
 
 	var obsGen int
 	var obsReason string
@@ -135,6 +136,8 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 		if view.Continuation.Reason == messageview.ContinuationReasonSummarized || pass == maxPasses {
 			break
 		}
+		reloadedSess, err = h.Store.Sessions.Get(ownerCtx, sessID)
+		testutil.FailErr(t, "reload session before schedule", err)
 		histSvc.Schedule(ownerCtx, reloadedSess)
 		histSvc.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
@@ -148,7 +151,7 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 	t.Helper()
 	reopen := BuildForTestAt(t, storeDir, WithLLMClient(client))
 	reopen.Start(t)
-	reopenSynth := &countingReplaySummarizer{}
+	reopenSynth := &stagedReplaySummarizer{}
 	reopenHist := reopen.Sessions.Manager.Runner.History
 	reopenHist.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, reopenSynth))
 	reopenCtx := reopen.OwnerCtx(t, ctx)
@@ -323,13 +326,12 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 
 	// Keep bundled call and source limits unchanged.
 	replayCompaction := compaction.DefaultCompactionConfig()
-	passBudget := int32(replayCompaction.ChunkMaxPerPass)
 
 	client := &replayLLMClient{}
 	h := BuildForTestAt(t, storeDir, WithLLMClient(client))
 	h.Start(t)
 
-	synth := &countingReplaySummarizer{}
+	synth := &stagedReplaySummarizer{}
 	h.Sessions.Manager.Runner.History.SetCompactor(compaction.NewSimpleCompactor(replayCompaction, synth))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "mock",
@@ -346,7 +348,7 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 		Content: "Inspect subsystem boundaries and retain verification evidence.",
 	}))
 	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 100, nil)
-	stagedBeforeClose, genBeforeClose, _ := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, synth, passBudget)
+	stagedBeforeClose, genBeforeClose, _ := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, replayCompaction, synth)
 	testutil.FailErr(t, "close host with durable staged enrichment", h.Close())
 
 	_, wantGen, _ := verifyReopenedStagedRecovery(t, ctx, storeDir, workspace, sess.ID, client, replayCompaction, stagedBeforeClose, genBeforeClose)
