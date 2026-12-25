@@ -28,12 +28,18 @@ type statementPlace struct {
 	span toolcontract.SourceSpan
 }
 
+func (p statementPlace) holds(inner statementPlace) bool {
+	return p.unit == inner.unit && p.span.StartByte <= inner.span.StartByte && inner.span.EndByte <= p.span.EndByte
+}
+
 // StatementStarts holds which statements one run began and which ones its stop
 // left behind. The foreground program is one run and each background job
 // another. Every run's own rest and the rest of a program with its jobs are
 // read from these records alone.
 type StatementStarts struct {
-	unit   string
+	unit string
+	// origin is the statement a background job runs, zero for the program.
+	origin statementPlace
 	mu     sync.Mutex
 	begun  map[statementKey]int
 	places map[statementKey]statementPlace
@@ -49,15 +55,15 @@ type leftStatement struct {
 	// text the source does not hold as it is share one, and are told apart by
 	// nothing the agent could read.
 	place statementPlace
-	// shared marks text another run of the program can reach too: a function's
-	// body, a source unit, or a job that did not start cleanly.
+	// shared marks text any other run of the program can reach too: a function's
+	// body or a source unit.
 	shared bool
 	// atExit marks an exit trap's statement, which follows everything else.
 	atExit bool
 }
 
-func newStatementStarts(unit string) *StatementStarts {
-	return &StatementStarts{unit: unit, begun: map[statementKey]int{}, places: map[statementKey]statementPlace{}, handed: map[statementPlace]bool{}, behind: map[statementKey]leftStatement{}}
+func newStatementStarts(unit string, origin toolcontract.SourceSpan) *StatementStarts {
+	return &StatementStarts{unit: unit, origin: statementPlace{unit, origin}, begun: map[statementKey]int{}, places: map[statementKey]statementPlace{}, handed: map[statementPlace]bool{}, behind: map[statementKey]leftStatement{}}
 }
 
 // markBegun records the statement once for its run, however often a loop or a
@@ -144,8 +150,10 @@ func (f *frame) halted(err error) bool {
 
 // leave records statements the halted run does not come to.
 func (f *frame) leave(statements ...commandsurface.Statement) {
-	f.leaveAs(leftStatement{shared: f.functions > 0 || f.sources > 0}, statements)
+	f.leaveAs(leftStatement{shared: f.inSharedText()}, statements)
 }
+
+func (f *frame) inSharedText() bool { return f.functions > 0 || f.sources > 0 }
 
 func (f *frame) leaveAs(left leftStatement, statements []commandsurface.Statement) {
 	f.starts.mu.Lock()
@@ -218,23 +226,23 @@ func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
 	if s == nil {
 		return nil
 	}
-	running := slices.ContainsFunc(jobs, func(job JobStarts) bool { return !job.Ended })
 	behind, begun := map[statementPlace]leftStatement{}, map[statementPlace]bool{}
 	for _, left := range s.read(begun) {
-		if !running || !left.shared {
-			behind[left.place] = left
-		}
+		behind[left.place] = left
 	}
 	for _, job := range jobs {
 		for _, left := range job.Starts.read(begun) {
-			if job.Joined && !running {
+			if job.Joined {
 				behind[left.place] = left
 			}
 		}
 	}
+	toCome := func(left leftStatement) bool {
+		return slices.ContainsFunc(jobs, func(job JobStarts) bool { return !job.Ended && job.Starts.canReach(left) })
+	}
 	var out []leftStatement
 	for place, left := range behind {
-		if !begun[place] {
+		if !begun[place] && !toCome(left) {
 			out = append(out, left)
 		}
 	}
@@ -251,6 +259,12 @@ func (s *StatementStarts) Unstarted(jobs ...JobStarts) []UnstartedStatement {
 		unstarted[i] = left.UnstartedStatement
 	}
 	return unstarted
+}
+
+// canReach reports whether the run could still begin what another left: text
+// any run can reach, or a part of its own statement.
+func (s *StatementStarts) canReach(left leftStatement) bool {
+	return s == nil || left.shared || s.origin.holds(left.place)
 }
 
 // read adds the places this run began to begun and returns what it left and

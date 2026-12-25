@@ -29,7 +29,7 @@ var joiningForms = []string{
 	"f() { [[ $1 = go ]] || R; E; }; f go; f x & G", "f() { [[ $1 = go ]] || R; E; }; f go & f x; G",
 	"{ E & } > refused; F", "for x in 1 2; do [[ $x = 1 ]] || R; E & done; F", "{ for x in 1 2; do [[ $x = 1 ]] || R; E & done; F; } & G", "{ { E; F; } & } > refused", "{ E & F; } & R; G", "( E & R; F ) & G",
 	"for x in 1 2; do eval '[[ $x = 1 ]] || R; E'; done; F", "for x in 1 2; do eval '[[ $x = 1 ]] || R; E' & done; F",
-	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F", "trap 'E; R; F' 0; G", `trap "E; [[ x = \"x\" ]]; R; F" 0; G`,
+	"for x in 1 2; do if [[ $x = 1 ]]; then E; else R; F; fi; done", "eval \"trap 'E' 0\"; R; F", "( trap 'E' 0; R ); F", "f() { trap 'E' 0; F; }; f; f & R", "for x in 1 2; do { trap 'E' 0; [[ $x = 2 ]] || R; F; } & done; G", "trap 'E; R; F' 0; G", `trap "E; [[ x = \"x\" ]]; R; F" 0; G`,
 }
 
 // unitRecorder keeps the text of every source unit the program reaches.
@@ -193,6 +193,32 @@ func TestJobNamesItsOwnRest(t *testing.T) {
 				if !slices.Equal(got, want) {
 					t.Fatalf("named %q, want %q", got, want)
 				}
+			}
+		})
+	}
+}
+
+// TestRunningJobHidesOnlyWhatItCouldBegin covers a refused job the program
+// joined while an earlier job still runs.
+func TestRunningJobHidesOnlyWhatItCouldBegin(t *testing.T) {
+	t.Parallel()
+	for source, want := range map[string][]string{
+		"echo three & { rm x; echo one; } &":                                        {"echo one"},
+		"run() { rm x; echo one; }; echo three & { run; echo two; } &":              {"echo two"},
+		"for x in 1 2; do { [[ $x = 1 ]] || rm x; echo one; } & done":               {},
+		"for x in 1 2; do { trap 'echo one' 0; [[ $x = 1 ]] || rm x; pwd; } & done": {},
+	} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			f := newEvalFixture(t)
+			out, _ := f.run(t, t.Context(), source)
+			_, _ = f.jobs.runs[1](t.Context(), Streams{})
+			got := []string{}
+			for _, left := range out.Starts.Unstarted(JobStarts{Starts: f.jobs.starts[0]}, JobStarts{Starts: f.jobs.starts[1], Joined: true, Ended: true}) {
+				got = append(got, source[left.Span.StartByte:left.Span.EndByte])
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("named %q, want %q", got, want)
 			}
 		})
 	}
