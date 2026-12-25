@@ -56,11 +56,12 @@ history_storage_clock:update projects:update source_blob_objects:insert source_b
 history_storage_clock:update sessions:update #1
 history_storage_clock:update sessions:update #2
 history_storage_clock:update source_manifest_chunks:insert source_manifest_entries:insert #1
-invocation_program_definitions:insert invocation_program_executions:insert invocation_program_nodes:update invocation_program_outputs:insert invocation_programs:update #1
+invocation_program_definitions:insert invocation_program_executions:insert invocation_program_outputs:insert invocation_programs:update #1
 invocation_program_deliveries:insert invocation_programs:update #1
 invocation_program_executions:update invocation_program_outputs:insert invocation_programs:update #1
 invocation_program_executions:update invocation_programs:update #1
 invocation_program_nodes:insert invocation_program_outputs:insert invocation_program_sources:insert invocation_programs:insert invocation_programs:update #1
+invocation_program_nodes:update #1
 invocation_program_outputs:insert invocation_programs:update #1
 invocation_program_outputs:insert invocation_programs:update #2
 invocation_program_publications:insert #1
