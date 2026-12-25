@@ -325,7 +325,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                         execution.Lease(self.queue, "new-req", 4, _request_descriptor("new-req", new_adm, "new-compat", 6.0)) as new_req, \
                         resources.Reservation(self.queue, execution.lock_file, "new-batch", "new-stage",
                                               {"locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2},
-                                              12, order=2, flexible=True) as new_res:
+                                              12, order=10_000_000_000, flexible=True) as new_res:
                     legacy_req.entry.pop("scheduler_revision", None)
                     legacy_req.write()
                     status = batch.status_details(self.queue)
