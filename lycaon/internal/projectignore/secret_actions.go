@@ -138,7 +138,6 @@ const (
 type reviewCandidate struct {
 	projectID string
 	value     string
-	deadline  time.Time
 	ctx       context.Context
 }
 
@@ -158,7 +157,7 @@ func (r *SecretReviews) Offer(ctx context.Context, projectID, value string) (str
 		r.candidates = make(map[string]reviewCandidate)
 	}
 	for id, candidate := range r.candidates {
-		if candidate.ctx.Err() != nil || time.Now().After(candidate.deadline) {
+		if candidate.ctx.Err() != nil {
 			delete(r.candidates, id)
 		}
 	}
@@ -166,11 +165,11 @@ func (r *SecretReviews) Offer(ctx context.Context, projectID, value string) (str
 		return "", func() {}
 	}
 	id := uuid.NewString()
-	r.candidates[id] = reviewCandidate{projectID: projectID, value: value, deadline: time.Now().Add(secretReviewLifetime), ctx: ctx}
+	live, end := context.WithTimeout(ctx, secretReviewLifetime)
+	r.candidates[id] = reviewCandidate{projectID: projectID, value: value, ctx: live}
 	clear := func() { r.mu.Lock(); delete(r.candidates, id); r.mu.Unlock() }
-	timer := time.AfterFunc(secretReviewLifetime, clear)
-	stopCancellation := context.AfterFunc(ctx, clear)
-	return id, func() { timer.Stop(); stopCancellation(); clear() }
+	context.AfterFunc(live, clear)
+	return id, func() { end(); clear() }
 }
 
 func (r *SecretReviews) Value(projectID, id string) (string, error) {
@@ -180,7 +179,7 @@ func (r *SecretReviews) Value(projectID, id string) (string, error) {
 	if !ok || candidate.projectID != projectID {
 		return "", ErrReviewUnavailable
 	}
-	if candidate.ctx.Err() != nil || time.Now().After(candidate.deadline) {
+	if candidate.ctx.Err() != nil {
 		delete(r.candidates, id)
 		return "", ErrReviewUnavailable
 	}
