@@ -1055,6 +1055,18 @@ func TestAnUnreadBranchIsNotReportedGone(t *testing.T) {
 	}
 }
 
+type failingReadQueue struct {
+	worker.WorkerQueue
+	fail map[string]error
+}
+
+func (q failingReadQueue) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
+	if err, ok := q.fail[id]; ok {
+		return nil, false, err
+	}
+	return q.WorkerQueue.ReadTask(ctx, id)
+}
+
 func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t *testing.T) {
 	database, repos, projects, q, p, primary, sess := newTestEnv(t)
 	records := workerrecords.New(database)
@@ -1090,11 +1102,10 @@ func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t 
 		JobID: badJob, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit bad round 1", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '[]' WHERE id = ?`, badJob)
-	testutil.FailErr(t, "corrupt sibling job", err)
 
+	failing := failingReadQueue{WorkerQueue: q, fail: map[string]error{badJob: errors.New("job record corrupt")}}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		Database: database, Sessions: repos.Sessions, Workers: failing, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
 	})
 	owner := people.Person{ID: sess.OwnerPersonID}
 	goodKey := workeridentity.WorkspaceKey(p.ID, goodWorker.WorkerID, goodJob)
@@ -1119,8 +1130,7 @@ func TestResolveSurvivesSiblingUnreadableWorkerAndRejectsUnreadableLaterRound(t 
 		JobID: laterJob, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit good round 2", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '[]' WHERE id = ?`, laterJob)
-	testutil.FailErr(t, "corrupt later round", err)
+	failing.fail[laterJob] = errors.New("later round unreadable")
 
 	fault = nil
 	if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, goodKey, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
