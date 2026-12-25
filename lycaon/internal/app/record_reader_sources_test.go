@@ -280,7 +280,8 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 // appReviewSource and resolveReviewPathRoot:
 //   - binds paths through canonical projectroot owner and positive task bindings;
 //   - handles overlapping roots in either order;
-//   - shows a plain path whose folder is not recorded without one, and rejects unbound @label qualified paths and traversal escapes;
+//   - shows a plain path whose folder is not recorded without one;
+//   - rejects unbound @label qualified paths and traversal escapes;
 //   - preserves legitimate punctuation (including ':') and legitimate rootless facts;
 //   - preserves authorized structured candidate items without carrying opaque subject across redaction;
 //   - handles >100 bindings without silent truncation and resolves worker assignment via keyed lookup.
