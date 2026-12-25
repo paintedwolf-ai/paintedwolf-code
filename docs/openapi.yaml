@@ -749,6 +749,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '507':
+          description: Not enough free space to restore the workspace, or to save the files it still holds (worker_workspace_disk_full)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/workers/{worker_id}/workspace:
