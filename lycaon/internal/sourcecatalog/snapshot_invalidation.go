@@ -280,7 +280,9 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 		return false
 	}
 	if index, ok := store.(*indexStore); ok {
-		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.projections > 0 {
+		// A checkpoint write pins its generation. A write still waiting for its
+		// cooldown or I/O admission is canceled by retirement instead.
+		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.projections > 0 {
 			return false
 		}
 	}

@@ -45,19 +45,27 @@ const (
 // snapshotRoot joins discovery without owning its lifetime.
 func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root, policy rebuildPolicy) (Snapshot, error) {
 	key := rootKey(projectID, root)
+	reclaimed := false
 	for range maxRootBuildAttempts {
 		claim := c.claim(ctx, key, projectID, []Root{root}, policy)
 		if claim.build {
 			go c.runRootBuild(claim.context, projectID, root, key, 0) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 		}
-		if claim.building || claim.build {
+		if claim.building {
 			select {
 			case <-ctx.Done():
 				return c.snapshotAfterCancel(key, root, ctx.Err())
 			case <-claim.done:
 			}
 		}
-		published := c.published(key)
+		published, refused := c.publishedAfterBuild(key)
+		if refused && claim.building && !claim.build && !reclaimed {
+			// The build this read joined, possibly a detached refresh with a
+			// bounded admission wait, never walked the tree. The read claims
+			// one build of its own; a refusal of that one is final.
+			reclaimed = true
+			continue
+		}
 		if published.State == StateFailed {
 			return published, errors.New(published.Error)
 		}
@@ -136,6 +144,11 @@ func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) 
 	return out
 }
 
+// admissionRefused reports a build the broker never admitted.
+func admissionRefused(err error) bool {
+	return errors.Is(err, backgroundwork.ErrAcquireTimeout) || errors.Is(err, backgroundwork.ErrSuperseded)
+}
+
 // unresolvedBuild reports errors that say nothing about the tree itself.
 func unresolvedBuild(err error) bool {
 	return errors.Is(err, backgroundwork.ErrAcquireTimeout) ||
@@ -153,7 +166,7 @@ func (c *Catalog) buildRoot(
 ) (Snapshot, error) {
 	epoch := repochange.CurrentEpoch(root.Path)
 	ctx, release, err := admitMetadata(ctx, c.Trees.broker, backgroundwork.Request{
-		Key: projectID + ":" + root.ID + ":catalog", Epoch: epoch.Value, MaxWait: maxWait,
+		Key: rootWorkKey(projectID, root, "catalog"), Epoch: epoch.Value, MaxWait: maxWait,
 		// Each generation has one metadata lane.
 		Lane:     root.Path,
 		Priority: priority, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
@@ -224,6 +237,7 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 	if rec == nil || !rec.building {
 		return snapshot
 	}
+	rec.admissionRefused = admissionRefused(buildErr)
 	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0) {
 		snapshot.Moving = true
 	}
@@ -283,6 +297,17 @@ func (c *Catalog) recentlyValidated(projectID string, root Root, maxAge time.Dur
 	defer c.mu.Unlock()
 	rec := c.records[rootKey(projectID, root)]
 	return rec != nil && !rec.validatedAt.IsZero() && c.now().Sub(rec.validatedAt) < maxAge
+}
+
+// publishedAfterBuild returns the generation held for key and whether its last
+// build ended refused by admission.
+func (c *Catalog) publishedAfterBuild(key string) (Snapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if rec := c.records[key]; rec != nil {
+		return rec.snapshot, rec.admissionRefused
+	}
+	return Snapshot{}, false
 }
 
 // published returns the generation currently held for key, zero when cold.

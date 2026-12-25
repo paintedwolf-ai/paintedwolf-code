@@ -163,6 +163,13 @@ func (r *IndexReader) Coverage(ctx context.Context) (IndexCoverage, error) {
 
 const metadataWorkBatch = 128
 
+// rootWorkKey names one root's work of kind. A newer epoch supersedes queued work
+// with the same key, and epochs count changes per directory, so the key names
+// the root's directory as well as its project and ID.
+func rootWorkKey(projectID string, root Root, kind string) string {
+	return projectID + ":" + root.ID + ":" + root.Path + ":" + kind
+}
+
 type metadataWorkKey struct{}
 
 type metadataWork struct {
