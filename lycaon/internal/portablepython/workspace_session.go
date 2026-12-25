@@ -90,11 +90,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	latch.RegisterSealer(cancel)
 	d.Writable = maps.Clone(d.Writable)
 	d.Previews = maps.Clone(d.Previews)
-	cs := d.CopyState
-	if cs == nil {
-		cs = shell.NewCopyState()
-	}
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: cs, stages: map[string]shell.Staging{}, used: map[string]bool{}}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: shell.NewCopyState(), stages: map[string]shell.Staging{}, used: map[string]bool{}}
 	if !s.valid() {
 		s.cancel()
 		return nil

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -113,6 +114,9 @@ Path("later.txt").write_text("from python")
 			}
 			if c.saved != (stop == nil) || stop != nil && (stop.Code != policycode.CommandRecordsCopyRefused || stop.Data["program_completed_effects"] != int64(0)) {
 				t.Errorf("stop = %+v, want a refused copy without effects: %t", stop, !c.saved)
+			}
+			if stop != nil && !reflect.DeepEqual(stop.Data["records_read"], []string{"messages"}) {
+				t.Errorf("records read = %v, want messages", stop.Data["records_read"])
 			}
 			for name, want := range map[string]string{"root.db": "committed\n", "peer.db": "open\n"} {
 				if !c.saved {

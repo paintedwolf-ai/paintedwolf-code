@@ -41,9 +41,6 @@ type Databases struct {
 	// RefusalCode optionally returns the structured host refusal code carried
 	// alongside Refusal on the guest exception.
 	RefusalCode func(error) string
-	// CopyState optionally shares invocation copy-refusal and untrusted state
-	// with the host caller; when nil, workspaceSession creates a fresh one.
-	CopyState *shell.CopyState
 }
 
 // DatabaseOutcome is what became of a program's changes.
