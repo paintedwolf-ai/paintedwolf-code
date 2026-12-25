@@ -31,13 +31,12 @@ type copyBudget struct{}
 func (copyBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
 type copyFixtureBroker struct {
-	mu          sync.Mutex
-	rootID      string
-	recID       string
-	dbPath      string
-	readers     *recordrelations.Readers
-	newDB       bool
-	failPublish bool
+	mu      sync.Mutex
+	rootID  string
+	recID   string
+	dbPath  string
+	readers *recordrelations.Readers
+	newDB   bool
 	// onAcquire and onPublish run while a session waits to write and to commit.
 	onAcquire, onPublish func()
 	reach                *recordrelations.Reach
@@ -90,12 +89,6 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 			return func() {}, nil
 		},
 		Publish: func(_ context.Context, _ int64, commit func() error) error {
-			b.mu.Lock()
-			fail := b.failPublish
-			b.mu.Unlock()
-			if fail {
-				return errors.New("injected publish failure before commit")
-			}
 			if b.onPublish != nil {
 				b.onPublish()
 			}

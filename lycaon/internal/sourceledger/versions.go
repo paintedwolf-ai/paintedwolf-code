@@ -135,7 +135,7 @@ func (s *History) StoredVersions(ctx context.Context, projectID string, versionI
 			return nil, fmt.Errorf("read stored versions: %w", err)
 		}
 		for _, row := range rows {
-			present, err := s.retention.objects.Exists(row.StorageRelpath)
+			present, err := s.retention.holdsObject(row.StorageRelpath)
 			if err != nil {
 				return nil, fmt.Errorf("find stored version: %w", err)
 			}
@@ -363,6 +363,7 @@ type historyWalkPort interface {
 
 type historyRetentionPort interface {
 	readVerifiedBlob(ctx context.Context, sha256 string) ([]byte, bool, error)
+	holdsObject(storageRelpath string) (bool, error)
 }
 
 type historyComparisonsPort interface {
