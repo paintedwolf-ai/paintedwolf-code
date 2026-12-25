@@ -53,7 +53,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 		for _, needsReply := range []bool{false, true} {
 			for _, more := range []bool{false, true} {
 				block, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
-					{Worker: "w1", Seq: 1, ReplyToSeq: 1, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
+					{Worker: "w1", Seq: 1, ReplyTo: []int64{1}, NeedsReply: needsReply, Body: "note", ArtifactRef: "art-1"},
 				}, more)
 				contractcheck.FailErr(t, "render worker messages", err)
 				parts := inject.WorkerMessagesParts(block, recipient)

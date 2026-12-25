@@ -75,10 +75,12 @@ type engineFixture struct {
 	dataRoot  string
 	project   string
 	script    *connectionScript
-	writeHook func(dir, name string, raw []byte) error
-	faults    recovery.FaultInjector
-	engine    *Runtime
-	views     *adapter.ActiveViewRegistry
+	// coordinator is the session that jobs are queued for; without one, nobody gets their results.
+	coordinator string
+	writeHook   func(dir, name string, raw []byte) error
+	faults      recovery.FaultInjector
+	engine      *Runtime
+	views       *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
 }
@@ -158,7 +160,7 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	ctx := f.t.Context()
 	f.bindWorkspace(mountedSelector())
 	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
+		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: f.coordinator, WorkspacePath: f.project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
 	})

@@ -3,7 +3,6 @@ package coordinationrecords
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
 

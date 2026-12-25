@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -611,6 +612,8 @@ func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
 	}
 	setup := func(t *testing.T, pattern func(*engineFixture, *api.WorkerTask) string) (*engineFixture, *api.WorkerTask, []string) {
 		f := newEngineFixture(t)
+		f.coordinator = "coord"
+		testdbseed.InsertSession(t, f.database, f.coordinator, testdbseed.DefaultProjectID)
 		task := f.claimMountedWorker()
 		view := f.liveView(task.WorkspaceRoot)
 		mutate(t, view, "checkpoint-A\n")

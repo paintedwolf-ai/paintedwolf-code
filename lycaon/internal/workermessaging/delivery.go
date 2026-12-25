@@ -140,7 +140,7 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 		}
 		addedBytes += workerrecords.FramedMessageBytes(m, framedName)
 		out.Lines = append(out.Lines, inject.WorkerMessageLine{
-			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), NeedsReply: m.NeedsReply,
+			Worker: workerName, Seq: m.Seq, ReplyTo: m.ReplyTo, NeedsReply: m.NeedsReply,
 			Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
@@ -209,7 +209,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	}
 	for _, m := range frame.Instructions {
 		out.Frame.Instructions = append(out.Frame.Instructions, inject.WorkerMessageLine{
-			Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), Body: m.Body, ArtifactRef: m.ArtifactRef,
+			Seq: m.Seq, ReplyTo: m.ReplyTo, Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
 			WorkerID:  frame.WorkerID,
