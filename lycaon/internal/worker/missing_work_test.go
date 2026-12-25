@@ -21,16 +21,19 @@ func writeBranchRootsMeta(t *testing.T, branchRoot string, roots []projectroot.R
 	testutil.FailErr(t, "mkdir branch root", os.MkdirAll(branchRoot, 0o755))
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	testutil.FailErr(t, "mkdir meta dir", os.MkdirAll(metaDir, 0o755))
-	primary := ""
+	metaRoots := make([]workspace.JobMetaRoot, 0, len(roots))
 	for _, r := range roots {
-		if r.IsPrimary {
-			primary = r.ID
-			break
-		}
+		metaRoots = append(metaRoots, workspace.JobMetaRoot{
+			ID:        r.ID,
+			Path:      r.Path,
+			Label:     r.Label,
+			IsPrimary: r.IsPrimary,
+		})
 	}
-	testutil.FailErr(t, "save job meta", workspace.SaveJobMeta(metaDir, workspace.JobMeta{
-		PrimaryRootID: primary,
-		Roots:         roots,
+	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(metaDir, workspace.JobMeta{
+		FormatVersion:    workspace.JobMetaFormatV1,
+		Roots:            metaRoots,
+		SnapshotComplete: true,
 	}))
 }
 

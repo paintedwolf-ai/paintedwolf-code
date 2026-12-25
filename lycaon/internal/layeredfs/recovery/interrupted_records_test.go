@@ -7,12 +7,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
+	cpStore, err := checkpoint.NewStore(filepath.Join(t.TempDir(), "checkpoints"))
+	testutil.FailErr(t, "checkpoint.NewStore", err)
 	coord, err := NewCoordinator(CoordinatorConfig{
-		RootDir: filepath.Join(t.TempDir(), "recovery"),
+		RootDir:         filepath.Join(t.TempDir(), "recovery"),
+		CheckpointStore: cpStore,
 	})
 	testutil.FailErr(t, "NewCoordinator", err)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,11 +218,15 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 				if parent.card == nil || parent.card.Status != api.WorkerSummaryStatusFailed {
 					t.Fatalf("%s: coordinator card = %+v", label, parent.card)
 				}
-				if !strings.Contains(parent.card.Envelope, "Could not read from the stopped worker's record:") {
-					t.Fatalf("%s: envelope missing unread parts: %s", label, parent.card.Envelope)
+				env, ok := workercompletion.ParseWorkerCompletionEnvelope(parent.card.Envelope)
+				if !ok {
+					t.Fatalf("%s: unparseable envelope: %s", label, parent.card.Envelope)
 				}
-				if !strings.Contains(parent.card.Envelope, reason) {
-					t.Fatalf("%s: envelope missing failure text %q: %s", label, reason, parent.card.Envelope)
+				if !strings.Contains(env.Summary, "Could not read from the stopped worker's record:") {
+					t.Fatalf("%s: summary missing unread parts: %q", label, env.Summary)
+				}
+				if !slices.Contains(env.Report.RemainingRisk, reason) {
+					t.Fatalf("%s: remaining_risk = %v, want %q", label, env.Report.RemainingRisk, reason)
 				}
 			}
 			checkCard("first delivery")
