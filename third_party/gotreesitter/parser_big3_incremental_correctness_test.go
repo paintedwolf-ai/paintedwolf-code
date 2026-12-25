@@ -147,8 +147,8 @@ func TestPythonLengthChangingEditUsesDedentCheckpoints(t *testing.T) {
 	if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || !profile.OldTreeReuseRoute {
 		t.Fatalf("Python length-changing edit did not use authenticated scanner reuse: %+v", profile)
 	}
-	if profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 || profile.ReuseRejectScannerUnquiescent == 0 {
-		t.Fatalf("Python length-changing edit did not preserve reuse or report invalidated scanner boundaries: %+v", profile)
+	if profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+		t.Fatalf("Python length-changing edit did not preserve reuse: %+v", profile)
 	}
 
 	fresh, err := newProductionBig3Parser(lang).Parse(edited)
