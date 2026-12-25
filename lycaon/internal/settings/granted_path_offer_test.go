@@ -93,8 +93,12 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 		if p.Access != pathgrant.AccessWrite {
 			t.Fatalf("%s: a write tool must grant write", offer.Scope)
 		}
-		if delta.Grant.ChatSessionID != "chat-1" {
-			t.Fatalf("%s: chat session = %q", offer.Scope, delta.Grant.ChatSessionID)
+		wantChat := "chat-1"
+		if offer.Scope == hitl.ApprovalGrantScopeDevice {
+			wantChat = ""
+		}
+		if delta.Grant.ChatSessionID != wantChat {
+			t.Fatalf("%s: chat session = %q, want %q", offer.Scope, delta.Grant.ChatSessionID, wantChat)
 		}
 	}
 }
