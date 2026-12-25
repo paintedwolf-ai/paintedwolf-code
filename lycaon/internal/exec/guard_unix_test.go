@@ -455,7 +455,7 @@ func unobservedExit(_ *testing.T, s *ptySession, g *unixGuard) func() {
 // then lets signals through again for Close.
 func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	var accept atomic.Bool
-	signalProcess, signalGroup, signalMember := g.ops.signalProcess, g.ops.signalGroup, g.ops.signalSessionMember
+	signalProcess, signalGroup := g.ops.signalProcess, g.ops.signalGroup
 	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if !accept.Load() {
 			return syscall.ESRCH
@@ -467,12 +467,6 @@ func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 			return syscall.ESRCH
 		}
 		return signalGroup(inc, sig)
-	}
-	g.ops.signalSessionMember = func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
-		if !accept.Load() {
-			return syscall.ESRCH
-		}
-		return signalMember(inc, sid, sig)
 	}
 	return func() {
 		s.Kill()
@@ -486,7 +480,6 @@ func failedLookup(_ *testing.T, _ *ptySession, g *unixGuard) func() {
 	refuse := func(osprocess.Incarnation, syscall.Signal) error { return syscall.ESRCH }
 	g.ops.signalProcess = refuse
 	g.ops.signalGroup = refuse
-	g.ops.signalSessionMember = func(osprocess.Incarnation, int, syscall.Signal) error { return syscall.ESRCH }
 	g.ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }
 	return nil
 }
@@ -531,13 +524,15 @@ func TestPTYCloseReturnsUnconfirmedOnPartialDescendantDelivery(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(descendant, syscall.SIGKILL) })
 
 	var descendantSignaled atomic.Bool
-	signalMember := guard.ops.signalSessionMember
+	realSignal := guard.ops.signalProcess
 	// Simulate group acceptance by a descendant while direct delivery to the
 	// leader itself is refused; descendant signals still run for tree cleanup.
 	guard.ops.signalGroup = func(osprocess.Incarnation, syscall.Signal) error { return nil }
-	guard.ops.signalProcess = func(osprocess.Incarnation, syscall.Signal) error { return syscall.EPERM }
-	guard.ops.signalSessionMember = func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
-		err := signalMember(inc, sid, sig)
+	guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		if inc == leader {
+			return syscall.EPERM
+		}
+		err := realSignal(inc, sig)
 		if inc.PID == descendant && err == nil {
 			descendantSignaled.Store(true)
 		}
