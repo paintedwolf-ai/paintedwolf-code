@@ -29,6 +29,8 @@ func TestCheckContentIsWhatIsThereNow(t *testing.T) {
 	write("report.txt", "one\n")
 	write("gone.txt", "one\n")
 	write(".env", "one\n")
+	write(".ENV", "one\n")
+	testutil.FailErr(t, "symlink to .env", os.Symlink(".env", filepath.Join(dir, "link.txt")))
 
 	ledger := sourceledger.New(testdbfixture.Open(t, "store.db"), t.TempDir(), sourceledger.Timing{})
 	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
@@ -55,8 +57,8 @@ func TestCheckContentIsWhatIsThereNow(t *testing.T) {
 	statement := recordrelations.WithStatementScope(t.Context())
 	t.Cleanup(recordrelations.StatementScopeFrom(statement).End)
 	for step, want := range []map[progress.VerificationArtifact][2]bool{
-		{file("report.txt"): {true, true}, file("gone.txt"): {true, true}, file(".env"): {false, false}, tree: {true, true}, deployment: {false, false}},
-		{file("report.txt"): {true, false}, file("gone.txt"): {true, false}, file(".env"): {false, false}, tree: {true, false}, deployment: {false, false}},
+		{file("report.txt"): {true, true}, file("gone.txt"): {true, true}, file(".env"): {false, false}, file(".ENV"): {false, false}, file("link.txt"): {false, false}, tree: {true, true}, deployment: {false, false}},
+		{file("report.txt"): {true, false}, file("gone.txt"): {true, false}, file(".env"): {false, false}, file(".ENV"): {false, false}, file("link.txt"): {false, false}, tree: {true, false}, deployment: {false, false}},
 	} {
 		if step == 1 {
 			write("report.txt", "two\n")

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // checkedContent is what one statement found of a check's subject.
@@ -52,11 +54,19 @@ func readCheckContent(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		now.Version, now.Identity = sourceledger.VerificationState(ctx, tctx.Source.Observations, tools.HostWriteRoot(tctx))
 		return checkedContent{artifact: now, known: now.Version != "" && now.Identity != ""}, ctx.Err()
 	case progress.VerificationArtifactFile:
-		if protectedpath.IsCredentialFile(filepath.ToSlash(declared.Identity)) {
+		if isProtectedCheckPath(declared.Identity) {
 			return checkedContent{}, nil
 		}
 		ctx = tools.WithCommandReadObserver(ctx, func(context.Context, string, string) error { return nil })
-		stream, err := (native.ExecutionRevisions{Boundary: boundary}).OpenStream(ctx, tctx, declared.Identity, 0)
+		resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, declared.Identity)
+		if err != nil {
+			reject := toolrejection.AsToolReject(err)
+			return checkedContent{artifact: now, known: reject != nil && reject.Code == policycode.ReadPathNotFound}, ctx.Err()
+		}
+		if resolvesToCredentialFile(declared.Identity, resolved) {
+			return checkedContent{}, nil
+		}
+		stream, err := (native.ExecutionRevisions{Boundary: boundary}).OpenWalkedStream(ctx, tctx, resolved, nil, 0)
 		if err != nil {
 			reject := toolrejection.AsToolReject(err)
 			return checkedContent{artifact: now, known: reject != nil && reject.Code == policycode.ReadPathNotFound}, ctx.Err()
@@ -67,4 +77,27 @@ func readCheckContent(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		// A deployment is not read from here.
 	}
 	return checkedContent{}, nil
+}
+
+func isProtectedCheckPath(path string) bool {
+	slashed := filepath.ToSlash(path)
+	return protectedpath.IsCredentialFile(slashed) || protectedpath.IsCredentialFile(strings.ToLower(slashed))
+}
+
+func resolvesToCredentialFile(declared string, resolved projectpaths.Resolved) bool {
+	if isProtectedCheckPath(declared) || isProtectedCheckPath(resolved.ScopeRel) || isProtectedCheckPath(resolved.DisplayPath) {
+		return true
+	}
+	target, err := filepath.EvalSymlinks(resolved.Abs)
+	if err != nil {
+		return false
+	}
+	if root, err := filepath.EvalSymlinks(resolved.Root.Path); err == nil {
+		if rel, err := filepath.Rel(root, target); err == nil && rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if isProtectedCheckPath(rel) {
+				return true
+			}
+		}
+	}
+	return isProtectedCheckPath(target)
 }
