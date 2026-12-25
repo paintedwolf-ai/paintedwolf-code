@@ -169,7 +169,7 @@ func (c *Catalog) buildRoot(
 	defer release()
 	epoch = repochange.CurrentEpoch(root.Path)
 	snapshot, err := c.reconcile(ctx, projectID, root)
-	if err != nil {
+	if err != nil || snapshot.Moving {
 		return snapshot, err
 	}
 	if !repochange.EpochCurrent(root.Path, epoch) {
@@ -459,7 +459,11 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 	return current, settled, servable, reconcile
 }
 
+// reconcile brings root's generation up to the changes delivered so far. It is
+// moving when a known change was still on its way as those were taken; a full
+// walk reads that change from the disk.
 func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (Snapshot, error) {
+	delivering := repochange.Delivering(root.watchRoot())
 	c.mu.Lock()
 	rec := c.records[rootKey(projectID, root)]
 	base := rec.snapshot
@@ -475,12 +479,15 @@ func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (S
 	if full || !repochange.Coverage(root.watchRoot()).Complete {
 		return c.build(ctx, []Root{root}, policy)
 	}
-	if len(paths) == 0 {
-		// The watcher delivered nothing that touches this tree since base.
-		base.Moving = false
-		return base, nil
+	snapshot := base
+	if len(paths) > 0 {
+		var err error
+		if snapshot, err = reconcilePaths(ctx, root, base, paths, policy); err != nil {
+			return snapshot, err
+		}
 	}
-	return reconcilePaths(ctx, root, base, paths, policy)
+	snapshot.Moving = delivering
+	return snapshot, nil
 }
 
 func reconcilePaths(ctx context.Context, root Root, base Snapshot, changed []string, policy walkPolicy) (Snapshot, error) {

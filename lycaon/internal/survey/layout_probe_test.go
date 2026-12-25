@@ -175,3 +175,32 @@ func TestLayoutProbeFallsBackToScopedShallowOnUnresolvedColdRoot(t *testing.T) {
 		}
 	})
 }
+
+func TestLayoutInventoryStateSeparatesUnfinishedFromFailed(t *testing.T) {
+	unresolved := fmt.Errorf("catalog root r1: %w: %w", sourcecatalog.ErrRefreshUnresolved, context.Canceled)
+	failed := errors.New("walk permission denied")
+	for _, tc := range []struct {
+		name    string
+		state   sourcecatalog.State
+		moving  bool
+		err     error
+		expired bool
+		want    sourcecatalog.State
+		wantErr error
+	}{
+		{name: "current", state: sourcecatalog.StateReady, want: sourcecatalog.StateReady},
+		{name: "overtaken by a change", state: sourcecatalog.StateReady, moving: true, want: sourcecatalog.StateWarming},
+		{name: "first build stopped", state: sourcecatalog.StateWarming, err: unresolved, want: sourcecatalog.StateWarming},
+		{name: "older snapshot, refresh stopped", state: sourcecatalog.StateReady, err: unresolved, want: sourcecatalog.StateWarming},
+		{name: "older snapshot, refresh still running", state: sourcecatalog.StateReady, err: context.DeadlineExceeded, expired: true, want: sourcecatalog.StateWarming},
+		{name: "nothing published yet", err: context.DeadlineExceeded, expired: true, want: sourcecatalog.StateWarming},
+		{name: "walk failed", state: sourcecatalog.StateFailed, err: failed, wantErr: failed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := layoutInventoryState(sourcecatalog.Snapshot{State: tc.state, Moving: tc.moving}, tc.err, tc.expired)
+			if got != tc.want || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("state = (%q, %v), want (%q, %v)", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
