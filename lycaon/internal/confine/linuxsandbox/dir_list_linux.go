@@ -5,6 +5,7 @@ package linuxsandbox
 import (
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"unsafe"
 
@@ -41,7 +42,7 @@ func (s *supervisor) performDirList(target *targetProcess, n seccompNotif) (int6
 	if err != nil {
 		return 0, unix.EACCES, true
 	}
-	if s.fs.hidesReadPath(where) {
+	if !isPlaceholderDir(dirfd, s.maskDevs) && s.fs.hidesReadPath(where) {
 		return 0, unix.EACCES, true
 	}
 	count := uint64(uint32(n.Args[2]))
@@ -72,4 +73,14 @@ func (s *supervisor) performDirList(target *targetProcess, n seccompNotif) (int6
 		return 0, unix.EFAULT, true
 	}
 	return int64(got), 0, true
+}
+
+// isPlaceholderDir reports whether fd lies on one of the read-only tmpfs
+// placeholders mounted over hidden directories that existed at launch.
+func isPlaceholderDir(fd int, maskDevs []uint64) bool {
+	if len(maskDevs) == 0 {
+		return false
+	}
+	var st unix.Stat_t
+	return unix.Fstat(fd, &st) == nil && slices.Contains(maskDevs, st.Dev)
 }

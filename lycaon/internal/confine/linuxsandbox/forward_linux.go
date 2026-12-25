@@ -29,6 +29,9 @@ type handoff struct {
 	// Addr is the address the descriptor listens on inside the sandbox; the
 	// outer helper forwards to the same address on the host.
 	Addr string `json:"addr,omitempty"`
+	// MaskDevs lists the device numbers of empty placeholder mounts covering
+	// hidden directories that existed at launch.
+	MaskDevs []uint64 `json:"mask_devs,omitempty"`
 }
 
 // Handoff kinds.
@@ -38,7 +41,7 @@ const (
 )
 
 // maxHandoff bounds one control message's header.
-const maxHandoff = 4096
+const maxHandoff = 16384
 
 // proxyAddrs lists the distinct mediated endpoints a plan carries.
 func proxyAddrs(n Network) ([]netip.AddrPort, error) {
@@ -120,6 +123,7 @@ func sendHandoff(h handoff, fd int) error {
 type supervisor struct {
 	control     *os.File
 	fs          Filesystem
+	maskDevs    []uint64
 	network     Network
 	socketRefs  *socketReferences
 	credentials *linuxbus.CredentialReadPool
@@ -253,6 +257,7 @@ func (s *supervisor) accept(h handoff, fd int) {
 		s.run(tun, func() { serveGateway(tun, s.network, s.refusals) })
 	case handoffNotify:
 		s.setupDone = true
+		s.maskDevs = h.MaskDevs
 		// A performer that cannot take the listener answers nothing; its
 		// calls are then refused as unexamined, never left waiting.
 		if s.performer != nil {
