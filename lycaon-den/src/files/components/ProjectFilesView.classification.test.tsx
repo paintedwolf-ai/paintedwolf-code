@@ -227,11 +227,13 @@ describe("File classification lifecycle", () => {
     const key = openFilesBuffer(PROJECT, {
       rootId: "r1",
       rootLabel: "repo",
+      fileId: fileIdAt(binaryPath),
       path: binaryPath,
       intent: "transient",
       condenseContext: true,
     });
     const getSource = vi.fn(async () => source({
+      file_id: fileIdAt(binaryPath),
       path: binaryPath,
       binary: true,
       content: "",

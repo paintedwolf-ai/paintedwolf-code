@@ -196,7 +196,7 @@ func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, t
 		notice := testutil.Receive(t, "the watcher to publish the move", notices)
 		if len(notice.Changed) == 0 {
 			contractfixture.DrainBackground(t, f.srv)
-			if !f.documentAtOrBelow(t, fromRoot, from) {
+			if !f.fileHeadAtOrBelow(t, fromRoot, from) {
 				return
 			}
 		}
@@ -274,12 +274,12 @@ func (f *movedDocuments) observe(t *testing.T, inventory bool, paths ...string) 
 	return effects() - before, err
 }
 
-func (f *movedDocuments) documentAtOrBelow(t *testing.T, root int, path string) bool {
+func (f *movedDocuments) fileHeadAtOrBelow(t *testing.T, root int, path string) bool {
 	t.Helper()
 	var found bool
-	testutil.FailErr(t, "look for documents at "+path, f.database.QueryRowContext(t.Context(),
-		`SELECT EXISTS(SELECT 1 FROM editor_documents WHERE root_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/'))`,
-		f.project.Roots[root].ID, path).Scan(&found))
+	testutil.FailErr(t, "look for source heads at "+path, f.database.QueryRowContext(t.Context(),
+		`SELECT EXISTS(SELECT 1 FROM source_branch_heads WHERE project_id=?1 AND branch_id='' AND root_id=?2 AND state!='absent' AND (path=?3 OR substr(path,1,length(?3)+1)=?3||'/'))`,
+		f.project.ID, f.project.Roots[root].ID, path).Scan(&found))
 	return found
 }
 

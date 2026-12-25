@@ -545,7 +545,7 @@ describe("FilesEditor", () => {
     flush();
     applyFilesBufferLoad(PROJECT, buf.key, {
       ...PROJECT_SOURCE_IDENTITY,
-      file_id: "file-resumed.ts",
+      file_id: buf.fileId ?? "",
       version_id: "",
       path: buf.path,
       content: "line1\nline2\nline3 target\nline4\n",

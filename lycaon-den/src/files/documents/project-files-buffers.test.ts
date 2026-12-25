@@ -638,7 +638,7 @@ describe("project-files-buffers", () => {
   it("assigns info kind for over-limit metadata loads", () => {
     const key = openFixture("big.log");
     applyFilesBufferLoad(PROJECT, key, {
-      file_id: "file-weird.txt",
+      file_id: "file-big.log",
       version_id: "",
       workspace_id: "workspace-1",
       workspace_kind: "project",
