@@ -1,8 +1,13 @@
 package bgprocess
 
 import (
+	"cmp"
+	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -17,6 +22,8 @@ type OutputChunk struct {
 	Stream     string `json:"stream"`
 	Text       string `json:"text"`
 	HostOrigin bool   `json:"-"`
+	// Seq numbers the chunk among all chunks of its session.
+	Seq uint64 `json:"-"`
 }
 
 // RingBuffer stores recent process output with a byte cap.
@@ -27,13 +34,29 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
+	// evicted is the number of the last chunk dropped.
+	evicted uint64
+	// screened is the end of the last window screening saw. The buffer keeps
+	// everything until screening has seen it.
+	screened int64
+	sequence *outputSequence
+	mono     func() time.Duration
+	// lastWrite is when the program last wrote, and nil before it has. Text the
+	// host adds is not the program's.
+	lastWrite *time.Duration
+	// partial holds the incomplete last character of each writer.
+	partial map[outputWriter]string
+	// closed means the writers have ended.
+	closed bool
 }
 
-func NewRingBuffer(maxBytes int) *RingBuffer {
-	if maxBytes <= 0 {
-		maxBytes = DefaultRingBufferBytes
-	}
-	return &RingBuffer{maxBytes: maxBytes}
+type outputWriter struct {
+	stream     string
+	hostOrigin bool
+}
+
+func newRingBuffer(maxBytes int, sequence *outputSequence, mono func() time.Duration) *RingBuffer {
+	return &RingBuffer{maxBytes: maxBytes, sequence: sequence, mono: mono, partial: map[outputWriter]string{}}
 }
 
 // Append records process-origin output for stream and returns the chunk start cursor.
@@ -41,26 +64,92 @@ func (b *RingBuffer) Append(stream string, p []byte) int64 {
 	return b.AppendWithOrigin(stream, p, false)
 }
 
-// AppendWithOrigin records output tagged with whether the host generated it.
+// AppendWithOrigin records output tagged with whether the host generated it. A
+// character the write leaves incomplete is held for the writer's next write. A
+// closed buffer takes nothing more.
 func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) int64 {
 	if len(p) == 0 {
-		return b.nextCursor
+		return b.NextCursor()
 	}
-	text := string(p)
+	writer := outputWriter{stream: stream, hostOrigin: hostOrigin}
+	b.sequence.mu.Lock()
+	b.mu.Lock()
+	if b.closed {
+		// Rows already read as the whole output cannot grow.
+		end := b.nextCursor
+		b.mu.Unlock()
+		b.sequence.mu.Unlock()
+		slog.Error("process output after its writers ended", "stream", stream, "bytes", len(p))
+		return end
+	}
+	text := b.partial[writer] + string(p)
+	whole := len(text) - incompleteRune(text)
+	b.partial[writer] = text[whole:]
+	start := b.appendLocked(writer, text[:whole])
+	if !hostOrigin {
+		at := b.mono()
+		b.lastWrite = &at
+	}
+	b.mu.Unlock()
+	b.sequence.mu.Unlock()
+	return start
+}
+
+// Close records the characters still held once the writers have ended, and
+// reports whether there were any. The buffer takes nothing after it.
+func (b *RingBuffer) Close() bool {
+	b.sequence.mu.Lock()
+	defer b.sequence.mu.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	// Eviction waits for this write so screening sees boundary-spanning values.
-	b.evictLocked()
+	before := b.nextCursor
+	for _, writer := range slices.SortedFunc(maps.Keys(b.partial), func(x, y outputWriter) int {
+		return cmp.Compare(x.stream, y.stream)
+	}) {
+		b.appendLocked(writer, b.partial[writer])
+	}
+	clear(b.partial)
+	b.closed = true
+	return b.nextCursor > before
+}
+
+// appendLocked numbers and stores a chunk. Callers hold sequence.mu, so a
+// reader never sees a later number before an earlier one is stored.
+func (b *RingBuffer) appendLocked(writer outputWriter, text string) int64 {
+	if text == "" {
+		return b.nextCursor
+	}
+	// Dropping the start of a protected value that no window contained whole
+	// would leave its end unrecognizable.
+	if b.screened >= b.nextCursor {
+		b.evictLocked()
+	}
 	start := b.nextCursor
 	b.nextCursor += int64(len(text))
+	b.sequence.last++
 	b.chunks = append(b.chunks, OutputChunk{
 		Cursor:     start,
-		Stream:     stream,
+		Stream:     writer.stream,
 		Text:       text,
-		HostOrigin: hostOrigin,
+		HostOrigin: writer.hostOrigin,
+		Seq:        b.sequence.last,
 	})
 	b.totalBytes += len(text)
 	return start
+}
+
+// incompleteRune returns how many trailing bytes begin an unfinished character.
+func incompleteRune(text string) int {
+	for n := 1; n < utf8.UTFMax && n <= len(text); n++ {
+		tail := text[len(text)-n:]
+		if utf8.RuneStart(tail[0]) {
+			if utf8.FullRuneInString(tail) {
+				return 0
+			}
+			return n
+		}
+	}
+	return 0
 }
 
 // Head returns the cursor of the oldest retained byte.
@@ -73,6 +162,18 @@ func (b *RingBuffer) Head() int64 {
 	return b.chunks[0].Cursor
 }
 
+func (b *RingBuffer) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func (b *RingBuffer) lastEvicted() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.evicted
+}
+
 // Overflowing reports whether the next append will evict retained bytes.
 func (b *RingBuffer) Overflowing() bool {
 	b.mu.Lock()
@@ -80,12 +181,18 @@ func (b *RingBuffer) Overflowing() bool {
 	return b.totalBytes > b.maxBytes
 }
 
+func (b *RingBuffer) markScreened(through int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.screened = max(b.screened, through)
+}
+
 func (b *RingBuffer) evictLocked() {
 	for b.totalBytes > b.maxBytes && len(b.chunks) > 0 {
 		drop := b.chunks[0]
 		b.chunks = b.chunks[1:]
 		b.totalBytes -= len(drop.Text)
-		b.truncated = true
+		b.truncated, b.evicted = true, drop.Seq
 	}
 }
 

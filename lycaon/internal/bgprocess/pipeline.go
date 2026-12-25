@@ -71,7 +71,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 			cancel:    cancel,
 		},
 		processIOState: processIOState{
-			buffer:     NewRingBuffer(r.ringBufferBytes),
+			buffer:     r.Output.newBuffer(sessionID),
 			originTool: strings.TrimSpace(spec.OriginTool),
 			toolCallID: strings.TrimSpace(spec.ToolCallID),
 		},
