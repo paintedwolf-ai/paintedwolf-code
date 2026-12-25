@@ -23,8 +23,6 @@ import (
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 // RegisterCapturePageTool registers capture_page for driving a user's web app.
@@ -55,13 +53,7 @@ func RegisterMeasurePageTool(reg *tools.DefaultRegistry, pool *browser.Pool, pag
 // scopedWriter writes a tool's destination file through the host write door.
 func scopedWriter(boundary *sandbox.Boundary, toolName string) func(ctx context.Context, tctx tools.ToolContext, relPath string, data []byte) error {
 	return func(ctx context.Context, tctx tools.ToolContext, relPath string, data []byte) error {
-		if err := writescope.Assert(ctx, boundary, tctx, relPath, toolName); err != nil {
-			return writescope.Reject(ctx, boundary, tctx, relPath, tctx.ProfileID(), toolName, err)
-		}
-		if err := beforeWorkerMutation(ctx, tctx, relPath); err != nil {
-			return err
-		}
-		resolved, err := projectpaths.ResolveWrite(ctx, boundary, tctx, relPath)
+		resolved, err := admitWrite(ctx, boundary, tctx, relPath, toolName)
 		if err != nil {
 			return err
 		}

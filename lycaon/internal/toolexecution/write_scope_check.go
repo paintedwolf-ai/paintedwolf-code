@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/writescope"
@@ -20,11 +18,5 @@ func (e *Boundary) writeScopeCheck(tool string) tools.WriteScopeCheck {
 	if boundary == nil {
 		return nil
 	}
-	return func(ctx context.Context, tc tools.ToolContext, path string) error {
-		err := writescope.Assert(ctx, boundary, tc, path, tool)
-		if err == nil {
-			return nil
-		}
-		return writescope.RejectInProgram(ctx, boundary, tc, "", tc.ProfileID(), tool, "", err)
-	}
+	return writescope.Check(boundary, tool)
 }

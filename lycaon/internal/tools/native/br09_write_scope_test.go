@@ -2,7 +2,6 @@ package native
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -71,7 +70,7 @@ func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) 
 	}
 }
 
-func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
+func TestBR09MkdirOnOrchestrateVsInvestigate(t *testing.T) {
 	dir := t.TempDir()
 	profiles, err := sandbox.LoadToolProfiles()
 	if err != nil {
@@ -94,8 +93,10 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 			DirectWorkReturns: true,
 		},
 	}
-	_, err = assertMkdirWritePath(t.Context(), boundary, reviewCtx, filepath.Join("Books"), writescope.CoordinatorProfile)
-	assertBR09OrchestrateReject(t, "assertMkdirWritePath/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
+	reviewCtx.Files.WriteScope = writescope.Check(boundary, "mkdir")
+	mkdir := &MkdirTool{Boundary: boundary}
+	_, err = mkdir.Mkdir(t.Context(), MkdirInput{Paths: []string{"Books"}, Mode: 0o755}, reviewCtx)
+	assertBR09OrchestrateReject(t, "MkdirTool.Mkdir/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
 
 	// Link and PublishAccepted also route through writescope.Reject on orchestrate surfaces.
 	wt := &WriteTool{Boundary: boundary}
@@ -107,7 +108,7 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 	// On implement_investigate, the same mkdir path is admitted.
 	invCtx := reviewCtx
 	invCtx.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
-	if _, err := assertMkdirWritePath(t.Context(), boundary, invCtx, filepath.Join("Books"), writescope.CoordinatorProfile); err != nil {
+	if _, err := mkdir.Mkdir(t.Context(), MkdirInput{Paths: []string{"Books"}, Mode: 0o755}, invCtx); err != nil {
 		t.Fatalf("implement_investigate mkdir should be admitted, got %v", err)
 	}
 }

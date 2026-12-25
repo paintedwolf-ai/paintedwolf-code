@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/writescope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,13 +23,7 @@ type LinkInput struct {
 
 // Link publishes one reviewed link through the existing source mutation door.
 func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext) error {
-	if err := writescope.Assert(ctx, t.Boundary, tc, in.Path, "write"); err != nil {
-		return writescope.Reject(ctx, t.Boundary, tc, in.Path, tc.ProfileID(), "write", err)
-	}
-	if err := beforeWorkerMutation(ctx, tc, in.Path); err != nil {
-		return err
-	}
-	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tc, in.Path)
+	resolved, err := admitWrite(ctx, t.Boundary, tc, in.Path, "write")
 	if err != nil {
 		return err
 	}

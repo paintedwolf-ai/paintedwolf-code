@@ -27,11 +27,17 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 	boundary.SetPathScopes(sandbox.PathScopeRegistry{toolcontract.CoordinatorProductWriteScope: {Write: []string{"**"}, Deny: []string{"notes/**"}}})
 	followers := map[string]func(tools.ToolContext, string) (string, error){
 		"chmod": func(tc tools.ToolContext, path string) (string, error) {
-			_, resolved, _, err := assertChmodTarget(t.Context(), boundary, tc, path, tc.ProfileID())
+			target, resolved, _, err := assertChmodTarget(t.Context(), boundary, tc, path, tc.ProfileID())
+			if err == nil {
+				err = chmodAgentPath(t.Context(), tc, target, 0o600)
+			}
 			return resolved.Abs, err
 		},
 		"chown": func(tc tools.ToolContext, path string) (string, error) {
-			target, _, _, err := assertChownTarget(t.Context(), boundary, tc, path, tc.ProfileID())
+			target, uid, gid, err := assertChownTarget(t.Context(), boundary, tc, path, tc.ProfileID())
+			if err == nil {
+				err = chownAgentPath(t.Context(), tc, target, uid, gid)
+			}
 			return target.Abs, err
 		},
 		"copy source": func(tc tools.ToolContext, path string) (string, error) {
@@ -59,6 +65,7 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 			Turn:     tools.InvocationTurn{TurnSurfaceID: caller.surface},
 		}
 		for operation, follow := range followers {
+			tc.Files.WriteScope = writescope.Check(boundary, operation)
 			for _, file := range files {
 				t.Run(caller.profile+caller.surface+"/"+operation+"/"+file, func(t *testing.T) {
 					_, err := assertWritePath(t.Context(), boundary, tc, filepath.Base(file)+".link", tc.ProfileID(), operation, func(string) error { return os.ErrPermission })

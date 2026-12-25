@@ -1939,6 +1939,9 @@ host_facts:
  - name: paintedwolf.parse_error
    type: string
    diagnostic: true
+ - name: paintedwolf.link_path
+   type: string
+   diagnostic: true
  - name: paintedwolf.path
    type: string
    diagnostic: true

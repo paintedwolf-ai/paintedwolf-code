@@ -178,7 +178,7 @@ func assertChmodTarget(
 	tctx tools.ToolContext,
 	relPath, profileID string,
 ) (target mutationTarget, resolved projectpaths.Resolved, modeBefore os.FileMode, err error) {
-	resolved, err = assertChmodWritePath(ctx, boundary, tctx, relPath, profileID)
+	resolved, err = resolveChmodPath(ctx, boundary, tctx, relPath, profileID)
 	if err != nil {
 		return mutationTarget{}, projectpaths.Resolved{}, 0, err
 	}
@@ -195,7 +195,7 @@ func assertChmodTarget(
 	if info.Mode()&os.ModeSymlink != 0 {
 		// The descriptor walk refuses symlinks, so the mutation targets the
 		// file the link names.
-		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chmod", policycode.ChmodSymlinkEscape, assertChmodWritePath)
+		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chmod", policycode.ChmodSymlinkEscape, resolveChmodPath)
 		if err != nil {
 			return mutationTarget{}, projectpaths.Resolved{}, 0, err
 		}
@@ -219,7 +219,7 @@ func assertChownTarget(
 	tctx tools.ToolContext,
 	relPath, profileID string,
 ) (target mutationTarget, uidBefore, gidBefore int, err error) {
-	resolved, err := assertChownWritePath(ctx, boundary, tctx, relPath, profileID)
+	resolved, err := resolveChownPath(ctx, boundary, tctx, relPath, profileID)
 	if err != nil {
 		return mutationTarget{}, 0, 0, err
 	}
@@ -234,7 +234,7 @@ func assertChownTarget(
 		return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: %w", relPath, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chown", policycode.ChownSymlinkEscape, assertChownWritePath)
+		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chown", policycode.ChownSymlinkEscape, resolveChownPath)
 		if err != nil {
 			return mutationTarget{}, 0, 0, err
 		}
@@ -246,24 +246,24 @@ func assertChownTarget(
 	return resolvedMutationTarget(resolved), uidBefore, gidBefore, nil
 }
 
-func assertChownWritePath(
+func resolveChownPath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
-	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "chown", func(path string) error {
+	return resolveWritePath(ctx, boundary, tctx, relPath, profileID, "chown", func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.ChownPathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
-func assertChmodWritePath(
+func resolveChmodPath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
-	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "chmod", func(path string) error {
+	return resolveWritePath(ctx, boundary, tctx, relPath, profileID, "chmod", func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.ChmodPathDenied, Data: map[string]any{"path": path}}
 	})
 }
@@ -301,20 +301,20 @@ func assertMoveWritePath(
 	})
 }
 
-func assertMkdirWritePath(
+func resolveMkdirPath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
-	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "mkdir", func(path string) error {
+	return resolveWritePath(ctx, boundary, tctx, relPath, profileID, "mkdir", func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.MkdirPathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
 type assertPathFunc func(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, profileID string) (projectpaths.Resolved, error)
 
-// resolveLinkTarget judges the file a link names as if the call had named it.
+// resolveLinkTarget resolves the file a link names as if the call had named it.
 func resolveLinkTarget(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
@@ -333,7 +333,8 @@ func resolveLinkTarget(
 		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: escapeCode, Data: map[string]any{"path": filepath.ToSlash(path)}}
 	}
 	named := projectpaths.QualifyAbs(tctx, link.Root, filepath.Join(link.Root.Path, filepath.FromSlash(rel)))
-	return assertPath(ctx, boundary, tctx, named, profileID)
+	resolved, err := assertPath(ctx, boundary, tctx, named, profileID)
+	return resolved, tools.NamedThroughLink(err, path)
 }
 
 func assertMutationFileSource(
@@ -370,7 +371,21 @@ func assertMutationFileSource(
 	return resolved, nil
 }
 
-func assertWritePath(
+// admitWrite refuses a path before the call reserves it for a worker, reads its
+// text or asks about its content. The review of the prepared change decides.
+func admitWrite(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, tool string) (projectpaths.Resolved, error) {
+	if err := writescope.Assert(ctx, boundary, tctx, path, tool); err != nil {
+		return projectpaths.Resolved{}, writescope.Reject(ctx, boundary, tctx, path, tctx.ProfileID(), tool, err)
+	}
+	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
+		return projectpaths.Resolved{}, err
+	}
+	return projectpaths.ResolveWrite(ctx, boundary, tctx, path)
+}
+
+// resolveWritePath finds the entry a call names. The review of the prepared
+// change judges it under the caller's write scope.
+func resolveWritePath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
@@ -380,13 +395,28 @@ func assertWritePath(
 	if sandbox.HasParentTraversal(relPath) {
 		return projectpaths.Resolved{}, deny(filepath.ToSlash(relPath))
 	}
-	relSlash := filepath.ToSlash(relPath)
 	resolved, err := projectpaths.ResolveWrite(ctx, boundary, tctx, relPath)
 	if err != nil {
-		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, relSlash, profileID, tool, err, deny)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, filepath.ToSlash(relPath), profileID, tool, err, deny)
+	}
+	return resolved, nil
+}
+
+// assertWritePath also judges the write scope, for operations that capture
+// content or walk a whole tree before they review their first change.
+func assertWritePath(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
+	relPath, profileID, tool string,
+	deny func(string) error,
+) (projectpaths.Resolved, error) {
+	resolved, err := resolveWritePath(ctx, boundary, tctx, relPath, profileID, tool, deny)
+	if err != nil {
+		return projectpaths.Resolved{}, err
 	}
 	if err := writescope.AssertResolved(ctx, boundary, tctx, resolved, relPath, tool); err != nil {
-		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, relSlash, profileID, tool, err, deny)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, filepath.ToSlash(relPath), profileID, tool, err, deny)
 	}
 	return resolved, nil
 }

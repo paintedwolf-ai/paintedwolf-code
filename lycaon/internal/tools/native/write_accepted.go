@@ -8,8 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/writescope"
 )
 
 // PublishAccepted applies the current write gates to an already accepted draft.
@@ -26,13 +24,7 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 		defer release()
 	}
 	result := tools.EditorDocumentApplied{Document: doc}
-	if err := writescope.Assert(ctx, t.Boundary, tc, path, "write"); err != nil {
-		return result, writescope.Reject(ctx, t.Boundary, tc, path, tc.ProfileID(), "write", err)
-	}
-	if err := beforeWorkerMutation(ctx, tc, path); err != nil {
-		return result, err
-	}
-	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tc, path)
+	resolved, err := admitWrite(ctx, t.Boundary, tc, path, "write")
 	if err != nil {
 		return result, err
 	}

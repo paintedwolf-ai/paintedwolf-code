@@ -110,7 +110,7 @@ func (t *TimesTool) SetTimes(ctx context.Context, paths []string, access, modify
 		if err := ctx.Err(); err != nil {
 			return changed, err
 		}
-		resolved, err := assertWritePath(ctx, t.Boundary, tctx, path, prof, "write", func(p string) error {
+		resolved, err := resolveWritePath(ctx, t.Boundary, tctx, path, prof, "write", func(p string) error {
 			return &toolrejection.ToolReject{Code: policycode.WritePathDenied, Data: map[string]any{"path": p}}
 		})
 		if err != nil {
