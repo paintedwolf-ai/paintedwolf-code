@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
@@ -214,5 +215,60 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 			t.Fatalf("byte cap did not bound heavy worker lines: got %d in one page", heavyCount)
 		}
 		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", "resp-drain", p.Pending))
+	}
+}
+
+// A worker that started a worker of its own receives messages on both sides.
+// When only one side of an answer could be recorded, the other stays unread and
+// the next answer records it; what was recorded stays as it is.
+func TestAnAnswerThatWasRecordedInPartIsCompletedByTheNext(t *testing.T) {
+	f := newDeliveryFixture(t)
+	now := timelayout.Format(time.Now().UTC())
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('grandchild', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'child', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert grandchild", err)
+	coordinating := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleCoordinator, PrincipalID: "child"}
+	own, err := f.records.CreateWorker(t.Context(), coordinating, workerrecords.Op{ID: "create-own"}, workerrecords.WorkerSpec{Name: "reader", AgentType: "implementer", ScopeMode: "read", ChildSessionID: "grandchild"})
+	testutil.FailErr(t, "create the worker's worker", err)
+	instruction, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "instruct"}, f.workerID, workerrecords.MessageSpec{Body: "go on"})
+	testutil.FailErr(t, "instruct", err)
+	report, err := f.records.AppendMessage(t.Context(), workerrecords.Actor{SessionID: "grandchild", Role: workerrecords.RoleWorker, PrincipalID: "grandchild"}, workerrecords.Op{ID: "report"}, own.WorkerID, workerrecords.MessageSpec{Body: "found it"})
+	testutil.FailErr(t, "report", err)
+	received := map[workerrecords.ReadSource]struct {
+		actor  workerrecords.Actor
+		worker string
+		seq    int64
+	}{
+		workerrecords.ReadSourcePresented: {f.child, f.workerID, instruction.Seq},
+		workerrecords.ReadSourceQuery:     {coordinating, own.WorkerID, report.Seq},
+	}
+	pending := []assembly.PendingMessageRead{
+		{WorkerID: own.WorkerID, Seq: report.Seq, Recipient: inject.RecipientCoordinator, Outcome: assembly.MessageQueried},
+		{WorkerID: f.workerID, Seq: instruction.Seq, Recipient: inject.RecipientWorker, Outcome: assembly.MessagePresented},
+	}
+	for refused := range received {
+		_, err := f.db.ExecContext(t.Context(), `DELETE FROM worker_message_reads`)
+		testutil.FailErr(t, "forget the reads", err)
+		_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_read BEFORE INSERT ON worker_message_reads WHEN NEW.source = '`+string(refused)+`' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		testutil.FailErr(t, "refuse "+string(refused), err)
+		if err := f.delivery.CommitMessages(t.Context(), "child", "first", pending); err == nil {
+			t.Fatalf("a refused %s read was reported as recorded", refused)
+		}
+		_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER refuse_read`)
+		testutil.FailErr(t, "accept reads", err)
+		missing := received[refused]
+		reads, err := f.records.Messages.Reads(t.Context(), missing.actor, missing.worker, "child")
+		testutil.FailErr(t, "reads after the refusal", err)
+		if _, read := reads[missing.seq]; read {
+			t.Errorf("the refused %s read stands: %+v", refused, reads)
+		}
+		testutil.FailErr(t, "record the next answer", f.delivery.CommitMessages(t.Context(), "child", "second", pending))
+		for source, message := range received {
+			reads, err := f.records.Messages.Reads(t.Context(), message.actor, message.worker, "child")
+			testutil.FailErr(t, "reads", err)
+			if got := reads[message.seq].Source; got != source {
+				t.Errorf("after a refused %s read, message %d was read by %q, want %q", refused, message.seq, got, source)
+			}
+		}
 	}
 }
