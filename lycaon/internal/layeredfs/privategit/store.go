@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -311,6 +312,44 @@ func (s *RetainedObjectStore) ReleaseLease(leaseID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return releaseLeaseLocked(s, leaseID)
+}
+
+// ReleaseCheckpointLease releases every checkpoint retention lease held by checkpointID.
+func (s *RetainedObjectStore) ReleaseCheckpointLease(checkpointID string) error {
+	return releaseLeasesByHolder(s, LeaseCheckpoint, checkpointID)
+}
+
+// ReleaseStackedChildLease releases every stacked-child retention lease held by childViewID over parentCheckpointID.
+func (s *RetainedObjectStore) ReleaseStackedChildLease(childViewID, parentCheckpointID string) error {
+	childViewID = strings.TrimSpace(childViewID)
+	parentCheckpointID = strings.TrimSpace(parentCheckpointID)
+	if childViewID == "" || parentCheckpointID == "" {
+		return nil
+	}
+	return releaseLeasesByHolder(s, LeaseStackedChild, childViewID+":"+parentCheckpointID)
+}
+
+func releaseLeasesByHolder(s *RetainedObjectStore, kind LeaseKind, holder string) error {
+	holder = strings.TrimSpace(holder)
+	if holder == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for id, rec := range s.leases {
+		if rec != nil && rec.kind == kind && rec.holder == holder {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	var errs []error
+	for _, id := range ids {
+		if err := releaseLeaseLocked(s, id); err != nil && !errors.Is(err, ErrLeaseNotFound) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func releaseLeaseLocked(s *RetainedObjectStore, leaseID string) error {

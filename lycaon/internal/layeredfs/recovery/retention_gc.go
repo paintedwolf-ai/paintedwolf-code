@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 // ClaimKind classifies the holder of a durable retention claim.
@@ -74,13 +72,10 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 	if err := injectFault(c, PhasePublication, "on_retention_commit"); err != nil {
 		return err
 	}
-	var gitLease string
 	if c.cfg.GitStore != nil && len(gitObjects) > 0 {
-		lid, err := c.cfg.GitStore.RetainForCheckpoint(checkpointID, gitObjects)
-		if err != nil {
+		if _, err := c.cfg.GitStore.RetainForCheckpoint(checkpointID, gitObjects); err != nil {
 			return err
 		}
-		gitLease = lid
 	}
 	cpIDs := append([]string{checkpointID}, parentCheckpoints...)
 	claim := RetentionClaim{
@@ -92,7 +87,6 @@ func commitCheckpointRetention(_ context.Context, c *Coordinator, workerID, chec
 		CheckpointIDs: cpIDs,
 		Blobs:         append([]string(nil), blobs...),
 		GitObjects:    append([]string(nil), gitObjects...),
-		GitLeaseID:    gitLease,
 		CreatedAt:     time.Now().UTC(),
 	}
 	if err := c.AcquireClaim(claim); err != nil {
@@ -147,9 +141,20 @@ func releaseClaim(c *Coordinator, claimID string) error {
 	if dErr := decodeVersionedJSON(raw, &claim); dErr != nil {
 		return dErr
 	}
-	if claim.GitLeaseID != "" && c.cfg.GitStore != nil {
-		if lErr := c.cfg.GitStore.ReleaseLease(claim.GitLeaseID); lErr != nil && !errors.Is(lErr, privategit.ErrLeaseNotFound) {
-			return lErr
+	if c.cfg.GitStore != nil {
+		switch claim.Kind {
+		case ClaimCheckpoint:
+			if claim.HolderID != "" {
+				if lErr := c.cfg.GitStore.ReleaseCheckpointLease(claim.HolderID); lErr != nil {
+					return lErr
+				}
+			}
+		case ClaimStackedChild:
+			if claim.HolderID != "" && len(claim.CheckpointIDs) > 0 && claim.CheckpointIDs[0] != "" {
+				if lErr := c.cfg.GitStore.ReleaseStackedChildLease(claim.HolderID, claim.CheckpointIDs[0]); lErr != nil {
+					return lErr
+				}
+			}
 		}
 	}
 	if rErr := os.Remove(p); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
@@ -159,7 +164,7 @@ func releaseClaim(c *Coordinator, claimID string) error {
 }
 
 // reconcileOrphanedCheckpointLeases releases persisted checkpoint Git leases whose checkpoint no
-// longer exists (or duplicate checkpoint leases superseded by a claim's lease). It fails closed
+// longer exists (and deduplicates any extra leases for a live checkpoint). It fails closed
 // without releasing anything if claims, checkpoints, or any lease file cannot be read.
 func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
 	if c.cfg.GitStore == nil || c.cfg.CheckpointStore == nil {
@@ -177,26 +182,15 @@ func reconcileOrphanedCheckpointLeases(c *Coordinator) error {
 	for _, id := range stored {
 		heldCheckpoints[id] = true
 	}
-	heldLeases := make(map[string]bool, len(claims))
-	claimWithLeaseForCP := make(map[string]bool, len(claims))
 	for _, cl := range claims {
-		if cl.GitLeaseID != "" {
-			heldLeases[cl.GitLeaseID] = true
-			if cl.Kind == ClaimCheckpoint && cl.HolderID != "" {
-				claimWithLeaseForCP[cl.HolderID] = true
-			}
+		if cl.Kind == ClaimCheckpoint && cl.HolderID != "" {
+			heldCheckpoints[cl.HolderID] = true
 		}
 		for _, cpID := range cl.CheckpointIDs {
 			heldCheckpoints[cpID] = true
 		}
 	}
-	return c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(leaseID, checkpointID string) (bool, error) {
-		if heldLeases[leaseID] {
-			return true, nil
-		}
-		if claimWithLeaseForCP[checkpointID] {
-			return false, nil
-		}
+	return c.cfg.GitStore.ReleaseOrphanedCheckpointLeases(func(checkpointID string) (bool, error) {
 		return heldCheckpoints[checkpointID], nil
 	})
 }

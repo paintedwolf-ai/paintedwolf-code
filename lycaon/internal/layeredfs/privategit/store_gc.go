@@ -414,11 +414,13 @@ func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, 
 	return n, true, nil
 }
 
-// ReleaseOrphanedCheckpointLeases reloads persisted leases from disk and releases every
-// checkpoint lease for which hasHolder returns false. Any unreadable or invalid lease file
-// fails closed with ErrCorruptObjectStore before releasing anything.
+// ReleaseOrphanedCheckpointLeases reloads persisted leases from disk, releases every
+// checkpoint lease whose checkpoint holder is no longer retained, and deduplicates
+// multiple checkpoint leases for the same live checkpoint (keeping the canonical
+// lowest-ID lease). Any unreadable or invalid lease file fails closed with
+// ErrCorruptObjectStore before releasing anything.
 func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
-	hasHolder func(leaseID, checkpointID string) (bool, error),
+	hasHolder func(checkpointID string) (bool, error),
 ) error {
 	if hasHolder == nil {
 		return fmt.Errorf("privategit: hasHolder callback is required")
@@ -435,15 +437,17 @@ func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
 		}
 	}
 	slices.Sort(ids)
+	keptHolder := make(map[string]bool)
 	var errs []error
 	for _, id := range ids {
 		rec := s.leases[id]
-		held, err := hasHolder(id, rec.holder)
+		held, err := hasHolder(rec.holder)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if held {
+		if held && !keptHolder[rec.holder] {
+			keptHolder[rec.holder] = true
 			continue
 		}
 		if err := releaseLeaseLocked(s, id); err != nil {
