@@ -2,7 +2,11 @@ package turnadmission
 
 import (
 	"context"
+	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/store"
 )
 
 // A pass that starts while wait is blocked holds wait until it finishes too.
@@ -38,4 +42,31 @@ func TestRoundEndDrainWaitCancelsPassesWhenContextEnds(t *testing.T) {
 	if passCtx.Err() == nil {
 		t.Fatal("wait returned without canceling the running pass")
 	}
+}
+
+// A save that waits for the chat starts after the prompts that waited longer.
+func TestEndOfARoundIsReportedAfterItsQueuedPrompts(t *testing.T) {
+	var steps []string
+	chat := chatWithQueuedPrompt{dispatch: func() { steps = append(steps, "dispatch") }}
+	service := &Service{Gate: lifecycle.New(nil), Turns: &recordingTurns{}, Submissions: chat, sessionStore: chat, submissionStore: chat}
+	service.SetPromotion(func(context.Context, string) { steps = append(steps, "report") })
+	service.RoundEnd(t.Context(), "session")
+	service.roundEndDrains.wait(t.Context())
+	if want := []string{"dispatch", "report"}; !slices.Equal(steps, want) {
+		t.Fatalf("steps = %v want %v", steps, want)
+	}
+}
+
+type chatWithQueuedPrompt struct {
+	oneSession
+	dispatch func()
+}
+
+func (chatWithQueuedPrompt) ListQueuedUserPromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
+	return []store.PromptSubmission{{}}, nil
+}
+
+func (c chatWithQueuedPrompt) DrainPromptSubmissions(context.Context, string) error {
+	c.dispatch()
+	return nil
 }

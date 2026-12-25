@@ -38034,9 +38034,18 @@ components:
             - draft_changed
             - destination_not_empty
             - cleanup_failed
-            - removal_conflict
             - step_failed
-          description: Typed recovery state when a promotion step stopped and kept its phase.
+            - store_failed
+          description: Typed reason why the promotion stopped and kept its phase.
+        waiting_for:
+          type: string
+          enum:
+            - chat
+            - worker
+            - changes
+            - command
+            - in_use
+          description: What the save waits for while the project is in use.
         updated_at:
           type: string
           format: date-time

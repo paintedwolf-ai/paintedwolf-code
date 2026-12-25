@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -23,7 +24,7 @@ func TestSummarize_PatternBloomFilterPruning(t *testing.T) {
 	testutil.FailErr(t, "write match", os.WriteFile(filepath.Join(dir, "match.txt"), []byte("here is the UniqueBloomTargetToken!\n"), 0o644))
 
 	catalog := sourcecatalog.New()
-	snapshot, err := catalog.Observe(context.Background(), "test-proj", []sourcecatalog.Root{{ID: "r1", Path: dir}})
+	snapshot, _, err := catalog.ObserveWithin(context.Background(), "test-proj", []sourcecatalog.Root{{ID: "r1", Path: dir}}, time.Minute)
 	testutil.FailErr(t, "observe", err)
 
 	warmSurveyContent(t, catalog, dir, snapshot.Entries)

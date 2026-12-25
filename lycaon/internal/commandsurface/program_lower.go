@@ -31,13 +31,10 @@ func (c *programCompiler) command(cmd syntax.Command) CommandNode {
 	loc := c.location(cmd)
 	switch v := cmd.(type) {
 	case *syntax.CallExpr:
-		if span, ok := c.trapSpans[v]; ok {
+		if text, ok := c.trapSpans[v]; ok {
 			out := TrapCommand{SyntaxLocation: loc}
 			if file := c.traps[v]; file != nil {
-				prev := c.spanOverride
-				c.spanOverride = &span
-				out.Statements = c.statements(file.Stmts)
-				c.spanOverride = prev
+				c.inNested(text, func() { out.Statements = c.statements(file.Stmts) })
 			}
 			return out
 		}

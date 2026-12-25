@@ -346,14 +346,25 @@ type lazyObservation struct {
 	value        any
 }
 
+// registeredProvider is a lazy fact provider and what running it may change.
+type registeredProvider struct {
+	run FactProvider
+	// observes reports that run only publishes lazy observations.
+	observes bool
+}
+
 type providerState struct {
-	mu                sync.Mutex
-	providers         map[string]FactProvider
-	computed          map[string]bool
-	providerRunning   map[string]chan struct{}
-	providerCalls     uint64
-	providerErrors    map[string]error
-	observations      map[string]lazyObservation
+	mu              sync.Mutex
+	providers       map[string]registeredProvider
+	computed        map[string]bool
+	providerRunning map[string]chan struct{}
+	providerCalls   uint64
+	providerErrors  map[string]error
+	observations    map[string]lazyObservation
+	// observed lists observation names in the order they were published.
+	observed []string
+	// version counts provider runs that may have changed any fact. Publishing
+	// an observation changes only its own and is listed in observed instead.
 	version           uint64
 	mcpSchemaComputed bool
 	mcpSchemaError    error

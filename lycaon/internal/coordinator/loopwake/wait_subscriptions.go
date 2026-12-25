@@ -41,6 +41,7 @@ type WaitSubscriptions struct {
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms            sync.Map
 	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
+	unreadInstruction         func(ctx context.Context, jobID string) (bool, error)
 	recoveredRecheckBaseDelay time.Duration
 	Nudges                    *Nudges
 	Facts                     *SessionFacts

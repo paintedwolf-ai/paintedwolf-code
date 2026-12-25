@@ -205,12 +205,14 @@ type programCompiler struct {
 	arithmeticIndexes map[*syntax.ParamExp]bool
 	staticProof       map[*syntax.Word]bool
 	traps             map[*syntax.CallExpr]*syntax.File
-	trapSpans         map[*syntax.CallExpr]toolcontract.SourceSpan
+	trapSpans         map[*syntax.CallExpr]nestedText
 	spanOverride      *toolcontract.SourceSpan
-	nodeCount         int64
-	maximumDepth      int64
-	pool              *syntax.AllocationBudget
-	err               error
+	// origin is where a nested text parsed on its own begins in source.
+	origin       *toolcontract.SourceSpan
+	nodeCount    int64
+	maximumDepth int64
+	pool         *syntax.AllocationBudget
+	err          error
 }
 
 func (c *programCompiler) location(n syntax.Node) SyntaxLocation {
@@ -221,8 +223,47 @@ func (c *programCompiler) span(n syntax.Node) toolcontract.SourceSpan {
 	if c.spanOverride != nil {
 		return *c.spanOverride
 	}
-	return nodeSpan(n)
+	span := nodeSpan(n)
+	if c.origin != nil {
+		if span.Line == 1 {
+			span.Column += c.origin.Column - 1
+		}
+		span.Line += c.origin.Line - 1
+		span.StartByte += c.origin.StartByte
+		span.EndByte += c.origin.StartByte
+	}
+	return span
 }
+
+// nestedText is a text inside a word that is parsed on its own. Its nodes have
+// their own place in the source when the source holds the text as it is;
+// otherwise all of them have the word's.
+type nestedText struct {
+	word  toolcontract.SourceSpan
+	exact bool
+}
+
+func (c *programCompiler) nested(word *syntax.Word, text string) nestedText {
+	span := c.span(word)
+	inner := span.StartByte + 1
+	return nestedText{word: span, exact: c.spanOverride == nil && len(text) > 0 && inner+len(text)+1 == span.EndByte &&
+		span.EndByte <= len(c.source) && string(c.source[inner:inner+len(text)]) == text}
+}
+
+func (c *programCompiler) inNested(text nestedText, visit func()) {
+	override, origin := c.spanOverride, c.origin
+	defer func() { c.spanOverride, c.origin = override, origin }()
+	if text.exact {
+		start := text.word
+		start.StartByte++
+		start.Column++
+		c.origin = &start
+	} else {
+		c.spanOverride = &text.word
+	}
+	visit()
+}
+
 func nodeSpan(n syntax.Node) toolcontract.SourceSpan {
 	if w, ok := n.(*syntax.Word); ok && len(w.Parts) == 0 {
 		return unitStart()

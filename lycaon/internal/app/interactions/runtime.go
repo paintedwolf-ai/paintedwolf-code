@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/preview"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -31,7 +32,7 @@ type Runtime struct {
 func New(publisher *events.Publisher, resources ResourceLifetime) *Runtime {
 	return &Runtime{publisher: publisher, resources: resources}
 }
-func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), cleanup func(string, int, func(context.Context, string) error) error) error {
+func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), runs processruns.Recorder, cleanup func(string, int, func(context.Context, string) error) error) error {
 	var publishProcess bgprocess.StreamPublisher
 	var publishProject bgprocess.ProjectBackgroundPublisher
 	if r.publisher != nil {
@@ -43,6 +44,7 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 		PublishProject: publishProject,
 		Complete:       completed,
 		Refused:        refused,
+		Runs:           runs,
 	})
 	processes := r.Processes
 	r.resources.Track("background-processes", 50, func(ctx context.Context) error {

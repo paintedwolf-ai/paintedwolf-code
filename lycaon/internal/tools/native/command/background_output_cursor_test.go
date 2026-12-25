@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -249,4 +253,18 @@ func TestCommandOutputRejectsInvalidCursorsLocally(t *testing.T) {
 			t.Fatalf("Run(%#v) err = %v, want TOOL_ARGS_INVALID ToolReject", bad, runErr)
 		}
 	}
+}
+
+// Every field a command result states is a column of a process relation or a
+// recorded drop.
+func TestCommandOutputIsAccountedByRecordRelations(t *testing.T) {
+	recordtest.AccountFields(t, []reflect.Type{reflect.TypeFor[commandOutputResult]()},
+		recordtest.Rows{
+			reflect.TypeFor[confine.EgressHost]():     recordrelations.Network,
+			reflect.TypeFor[confine.Report]():         recordrelations.Confinement,
+			reflect.TypeFor[confine.SandboxRefusal](): recordrelations.SandboxRefusals,
+			reflect.TypeFor[bgprocess.OutputChunk]():  recordrelations.Output,
+		},
+		recordrelations.ProcessDetails, recordrelations.Output, recordrelations.Network,
+		recordrelations.Confinement, recordrelations.SandboxRefusals)
 }

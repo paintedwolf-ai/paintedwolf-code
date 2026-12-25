@@ -145,10 +145,7 @@ func inspectAdapterFileWrites(r *invariants.Run, info *types.Info, f *invariants
 }
 
 func reportAdapterWrite(r *invariants.Run, f *invariants.GoFile, pos token.Pos, tn *types.TypeName, field string) {
-	if r.Exempt(f.Site(pos)) {
-		return
-	}
-	r.ReportAt(pos, "adapter writes %s.%s into loop-read struct", tn.Name(), field)
+	r.ReportAt(pos, f.Site(pos), "adapter writes %s.%s into loop-read struct", tn.Name(), field)
 }
 
 func unwrapStructTypeName(t types.Type) *types.TypeName {

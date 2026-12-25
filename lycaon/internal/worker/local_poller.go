@@ -49,6 +49,9 @@ type LocalWorkerPoller struct {
 	Quiet *QuietRounds
 	// Blocked raises notices for waiting jobs whose prerequisite cannot be met.
 	Blocked *BlockedPrerequisites
+	// Parked hears of a job once it is parked, so an instruction stored
+	// before that wakes it.
+	Parked func(ctx context.Context, jobID string) error
 	// terminalRetryMin is the first wait before a terminal write retries.
 	terminalRetryMin time.Duration
 	sem              chan struct{}
@@ -401,12 +404,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		}
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) {
-			return p.Queue.Fail(settleCtx, task, err)
-		}); !won {
-			return
-		}
-		p.publishCommittedOutcome(settleCtx, task.ID)
+		p.settleFailedAttempt(settleCtx, task, err)
 		return
 	}
 	execCtx, stopHeartbeat := p.workerClaimContext(parentCtx, task)
@@ -439,15 +437,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		workerPollerLog.Warn("worker execute failed", "job_id", task.ID, "agent_type", task.AgentType, "err", err)
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		if workerAttemptRetryable(task, err) {
-			if won, _ := p.commitTerminal(settleCtx, task, terminalAttemptRetry, func() (bool, error) { return p.Queue.Retry(settleCtx, task, err) }); won {
-				workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
-			}
-			return
-		}
-		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) { return p.Queue.Fail(settleCtx, task, err) }); won {
-			p.publishCommittedOutcome(settleCtx, task.ID)
-		}
+		p.settleFailedAttempt(settleCtx, task, err)
 		return
 	}
 	if strings.TrimSpace(result.Status) == string(api.WorkerStatusWaiting) {
@@ -458,6 +448,12 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 				p.settleCancellation(settleCtx, task, nil)
 			} else {
 				workerPollerLog.Warn("worker wait park failed", "job_id", task.ID, "error", parkErr)
+			}
+			return
+		}
+		if p.Parked != nil {
+			if err := p.Parked(parentCtx, task.ID); err != nil {
+				workerPollerLog.Warn("parked worker instruction check failed", "job_id", task.ID, "error", err)
 			}
 		}
 		return
@@ -475,20 +471,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 			"job_id", task.ID, "agent_type", task.AgentType, "error", commitErr)
 		failCtx, cancelFail := terminalOutcomeContext(parentCtx)
 		defer cancelFail()
-		if workerAttemptRetryable(task, commitErr) {
-			if retryWon, _ := p.commitTerminal(failCtx, task, terminalCompletionRetry, func() (bool, error) {
-				return p.Queue.Retry(failCtx, task, commitErr)
-			}); retryWon {
-				workerPollerLog.Info("worker attempt returned to queue after completion failure",
-					"job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
-			}
-			return
-		}
-		if failWon, _ := p.commitTerminal(failCtx, task, terminalCompletionFailure, func() (bool, error) {
-			return p.Queue.Fail(failCtx, task, commitErr)
-		}); failWon {
-			p.publishCommittedOutcome(failCtx, task.ID)
-		}
+		p.settleFailedAttempt(failCtx, task, commitErr)
 		return
 	}
 	workerPollerLog.Info("worker execute complete",
@@ -497,6 +480,22 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		"status", result.Status,
 	)
 	p.publishCommittedOutcome(settleCtx, task.ID)
+}
+
+// settleFailedAttempt returns the job to the queue, or fails it and publishes that.
+func (p *LocalWorkerPoller) settleFailedAttempt(ctx context.Context, task *api.WorkerTask, runErr error) {
+	var returned bool
+	won, _ := p.commitTerminal(ctx, task, terminalFailedAttempt, func() (won bool, err error) {
+		won, returned, err = settleFailedClaim(ctx, p.Queue, p.Tasks, task, runErr)
+		return won, err
+	})
+	switch {
+	case !won:
+	case returned:
+		workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
+	default:
+		p.publishCommittedOutcome(ctx, task.ID)
+	}
 }
 
 // Cancellation releases retained runtime after execution exits and before workspace cleanup.
@@ -554,11 +553,8 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 type terminalAction string
 
 const (
-	terminalFailure            terminalAction = "failure"
-	terminalAttemptRetry       terminalAction = "attempt retry"
+	terminalFailedAttempt      terminalAction = "failed attempt"
 	terminalCompletion         terminalAction = "completion"
-	terminalCompletionRetry    terminalAction = "completion retry"
-	terminalCompletionFailure  terminalAction = "completion failure"
 	terminalCancellationIntent terminalAction = "cancellation intent"
 	terminalCancellation       terminalAction = "cancellation"
 )
@@ -671,15 +667,8 @@ func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.Worker
 		return
 	}
 	if cur, ok := p.Tasks.Get(task.ID); !ok || cur.Status == api.WorkerStatusRunning {
-		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) {
-			return p.Queue.Fail(settleCtx, task, err)
-		}); !won {
-			return
-		}
-	} else {
-		return
+		p.settleFailedAttempt(settleCtx, task, &PermanentExecutionError{Err: err})
 	}
-	p.publishCommittedOutcome(settleCtx, task.ID)
 }
 
 func terminalOutcomeContext(ctx context.Context) (context.Context, context.CancelFunc) {
