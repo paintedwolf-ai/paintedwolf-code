@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -144,23 +145,56 @@ func TestAStageTheHostCannotWaitForStillReports(t *testing.T) {
 	}
 }
 
-// What the boundary refused a command counts the same when it finishes in the
-// call and when it goes on as a job: while the job runs, after it and in the
-// notice of its end.
-func TestRefusalsOfACommandCountTheSameAsAJob(t *testing.T) {
+// stageReports is how often a command's stages were refused the one write, and
+// how many Git transports they reported.
+type stageReports struct{ refusals, transports int }
+
+func countStageReports(target string, refused confine.SandboxRefusals, transports []confine.GitTransportObservation) stageReports {
+	n := stageReports{transports: len(transports)}
+	for _, refusal := range refused.Refusals {
+		if strings.HasSuffix(refusal.Target, filepath.Base(target)) {
+			n.refusals += refusal.Count
+		}
+	}
+	return n
+}
+
+// reportTransports lets every program of f run Git once before its first stage
+// and once after its last.
+func (f *programFixture) reportTransports() {
+	owners, evaluate := f.Runtime.Owners, f.Runtime.Evaluate
+	var program tools.ToolContext
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		program = tc
+		program.Effects.RetainGitTransport = nil
+		return owners(tc, paths, memory, admission)
+	}
+	runGit := func(ctx context.Context, id string) error {
+		_, release, err := command.BindAgentLaunch(ctx, program, "git", "git ls-remote origin", nil)
+		if err == nil {
+			release(ctx, tools.AgentLaunchOutcome{GitTransport: &confine.GitTransportObservation{ExecutionID: id, Cause: confine.GitTransportCauseEndpointDenied}})
+		}
+		return err
+	}
+	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		if err := runGit(ctx, "first"); err != nil {
+			return commandprogram.ProgramOutcome{}, err
+		}
+		outcome, err := evaluate(ctx, plan, ports)
+		return outcome, errors.Join(err, runGit(ctx, "last"))
+	}
+}
+
+// What the stages of a command report counts the same when it finishes in the
+// call and when it goes on as a job: in the call's result, while the job runs,
+// after it and in the notice of its end.
+func TestReportsOfACommandCountTheSameAsAJob(t *testing.T) {
 	requireAppliedBoundary(t)
+	confinefixture.RequireRefusalReports(t)
 	admissiontest.Enable(t)
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "find home", err)
 	outside := filepath.Join(home, ".paintedwolf-refused-"+filepath.Base(t.TempDir()))
-	count := func(seen confine.SandboxRefusals) (n int) {
-		for _, refusal := range seen.Refusals {
-			if strings.HasSuffix(refusal.Target, filepath.Base(outside)) {
-				n += refusal.Count
-			}
-		}
-		return n
-	}
 	start := func(t *testing.T, held bool) (f *programFixture, effects *tools.ToolInvocationOut, ended chan bgprocess.Completion, source, reached, release string) {
 		t.Helper()
 		ended = make(chan bgprocess.Completion, 1)
@@ -170,6 +204,7 @@ func TestRefusalsOfACommandCountTheSameAsAJob(t *testing.T) {
 		registry.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 		t.Cleanup(func() { _ = registry.Lifecycle.Close(context.WithoutCancel(t.Context())) })
 		f = &programFixture{programtest.New(t, programtest.Options{Background: registry})}
+		f.reportTransports()
 		effects = &tools.ToolInvocationOut{}
 		f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = effects }
 		reached, release = filepath.Join(f.Dir, "reached"), filepath.Join(f.Dir, "release")
@@ -180,18 +215,22 @@ func TestRefusalsOfACommandCountTheSameAsAJob(t *testing.T) {
 		source = refused + "; " + refused + `; external -- /bin/sh -c 'printf x > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done' sh ` + reached + " " + release
 		return f, effects, ended, source, reached, release
 	}
+	inCall := func(effects *tools.ToolInvocationOut) stageReports {
+		seen := effects.Facts.Confine
+		return countStageReports(outside, seen.Refusals, seen.GitTransports)
+	}
 
 	f, effects, _, source, _, _ := start(t, false)
 	_, err = f.call(t, t.Context(), source)
 	testutil.FailErr(t, "run in the call", err)
-	// A host that cannot read refusals counts none in either case.
-	seen := effects.Facts.Confine.Refusals
-	want := count(seen)
-	if (want == 0) != (seen.Witness == confine.WitnessUnavailable) {
-		t.Fatalf("the boundary reported %+v", seen)
+	whole := inCall(effects)
+	if whole.refusals == 0 || whole.transports != 2 {
+		t.Fatalf("the call shows %+v of %+v", whole, effects.Facts.Confine)
 	}
+	// The last Git runs when the command is released.
+	soFar := stageReports{refusals: whole.refusals, transports: 1}
 
-	f, _, ended, source, reached, release := start(t, true)
+	f, effects, ended, source, reached, release := start(t, true)
 	clock := programtest.NewManualClock()
 	f.Runtime.Clock = clock
 	done := make(chan callResult, 1)
@@ -211,22 +250,26 @@ func TestRefusalsOfACommandCountTheSameAsAJob(t *testing.T) {
 	clock.Advance(toolcontract.ProgramInlineWait)
 	got := awaitProgramResult(t, done)
 	testutil.FailErr(t, "continue as a job", got.err)
+	if n := inCall(effects); n != soFar {
+		t.Errorf("the call that goes on shows %+v, want %+v", n, soFar)
+	}
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "decode the handle", json.Unmarshal([]byte(got.content), &running))
-	asJob := func(when string) {
+	asJob := func(when string, want stageReports) {
 		t.Helper()
 		seen, err := f.Background.Output.ReadRawOutput(f.Session, running.Handle, 0)
 		testutil.FailErr(t, "read the job", err)
-		if n := count(seen.Confinement.Refusals()); n != want {
-			t.Errorf("%s: %d refusals, want %d as in the call", when, n, want)
+		if n := countStageReports(outside, seen.Confinement.Refusals(), seen.Confinement.GitTransports()); n != want {
+			t.Errorf("%s: %+v, want %+v", when, n, want)
 		}
 	}
-	asJob("while it runs")
+	asJob("while it runs", soFar)
 	testutil.FailErr(t, "release", os.WriteFile(release, nil, 0o600))
 	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 	testutil.FailErr(t, "wait for the job", err)
-	asJob("after it")
-	if n := count(testutil.Receive(t, "the end", ended).Observation.Refusals); n != want {
-		t.Errorf("the notice counts %d refusals, want %d as in the call", n, want)
+	asJob("after it", whole)
+	end := testutil.Receive(t, "the end", ended).Observation
+	if n := countStageReports(outside, end.Refusals, end.GitTransports); n != whole {
+		t.Errorf("the notice shows %+v, want %+v", n, whole)
 	}
 }
