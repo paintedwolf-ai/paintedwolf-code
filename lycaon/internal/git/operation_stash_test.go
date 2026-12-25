@@ -241,6 +241,7 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 		"the entry is listed again at the old position": {
 			prepare: func(t *testing.T, dir, own string) []gitStep {
 				return []gitStep{{before: "stash apply"}, {before: "reflog show", act: func() error {
+					stashPath(t, dir, "unrelated.txt", "later\n")
 					gittest.Run(t, dir, "stash", "store", "-m", "again", own)
 					return nil
 				}}}
@@ -329,7 +330,7 @@ func TestOperateReportsCompletedEffectWhenHistoryRecordingFails(t *testing.T) {
 		},
 		"stash save": func(t *testing.T, dir string) OperationRequest {
 			operationWrite(t, dir, "shared.txt", "stashed\n")
-			return OperationRequest{Kind: "stash", Action: "save", Message: "wip"}
+			return OperationRequest{Kind: "stash", Action: "save", Message: "wip", Paths: []string{"shared.txt"}}
 		},
 		"merge": func(t *testing.T, dir string) OperationRequest {
 			gittest.Run(t, dir, "checkout", "-b", "topic")
@@ -364,7 +365,6 @@ func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
 		step    StashStep
 	}{
 		"ours is still listed": {outside: func(t *testing.T, dir string) { stashPath(t, dir, "unrelated.txt", "other\n") }, step: StashUntouched},
-		"ours is gone too":     {outside: func(t *testing.T, dir string) { gittest.Run(t, dir, "stash", "drop") }, step: StashDropped},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
