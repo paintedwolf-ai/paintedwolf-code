@@ -211,10 +211,10 @@ func TestBuildPreservesExplicitSessionLimits(t *testing.T) {
 	testdbseed.InsertProjectRoot(t, app.DB, testdbseed.DefaultProjectID, t.TempDir())
 	sess, err := app.Sessions.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: wire.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session with explicit limits", err)
-	wake, err := app.CoordinatorRuntime.CoordinatorLoop().Nudges.Nudge(t.Context(), sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{}).Await(t.Context())
-	testutil.FailErr(t, "await workflow phase wake", err)
+	wake, err := app.CoordinatorRuntime.CoordinatorLoop().Nudges.Nudge(t.Context(), sess.ID, anchor.LegFinished, anchor.LegFinished, "leg", anchor.Envelope{}).Await(t.Context())
+	testutil.FailErr(t, "await leg wake", err)
 	if wake.State != wire.WakeStateDenied || wake.Reason != wire.WakeReasonLoopDisabled {
-		t.Fatalf("workflow wake = %+v; explicit disabled loop was replaced by live settings", wake)
+		t.Fatalf("leg wake = %+v; explicit disabled loop was replaced by live settings", wake)
 	}
 }
 

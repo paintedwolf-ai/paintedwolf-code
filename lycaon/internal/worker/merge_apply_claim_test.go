@@ -43,7 +43,7 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on an unbound job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: id, Status: api.WorkerMergeStatusPending}}))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 
 	token, ok, err := qServices.Promotions.BeginMergeApply(ctx, id)
 	testutil.FailErr(t, "BeginMergeApply first", err)
@@ -407,7 +407,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, baselinePath)
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusPending}}))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Tear down the active worker view directory completely after checkpoint publication.
 	testutil.FailErr(t, "RemoveAll overlay view", os.RemoveAll(overlay))

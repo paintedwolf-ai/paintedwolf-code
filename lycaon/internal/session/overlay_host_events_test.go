@@ -19,8 +19,8 @@ import (
 )
 
 type stubOverlayPromoter struct {
-	rejectOut  api.OverlayRejectOutcome
-	rejectErr  error
+	rejectOut api.OverlayRejectOutcome
+	rejectErr error
 }
 
 func (s *stubOverlayPromoter) RejectOverlay(_ context.Context, _, _, _ string) (api.OverlayRejectOutcome, error) {

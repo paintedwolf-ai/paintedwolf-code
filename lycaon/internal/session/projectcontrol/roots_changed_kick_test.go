@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -236,7 +237,7 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 
 	workspace := sessionscope.New(nil)
 	workspace.SetProjects(reg)
-	prof := profiles.New(sessions, nil, workspace)
+	prof := profiles.New(sessions, &sessioncatalog.Service{}, workspace)
 	prof.SetProjects(reg)
 	prof.SetApprovals(approvals)
 	prof.SetPostureObserver(svc.ObserveSessionPosture)

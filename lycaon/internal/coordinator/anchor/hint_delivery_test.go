@@ -182,8 +182,8 @@ injects:
     hint_code: UNREGISTERED_WORKFLOW_HINT
     tier: workflow
 `))
-	if err == nil {
-		t.Fatal("a binding without its hint loaded")
+	if err == nil || !strings.Contains(err.Error(), "UNREGISTERED_WORKFLOW_HINT") {
+		t.Fatalf("loading a binding without its hint = %v", err)
 	}
 }
 

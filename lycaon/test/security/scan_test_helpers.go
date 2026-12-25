@@ -72,7 +72,7 @@ func commitSecurityLanding(t *testing.T, sqlDB db.Handle, projectDir, delegation
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on a fresh job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", workerStore.SetMergeStatuses(t.Context(), []worker.MergeStatusUpdate{{JobID: jobID, Status: wire.WorkerMergeStatusPending}}))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, wire.WorkerMergeStatusPending)
 	token, claimed, err := workerStore.BeginMergeApply(t.Context(), jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !claimed {

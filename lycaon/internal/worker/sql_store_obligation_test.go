@@ -54,7 +54,7 @@ func insertApplyingWorker(t *testing.T, store *SQLStore, jobID, projectDir strin
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on a fresh job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusPending}}))
+	testdbseed.SetWorkerMergeStatus(t, store.db, jobID, api.WorkerMergeStatusPending)
 	token, ok, err := store.BeginMergeApply(t.Context(), jobID)
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !ok {
@@ -246,7 +246,7 @@ func TestSetMergeStatusesRollsBackTheWholeOverlayTree(t *testing.T) {
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "fixture", Brief: "fixture",
 	}))
-	testutil.FailErr(t, "set parent pending", store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: "parent", Status: api.WorkerMergeStatusPending}}))
+	testdbseed.SetWorkerMergeStatus(t, store.db, "parent", api.WorkerMergeStatusPending)
 
 	err := store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{
 		{JobID: "parent", Status: api.WorkerMergeStatusRejected},

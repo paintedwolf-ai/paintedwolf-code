@@ -29,6 +29,7 @@ func TestLoopEvaluateDeniesWhenDisabled(t *testing.T) {
 		},
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return disabled },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		ParentWorkerReading:  idleParentReading,
 	})
 	wake, err := engine.Nudges.Nudge(t.Context(), "s1", anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{}).Await(t.Context())
 	testutil.FailErr(t, "await wake with the loop disabled", err)

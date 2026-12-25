@@ -904,7 +904,7 @@ func bindWorkerFixture(t *testing.T, database db.Handle, jobID, branch, primary 
 		t.Fatal("worker baseline was not bound")
 	}
 	if merge != "" {
-		testutil.FailErr(t, "set fixture merge status", jobs.SetMergeStatuses(t.Context(), []worker.MergeStatusUpdate{{JobID: jobID, Status: merge}}))
+		testdbseed.SetWorkerMergeStatus(t, database, jobID, merge)
 	}
 }
 

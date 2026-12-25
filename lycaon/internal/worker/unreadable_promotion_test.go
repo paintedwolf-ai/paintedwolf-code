@@ -161,7 +161,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 	bindRecoveryCheckpoint(t, overlay, primary, store, "chk")
 	_, err = NewSQLStore(sqlDB).SetWorkerWorkspace(ctx, jobID, overlay, testbaseline.Durable(t, "root", sqlDB, jobID, primary))
 	testutil.FailErr(t, "bind workspace", err)
-	testutil.FailErr(t, "mark pending", services.Promotions.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusPending}}))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 	drift(t, out.file)
 	out.service = &MergeService{Queue: services.Tasks, Branches: services.Queue.Branches, Store: services.Promotions, DataDir: t.TempDir()}
 	return out

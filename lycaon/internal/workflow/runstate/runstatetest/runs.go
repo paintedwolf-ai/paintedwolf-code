@@ -35,5 +35,7 @@ func SaveVars(ctx context.Context, runs *runstate.Repository, run *api.WorkflowR
 }
 
 func command() runstate.CommandMutation {
-	return runstate.CommandMutation{OperationID: uuid.NewString(), Kind: "fixture", InputDigest: "fixture"}
+	// A shared digest would make a second write a replay of the first.
+	operation := uuid.NewString()
+	return runstate.CommandMutation{OperationID: operation, Kind: "fixture", InputDigest: operation}
 }
