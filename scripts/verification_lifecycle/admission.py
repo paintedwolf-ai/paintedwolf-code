@@ -526,7 +526,7 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
     is_paused = (snapshot["paused"] if snapshot is not None else False) if paused is None else bool(paused)
     snap = snapshot or host_snapshot([], operations, paused=is_paused, capacity_limit=limit,
                                      memory=memory, pressure=pressure, memory_history=memory_history,
-                                     dedicated=dedicated, now=now)
+                                     dedicated=dedicated, now=now, monotonic=0.0)
     ctx = _snapshot_memory_context(snap, memory=memory, pressure=pressure, dedicated=dedicated,
                                    operations=operations)
     op_resources = effective_operation_resources(candidate, memory_history=memory_history)
@@ -571,7 +571,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
              if capacity_limit is None else capacity_limit)
     snap = snapshot or host_snapshot(entries, operations, paused=paused, capacity_limit=limit,
                                      batch_ceiling=batch_ceiling, memory=memory, pressure=pressure,
-                                     memory_history=memory_history, dedicated=dedicated, now=now)
+                                     memory_history=memory_history, dedicated=dedicated, now=now,
+                                     monotonic=0.0)
     ctx = _snapshot_memory_context(snap, memory=memory, pressure=pressure, dedicated=dedicated,
                                    operations=operations)
     effective_min, requested_max, normalized = _request_bounds(entry, memory_history=memory_history)

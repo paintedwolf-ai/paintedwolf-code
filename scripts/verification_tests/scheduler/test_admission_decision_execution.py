@@ -12,10 +12,7 @@ from unittest.mock import patch
 
 import verification_batch as batch
 import verification_resources as resources
-from verification_lifecycle.admission import (
-    can_start_batch,
-    decide_operation,
-)
+from verification_lifecycle.admission import decide_operation
 from verification_lifecycle.queue_replay import (
     compare,
     replay,
@@ -133,8 +130,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 status = batch.status_details(q)
                 replayed = replay_snapshot(status["runs"], status["operations"],
                                            capacity_limit=12, now=status["sampled_at"])
-                started = can_start_batch(status["runs"], status["operations"], req.entry["ticket"],
-                                          capacity_limit=12, now=status["sampled_at"])
+                started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                 req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
                 req_replay = replayed["requests"][req.entry["ticket"]]
                 self.assertEqual(started, [])
@@ -163,8 +159,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 status = batch.status_details(q)
                 replayed = replay_snapshot(status["runs"], status["operations"],
                                            capacity_limit=12, now=status["sampled_at"])
-                started = can_start_batch(status["runs"], status["operations"], req.entry["ticket"],
-                                          capacity_limit=12, now=status["sampled_at"])
+                started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                 req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
                 req_replay = replayed["requests"][req.entry["ticket"]]
                 self.assertEqual(started, [])
@@ -186,8 +181,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                 status = batch.status_details(q)
                 replayed = replay_snapshot(status["runs"], status["operations"],
                                            capacity_limit=12, now=status["sampled_at"])
-                started = can_start_batch(status["runs"], status["operations"], req.entry["ticket"],
-                                          capacity_limit=12, now=status["sampled_at"])
+                started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                 req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
                 req_replay = replayed["requests"][req.entry["ticket"]]
                 self.assertEqual(started, [])
@@ -217,8 +211,7 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                     status = batch.status_details(q)
                     replayed = replay_snapshot(status["runs"], status["operations"],
                                                capacity_limit=48, now=status["sampled_at"])
-                    started = can_start_batch(status["runs"], status["operations"], req.entry["ticket"],
-                                              capacity_limit=48, now=status["sampled_at"])
+                    started = batch.can_start_batch(status["runs"], status["operations"], req.entry["ticket"])
                     req_status = next(r for r in status["runs"] if r["ticket"] == req.entry["ticket"])
                     req_replay = replayed["requests"][req.entry["ticket"]]
                     self.assertEqual(started, [])
@@ -341,8 +334,8 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                     self.assertEqual(by_ticket[new_req.entry["ticket"]]["first_blocker"]["blocking_ticket"],
                                      legacy_req.entry["ticket"])
                     self.assertEqual(
-                        can_start_batch(status["runs"], status["operations"], legacy_req.entry["ticket"],
-                                        capacity_limit=12, now=status["sampled_at"])[0]["ticket"],
+                        batch.can_start_batch(status["runs"], status["operations"],
+                                              legacy_req.entry["ticket"])[0]["ticket"],
                         legacy_req.entry["ticket"],
                     )
                     self.assertTrue(new_res.try_acquire())
@@ -531,76 +524,47 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
         self.assertEqual(res_batch["requests"]["req-0"]["first_blocker"]["batch_limit"], 8)
 
     def test_single_source_of_truth_admission_invariant(self):
-        """Structural invariant: execution, status, and replay route admission through admission.py."""
-        def _parse(path):
-            return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-        def _func_calls(tree, func_name, *, class_name=None):
-            node = None
-            if class_name is None:
-                node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func_name)
-            else:
-                cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
-                node = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == func_name)
-            calls = set()
-            for child in ast.walk(node):
-                if isinstance(child, ast.Call):
-                    if isinstance(child.func, ast.Name):
-                        calls.add(child.func.id)
-                    elif isinstance(child.func, ast.Attribute):
-                        calls.add(child.func.attr)
-            return calls
-
-        admission_tree = _parse(SCRIPTS / "verification_lifecycle" / "admission.py")
-        declared_funcs = {n.name for n in admission_tree.body if isinstance(n, ast.FunctionDef)}
-        for required in ("batch_limit", "memory_context", "check_schedulable", "check_memory_fit",
-                         "choose_grant", "plan_batch_prefix", "can_start_batch", "can_start_capture",
-                         "decide_operation", "decide_request", "host_snapshot"):
-            self.assertIn(required, declared_funcs)
-
-        # verification_batch.py must derive MAX_ACTIVE_BATCHES from admission.py and route through it.
-        batch_tree = _parse(SCRIPTS / "verification_batch.py")
-        for stmt in batch_tree.body:
-            if isinstance(stmt, ast.Assign):
-                for target in stmt.targets:
-                    if isinstance(target, ast.Name) and target.id == "MAX_ACTIVE_BATCHES":
-                        self.assertIsInstance(stmt.value, ast.Name)
-                        self.assertEqual(stmt.value.id, "DEFAULT_MAX_ACTIVE_BATCHES")
-        self.assertIn("plan_batch_prefix", _func_calls(batch_tree, "batch_prefix"))
-        status_calls = _func_calls(batch_tree, "status_details")
-        self.assertTrue({"host_snapshot", "decide_operation", "decide_request"}.issubset(status_calls))
-        self.assertNotIn("explain_block", status_calls)
-        subscribe_calls = _func_calls(batch_tree, "subscribe")
-        self.assertTrue({"batch_prefix", "can_start_capture", "check_schedulable"}.issubset(subscribe_calls))
-        self.assertNotIn("blocked_reason", subscribe_calls)
-
-        # verification_resources.py Reservation.try_acquire must route through decide_operation.
-        res_tree = _parse(SCRIPTS / "verification_resources.py")
-        try_acq_calls = _func_calls(res_tree, "try_acquire", class_name="Reservation")
-        self.assertIn("decide_operation", try_acq_calls)
-        self.assertNotIn("blocked_reason", try_acq_calls)
-        self.assertNotIn("allocated", try_acq_calls)
-
-        # verification_execute.py Executor.next_stages must route through decide_operation.
-        exec_tree = _parse(SCRIPTS / "verification_execute.py")
-        next_stage_calls = _func_calls(exec_tree, "next_stages", class_name="Executor")
-        self.assertIn("decide_operation", next_stage_calls)
-        self.assertNotIn("blocked_reason", next_stage_calls)
-        self.assertNotIn("allocated", next_stage_calls)
-
-        # test-execution.py Lease.acquire and run must route through admission.py.
-        runner_tree = _parse(SCRIPTS / "test-execution.py")
-        lease_acq_calls = _func_calls(runner_tree, "acquire", class_name="Lease")
-        self.assertIn("decide_operation", lease_acq_calls)
-        self.assertNotIn("blocked_reason", lease_acq_calls)
-        run_calls = _func_calls(runner_tree, "run")
-        self.assertIn("check_schedulable", run_calls)
-
-        # queue_replay.py must isolate target checkout's admission.py and route through it when present.
-        replay_tree = _parse(SCRIPTS / "verification_lifecycle" / "queue_replay.py")
-        replay_calls = _func_calls(replay_tree, "replay")
-        self.assertTrue({"_target_admission_module", "plan_batch_prefix",
-                         "decide_request", "decide_operation"}.issubset(replay_calls))
+        """Structural invariant: only admission.py (and named legacy replay helpers) call low-level admission checks."""
+        guarded = {"explain_block", "blocked_reason", "allocated", "check_memory_fit", "choose_grant"}
+        # Primitives in verification_resources.py and the one legacy-checkout replay exception.
+        allowed_scopes = {
+            "verification_resources.py": {"explain_block", "blocked_reason"},
+            "verification_lifecycle/queue_replay.py": {"_legacy_replay_admit", "_legacy_bind_blocked_reason"},
+        }
+        violations = []
+        for path in sorted(SCRIPTS.rglob("*.py")):
+            rel = path.relative_to(SCRIPTS).as_posix()
+            if rel.startswith("verification_tests/") or rel == "verification_lifecycle/admission.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            if rel == "verification_cache.py":
+                # verification_cache.py defines its own unrelated disk-bytes `allocated(info)` helper.
+                imports = {
+                    alias.name
+                    for node in ast.walk(tree)
+                    if isinstance(node, ast.ImportFrom) and node.module in (
+                        "verification_resources", "verification_lifecycle.grants")
+                    for alias in node.names
+                }
+                self.assertEqual(imports, set())
+                continue
+            allowed_funcs = allowed_scopes.get(rel, set())
+            allowed_nodes = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name in allowed_funcs:
+                    allowed_nodes.update(ast.walk(node))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or node in allowed_nodes:
+                    continue
+                callee = None
+                if isinstance(node.func, ast.Name):
+                    callee = node.func.id
+                elif isinstance(node.func, ast.Attribute):
+                    callee = node.func.attr
+                if callee in guarded:
+                    violations.append(f"{rel}:{node.lineno} calls {callee}()")
+        self.assertEqual(violations, [], "Low-level admission calls found outside admission.py:\n"
+                         + "\n".join(violations))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history, read_memory_peaks
 from verification_plan import compatibility, outcome_exit
-from verification_resources import blocked_reason, explain_block, foreground_git_environment, order_of
+from verification_resources import blocked_reason, foreground_git_environment, order_of
 from verification_lifecycle.admission import (
     DEFAULT_MAX_ACTIVE_BATCHES,
     MAX_REQUESTS,
@@ -121,6 +121,18 @@ def batch_prefix(entries, operations, *, memory_history=None):
     reservations, which `operations` already carries."""
     return plan_batch_prefix(entries, operations, batch_ceiling=MAX_ACTIVE_BATCHES,
                              memory_history=memory_history)
+
+
+def can_start_batch(entries, operations, ticket, *, paused=False, memory_history=None):
+    """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
+    if paused:
+        return []
+    members = batch_prefix(entries, operations, memory_history=memory_history)
+    if not members or members[0]["ticket"] != ticket:
+        return []
+    if not can_start_capture(members, operations, memory_history=memory_history):
+        return []
+    return members
 
 
 def _apply_blocker_fields(target, blocker):
@@ -410,9 +422,9 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         if unschedulable_reason is None and not paused:
                             from verification_resources import entries as reservations
                             operations = reservations(queue, lock_file)
-                            members = batch_prefix(entries, operations, memory_history=memory_history)
-                            if (members and members[0]["ticket"] == lease.entry["ticket"]
-                                    and can_start_capture(members, operations, memory_history=memory_history)):
+                            members = can_start_batch(entries, operations, lease.entry["ticket"],
+                                                      paused=paused, memory_history=memory_history)
+                            if members:
                                 supervisor = launch(queue, members, environment, lock_file)
                                 assignment = read_json(assignment_path)
                                 entries = queue.entries()
