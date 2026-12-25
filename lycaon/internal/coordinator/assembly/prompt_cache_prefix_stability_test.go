@@ -183,8 +183,8 @@ func TestBuildCompletionMessagesFailsWhenWorkspaceRootsUnreadableOnceAndRecovers
 	for _, msg := range msgs {
 		joined.WriteString(msg.Content)
 	}
-	if len(msgs) == 0 || !strings.Contains(joined.String(), rootDir) {
-		t.Fatalf("second BuildCompletionMessages missing workspace folder %q", rootDir)
+	if len(msgs) == 0 || strings.Contains(joined.String(), "Attach a folder") {
+		t.Fatalf("second BuildCompletionMessages produced rootless prompt despite workspace root")
 	}
 
 	// A chat that genuinely has no project still assembles as before.
@@ -193,8 +193,16 @@ func TestBuildCompletionMessagesFailsWhenWorkspaceRootsUnreadableOnceAndRecovers
 		AgentType: orchestration.ProfileCoordinator,
 	}
 	eng.BeginPromptTurn(noProj.ID, "")
-	if msgs, err := eng.BuildCompletionMessages(context.Background(), noProj, nil, nil); err != nil || len(msgs) == 0 {
-		t.Fatalf("no-project BuildCompletionMessages = (%d msgs, %v), want non-empty prompt and nil err", len(msgs), err)
+	noProjMsgs, err := eng.BuildCompletionMessages(context.Background(), noProj, nil, nil)
+	if err != nil || len(noProjMsgs) == 0 {
+		t.Fatalf("no-project BuildCompletionMessages = (%d msgs, %v), want non-empty prompt and nil err", len(noProjMsgs), err)
+	}
+	var noProjJoined strings.Builder
+	for _, msg := range noProjMsgs {
+		noProjJoined.WriteString(msg.Content)
+	}
+	if !strings.Contains(noProjJoined.String(), "Attach a folder") {
+		t.Fatalf("no-project BuildCompletionMessages missing rootless guidance")
 	}
 }
 
