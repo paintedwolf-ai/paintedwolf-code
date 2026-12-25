@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"strings"
 )
 
 //go:embed document_entries.go
@@ -37,10 +38,22 @@ func DocumentEntries() Part {
 	}
 }
 
-// settleEditorRetargets moves the documents of each rename that reached disk.
-// A document stays where another one already holds the new path, and so does one
-// opened after the rename, which belongs to another file. Unfinished saves go
-// with their document.
+type retarget struct {
+	place    editorPlace
+	from, at string
+}
+
+type editorPlace struct{ project, branch, root, path string }
+
+type retargetedDocument struct {
+	id       string
+	from, to editorPlace
+}
+
+// settleEditorRetargets moves the documents of the renames that reached disk. A
+// document follows every one that came after it was opened. One opened later
+// belongs to another file and stays, and so does a document whose place is
+// taken. Unfinished saves go with their document.
 func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 	// The first released plans name no branch; only the note says in which
 	// worktree a rename ran. The host records an unfinished one there.
@@ -56,11 +69,10 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	type retarget struct{ project, branch, root, from, to, at string }
 	var retargets []retarget
 	for rows.Next() {
 		var r retarget
-		if err := rows.Scan(&r.project, &r.branch, &r.root, &r.from, &r.to, &r.at); err != nil {
+		if err := rows.Scan(&r.place.project, &r.place.branch, &r.place.root, &r.from, &r.place.path, &r.at); err != nil {
 			return err
 		}
 		retargets = append(retargets, r)
@@ -71,22 +83,82 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	for _, r := range retargets {
-		if _, err := tx.ExecContext(ctx, `UPDATE editor_documents AS d
- SET path=?1 || substr(d.path, length(?2)+1), revision=d.revision+1
- WHERE d.project_id=?3 AND d.branch_id=?4 AND d.root_id=?5
- AND (d.path=?2 OR substr(d.path, 1, length(?2)+1)=?2 || '/')
- AND rtrim(d.created_at,'Z') <= rtrim(?6,'Z')
- AND NOT EXISTS (SELECT 1 FROM editor_documents o WHERE o.project_id=d.project_id AND o.branch_id=d.branch_id
-  AND o.root_id=d.root_id AND o.path=?1 || substr(d.path, length(?2)+1))`,
-			r.to, r.from, r.project, r.branch, r.root, r.at); err != nil {
-			return fmt.Errorf("settle a renamed editor document: %w", err)
-		}
-	}
 	if len(retargets) == 0 {
 		return nil
+	}
+	documents, err := retargetedDocuments(ctx, tx, retargets)
+	if err != nil {
+		return err
+	}
+	// Documents can change places, so all leave their paths before one arrives.
+	for _, d := range documents {
+		if _, err := tx.ExecContext(ctx, `UPDATE editor_documents SET path=id WHERE id=?`, d.id); err != nil {
+			return fmt.Errorf("lift a renamed editor document: %w", err)
+		}
+	}
+	for _, d := range documents {
+		if _, err := tx.ExecContext(ctx, `UPDATE editor_documents SET path=?, revision=revision+1 WHERE id=?`, d.to.path, d.id); err != nil {
+			return fmt.Errorf("settle a renamed editor document: %w", err)
+		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE editor_mutations SET path=(SELECT path FROM editor_documents WHERE id=document_id)
  WHERE status IN ('prepared','file_applied')`)
 	return err
+}
+
+// retargetedDocuments returns the documents that the renames move, each to a
+// place that is free once all of them have left theirs.
+func retargetedDocuments(ctx context.Context, tx *sql.Tx, retargets []retarget) ([]retargetedDocument, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, project_id, branch_id, root_id, path, created_at FROM editor_documents ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var documents []retargetedDocument
+	for rows.Next() {
+		var d retargetedDocument
+		var created string
+		if err := rows.Scan(&d.id, &d.from.project, &d.from.branch, &d.from.root, &d.from.path, &created); err != nil {
+			return nil, err
+		}
+		d.to = d.from
+		for _, r := range retargets {
+			folder := r.place
+			folder.path = d.to.path
+			below, inside := strings.CutPrefix(d.to.path+"/", r.from+"/")
+			// Without its zone mark a shorter fraction sorts before a longer one.
+			if folder == d.to && inside && strings.TrimRight(created, "Z") <= strings.TrimRight(r.at, "Z") {
+				d.to.path = strings.TrimSuffix(r.place.path+"/"+below, "/")
+			}
+		}
+		documents = append(documents, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for settled := false; !settled; {
+		settled = true
+		taken := make(map[editorPlace]bool, len(documents))
+		for _, d := range documents {
+			if d.to == d.from {
+				taken[d.from] = true
+			}
+		}
+		for i, d := range documents {
+			if d.to == d.from {
+				continue
+			}
+			if taken[d.to] {
+				documents[i].to, settled = d.from, false
+			}
+			taken[d.to] = true
+		}
+	}
+	var moving []retargetedDocument
+	for _, d := range documents {
+		if d.to != d.from {
+			moving = append(moving, d)
+		}
+	}
+	return moving, nil
 }

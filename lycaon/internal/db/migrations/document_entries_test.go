@@ -18,6 +18,9 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 		{operation: "file-1", status: "committed", from: "first.txt", to: "second.txt", plan: `{}`},
 		{operation: "file-2", status: "committed", from: "second.txt", to: "third.txt", plan: `{}`},
 		{operation: "folder", status: "committed", from: "früher", to: "später", plan: `{}`},
+		{operation: "aside", status: "committed", from: "left.txt", to: "aside.txt", plan: `{}`},
+		{operation: "right", status: "committed", from: "right.txt", to: "left.txt", plan: `{}`},
+		{operation: "left", status: "committed", from: "aside.txt", to: "right.txt", plan: `{}`},
 		{operation: "refused", status: "failed", from: "kept.txt", to: "other.txt", plan: `{}`},
 		{operation: "worktree", status: "file_applied", from: "a.txt", to: "b.txt", branch: "worktree:w1", plan: `{"kind":"rename"}`, planned: "worktree:w1"},
 		{operation: "worktree, unread", status: "prepared", from: "a.txt", to: "c.txt", branch: "worktree:w1", plan: ``},
@@ -29,6 +32,8 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 		{"beside", "früher-notes.txt", early, "früher-notes.txt"},
 		{"blocked", "früher/taken.txt", early, "früher/taken.txt"},
 		{"holder", "später/taken.txt", early, "später/taken.txt"},
+		{"left", "left.txt", early, "right.txt"},
+		{"right", "right.txt", early, "left.txt"},
 		{"refused", "kept.txt", early, "kept.txt"},
 	}
 	upgraded := 0
