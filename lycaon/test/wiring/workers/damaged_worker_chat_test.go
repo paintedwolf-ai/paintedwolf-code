@@ -162,6 +162,7 @@ func (f *workerFlow) bringRoundTo(jobID, chat string, status api.WorkerStatus) {
 	f.t.Helper()
 	queue := f.h.Workers.Queue
 	switch status {
+	case api.WorkerStatusPending:
 	case api.WorkerStatusHeld:
 		testutil.FailErr(f.t, "hold the job", queue.Hold(f.ctx, jobID))
 	case api.WorkerStatusRunning, api.WorkerStatusWaiting:
@@ -178,6 +179,10 @@ func (f *workerFlow) bringRoundTo(jobID, chat string, status api.WorkerStatus) {
 		if parked, err := queue.Park(f.ctx, task); err != nil || !parked {
 			f.t.Fatalf("park the job: %t %v", parked, err)
 		}
+	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		f.t.Fatalf("bringRoundTo expects an open status, got %q", status)
+	default:
+		f.t.Fatalf("unexpected worker status %q", status)
 	}
 	if job, ok := f.h.Workers.Tasks.Get(jobID); !ok || job.Status != status {
 		f.t.Fatalf("job = %+v, want it %s", job, status)
