@@ -56,7 +56,7 @@ flowchart TD
     promptloop["coordinator/promptloop"] --> toolcontract
 ```
 
-`tools` ↔ `conditions` is a second cycle with the same shape and the same resolution: the `tools` hub and the `tool_is_write` rule condition both read `toolcontract.MutatesContent`. Do not mint another tool classification map under `prompts/`, `tools/` or `toolpolicy`; add a catalog axis and compile it into `toolcontract`.
+`tools` ↔ `conditions` is a second cycle with the same shape and the same resolution: the `tools` hub and the `tool_is_write` rule condition both read `toolcontract.MutatesContent`, and the condition also reads the destination argument a contract declares (`FileChangeWhenArg`). Do not mint another tool classification map under `prompts/`, `tools/` or `toolpolicy`; add a catalog axis and compile it into `toolcontract`.
 
 [`internal/invocation`](../lycaon/internal/invocation) is the durable adapter for the same contract generation: it hashes structured arguments, writes and settles receipts, and projects wire DTOs.
 
@@ -70,7 +70,7 @@ flowchart TD
 
 Each effect has one door, so its safety checks cannot be forgotten by a caller:
 
-- Every durable file replacement crosses [`internal/fseffect`](../lycaon/internal/fseffect): held directory descriptors under an approved root, symlink components refused for writes, staged replacement, precondition revalidated against the held destination, then rename, directory sync and verification. The [`durable-writes-go-through-one-door`](../lycaon/test/contract/invariants/forbiddencalls/write_door.go) invariant keeps it the only implementation, with a named exemption table.
+- Every durable file replacement crosses [`internal/fseffect`](../lycaon/internal/fseffect): held directory descriptors under an approved root, symlink components refused for writes, staged replacement, precondition revalidated against the held destination, then rename, directory sync and verification. A write that promises a new file sets `CreateOnly`, and a taken name returns `os.ErrExist` instead of losing the file there. On a volume with neither exclusive renames nor hard links (FAT and exFAT on macOS) the content is written at the name itself, so a stop or a failure in the middle can leave a partial file. It stays there, because another program may have written to it by then, and the result names it. The [`durable-writes-go-through-one-door`](../lycaon/test/contract/invariants/forbiddencalls/write_door.go) invariant keeps it the only implementation, with a named exemption table.
 - Every subprocess crosses [`internal/exec`](../lycaon/internal/exec) with a mandatory `LaunchPlan`. Agent-controlled launches carry the exact confinement used for the approval. Raw `os/exec` starts are allowed only in the executor and confinement code ([`process-launches-use-the-typed-door`](../lycaon/test/contract/invariants/forbiddencalls/process_launch.go)).
 - [`internal/hostprocess`](../lycaon/internal/hostprocess) owns OS process inspection and instance-targeted signals, and imports no tool or session policy.
 

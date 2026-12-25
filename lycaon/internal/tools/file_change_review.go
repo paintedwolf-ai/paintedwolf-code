@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,23 +25,40 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Kind says what happens to the files. Empty means the preview's content.
+	Kind hitl.FileChangeKind
+}
+
+// Target states what the change does to one of its paths, exactly enough that
+// another change of the same file is not mistaken for it.
+func (c FileChange) Target(path string) hitl.NativePathTarget {
+	kind := c.Kind
+	switch {
+	case c.Preview.Target == FileChangeTargetIndex:
+		kind = hitl.FileStaging
+	case kind == "":
+		kind = hitl.FileContent
+	}
+	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
+	if c.FromPath != "" {
+		result += ":" + c.FromPath + ":" + c.Path
+	}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
+
+// FileChangeAsks reports whether a prepared change needs a person's answer. An
+// error means the change is refused without asking.
+type FileChangeAsks func(context.Context, FileChange) (bool, error)
 
 // ReviewFileChanges authorizes prepared changes before they reach their destinations.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var targets []agentpolicy.Target
-	for _, change := range changes {
-		for _, path := range []string{change.Path, change.FromPath} {
-			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
-		}
-	}
-	if err := tc.CheckPolicyTargets(ctx, targets); err != nil {
+	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}
 	if tc.Files.FileChangeReview != nil {
@@ -65,6 +84,51 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 		}
 	}
 	return nil
+}
+
+func (tc ToolContext) checkChangeTargets(ctx context.Context, changes ...FileChange) error {
+	var targets []agentpolicy.Target
+	for _, change := range changes {
+		for _, path := range []string{change.Path, change.FromPath} {
+			targets = append(targets, agentpolicy.Target{Path: path, Mutation: true})
+		}
+	}
+	return tc.CheckPolicyTargets(ctx, targets)
+}
+
+// ReviewSeparateFileChanges authorizes prepared changes that stand on their own,
+// and returns the outcome of each. Refusing one leaves the others. All that need
+// a person are shown in one request, and its answer holds for all of them.
+func (tc ToolContext) ReviewSeparateFileChanges(ctx context.Context, changes []FileChange) []error {
+	outcomes := make([]error, len(changes))
+	var asked []FileChange
+	var positions []int
+	for i, change := range changes {
+		if tc.Files.FileChangeAsks != nil {
+			err := tc.checkChangeTargets(ctx, change)
+			asks := false
+			if err == nil {
+				asks, err = tc.Files.FileChangeAsks(ctx, change)
+			}
+			if err != nil {
+				outcomes[i] = err
+				continue
+			}
+			if asks {
+				asked, positions = append(asked, change), append(positions, i)
+				continue
+			}
+		}
+		outcomes[i] = tc.ReviewFileChanges(ctx, change)
+	}
+	if len(asked) == 0 {
+		return outcomes
+	}
+	answer := tc.ReviewFileChanges(ctx, asked...)
+	for _, i := range positions {
+		outcomes[i] = answer
+	}
+	return outcomes
 }
 
 // AgentPolicyTarget classifies a change against this invocation's project roots.
@@ -159,4 +223,26 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 // ConsumeContentApproval releases the exact bytes reviewed in this invocation once.
 func (tc ToolContext) ConsumeContentApproval(changes []FileChange) bool {
 	return tc.Files.contentReviews.consume(changes)
+}
+
+// PreviewOmitted stands in for text that a review has no room for.
+const PreviewOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+
+// FileChangeText returns the text a review shows for one side of a change, or the
+// note that stands in for bytes it cannot show.
+func FileChangeText(raw []byte, size int64) (string, string) {
+	if size > sourceblob.MaxRevisionContentBytes {
+		return "", "This file is too large for a text preview. The change identifies its size and content hash."
+	}
+	if size > int64(len(raw)) {
+		return "", PreviewOmitted
+	}
+	if len(raw) == 0 {
+		return "", ""
+	}
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes))
+	if err != nil {
+		return "", "This file has no text preview. The change identifies its size and content hash."
+	}
+	return text, ""
 }

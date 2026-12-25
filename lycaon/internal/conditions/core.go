@@ -200,7 +200,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		}},
 		// The compiled axis avoids a tools → guidance → conditions import cycle.
 		{"tool_is_write", func(ec EvalContext) (bool, error) {
-			return toolcontract.MutatesContent(ec.ToolName), nil
+			return toolIsWrite(ec), nil
 		}},
 		{"tool_is_command", func(ec EvalContext) (bool, error) {
 			return ec.ToolName == toolcontract.ToolCommand, nil
@@ -222,6 +222,20 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		agent, _ := ec.ToolArgs["agent_type"].(string)
 		return strings.EqualFold(strings.TrimSpace(agent), want), nil
 	})
+}
+
+// toolIsWrite reads the call's declared effect: a tool that authors file content,
+// or a call that names the destination its contract declares.
+func toolIsWrite(ec EvalContext) bool {
+	if toolcontract.MutatesContent(ec.ToolName) {
+		return true
+	}
+	contract, ok := toolcontract.Lookup(ec.ToolName)
+	if !ok {
+		return false
+	}
+	_, writes := contract.FileDestination(ec.ToolArgs)
+	return writes
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry, deps CoreDeps) error {

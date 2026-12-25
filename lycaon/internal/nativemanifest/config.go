@@ -74,6 +74,8 @@ type Config struct {
 	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
+	// FileChangeWhenArg names the argument whose presence makes a call change files.
+	FileChangeWhenArg map[string]string `yaml:"file_change_when_arg"`
 	// MutatesContent names tools whose arguments carry authored file content.
 	MutatesContent []string `yaml:"mutates_content"`
 	// MultiRoot maps path-handling capabilities to tool ids.

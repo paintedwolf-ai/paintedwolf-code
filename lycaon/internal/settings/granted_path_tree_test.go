@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -228,6 +229,36 @@ func TestOutsideReadAsksWithFileAccessAtEveryPosture(t *testing.T) {
 			if len(res.FileAccess) != 1 || res.FileAccess[0].Path != pathgrant.Canonical(dir) || res.FileAccess[0].Access != pathgrant.AccessRead {
 				t.Fatalf("%s: %s must carry read access for %s, got %+v", posture, tool, dir, res.FileAccess)
 			}
+		}
+	}
+}
+
+// A card says that a file does not exist only when the host looked and found
+// none; a path it could not follow gives no such statement.
+func TestOnlyAMissingFileIsCalledMissing(t *testing.T) {
+	outside := outsideScratchDir(t)
+	present, loop := filepath.Join(outside, "present.txt"), filepath.Join(outside, "loop")
+	testutil.FailErr(t, "write the present file", os.WriteFile(present, []byte("x"), 0o600))
+	testutil.FailErr(t, "link a folder to itself", os.Symlink(loop, loop))
+	stageBundledApprovals(t, nil)
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	g := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	project := t.TempDir()
+	for path, missing := range map[string]bool{
+		present: false, filepath.Join(outside, "absent.txt"): true, filepath.Join(loop, "notes.txt"): false,
+	} {
+		res, err := g.Evaluate(t.Context(), hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{path}},
+			Scope:      hitl.ActionScope{ProjectDir: project, SessionID: "chat-1", ProjectID: "proj-1"},
+		})
+		testutil.FailErr(t, "evaluate the read", err)
+		if !res.Required() || res.Decision == nil {
+			t.Fatalf("reading %s outside the project asks nobody", path)
+		}
+		said := slices.ContainsFunc(res.Decision.Cited, func(fact gate.Fact) bool { return fact.Key == gate.FactKeyFileExists })
+		if said != missing {
+			t.Errorf("the card for %s calls it missing: %v, want %v", path, said, missing)
 		}
 	}
 }

@@ -205,6 +205,27 @@
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
     },
+    "CAPTURE_DOWNLOAD_INCOMPLETE": {
+      "branch_instruction": "Tell the user where the incomplete file is and why it was not finished.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "Saving the download to {{ paintedwolf.path }} stopped partway: {{ paintedwolf.detail }}"
+    },
+    "CAPTURE_DOWNLOAD_REFUSED": {
+      "branch_instruction": "Continue without the refused file, or ask the user where it belongs.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The capture is complete. A file with a refusal in downloads was not saved; the completed ones were. Do not repeat the capture for a refused file."
+    },
+    "CAPTURE_DOWNLOAD_UNCONFIRMED": {
+      "branch_instruction": "Tell the user where the file is and what is uncertain about it.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The file was saved at {{ paintedwolf.path }}{% if paintedwolf.synced %}, but its content could not be confirmed afterwards. Another program may have changed it.{% else %}, but the folder entry could not be confirmed on disk. The file may not survive a power cut.{% endif %}"
+    },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Branch on Code CAPTURE_MODE_INVALID; use screenshot, filmstrip, or timeline",
       "category": "recoverable",
@@ -1030,6 +1051,11 @@
       "category": "recoverable",
       "emit": "guard:fetch_url",
       "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }} ({{ paintedwolf.rejection_reason }})."
+    },
+    "FILES_LEFT_OUT": {
+      "category": "informational",
+      "emit": "guard:files_left_out",
+      "summary": "{% if paintedwolf.copy_lacks_files %}The copy or archive was made without{% else %}This result leaves out the contents of{% endif %} files and folders that each take an answer of their own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}{% if paintedwolf.copy_lacks_files %} The command ends with a status other than 0 because the copy is not complete; what it could copy is there.{% endif %}"
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",

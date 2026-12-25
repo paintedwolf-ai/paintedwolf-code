@@ -2,13 +2,19 @@ package page
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/bundledhint"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"os"
-	"path/filepath"
-	"strings"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // resolveCaptureProjectDir resolves paths in the caller's workspace view.
@@ -52,12 +58,74 @@ func resolveCaptureDownloadDir(ctx context.Context, tctx tools.ToolContext, mode
 	return resolved, nil
 }
 
-// downloadRecorder records each saved attachment as a turn mutation before it is created.
-func downloadRecorder(ctx context.Context, tctx tools.ToolContext, dir projectpaths.Resolved) func(string) {
+// downloadAdmission reviews the attachments of one call as ordinary file changes at
+// the paths they are about to take, then records the admitted ones as turn
+// mutations. The page suggests the names, so the folder's approval alone never
+// covers a path with its own rules.
+func downloadAdmission(tctx tools.ToolContext, dir projectpaths.Resolved) browser.AdmitDownloads {
 	if dir.Abs == "" {
 		return nil
 	}
-	return func(path string) {
-		projectpaths.RecordResolvedMutation(ctx, tctx, projectpaths.ChildResolved(tctx, dir, filepath.Base(path)))
+	return func(ctx context.Context, files []browser.DownloadCandidate) []error {
+		changes := make([]tools.FileChange, len(files))
+		targets := make([]projectpaths.Resolved, len(files))
+		for i, file := range files {
+			target := projectpaths.ChildResolved(tctx, dir, filepath.Base(file.Path))
+			preview := api.ApprovalFileChange{
+				Path: target.Abs, Operation: string(api.SourceChangeOpCreate),
+				AfterSHA256: file.SHA256, AfterBytes: file.Bytes,
+			}
+			if !target.External {
+				preview.RootID, preview.Path = target.Root.ID, target.ScopeRel
+			}
+			preview.After, preview.PreviewNote = tools.FileChangeText(file.Content, file.Bytes)
+			targets[i] = target
+			changes[i] = tools.FileChange{Preview: preview, Path: target.Abs}
+		}
+		outcomes := tctx.ReviewSeparateFileChanges(ctx, changes)
+		for i, refusal := range outcomes {
+			if refusal == nil {
+				projectpaths.RecordResolvedMutation(ctx, tctx, targets[i])
+			}
+		}
+		return outcomes
 	}
+}
+
+// capturedDownload states why an attachment was refused, by the code its refusal
+// carries, or what is uncertain about one that is saved.
+type capturedDownload struct {
+	browser.DownloadRecord
+	Refusal string `json:"refusal,omitempty"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func capturedDownloads(ctx context.Context, downloads []browser.DownloadRecord) []capturedDownload {
+	out := make([]capturedDownload, len(downloads))
+	for i, download := range downloads {
+		out[i].DownloadRecord = download
+		if reject := toolrejection.AsToolReject(download.Refusal); reject != nil {
+			out[i].Refusal = reject.Code.String()
+		} else if download.Refusal != nil {
+			out[i].Refusal = download.Refusal.Error()
+		}
+		if download.Failure != nil {
+			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadIncomplete.String(), map[string]any{
+				"path": download.Path, "detail": download.Failure.Error(),
+			})
+		} else if published := download.Publication; published.Committed() && published != fseffect.PublicationVerified {
+			out[i].Hint = bundledhint.Message(ctx, policycode.CaptureDownloadUnconfirmed.String(), map[string]any{
+				"path": download.Path, "synced": published == fseffect.PublicationDurable,
+			})
+		}
+	}
+	return out
+}
+
+// refusedDownloadHint says what a refused attachment means for a completed capture.
+func refusedDownloadHint(ctx context.Context, downloads []browser.DownloadRecord) string {
+	if !slices.ContainsFunc(downloads, func(d browser.DownloadRecord) bool { return d.Refusal != nil }) {
+		return ""
+	}
+	return bundledhint.Message(ctx, policycode.CaptureDownloadRefused.String(), nil)
 }

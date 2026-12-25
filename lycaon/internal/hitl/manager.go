@@ -3,7 +3,6 @@ package hitl
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +59,9 @@ type ActionInvocation struct {
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
+	// CallFiles are the files the call itself names, when this action is a change
+	// the call prepared.
+	CallFiles []ActionFile `json:"-"`
 	// ApprovedFileAccess carries exact authority already approved for this invocation.
 	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
@@ -68,103 +70,30 @@ type ActionInvocation struct {
 	ActionID            string
 }
 
-// CurrentActionReview records the exact policy reasons and subjects reviewed
-// and approved by a human checkpoint for the current invocation.
-type CurrentActionReview struct {
-	SessionID      string
-	ToolCallID     string
-	InvocationID   string
-	ActionID       string
-	ActionKey      string
-	Cited          []gate.Fact
-	ReasonSegments []string
-	Detection      *DetectionMatch
-	MatchedRules   []ApprovalRuleMatch
-	AgentPolicy    []AgentPolicyTarget
-}
-
-// ActionKeyForCurrentReview returns the action identity for current-call review
-// matching; ExecutionBoundaryDigest is verified separately against confine.Request.
-func ActionKeyForCurrentReview(action ProposedAction) string {
-	action.Execution.ExecutionBoundaryDigest = ""
-	return GrantKey(action).String()
-}
-
-// CurrentActionReviewCovers reports whether the current invocation's human
-// review already covers the evaluated decision, detection, and rule matches.
-func CurrentActionReviewCovers(
-	action ProposedAction,
-	decision *gate.Decision,
-	citation *DetectionMatch,
-	matchedRules []ApprovalRuleMatch,
-) bool {
-	review := action.Invocation.CurrentActionReview
-	if review == nil || decision == nil {
-		return false
-	}
-	if review.SessionID == "" || review.SessionID != action.Scope.SessionID ||
-		review.ActionID != action.Invocation.ActionID {
-		return false
-	}
-	actionKey := ActionKeyForCurrentReview(action)
-	if actionKey == "" || review.ActionKey != actionKey {
-		return false
-	}
-	gates := decision.Gates()
-	if len(gates) == 0 || len(decision.Cited) == 0 || len(review.Cited) == 0 {
-		return false
-	}
-	for _, fact := range decision.Cited {
-		if fact.IsExecutionBoundary() || !slices.Contains(review.Cited, fact) {
-			return false
-		}
-	}
-	segments := decision.ReasonSegments()
-	if strings.TrimSpace(decision.ReasonKey) != "" && len(segments) == 0 {
-		return false
-	}
-	for _, segment := range segments {
-		if !slices.Contains(review.ReasonSegments, segment) {
-			return false
-		}
-	}
-	if slices.Contains(gates, api.GateAgentPolicyChange) {
-		if len(action.Mutations.AgentPolicy) == 0 {
-			return false
-		}
-		for _, target := range action.Mutations.AgentPolicy {
-			if !slices.Contains(review.AgentPolicy, target) {
-				return false
-			}
-		}
-	}
-	if citation != nil || slices.Contains(gates, api.GateAuthorityMisuse) {
-		if review.Detection == nil || citation == nil || !detectionIdentityEqual(*review.Detection, *citation) {
-			return false
-		}
-	}
-	for _, match := range matchedRules {
-		if !slices.Contains(review.MatchedRules, match) {
-			return false
-		}
-	}
-	return true
-}
-
-func detectionIdentityEqual(a, b DetectionMatch) bool {
-	return a.PackID == b.PackID &&
-		a.RuleID == b.RuleID &&
-		a.RuleTitle == b.RuleTitle &&
-		a.Level == b.Level &&
-		a.External == b.External &&
-		a.Local == b.Local &&
-		a.Unrecoverable == b.Unrecoverable &&
-		a.Tagged == b.Tagged
-}
-
+// NativePathTarget is one file of an action and what happens to it. A prepared
+// change states the change exactly; a launch knows only whether it writes.
 type NativePathTarget struct {
 	Path  string
 	Write bool
+	// NamesOnly marks a file whose name and attributes are shown, not its
+	// content; for a folder that is what the folder holds.
+	NamesOnly bool
+	// Change is the prepared change's kind, and Result its exact outcome.
+	Change FileChangeKind
+	Result string
+	// RecoveryLoss marks a prepared removal the host cannot undo.
+	RecoveryLoss bool
+}
+
+// And joins a second change of the same file in one prepared action. A change
+// to the file includes staging it.
+func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
+	if next.Change != FileStaging {
+		t.Change = next.Change
+	}
+	t.Result += "\n" + next.Result
+	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	return t
 }
 
 // ActionScope binds an action to its project and session context.

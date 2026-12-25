@@ -1,7 +1,10 @@
 package browser
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +18,8 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
 // Download outcomes reported for a page attachment.
@@ -32,8 +37,13 @@ var (
 	downloadFinish = 15 * time.Second
 )
 
+// publishFile puts reviewed bytes into place. A test stands in what another
+// program or the filesystem does at that moment.
+var publishFile = fseffect.Replace
+
 // DownloadRecord describes one attachment the page asked the browser to save.
-// A file exists only when State is completed, at Path inside the chosen destination.
+// Path is inside the chosen destination. The whole file is there when State is
+// completed, and part of it when State is incomplete and Path is set.
 type DownloadRecord struct {
 	URL               string `json:"url,omitempty"`
 	SuggestedFilename string `json:"suggested_filename,omitempty"`
@@ -41,7 +51,28 @@ type DownloadRecord struct {
 	Path              string `json:"path,omitempty"`
 	Bytes             int64  `json:"bytes,omitempty"`
 	SHA256            string `json:"sha256,omitempty"`
+	// Refusal is why the caller did not admit a denied attachment. Path then
+	// names where the attachment would have been saved.
+	Refusal error `json:"-"`
+	// Publication is how far saving a completed attachment got. Its file is in
+	// place even when a later step failed.
+	Publication fseffect.PublicationState `json:"-"`
+	// Failure is why an incomplete file was left at Path.
+	Failure error `json:"-"`
 }
+
+// DownloadCandidate is one completed attachment at the path it is about to take.
+type DownloadCandidate struct {
+	Path   string
+	Bytes  int64
+	SHA256 string
+	// Content is empty when the attachment is larger than the review has room for.
+	Content []byte
+}
+
+// AdmitDownloads decides which attachments may appear at their final paths. It
+// returns one outcome for each file; an error leaves that file out.
+type AdmitDownloads func(ctx context.Context, files []DownloadCandidate) []error
 
 // setDownloadBehavior makes a page context's downloads explicit. Without a destination
 // the user chose, every download is denied; with one, the browser saves into staging.
@@ -70,20 +101,18 @@ type downloadEntry struct {
 type pageDownloads struct {
 	staging string
 	dir     string
-	record  func(path string)
+	admit   AdmitDownloads
 	frame   proto.PageFrameID
 	mu      sync.Mutex
 	entries []*downloadEntry
 	changed chan struct{}
-	once    sync.Once
-	result  []DownloadRecord
 }
 
 // watchDownloads listens for the page's lifetime, or until ctx ends.
 //
 //nolint:contextcheck // Download events follow the page lifetime, bounded by the request.
-func watchDownloads(ctx context.Context, page *rod.Page, staging, dir string, record func(path string)) *pageDownloads {
-	d := &pageDownloads{staging: staging, dir: dir, record: record, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
+func watchDownloads(ctx context.Context, page *rod.Page, staging, dir string, admit AdmitDownloads) *pageDownloads {
+	d := &pageDownloads{staging: staging, dir: dir, admit: admit, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
 	listenCtx, cancel := context.WithCancel(page.GetContext())
 	context.AfterFunc(ctx, cancel)
 	b := page.Browser().Context(listenCtx)
@@ -150,106 +179,215 @@ func (d *pageDownloads) settled() bool {
 	return true
 }
 
-// finish waits briefly for attachments the drive started, publishes each completed
-// file under its sanitized suggested name inside the destination, and removes its staged files.
-func (d *pageDownloads) finish(ctx context.Context) []DownloadRecord {
-	if d == nil {
-		return nil
-	}
-	d.once.Do(func() { d.result = d.collect(ctx) })
-	return d.result
-}
-
-func (d *pageDownloads) collect(ctx context.Context) []DownloadRecord {
+// wait gives attachments the drive started a short time to complete.
+func (d *pageDownloads) wait(ctx context.Context) {
 	settle := time.NewTimer(downloadSettle)
 	defer settle.Stop()
 	finish := time.NewTimer(downloadFinish)
 	defer finish.Stop()
 	quiet := false
-wait:
 	for !quiet || !d.settled() {
 		select {
 		case <-ctx.Done():
-			break wait
+			return
 		case <-finish.C:
-			break wait
+			return
 		case <-settle.C:
 			quiet = true
 		case <-d.changed:
 		}
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	out := make([]DownloadRecord, 0, len(d.entries))
-	for _, entry := range d.entries {
-		record := entry.record
-		if d.dir != "" && record.State == DownloadCompleted {
-			if err := publishDownload(d.dir, filepath.Join(d.staging, entry.guid), d.record, &record); err != nil {
-				record.State = DownloadCanceled
-				record.Path = ""
-			}
-		}
-		out = append(out, record)
-	}
-	if d.staging != "" {
-		for _, entry := range d.entries {
-			_ = os.Remove(filepath.Join(d.staging, entry.guid))
-		}
-	}
-	return out
 }
 
-// publishDownload copies the staged file to a free name in dir. recordPath, when set,
-// sees each candidate path before it is created so a rewind can remove the file.
-func publishDownload(dir, staged string, recordPath func(string), record *DownloadRecord) error {
-	src, err := os.Open(staged)
-	if err != nil {
-		return err
+// takenDownloads are a finished drive's attachments, independent of the page and
+// the browser that made them.
+type takenDownloads struct {
+	dir     string
+	admit   AdmitDownloads
+	records []DownloadRecord
+	// files holds the completed attachments by record index. Their names are
+	// gone, so the bytes go with the process.
+	files map[int]*os.File
+}
+
+// take detaches the attachments from staging. The page can end afterwards.
+func (d *pageDownloads) take() *takenDownloads {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	taken := &takenDownloads{dir: d.dir, admit: d.admit, files: map[int]*os.File{}}
+	for i, entry := range d.entries {
+		// A late event finds nothing left to report on.
+		entry.done = true
+		record := entry.record
+		if d.staging != "" {
+			staged := filepath.Join(d.staging, entry.guid)
+			if record.State == DownloadCompleted {
+				file, err := os.Open(staged)
+				if err != nil {
+					record.State = DownloadCanceled
+				} else {
+					taken.files[i] = file
+				}
+			}
+			_ = os.Remove(staged)
+		}
+		taken.records = append(taken.records, record)
 	}
-	defer func() { _ = src.Close() }()
-	name := safeDownloadName(record.SuggestedFilename)
+	return taken
+}
+
+func (t *takenDownloads) close() {
+	for _, file := range t.files {
+		_ = file.Close()
+	}
+}
+
+// publish reviews all completed attachments at the paths they are about to take,
+// then saves the admitted ones. Nothing is written into the destination before.
+func (t *takenDownloads) publish(ctx context.Context) []DownloadRecord {
+	open := make([]int, 0, len(t.files))
+	for i := range t.records {
+		if t.files[i] != nil {
+			open = append(open, i)
+		}
+	}
+	if len(open) == 0 {
+		return t.records
+	}
+	folder, err := fspath.EntryIdentity(t.dir + string(filepath.Separator) + ".")
+	if err != nil || t.admit == nil {
+		for _, i := range open {
+			t.records[i].State = DownloadCanceled
+		}
+		return t.records
+	}
+	// A name another program takes during the review moves that file to a new
+	// path, which is reviewed again.
+	for len(open) > 0 {
+		var files []DownloadCandidate
+		open, files = t.place(open)
+		if len(open) == 0 {
+			break
+		}
+		outcomes := t.admit(ctx, files)
+		var again []int
+		for n, i := range open {
+			record := &t.records[i]
+			switch refusal := outcomes[n]; {
+			case ctx.Err() != nil:
+				record.State = DownloadCanceled
+			case refusal != nil:
+				record.State, record.Path, record.Refusal = DownloadDenied, files[n].Path, refusal
+			default:
+				published, err := saveDownload(t.dir, folder, t.files[i], files[n])
+				switch {
+				case published.Committed():
+					record.Path, record.Bytes, record.SHA256 = files[n].Path, files[n].Bytes, files[n].SHA256
+					record.Publication = published
+				case published == fseffect.PublicationIncomplete:
+					record.State, record.Path = DownloadPending, files[n].Path
+					record.Publication, record.Failure = published, err
+				case errors.Is(err, os.ErrExist):
+					again = append(again, i)
+				default:
+					record.State = DownloadCanceled
+				}
+			}
+		}
+		open = again
+	}
+	return t.records
+}
+
+// place gives each attachment a free name in the destination, distinct from the
+// others, and describes it for review. The review's content limit is shared.
+func (t *takenDownloads) place(open []int) ([]int, []DownloadCandidate) {
+	var placed []int
+	var files []DownloadCandidate
+	names, room := map[string]bool{}, sourceblob.MaxRevisionContentBytes
+	for _, i := range open {
+		file, err := describeDownload(t.files[i], room)
+		if err == nil {
+			file.Path, err = freeDownloadPath(t.dir, t.records[i].SuggestedFilename, names)
+		}
+		if err != nil {
+			t.records[i].State = DownloadCanceled
+			continue
+		}
+		room -= len(file.Content)
+		placed, files = append(placed, i), append(files, file)
+	}
+	return placed, files
+}
+
+// freeDownloadPath returns the first name in dir that neither a file nor an
+// earlier attachment has. Names that differ only in case count as the same,
+// because some filesystems hold one of them.
+func freeDownloadPath(dir, suggested string, names map[string]bool) (string, error) {
+	name := safeDownloadName(suggested)
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		candidate := name
 		if i > 0 {
 			candidate = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 		}
-		target := filepath.Join(dir, candidate)
-		if recordPath != nil {
-			recordPath(target)
-		}
-		if _, err := src.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		result, err := fseffect.Replace(fseffect.ReplaceRequest{
-			Location:     fseffect.Location{Root: dir, Rel: candidate},
-			Source:       src,
-			Mode:         0o644,
-			BeforeCommit: refuseExisting,
-		})
-		if errors.Is(err, os.ErrExist) {
+		if names[strings.ToLower(candidate)] {
 			continue
 		}
-		if err != nil {
-			return err
+		path := filepath.Join(dir, candidate)
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			names[strings.ToLower(candidate)] = true
+			return path, nil
+		} else if err != nil {
+			return "", err
 		}
-		record.Path, record.Bytes, record.SHA256 = target, result.Bytes, result.SHA256
-		return nil
 	}
-	return os.ErrExist
+	return "", os.ErrExist
 }
 
-// refuseExisting keeps a chosen folder's files: a taken name moves to the next candidate.
-func refuseExisting(target fseffect.Target, _ fseffect.Result) error {
-	_, err := target.Lstat()
-	if err == nil {
-		return os.ErrExist
+// describeDownload reads an attachment's identity, and its content when that fits in room.
+func describeDownload(file *os.File, room int) (DownloadCandidate, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return DownloadCandidate{}, err
 	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return DownloadCandidate{}, err
 	}
-	return err
+	hash := sha256.New()
+	var content bytes.Buffer
+	var sink io.Writer = hash
+	if info.Size() <= int64(room) {
+		sink = io.MultiWriter(hash, &content)
+	}
+	size, err := io.Copy(sink, io.LimitReader(file, info.Size()))
+	if err != nil {
+		return DownloadCandidate{}, err
+	}
+	return DownloadCandidate{Bytes: size, SHA256: hex.EncodeToString(hash.Sum(nil)), Content: content.Bytes()}, nil
+}
+
+// saveDownload writes the reviewed bytes at the reviewed path, in the folder that
+// was reviewed. It never replaces a file: a taken name returns os.ErrExist.
+func saveDownload(dir, folder string, file *os.File, reviewed DownloadCandidate) (fseffect.PublicationState, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return fseffect.PublicationNotCommitted, err
+	}
+	result, err := publishFile(fseffect.ReplaceRequest{
+		Location:               fseffect.Location{Root: dir, Rel: filepath.Base(reviewed.Path)},
+		ExpectedParentIdentity: folder,
+		Source:                 file,
+		Mode:                   0o644,
+		CreateOnly:             true,
+		BeforeCommit: func(_ fseffect.Target, copied fseffect.Result) error {
+			if copied.SHA256 != reviewed.SHA256 {
+				return errors.New("the attachment changed after its review")
+			}
+			return nil
+		},
+	})
+	return result.Publication, err
 }
 
 func safeDownloadName(name string) string {

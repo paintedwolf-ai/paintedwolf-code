@@ -177,6 +177,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
 	stateGrepStops(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	if ending.err == nil {
 		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
 	}
@@ -248,6 +249,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	e.observeRunningConfinement()
 	stateGitNoRepository(e)
 	stateGrepStops(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
 		result.ResultVersion = contract.ProgramResultVersion
