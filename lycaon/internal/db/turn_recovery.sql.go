@@ -10,6 +10,50 @@ import (
 	"database/sql"
 )
 
+const closeSubmissionsOfEndedTurnsForSession = `-- name: CloseSubmissionsOfEndedTurnsForSession :exec
+UPDATE prompt_submissions
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    result_json = (
+        SELECT turns.result_json
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
+WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'running' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN turns ON turns.id = turn_submissions.turn_id
+    WHERE turn_submissions.submission_id = prompt_submissions.id
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
+)
+`
+
+type CloseSubmissionsOfEndedTurnsForSessionParams struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	SessionID   string         `json:"session_id"`
+}
+
+func (q *Queries) CloseSubmissionsOfEndedTurnsForSession(ctx context.Context, arg CloseSubmissionsOfEndedTurnsForSessionParams) error {
+	_, err := q.db.ExecContext(ctx, closeSubmissionsOfEndedTurnsForSession, arg.CompletedAt, arg.SessionID)
+	return err
+}
+
 const completeFinalizingTurnAttemptsForSession = `-- name: CompleteFinalizingTurnAttemptsForSession :exec
 UPDATE turn_attempts
 SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
@@ -62,36 +106,6 @@ type CompleteFinalizingTurnsForSessionParams struct {
 // repairing one session while other sessions' turns keep running.
 func (q *Queries) CompleteFinalizingTurnsForSession(ctx context.Context, arg CompleteFinalizingTurnsForSessionParams) error {
 	_, err := q.db.ExecContext(ctx, completeFinalizingTurnsForSession, arg.UpdatedAt, arg.CompletedAt, arg.SessionID)
-	return err
-}
-
-const completeSubmissionsForRecoveredTurnsForSession = `-- name: CompleteSubmissionsForRecoveredTurnsForSession :exec
-UPDATE prompt_submissions
-SET status = 'complete',
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
-    ),
-    error = '', completed_at = ?
-WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
-)
-`
-
-type CompleteSubmissionsForRecoveredTurnsForSessionParams struct {
-	CompletedAt sql.NullString `json:"completed_at"`
-	SessionID   string         `json:"session_id"`
-}
-
-func (q *Queries) CompleteSubmissionsForRecoveredTurnsForSession(ctx context.Context, arg CompleteSubmissionsForRecoveredTurnsForSessionParams) error {
-	_, err := q.db.ExecContext(ctx, completeSubmissionsForRecoveredTurnsForSession, arg.CompletedAt, arg.SessionID)
 	return err
 }
 

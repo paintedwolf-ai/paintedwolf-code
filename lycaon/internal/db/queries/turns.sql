@@ -180,23 +180,37 @@ WHERE status = 'running' AND phase = 'finalizing'
       WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
   );
 
--- name: CompleteSubmissionsForRecoveredTurns :exec
+-- name: CloseSubmissionsOfEndedTurns :exec
 UPDATE prompt_submissions
-SET status = 'complete',
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
     result_json = (
         SELECT turns.result_json
         FROM turn_submissions
         JOIN turns ON turns.id = turn_submissions.turn_id
         WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
     ),
-    error = '', completed_at = ?
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
 WHERE status = 'running' AND EXISTS (
     SELECT 1
     FROM turn_submissions
     JOIN turns ON turns.id = turn_submissions.turn_id
     WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
 );
 
 -- name: InterruptRunningTurnAttempts :exec
