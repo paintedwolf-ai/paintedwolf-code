@@ -272,3 +272,37 @@ func TestRestoringAComparisonRefusesToReplaceContentHistoryDoesNotKeep(t *testin
 	}
 	f.holds(t, "after the refusal", f.after)
 }
+
+// A request that does not name one change to one file is the caller's mistake,
+// and the file stays as it is.
+func TestRestoringAComparisonRefusesARequestThatNamesNoSingleChange(t *testing.T) {
+	f := newComparedProject(t).file([]byte("start\n"), []byte("now\n"))
+	comparison := comparisonStarts["the last commit"](t, f)
+	requests := map[string]func(*wire.SourceComparisonRestoreRequest){
+		"without an operation":   func(r *wire.SourceComparisonRestoreRequest) { r.OperationID = "again" },
+		"without a folder":       func(r *wire.SourceComparisonRestoreRequest) { r.RootID = " " },
+		"without a path":         func(r *wire.SourceComparisonRestoreRequest) { r.Path = " " },
+		"for another checkout":   func(r *wire.SourceComparisonRestoreRequest) { r.Comparison.Commit.WorktreeID = uuid.NewString() },
+		"for an unknown change":  func(r *wire.SourceComparisonRestoreRequest) { r.Comparison = effectComparison(uuid.NewString()) },
+		"for a file not changed": func(r *wire.SourceComparisonRestoreRequest) { r.Comparison.Commit.Path = "src/never-there.txt" },
+	}
+	for name, spoil := range requests {
+		t.Run(name, func(t *testing.T) {
+			commit := *comparison.Commit
+			request := wire.SourceComparisonRestoreRequest{
+				OperationID: uuid.NewString(), RootID: f.p.Roots[0].ID, Path: f.path,
+				Comparison: wire.SourceComparisonSelector{Commit: &commit}, Base: tipOf(f.after),
+			}
+			spoil(&request)
+			code := postRestore(t, f.srv, "/v1/projects/"+f.p.ID+"/source/comparison/restore", request, nil)
+			if code < http.StatusBadRequest || code >= http.StatusInternalServerError {
+				t.Errorf("restore status = %d, want a refusal", code)
+			}
+			f.holds(t, "after the refusal", f.after)
+		})
+	}
+}
+
+func effectComparison(id string) wire.SourceComparisonSelector {
+	return wire.SourceComparisonSelector{Effect: &wire.EffectComparisonSource{Kind: "effect", EffectID: id}}
+}
