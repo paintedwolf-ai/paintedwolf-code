@@ -136,7 +136,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		target.WithinConfinement = pathWithinFileAuthority(action, roots, path, pathWrite)
 		// ClassifyResolved covers sensitive descendants and path aliases.
 		classify := g.sources.Locations.ClassifyResolved
-		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
+		if bound := action.Invocation.NativePathTargets; i < len(bound) && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
 			classify = g.sources.Locations.MatchName
 		}
 		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, declared, i))) {

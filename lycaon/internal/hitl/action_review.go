@@ -90,6 +90,8 @@ func (inv ActionInvocation) shownPath(i int, target NativePathTarget) string {
 	switch target.Change {
 	case FileRemoval, FileMove, FileLink:
 		return fspath.EntryPath(target.Path)
+	case FileRead, FileContent, FileMetadata, FileStaging, FileNamed:
+		return inv.PhysicalFile(i, target.Path)
 	}
 	return inv.PhysicalFile(i, target.Path)
 }
