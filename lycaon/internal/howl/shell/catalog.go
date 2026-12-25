@@ -34,7 +34,7 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 		var live proof
 		var evaluated bool
 		if kind == "view" {
-			live, evaluated = s.evaluated[admit.Fold(name)]
+			live, evaluated = s.evaluated[schema.Fold(name)]
 		}
 		deps, shown, err := s.listed(ctx, "main", kind, name, live)
 		if err != nil {

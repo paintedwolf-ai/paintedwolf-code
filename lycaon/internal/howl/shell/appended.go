@@ -127,7 +127,7 @@ func renamedTable(t []string) (from, to string, ok bool) {
 		t = t[:len(t)-1]
 	}
 	n := len(t)
-	if n < 6 || admit.Fold(t[0]) != "alter" || admit.Fold(t[n-3]) != "rename" || admit.Fold(t[n-2]) != "to" {
+	if n < 6 || schema.Fold(t[0]) != "alter" || schema.Fold(t[n-3]) != "rename" || schema.Fold(t[n-2]) != "to" {
 		return "", "", false
 	}
 	return admit.Identifier(t[n-4]), admit.Identifier(t[n-1]), true
@@ -151,7 +151,7 @@ func (s *workspaceStore) watchAppends(ctx context.Context) error {
 			if d.DatabaseName != "main" {
 				return
 			}
-			if before := s.tx.saved[admit.Fold(d.TableName)]; before != nil {
+			if before := s.tx.saved[schema.Fold(d.TableName)]; before != nil {
 				before.add(d)
 			}
 		})
@@ -261,7 +261,7 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 	if b.RowID {
 		target, source = "rowid,", append([]string{current.rowid}, source...)
 	}
-	key := admit.Fold(b.Table)
+	key := schema.Fold(b.Table)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}

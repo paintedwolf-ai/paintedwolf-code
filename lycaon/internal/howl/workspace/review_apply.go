@@ -32,15 +32,15 @@ func structuredFailureReason(err error) string {
 
 // reviewStates says of every state of a request whether work is left on it.
 // A ready plan waits for a decision, which is no work.
-var reviewStates = map[string]struct{ open, ended bool }{
-	"ready":    {},
-	"pending":  {open: true},
-	"applying": {open: true},
-	"applied":  {ended: true},
-	"refused":  {ended: true},
-	"failed":   {ended: true},
-	"partial":  {ended: true},
-	"canceled": {ended: true},
+var reviewStates = map[ReviewState]struct{ open, ended bool }{
+	ReviewReady:    {},
+	ReviewPending:  {open: true},
+	ReviewApplying: {open: true},
+	ReviewApplied:  {ended: true},
+	ReviewRefused:  {ended: true},
+	ReviewFailed:   {ended: true},
+	ReviewPartial:  {ended: true},
+	ReviewCanceled: {ended: true},
 }
 
 // openReviewStates lists, as JSON, the states of a request with work left.
@@ -48,26 +48,26 @@ var openReviewStates = func() string {
 	var open []string
 	for state, kind := range reviewStates {
 		if kind.open {
-			open = append(open, strconv.Quote(state))
+			open = append(open, strconv.Quote(string(state)))
 		}
 	}
 	return "[" + strings.Join(open, ",") + "]"
 }()
 
-func isTerminalReviewState(state string) bool { return reviewStates[state].ended }
+func isTerminalReviewState(state ReviewState) bool { return reviewStates[state].ended }
 
 func durableOutcomeError(planID string, rec Review, err error) error {
 	state := rec.State
 	if state == "" {
-		state = "failed"
+		state = ReviewFailed
 	}
-	reason := rec.Reason
+	reason := string(rec.Reason)
 	if reason == "" {
 		reason = structuredFailureReason(err)
 	}
 	return &shell.IntentOutcomeError{
 		PlanID:       planID,
-		State:        state,
+		State:        string(state),
 		Reason:       reason,
 		MovedSources: slices.Clone(rec.MovedSources),
 		Durable:      true,
@@ -92,9 +92,9 @@ type applyClaim struct {
 }
 
 func (r *Reviews) getInTx(ctx context.Context, tx *sql.Tx, id string) (Review, bool, error) {
-	var state string
+	var state ReviewState
 	var b []byte
-	err := tx.QueryRowContext(ctx, "SELECT state,payload FROM reviews WHERE owner=? AND authority=? AND plan=?", r.entry.Key, r.entry.root.Authority, id).Scan(&state, &b)
+	err := tx.QueryRowContext(ctx, "SELECT state,payload FROM reviews WHERE owner=? AND plan=?", r.entry.Key, id).Scan(&state, &b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Review{}, false, nil
 	}
@@ -113,8 +113,12 @@ func (r *Reviews) upsertReceiptInTx(ctx context.Context, tx *sql.Tx, rec Review)
 	if err != nil {
 		return ErrUnavailable
 	}
-	count, size, _, err := reviewUsage(ctx, tx, rec.Intent.PlanID)
-	if err != nil || count >= maxReviews || size+len(b) > maxReviewBytes {
+	use, err := r.undecided(ctx, tx, []relation.Intent{rec.Intent})
+	if err != nil {
+		return err
+	}
+	use.rows, use.bytes = use.rows+1, use.bytes+len(b)
+	if !use.fits() {
 		return shell.ErrQuota
 	}
 	targets, err := target(rec.Intent)
@@ -122,8 +126,8 @@ func (r *Reviews) upsertReceiptInTx(ctx context.Context, tx *sql.Tx, rec Review)
 		return ErrUnavailable
 	}
 	res, err := tx.ExecContext(ctx,
-		"INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload WHERE reviews.state IN (SELECT value FROM json_each(?))",
-		rec.Intent.RootID, r.entry.root.Authority, rec.Intent.PlanID, targets, rec.State, b, openReviewStates)
+		"INSERT INTO reviews VALUES(?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload WHERE reviews.state IN (SELECT value FROM json_each(?))",
+		rec.Intent.RootID, rec.Intent.PlanID, targets, rec.State, b, openReviewStates)
 	if err != nil {
 		return err
 	}
@@ -143,12 +147,12 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 		if err != nil {
 			return err
 		}
-		if hasPrior && prior.State != "pending" && prior.State != "applying" {
+		if hasPrior && prior.State != ReviewPending && prior.State != ReviewApplying {
 			out = applyClaim{kind: applyAlreadyTerminal, receipt: prior}
 			return nil
 		}
 		if in.Apply.PlanID == "" || in.Apply.Digest == "" {
-			rec := Review{Intent: in, State: "refused", Reason: "apply_unavailable"}
+			rec := Review{Intent: in, State: ReviewRefused, Reason: "apply_unavailable"}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
@@ -160,7 +164,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 			return err
 		}
 		if !hasTarget || targetPlan.Digest != in.Apply.Digest {
-			rec := Review{Intent: in, State: "refused", Reason: "invalid_plan"}
+			rec := Review{Intent: in, State: ReviewRefused, Reason: "invalid_plan"}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
@@ -168,47 +172,47 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 			return nil
 		}
 		switch targetPlan.State {
-		case "ready":
+		case ReviewReady:
 			if r.publish == nil {
-				rec := Review{Intent: in, State: "refused", Reason: "apply_unavailable"}
+				rec := Review{Intent: in, State: ReviewRefused, Reason: "apply_unavailable"}
 				if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 					return err
 				}
 				out = applyClaim{kind: applyRefusedNow, receipt: rec, err: ErrUnavailable}
 				return nil
 			}
-			targetPlan.State = "applying"
+			targetPlan.State = ReviewApplying
 			targetPlan.ClaimedBy = in.PlanID
 			tb, err := json.Marshal(targetPlan)
 			if err != nil {
 				return ErrUnavailable
 			}
 			res, err := tx.ExecContext(ctx,
-				"UPDATE reviews SET state='applying',payload=? WHERE plan=? AND owner=? AND authority=? AND state='ready'",
-				tb, targetPlan.Intent.PlanID, r.entry.Key, r.entry.root.Authority)
+				"UPDATE reviews SET state=?,payload=? WHERE plan=? AND owner=? AND state=?",
+				ReviewApplying, tb, targetPlan.Intent.PlanID, r.entry.Key, ReviewReady)
 			if err != nil {
 				return ErrUnavailable
 			}
 			if n, err := res.RowsAffected(); err != nil || n != 1 {
 				return ErrStale
 			}
-			rec := Review{Intent: in, State: "applying"}
+			rec := Review{Intent: in, State: ReviewApplying}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
 			out = applyClaim{kind: applyRunClaimed, receipt: rec, target: targetPlan}
 			return nil
 
-		case "applying":
+		case ReviewApplying:
 			if targetPlan.ClaimedBy != in.PlanID {
-				rec := Review{Intent: in, State: "refused", Reason: "plan_already_applying"}
+				rec := Review{Intent: in, State: ReviewRefused, Reason: "plan_already_applying"}
 				if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 					return err
 				}
 				out = applyClaim{kind: applyRefusedNow, receipt: rec, err: ErrStale}
 				return nil
 			}
-			rec := Review{Intent: in, State: "applying"}
+			rec := Review{Intent: in, State: ReviewApplying}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
@@ -235,7 +239,7 @@ func (r *Reviews) claimApply(ctx context.Context, in relation.Intent) (applyClai
 				out = applyClaim{kind: applyAlreadyTerminal, receipt: rec, target: targetPlan}
 				return nil
 			}
-			rec := Review{Intent: in, State: "refused", Reason: "plan_already_" + targetPlan.State}
+			rec := Review{Intent: in, State: ReviewRefused, Reason: relation.ReviewReason("plan_already_" + string(targetPlan.State))}
 			if err := r.upsertReceiptInTx(ctx, tx, rec); err != nil {
 				return err
 			}
@@ -257,10 +261,10 @@ func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targ
 		return ErrUnavailable
 	}
 	state, reason := targetOutcome.State, targetOutcome.Reason
-	if applyErr == nil && state == "applied" {
+	if applyErr == nil && state == ReviewApplied {
 		reason = ""
 	} else if reason == "" {
-		reason = structuredFailureReason(applyErr)
+		reason = relation.ReviewReason(structuredFailureReason(applyErr))
 	}
 	rec := Review{
 		Intent:       in,
@@ -273,7 +277,7 @@ func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targ
 	}); err != nil {
 		return err
 	}
-	if applyErr == nil && state == "applied" {
+	if applyErr == nil && state == ReviewApplied {
 		return nil
 	}
 	return durableOutcomeError(in.PlanID, rec, applyErr)
@@ -289,7 +293,7 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 	}
 	switch claim.kind {
 	case applyAlreadyTerminal:
-		if claim.receipt.State == "applied" {
+		if claim.receipt.State == ReviewApplied {
 			return nil
 		}
 		return durableOutcomeError(in.PlanID, claim.receipt, nil)
@@ -316,20 +320,18 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 	if r == nil || r.propose == nil {
 		return nil
 	}
-	if err := r.recoverRetired(ctx); err != nil {
-		return err
-	}
 	var applies, plans []Review
 	err := r.access(ctx, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
-			"SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? AND state IN (SELECT value FROM json_each(?)) ORDER BY rowid ASC",
-			r.entry.Key, r.entry.root.Authority, openReviewStates)
+			"SELECT plan,state,payload FROM reviews WHERE owner=? AND state IN (SELECT value FROM json_each(?)) ORDER BY rowid ASC",
+			r.entry.Key, openReviewStates)
 		if err != nil {
 			return ErrUnavailable
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var id, state string
+			var id string
+			var state ReviewState
 			var b []byte
 			if rows.Scan(&id, &state, &b) != nil {
 				return ErrUnavailable
@@ -351,7 +353,7 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 	}
 	var errs []error
 	for _, item := range applies {
-		if err := r.Enqueue(ctx, item.Intent); unfinished(err) {
+		if err := r.Enqueue(ctx, []relation.Intent{item.Intent})[item.Intent.PlanID]; unfinished(err) {
 			errs = append(errs, err)
 		}
 	}
@@ -361,16 +363,16 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if current.State != "pending" && current.State != "applying" {
+		if current.State != ReviewPending && current.State != ReviewApplying {
 			continue
 		}
-		if current.State == "pending" {
-			if err := r.Enqueue(ctx, current.Intent); unfinished(err) {
+		if current.State == ReviewPending {
+			if err := r.Enqueue(ctx, []relation.Intent{current.Intent})[current.Intent.PlanID]; unfinished(err) {
 				errs = append(errs, err)
 			}
 			continue
 		}
-		// current.State == "applying"
+		// current.State == ReviewApplying
 		if len(current.JournalIDs) == 0 {
 			if r.publish == nil {
 				continue

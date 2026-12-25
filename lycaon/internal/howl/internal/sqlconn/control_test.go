@@ -237,7 +237,7 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 			t.Fatalf("caller's time ended: %v, want %v", err, context.DeadlineExceeded)
 		}
 		// A limit reached after the commit does not turn it into a failure.
-		testutil.FailErr(t, "work that finished before the deadline", Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+		testutil.FailErr(t, "work that finished before the deadline", Meter(t.Context(), c, func(ctx context.Context) error {
 			if _, err := c.ExecContext(ctx, "CREATE TABLE committed(n)"); err != nil {
 				return err
 			}

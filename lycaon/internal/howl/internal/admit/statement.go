@@ -54,7 +54,7 @@ func (p *Plan) Persistent() bool {
 // Calls reports whether the statement calls the named function.
 func (p *Plan) Calls(name string) bool {
 	for a := range p.actions {
-		if a.Code == sqlite.AuthFunction && Fold(a.Y) == name {
+		if a.Code == sqlite.AuthFunction && schema.Fold(a.Y) == name {
 			return true
 		}
 	}
