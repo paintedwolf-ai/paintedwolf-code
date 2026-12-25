@@ -4,30 +4,34 @@ package smoke_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// The long check waits in steps short enough that the command keeps the
-// worker's turn instead of parking it.
+// The long check says in its file that it runs, then waits in steps short
+// enough that the command keeps the worker's turn instead of parking it.
 const heldWorkerModel = `responses:
   - pattern: "Run the long check"
     tool_calls:
       - id: call_long_check
         name: command
         args:
-          command: while true; do sleep 5; done
+          command: echo running >> long.txt; while true; do sleep 5; done
     follow_up_text: &report '{"leg_status":"complete","brief":"Nothing is left to do.","objectives_met":["The check has run."],"remaining_risk":[],"suggested_next_task":""}'
   - pattern: "Run the next check"
     text: *report
@@ -106,11 +110,10 @@ func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 					return false
 				}
 				before = workers[0]
-				called, result := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check")
-				if result != nil {
+				if _, result := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check"); result != nil {
 					t.Fatalf("the worker's command ended before the engine did, as %s %v: %s", result.Outcome, result.Codes, result.Content)
 				}
-				return called && before.Status == api.WorkerStatusRunning
+				return before.Status == api.WorkerStatusRunning && fileBelow(t, work, "long.txt")
 			})
 			testutil.FailErr(t, "end the engine", end(proc.Process, parent.Process, done))
 			testutil.AwaitClosed(t, "the engine exits", done.done)
@@ -138,6 +141,10 @@ func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 			if after.ChildSessionID != before.ChildSessionID || after.Status != api.WorkerStatusComplete {
 				t.Fatalf("worker %s (chat %s) ended as %s (chat %s, error %q), want it complete in the same chat",
 					before.ID, before.ChildSessionID, after.Status, after.ChildSessionID, after.Error)
+			}
+			calls, result := smokeToolCall(t, baseURL, files.apiToken, after.ChildSessionID, "call_long_check")
+			if calls != 1 || result == nil || !slices.Contains(result.Codes, policycode.ToolOwnerInterrupted.String()) {
+				t.Fatalf("the interrupted command was called %d times and its result is %+v, want one call that says it was interrupted", calls, result)
 			}
 		})
 	}
@@ -177,16 +184,37 @@ func requireDelegated(t *testing.T, baseURL, apiToken, sessionID, callID string)
 	}
 }
 
-// smokeToolCall reports whether the chat made the call, and its result once there is one.
-func smokeToolCall(t *testing.T, baseURL, apiToken, sessionID, callID string) (called bool, result *api.ToolResult) {
+// fileBelow reports whether a file of that name exists anywhere below root.
+func fileBelow(t *testing.T, root, name string) bool {
+	t.Helper()
+	found := false
+	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+		// Folders come and go meanwhile, and a mount keeps one of its own closed.
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+			return nil
+		}
+		if err == nil && entry.Name() == name {
+			found = true
+			return fs.SkipAll
+		}
+		return err
+	})
+	testutil.FailErr(t, "look for "+name, err)
+	return found
+}
+
+// smokeToolCall counts how often the chat made the call and returns its last result, if any.
+func smokeToolCall(t *testing.T, baseURL, apiToken, sessionID, callID string) (calls int, result *api.ToolResult) {
 	t.Helper()
 	for _, msg := range smokeListMessages(t, baseURL, apiToken, sessionID) {
 		for _, call := range msg.ToolCalls {
-			called = called || call.ID == callID
+			if call.ID == callID {
+				calls++
+			}
 		}
 		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
 			result = msg.ToolResult
 		}
 	}
-	return called, result
+	return calls, result
 }
