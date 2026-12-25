@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -106,7 +105,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
-	if overlap := worker.OverlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
+	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
 		capped, _ := capHandleList(overlap)
 		data["overlap_overlay_ids"] = capped
 	}
@@ -182,7 +181,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	postCtx := context.WithoutCancel(ctx)
 	if len(in.carried) > 0 {
 		in.out.CarriedJobIDs = in.carried
-		in.out.CarriedResults = worker.OverlayHandles(postCtx, s.Names, in.carried)
+		in.out.CarriedResults = overlayHandles(postCtx, s.Names, in.carried)
 	}
 	in.facts.documents.release(postCtx, true)
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
@@ -270,7 +269,7 @@ func (r resultReader) assessCheckpointTask(ctx context.Context, chat ChatResults
 		if changes, err = r.storedChanges(ctx, chat, task, result); err != nil {
 			return PromoteAssessment{}, true, err
 		}
-		cpPreview, err = result.previews.PreviewManifest(changes.manifest.Keeping(func(path layeredfs.QualifiedPath) bool {
+		cpPreview, err = result.previews.PreviewManifest(ctx, changes.manifest.Keeping(func(path layeredfs.QualifiedPath) bool {
 			_, match := wanted[session.QualifyCheckpointPath(path, roots)]
 			return match
 		}), nil)
@@ -327,10 +326,6 @@ func (r resultReader) assessCheckpointTask(ctx context.Context, chat ChatResults
 		primary, located := out.primary[rel]
 		primary.unread = primary.unread || !located
 		pc := convertCheckpointConflict(result.contents, primary, conf, rel)
-		if pc.OverlapJobIDs, err = r.overlapJobsForPath(ctx, chat, rel, task.ID); err != nil {
-			return PromoteAssessment{}, false, err
-		}
-		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
 		out.Conflicts = append(out.Conflicts, pc)
 	}
 	for _, raw := range mergePaths {
@@ -340,8 +335,7 @@ func (r resultReader) assessCheckpointTask(ctx context.Context, chat ChatResults
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	err = r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
-	return out, true, err
+	return out, true, nil
 }
 
 func convertCheckpointConflict(store checkpoint.Contents, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
@@ -393,7 +387,7 @@ func (r resultReader) checkpointPreview(ctx context.Context, chat ChatResults, t
 	if err != nil {
 		return nil, err
 	}
-	preview, err := of.previews.PreviewManifest(changes.manifest, nil)
+	preview, err := of.previews.PreviewManifest(ctx, changes.manifest, nil)
 	if err == nil {
 		preview.CheckpointID = of.manifest.CheckpointID
 	}

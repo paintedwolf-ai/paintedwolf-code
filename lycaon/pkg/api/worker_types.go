@@ -174,6 +174,15 @@ const (
 	WorkerPromoteReasonTooLarge           = "too_large_to_show"
 )
 
+// WorkerMergeOutlook says whether the host worked out how a result merges.
+type WorkerMergeOutlook string
+
+const (
+	WorkerMergeOutlookJudged  WorkerMergeOutlook = "judged"
+	WorkerMergeOutlookPending WorkerMergeOutlook = "pending"
+	WorkerMergeOutlookUnknown WorkerMergeOutlook = "unknown"
+)
+
 // WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.
 type WorkerPromoteOrderKind string
 

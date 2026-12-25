@@ -1,6 +1,7 @@
 package resultlanding
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,14 +25,13 @@ import (
 
 // Compose lands open results on the project in turn, as their landings would,
 // and writes nothing.
-func (s *MergeService) Compose(ctx context.Context, of promotionstate.OpenResults, jobIDs []string) (promotionstate.Composed, error) {
+func (s *MergeService) Compose(ctx context.Context, open promotionstate.Open, jobIDs []string) (promotionstate.Composed, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	chat := judgedResults(of)
-	trial := composing{chat: chat, identity: sha256.New()}
+	r, trial := s.looking(open), composing{chat: openChat(open), identity: sha256.New()}
 	var out promotionstate.Composed
 	for _, id := range jobIDs {
-		result, err := s.reader().composeNext(ctx, &trial, id)
-		if err != nil {
+		result, err := r.composeNext(ctx, &trial, id)
+		if err = cmp.Or(ctx.Err(), err); err != nil {
 			return promotionstate.Composed{}, err
 		}
 		out.Results = append(out.Results, result)
@@ -109,8 +109,13 @@ func identify(identity io.Writer, jobID string, manifest checkpoint.Manifest, pr
 func composedFiles(manifest checkpoint.Manifest, tried triedLanding, roots []projectroot.RootRef) []promotionstate.ComposedFile {
 	needs := map[layeredfs.QualifiedPath]overlayplan.Reason{}
 	for _, change := range tried.preview.PlannedChanges {
-		if tried.verdict.syntax != nil && slices.Contains(tried.verdict.syntax.paths, session.QualifyCheckpointPath(change.Path, roots)) {
+		syntax, path := tried.verdict.syntax, session.QualifyCheckpointPath(change.Path, roots)
+		switch {
+		case syntax == nil:
+		case slices.Contains(syntax.broken, path):
 			needs[slashed(change.Path)] = overlayplan.NeedsValidSyntax
+		case slices.Contains(syntax.unchecked, path):
+			needs[slashed(change.Path)] = overlayplan.NeedsSyntaxCheck
 		}
 	}
 	for _, conflict := range tried.preview.Conflicts {

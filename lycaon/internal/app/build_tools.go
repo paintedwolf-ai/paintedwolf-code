@@ -276,6 +276,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
 		Captures:   b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
+		Orders:     b.sessions.Manager.Promotion,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
 		Sources: resultlanding.PromotionSources{Ledger: b.storage.SourceLedger, History: b.storage.SourceLedger.Walk},
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
@@ -298,8 +299,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}
 	b.worker.merge = workerMergeSvc
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(workerMergeSvc)
-	b.sessions.Manager.Promotion.SetJudge(workerMergeSvc.Judge)
-	b.sessions.Manager.Promotion.SetCompose(workerMergeSvc.Compose)
+	b.sessions.Manager.Promotion.SetLanding(workerMergeSvc)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

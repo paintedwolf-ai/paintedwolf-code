@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,17 +78,19 @@ type Line struct {
 
 // Lineage answers for the results of one session, read at one moment.
 type Lineage struct {
-	read     Read
-	byJob    map[string]Result
-	byPoint  map[string]string
-	order    []string
+	read    Read
+	byJob   map[string]Result
+	byPoint map[string]string
+	order   []string
+	// recorded is shared with what Landed returns, so mu guards it.
+	mu       *sync.Mutex
 	recorded map[string]Checkpoint
 }
 
 // New indexes results by job and by checkpoint.
 func New(results []Result, read Read) *Lineage {
 	l := &Lineage{
-		read: read, recorded: map[string]Checkpoint{},
+		read: read, mu: &sync.Mutex{}, recorded: map[string]Checkpoint{},
 		byJob: make(map[string]Result, len(results)), byPoint: make(map[string]string, len(results)),
 	}
 	for _, r := range results {
@@ -394,6 +397,8 @@ func (l *Lineage) starts(r Result) ([]string, error) {
 }
 
 func (l *Lineage) checkpoint(checkpointID string) (Checkpoint, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if recorded, ok := l.recorded[checkpointID]; ok {
 		return recorded, nil
 	}

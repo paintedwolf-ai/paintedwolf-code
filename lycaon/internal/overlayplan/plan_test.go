@@ -9,6 +9,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// judgedBy asks one function how each task merges.
+func judgedBy(tasks []api.WorkerTask, judge func(task api.WorkerTask) (overlayplan.Judgement, error)) map[string]overlayplan.Judged {
+	out := map[string]overlayplan.Judged{}
+	for _, task := range tasks {
+		judgement, err := judge(task)
+		out[task.ID] = overlayplan.Judged{Judgement: judgement, Err: err}
+	}
+	return out
+}
+
 func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	tasks := []api.WorkerTask{
 		{ID: "job-themes", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
@@ -35,7 +45,7 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 		"job-themes": {WorkerID: "themes", Worker: "themes", Handle: "r-themes"}, "job-timing": {WorkerID: "timing", Worker: "timing", Handle: "r-timing"},
 		"job-history": {WorkerID: "history", Worker: "history", Handle: "r-history"}, "job-alias": {WorkerID: "alias", Worker: "alias", Handle: "r-alias"},
 	}
-	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{Judge: judge, Results: results}).Wire()
+	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{Merges: true, Judged: judgedBy(tasks, judge), Results: results}).Wire()
 	if plan.PendingCount != 4 {
 		t.Fatalf("pending_count=%d", plan.PendingCount)
 	}
@@ -54,13 +64,13 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	}
 }
 
-// Only a result still on its way to landing is listed, and only one the
-// promotion would accept is judged or suggested.
+// Only a result still on its way to landing is listed, and only one that a landing
+// would accept is judged. An unfinished one may still land but is not suggested.
 func TestOverlayPlansOnlyJudgeWhatCanLand(t *testing.T) {
 	t.Parallel()
 	var tasks []api.WorkerTask
 	results := map[string]overlayplan.Result{}
-	var listed, suggested []string
+	var admitted, listed, suggested []string
 	for _, status := range append(api.AllWorkerMergeStatusValues(), "", "future") {
 		for _, job := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusRunning} {
 			id := string(status) + "/" + string(job)
@@ -68,6 +78,9 @@ func TestOverlayPlansOnlyJudgeWhatCanLand(t *testing.T) {
 			results[id] = overlayplan.Result{WorkerID: id, Handle: id}
 			if !slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
 				continue
+			}
+			if status == api.WorkerMergeStatusPending {
+				admitted = append(admitted, id)
 			}
 			if job == api.WorkerStatusComplete {
 				listed = append(listed, id)
@@ -77,17 +90,13 @@ func TestOverlayPlansOnlyJudgeWhatCanLand(t *testing.T) {
 			}
 		}
 	}
-	var judged []string
-	plan := overlayplan.Build("s", tasks, overlayplan.Sources{Results: results, JudgeUnshared: true, Judge: func(task api.WorkerTask) (overlayplan.Judgement, error) {
-		judged = append(judged, task.ID)
-		return overlayplan.Judgement{Order: api.WorkerPromoteOrderIndependent}, nil
-	}})
+	plan := overlayplan.Build("s", tasks, overlayplan.Sources{Results: results})
 	wire := plan.Wire()
 	var shown []string
 	for _, e := range wire.Entries {
 		shown = append(shown, e.OverlayID)
 	}
-	for name, got := range map[string][2][]string{"judged": {judged, slices.Clone(suggested)}, "listed": {shown, listed}, "suggested": {wire.PromoteSequence, suggested}} {
+	for name, got := range map[string][2][]string{"admitted": {plan.Admitted(), admitted}, "listed": {shown, listed}, "suggested": {wire.PromoteSequence, suggested}} {
 		slices.Sort(got[0])
 		slices.Sort(got[1])
 		if len(got[1]) == 0 || !slices.Equal(got[0], got[1]) {
@@ -149,9 +158,9 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 		},
 	}
 	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{
-		Judge: func(api.WorkerTask) (overlayplan.Judgement, error) {
+		Merges: true, Judged: judgedBy(tasks, func(api.WorkerTask) (overlayplan.Judgement, error) {
 			return overlayplan.Judgement{Order: api.WorkerPromoteOrderIndependent}, nil
-		},
+		}),
 		Results: map[string]overlayplan.Result{"job-partial": {WorkerID: "a", Worker: "a", Handle: "r-a"}, "job-blocked": {WorkerID: "b", Worker: "b", Handle: "r-b"}},
 	}).Wire()
 	if plan.PendingCount != 2 {
@@ -174,12 +183,12 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 	}
 	tasks := []api.WorkerTask{pending("fixer-1", "total.go"), pending("fixer-2", "total.go"), pending("docs-1", "total.go")}
 	plan := overlayplan.Build("s", tasks, overlayplan.Sources{
-		Judge: func(task api.WorkerTask) (overlayplan.Judgement, error) {
+		Merges: true, Judged: judgedBy(tasks, func(task api.WorkerTask) (overlayplan.Judgement, error) {
 			if task.ID == "fixer-2" {
 				return overlayplan.Judgement{Order: api.WorkerPromoteOrderCleanAfter, After: []string{"docs-1", "fixer-1"}}, nil
 			}
 			return overlayplan.Judgement{}, nil
-		},
+		}),
 		Lineage: recorded([]stacked{{id: "fixer-1", status: api.WorkerMergeStatusPending}, {id: "fixer-2", base: "fixer-1", status: api.WorkerMergeStatusPending}, {id: "docs-1", status: api.WorkerMergeStatusPending}}),
 		Results: map[string]overlayplan.Result{"fixer-1": {WorkerID: "fixer", Worker: "fixer", Handle: "r-fixer-1", Round: 1}, "fixer-2": {WorkerID: "fixer", Worker: "fixer", Handle: "r-fixer", Round: 2}, "docs-1": {WorkerID: "docs", Worker: "docs", Handle: "r-docs"}},
 	}).Wire()
@@ -202,44 +211,38 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 	}
 }
 
-// A result is judged when how it merges can change the order, or when every
-// file is asked for. One that could not be judged says so, and still has a place.
-func TestAPlanJudgesOnlyWhatItsReaderNeeds(t *testing.T) {
+// Until the results were judged, a plan says neither that one is clean nor in which
+// order they land. One that could not be judged says so and keeps its place.
+func TestAPlanSaysWhatIsNotKnownOfAMerge(t *testing.T) {
 	unreadable := errors.New("unreadable")
-	files := map[string][]overlayplan.Path{
-		"a": {{RootID: "root", Rel: "shared.go"}}, "b": {{RootID: "root", Rel: "shared.go"}}, "alone": {{RootID: "root", Rel: "alone.go"}},
-	}
 	var tasks []api.WorkerTask
 	results := map[string]overlayplan.Result{}
-	for id := range files {
+	for _, id := range []string{"a", "b"} {
 		tasks = append(tasks, api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending})
 		results[id] = overlayplan.Result{WorkerID: id, Handle: id}
 	}
-	for _, all := range []bool{false, true} {
-		var judged []string
-		plan := overlayplan.Build("s", tasks, overlayplan.Sources{
-			Results: results, JudgeUnshared: all,
-			Stored: func(task api.WorkerTask) ([]overlayplan.Path, bool) { return files[task.ID], true },
-			Judge: func(task api.WorkerTask) (overlayplan.Judgement, error) {
-				judged = append(judged, task.ID)
-				if task.ID == "b" {
-					return overlayplan.Judgement{}, unreadable
-				}
-				return overlayplan.Judgement{Order: api.WorkerPromoteOrderIndependent}, nil
-			},
-		})
-		if slices.Contains(judged, "alone") != all || !slices.Contains(judged, "a") || !slices.Contains(judged, "b") {
-			t.Fatalf("every file asked for = %v judges %v", all, judged)
+	pending := overlayplan.Build("s", tasks, overlayplan.Sources{Results: results, Merges: true}).Wire()
+	if len(pending.Entries) != 2 || len(pending.PromoteSequence) != 0 {
+		t.Fatalf("before a look the plan is %+v", pending)
+	}
+	for _, e := range pending.Entries {
+		if e.Merge != api.WorkerMergeOutlookPending || e.PromoteOrder != "" || len(e.CleanPaths) != 0 {
+			t.Errorf("before a look %s reads %+v", e.OverlayID, e)
 		}
-		for _, e := range plan.Entries {
-			if failed := e.JobID == "b"; e.Position == 0 || errors.Is(e.Unjudged, unreadable) != failed || (e.Order == "") != failed {
-				t.Fatalf("%s reads %+v", e.JobID, e)
+	}
+	plan := overlayplan.Build("s", tasks, overlayplan.Sources{
+		Results: results, Merges: true,
+		Judged: judgedBy(tasks, func(task api.WorkerTask) (overlayplan.Judgement, error) {
+			if task.ID == "b" {
+				return overlayplan.Judgement{}, unreadable
 			}
-		}
-		for _, e := range plan.Wire().Entries {
-			if e.MergeUnknown != (e.OverlayID == "b") {
-				t.Fatalf("%s says merge unknown = %v", e.OverlayID, e.MergeUnknown)
-			}
+			return overlayplan.Judgement{Order: api.WorkerPromoteOrderIndependent}, nil
+		}),
+	})
+	outlook := map[string]api.WorkerMergeOutlook{"a": api.WorkerMergeOutlookJudged, "b": api.WorkerMergeOutlookUnknown}
+	for _, e := range plan.Entries {
+		if failed := e.JobID == "b"; e.Position == 0 || errors.Is(e.Unjudged, unreadable) != failed || (e.Order == "") != failed || e.Merge != outlook[e.JobID] {
+			t.Errorf("%s reads %+v", e.JobID, e)
 		}
 	}
 }
@@ -256,10 +259,10 @@ func TestWhatALandingNeedsHoldsItBack(t *testing.T) {
 		results[task.ID] = overlayplan.Result{Handle: "h-" + task.ID, Worker: task.ID, WorkerID: "w-" + task.ID, Round: 1}
 	}
 	unreadable := errors.New("unreadable")
-	build := func(landings bool) map[string]overlayplan.Entry {
+	build := func(merges bool) map[string]overlayplan.Entry {
 		plan := overlayplan.Build("s", tasks, overlayplan.Sources{
-			Results: results, JudgeLandings: landings, JudgeUnshared: true,
-			Judge: func(task api.WorkerTask) (overlayplan.Judgement, error) {
+			Results: results, Merges: merges,
+			Judged: judgedBy(tasks, func(task api.WorkerTask) (overlayplan.Judgement, error) {
 				switch task.ID {
 				case "conflicts":
 					return overlayplan.Judgement{Needs: overlayplan.NeedsResolution}, nil
@@ -269,7 +272,7 @@ func TestWhatALandingNeedsHoldsItBack(t *testing.T) {
 					return overlayplan.Judgement{}, unreadable
 				}
 				return overlayplan.Judgement{}, nil
-			},
+			}),
 		})
 		out := map[string]overlayplan.Entry{}
 		for _, e := range plan.Entries {

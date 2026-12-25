@@ -57,20 +57,27 @@ func refused(reason promotionstate.ComposeReason, overlayID string) *PreviewRefu
 
 // resultPreview lands results together in the host's order and lists what each
 // changes there. The files are those the project holds when it is asked.
-func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) (out []recordrelations.ResultPreviewRow, gaps []recordrelations.Incomplete, err error) {
+func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) (answer[recordrelations.ResultPreviewRow], error) {
 	if r.isWorker {
-		return nil, nil, refused(promotionstate.ComposeNotCoordinator, "")
+		return nil, refused(promotionstate.ComposeNotCoordinator, "")
 	}
 	asked, _ := req.Equal["overlay_ids"].(string)
 	handles, err := previewed(asked)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	expand := true
 	if value, given := req.Equal["expand_lineage"].(int64); given {
 		expand = value != 0
 	}
-	plan, err := r.plan(ctx, promotionstate.Landings)
+	g, err := r.gather(ctx, req)
+	return func(ctx context.Context) ([]recordrelations.ResultPreviewRow, []recordrelations.Incomplete, error) {
+		return g.preview(ctx, handles, expand)
+	}, err
+}
+
+func (g gathered) preview(ctx context.Context, handles []string, expand bool) (out []recordrelations.ResultPreviewRow, gaps []recordrelations.Incomplete, err error) {
+	plan, err := g.plan(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,7 +85,7 @@ func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) 
 	if err != nil {
 		return nil, nil, err
 	}
-	composed, err := r.src.Promotion.Compose(ctx, plan.coordinator, plan.tasks, plan.lineage, plan.from, jobs)
+	composed, err := g.promotion.Compose(ctx, g.open, jobs)
 	if why := (*promotionstate.ComposeRefusedError)(nil); errors.As(err, &why) {
 		if why.Err != nil {
 			slog.WarnContext(ctx, "compose results", "job_id", why.JobID, "error", why.Err)
@@ -96,6 +103,8 @@ func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) 
 				status = StatusConflict
 			case overlayplan.NeedsValidSyntax:
 				status = StatusInvalidSyntax
+			case overlayplan.NeedsSyntaxCheck:
+				status = StatusUnknown
 			default:
 				status = StatusClean
 			}
@@ -119,7 +128,7 @@ func previewed(asked string) ([]string, error) {
 		}
 	}
 	slices.Sort(handles)
-	if handles = slices.Compact(handles); len(handles) == 0 {
+	if handles = slices.Compact(handles); len(handles) == 0 || handles[0] == "" {
 		return nil, &recordrelations.FilterRequiredError{Relation: recordrelations.ResultPreview, Column: "overlay_ids"}
 	}
 	return handles, nil

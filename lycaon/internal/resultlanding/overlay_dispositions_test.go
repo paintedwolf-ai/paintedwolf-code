@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -733,7 +733,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-plan-2": {WorkerID: "w-two", Worker: "w-two", Handle: "r-plan-2"},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
-			Judge: f.judge(t, t1, t2), Results: results,
+			Merges: true, Judged: f.judge(t, t1, t2), Results: results,
 		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
@@ -774,6 +774,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
+		f.merge.Orders = openOrders{f.merge}
 
 		t1, _ := f.svcs.Tasks.Get("overlay-ov-1")
 		t2, _ := f.svcs.Tasks.Get("overlay-ov-2")
@@ -789,7 +790,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"overlay-ov-2": {WorkerID: "w-ov-2", Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Sources{
-			Judge: f.judge(t, t1, t2), Results: results,
+			Merges: true, Judged: f.judge(t, t1, t2), Results: results,
 		}).Wire()
 		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
 			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
@@ -835,15 +836,41 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 	})
 }
 
-// judge reads how the open results of one chat merge, as a plan does.
-func (f *overlaySQLFixture) judge(t *testing.T, tasks ...*api.WorkerTask) func(api.WorkerTask) (overlayplan.Judgement, error) {
-	t.Helper()
-	chat, err := f.merge.readResults(t.Context(), tasks[0])
-	testutil.FailErr(t, "read results", err)
-	open := promotionstate.OpenResults{SessionID: f.parent, Lineage: chat.Lineage, Shelved: func(string) bool { return false }, Files: promotionstate.AllFiles}
-	for _, task := range tasks {
-		open.Tasks = append(open.Tasks, *task)
+// A result with more files than a plan merges is not judged and says why. Its
+// preview still names what it changes, and it still lands.
+func TestAResultOverTheFileLimitIsNotJudgedAndLands(t *testing.T) {
+	limit := maxJudgedFiles
+	t.Cleanup(func() { maxJudgedFiles = limit })
+	maxJudgedFiles = 1
+	f := overlayNewSQLFixture(t, map[string][]byte{"a.txt": []byte("a\n")})
+	const job = "overlay-many"
+	f.seedPendingWorker(t, job, []string{"a.txt", "b.txt"}, map[string][]byte{"a.txt": []byte("changed\n"), "b.txt": []byte("b\n")}, nil)
+	f.merge.Sessions = overlayPendingSessionLister{tasks: f.svcs.Tasks, ids: []string{job}}
+	f.merge.Orders = openOrders{f.merge}
+	task, _ := f.svcs.Tasks.Get(job)
+	judged := f.judge(t, task)[job]
+	if tooMany := (*TooManyFilesError)(nil); judged.Needs != overlayplan.ReasonTooManyFiles || !errors.As(judged.Err, &tooMany) || tooMany.Files != 2 {
+		t.Fatalf("judged %+v", judged)
 	}
-	judge := f.merge.Judge(open)
-	return func(task api.WorkerTask) (overlayplan.Judgement, error) { return judge(t.Context(), &task) }
+	preview, err := f.merge.PreviewForSession(t.Context(), f.parent, job, "", nil)
+	testutil.FailErr(t, "preview", err)
+	if len(preview.CleanPaths) != 2 || preview.PromoteOrder != api.WorkerPromoteOrderSequential {
+		t.Fatalf("the preview shows %+v", preview)
+	}
+	landed, err := f.merge.PromoteOverlay(t.Context(), f.parent, job, api.PromoteOverlayInput{})
+	if err != nil || landed.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("landed as %+v: %v", landed, err)
+	}
+}
+
+// judge reads how the open results of one chat merge, as a plan does.
+func (f *overlaySQLFixture) judge(t *testing.T, tasks ...*api.WorkerTask) map[string]overlayplan.Judged {
+	t.Helper()
+	var open []api.WorkerTask
+	for _, task := range tasks {
+		open = append(open, *task)
+	}
+	judged, err := f.merge.JudgeOpen(t.Context(), f.parent, open)
+	testutil.FailErr(t, "judge results", err)
+	return judged
 }

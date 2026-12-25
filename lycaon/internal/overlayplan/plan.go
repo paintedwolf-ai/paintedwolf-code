@@ -2,6 +2,7 @@ package overlayplan
 
 import (
 	"cmp"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,11 +21,41 @@ type Judgement struct {
 	// After names the jobs the result merges cleanly only after, and Before
 	// those it no longer merges cleanly after.
 	After, Before []string
-	// CleanPaths and ConflictPaths sort the files that were judged.
-	CleanPaths, ConflictPaths []string
+	// CleanPaths land as they merge. ConflictPaths do not merge, BrokenPaths merge
+	// to text that does not parse, and UncheckedPaths may.
+	CleanPaths, ConflictPaths, BrokenPaths, UncheckedPaths []string
+	// Files says of each file shared with other results how it is ordered.
+	Files []FileOrder
 	// Needs is what a landing without further input wants first, or empty.
 	Needs Reason
 }
+
+// Judged is a Judgement or, with Err, why there is none.
+type Judged struct {
+	Judgement
+	Err error
+}
+
+// FileOrder is how one file of a result is ordered among the open results that
+// change it too. Those it builds on or that build on it are only named.
+type FileOrder struct {
+	Path                    string
+	ChangedBy               []string
+	Order                   api.WorkerPromoteOrderKind
+	PromoteAfter, BlockedBy []string
+	Finding                 Finding
+}
+
+// Finding is what the order of one file rests on. The pack words it for the reader.
+type Finding string
+
+const (
+	FindingLandsAfter    Finding = "lands_after"
+	FindingUnknown       Finding = "unknown"
+	FindingPartlySettled Finding = "partly_settled"
+	FindingLandsFirst    Finding = "lands_first"
+	FindingEitherOrder   Finding = "either_order"
+)
 
 // Result is what a worker's records say about one job's result.
 type Result struct {
@@ -39,15 +70,11 @@ type Result struct {
 
 // Sources are the host facts a plan reads.
 type Sources struct {
-	// Judge says how a result the host would land merges now. When it is nil,
-	// only what results build on orders them.
-	Judge func(task api.WorkerTask) (Judgement, error)
-	// JudgeUnshared also judges results that share no file with another. How
-	// they merge changes no order.
-	JudgeUnshared bool
-	// JudgeLandings judges every result the host would admit, also those the
-	// plan does not suggest, and says of each whether it can land now.
-	JudgeLandings bool
+	// Merges asks how results merge. Without it, only what they build on orders them.
+	Merges bool
+	// Judged says that by job, for every result the host would admit. When it is
+	// nil, they are not judged yet.
+	Judged map[string]Judged
 	// Results maps each job with unlanded changes to its result.
 	Results map[string]Result
 	// Roots are the roots a job's paths are spelled against.
@@ -84,16 +111,17 @@ type SharedPath struct {
 type Entry struct {
 	JobID, Handle, Worker, AgentType string
 	Paths                            []Path
-	// Order, CleanPaths and ConflictPaths are the result's Judgement. They are
-	// empty when it was not judged, and Unjudged is why it could not be.
-	Order                     api.WorkerPromoteOrderKind
-	CleanPaths, ConflictPaths []string
-	Unjudged                  error
+	// These are the result's Judgement, and Merge is whether there is one. Unjudged is
+	// why it could not be worked out.
+	Order                                                  api.WorkerPromoteOrderKind
+	CleanPaths, ConflictPaths, BrokenPaths, UncheckedPaths []string
+	Merge                                                  api.WorkerMergeOutlook
+	Unjudged                                               error
 	// After must land before this result: the results it builds on, and those
 	// it merges cleanly only after. Before no longer merge cleanly once it landed.
 	After, Before []string
-	// Promotable reports that the host admits a landing of the result and, once
-	// JudgeLandings asked, that it would land now without further input.
+	// Promotable reports that the host admits a landing of the result and, once it
+	// was judged, that it would land now without further input.
 	Promotable bool
 	// Needs is what it wants first when it is admitted and would not land.
 	Needs Reason
@@ -204,44 +232,56 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 	}
 	for i := range plan.Entries {
 		e, named := &plan.Entries[i], src.Results[open[i].ID]
-		if src.Judge == nil || !merges[i] && (!src.JudgeLandings || !e.Promotable) {
+		if !src.Merges || !e.Promotable {
 			continue
 		}
-		if !src.JudgeUnshared && !src.JudgeLandings && len(plan.Partial) == 0 && !plan.shares(e.Handle) {
-			e.Order = api.WorkerPromoteOrderIndependent
+		if src.Judged == nil {
+			e.Merge = api.WorkerMergeOutlookPending
 			continue
 		}
-		var judged Judgement
-		judged, e.Unjudged = src.Judge(open[i])
-		if src.JudgeLandings {
-			if e.Needs = judged.Needs; e.Unjudged != nil {
-				e.Needs = ReasonUnreadable
-			}
-			if e.Promotable = e.Needs == ""; e.Needs == NeedsOthersFirst {
-				e.BlockedBy = carriers(judged.After, named)
-			}
+		judged, known := src.Judged[e.JobID]
+		if e.Unjudged = judged.Err; !known {
+			e.Unjudged = errors.New("the result was not among those judged")
 		}
+		e.Merge = api.WorkerMergeOutlookJudged
+		if e.Needs = judged.Needs; e.Unjudged != nil {
+			e.Needs, e.Merge = cmp.Or(e.Needs, ReasonUnreadable), api.WorkerMergeOutlookUnknown
+		}
+		if e.Promotable = e.Needs == ""; e.Needs == NeedsOthersFirst {
+			e.BlockedBy = carriers(judged.After, named)
+		}
+		e.CleanPaths, e.ConflictPaths = judged.CleanPaths, judged.ConflictPaths
+		e.BrokenPaths, e.UncheckedPaths = judged.BrokenPaths, judged.UncheckedPaths
 		if !merges[i] {
 			continue
 		}
-		e.Order, e.CleanPaths, e.ConflictPaths = judged.Order, judged.CleanPaths, judged.ConflictPaths
+		before := carriers(judged.Before, named)
+		e.Order = judged.Order
 		e.After = appendMissing(e.After, carriers(judged.After, named), e.Handle)
 		// A result never lands before what it builds on, whatever judging one round found.
-		e.Before = slices.DeleteFunc(carriers(judged.Before, named), func(id string) bool {
-			return slices.Contains(bases[e.Handle], id)
-		})
+		e.Before = slices.DeleteFunc(before, func(id string) bool { return slices.Contains(bases[e.Handle], id) })
 	}
 	withholdOnBases(plan.Entries, bases)
 	plan.Sequence = place(plan.Entries, bases, plan.Shared)
+	if src.Merges && src.Judged == nil {
+		// How they merge may order them otherwise.
+		plan.Sequence = nil
+	}
 	return plan
+}
+
+// Admitted names the jobs whose results the host would land.
+func (p Plan) Admitted() (jobIDs []string) {
+	for _, e := range p.Entries {
+		if e.Promotable {
+			jobIDs = append(jobIDs, e.JobID)
+		}
+	}
+	return jobIDs
 }
 
 // Waits is why a result cannot land now or, when it can, why it has no place.
 func (e Entry) Waits() Reason { return cmp.Or(e.Needs, e.Reason) }
-
-func (p Plan) shares(handle string) bool {
-	return slices.ContainsFunc(p.Shared, func(s SharedPath) bool { return slices.Contains(s.Handles, handle) })
-}
 
 func (p Plan) listed(keep func(Entry) bool) []Entry {
 	return slices.DeleteFunc(slices.Clone(p.Entries), func(e Entry) bool { return !keep(e) })
@@ -262,8 +302,8 @@ func (p Plan) Wire() api.OverlayMergePlan {
 		slices.Sort(changed)
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
 			OverlayID: e.Handle, Worker: e.Worker, AgentType: e.AgentType, ChangedPaths: changed,
-			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, PromoteOrder: e.Order,
-			PromoteAfter: e.After, BlockedBy: e.Before, MergeUnknown: e.Unjudged != nil,
+			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, BrokenPaths: e.BrokenPaths, PromoteOrder: e.Order,
+			PromoteAfter: e.After, BlockedBy: e.Before, Merge: e.Merge, Needs: string(e.Needs),
 		})
 	}
 	return out

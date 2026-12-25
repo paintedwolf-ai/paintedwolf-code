@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -107,14 +105,8 @@ func truncateMergeText(s string) string {
 
 // overlapJobsForPath names the other open results that change a file, as far as
 // their files can be read. unreadResults names the rest.
-func (r resultReader) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) ([]string, error) {
-	tasks, err := r.openTasks(ctx, chat)
-	if err != nil {
-		return nil, fmt.Errorf("list the results a file is shared with: %w", err)
-	}
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	var ids []string
-	for _, task := range tasks {
+func (r resultReader) overlapJobsForPath(ctx context.Context, chat ChatResults, path string, skipJobID string) (ids []string) {
+	for _, task := range chat.open.tasks {
 		if task.ID == skipJobID {
 			continue
 		}
@@ -124,24 +116,19 @@ func (r resultReader) overlapJobsForPath(ctx context.Context, chat ChatResults, 
 			}
 		}
 	}
-	return ids, nil
+	return ids
 }
 
 // unreadResults names the open results whose files cannot be read. Each may
 // change any file.
-func (r resultReader) unreadResults(ctx context.Context, chat ChatResults) ([]string, error) {
-	tasks, err := r.openTasks(ctx, chat)
-	if err != nil {
-		return nil, fmt.Errorf("list the open results: %w", err)
-	}
-	var ids []string
-	for _, task := range tasks {
+func (r resultReader) unreadResults(ctx context.Context, chat ChatResults) (ids []string) {
+	for _, task := range chat.open.tasks {
 		if _, err := r.openFiles(ctx, chat, &task); err != nil {
 			slog.WarnContext(ctx, "read what another result changes", "job_id", task.ID, "error", err)
 			ids = append(ids, task.ID)
 		}
 	}
-	return ids, nil
+	return ids
 }
 
 // jobPromoteFiles lists the files a job's result changes. Only a result still in
@@ -173,14 +160,8 @@ func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults
 			continue
 		}
 		seen[rel] = struct{}{}
-		overlaps, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return PromoteAssessment{}, err
-		}
-		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, overlaps)
-		conflict := func(c PromoteConflict) {
-			c.OverlapJobIDs = overlaps
-			out.Conflicts = append(out.Conflicts, c)
 		}
 		project, err := promote.projectSnapshot(task, rel)
 		out.primary[rel] = project
@@ -190,7 +171,7 @@ func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "read a file to merge it", "job_id", task.ID, "path", rel, "error", err)
-			conflict(PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonUnreadable, notFiles: true})
+			out.Conflicts = append(out.Conflicts, PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonUnreadable, notFiles: true})
 			continue
 		}
 		if merge.Conflict != "" {
@@ -198,7 +179,7 @@ func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults
 			if err != nil {
 				return PromoteAssessment{}, err
 			}
-			conflict(conflictOn(rel, merge.Conflict, merge.Hunks,
+			out.Conflicts = append(out.Conflicts, conflictOn(rel, merge.Conflict, merge.Hunks,
 				conflictSide{base, true, false}, conflictSide{project.version(), true, false}, conflictSide{left, true, false}))
 			continue
 		}
@@ -212,8 +193,7 @@ func (r resultReader) assessWorkspaceFiles(ctx context.Context, chat ChatResults
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: merge.Result.Body})
 		}
 	}
-	err = r.enrichAssessmentPromoteOrders(ctx, chat, task, &out)
-	return out, err
+	return out, nil
 }
 
 // projectSnapshot is the project's file now.

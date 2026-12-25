@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/resultlineage"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -85,7 +84,7 @@ func (s *MergeService) landableResults(ctx context.Context, task *api.WorkerTask
 func (s *MergeService) rejectForObstacle(ctx context.Context, jobID string, obstacle *resultlineage.Obstacle) error {
 	data := map[string]any{"job_id": jobID}
 	if obstacle.JobID != "" {
-		if base := worker.OverlayHandles(ctx, s.Names, []string{obstacle.JobID}); len(base) > 0 {
+		if base := overlayHandles(ctx, s.Names, []string{obstacle.JobID}); len(base) > 0 {
 			data["base_overlay_id"] = base[0]
 		}
 	}

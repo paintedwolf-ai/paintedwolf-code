@@ -1,6 +1,7 @@
 package resultlanding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,27 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// PromotePathOrder is per-path merge ordering relative to pending sibling overlays.
-type PromotePathOrder struct {
-	Path         string
-	Order        api.WorkerPromoteOrderKind
-	PromoteAfter []string
-	BlockedBy    []string
-	finding      orderFinding
-}
-
-// orderFinding is what the order of one file rests on. The pack words it for the reader.
-type orderFinding string
-
-const (
-	findingLandsAfter    orderFinding = "lands_after"
-	findingUnknown       orderFinding = "unknown"
-	findingPartlySettled orderFinding = "partly_settled"
-	findingLandsFirst    orderFinding = "lands_first"
-	findingEitherOrder   orderFinding = "either_order"
 )
 
 // kin names the jobs that share changes with jobID by building on each other:
@@ -51,57 +33,45 @@ func (c ChatResults) kin(ctx context.Context, jobID string) []string {
 	return kin
 }
 
-// enrichAssessmentPromoteOrders tries the results that change the same files
-// before this one, to say how their landing and its own depend on each other.
-func (r resultReader) enrichAssessmentPromoteOrders(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment *PromoteAssessment) error {
-	assessment.PathOrders, assessment.Order = nil, ResultOrder{Kind: api.WorkerPromoteOrderIndependent}
-	if chat.open != nil && chat.open.withoutOrder {
-		return nil
-	}
-	if chat.open == nil {
-		chat.open = &openResults{}
-	}
+// order tries the results that change the same files before this one, to say how
+// their landing and its own depend on each other. keeps are the files that keep
+// the result from landing on the project as it is.
+func (r resultReader) order(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, keeps []string) ([]overlayplan.FileOrder, ResultOrder, error) {
 	kin := chat.kin(ctx, task.ID)
 	others := func(ids []string) []string {
 		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kin, id) })
 	}
-	unread, err := r.unreadResults(ctx, chat)
-	if err != nil {
-		return err
-	}
-	unread = others(unread)
-	shared, err := r.sharedFiles(ctx, chat, slices.Concat(assessment.CleanPaths, conflictPaths(*assessment)), kin)
-	if err != nil {
-		return err
-	}
-	siblings := map[string][]string{}
-	for _, rel := range shared {
-		ids, err := r.overlapJobsForPath(ctx, chat, rel, task.ID)
-		if err != nil {
-			return err
-		}
-		if ids = others(ids); len(ids) > 0 {
-			siblings[rel] = idset.UnionSorted(unread, ids)
+	unread := others(r.unreadResults(ctx, chat))
+	files := r.sharedFiles(ctx, chat, slices.Concat(assessment.CleanPaths, conflictPaths(assessment)), []string{task.ID})
+	siblings, changedBy := map[string][]string{}, map[string][]string{}
+	for _, rel := range files {
+		if changedBy[rel] = r.overlapJobsForPath(ctx, chat, rel, task.ID); len(others(changedBy[rel])) > 0 {
+			siblings[rel] = idset.UnionSorted(unread, others(changedBy[rel]))
 		}
 	}
-	switch {
-	case len(siblings) > 0:
-		assessment.PathOrders, assessment.Order = r.orderLanding(ctx, chat, task, *assessment, shared, siblings, unread)
-	case len(unread) > 0:
-		assessment.Order.Kind = api.WorkerPromoteOrderSequential
+	var rows []overlayplan.FileOrder
+	order := ResultOrder{Kind: api.WorkerPromoteOrderIndependent}
+	if len(siblings) > 0 {
+		rows, order = r.orderLanding(ctx, chat, task, assessment, keeps, r.sharedFiles(ctx, chat, files, kin), siblings, unread)
+	} else if len(unread) > 0 {
+		order.Kind = api.WorkerPromoteOrderSequential
 	}
-	return nil
+	byPath := pathOrderByPath(rows)
+	rows = nil
+	for _, rel := range files {
+		if len(changedBy[rel]) > 0 {
+			row := byPath[rel]
+			row.Path, row.ChangedBy = rel, changedBy[rel]
+			rows = append(rows, row)
+		}
+	}
+	return rows, order, ctx.Err()
 }
 
 // orderLanding lands the siblings of a result on the project, alone and in
 // turn, and looks how the files it shares with them merge then.
-func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, files []string, siblings map[string][]string, unread []string) ([]PromotePathOrder, ResultOrder) {
-	var writes []promoteMutation
-	for _, merged := range assessment.MergeResults {
-		writes = append(writes, promoteMutation{path: merged.Path, target: merged.Body, targetExists: true})
-	}
+func (r resultReader) orderLanding(ctx context.Context, chat ChatResults, task *api.WorkerTask, assessment PromoteAssessment, keeps, files []string, siblings map[string][]string, unread []string) ([]overlayplan.FileOrder, ResultOrder) {
 	apart := func(rel string) bool { return !slices.Contains(files, rel) }
-	keeps := decideLanding(ctx, conflictPaths(assessment), writes, nil).files
 	now := slices.DeleteFunc(slices.Clone(keeps), apart)
 	t := orderTrial{now: now, siblings: siblings, unknown: map[string]bool{}, breaks: map[string][]string{}, settles: map[string]bool{}, writes: map[string]int{}}
 	t.order.apart = slices.ContainsFunc(keeps, apart)
@@ -210,10 +180,10 @@ func (t *orderTrial) inTurn(ctx context.Context, l *landings, judged trialResult
 }
 
 // settle says of each shared file, and of the whole result, what was found.
-func (t *orderTrial) settle(files, unread []string) ([]PromotePathOrder, ResultOrder) {
+func (t *orderTrial) settle(files, unread []string) ([]overlayplan.FileOrder, ResultOrder) {
 	after := t.order.After
 	t.order.Before = slices.DeleteFunc(t.order.Before, func(id string) bool { return slices.Contains(after, id) })
-	var rows []PromotePathOrder
+	var rows []overlayplan.FileOrder
 	kinds := map[api.WorkerPromoteOrderKind]bool{
 		api.WorkerPromoteOrderCleanIfFirst: len(t.order.Before) > 0, api.WorkerPromoteOrderSequential: len(unread) > 0,
 	}
@@ -238,8 +208,8 @@ func (t *orderTrial) settle(files, unread []string) ([]PromotePathOrder, ResultO
 	return rows, t.order
 }
 
-func (t *orderTrial) file(rel string) PromotePathOrder {
-	out := PromotePathOrder{Path: rel}
+func (t *orderTrial) file(rel string) overlayplan.FileOrder {
+	out := overlayplan.FileOrder{Path: rel}
 	siblings, conflicts := t.siblings[rel], slices.Contains(t.now, rel)
 	unknown := slices.ContainsFunc(siblings, func(id string) bool { return t.unknown[id] && !slices.Contains(t.order.After, id) })
 	if !conflicts {
@@ -248,27 +218,27 @@ func (t *orderTrial) file(rel string) PromotePathOrder {
 	switch {
 	case conflicts && len(t.order.After) > 0:
 		out.Order, out.PromoteAfter = api.WorkerPromoteOrderCleanAfter, t.order.After
-		out.finding = findingLandsAfter
+		out.Finding = overlayplan.FindingLandsAfter
 	case unknown || conflicts && t.writes[rel] > 1:
 		out.Order = api.WorkerPromoteOrderSequential
-		out.finding = findingUnknown
+		out.Finding = overlayplan.FindingUnknown
 	case conflicts && t.settles[rel]:
 		out.Order = api.WorkerPromoteOrderSequential
-		out.finding = findingPartlySettled
+		out.Finding = overlayplan.FindingPartlySettled
 	case len(out.BlockedBy) > 0:
 		out.Order = api.WorkerPromoteOrderCleanIfFirst
-		out.finding = findingLandsFirst
+		out.Finding = overlayplan.FindingLandsFirst
 	default:
 		out.Order = api.WorkerPromoteOrderIndependent
 		if !conflicts {
-			out.finding = findingEitherOrder
+			out.Finding = overlayplan.FindingEitherOrder
 		}
 	}
 	return out
 }
 
-func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
-	out := map[string]PromotePathOrder{}
+func pathOrderByPath(orders []overlayplan.FileOrder) map[string]overlayplan.FileOrder {
+	out := map[string]overlayplan.FileOrder{}
 	for _, row := range orders {
 		if row.Path == "" {
 			continue
@@ -293,22 +263,64 @@ type ResultOrder struct {
 func (o ResultOrder) settles() bool { return len(o.After) > 0 && !o.apart }
 
 // addPathOrders says of each file how it is ordered among the pending siblings.
-func addPathOrders(ctx context.Context, rows []api.WorkerPromotePathStatus, orders []PromotePathOrder) error {
-	byPath, notes := pathOrderByPath(orders), map[orderFinding]string{}
+func addPathOrders(ctx context.Context, rows []api.WorkerPromotePathStatus, orders []overlayplan.FileOrder) error {
+	byPath, notes := pathOrderByPath(orders), map[overlayplan.Finding]string{}
 	for i := range rows {
 		order := byPath[rows[i].Path]
-		if order.finding == "" {
+		if order.Finding == "" {
 			continue
 		}
-		if _, rendered := notes[order.finding]; !rendered {
-			note, err := guidance.RenderGuidance(ctx, "enrich/overlay-order-note", map[string]any{"finding": string(order.finding)})
+		if _, rendered := notes[order.Finding]; !rendered {
+			note, err := guidance.RenderGuidance(ctx, "enrich/overlay-order-note", map[string]any{"finding": string(order.Finding)})
 			if err != nil {
-				return fmt.Errorf("render the order note %s: %w", order.finding, err)
+				return fmt.Errorf("render the order note %s: %w", order.Finding, err)
 			}
-			notes[order.finding] = strings.TrimSpace(note)
+			notes[order.Finding] = strings.TrimSpace(note)
 		}
-		rows[i].PromoteOrder, rows[i].PromoteOrderNote = order.Order, notes[order.finding]
+		rows[i].PromoteOrder, rows[i].PromoteOrderNote = order.Order, notes[order.Finding]
 		rows[i].PromoteAfter, rows[i].BlockedBy = slices.Clone(order.PromoteAfter), slices.Clone(order.BlockedBy)
 	}
+	return nil
+}
+
+// takeOrder takes what was found about the result among the others. A file that
+// merges differently now has no order, and then the result has none that is known.
+func (a *PromoteAssessment) takeOrder(judged overlayplan.Judged) {
+	a.PathOrders, a.Order = nil, ResultOrder{Kind: judged.Order, After: judged.After, Before: judged.Before}
+	conflicts := conflictPaths(*a)
+	changed := func(path string) bool {
+		return slices.Contains(conflicts, path) != slices.Contains(judged.ConflictPaths, path)
+	}
+	if judged.Err != nil || slices.ContainsFunc(slices.Concat(conflicts, a.CleanPaths), changed) {
+		a.Order = ResultOrder{Kind: api.WorkerPromoteOrderSequential}
+	}
+	for _, row := range judged.Files {
+		if changed(row.Path) {
+			row = overlayplan.FileOrder{Path: row.Path, ChangedBy: row.ChangedBy}
+		}
+		a.PathOrders = append(a.PathOrders, row)
+	}
+	byPath := pathOrderByPath(a.PathOrders)
+	for i := range a.Conflicts {
+		a.Conflicts[i].OverlapJobIDs = byPath[a.Conflicts[i].Path].ChangedBy
+	}
+}
+
+// orderAmongOthers adds how landing the result depends on the other open ones. It
+// tries them, so the caller holds no lock on the project or the result.
+func (s *MergeService) orderAmongOthers(ctx context.Context, sessionID, jobID string, assessment *PromoteAssessment) error {
+	if s.Orders == nil {
+		return nil
+	}
+	judged, ok, err := s.Orders.Judged(ctx, sessionID, jobID)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if judged.Err = cmp.Or(err, judged.Err); judged.Err != nil {
+		slog.WarnContext(ctx, "order a result among the others", "job_id", jobID, "error", judged.Err)
+	} else if !ok {
+		return nil
+	}
+	assessment.takeOrder(judged)
 	return nil
 }

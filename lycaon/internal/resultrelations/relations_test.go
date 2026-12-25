@@ -56,8 +56,10 @@ type host struct {
 	decisions workerops.Decisions
 	merge     *resultlanding.MergeService
 	promotion *promotionstate.Service
-	source    resultrelations.Sources
-	roots     map[string]string
+	// republished hears that a chat's results were judged for its board.
+	republished chan struct{}
+	source      resultrelations.Sources
+	roots       map[string]string
 	// worker is the worker each job belongs to.
 	worker map[string]string
 	rounds int
@@ -118,11 +120,22 @@ func newHost(t *testing.T) *host {
 	}
 	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: h.decisions}}
 	promotion.SetPlanSources(promotionstate.PlanSources{
+		Tasks: func(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+			return h.services.Tasks.ListBySession(ctx, "", sessionID)
+		},
 		Results: roster.Results, Roots: roots, Lineage: branches.Lineage,
 		Stored: session.StoredPaths,
 	})
-	promotion.SetJudge(h.merge.Judge)
-	promotion.SetCompose(h.merge.Compose)
+	promotion.SetLanding(h.merge)
+	h.merge.Orders = promotion
+	h.republished = make(chan struct{}, 1)
+	promotion.SetRepublish(func(context.Context, string, string) {
+		select {
+		case h.republished <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(promotion.Close)
 	h.source = resultrelations.Sources{
 		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
 			tx, err := h.db.BeginReadTx(ctx)
@@ -141,6 +154,19 @@ func newHost(t *testing.T) *host {
 		}, Promotion: promotion,
 	}
 	return h
+}
+
+// published is the board's plan once the host has looked, however often it is
+// published until then.
+func (h *host) published(t *testing.T, tasks []api.WorkerTask) *api.OverlayMergePlan {
+	t.Helper()
+	for {
+		plan := h.promotion.PublishedMergePlan(t.Context(), coordinator, tasks)
+		if plan == nil || !slices.ContainsFunc(plan.Entries, func(e api.OverlayMergePlanEntry) bool { return e.Merge == api.WorkerMergeOutlookPending }) {
+			return plan
+		}
+		<-h.republished
+	}
 }
 
 func write(t *testing.T, path, body string) {
@@ -491,8 +517,10 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	plan, unread, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources(), promotionstate.SharedFiles)
-	testutil.FailErr(t, "plan", errors.Join(unread, err))
+	open, err := h.promotion.Read(t.Context(), coordinator, tasks, h.promotion.PlanSources())
+	testutil.FailErr(t, "read results", errors.Join(open.Unread, err))
+	plan, err := h.promotion.Plan(t.Context(), open)
+	testutil.FailErr(t, "plan", err)
 	order := rows(t, h.readers(coordinator).PromotionOrder)
 	if len(order) != 3 || len(plan.Entries) != 3 {
 		t.Fatalf("plan has %d entries and %d rows", len(plan.Entries), len(order))
@@ -625,6 +653,10 @@ type oneTask struct {
 
 func (o oneTask) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
 	return o.task, true, nil
+}
+
+func (o oneTask) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return []api.WorkerTask{*o.task}, nil
 }
 
 // A relation answers from its statement's snapshot, not from what committed

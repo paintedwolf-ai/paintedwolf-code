@@ -115,28 +115,12 @@ func buildPathStatus(ctx context.Context, assessment PromoteAssessment, applied 
 	return out, addPathOrders(ctx, out, assessment.PathOrders)
 }
 
-func unionOverlapJobIDs(conflicts []PromoteConflict) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, c := range conflicts {
-		for _, id := range c.OverlapJobIDs {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				continue
-			}
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			out = append(out, id)
-		}
+// allOverlapJobIDs names the other results that change a file of this one.
+func allOverlapJobIDs(assessment PromoteAssessment) (ids []string) {
+	for _, row := range assessment.PathOrders {
+		ids = idset.UnionSorted(ids, row.ChangedBy)
 	}
-	sort.Strings(out)
-	return out
-}
-
-func allOverlapJobIDs(assessment PromoteAssessment) []string {
-	return idset.UnionSorted(unionOverlapJobIDs(assessment.Conflicts), assessment.OverlapJobIDs)
+	return ids
 }
 
 // RejectOverlay closes an overlay and every open result that carries its changes.

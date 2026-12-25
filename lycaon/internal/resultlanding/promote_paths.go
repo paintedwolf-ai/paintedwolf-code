@@ -299,12 +299,13 @@ func truncateOverlayIntent(s string) string {
 }
 
 type promoteSyntaxIssue struct {
-	path           string
-	change         syntaxhealth.Change
-	unhealthyCount int
-	// paths are the files that were found not to parse.
-	paths                 []string
+	path   string
+	change syntaxhealth.Change
+	// broken are the files that were found not to parse.
+	broken                []string
 	unhealthyInScopeCount int
+	// unchecked are the file whose parse did not finish and those after it.
+	unchecked []string
 }
 
 func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePaths []string) *promoteSyntaxIssue {
@@ -320,7 +321,7 @@ func validatePromoteSyntaxWith(
 
 	var issue *promoteSyntaxIssue
 	seenUnhealthy := make(map[string]struct{})
-	for _, plan := range plans {
+	for i, plan := range plans {
 		if !plan.targetExists {
 			continue
 		}
@@ -332,7 +333,16 @@ func validatePromoteSyntaxWith(
 		// exhaustive syntax assessment; fail closed to that failure instead of
 		// presenting partial syntax counts.
 		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
-			return &promoteSyntaxIssue{path: plan.path, change: change, paths: []string{plan.path}}
+			stopped := &promoteSyntaxIssue{path: plan.path, change: change}
+			if issue != nil {
+				stopped.broken, stopped.unhealthyInScopeCount = issue.broken, issue.unhealthyInScopeCount
+			}
+			for _, left := range plans[i:] {
+				if left.targetExists {
+					stopped.unchecked = append(stopped.unchecked, left.path)
+				}
+			}
+			return stopped
 		}
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
@@ -342,8 +352,7 @@ func validatePromoteSyntaxWith(
 			continue
 		}
 		seenUnhealthy[key] = struct{}{}
-		issue.unhealthyCount++
-		issue.paths = append(issue.paths, plan.path)
+		issue.broken = append(issue.broken, plan.path)
 		if pathInSuggestedScope(plan.path, scopePaths) {
 			issue.unhealthyInScopeCount++
 		}
@@ -372,8 +381,8 @@ func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 	data := issue.change.FeedbackFacts("merged")
 	data["job_id"] = jobID
 	data["path"] = issue.path
-	if issue.unhealthyCount > 0 {
-		data["unhealthy_count"] = issue.unhealthyCount
+	if len(issue.unchecked) == 0 {
+		data["unhealthy_count"] = len(issue.broken)
 		data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
 	}
 	return data

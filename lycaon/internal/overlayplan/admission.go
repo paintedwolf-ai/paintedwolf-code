@@ -25,7 +25,9 @@ const (
 	// ReasonBaseUnrecorded means it carries work that belongs to no result.
 	ReasonBaseUnrecorded Reason = "base_unrecorded"
 	ReasonUnreadable     Reason = "result_unreadable"
-	ReasonNotAdmitted    Reason = "changes_not_admitted"
+	// ReasonTooManyFiles means it changes more files than a plan merges. It can land.
+	ReasonTooManyFiles Reason = "too_many_files"
+	ReasonNotAdmitted  Reason = "changes_not_admitted"
 )
 
 // A landing without further input is refused until this has happened. The result
@@ -39,6 +41,8 @@ const (
 	NeedsOthersFirst Reason = "needs_others_first"
 	// NeedsValidSyntax means the merged files would not parse.
 	NeedsValidSyntax Reason = "needs_valid_syntax"
+	// NeedsSyntaxCheck means the host could not finish checking whether they parse.
+	NeedsSyntaxCheck Reason = "syntax_unchecked"
 )
 
 // The host would land a result with one of these, and the plan does not suggest it.

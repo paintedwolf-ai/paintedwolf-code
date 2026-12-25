@@ -37,7 +37,7 @@ func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (
 		if err != nil {
 			return nil, nil, err
 		}
-		changes, complete := r.changes(ctx, task, res.CheckpointID)
+		changes, complete := changesOf(ctx, task, r.roots(ctx, task), res.CheckpointID)
 		if !complete {
 			gaps = append(gaps, unlisted(res.ResultID, 1))
 		}
@@ -51,12 +51,11 @@ func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (
 	return out, gaps, nil
 }
 
-// changes reads a result's inventory. When the host cannot read it, the
+// changesOf reads a result's inventory. When the host cannot read it, the
 // worker's change report names paths without saying how they changed, or
 // whether it names them all. A path that fits no root is left out and the list
 // is not complete.
-func (r reader) changes(ctx context.Context, task *api.WorkerTask, round string) (changes []session.ResultChange, complete bool) {
-	roots := r.roots(ctx, task)
+func changesOf(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) (changes []session.ResultChange, complete bool) {
 	changes, ok, readErr := session.ResultChanges(ctx, task, roots, round)
 	if readErr == nil && ok {
 		placed := slices.DeleteFunc(slices.Clone(changes), func(c session.ResultChange) bool { return c.RootID == "" })
@@ -84,14 +83,20 @@ func rooted(roots []projectroot.RootRef, reported []string) (paths []overlayplan
 	return paths, len(paths) == len(resolved)
 }
 
+// gathered is what the records say about the open results of a chat, and which of
+// them one actor may see. It holds no way back to the snapshot.
+type gathered struct {
+	sight
+	chat
+	open      promotionstate.Open
+	promotion Promotion
+	asked     filter
+}
+
 // planned is the coordinator's landing plan as one actor may see it.
 type planned struct {
 	overlayplan.Plan
-	sight
-	chat
-	// tasks are the chat's jobs, and from is where the plan read their results.
-	tasks []api.WorkerTask
-	from  promotionstate.PlanSources
+	gathered
 }
 
 // gaps marks what the plan decided from results without a full list of files.
@@ -114,19 +119,20 @@ func (p planned) gaps() (out []recordrelations.Incomplete) {
 	return out
 }
 
-// plan reads the landing plan. A coordinator sees every entry, a worker its own.
-func (r reader) plan(ctx context.Context, files promotionstate.JudgedFiles) (planned, error) {
+// gather reads what a landing plan rests on. A coordinator sees every entry, a
+// worker its own.
+func (r reader) gather(ctx context.Context, req recordrelations.Request) (gathered, error) {
 	c, err := r.chat(ctx)
 	if err != nil || c.coordinator == "" {
-		return planned{}, err
+		return gathered{promotion: r.src.Promotion}, err
 	}
 	seen, err := r.sight(ctx, c)
 	if err != nil {
-		return planned{}, err
+		return gathered{}, err
 	}
 	tasks, err := r.tasks.ListBySession(ctx, "", c.coordinator)
 	if err != nil {
-		return planned{}, err
+		return gathered{}, err
 	}
 	from := r.src.Promotion.PlanSources()
 	from.Lineage = func(context.Context, string, string) (*resultlineage.Lineage, error) { return c.lineage, nil }
@@ -134,21 +140,38 @@ func (r reader) plan(ctx context.Context, files promotionstate.JudgedFiles) (pla
 	from.Results = func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error) {
 		return workerroster.Results(ctx, r.src.Workers(r.tx), sessionID)
 	}
-	plan, unread, err := r.src.Promotion.Plan(ctx, c.coordinator, tasks, from, files)
+	open, err := r.src.Promotion.Read(ctx, c.coordinator, tasks, from)
 	if err != nil {
-		return planned{}, err
+		return gathered{}, err
 	}
-	if unread != nil {
-		slog.WarnContext(ctx, "plan from reported paths", "session_id", c.coordinator, "error", unread)
+	if open.Unread != nil {
+		slog.WarnContext(ctx, "plan from reported paths", "session_id", c.coordinator, "error", open.Unread)
 	}
-	return planned{Plan: plan, sight: seen, chat: c, tasks: tasks, from: from}, nil
+	return gathered{sight: seen, chat: c, open: open, promotion: r.src.Promotion, asked: filterOn(req, "overlay_id")}, nil
 }
 
-func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx, promotionstate.NoFiles)
-	if err != nil {
-		return nil, nil, err
+// plan is the landing plan with how the results merge now.
+func (g gathered) plan(ctx context.Context) (planned, error) {
+	if g.coordinator == "" {
+		return planned{}, nil
 	}
+	plan, err := g.promotion.Plan(ctx, g.open)
+	return planned{Plan: plan, gathered: g}, err
+}
+
+// lists reports an entry that the statement asks for and the actor may see.
+func (g gathered) lists(e overlayplan.Entry) bool { return g.owns(e.Handle) && g.asked.wants(e.Handle) }
+
+func (r reader) overlayOverlaps(ctx context.Context, req recordrelations.Request) (answer[recordrelations.OverlayOverlapsRow], error) {
+	g, err := r.gather(ctx, req)
+	return g.overlaps, err
+}
+
+func (g gathered) overlaps(context.Context) (out []recordrelations.OverlayOverlapsRow, gaps []recordrelations.Incomplete, err error) {
+	if g.coordinator == "" {
+		return nil, nil, nil
+	}
+	plan := planned{Plan: g.promotion.Overlaps(g.open), gathered: g}
 	gaps = plan.gaps()
 	for _, s := range plan.Shared {
 		if s.RootID != "" && slices.ContainsFunc(s.Handles, plan.owns) {
@@ -160,14 +183,18 @@ func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) 
 	return out, gaps, nil
 }
 
-func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request) (out []recordrelations.PromotionOrderRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx, promotionstate.Landings)
+func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request) (answer[recordrelations.PromotionOrderRow], error) {
+	g, err := r.gather(ctx, req)
+	return g.order, err
+}
+
+func (g gathered) order(ctx context.Context) (out []recordrelations.PromotionOrderRow, gaps []recordrelations.Incomplete, err error) {
+	plan, err := g.plan(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	asked := filterOn(req, "overlay_id")
 	for _, e := range plan.Entries {
-		if !plan.owns(e.Handle) || !asked.wants(e.Handle) {
+		if !g.lists(e) {
 			continue
 		}
 		row := recordrelations.PromotionOrderRow{
@@ -183,7 +210,7 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 				return nil, nil, err
 			}
 		}
-		if !r.judged(ctx, e) {
+		if !judged(ctx, e) {
 			gaps = append(gaps, unlisted(e.Handle, 1))
 		}
 		out = append(out, row)
@@ -191,20 +218,21 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 	return out, append(gaps, plan.gaps()...), nil
 }
 
-func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Request) (out []recordrelations.OverlayConflictsRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := r.plan(ctx, promotionstate.AllFiles)
+func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Request) (answer[recordrelations.OverlayConflictsRow], error) {
+	g, err := r.gather(ctx, req)
+	return g.conflicts, err
+}
+
+func (g gathered) conflicts(ctx context.Context) (out []recordrelations.OverlayConflictsRow, gaps []recordrelations.Incomplete, err error) {
+	plan, err := g.plan(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	asked := filterOn(req, "overlay_id")
 	for _, e := range plan.Entries {
-		if !plan.owns(e.Handle) || !asked.wants(e.Handle) {
+		if !g.lists(e) {
 			continue
 		}
-		rows, complete, err := r.conflicts(ctx, e, plan.lineage.CheckpointOf(e.JobID))
-		if err != nil {
-			return nil, nil, err
-		}
+		rows, complete := g.merges(ctx, e)
 		if !complete {
 			gaps = append(gaps, unlisted(e.Handle, 1))
 		}
@@ -214,36 +242,34 @@ func (r reader) overlayConflicts(ctx context.Context, req recordrelations.Reques
 }
 
 // judged reports whether the host could work out how a result merges.
-func (r reader) judged(ctx context.Context, e overlayplan.Entry) bool {
+func judged(ctx context.Context, e overlayplan.Entry) bool {
 	if e.Unjudged != nil {
 		slog.WarnContext(ctx, "judge how a result merges", "job_id", e.JobID, "error", e.Unjudged)
 	}
 	return e.Unjudged == nil
 }
 
-// conflicts is how each path a result changes merges now. A path that was
-// judged has a row even when the result's list lacks it.
-func (r reader) conflicts(ctx context.Context, e overlayplan.Entry, round string) (out []recordrelations.OverlayConflictsRow, complete bool, err error) {
-	task, err := r.task(ctx, e.JobID)
-	if err != nil {
-		return nil, false, err
-	}
-	changes, complete := r.changes(ctx, task, round)
+// merges is how each path a result changes merges now. A path that was judged has a
+// row even when the result's list lacks it.
+func (g gathered) merges(ctx context.Context, e overlayplan.Entry) (out []recordrelations.OverlayConflictsRow, complete bool) {
+	roots := g.open.Roots[e.JobID]
+	changes, complete := changesOf(ctx, g.open.Task(e.JobID), roots, g.lineage.CheckpointOf(e.JobID))
 	type path struct{ root, rel string }
 	status := map[path]string{}
 	for _, c := range changes {
 		status[path{c.RootID, c.Rel}] = StatusUnknown
 	}
-	roots := r.roots(ctx, task)
-	clean, cleanPlaced := rooted(roots, e.CleanPaths)
-	conflicting, conflictsPlaced := rooted(roots, e.ConflictPaths)
-	complete = complete && cleanPlaced && conflictsPlaced && r.judged(ctx, e)
-	for _, p := range clean {
-		status[path{p.RootID, p.Rel}] = StatusClean
+	for _, found := range []struct {
+		status string
+		paths  []string
+	}{{StatusClean, e.CleanPaths}, {StatusUnknown, e.UncheckedPaths}, {StatusInvalidSyntax, e.BrokenPaths}, {StatusConflict, e.ConflictPaths}} {
+		paths, all := rooted(roots, found.paths)
+		complete = complete && all
+		for _, p := range paths {
+			status[path{p.RootID, p.Rel}] = found.status
+		}
 	}
-	for _, p := range conflicting {
-		status[path{p.RootID, p.Rel}] = StatusConflict
-	}
+	complete = judged(ctx, e) && complete
 	at := slices.SortedFunc(maps.Keys(status), func(a, b path) int {
 		return cmp.Or(cmp.Compare(a.root, b.root), cmp.Compare(a.rel, b.rel))
 	})
@@ -253,7 +279,7 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry, round string
 			Complete: flag(complete), RowUntrusted: true,
 		})
 	}
-	return out, complete, nil
+	return out, complete
 }
 
 func jsonList(ids []string) (*string, error) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
@@ -126,7 +127,7 @@ func (a landingAdvice) inTurn(rivals ...int) (checkpoint.FileVersion, bool) {
 }
 
 // wrong says what the order gets wrong, or nothing.
-func (a landingAdvice) wrong(order PromotePathOrder) string {
+func (a landingAdvice) wrong(order overlayplan.FileOrder) string {
 	switch order.Order {
 	case api.WorkerPromoteOrderCleanAfter:
 		var first []int
@@ -151,7 +152,7 @@ func (a landingAdvice) wrong(order PromotePathOrder) string {
 			}
 		}
 	case api.WorkerPromoteOrderSequential:
-		if len(order.PromoteAfter) > 0 || order.finding == "" {
+		if len(order.PromoteAfter) > 0 || order.Finding == "" {
 			return "an order that is not known must say so and put no result first"
 		}
 		for _, id := range order.BlockedBy {
@@ -244,12 +245,11 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 	judge := func(result int, pair [2]int) {
 		task, names := results[result], map[string]int{}
 		open := []api.WorkerTask{task}
-		lineage := []resultlineage.Result{{JobID: task.ID, Status: task.MergeStatus}}
 		for i, rival := range pair {
 			job := rivals[rival]
 			job.ID = fmt.Sprintf("%d-%s", i, job.ID)
 			names[job.ID] = rival
-			open, lineage = append(open, job), append(lineage, resultlineage.Result{JobID: job.ID, Status: job.MergeStatus})
+			open = append(open, job)
 		}
 		title := fmt.Sprintf("%s, with one that %s and one that %s", changes[result].name, others[pair[0]].name, others[pair[1]].name)
 		lands := func(rival int, on checkpoint.FileVersion) (checkpoint.FileVersion, bool) {
@@ -260,17 +260,18 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		}
 		_, clean := s.land(t, task.ID, task, held)
 		s.hold(t, held)
-		chat := ChatResults{SessionID: "chat", Lineage: resultlineage.New(lineage, nil), open: &openResults{judging: true, read: true, tasks: open}}
-		got, err := svc.reader().assessMerge(t.Context(), chat, &task, []string{orderedFile}, "")
+		judged, err := svc.JudgeOpen(t.Context(), "chat", open)
 		testutil.FailErr(t, "judge "+title, err)
+		got := judged[task.ID]
+		testutil.FailErr(t, "judge "+title, got.Err)
 		// A result that cannot be read never lands, so it orders nothing.
-		if pair == [2]int{lost, lost} && len(got.PathOrders) == 0 && (len(got.Conflicts) == 0) == clean {
+		if pair == [2]int{lost, lost} && len(got.Files) == 0 && (len(got.ConflictPaths) == 0) == clean {
 			return
 		}
-		if (len(got.Conflicts) == 0) != clean || len(got.PathOrders) != 1 {
+		if (len(got.ConflictPaths) == 0) != clean || len(got.Files) != 1 {
 			t.Fatalf("%s: judged %+v, and landing it now succeeds = %v", title, got, clean)
 		}
-		order := got.PathOrders[0]
+		order := got.Files[0]
 		seen[order.Order]++
 		advice := landingAdvice{
 			held: held, clean: clean, rivals: pair[:], names: names, lands: lands,
@@ -327,9 +328,8 @@ func TestComposingTooMuchSaysHowMuch(t *testing.T) {
 	first := s.publish(t, "first", base, checkpoint.FileVersion{Exists: true, Body: []byte("first\n")})
 	second := s.publish(t, "second", base, checkpoint.FileVersion{Exists: true, Body: []byte("first\n")})
 	s.hold(t, base)
-	open := promotionstate.OpenResults{
-		SessionID: "chat", Tasks: []api.WorkerTask{first, second}, Files: promotionstate.Landings,
-		Shelved: func(string) bool { return false },
+	open := promotionstate.Open{
+		SessionID: "chat", Tasks: []api.WorkerTask{first, second},
 		Lineage: resultlineage.New([]resultlineage.Result{{JobID: first.ID, Status: first.MergeStatus}, {JobID: second.ID, Status: second.MergeStatus}}, nil),
 	}
 	allowed := composedLimits

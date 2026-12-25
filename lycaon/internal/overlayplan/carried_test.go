@@ -145,7 +145,7 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 		var tasks []api.WorkerTask
 		var history []stacked
 		src := overlayplan.Sources{Results: map[string]overlayplan.Result{}}
-		judged := map[string]overlayplan.Judgement{}
+		judged := map[string]overlayplan.Judged{}
 		latest, builtOn := map[string]string{}, map[string]string{}
 		count := 2 + rng.IntN(7)
 		pick := func() []string {
@@ -169,10 +169,10 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 			}
 			tasks = append(tasks, task)
 			src.Results[id] = overlayplan.Result{WorkerID: worker, Handle: id, Round: int64(i), Shelved: rng.IntN(5) == 0}
-			judged[id] = overlayplan.Judgement{After: pick(), Before: pick()}
+			judged[id] = overlayplan.Judged{Judgement: overlayplan.Judgement{After: pick(), Before: pick()}}
 		}
 		src.Lineage = recorded(history)
-		src.Judge = func(task api.WorkerTask) (overlayplan.Judgement, error) { return judged[task.ID], nil }
+		src.Merges, src.Judged = true, judged
 		built := overlayplan.Build(planned, tasks, src)
 		if len(built.Entries) != count {
 			t.Fatalf("%d of %d results are planned", len(built.Entries), count)

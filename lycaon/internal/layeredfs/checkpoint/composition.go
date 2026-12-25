@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"context"
 	"fmt"
 	"maps"
 
@@ -51,16 +52,16 @@ func (c *Composition) Fork() *Composition {
 
 // Preview says what promoting a result onto the composition would do. The
 // manifest's contents are read through from.
-func (c *Composition) Preview(m Manifest, from Contents) (*PromotionPreview, error) {
+func (c *Composition) Preview(ctx context.Context, m Manifest, from Contents) (*PromotionPreview, error) {
 	m.SourceObservations = nil
 	previewer := &Promoter{cfg: PromoterConfig{TargetRoots: c.tree.disk.roots}, contents: from, targets: c.tree.disk, view: c.tree}
-	return previewer.PreviewManifest(m, nil)
+	return previewer.PreviewManifest(ctx, m, nil)
 }
 
 // Add promotes a result onto what the composition holds and returns that
 // promotion's preview. With a conflict in it, the composition stays as it was.
 // After an error it is not usable.
-func (c *Composition) Add(m Manifest, from Contents) (*PromotionPreview, error) {
+func (c *Composition) Add(ctx context.Context, m Manifest, from Contents) (*PromotionPreview, error) {
 	final := make(map[layeredfs.QualifiedPath]string, len(m.Entries))
 	files, bytes := c.files+len(m.Entries), c.bytes
 	for _, entry := range m.Entries {
@@ -72,7 +73,7 @@ func (c *Composition) Add(m Manifest, from Contents) (*PromotionPreview, error) 
 	if files > c.limits.Files || bytes > c.limits.Bytes {
 		return nil, &CompositionTooLargeError{Files: files, Bytes: bytes, Limit: c.limits}
 	}
-	preview, err := c.Preview(m, from)
+	preview, err := c.Preview(ctx, m, from)
 	if err != nil || len(preview.Conflicts) > 0 {
 		return preview, err
 	}
@@ -80,6 +81,9 @@ func (c *Composition) Add(m Manifest, from Contents) (*PromotionPreview, error) 
 	c.tree.disk.holdRoots()
 	defer c.tree.disk.releaseRoots()
 	for i := range preview.PlannedChanges {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		change := &preview.PlannedChanges[i]
 		var held Contents
 		if final[change.Path] != "" && final[change.Path] == change.MergedSHA256 {

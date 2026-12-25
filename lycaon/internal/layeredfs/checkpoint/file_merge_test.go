@@ -58,7 +58,7 @@ func TestPromotionLandsWhatMergeFileSays(t *testing.T) {
 				}
 				promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": project}, PrimaryRoot: "primary"})
 				testutil.FailErr(t, "promoter", err)
-				preview, err := promoter.PreviewManifest(Manifest{CheckpointID: "cp", Entries: []ManifestEntry{entry}}, nil)
+				preview, err := promoter.PreviewManifest(t.Context(), Manifest{CheckpointID: "cp", Entries: []ManifestEntry{entry}}, nil)
 				testutil.FailErr(t, "preview "+name, err)
 				merge := MergeFile(base, target, worker)
 				seen[merge.Conflict]++

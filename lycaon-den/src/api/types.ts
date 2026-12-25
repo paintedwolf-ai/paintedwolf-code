@@ -11297,6 +11297,13 @@ export interface components {
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
+         * @description Whether the host knows how a pending result merges now. judged — the
+         *     entry says how. pending — the host has not looked yet and publishes the
+         *     board again once it has. unknown — the host could not work it out.
+         * @enum {string}
+         */
+        WorkerMergeOutlook: "judged" | "pending" | "unknown";
+        /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
          *     sequential — shares paths with siblings; promote one at a time and re-preview.
@@ -17800,8 +17807,14 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results this one must land before. */
             blocked_by?: string[];
-            /** @description The host could not work out how this result merges. */
-            merge_unknown?: boolean;
+            /** @description Files that merge to text that does not parse. */
+            broken_paths?: string[];
+            merge?: components["schemas"]["WorkerMergeOutlook"];
+            /**
+             * @description Why a landing without further input is refused now, such as
+             *     needs_resolution or needs_valid_syntax. Absent when the result lands.
+             */
+            needs?: string;
         };
         OverlayMergePlan: {
             pending_count: number;
@@ -35813,6 +35826,7 @@ export type WorkerStateReason = components["schemas"]["WorkerStateReason"];
 export type WorkerResultDisposition = components["schemas"]["WorkerResultDisposition"];
 export type WorkerMergeStatus = components["schemas"]["WorkerMergeStatus"];
 export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathOutcome"];
+export type WorkerMergeOutlook = components["schemas"]["WorkerMergeOutlook"];
 export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];

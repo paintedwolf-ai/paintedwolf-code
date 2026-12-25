@@ -2,13 +2,15 @@ package resultlanding_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/resultlanding"
-	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -209,16 +211,17 @@ func (s overlapSessionLister) ListLiveOverlaysForSession(context.Context, string
 	return s.ListPendingOverlayPromote(context.Background(), "")
 }
 
-// results is the chat of the listed jobs, none of which builds on another.
-func (l overlapSessionLister) results(sessionID string) resultlanding.ChatResults {
-	results := make([]resultlineage.Result, 0, len(l.tasks))
-	for _, task := range l.tasks {
-		results = append(results, resultlineage.Result{JobID: task.ID, Status: task.MergeStatus})
-	}
-	return resultlanding.ChatResults{SessionID: sessionID, Lineage: resultlineage.New(results, nil)}
+// judgedJob is how a job's result merges among those that the service lists.
+func judgedJob(t *testing.T, svc *resultlanding.MergeService, sessionID, jobID string) overlayplan.Judged {
+	t.Helper()
+	tasks, err := svc.Sessions.ListPendingOverlayPromote(t.Context(), sessionID)
+	testutil.FailErr(t, "list open results", err)
+	judged, err := svc.JudgeOpen(t.Context(), sessionID, tasks)
+	testutil.FailErr(t, "judge open results", errors.Join(err, judged[jobID].Err))
+	return judged[jobID]
 }
 
-func TestAssessWorkspaceFilesSiblingOverlapOnCleanPath(t *testing.T) {
+func TestACleanFileNamesTheResultItIsSharedWith(t *testing.T) {
 	primary := t.TempDir()
 	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")
 	branchB := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")
@@ -239,12 +242,11 @@ func TestAssessWorkspaceFilesSiblingOverlapOnCleanPath(t *testing.T) {
 	svc := &resultlanding.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, *sibling}},
 	}
-	got, err := svc.AssessWorkspaceFiles(context.Background(), svc.Sessions.(overlapSessionLister).results("sess-1"), taskA, []string{"shared.go"})
-	testutil.FailErr(t, "AssessWorkspaceFiles", err)
-	if len(got.Conflicts) != 0 {
-		t.Fatalf("conflicts=%v want none", got.Conflicts)
+	got := judgedJob(t, svc, taskA.ParentSessionID, taskA.ID)
+	if len(got.ConflictPaths) != 0 {
+		t.Fatalf("conflicts=%v want none", got.ConflictPaths)
 	}
-	if len(got.OverlapJobIDs) != 1 || got.OverlapJobIDs[0] != "job-b" {
-		t.Fatalf("overlap_job_ids=%v want [job-b]", got.OverlapJobIDs)
+	if len(got.Files) != 1 || !slices.Equal(got.Files[0].ChangedBy, []string{"job-b"}) {
+		t.Fatalf("the file is shared as %+v, want with job-b", got.Files)
 	}
 }

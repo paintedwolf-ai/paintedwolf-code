@@ -177,27 +177,20 @@ type trialResult struct {
 // orderLandings are the landings that order open results. One judgement uses
 // them for every result.
 func (r resultReader) orderLandings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
-	judging := chat.open != nil && chat.open.judging
-	if judging && chat.open.landings != nil {
+	if chat.open.landings != nil {
 		return chat.open.landings, nil
 	}
 	l, err := r.landings(ctx, chat, task)
 	if err != nil {
 		return nil, err
 	}
-	l.ordering = true
-	if judging {
-		chat.open.landings = l
-	}
+	l.ordering, chat.open.landings = true, l
 	return l, nil
 }
 
 // landings opens the project that a result and its siblings land on.
 func (r resultReader) landings(ctx context.Context, chat ChatResults, task *api.WorkerTask) (*landings, error) {
-	open, err := r.openTasks(ctx, chat)
-	if err != nil {
-		return nil, err
-	}
+	open := chat.open.tasks
 	l := &landings{from: r, chat: chat, tasks: map[string]*api.WorkerTask{task.ID: task}, first: map[string]firstLanding{}, unstored: map[string]resultChanges{}}
 	for i := range open {
 		l.tasks[open[i].ID] = &open[i]
@@ -233,9 +226,7 @@ func (l *landings) changes(ctx context.Context, task *api.WorkerTask, checkpoint
 		}
 	}
 	if l.ordering {
-		if files, err = l.from.sharedFiles(ctx, l.chat, files, []string{task.ID}); err != nil {
-			return resultChanges{}, err
-		}
+		files = l.from.sharedFiles(ctx, l.chat, files, []string{task.ID})
 	}
 	if !opened.stored {
 		out, held := l.unstored[task.ID]
@@ -322,7 +313,7 @@ func writesFile(change checkpoint.PlannedChange) bool {
 // add tries to land changes on on. What it returns is on when they do not land.
 func (l *landings) add(ctx context.Context, on landedOn, task *api.WorkerTask, changes resultChanges) (landedOn, triedLanding, error) {
 	composed := on.on.Fork()
-	preview, err := composed.Add(changes.manifest, changes.contents)
+	preview, err := composed.Add(ctx, changes.manifest, changes.contents)
 	if err != nil {
 		return on, triedLanding{}, err
 	}
@@ -361,7 +352,7 @@ func (l *landings) conflicts(ctx context.Context, on landedOn, of trialResult) (
 			add(rel)
 		}
 	}
-	preview, err := on.on.Preview(changes.manifest.Keeping(on.near), changes.contents)
+	preview, err := on.on.Preview(ctx, changes.manifest.Keeping(on.near), changes.contents)
 	if err != nil {
 		return nil, err
 	}

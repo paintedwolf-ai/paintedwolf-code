@@ -346,6 +346,16 @@ components:
       - conflict
       - applied
       - dropped
+    WorkerMergeOutlook:
+      type: string
+      description: |
+        Whether the host knows how a pending result merges now. judged — the
+        entry says how. pending — the host has not looked yet and publishes the
+        board again once it has. unknown — the host could not work it out.
+      enum:
+      - judged
+      - pending
+      - unknown
     WorkerPromoteOrderKind:
       type: string
       description: |

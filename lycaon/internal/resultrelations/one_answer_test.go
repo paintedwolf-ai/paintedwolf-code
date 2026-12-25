@@ -1,6 +1,8 @@
 package resultrelations_test
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
@@ -70,16 +74,9 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 
 		tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 		testutil.FailErr(t, "list tasks", err)
-		board := h.promotion.MergePlan(promotionstate.AllFiles)(t.Context(), coordinator, tasks)
-		injected := h.promotion.MergePlan(promotionstate.SharedFiles)(t.Context(), coordinator, tasks)
-		if board == nil || injected == nil || !slices.Equal(board.PromoteSequence, injected.PromoteSequence) {
-			t.Fatalf("%s: the board plans %+v and the model reads %+v", step, board, injected)
-		}
-		for i, entry := range board.Entries {
-			read := injected.Entries[i]
-			if entry.PromoteOrder != read.PromoteOrder || !slices.Equal(entry.PromoteAfter, read.PromoteAfter) || !slices.Equal(entry.BlockedBy, read.BlockedBy) {
-				t.Fatalf("%s: the board orders %+v and the model reads %+v", step, entry, read)
-			}
+		board, published := h.promotion.MergePlan(t.Context(), coordinator, tasks), h.published(t, tasks)
+		if board == nil || !reflect.DeepEqual(board, published) {
+			t.Fatalf("%s: the model reads %+v and the published board shows %+v", step, board, published)
 		}
 		order := h.order(t)
 		for _, entry := range board.Entries {
@@ -91,7 +88,7 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 				shown[file], editable = resultrelations.StatusConflict, append(editable, file)
 			}
 			row := order[entry.OverlayID]
-			if !reflect.DeepEqual(shown, judged[entry.OverlayID]) || entry.MergeUnknown {
+			if !reflect.DeepEqual(shown, judged[entry.OverlayID]) || entry.Merge != api.WorkerMergeOutlookJudged {
 				t.Fatalf("%s: the board shows %v and the relations %v", step, shown, judged[entry.OverlayID])
 			}
 			if row.Position == nil || board.PromoteSequence[*row.Position-1] != entry.OverlayID {
@@ -157,8 +154,63 @@ func TestEveryReaderSeesHowResultsMergeNow(t *testing.T) {
 	agree("the result landed", nil)
 }
 
-// A folder that one result fills and another replaces with a file belongs to both,
-// so the plan that reads only shared files orders them as the full one does.
+// watched runs during before each look gives its answer.
+type watched struct {
+	*resultlanding.MergeService
+	during func()
+}
+
+func (w watched) Judge(ctx context.Context, open promotionstate.Open, jobIDs []string) (map[string]overlayplan.Judged, error) {
+	judged, err := w.MergeService.Judge(ctx, open, jobIDs)
+	w.during()
+	return judged, err
+}
+
+// While results are tried, no reader keeps a snapshot of the records open, and
+// another result can land.
+func TestALookHoldsNothing(t *testing.T) {
+	h := newHost(t)
+	stage := func(name, file string) *hired { return h.stage(t, name, nil, map[string]string{file: name + "\n"}) }
+	shown, rival := stage("shown", "shared.txt"), stage("rival", "shared.txt")
+	var snapshots int
+	take := h.source.Snapshot
+	h.source.Snapshot = func(ctx context.Context) (*sql.Tx, func(), error) {
+		tx, release, err := take(ctx)
+		snapshots++
+		return tx, func() { snapshots--; release() }, err
+	}
+	looks, others := 0, []*hired{stage("first", "first.txt"), stage("second", "second.txt"), stage("third", "third.txt")}
+	h.promotion.SetLanding(watched{h.merge, func() {
+		if looks++; snapshots != 0 {
+			t.Errorf("look %d runs with %d snapshots open", looks, snapshots)
+		}
+		if len(others) > 0 {
+			next := others[0]
+			others = others[1:]
+			if err := h.land(t, h.handle(t, next)); err != nil {
+				t.Errorf("land another result during look %d: %v", looks, err)
+			}
+		}
+	}})
+	for name, read := range map[string]func(){
+		"conflicts": func() { rows(t, h.readers(coordinator).OverlayConflicts) },
+		"order":     func() { rows(t, h.readers(coordinator).PromotionOrder) },
+		"preview": func() {
+			out, err := h.merge.PreviewForSession(t.Context(), coordinator, shown.task.ID, "", nil)
+			testutil.FailErr(t, "preview", err)
+			if want := h.handle(t, rival); !slices.Equal(out.BlockedBy, []string{want}) {
+				t.Errorf("the preview is blocked by %v, want %s", out.BlockedBy, want)
+			}
+		},
+	} {
+		before := looks
+		if read(); looks == before {
+			t.Errorf("reading the %s took no look", name)
+		}
+	}
+}
+
+// A folder that one result fills and another replaces with a file belongs to both.
 func TestAFolderAnotherResultReplacesOrdersThem(t *testing.T) {
 	h := newHost(t)
 	write(t, filepath.Join(h.roots["root-a"], "listed.txt"), "one\ntwo\nthree\n")
@@ -174,18 +226,16 @@ func TestAFolderAnotherResultReplacesOrdersThem(t *testing.T) {
 	other := map[string]string{"fills": replaces, "replaces": fills}
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	for judged, files := range map[string]promotionstate.JudgedFiles{"shared files": promotionstate.SharedFiles, "all files": promotionstate.AllFiles} {
-		plan := h.promotion.MergePlan(files)(t.Context(), coordinator, tasks)
-		if plan == nil || len(plan.Entries) != 2 {
-			t.Fatalf("planned %+v", plan)
-		}
-		for _, entry := range plan.Entries {
-			t.Run(judged+"/"+entry.Worker, func(t *testing.T) {
-				if entry.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(entry.BlockedBy, []string{other[entry.Worker]}) {
-					t.Errorf("%+v does not say that it lands only first", entry)
-				}
-			})
-		}
+	plan := h.promotion.MergePlan(t.Context(), coordinator, tasks)
+	if plan == nil || len(plan.Entries) != 2 {
+		t.Fatalf("planned %+v", plan)
+	}
+	for _, entry := range plan.Entries {
+		t.Run(entry.Worker, func(t *testing.T) {
+			if entry.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(entry.BlockedBy, []string{other[entry.Worker]}) {
+				t.Errorf("%+v does not say that it lands only first", entry)
+			}
+		})
 	}
 }
 

@@ -1681,6 +1681,8 @@ components:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerMergeStatus
     WorkerPromotePathOutcome:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromotePathOutcome
+    WorkerMergeOutlook:
+      $ref: components/schemas/worker.yaml#/components/schemas/WorkerMergeOutlook
     WorkerPromoteOrderKind:
       $ref: components/schemas/worker.yaml#/components/schemas/WorkerPromoteOrderKind
     WorkerPromoteConflictTier:

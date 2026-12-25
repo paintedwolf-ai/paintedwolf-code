@@ -55,8 +55,8 @@ func TestValidatePromoteSyntaxRequiresBrokenSourceToFinishClean(t *testing.T) {
 	if issue.change.Transition != syntaxhealth.TransitionFinalBroken {
 		t.Fatalf("transition = %q want final_broken", issue.change.Transition)
 	}
-	if issue.unhealthyCount != 1 || issue.unhealthyInScopeCount != 1 {
-		t.Fatalf("counts = (%d, %d), want (1, 1)", issue.unhealthyCount, issue.unhealthyInScopeCount)
+	if len(issue.broken) != 1 || issue.unhealthyInScopeCount != 1 {
+		t.Fatalf("counts = (%d, %d), want (1, 1)", len(issue.broken), issue.unhealthyInScopeCount)
 	}
 }
 
@@ -236,6 +236,9 @@ func TestValidatePromoteSyntaxHostFailureAndInterruptOverrideEarlierSyntaxError(
 		issue := validatePromoteSyntaxWith(context.Background(), plans, []string{"src"}, eval)
 		if issue == nil {
 			t.Fatal("expected rejection, got nil")
+		}
+		if got := []string{strings.Join(issue.broken, " "), strings.Join(issue.unchecked, " ")}; got[0] != "src/broken.go" || got[1] != "src/slow.go build/unexamined.go" {
+			t.Fatalf("broken and unchecked files = %q", got)
 		}
 		data := issue.rejectData("job-mixed-timeout")
 		if data["path"] != "src/slow.go" {

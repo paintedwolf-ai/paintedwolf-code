@@ -38,23 +38,3 @@ func WithResultRef(ctx context.Context, refs JobNamer, data map[string]any) map[
 	}
 	return data
 }
-
-// OverlayHandles maps jobs to their result handles; a job without a settled
-// worker result has none and is left out.
-func OverlayHandles(ctx context.Context, refs JobNamer, jobIDs []string) []string {
-	if refs == nil {
-		return nil
-	}
-	var out []string
-	for _, id := range jobIDs {
-		names, ok, err := refs.NamesByJob(ctx, id)
-		if err != nil {
-			slog.WarnContext(ctx, "name an overlapping job", "job_id", id, "error", err)
-			continue
-		}
-		if ok && names.Handle != "" {
-			out = append(out, names.Handle)
-		}
-	}
-	return out
-}

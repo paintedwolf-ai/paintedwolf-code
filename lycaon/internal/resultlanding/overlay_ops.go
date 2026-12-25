@@ -22,13 +22,41 @@ import (
 
 // PromoteOverlay lands an overlay's changes.
 func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+	out, err := s.Land(ctx, sessionID, overlayID, in)
+	return s.Explain(ctx, out, err)
+}
+
+// landingConflictError is a landing that files in conflict kept from being made.
+type landingConflictError struct {
+	sessionID, jobID, detail string
+	assessment               PromoteAssessment
+}
+
+func (e *landingConflictError) Error() string {
+	return fmt.Sprintf("job %s conflicts on %d files", e.jobID, len(e.assessment.Conflicts))
+}
+
+// Explain completes what Land gave. For a conflict it tries the other open
+// results, so the caller no longer holds the worker of the result.
+func (s *MergeService) Explain(ctx context.Context, out api.WorkerMergeResult, err error) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
+	if held := (*landingConflictError)(nil); errors.As(err, &held) {
+		if err := s.orderAmongOthers(ctx, held.sessionID, held.jobID, &held.assessment); err != nil {
+			return api.WorkerMergeResult{}, err
+		}
+		if err := fillMergeResult(ctx, &out, held.assessment, promoteOutputOpts{Detail: held.detail}); err != nil {
+			return api.WorkerMergeResult{}, err
+		}
+		s.attachPromoteSpill(out.SpillHostDir, held.jobID, &out, held.assessment)
+		err = s.rejectConflict(ctx, held.jobID, held.assessment, out.SpillPath)
+	}
 	s.nameOverlaps(ctx, &out)
 	return out, err
 }
 
-func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+// Land lands an overlay's changes. Explain says why it did not.
+func (s *MergeService) Land(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -96,7 +124,10 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	in api.PromoteOverlayInput,
 ) (promotePlans, []string, api.WorkerMergeResult, error) {
 
-	merge, err := s.mergeToLand(ctx, work, in.Resolutions)
+	merge, err := s.reader().mergeToLand(ctx, work, in.Resolutions)
+	if unresolved := (*unresolvedError)(nil); errors.As(err, &unresolved) {
+		err = s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{"job_id": work.overlayID, "reason": unresolved.Error()})
+	}
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
@@ -117,15 +148,11 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		} else if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 			attachOverlayChangedEntries(&out, entries, work.paths)
 		}
-		if err := fillMergeResult(ctx, &out, merge.assessment, promoteOutputOpts{Detail: in.Detail}); err != nil {
-			return promotePlans{}, nil, api.WorkerMergeResult{}, err
-		}
-		s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, merge.assessment)
 		if work.review == nil {
 			s.reviews.replace(work.overlayID, merge.assessment.checkpointPreview)
 		}
-		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, merge.assessment, out.SpillPath)
-	case overlayplan.NeedsValidSyntax:
+		return promotePlans{}, nil, out, &landingConflictError{sessionID: work.task.ParentSessionID, jobID: work.overlayID, detail: in.Detail, assessment: merge.assessment}
+	case overlayplan.NeedsValidSyntax, overlayplan.NeedsSyntaxCheck:
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, merge.syntax.rejectData(work.overlayID))
 	case "":
 		return merge.plans, merge.applied, api.WorkerMergeResult{}, nil
@@ -158,7 +185,10 @@ type landingVerdict struct {
 func decideLanding(ctx context.Context, conflicts []string, writes []promoteMutation, scopePaths []string) landingVerdict {
 	out := landingVerdict{files: conflicts, syntax: validatePromoteSyntax(ctx, writes, scopePaths)}
 	if out.syntax != nil {
-		out.needs, out.files = overlayplan.NeedsValidSyntax, idset.UnionSorted(conflicts, out.syntax.paths)
+		out.needs, out.files = overlayplan.NeedsValidSyntax, idset.UnionSorted(conflicts, out.syntax.broken, out.syntax.unchecked)
+		if len(out.syntax.unchecked) > 0 {
+			out.needs = overlayplan.NeedsSyntaxCheck
+		}
 	}
 	if len(conflicts) > 0 {
 		out.needs = overlayplan.NeedsResolution
@@ -168,7 +198,7 @@ func decideLanding(ctx context.Context, conflicts []string, writes []promoteMuta
 
 // mergeToLand merges a result as a landing with these resolutions does. A
 // landing applies what it returns, and whether a result can land is asked here too.
-func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given []api.WorkerPromoteResolution) (landingMerge, error) {
+func (r resultReader) mergeToLand(ctx context.Context, work promoteWork, given []api.WorkerPromoteResolution) (landingMerge, error) {
 	stale := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review, work.chat.checkpointOf(work.task))
 	moved := errors.Is(stale, checkpoint.ErrStalePreviewTargetChanged) || errors.Is(stale, checkpoint.ErrStalePreviewCheckpointChanged)
 	if stale != nil && !moved {
@@ -179,12 +209,12 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 		return landingMerge{}, err
 	}
 	resolutions := closeDroppedDirectories(work, given, expandResolutionDropFolders(given, allowed), allowed)
-	assessment, err := s.reader().assessPromoteOverlay(ctx, work, resolutions)
-	if moved {
-		return landingMerge{assessment: assessment, landingVerdict: landingVerdict{needs: overlayplan.NeedsPreview}, stale: stale}, nil
-	}
+	assessment, err := r.assessPromoteOverlay(ctx, work, resolutions)
 	if err != nil {
 		return landingMerge{}, err
+	}
+	if moved {
+		return landingMerge{assessment: assessment, landingVerdict: landingVerdict{needs: overlayplan.NeedsPreview}, stale: stale}, nil
 	}
 	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
 	for _, resolution := range resolutions {
@@ -196,7 +226,7 @@ func (s *MergeService) mergeToLand(ctx context.Context, work promoteWork, given 
 	if verdict := decideLanding(ctx, open, nil, nil); verdict.needs != "" {
 		return landingMerge{assessment: assessment, landingVerdict: verdict}, nil
 	}
-	return s.planLanding(ctx, work, assessment, resolutions, resolutionByPath)
+	return r.planLanding(ctx, work, assessment, resolutions, resolutionByPath)
 }
 
 func (r resultReader) assessPromoteOverlay(
@@ -223,7 +253,12 @@ func (r resultReader) assessPromoteOverlay(
 	return r.assessMerge(ctx, work.chat, work.task, mergePaths, work.checkpointID)
 }
 
-func (s *MergeService) planLanding(
+// unresolvedError is a resolution that does not settle its file.
+type unresolvedError struct{ error }
+
+func (e *unresolvedError) Unwrap() error { return e.error }
+
+func (r resultReader) planLanding(
 	ctx context.Context,
 	work promoteWork,
 	assessment PromoteAssessment,
@@ -237,7 +272,7 @@ func (s *MergeService) planLanding(
 	}
 	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, work.checkpointID, validated, resolutionByPath,
 		func(rel string) (base, left checkpoint.FileVersion, err error) {
-			files, done, err := s.reader().openResultFiles(ctx, work.chat, work.task, work.checkpointID)
+			files, done, err := r.openResultFiles(ctx, work.chat, work.task, work.checkpointID)
 			if err != nil {
 				return base, left, err
 			}
@@ -245,10 +280,7 @@ func (s *MergeService) planLanding(
 			return files.versions(ctx, rel)
 		})
 	if err != nil {
-		return landingMerge{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
-			"job_id": work.overlayID,
-			"reason": err.Error(),
-		})
+		return landingMerge{}, &unresolvedError{err}
 	}
 	mergePlans, err := prepareMergeMutations(assessment)
 	if err != nil {

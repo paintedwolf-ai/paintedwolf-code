@@ -281,6 +281,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	baseCtx := context.WithoutCancel(ctx)
 	r.deps.Sessions.Manager.Promotion.SetPlanSources(promotionstate.PlanSources{
+		Tasks: func(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+			return r.deps.Workers.Tasks.ListBySession(ctx, "", sessionID)
+		},
 		Results: roster.Results,
 		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 			return worker.TaskRootRefs(ctx, task, r.deps.Storage.Projects)

@@ -52,7 +52,7 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	if err != nil {
 		return nil, err
 	}
-	preview, err := req.Promoter.PreviewManifest(effective, req.Resolutions)
+	preview, err := req.Promoter.PreviewManifest(ctx, effective, req.Resolutions)
 	if err != nil {
 		return nil, err
 	}

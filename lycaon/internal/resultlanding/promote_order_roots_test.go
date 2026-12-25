@@ -43,9 +43,8 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	task := makeTask("job", "base\n", "worker\n")
 	sibling := makeTask("sibling", "current\n", "base\n")
 	svc := &resultlanding.MergeService{Sessions: overlapSessionLister{tasks: []api.WorkerTask{task, sibling}}}
-	got, err := svc.AssessWorkspaceFiles(t.Context(), svc.Sessions.(overlapSessionLister).results("parent"), &task, []string{"@library/shared.txt"})
-	testutil.FailErr(t, "assess qualified path", err)
-	if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderCleanAfter || len(got.PathOrders[0].PromoteAfter) != 1 || got.PathOrders[0].PromoteAfter[0] != "sibling" {
-		t.Fatalf("promotion order = %+v", got.PathOrders)
+	got := judgedJob(t, svc, "parent", task.ID)
+	if len(got.Files) != 1 || got.Files[0].Order != api.WorkerPromoteOrderCleanAfter || len(got.Files[0].PromoteAfter) != 1 || got.Files[0].PromoteAfter[0] != "sibling" {
+		t.Fatalf("promotion order = %+v", got.Files)
 	}
 }

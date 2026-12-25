@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oswalk"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -75,13 +76,13 @@ type promotePrimarySnapshot struct {
 
 // PromoteAssessment classifies every path as clean or conflicting.
 type PromoteAssessment struct {
-	Conflicts         []PromoteConflict `json:"conflicts,omitempty"`
-	CleanPaths        []string          `json:"clean_paths,omitempty"`
-	DeletedPaths      []string          `json:"deleted_paths,omitempty"`
-	MergeResults      []PromoteMergeResult
-	OverlapJobIDs     []string           `json:"overlap_job_ids,omitempty"`
-	PathOrders        []PromotePathOrder `json:"-"`
-	Order             ResultOrder        `json:"-"`
+	Conflicts    []PromoteConflict `json:"conflicts,omitempty"`
+	CleanPaths   []string          `json:"clean_paths,omitempty"`
+	DeletedPaths []string          `json:"deleted_paths,omitempty"`
+	MergeResults []PromoteMergeResult
+	// PathOrders and Order are how it lands among the other open results, once asked.
+	PathOrders        []overlayplan.FileOrder `json:"-"`
+	Order             ResultOrder             `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
 	primary           map[string]promotePrimarySnapshot

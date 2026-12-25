@@ -29,8 +29,10 @@ type Tasks interface {
 // Promotion plans landings and tries them.
 type Promotion interface {
 	PlanSources() promotionstate.PlanSources
-	Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources, files promotionstate.JudgedFiles) (plan overlayplan.Plan, unread, err error)
-	Compose(ctx context.Context, sessionID string, tasks []api.WorkerTask, lineage *resultlineage.Lineage, from promotionstate.PlanSources, jobIDs []string) (promotionstate.Composed, error)
+	Read(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (promotionstate.Open, error)
+	Overlaps(open promotionstate.Open) overlayplan.Plan
+	Plan(ctx context.Context, open promotionstate.Open) (overlayplan.Plan, error)
+	Compose(ctx context.Context, open promotionstate.Open, jobIDs []string) (promotionstate.Composed, error)
 }
 
 // Sources are the host services the relations read.
@@ -66,33 +68,52 @@ func (s Sources) Check() error {
 // Bind attaches the relations to readers for the session at top.
 func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Topology) {
 	r := reader{src: src, session: top.SessionID, isWorker: top.IsWorker}
-	readers.OverlayPaths = bound(r, reader.overlayPaths)
+	readers.OverlayPaths = bound(r, recorded(reader.overlayPaths))
 	readers.OverlayOverlaps = bound(r, reader.overlayOverlaps)
 	readers.PromotionOrder = bound(r, reader.promotionOrder)
 	readers.OverlayConflicts = bound(r, reader.overlayConflicts)
 	readers.ResultPreview = bound(r, reader.resultPreview)
-	readers.Workspaces = bound(r, reader.workspaces)
-	readers.WorkspaceOrigins = bound(r, reader.workspaceOrigins)
-	readers.IncludedResults = bound(r, reader.includedResults)
+	readers.Workspaces = bound(r, recorded(reader.workspaces))
+	readers.WorkspaceOrigins = bound(r, recorded(reader.workspaceOrigins))
+	readers.IncludedResults = bound(r, recorded(reader.includedResults))
 }
 
-// read answers one statement from a reader, with what it could not list.
-type read[Row any] func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)
+// answer is the rows of one statement, with what it could not list. It is worked out
+// once the snapshot is released, from the project's files as they are then.
+type answer[Row any] func(ctx context.Context) ([]Row, []recordrelations.Incomplete, error)
+
+// read takes from the snapshot what an answer needs of it.
+type read[Row any] func(reader, context.Context, recordrelations.Request) (answer[Row], error)
+
+// recorded is a read whose rows come from the records alone.
+func recorded[Row any](from func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)) read[Row] {
+	return func(r reader, ctx context.Context, req recordrelations.Request) (answer[Row], error) {
+		rows, gaps, err := from(r, ctx, req)
+		return func(context.Context) ([]Row, []recordrelations.Incomplete, error) { return rows, gaps, nil }, err
+	}
+}
 
 func bound[Row any](r reader, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 		if r.session == "" {
 			return nil, nil, nil
 		}
-		tx, release, err := r.src.Snapshot(ctx)
+		rest, err := inSnapshot(ctx, r, req, from)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read results: %w", err)
+			return nil, nil, err
 		}
-		defer release()
-		at := r
-		at.tx, at.tasks = tx, r.src.Tasks(tx)
-		return from(at, ctx, req)
+		return rest(ctx)
 	}
+}
+
+func inSnapshot[Row any](ctx context.Context, r reader, req recordrelations.Request, from read[Row]) (answer[Row], error) {
+	tx, release, err := r.src.Snapshot(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read results: %w", err)
+	}
+	defer release()
+	r.tx, r.tasks = tx, r.src.Tasks(tx)
+	return from(r, ctx, req)
 }
 
 // unlisted marks results the reader could not list, or not in full. The subject

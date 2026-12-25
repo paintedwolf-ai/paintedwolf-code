@@ -5,6 +5,7 @@ package resultlanding
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -96,56 +98,90 @@ type MergeService struct {
 	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
-	Lanes   *worker.WorkerLanes
+	Lanes *worker.WorkerLanes
+	// Orders says how a result lands among the other open ones of its chat.
+	Orders interface {
+		Judged(ctx context.Context, sessionID, jobID string) (judged overlayplan.Judged, ok bool, err error)
+	}
 	reviews checkpointReviews
 }
 
 // PreviewForSession assesses one overlay without changing state.
 func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
+	tried, err := s.tryPreview(ctx, sessionID, jobID, paths)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	out := tried.out
+	if err := s.orderAmongOthers(ctx, tried.task.ParentSessionID, out.JobID, &tried.assessment); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	if err := fillMergeResult(ctx, &out, tried.assessment, promoteOutputOpts{Detail: detail}); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	s.attachPromoteSpill(out.SpillHostDir, out.JobID, &out, tried.assessment)
+	enrichMergeChangedPaths(&out, *tried.task, s.reports(), ctx)
+	EnrichOverlayIntent(&out, tried.task)
+	out.Status = api.WorkerMergeStatusPending
+	if tried.uninspected != nil {
+		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Worker changes could not be inspected."}
+	} else {
+		s.attachSourceEvidence(ctx, tried.task, &out, tried.entries)
+	}
 	s.nameOverlaps(ctx, &out)
-	return out, err
+	return out, nil
 }
 
-func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
+// triedPreview is one result merged with the project, without the other results.
+type triedPreview struct {
+	task       *api.WorkerTask
+	out        api.WorkerMergeResult
+	assessment PromoteAssessment
+	entries    []workercompletion.ChangedEntry
+	// uninspected is why entries are not known.
+	uninspected error
+}
+
+// tryPreview merges the result while nothing lands, and holds a landing to it.
+func (s *MergeService) tryPreview(ctx context.Context, sessionID, jobID string, paths []string) (triedPreview, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
 	if s == nil || s.Queue == nil {
-		return api.WorkerMergeResult{}, fmt.Errorf("overlay promote service not configured")
+		return triedPreview{}, fmt.Errorf("overlay promote service not configured")
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok || task == nil {
-		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
+		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
 	}
 	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
 	if err != nil {
-		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
+		return triedPreview{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
 	defer lock.release()
 	task, ok = s.Queue.Get(jobID)
 	if !ok || task == nil {
-		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
+		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": jobID})
+		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && session.CheckpointStoreDirForTask(task) == "" {
-		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
+		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
 	}
 	if task.MergeStatus != api.WorkerMergeStatusPending {
-		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
+		return triedPreview{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id":       jobID,
 			"merge_status": string(task.MergeStatus),
 		})
 	}
 	chat, err := s.landableResults(ctx, task)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return triedPreview{}, err
 	}
 	lease, err := s.holdBranch(ctx, jobID)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return triedPreview{}, err
 	}
 	defer lease.Release()
 	out := api.WorkerMergeResult{
@@ -153,19 +189,18 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		Mode:      "preview",
 		AgentType: task.AgentType,
 	}
-	opts := promoteOutputOpts{Detail: detail}
 	checkpointID, err := promotionCheckpointID(task, nil)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return triedPreview{}, err
 	}
 	roots := s.reader().taskRootRefs(ctx, task)
 	composed, err := s.reader().resolveComposedResult(ctx, chat, task, roots, checkpointID)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return triedPreview{}, err
 	}
 	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, checkpointID, composed.paths)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return triedPreview{}, err
 	}
 	out.Paths = mergePaths
 	out.SpillHostDir = s.hostDataDirFor(task)
@@ -181,22 +216,10 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	}
 	assessment, err := s.reader().assessMerge(ctx, chat, task, mergePaths, checkpointID)
 	if err != nil {
-		return api.WorkerMergeResult{}, err
+		return triedPreview{}, err
 	}
-	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
-		return api.WorkerMergeResult{}, err
-	}
-	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	s.reviews.replace(jobID, assessment.checkpointPreview)
-	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
-	EnrichOverlayIntent(&out, task)
-	out.Status = api.WorkerMergeStatusPending
-	if entriesErr != nil {
-		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Worker changes could not be inspected."}
-	} else {
-		s.attachSourceEvidence(ctx, task, &out, entries)
-	}
-	return out, nil
+	return triedPreview{task: task, out: out, assessment: assessment, entries: entries, uninspected: entriesErr}, nil
 }
 
 func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths []string, checkpointID string, changed []string) ([]string, error) {
@@ -348,10 +371,8 @@ func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTas
 // merge, for the board, for a preview and for a landing. Nothing it holds can
 // write to the project, to a store or to a job.
 type resultReader struct {
-	projects worker.ProjectStore
-	open     interface {
-		ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
-	}
+	// roots are the roots a job's paths are spelled against.
+	roots  func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
 	stacks func() (stackedManifests, error)
 }
 
@@ -364,10 +385,9 @@ func (s *MergeService) reader() resultReader {
 	if s == nil {
 		return resultReader{}
 	}
-	r := resultReader{projects: s.Projects}
-	if s.Sessions != nil {
-		r.open = s.Sessions
-	}
+	r := resultReader{roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
+		return worker.TaskRootRefs(ctx, task, s.Projects)
+	}}
 	if s.Workspace != nil {
 		r.stacks = func() (stackedManifests, error) { return s.Workspace.CheckpointCoordinator() }
 	}
@@ -375,7 +395,10 @@ func (s *MergeService) reader() resultReader {
 }
 
 func (r resultReader) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-	return worker.TaskRootRefs(ctx, task, r.projects)
+	if r.roots == nil {
+		return nil
+	}
+	return r.roots(ctx, task)
 }
 
 type PromoteCapture interface {
@@ -388,18 +411,38 @@ func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeRes
 	if s == nil || out == nil {
 		return
 	}
-	out.OverlapOverlayIDs = worker.OverlayHandles(ctx, s.Names, out.OverlapJobIDs)
-	out.PromoteAfter = worker.OverlayHandles(ctx, s.Names, out.PromoteAfter)
-	out.BlockedBy = worker.OverlayHandles(ctx, s.Names, out.BlockedBy)
+	out.OverlapOverlayIDs = overlayHandles(ctx, s.Names, out.OverlapJobIDs)
+	out.PromoteAfter = overlayHandles(ctx, s.Names, out.PromoteAfter)
+	out.BlockedBy = overlayHandles(ctx, s.Names, out.BlockedBy)
 	out.PathStatus = slices.Clone(out.PathStatus)
 	for i := range out.PathStatus {
-		out.PathStatus[i].PromoteAfter = worker.OverlayHandles(ctx, s.Names, out.PathStatus[i].PromoteAfter)
-		out.PathStatus[i].BlockedBy = worker.OverlayHandles(ctx, s.Names, out.PathStatus[i].BlockedBy)
+		out.PathStatus[i].PromoteAfter = overlayHandles(ctx, s.Names, out.PathStatus[i].PromoteAfter)
+		out.PathStatus[i].BlockedBy = overlayHandles(ctx, s.Names, out.PathStatus[i].BlockedBy)
 	}
 	out.Rebased = slices.Clone(out.Rebased)
 	for i := range out.Rebased {
-		if handles := worker.OverlayHandles(ctx, s.Names, []string{out.Rebased[i].OverlayID}); len(handles) == 1 {
+		if handles := overlayHandles(ctx, s.Names, []string{out.Rebased[i].OverlayID}); len(handles) == 1 {
 			out.Rebased[i].OverlayID = handles[0]
 		}
 	}
+}
+
+// overlayHandles maps jobs to their result handles; a job without a settled
+// worker result has none and is left out.
+func overlayHandles(ctx context.Context, refs worker.JobNamer, jobIDs []string) []string {
+	if refs == nil {
+		return nil
+	}
+	var out []string
+	for _, id := range jobIDs {
+		names, ok, err := refs.NamesByJob(ctx, id)
+		if err != nil {
+			slog.WarnContext(ctx, "name an overlapping job", "job_id", id, "error", err)
+			continue
+		}
+		if ok && names.Handle != "" {
+			out = append(out, names.Handle)
+		}
+	}
+	return out
 }

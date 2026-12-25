@@ -7006,8 +7006,12 @@ type OverlayMergePlanEntry struct {
 	PromoteAfter []string `json:"promote_after,omitempty"`
 	// Handles of results this one must land before.
 	BlockedBy []string `json:"blocked_by,omitempty"`
-	// The host could not work out how this result merges.
-	MergeUnknown bool `json:"merge_unknown,omitempty"`
+	// Files that merge to text that does not parse.
+	BrokenPaths []string           `json:"broken_paths,omitempty"`
+	Merge       WorkerMergeOutlook `json:"merge,omitempty"`
+	// Why a landing without further input is refused now, such as
+	// needs_resolution or needs_valid_syntax. Absent when the result lands.
+	Needs string `json:"needs,omitempty"`
 }
 
 // OverlayMergeSharedPath

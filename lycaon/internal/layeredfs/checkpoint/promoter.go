@@ -123,7 +123,7 @@ func NewPromoter(cfg PromoterConfig) (*Promoter, error) {
 }
 
 // Preview computes a deterministic three-way promotion preview solely from the immutable checkpoint.
-func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPreview, error) {
+func (pr *Promoter) Preview(ctx context.Context, req PreviewRequest) (*PromotionPreview, error) {
 	m, err := pr.cfg.Store.LoadManifest(req.CheckpointID)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 	if err := validatePreviewOwnership(m, req); err != nil {
 		return nil, err
 	}
-	return pr.PreviewManifest(m, req.Resolutions)
+	return pr.PreviewManifest(ctx, m, req.Resolutions)
 }
 
 // Keeping is the manifest with the kept paths alone. Previewed, each of them ends
@@ -167,7 +167,7 @@ func (m Manifest) Keeping(keep func(layeredfs.QualifiedPath) bool) Manifest {
 }
 
 // PreviewManifest is Preview for a manifest that the store does not hold.
-func (pr *Promoter) PreviewManifest(m Manifest, resolutions map[layeredfs.QualifiedPath]ConflictResolution) (*PromotionPreview, error) {
+func (pr *Promoter) PreviewManifest(ctx context.Context, m Manifest, resolutions map[layeredfs.QualifiedPath]ConflictResolution) (*PromotionPreview, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
@@ -191,6 +191,9 @@ func (pr *Promoter) PreviewManifest(m Manifest, resolutions map[layeredfs.Qualif
 	requiresVerify := false
 
 	for _, obs := range m.SourceObservations {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cur, err := observeCached(obs.Path)
 		if err != nil {
 			return nil, err
@@ -203,6 +206,9 @@ func (pr *Promoter) PreviewManifest(m Manifest, resolutions map[layeredfs.Qualif
 
 	groupPrimary := make(map[string]layeredfs.QualifiedPath)
 	for _, entry := range m.Entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		cur, err := observeCached(entry.Path)
 		if err != nil {
 			return nil, err

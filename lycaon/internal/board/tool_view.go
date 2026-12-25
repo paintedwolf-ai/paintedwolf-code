@@ -89,7 +89,10 @@ type boardToolOverlayMergePlanEntry struct {
 	PromoteOrder         api.WorkerPromoteOrderKind `json:"promote_order,omitempty"`
 	PromoteAfter         []string                   `json:"promote_after,omitempty"`
 	BlockedBy            []string                   `json:"blocked_by,omitempty"`
-	MergeUnknown         bool                       `json:"merge_unknown,omitempty"`
+	BrokenPaths          []string                   `json:"broken_paths,omitempty"`
+	BrokenPathsOmitted   int                        `json:"broken_paths_omitted,omitempty"`
+	Merge                api.WorkerMergeOutlook     `json:"merge,omitempty"`
+	Needs                string                     `json:"needs,omitempty"`
 }
 
 func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {
@@ -176,6 +179,11 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				}
 				clean, cleanOmitted := boundBoardPathList(e.CleanPaths)
 				conflicts, conflictsOmitted := boundBoardPathList(e.ConflictPaths)
+				broken, brokenOmitted := boundBoardPathList(e.BrokenPaths)
+				merge := e.Merge
+				if merge == api.WorkerMergeOutlookJudged {
+					merge = "" // The entry's other fields say how it merges.
+				}
 				plan.Entries = append(plan.Entries, boardToolOverlayMergePlanEntry{
 					OverlayID:            e.OverlayID,
 					Worker:               e.Worker,
@@ -188,7 +196,10 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 					PromoteOrder:         e.PromoteOrder,
 					PromoteAfter:         e.PromoteAfter,
 					BlockedBy:            e.BlockedBy,
-					MergeUnknown:         e.MergeUnknown,
+					BrokenPaths:          broken,
+					BrokenPathsOmitted:   brokenOmitted,
+					Merge:                merge,
+					Needs:                e.Needs,
 				})
 			}
 		}

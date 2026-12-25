@@ -6,14 +6,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
-	"github.com/lycaon/lycaon/internal/resultlineage"
-	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// Compose lands open results on the project one after the other, in the order
-// of jobIDs, and writes nothing. A result that does not land is left out of
-// what the next ones land on.
-type Compose func(ctx context.Context, open OpenResults, jobIDs []string) (Composed, error)
 
 // Composed is what landing some results in turn would do.
 type Composed struct {
@@ -76,20 +69,10 @@ func (e *ComposeRefusedError) Error() string {
 
 func (e *ComposeRefusedError) Unwrap() error { return e.Err }
 
-// SetCompose names what composes results.
-func (m *Service) SetCompose(compose Compose) { m.compose = compose }
-
 // Compose lands results of a chat in turn without writing.
-func (m *Service) Compose(ctx context.Context, sessionID string, tasks []api.WorkerTask, lineage *resultlineage.Lineage, from PlanSources, jobIDs []string) (Composed, error) {
-	if from.Results == nil || m.compose == nil {
-		return Composed{}, errors.New("no source composes results")
+func (m *Service) Compose(ctx context.Context, open Open, jobIDs []string) (Composed, error) {
+	if m.landing == nil {
+		return Composed{}, errors.New("nothing composes results")
 	}
-	results, err := from.Results(ctx, sessionID)
-	if err != nil {
-		return Composed{}, err
-	}
-	return m.compose(ctx, OpenResults{
-		SessionID: sessionID, Lineage: lineage, Tasks: tasks, Files: Landings,
-		Shelved: func(jobID string) bool { return results[jobID].Shelved },
-	}, jobIDs)
+	return m.landing.Compose(ctx, open, jobIDs)
 }

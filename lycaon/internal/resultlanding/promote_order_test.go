@@ -1,11 +1,11 @@
 package resultlanding_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestAssessWorkspaceFilesCleanIfFirstWhenSiblingWouldConflict(t *testing.T) {
+func TestAResultIsCleanIfFirstWhenASiblingWouldConflict(t *testing.T) {
 	primary := t.TempDir()
 	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")
 	branchB := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")
@@ -51,13 +51,12 @@ func TestAssessWorkspaceFilesCleanIfFirstWhenSiblingWouldConflict(t *testing.T) 
 	svc := &resultlanding.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, taskB}},
 	}
-	got, err := svc.AssessWorkspaceFiles(context.Background(), svc.Sessions.(overlapSessionLister).results("sess-1"), taskA, []string{"shared.go"})
-	testutil.FailErr(t, "AssessWorkspaceFiles", err)
-	if len(got.Conflicts) != 0 {
-		t.Fatalf("conflicts=%v want none", got.Conflicts)
+	got := judgedJob(t, svc, "sess-1", taskA.ID)
+	if len(got.ConflictPaths) != 0 {
+		t.Fatalf("conflicts=%v want none", got.ConflictPaths)
 	}
-	var order resultlanding.PromotePathOrder
-	for _, row := range got.PathOrders {
+	var order overlayplan.FileOrder
+	for _, row := range got.Files {
 		if row.Path == "shared.go" {
 			order = row
 			break
@@ -71,7 +70,7 @@ func TestAssessWorkspaceFilesCleanIfFirstWhenSiblingWouldConflict(t *testing.T) 
 	}
 }
 
-func TestAssessWorkspaceFilesIndependentWhenLineDistant(t *testing.T) {
+func TestResultsAreIndependentWhenLineDistant(t *testing.T) {
 	primary := t.TempDir()
 	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")
 	branchB := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")
@@ -108,9 +107,8 @@ func TestAssessWorkspaceFilesIndependentWhenLineDistant(t *testing.T) {
 	svc := &resultlanding.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, taskB}},
 	}
-	got, err := svc.AssessWorkspaceFiles(context.Background(), svc.Sessions.(overlapSessionLister).results("sess-1"), taskA, []string{"shared.go"})
-	testutil.FailErr(t, "AssessWorkspaceFiles", err)
-	for _, row := range got.PathOrders {
+	got := judgedJob(t, svc, "sess-1", taskA.ID)
+	for _, row := range got.Files {
 		if row.Path == "shared.go" && row.Order == api.WorkerPromoteOrderCleanIfFirst {
 			t.Fatalf("line-distant edits should not be clean_if_first: %+v", row)
 		}

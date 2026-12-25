@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
@@ -50,10 +51,11 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if handle == "" {
 			return "", fmt.Errorf("overlay_id is required")
 		}
-		overlayID, resultHandle, unlock, err := overlayJob(ctx, deps, "promote_overlay", tctx, handle, workerstate.OpPromote)
+		overlayID, resultHandle, release, err := overlayJob(ctx, deps, "promote_overlay", tctx, handle, workerstate.OpPromote)
 		if err != nil {
 			return "", err
 		}
+		unlock := sync.OnceFunc(release)
 		defer unlock()
 		worker.CaptureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
 		resolutions := parsePromoteResolutions(args["resolutions"])
@@ -75,7 +77,11 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if !toolreach.FromContext(ctx).Known() && (len(tctx.Turn.TurnOfferedToolNames) > 0 || len(tctx.Turn.TurnOfferedToolSchemas) > 0) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 		}
-		out, err := deps.Merge.PromoteOverlay(ctx, tctx.Identity.SessionID, overlayID, in)
+		out, err := deps.Merge.Land(ctx, tctx.Identity.SessionID, overlayID, in)
+		if err != nil {
+			unlock()
+		}
+		out, err = deps.Merge.Explain(ctx, out, err)
 		out.ResultHandle = resultHandle
 		var state api.ResultWorkerState
 		if err == nil {
@@ -114,8 +120,8 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if strings.TrimSpace(out.OverlayID) != "" {
 			out.OverlayID = handle
 		}
-		out.Later = worker.OverlayHandles(ctx, deps.Merge.Names, out.Later)
-		out.Orphaned = worker.OverlayHandles(ctx, deps.Merge.Names, out.Orphaned)
+		out.Later = overlayHandles(ctx, deps.Merge.Names, out.Later)
+		out.Orphaned = overlayHandles(ctx, deps.Merge.Names, out.Orphaned)
 		if err == nil {
 			out.ResultWorkerState = worker.ReadResultWorkerState(ctx, deps.Results, worker.CoordinatorActor(tctx), handle)
 		}

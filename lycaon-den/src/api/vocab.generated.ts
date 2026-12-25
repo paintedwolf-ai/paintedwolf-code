@@ -299,6 +299,7 @@ import type {
   WorkerBlockerClass,
   WorkerDependencyState,
   WorkerInstructOutcome,
+  WorkerMergeOutlook,
   WorkerMergeStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
@@ -3112,6 +3113,12 @@ export const WORKER_INSTRUCT_OUTCOME = {
   QUEUED: "queued",
   STARTED: "started",
 } as const satisfies Record<string, WorkerInstructOutcome>;
+
+export const WORKER_MERGE_OUTLOOK = {
+  JUDGED: "judged",
+  PENDING: "pending",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, WorkerMergeOutlook>;
 
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",

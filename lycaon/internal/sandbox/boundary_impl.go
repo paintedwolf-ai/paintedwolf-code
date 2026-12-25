@@ -18,7 +18,6 @@ var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 
 // MergeReconcileAllowlister permits writes on active overlay-promote conflict
 // paths by a profile that declares merge_reconcile_writes.
-// Implemented by worker.MergeService and wired from app.
 type MergeReconcileAllowlister interface {
 	Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error)
 }
