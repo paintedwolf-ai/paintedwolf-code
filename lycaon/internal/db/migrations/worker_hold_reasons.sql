@@ -13,7 +13,7 @@ CREATE TABLE worker_jobs_held_before AS
         OR (status = 'pending' AND workflow_run_id IN (SELECT id FROM workflow_runs WHERE holds_workers = 1));
 UPDATE worker_jobs SET status = 'waiting' WHERE id IN (SELECT id FROM worker_jobs_held_before);
 ALTER TABLE worker_jobs ADD COLUMN hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
-        -- values:pkg/api.WorkerHoldReason
+        -- values:internal/workerstate.HoldReason
         'round', 'pause', 'decision'
     )) CHECK ((hold_reason != '') = (status = 'held'));
 UPDATE worker_jobs SET status = 'held',

@@ -34,16 +34,14 @@ var runDoors = map[string]bool{
 // runRecords give a run a row that starts nothing, each with the reason an
 // ended run may still get it.
 var runRecords = []invariants.Exemption{
-	{Key: "internal/workflow/persistence/state.go:CreateState", Reason: "creates the run itself"},
 	{Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "keeps the receipt of a submitted verdict; the verdict itself commits at the run's revision"},
 	{Key: "internal/scan/store_contexts.go:bindScanContextsTx", Reason: "records which run asked for a scan; the scan belongs to the project and goes on without the run"},
 	{Key: "internal/scan/store_execution.go:MarkPendingSuperseded", Reason: "moves the record of who asked from a superseded scan to its replacement"},
 	{Key: "internal/scan/full_pass.go:BindFullPassRequester", Reason: "records which run asked for a full pass; the pass belongs to the project and goes on without the run"},
 	{Key: "internal/worker/sql_landed_change.go:insertLandedChangeTx", Reason: "records a change that is already in the project, and the scan it needs whether or not the run goes on"},
 	{Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "names the run beside the plan of the session, which outlives the run"},
-	{Key: "internal/session/store/sql_message_codec.go:insertMessage", Reason: "writes the transcript, which also tells how the run ended"},
 	{Key: "internal/visual/records.go:Commit", Reason: "records a file that a tool already made"},
-	{Key: "internal/visual/records.go:BindEvidenceHandle", Reason: "names the evidence of a file that is already recorded"},
+	{Key: "internal/visual/records.go:BindEvidenceHandleTx", Reason: "names the evidence of a file that is already recorded"},
 }
 
 func additionsAskTheirRun(r *invariants.Run) {

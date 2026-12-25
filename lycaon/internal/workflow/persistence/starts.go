@@ -94,13 +94,12 @@ func (s *Starts) ActivateStart(ctx context.Context, operationID, inputDigest str
 		}
 		if changed == 0 {
 			_ = tx.Rollback()
-			if mutation.AllowReplacementRebase && mutation.ReplacementRebaseAttempts < 3 {
+			if mutation.AllowReplacementRebase {
 				current, currentErr := s.runs.ActiveBySession(ctx, active.SessionID)
 				if currentErr != nil {
 					return nil, currentErr
 				}
-				if current == nil || current.ID == active.ID {
-					mutation.ReplacementRebaseAttempts++
+				if current == nil || current.ID == active.ID && current.Revision != active.Revision {
 					return s.ActivateStart(ctx, operationID, inputDigest, current, replacement, mutation)
 				}
 			}
