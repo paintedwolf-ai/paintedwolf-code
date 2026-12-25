@@ -257,14 +257,10 @@ func (s *Store) RemoveCheckpoint(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
 		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
 	}
-	src := filepath.Join(s.checkpointsDir, checkpointID)
-	dst := filepath.Join(s.removingDir, checkpointID)
-	if err := os.Rename(src, dst); err != nil {
+	if err := fseffect.Rename(s.rootDir, filepath.Join("checkpoints", checkpointID), filepath.Join("removing", checkpointID)); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-	} else if err := errors.Join(syncDir(s.checkpointsDir), syncDir(s.removingDir)); err != nil {
-		return err
 	}
 	return s.finishRemoval(checkpointID)
 }
