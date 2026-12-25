@@ -93,8 +93,8 @@ func TestWorkflowObligationStatusCountsThePassItAskedFor(t *testing.T) {
 }
 
 func TestWorkflowObligationStatusIgnoresStaggeredInterruptedScansRepeatedByLaterPasses(t *testing.T) {
-	s1Interrupted := api.CodeScan{ID: "s1-1", ScannerID: "lycaon-sast", Status: api.CodeScanStatusCanceled, FailCode: FailureInterrupted, Error: "interrupted"}
-	s2Interrupted := api.CodeScan{ID: "s2-1", ScannerID: "lycaon-sca", Status: api.CodeScanStatusCanceled, FailCode: FailureInterrupted, Error: "interrupted"}
+	s1Interrupted := api.CodeScan{ID: "s1-1", ScannerID: "lycaon-sast", Status: api.CodeScanStatusCanceled, FailureCode: FailureInterrupted, Error: "interrupted"}
+	s2Interrupted := api.CodeScan{ID: "s2-1", ScannerID: "lycaon-sca", Status: api.CodeScanStatusCanceled, FailureCode: FailureInterrupted, Error: "interrupted"}
 	s1Retry := api.CodeScan{ID: "s1-2", ScannerID: "lycaon-sast", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete}
 	s2Retry := api.CodeScan{ID: "s2-2", ScannerID: "lycaon-sca", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete}
 
