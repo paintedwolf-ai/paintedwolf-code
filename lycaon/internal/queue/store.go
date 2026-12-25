@@ -356,6 +356,29 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool) (a
 	})
 }
 
+// ReturnTurn puts the prompts of a turn that never opened back at the front, as
+// one turn, and holds the draft so that only the person starts it again.
+func (s *Store) ReturnTurn(sessionID string, ids []string) api.QueueDraft {
+	s.mu.Lock()
+	defer s.finishMutation(sessionID)
+	d := s.ensure(sessionID)
+	turn := d.itemsByID(ids)
+	if len(turn) == 0 {
+		return d.snapshot()
+	}
+	if len(turn) > 1 {
+		group := uuid.NewString()
+		for i := range turn {
+			turn[i].GroupID = group
+		}
+	}
+	rest := slices.DeleteFunc(d.items, func(item api.QueueItem) bool { return slices.Contains(ids, item.ID) })
+	d.items = slices.Concat(turn, rest)
+	d.hold = true
+	d.normalizeGroups()
+	return d.bump()
+}
+
 // RequestSend durably reserves the head group for in-turn delivery.
 func (s *Store) RequestSend(
 	sessionID string,

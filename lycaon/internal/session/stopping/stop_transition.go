@@ -1,9 +1,6 @@
 package stopping
 
-import (
-	"context"
-	"errors"
-)
+import "context"
 
 // WithSessionTreeStop commits a reviewed exit before draining its runtime.
 func (m *Service) WithSessionTreeStop(ctx context.Context, sessionID, reason string, transition func(context.Context) error) error {
@@ -16,9 +13,8 @@ func (m *Service) WithSessionTreeStop(ctx context.Context, sessionID, reason str
 	if err != nil {
 		return err
 	}
-	preserveQueueSessionID, draftErr := m.sessionKeepingDrafts(stopCtx, sessionID)
-	return errors.Join(draftErr, m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{
-		preserveQueueSessionID:        preserveQueueSessionID,
+	return m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{
+		stoppedSessionID:              sessionID,
 		transitionedWorkflowSessionID: sessionID,
-	}))
+	})
 }

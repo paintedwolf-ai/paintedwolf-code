@@ -79,7 +79,12 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	defer finishPromptExecution()
 	ctx = workercontext.WithJob(ctx, in.WorkerJobID)
 	finalOutputID, closeoutID := "", ""
+	opened := false
 	defer func() {
+		// A stop that comes before the opening message leaves its text in the chat.
+		if !opened && errors.Is(context.Cause(ctx), sessionexecution.ErrUserCancelled) {
+			runErr = errors.Join(runErr, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in))
+		}
 		resp, runErr = m.finishTurn(ctx, turnExecution, finalOutputID, resp, runErr, outcome)
 	}()
 
@@ -153,6 +158,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	opened = true
 	if newUserTurn {
 		m.Clocks.Anchor(ctx, id, openingMessageID)
 	}

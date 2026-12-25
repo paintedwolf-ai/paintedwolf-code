@@ -39,7 +39,7 @@ type People interface {
 	HostOwner(context.Context) (people.Person, error)
 }
 
-type Execute func(context.Context, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
+type Execute func(context.Context, lifecycle.Turn, string, promptinput.Input, *promptstate.Lock) (*promptresult.Result, error)
 type ContinueUser func(context.Context, string, promptinput.Input, func(*sql.Tx) error) (api.Message, error)
 type RoundComplete func(context.Context, string) bool
 type HostBlocked func(context.Context, string) bool

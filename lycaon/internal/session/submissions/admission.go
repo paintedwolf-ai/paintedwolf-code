@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
@@ -385,7 +386,7 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 func (m *Service) rerunLinkedTurn(ctx context.Context, sessionID string, receipts []string) error {
 	var claimed []store.PromptSubmission
 	var all bool
-	err := m.claimFromDraft(ctx, sessionID, receipts, func() (ok bool, err error) {
+	turn, err := m.claimFromDraft(ctx, sessionID, receipts, func() (ok bool, err error) {
 		claimed, all, err = m.submissionStore.ClaimPromptSubmissions(ctx, receipts)
 		return all, err
 	})
@@ -395,37 +396,49 @@ func (m *Service) rerunLinkedTurn(ctx context.Context, sessionID string, receipt
 	if !all {
 		return fmt.Errorf("the prompts of an interrupted turn are no longer claimable")
 	}
-	return m.runQueuedTurn(ctx, sessionID, claimed)
+	return m.runQueuedTurn(ctx, turn, sessionID, claimed)
 }
 
 // claimPrompt takes one waiting prompt for a turn, out of the draft too.
-func (m *Service) claimPrompt(ctx context.Context, submissionID string) (row *store.PromptSubmission, claimed bool, err error) {
+func (m *Service) claimPrompt(ctx context.Context, submissionID string) (row *store.PromptSubmission, turn lifecycle.Turn, claimed bool, err error) {
 	waiting, err := m.submissionStore.GetPromptSubmission(ctx, submissionID)
 	if err != nil {
-		return nil, false, err
+		return nil, turn, false, err
 	}
-	err = m.claimFromDraft(ctx, waiting.SessionID, []string{submissionID}, func() (bool, error) {
+	turn, err = m.claimFromDraft(ctx, waiting.SessionID, []string{submissionID}, func() (bool, error) {
 		row, claimed, err = m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
 		return claimed, err
 	})
-	return row, claimed, err
+	return row, turn, claimed, err
 }
 
-func (m *Service) claimFromDraft(ctx context.Context, sessionID string, ids []string, claim func() (bool, error)) error {
-	if m.queue == nil {
-		_, err := claim()
+// claimFromDraft claims behind the gate that a stop closes: a stop that has
+// begun leaves the prompts where they wait.
+func (m *Service) claimFromDraft(ctx context.Context, sessionID string, ids []string, claim func() (bool, error)) (lifecycle.Turn, error) {
+	var removed bool
+	turn, err := m.Gate.Take(ctx, sessionID, func() (err error) {
+		if m.queue == nil {
+			_, err = claim()
+			return err
+		}
+		removed, err = m.queue.Claim(sessionID, ids, claim)
 		return err
-	}
-	removed, err := m.queue.Claim(sessionID, ids, claim)
+	})
 	if removed {
 		m.Drafts.Publish(ctx, sessionID, m.queue.Snapshot(sessionID).Revision)
 	}
-	return err
+	return turn, err
+}
+
+// leftToStop reports a claimed prompt whose turn a stop refused before it
+// opened. The stop began after the claim, so it settles the receipt itself.
+func (m *Service) leftToStop(turn lifecycle.Turn, dispatch *submissionstate.Dispatch, runErr error) bool {
+	return runErr != nil && !dispatch.Began() && !m.Gate.MayDrain(turn)
 }
 
 // RunClaimedLocked releases the held session lock on every return path.
 func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, lock *promptstate.Lock) (*promptresult.Result, error) {
-	row, claimed, err := m.claimPrompt(ctx, submissionID)
+	row, turn, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil {
 		lock.Unlock()
 		return nil, err
@@ -458,7 +471,10 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 		runCtx = context.WithValue(ctx, userPromptReceiptContextKey{}, true)
 	}
 	runCtx, dispatch := submissionstate.WithDispatch(runCtx, row.ID)
-	resp, runErr := m.execute(runCtx, row.SessionID, in, lock)
+	resp, runErr := m.execute(runCtx, turn, row.SessionID, in, lock)
+	if m.leftToStop(turn, dispatch, runErr) {
+		return resp, runErr
+	}
 	if closeErr := m.finishSubmission(ctx, row, resp, runErr); closeErr != nil {
 		return nil, errors.Join(runErr, closeErr)
 	}
@@ -485,7 +501,7 @@ func (m *Service) AbandonPromptSubmission(ctx context.Context, submissionID stri
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return fmt.Errorf("prompt manager unavailable")
 	}
-	row, claimed, err := m.claimPrompt(ctx, submissionID)
+	row, _, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil || !claimed {
 		return err
 	}
@@ -503,7 +519,7 @@ func (m *Service) AbandonPromptSubmission(ctx context.Context, submissionID stri
 
 // failUndecodableSubmission prevents recovery from retrying invalid stored input.
 func (m *Service) failUndecodableSubmission(ctx context.Context, submissionID string, decodeErr error) error {
-	row, claimed, err := m.claimPrompt(ctx, submissionID)
+	row, _, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil {
 		return errors.Join(decodeErr, err)
 	}

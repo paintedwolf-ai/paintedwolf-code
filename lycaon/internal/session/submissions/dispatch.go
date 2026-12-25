@@ -193,7 +193,12 @@ func (m *Service) Input(ctx context.Context, id string, in promptinput.Input) (*
 	defer unlockDispatch()
 	lock := m.promptLocks.Acquire(id)
 	lock.Lock()
-	return m.execute(ctx, id, in, lock)
+	turn, err := m.Gate.Capture(ctx, id)
+	if err != nil {
+		lock.Unlock()
+		return nil, err
+	}
+	return m.execute(ctx, turn, id, in, lock)
 }
 
 // RouteDraft places a prompt in the editable draft while it still waits.
@@ -237,20 +242,24 @@ func (m *Service) DrainNext(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	var claimed []store.PromptSubmission
-	_, ok, err := m.queue.TakeNextTurn(id, func(pending []api.QueueItem) error {
-		ids := make([]string, len(pending))
-		for i := range pending {
-			ids[i] = pending[i].ID
-		}
-		rows, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, ids)
-		if claimErr != nil {
-			return claimErr
-		}
-		if !allClaimed {
-			return fmt.Errorf("queued prompt turn is no longer claimable")
-		}
-		claimed = rows
-		return nil
+	var ok bool
+	turn, err := m.Gate.Take(ctx, id, func() (err error) {
+		_, ok, err = m.queue.TakeNextTurn(id, func(pending []api.QueueItem) error {
+			ids := make([]string, len(pending))
+			for i := range pending {
+				ids[i] = pending[i].ID
+			}
+			rows, allClaimed, claimErr := m.submissionStore.ClaimPromptSubmissions(ctx, ids)
+			if claimErr != nil {
+				return claimErr
+			}
+			if !allClaimed {
+				return fmt.Errorf("queued prompt turn is no longer claimable")
+			}
+			claimed = rows
+			return nil
+		})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("claim queued prompt turn: %w", err)
@@ -259,7 +268,7 @@ func (m *Service) DrainNext(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	m.Drafts.Publish(ctx, id, m.queue.Snapshot(id).Revision)
-	if err := m.runQueuedTurn(context.WithoutCancel(ctx), id, claimed); err != nil {
+	if err := m.runQueuedTurn(context.WithoutCancel(ctx), turn, id, claimed); err != nil {
 		return true, err
 	}
 	return true, nil
@@ -320,7 +329,7 @@ func (m *Service) TakeSend(ctx context.Context, id string) ([]api.Message, error
 	return []api.Message{applied}, nil
 }
 
-func (m *Service) runQueuedTurn(ctx context.Context, id string, claimedRows []store.PromptSubmission) error {
+func (m *Service) runQueuedTurn(ctx context.Context, turn lifecycle.Turn, id string, claimedRows []store.PromptSubmission) error {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
 	claimed := make([]*store.PromptSubmission, 0, len(claimedRows))
@@ -354,7 +363,12 @@ func (m *Service) runQueuedTurn(ctx context.Context, id string, claimedRows []st
 	}
 	runCtx, dispatch := submissionstate.WithDispatch(runCtx, ids...)
 	in := promptinput.Coalesce(inputs)
-	resp, err := m.Input(runCtx, id, in)
+	lock := m.promptLocks.Acquire(id)
+	lock.Lock()
+	resp, err := m.execute(runCtx, turn, id, in, lock)
+	if m.leftToStop(turn, dispatch, err) {
+		return errors.Join(closeErr, err)
+	}
 	for _, row := range claimed {
 		if finishErr := m.finishSubmission(ctx, row, resp, err); finishErr != nil {
 			closeErr = errors.Join(closeErr, finishErr)

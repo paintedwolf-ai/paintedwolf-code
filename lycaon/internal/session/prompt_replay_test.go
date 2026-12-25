@@ -25,6 +25,8 @@ import (
 // sent ones had followed inside it, and the rest were still drafts.
 type crash struct {
 	linked, sent int
+	// claimed drafts had been taken for a turn that had not opened.
+	claimed int
 	// stored reports whether the opening message was written.
 	stored bool
 	// end is how the turn had ended, empty while it was open, and closed how
@@ -42,7 +44,7 @@ func everyCrash(prompts int) []crash {
 		if linked == 0 {
 			continue
 		}
-		crashes = append(crashes, crash{linked: linked})
+		crashes = append(crashes, crash{linked: linked}, crash{claimed: linked})
 		for _, end := range store.AllTurnStatusValues() {
 			if end.IsUnpublished() {
 				continue
@@ -90,6 +92,10 @@ func (c crash) restart(t *testing.T, texts []string) *restarted {
 		testutil.FailErr(t, "admit the prompt", err)
 		in.SubmissionID = row.ID
 		after.ids, inputs = append(after.ids, row.ID), append(inputs, in)
+	}
+	if c.claimed > 0 {
+		_, _, err = repos.Submissions.ClaimPromptSubmissions(ctx, after.ids[:c.claimed])
+		testutil.FailErr(t, "claim the drafts", err)
 	}
 	if c.linked > 0 {
 		claims, _, err := repos.Submissions.ClaimPromptSubmissions(ctx, after.ids[:c.linked])
@@ -200,15 +206,7 @@ func TestARecoveredPromptIsEitherADraftOrAlreadyAsked(t *testing.T) {
 
 			after.workers.jobs = nil
 			testutil.FailErr(t, "drain after the worker", after.Submissions.DrainPromptSubmissions(ctx, after.session))
-			messages, err := after.repos.Transcript.GetMessages(ctx, after.session)
-			testutil.FailErr(t, "read the messages", err)
-			var got []string
-			for _, message := range messages {
-				if api.IsUserInstructionMessage(message) {
-					got = append(got, message.Content)
-				}
-			}
-			if !slices.Equal(got, want) {
+			if got := userTexts(t, after.repos, after.session); !slices.Equal(got, want) {
 				t.Errorf("prompts asked = %q, want %q", got, want)
 			}
 			done := store.PromptSubmissionComplete
@@ -219,8 +217,37 @@ func TestARecoveredPromptIsEitherADraftOrAlreadyAsked(t *testing.T) {
 	}
 }
 
+// userTexts are the prompts of a session's transcript.
+func userTexts(t *testing.T, repos *store.Repositories, session string) []string {
+	t.Helper()
+	messages, err := repos.Transcript.GetMessages(t.Context(), session)
+	testutil.FailErr(t, "read the messages", err)
+	var texts []string
+	for _, message := range messages {
+		if api.IsUserInstructionMessage(message) {
+			texts = append(texts, message.Content)
+		}
+	}
+	return texts
+}
+
+// checkEachTextStandsOnce fails unless every text stands in the chat or in the
+// draft, and only once.
+func checkEachTextStandsOnce(t *testing.T, when string, mgr *Host, repos *store.Repositories, session string, texts []string) {
+	t.Helper()
+	chat, draft := userTexts(t, repos, session), []string(nil)
+	for _, item := range mgr.Chats.Drafts.Snapshot(session).QueueItems {
+		draft = append(draft, item.Text)
+	}
+	for _, text := range texts {
+		if n := strings.Count(strings.Join(slices.Concat(chat, draft), "\n"), text); n != 1 {
+			t.Errorf("%s, %q stands %d times, want once: chat %q, draft %q", when, text, n, chat, draft)
+		}
+	}
+}
+
 // A stop leaves nothing running that the person cannot see and remove: only
-// drafts outlive it.
+// drafts outlive it, and no text is lost.
 func TestAStopTakesBackEveryPromptThatIsNotADraft(t *testing.T) {
 	for _, crash := range everyCrash(len(replayTexts)) {
 		t.Run(fmt.Sprintf("%+v", crash), func(t *testing.T) {
@@ -231,6 +258,7 @@ func TestAStopTakesBackEveryPromptThatIsNotADraft(t *testing.T) {
 			if got, want := after.receipts(t), crash.wantReceipts(after, taken, store.PromptSubmissionQueued, taken); !slices.Equal(got, want) {
 				t.Errorf("after the stop the prompts are %v, want %v", got, want)
 			}
+			checkEachTextStandsOnce(t, "after the stop", after.Host, after.repos, after.session, append(slices.Clone(replayTexts), pointingText))
 			var open int
 			testutil.FailErr(t, "count the turns still to run", after.repos.DB().QueryRowContext(t.Context(),
 				`SELECT count(*) FROM turns WHERE session_id = ? AND status = 'recovering'`, after.session).Scan(&open))

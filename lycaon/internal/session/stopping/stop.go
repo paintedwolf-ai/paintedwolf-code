@@ -69,40 +69,17 @@ func (m *Service) Abort(ctx context.Context, id, reason string) error {
 	if _, err := m.sessionStore.Get(stopCtx, id); err != nil {
 		return err
 	}
-	preserveQueueSessionID, draftErr := m.sessionKeepingDrafts(stopCtx, id)
 	rootID := m.gate.RootID(stopCtx, id)
 	flight, leader := m.gate.Begin(rootID)
 	if !leader {
 		return flight.Wait(ctx)
 	}
-	return errors.Join(draftErr,
-		m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{preserveQueueSessionID: preserveQueueSessionID}))
-}
-
-// sessionKeepingDrafts returns the session when its draft holds a waiting
-// prompt, which outlives the stop. When a receipt cannot be read, the drafts
-// are kept and the error is returned.
-func (m *Service) sessionKeepingDrafts(ctx context.Context, sessionID string) (string, error) {
-	if m.queue == nil {
-		return "", nil
-	}
-	for _, item := range m.queue.Snapshot(sessionID).QueueItems {
-		receipt, err := m.submissionStore.GetPromptSubmission(ctx, item.ID)
-		if errors.Is(err, store.ErrPromptSubmissionNotFound) {
-			continue
-		}
-		if err != nil {
-			return sessionID, fmt.Errorf("read a waiting draft: %w", err)
-		}
-		if receipt.SessionID == sessionID && receipt.Status == store.PromptSubmissionQueued {
-			return sessionID, nil
-		}
-	}
-	return "", nil
+	return m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{stoppedSessionID: id})
 }
 
 type sessionStopOptions struct {
-	preserveQueueSessionID        string
+	// stoppedSessionID is the session the person stopped; its drafts stay.
+	stoppedSessionID              string
 	transitionedWorkflowSessionID string
 }
 
@@ -155,7 +132,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 		}
 	}
 	for _, sess := range tree {
-		errs = append(errs, m.StopRuntime(ctx, sess, options.preserveQueueSessionID))
+		errs = append(errs, m.StopRuntime(ctx, sess, options.stoppedSessionID))
 	}
 	// Preserve tool-result ordering before workflow boundaries.
 	if m.workflowStop != nil {
@@ -242,27 +219,9 @@ const DefaultWorkerReleaseTimeout = 5 * time.Second
 // stoppedTurnPoll is how often a stop re-tries the prompt lock while waiting.
 const stoppedTurnPoll = 10 * time.Millisecond
 
-// cancelHiddenPrompts cancels the waiting prompts that are not drafts. The
-// person cannot take them back one by one, so a stop does.
-func (m *Service) cancelHiddenPrompts(ctx context.Context, sessionID string) error {
-	waiting, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	var hidden []string
-	for i := range waiting {
-		draft, err := m.drafts.WaitsAsDraft(ctx, &waiting[i])
-		if err != nil {
-			return err
-		}
-		if !draft {
-			hidden = append(hidden, waiting[i].ID)
-		}
-	}
-	return m.submissionStore.CancelQueuedPromptSubmissions(ctx, hidden)
-}
-
-func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember, preserveQueueSessionID string) error {
+// StopRuntime releases one session's runtime and settles its prompts. Drafts
+// stay only in stoppedSessionID, the session the person stopped.
+func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember, stoppedSessionID string) error {
 	var errs []error
 	defer m.AcquireStoppedTurn(ctx, sess.ID)()
 	isWorkerChild := strings.TrimSpace(sess.ParentSessionID) != ""
@@ -271,27 +230,19 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 		fallback = bgprocess.TerminationWorkerCancelled
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, fallback)
-	preserveQueue := sess.ID == preserveQueueSessionID
+	keepDrafts := sess.ID == stoppedSessionID
+	var waiting stoppedPrompts
+	var settleErr error
 	if m.sessionStore != nil && m.submissionStore != nil {
-		if preserveQueue {
-			errs = appendStopError(errs, "interrupt running prompt submissions", sess.ID,
-				m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sess.ID))
-			errs = appendStopError(errs, "cancel waiting prompts that are not drafts", sess.ID,
-				m.cancelHiddenPrompts(ctx, sess.ID))
-		} else {
-			errs = appendStopError(errs, "interrupt prompt submissions", sess.ID,
-				m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sess.ID))
-		}
+		waiting, settleErr = m.settlePrompts(ctx, sess.ID, keepDrafts)
+		errs = appendStopError(errs, "settle prompts", sess.ID, settleErr)
 	}
 	if isWorkerChild {
 		errs = appendStopError(errs, "dispose runtime", sess.ID, m.chats.DisposeRuntime(ctx, sess.ID))
 	} else {
 		errs = appendStopError(errs, "release runtime", sess.ID, m.chats.ReleaseRuntime(ctx, sess.ID))
 	}
-	if m.queue != nil && !preserveQueue {
-		draft := m.queue.CancelAll(sess.ID)
-		m.drafts.Publish(ctx, sess.ID, draft.Revision)
-	}
+	m.settleDraft(ctx, sess.ID, keepDrafts || settleErr != nil, waiting)
 	errs = append(errs, m.Recovery.InterruptTools(ctx, sess.ID))
 	return errors.Join(errs...)
 }
