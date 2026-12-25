@@ -65,10 +65,14 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	// One record per view makes a retried salvage find its finished work. The record lands
 	// last, so a partial quarantine is never reported as preserved.
 	id := fmt.Sprintf("intr-%s-%s", rec.WorkerID, rec.ViewID)
-	if existing, ok, err := loadInterruptedRecordLocked(c, id); err != nil || ok {
+	if existing, ok, err := loadInterruptedRecordLocked(c, rec.WorkerID, id); err != nil || ok {
 		return existing, err
 	}
-	quarantineDir := filepath.Join(c.interruptedDir, id)
+	workerDir := c.interruptedWorkerDir(rec.WorkerID)
+	if err := os.MkdirAll(workerDir, 0o700); err != nil {
+		return nil, err
+	}
+	quarantineDir := filepath.Join(workerDir, id)
 	staging := quarantineDir + ".staging"
 	if err := os.RemoveAll(staging); err != nil {
 		return nil, err
@@ -106,7 +110,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	}); err != nil {
 		return nil, err
 	}
-	if err := writeAtomicJSON(c, c.interruptedDir, id+".json", rec); err != nil {
+	if err := writeAtomicJSON(c, workerDir, id+".json", rec); err != nil {
 		return nil, err
 	}
 	return &rec, nil
@@ -191,19 +195,25 @@ func salvageBackingDir(
 	return out, op, unknownScope, copiedBytes, nil
 }
 
-func loadInterruptedRecordLocked(c *Coordinator, id string) (*InterruptedWorkingRecord, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(c.interruptedDir, id+".json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
+func loadInterruptedRecordLocked(c *Coordinator, workerID, id string) (*InterruptedWorkingRecord, bool, error) {
+	for _, path := range []string{
+		filepath.Join(c.interruptedWorkerDir(workerID), id+".json"),
+		filepath.Join(c.interruptedDir, id+".json"),
+	} {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		var rec InterruptedWorkingRecord
+		if err := decodeVersionedJSON(raw, &rec); err != nil {
+			return nil, false, err
+		}
+		return &rec, true, nil
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	var rec InterruptedWorkingRecord
-	if err := decodeVersionedJSON(raw, &rec); err != nil {
-		return nil, false, err
-	}
-	return &rec, true, nil
+	return nil, false, nil
 }
 
 // copyWorkingTree fails on any entry it cannot preserve, so a full disk leaves the source
@@ -267,6 +277,7 @@ func (c *Coordinator) discardInterruptedCopies(workerID, viewID string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	syncedDirs := map[string]struct{}{}
 	for _, rec := range records {
 		if rec.ViewID != viewID {
 			continue
@@ -274,13 +285,23 @@ func (c *Coordinator) discardInterruptedCopies(workerID, viewID string) error {
 		if err := os.RemoveAll(rec.QuarantineDir); err != nil {
 			return err
 		}
-		if err := os.Remove(filepath.Join(c.interruptedDir, rec.ID+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		recordPath := rec.QuarantineDir + ".json"
+		if err := os.Remove(recordPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		syncedDirs[filepath.Dir(recordPath)] = struct{}{}
+	}
+	if len(syncedDirs) == 0 {
+		syncedDirs[c.interruptedDir] = struct{}{}
+	}
+	for dirPath := range syncedDirs {
+		dir, err := os.Open(dirPath)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(fssync.File(dir), dir.Close()); err != nil {
 			return err
 		}
 	}
-	dir, err := os.Open(c.interruptedDir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(fssync.File(dir), dir.Close())
+	return nil
 }

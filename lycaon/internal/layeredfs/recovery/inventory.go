@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,7 +129,36 @@ func removeInventoryEntry(c *Coordinator, id string) error {
 	return writeAtomicJSON(c, c.cfg.RootDir, "inventory.json", inv)
 }
 
+const interruptedWorkersSubdir = "workers"
+
+// UnreadInterruptedRecordsError reports interrupted record files that could
+// not be read alongside any readable records returned by ListInterruptedRecords.
+type UnreadInterruptedRecordsError struct {
+	Files []string
+	Err   error
+}
+
+func (e *UnreadInterruptedRecordsError) Error() string {
+	return fmt.Sprintf("unreadable interrupted records (%s): %v", strings.Join(e.Files, ", "), e.Err)
+}
+
+func (e *UnreadInterruptedRecordsError) Unwrap() error { return e.Err }
+
+func (c *Coordinator) interruptedWorkerDir(workerID string) string {
+	name := url.PathEscape(workerID)
+	switch name {
+	case "", ".":
+		name = "%2E"
+	case "..":
+		name = "%2E%2E"
+	}
+	return filepath.Join(c.interruptedDir, interruptedWorkersSubdir, name)
+}
+
 // ListInterruptedRecords loads all salvaged InterruptedWorkingRecords for workerID.
+// Readable records are returned even when other records for this worker (or
+// legacy records whose owner cannot be told from their path) cannot be read; in
+// that case the error is an *UnreadInterruptedRecordsError.
 func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWorkingRecord, error) {
 	return listInterruptedRecords(c, workerID)
 }
@@ -136,29 +166,74 @@ func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWork
 func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorkingRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entries, err := os.ReadDir(c.interruptedDir)
-	if err != nil {
+	var out []InterruptedWorkingRecord
+	var unreadFiles []string
+	var unreadErr error
+
+	scanDir := func(dir, expectedWorker string) error {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, d := range entries {
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
+				continue
+			}
+			full := filepath.Join(dir, d.Name())
+			raw, readErr := os.ReadFile(full)
+			if readErr != nil {
+				unreadFiles = append(unreadFiles, d.Name())
+				unreadErr = errors.Join(unreadErr, readErr)
+				continue
+			}
+			var rec InterruptedWorkingRecord
+			if decErr := decodeVersionedJSON(raw, &rec); decErr != nil {
+				unreadFiles = append(unreadFiles, d.Name())
+				unreadErr = errors.Join(unreadErr, decErr)
+				continue
+			}
+			if expectedWorker != "" && rec.WorkerID != expectedWorker {
+				unreadFiles = append(unreadFiles, d.Name())
+				unreadErr = errors.Join(unreadErr, fmt.Errorf("%w: interrupted record worker mismatch", ErrCorruptRecoveryMetadata))
+				continue
+			}
+			if workerID == "" || rec.WorkerID == workerID {
+				out = append(out, rec)
+			}
+		}
+		return nil
+	}
+
+	// Legacy flat records have no worker folder; an unreadable one counts as
+	// unread for every worker alongside readable records.
+	if err := scanDir(c.interruptedDir, ""); err != nil {
 		return nil, err
 	}
-	var out []InterruptedWorkingRecord
-	for _, d := range entries {
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(c.interruptedDir, d.Name()))
-		if err != nil {
+	workersRoot := filepath.Join(c.interruptedDir, interruptedWorkersSubdir)
+	if workerID != "" {
+		if err := scanDir(c.interruptedWorkerDir(workerID), workerID); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		var rec InterruptedWorkingRecord
-		if err := decodeVersionedJSON(raw, &rec); err != nil {
+	} else {
+		dirs, err := os.ReadDir(workersRoot)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		if workerID == "" || rec.WorkerID == workerID {
-			out = append(out, rec)
+		for _, d := range dirs {
+			if !d.IsDir() {
+				continue
+			}
+			if err := scanDir(filepath.Join(workersRoot, d.Name()), ""); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b InterruptedWorkingRecord) int {
 		return strings.Compare(a.ID, b.ID)
 	})
+	if len(unreadFiles) > 0 {
+		slices.Sort(unreadFiles)
+		return out, &UnreadInterruptedRecordsError{Files: unreadFiles, Err: unreadErr}
+	}
 	return out, nil
 }

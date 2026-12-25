@@ -102,10 +102,25 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		}
 		body = strings.TrimSpace(formatted)
 	}
+	if len(in.UnreadFacts) > 0 {
+		rendered, err := renderUnreadFacts(ctx, in.UnreadFacts)
+		if err != nil {
+			return "", err
+		}
+		summary = strings.TrimSpace(summary + "\n\n" + rendered)
+	}
 	return m.completeWorkerSummary(ctx, parentID, workerSummaryDraft{
 		input: in, task: task, childMessages: childMessages, report: report, proof: proof,
 		summary: summary, hintCode: hintCode, status: status, body: body,
 	})
+}
+
+func renderUnreadFacts(ctx context.Context, unread []string) (string, error) {
+	rendered, err := guidance.RenderGuidance(ctx, "utility/worker-stopped-unread", map[string]any{"facts": unread})
+	if err != nil {
+		return "", fmt.Errorf("render unread facts of a stopped worker: %w", err)
+	}
+	return rendered, nil
 }
 
 // declaredSummaryStatus reads the settlement status from the declared status,

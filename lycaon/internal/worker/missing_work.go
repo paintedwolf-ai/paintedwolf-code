@@ -1,12 +1,14 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,10 +19,16 @@ const maxMissingPaths = 12
 
 // InterruptedWorkReader lists the unsaved changes set aside from a branch's lost views.
 type InterruptedWorkReader interface {
-	InterruptedWork(root string) ([]recovery.InterruptedWorkingRecord, error)
+	InterruptedWork(root string) ([]recovery.InterruptedWorkingRecord, bool, error)
 }
 
 var _ InterruptedWorkReader = (*workspace.Manager)(nil)
+
+type missingWorkPath struct {
+	rootID string
+	prefix string
+	rel    string
+}
 
 // MissingWork names the unsaved changes that an interruption left out of a round's workspace, or nil
 // when nothing was. That can be an interruption of the round itself, or the one that lost the
@@ -35,11 +43,13 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 		return nil, nil
 	}
 	out := &api.WorkerMissingWork{}
+	var paths []missingWorkPath
 	for root := ""; jobID != ""; {
 		task, _, err := b.store.readTask(ctx, jobID)
 		var damaged *jobstate.DamagedError
 		if errors.As(err, &damaged) {
-			return &api.WorkerMissingWork{Unread: true}, nil
+			out.Unread = true
+			break
 		}
 		if err != nil {
 			return nil, err
@@ -51,12 +61,14 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 			root = strings.TrimSpace(task.WorkspaceRoot)
 		}
 		if root != "" {
-			records, err := reader.InterruptedWork(root)
+			records, unread, err := reader.InterruptedWork(root)
 			if err != nil {
 				workerWorkspaceLog.Warn("read interrupted work", "job_id", jobID, "err", err)
-				return &api.WorkerMissingWork{Unread: true}, nil
+				out.Unread = true
+			} else {
+				out.Unread = out.Unread || unread
+				paths = addMissingWork(out, paths, root, task, records)
 			}
-			b.addMissingWork(ctx, out, task, records)
 		}
 		if lanes == nil || lanes.Records == nil {
 			break
@@ -65,11 +77,18 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 			return nil, err
 		}
 	}
-	if len(out.Paths) == 0 && !out.PathsUnknown {
+	slices.SortFunc(paths, func(a, b missingWorkPath) int {
+		return cmp.Or(cmp.Compare(a.prefix, b.prefix), cmp.Compare(a.rootID, b.rootID), cmp.Compare(a.rel, b.rel))
+	})
+	paths = slices.CompactFunc(paths, func(a, b missingWorkPath) bool {
+		return a.rootID == b.rootID && a.rel == b.rel
+	})
+	for _, p := range paths {
+		out.Paths = append(out.Paths, p.prefix+p.rel)
+	}
+	if len(out.Paths) == 0 && !out.PathsUnknown && !out.Unread {
 		return nil, nil
 	}
-	slices.Sort(out.Paths)
-	out.Paths = slices.Compact(out.Paths)
 	if len(out.Paths) > maxMissingPaths {
 		out.PathsOmitted = len(out.Paths) - maxMissingPaths
 		out.Paths = out.Paths[:maxMissingPaths]
@@ -77,16 +96,25 @@ func (b *BranchService) MissingWork(ctx context.Context, jobID string) (*api.Wor
 	return out, nil
 }
 
-// addMissingWork adds what the round's own interruptions set aside.
-func (b *BranchService) addMissingWork(ctx context.Context, out *api.WorkerMissingWork, task *api.WorkerTask, records []recovery.InterruptedWorkingRecord) {
+// addMissingWork adds what the round's own interruptions set aside, naming paths
+// strictly from the layout recorded for branchRoot.
+func addMissingWork(
+	out *api.WorkerMissingWork,
+	paths []missingWorkPath,
+	branchRoot string,
+	task *api.WorkerTask,
+	records []recovery.InterruptedWorkingRecord,
+) []missingWorkPath {
 	records = slices.DeleteFunc(records, func(record recovery.InterruptedWorkingRecord) bool { return !fromRound(task, record) })
 	if len(records) == 0 {
-		return
+		return paths
 	}
-	prefixes := map[string]string{}
-	for _, root := range b.rootRefs(ctx, task) {
-		if !root.IsPrimary {
-			prefixes[root.ID] = "@" + root.Label + "/"
+	knownRoots := map[string]projectroot.RootRef{}
+	if roots, err := workspace.LoadBranchRoots(branchRoot); err == nil {
+		for _, r := range roots {
+			if id := strings.TrimSpace(r.ID); id != "" {
+				knownRoots[id] = r
+			}
 		}
 	}
 	for _, record := range records {
@@ -95,9 +123,28 @@ func (b *BranchService) addMissingWork(ctx context.Context, out *api.WorkerMissi
 			out.Folders = append(out.Folders, record.QuarantineDir)
 		}
 		for _, affected := range record.AffectedPaths {
-			out.Paths = append(out.Paths, prefixes[affected.RootID]+affected.Rel)
+			ref, ok := knownRoots[affected.RootID]
+			if !ok {
+				out.PathsUnknown = true
+				continue
+			}
+			prefix := ""
+			if !ref.IsPrimary {
+				label := strings.TrimSpace(ref.Label)
+				if label == "" {
+					out.PathsUnknown = true
+					continue
+				}
+				prefix = "@" + label + "/"
+			}
+			paths = append(paths, missingWorkPath{
+				rootID: affected.RootID,
+				prefix: prefix,
+				rel:    affected.Rel,
+			})
 		}
 	}
+	return paths
 }
 
 // fromRound reports whether a record was set aside from the round's own work. A lane outlives its

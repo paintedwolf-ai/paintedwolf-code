@@ -150,9 +150,9 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		summary = strings.TrimSpace(summary + "\n\n" + rendered)
 	}
 	if unread := in.Result.UnreadFacts; len(unread) > 0 {
-		rendered, err := guidance.RenderGuidance(ctx, "utility/worker-stopped-unread", map[string]any{"facts": unread})
+		rendered, err := renderUnreadFacts(ctx, unread)
 		if err != nil {
-			return fmt.Errorf("render unread facts of a stopped worker: %w", err)
+			return err
 		}
 		summary = strings.TrimSpace(summary + "\n\n" + rendered)
 	}

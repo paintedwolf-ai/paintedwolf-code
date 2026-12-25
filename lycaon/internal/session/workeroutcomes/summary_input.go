@@ -26,6 +26,7 @@ type SummaryInput struct {
 	Status          string
 	HintCode        string
 	PolicyFeedback  *api.WorkerPolicyFeedback
+	UnreadFacts     []string
 	ReportEvaluated bool
 	CompletedAt     *time.Time
 	GroundingOut    *api.CitationGrounding

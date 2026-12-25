@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
@@ -22,14 +23,28 @@ import (
 // parentTranscript records what the delivery of an outcome writes for the coordinator.
 type parentTranscript struct {
 	*worker.SessionOutcomeBridge
-	card   *api.WorkerSummaryMeta
-	failed *workeroutcomes.SummaryInput
+	card *api.WorkerSummaryMeta
 }
 
 func newParentTranscript(queue *worker.SQLQueue) *parentTranscript {
 	p := &parentTranscript{}
+	digests := workeroutcomes.NewDigests()
+	summaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{
+		SessionStore:    p,
+		TranscriptStore: p,
+		EvidenceStore:   p,
+		Tasks:           queue,
+		Limits:          p,
+		Verification:    p,
+		Resources:       p,
+		Delivery:        p,
+		Cards:           p,
+		Digests:         digests,
+		OverlayStatus:   func(_ context.Context, s api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus { return s },
+		OverlayPending:  func(context.Context, *api.WorkerTask) bool { return false },
+	})
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-		Tasks: queue, Digests: workeroutcomes.NewDigests(), Summaries: p, Proofs: p, WorkflowSource: p,
+		Tasks: queue, Digests: digests, Summaries: summaries, Proofs: p, WorkflowSource: p,
 		Cancellations: workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Cards: p}),
 	})
 	p.SessionOutcomeBridge = &worker.SessionOutcomeBridge{Results: results}
@@ -45,13 +60,47 @@ func (p *parentTranscript) ProjectOccurrence(ctx context.Context, parentID, jobI
 	return p.Project(ctx, parentID, jobID, card)
 }
 
-func (p *parentTranscript) Append(_ context.Context, _ string, summary workeroutcomes.SummaryInput) (string, error) {
-	p.failed = &summary
-	return "", nil
+func (*parentTranscript) Get(_ context.Context, id string) (*api.Session, error) {
+	return &api.Session{ID: id}, nil
 }
 
-func (*parentTranscript) Tags(context.Context, string) ([]api.WorkerSummaryMeta, error) {
+func (*parentTranscript) SetSessionStatus(context.Context, string, api.SessionStatus) error {
+	return nil
+}
+
+func (*parentTranscript) GetMessages(context.Context, string) ([]api.Message, error) {
 	return nil, nil
+}
+
+func (*parentTranscript) GetWorkerJobMessages(context.Context, string, string) ([]api.Message, error) {
+	return nil, nil
+}
+
+func (*parentTranscript) UserIntentBefore(context.Context, string, time.Time) (time.Time, error) {
+	return time.Time{}, nil
+}
+
+func (*parentTranscript) LoadLedger(context.Context, string) (evidence.Ledger, error) {
+	return evidence.Ledger{}, nil
+}
+
+func (*parentTranscript) SeedSecretExposure(context.Context, string) error   { return nil }
+func (*parentTranscript) SeedUntrustedContent(context.Context, string) error { return nil }
+func (*parentTranscript) SessionSecretExposure(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (*parentTranscript) UpsertEvidenceRecord(context.Context, string, evidence.Record) error {
+	return nil
+}
+func (*parentTranscript) WorkerSummaryMaxChars(context.Context, *api.Session) int  { return 4096 }
+func (*parentTranscript) Revision(context.Context, string) (string, string)        { return "", "" }
+func (*parentTranscript) SourceVerifyCommand(context.Context, string) string       { return "" }
+func (*parentTranscript) DisposeRuntime(context.Context, string) error             { return nil }
+func (*parentTranscript) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
+	return nil, nil
+}
+func (*parentTranscript) Evaluate(_ context.Context, env workercompletion.WorkerCompletionEnvelope) (workeroutcomes.DeliveryResult, error) {
+	return workeroutcomes.DeliveryResult{Envelope: env}, nil
 }
 
 func (*parentTranscript) RecordWorkerTerminalProof(context.Context, string, string, string) error {
@@ -144,8 +193,9 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", edit)
 			testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+			testdbseed.InsertSession(t, f.database, "child", testdbseed.DefaultProjectID)
 			past := timelayout.Format(time.Now().UTC().Add(-time.Hour))
-			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord', lease_expires_at = ? WHERE id = ?`, past, task.ID)
+			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord', child_session_id = 'child', lease_expires_at = ? WHERE id = ?`, past, task.ID)
 			testutil.FailErr(t, "let the claim expire", err)
 			_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = ?`, value, task.ID)
 			testutil.FailErr(t, "damage the job", err)
@@ -162,14 +212,31 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 			if status != string(api.WorkerStatusFailed) || !strings.Contains(reason, "is damaged") {
 				t.Fatalf("the job is %s: %s", status, reason)
 			}
-			if parent.failed == nil || !slices.Contains(parent.failed.Report.RemainingRisk, reason) {
-				t.Fatalf("the coordinator was told %+v", parent.failed)
+			checkCard := func(label string) {
+				t.Helper()
+				if parent.card == nil || parent.card.Status != api.WorkerSummaryStatusFailed {
+					t.Fatalf("%s: coordinator card = %+v", label, parent.card)
+				}
+				if !strings.Contains(parent.card.Envelope, "Could not read from the stopped worker's record:") {
+					t.Fatalf("%s: envelope missing unread parts: %s", label, parent.card.Envelope)
+				}
+				if !strings.Contains(parent.card.Envelope, reason) {
+					t.Fatalf("%s: envelope missing failure text %q: %s", label, reason, parent.card.Envelope)
+				}
 			}
+			checkCard("first delivery")
 			pending, err := queue.ListPendingOutcomes(t.Context())
 			testutil.FailErr(t, "list outcomes", err)
 			if len(pending) != 0 {
 				t.Fatalf("still to deliver: %+v", pending)
 			}
+
+			// Redelivery must carry the same unread parts and failure text.
+			parent.card = nil
+			_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET outcome_delivered = 0 WHERE id = ?`, task.ID)
+			testutil.FailErr(t, "reset outcome_delivered for redelivery", err)
+			maintain(t, queue, parent)
+			checkCard("redelivery")
 			_, _ = f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
 			if got := f.keptChange(task, "app.txt"); got != edit {
 				t.Fatalf("kept %q", got)

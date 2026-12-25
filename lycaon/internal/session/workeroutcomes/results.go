@@ -209,11 +209,25 @@ func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, boo
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
 	}
-	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
-		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
-		out.GroundingOut = task.Result.Grounding
+	if task.Status == api.WorkerStatusFailed && task.Result != nil {
+		applyStoredResult(&out, *task.Result)
 	}
 	return out, true, nil
+}
+
+func applyStoredResult(in *SummaryInput, result api.WorkerResult) {
+	in.Summary = result.Summary
+	if result.CompletionReport != nil {
+		in.Report = workercompletion.ReportFromWire(result.CompletionReport)
+	}
+	in.HintCode = result.HintCode
+	in.PolicyFeedback = result.PolicyFeedback
+	in.ReportEvaluated = result.ReportEvaluated
+	in.UnreadFacts = append([]string(nil), result.UnreadFacts...)
+	if result.Grounding != nil {
+		grounding := *result.Grounding
+		in.GroundingOut = &grounding
+	}
 }
 
 // ProjectResult projects a committed result to the parent transcript.
@@ -229,17 +243,12 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 		})
 		return string(api.WorkerSummaryStatusCanceled), err
 	}
-	task.Summary = result.Summary
-	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
+	applyStoredResult(&task, result)
 	task.Status = result.Status
-	task.HintCode = result.HintCode
-	task.PolicyFeedback = result.PolicyFeedback
-	task.ReportEvaluated = result.ReportEvaluated
-	grounding := api.CitationGrounding{}
-	if result.Grounding != nil {
-		grounding = *result.Grounding
+	if task.GroundingOut == nil {
+		grounding := api.CitationGrounding{}
+		task.GroundingOut = &grounding
 	}
-	task.GroundingOut = &grounding
 	return m.summaries.Append(ctx, task.ParentSessionID, task)
 }
 

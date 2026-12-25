@@ -10,24 +10,33 @@ import (
 )
 
 // InterruptedWork lists the unsaved changes that were set aside from a branch's lost views. A record
-// names a folder only when it holds copies.
-func (m *Manager) InterruptedWork(root string) ([]recovery.InterruptedWorkingRecord, error) {
+// names a folder only when it holds copies. unread is true when one or more records for this branch
+// (or legacy records with unknown owner) could not be read alongside the readable ones.
+func (m *Manager) InterruptedWork(root string) ([]recovery.InterruptedWorkingRecord, bool, error) {
 	coord := m.recoveryCoordinator()
 	if coord == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	records, err := coord.ListInterruptedRecords(filepath.Base(root))
+	unread := false
+	var unreadErr *recovery.UnreadInterruptedRecordsError
+	if errors.As(err, &unreadErr) {
+		unread = true
+		err = nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for i := range records {
 		kept, err := os.ReadDir(records[i].QuarantineDir)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
+			unread = true
+			records[i].QuarantineDir = ""
+			continue
 		}
 		if len(kept) == 0 {
 			records[i].QuarantineDir = ""
 		}
 	}
-	return records, nil
+	return records, unread, nil
 }
