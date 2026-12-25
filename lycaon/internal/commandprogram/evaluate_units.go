@@ -173,7 +173,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	}
 	job.wait, _ = f.wait.Fork()
 	job.io.wait = job.wait
-	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID)
+	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID, s.Span)
 	job.leave(s)
 	statement := s
 	statement.Background = false

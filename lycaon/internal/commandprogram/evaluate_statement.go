@@ -60,7 +60,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if s.Background {
 		err := f.background(ctx, s)
 		if f.halted(err) {
-			f.leaveAs(leftStatement{shared: true}, within(s.Command))
+			f.leave(within(s.Command)...)
 		}
 		return signal{}, err
 	}

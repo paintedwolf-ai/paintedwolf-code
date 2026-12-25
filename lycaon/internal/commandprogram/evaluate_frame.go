@@ -42,6 +42,8 @@ type frameState struct {
 type exitTrap struct {
 	statements       []commandsurface.Statement
 	unit, sourceUnit string
+	// shared reports that another run can set the same trap.
+	shared bool
 }
 
 // shellOptions are the fixed set options: errexit and nounset. Pipelines
@@ -151,7 +153,7 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
 	}
 	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
-	f := &frame{e: e, state: state, parent: e.ports.Invocation, starts: newStatementStarts(e.ports.Invocation.SourceUnitID), unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
+	f := &frame{e: e, state: state, parent: e.ports.Invocation, starts: newStatementStarts(e.ports.Invocation.SourceUnitID, toolcontract.SourceSpan{}), unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
 	if dir, ok := e.ports.Dispatch.(DirectoryFrame); ok {
 		state.directory = dir.Directory()
 		if err := f.exportVariable(ctx, "PWD", state.directory); err != nil {
