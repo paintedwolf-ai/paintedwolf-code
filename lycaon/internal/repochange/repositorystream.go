@@ -161,15 +161,12 @@ func (r *repositoryRefs) settle(ctx context.Context) {
 	}
 }
 
-// followOwn registers the folders of a checkout's index and logs; the caller
-// compares those files next. A Git folder that is registered already stays as it
-// is: a new registration would swallow the notice that the folder was replaced.
+// followOwn registers a checkout's Git folder; its log folders are registered
+// when compareOwn lists them. A Git folder that is registered already stays as
+// it is: a new registration would swallow the notice that the folder was replaced.
 func (r *repositoryRefs) followOwn(reader *refObserver) {
 	if !r.follows(reader.surfaces.gitDir) {
 		r.follow(reader.surfaces.gitDir)
-	}
-	if isFolder(reader.surfaces.logs()) {
-		r.follow(reader.surfaces.logs())
 	}
 }
 

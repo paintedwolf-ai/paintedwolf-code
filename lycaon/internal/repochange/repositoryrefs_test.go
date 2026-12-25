@@ -160,10 +160,11 @@ func (f *repositoryFixture) repository(t *testing.T, branches, linked int) (main
 	main = filepath.Join(base, "main")
 	gitDir := filepath.Join(main, ".git")
 	files := map[string]string{
-		filepath.Join(gitDir, "HEAD"):                  "ref: refs/heads/main\n",
-		filepath.Join(gitDir, "index"):                 "index",
-		filepath.Join(gitDir, "logs", "HEAD"):          "commit: seed\n",
-		filepath.Join(gitDir, "refs", "heads", "main"): strings.Repeat("a", 40) + "\n",
+		filepath.Join(gitDir, "HEAD"):                          "ref: refs/heads/main\n",
+		filepath.Join(gitDir, "index"):                         "index",
+		filepath.Join(gitDir, "logs", "HEAD"):                  "commit: seed\n",
+		filepath.Join(gitDir, "logs", "refs", "heads", "main"): "commit: seed\n",
+		filepath.Join(gitDir, "refs", "heads", "main"):         strings.Repeat("a", 40) + "\n",
 	}
 	for i := range branches {
 		files[filepath.Join(gitDir, "refs", "remotes", "origin", fmt.Sprintf("team-%d", i), "topic")] = strings.Repeat("b", 40) + "\n"

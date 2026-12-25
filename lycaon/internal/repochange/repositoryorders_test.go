@@ -39,6 +39,8 @@ var orderedPaths = []orderedPath{
 	{name: "packed refs", path: "main/.git/packed-refs", absent: true},
 	{name: "index", path: "main/.git/index"},
 	{name: "log", path: "main/.git/logs/HEAD"},
+	{name: "branch log", path: "main/.git/logs/refs/heads/main"},
+	{name: "stash log", path: "main/.git/logs/refs/stash", absent: true},
 	{name: "folder of logs", path: "main/.git/logs", folder: true},
 	{name: "folder of all refs", path: "main/.git/refs", folder: true},
 	{name: "folder of branches", path: "main/.git/refs/heads", folder: true},

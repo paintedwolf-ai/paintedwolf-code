@@ -233,7 +233,7 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 	r.ops.Lock()
 	removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && ev.Name == path
 	came := ev.Op&fsnotify.Create != 0 && ev.Name == path
-	changes := r.observeOwn(path, removed || came)
+	changes := r.observeOwn(path, removed, came)
 	switch {
 	case path == r.surfaces.commonDir:
 		if removed {
@@ -281,9 +281,10 @@ func (r *repositoryRefs) replaced(ctx context.Context) []refChange {
 
 // observeOwn compares the own files one notice is about. A folder of logs that
 // came or went brings or takes files without a notice of their own.
-func (r *repositoryRefs) observeOwn(path string, cameOrWent bool) []refChange {
+func (r *repositoryRefs) observeOwn(path string, removed, came bool) []refChange {
 	var changes []refChange
 	for reader := range r.readers {
+		_, listed := reader.files.listed[path]
 		switch {
 		case path == reader.surfaces.commondir():
 			r.confirm(reader)
@@ -291,8 +292,10 @@ func (r *repositoryRefs) observeOwn(path string, cameOrWent bool) []refChange {
 		case reader.surfaces.own(path):
 			changes = append(changes, reader.changed(path)...)
 		}
-		_, listed := reader.files.listed[path]
-		if path == reader.surfaces.logs() || reader.files.isUnlisted(path) || listed && cameOrWent {
+		if removed && (path == reader.surfaces.logs() || listed) {
+			r.forget(path)
+		}
+		if path == reader.surfaces.logs() || reader.files.isUnlisted(path) || listed && (removed || came) {
 			r.followOwn(reader)
 			changes = append(changes, r.compareOwn(reader)...)
 		}
@@ -311,9 +314,10 @@ func (r *repositoryRefs) confirm(reader *refObserver) {
 func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
 	paths := reader.files.known(reader.surfaces.gitDir)
 	paths[reader.surfaces.index()] = struct{}{}
-	for _, path := range reader.surfaces.logsBelow(reader.surfaces.logs(), reader.files.list) {
+	for _, path := range reader.surfaces.logsBelow(reader.surfaces.logs(), r.follow, reader.files.list) {
 		paths[path] = struct{}{}
 	}
+	r.dropGoneRefusals()
 	var changes []refChange
 	for path := range paths {
 		changes = append(changes, reader.changed(path)...)
@@ -383,7 +387,7 @@ func (r *repositoryRefs) compareUnwatched(ctx context.Context) {
 			}
 		}
 		for reader := range r.readers {
-			if !reader.files.complete() || slices.Contains(refused, reader.surfaces.logs()) {
+			if !reader.files.complete() || slices.ContainsFunc(refused, func(folder string) bool { return pathWithin(reader.surfaces.logs(), folder) }) {
 				r.followOwn(reader)
 				changes = append(changes, r.compareOwn(reader)...)
 			}

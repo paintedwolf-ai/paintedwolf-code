@@ -232,9 +232,14 @@ func (s refSurfaces) refAt(path string) []string {
 }
 
 // logsBelow lists the logs under one folder that say more than their ref.
-func (s refSurfaces) logsBelow(folder string, list func(string) ([]fs.DirEntry, bool)) []string {
-	entries, isFolder := list(folder)
-	if !isFolder {
+// follow receives each folder before list reads it, so a file that comes later
+// raises an event.
+func (s refSurfaces) logsBelow(folder string, follow func(string), list func(string) ([]fs.DirEntry, bool)) []string {
+	if isFolder(folder) {
+		follow(folder)
+	}
+	entries, dir := list(folder)
+	if !dir {
 		return []string{folder}
 	}
 	var files []string
@@ -243,7 +248,7 @@ func (s refSurfaces) logsBelow(folder string, list func(string) ([]fs.DirEntry, 
 		switch {
 		case s.repeatsRefs(path):
 		case entry.IsDir():
-			files = append(files, s.logsBelow(path, list)...)
+			files = append(files, s.logsBelow(path, follow, list)...)
 		default:
 			files = append(files, path)
 		}
