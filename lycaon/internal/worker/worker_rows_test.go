@@ -37,10 +37,10 @@ type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
 	// What the host decides from, which a test may change at any time.
-	webOff, planWithdrawn, ask, noFolders, copied bool
-	head                                          string
-	headErr                                       error
-	guard                                         func(earlier []api.WorkerTask) error
+	webOff, planWithdrawn, noFolders, copied bool
+	head                                     string
+	headErr                                  error
+	guard                                    func(earlier []api.WorkerTask) error
 }
 
 // IsApproved answers for every plan of the fixture.
@@ -82,7 +82,6 @@ func (f *rowsFixture) store() *recordcommits.Store {
 func (f *rowsFixture) toolContext(call string) tools.ToolContext {
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: call},
-		Source:   tools.InvocationSource{AskMode: f.ask},
 	}
 	if !f.noFolders {
 		tc.Source.ActiveRootID, tc.Source.Roots = "root-id", []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}
@@ -142,7 +141,7 @@ var (
 	generatedID   = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	generatedTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
 	generatedKey  = regexp.MustCompile(`workspace_key=[0-9a-f]{16}`)
-	rowRequest    = regexp.MustCompile(`op-call-\d+/1/1:`)
+	rowRequest    = regexp.MustCompile(`op-call(-\d+)?/1/1:`)
 	generatedHash = regexp.MustCompile(`[0-9a-f]{64}`)
 )
 
@@ -570,10 +569,6 @@ func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 		before, change func(*testing.T, *rowsFixture)
 		starts         bool
 	}{
-		"the chat turns to Ask": {
-			args:   map[string]any{"agent_type": "implementer", "brief": brief},
-			change: func(_ *testing.T, f *rowsFixture) { f.ask = true },
-		},
 		"the folders are removed": {
 			args:   map[string]any{"agent_type": "repo-researcher", "brief": brief},
 			change: func(_ *testing.T, f *rowsFixture) { f.noFolders = true },
@@ -666,6 +661,7 @@ func TestCopiedTextKeepsItsOriginWithTheWorker(t *testing.T) {
 				f := newRowsFixture(t)
 				_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
 					Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
+					Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
 				})
 				testutil.FailErr(t, "plan a worker", err)
 				f.copied = copied

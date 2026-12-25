@@ -168,6 +168,7 @@ func (p *programHost) inChat(t *testing.T, a ruledAttempt, rules string) ruledCa
 	s := p.withClient(t, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 		Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: a.calls, Args: a.args}}, FollowUpText: "Program finished.",
 	}}}), wire.CreateSessionRequest{}, rules)
+	s.coordinates(t)
 	s.h.SeedProgress(t, t.Context(), s.session)
 	testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
 	s.helper(t, a.tool != toolcontract.ToolWorkerCancel)

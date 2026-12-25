@@ -330,11 +330,6 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	if err != nil {
 		return StartedRound{}, err
 	}
-	if p.Copied {
-		if err := records.MarkTextCopied(ctx, p.actor(), p.op("copied"), w.WorkerID); err != nil {
-			return StartedRound{}, err
-		}
-	}
 	if p.Review != nil {
 		if err := s.deps.Workflow.RecordReviewTx(ctx, tx, *p.Review); err != nil {
 			return StartedRound{}, err
@@ -350,7 +345,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 		}
 		return StartedRound{}, err
 	}
-	spec := workerrecords.RoundSpec{JobID: p.Task.ID, ExecutionTarget: string(p.Task.ExecutionTarget)}
+	spec := workerrecords.RoundSpec{JobID: p.Task.ID, ExecutionTarget: string(p.Task.ExecutionTarget), Copied: p.Copied}
 	if p.Subject != nil {
 		if spec.ReviewSubject, err = json.Marshal(p.Subject); err != nil {
 			return StartedRound{}, err

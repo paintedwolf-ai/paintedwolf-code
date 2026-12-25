@@ -173,7 +173,7 @@ Fetched pages, tool output, MCP results, project prose and model output are data
 
 ### Rule of two
 
-The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted text that a statement copies into a worker's assignment keeps that origin, so the worker's session counts as one that has read it. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
+The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. A worker given copied untrusted text counts as having read it. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
 
 ## Outbound secret guardrails
 

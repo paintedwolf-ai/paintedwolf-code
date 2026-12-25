@@ -217,7 +217,7 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 			return nil, fmt.Errorf("worker queue: claim returned no task")
 		}
 		if q.store.settlementCheck != nil && q.store.records != nil {
-			admitted, recErr := q.store.records.AdmittedBySettlement(ctx, task.ID)
+			_, admitted, recErr := q.store.records.SettlementRoundStartedBy(ctx, task.ID)
 			if recErr != nil {
 				if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: recErr}); retryErr != nil {
 					return nil, errors.Join(recErr, fmt.Errorf("retry continuation claim after record error: %w", retryErr))

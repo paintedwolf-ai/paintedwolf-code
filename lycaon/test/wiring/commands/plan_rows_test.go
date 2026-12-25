@@ -50,6 +50,7 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := p.withClient(t, programModel(map[string]any{"command": c.program}), c.request, "")
+			s.coordinates(t)
 			if c.plan != nil {
 				s.h.SeedProgress(t, t.Context(), s.session)
 			}
@@ -79,6 +80,7 @@ func TestAPythonProgramEditsThePlanInOneCommit(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	s := &commandProgramSession{h: run.h, session: run.session}
+	s.coordinates(t)
 	before := s.plan(t)
 	results := runRecordSteps(t, run, recordScript(`import os, sqlite3
 con = sqlite3.connect(os.environ["db"] + "/records.db")

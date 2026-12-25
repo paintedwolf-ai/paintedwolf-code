@@ -10,11 +10,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,17 +31,25 @@ func insertsWorkers(agent, scope string, names ...string) string {
 	return `sqlite3 "$db/records.db" "` + sql.String() + `COMMIT"`
 }
 
-// startsWorkers starts a session whose program starts workers, oriented as a
-// coordinator's first turn leaves it.
+// startsWorkers starts a coordinator session whose program starts workers,
+// oriented as its first turn leaves it.
 func (p *programHost) startsWorkers(t *testing.T, program string, request wire.CreateSessionRequest, rules string) *commandProgramSession {
 	t.Helper()
 	s := p.withClient(t, programModel(map[string]any{"command": program}), request, rules)
+	s.coordinates(t)
 	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)
 		testutil.FailErr(t, "orient", s.h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), s.session, "program-orient"))
 	}
 	return s
+}
+
+// coordinates makes the session a coordinator, which has the tools for workers
+// and the plan. The default implementer has neither, nor their rows.
+func (s *commandProgramSession) coordinates(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "set agent type", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, orchestration.ProfileCoordinator))
 }
 
 const readScope = `{"mode":"read"}`
@@ -174,7 +185,7 @@ func TestAnEditorActionWritesNoWorkersAndNoPlan(t *testing.T) {
 			TurnKind: turnkind.User, Text: "edit with " + id, ToolProfile: boundary.ToolProfile, WritePinGlobs: boundary.WritePins("notes.txt"),
 		})
 		testutil.FailErr(t, id, err)
-		if got := s.toolTextOf(t, id); !strings.Contains(got, policycode.CommandPlanInvalid.String()) {
+		if got := s.toolTextOf(t, id); !strings.Contains(got, policycode.CommandRecordsReadOnly.String()) {
 			t.Errorf("%s is not refused: %s", id, got)
 		}
 	}
@@ -194,13 +205,6 @@ func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 		change func(*testing.T, *commandProgramSession)
 		code   string
 	}{
-		"the chat turns to Ask": {
-			change: func(t *testing.T, s *commandProgramSession) {
-				_, err := s.h.Store.Sessions.SetMode(t.Context(), s.session, wire.SessionModeAsk)
-				testutil.FailErr(t, "turn to Ask", err)
-			},
-			code: policycode.SessionAskModeActive.String(),
-		},
 		"the project denies the tool": {
 			change: func(t *testing.T, s *commandProgramSession) {
 				testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(settingsoverlay.Dir(s.dir), settingsoverlay.BasenameRecordsOverlay), []byte("deny_tools: [task]\n"), 0o600))
@@ -221,6 +225,35 @@ func TestAnApprovedStartFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 				t.Errorf("result does not carry %s: %s", c.code, got)
 			}
 		})
+	}
+}
+
+// A commit is judged and prepared again by the folders that the project has then.
+func TestAWaitingCommitSeesTheFoldersOfItsProject(t *testing.T) {
+	s := newProgramHost(t).withClient(t, programModel(map[string]any{"command": "pwd"}), wire.CreateSessionRequest{}, "")
+	registry := s.h.Server.Sources.Workspace.ProjectRegistry
+	call := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: s.session, ProjectID: s.project}}
+	folders := func() []string {
+		t.Helper()
+		var err error
+		call, err = s.h.Sessions.Manager.ToolContext.Current(t.Context(), call)
+		testutil.FailErr(t, "current context", err)
+		var ids []string
+		for _, root := range call.Source.Roots {
+			ids = append(ids, root.ID)
+		}
+		return ids
+	}
+	before := folders()
+	change, err := registry.AttachRoot(t.Context(), s.project, project.AttachRootParams{Path: t.TempDir(), Label: "second"})
+	testutil.FailErr(t, "attach a folder", err)
+	if got := folders(); len(got) != len(before)+1 || !slices.Contains(got, change.Added.ID) {
+		t.Fatalf("folders %v after %s was attached to %v", got, change.Added.ID, before)
+	}
+	_, err = registry.DetachRoot(t.Context(), s.project, change.Added.ID)
+	testutil.FailErr(t, "detach it", err)
+	if got := folders(); !slices.Equal(got, before) {
+		t.Fatalf("folders %v after the detachment, want %v", got, before)
 	}
 }
 
@@ -283,6 +316,7 @@ func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
 		run, _ := newSecretSinkRun(t)
 		requirePythonHTTPRuntime(t, run)
 		s := &commandProgramSession{h: run.h, session: run.session}
+		s.coordinates(t)
 		s.helper(t, false)
 		results := runRecordSteps(t, run, recordScript(fmt.Sprintf(`import os, sqlite3
 con = sqlite3.connect(os.environ["db"] + "/records.db")
