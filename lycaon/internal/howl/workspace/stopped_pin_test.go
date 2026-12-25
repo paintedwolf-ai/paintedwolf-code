@@ -135,7 +135,7 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 		"folder is missing":  {func(string) error { return nil }, os.ErrNotExist},
 		"file is not the chat's": {func(dir string) error {
 			return errors.Join(os.Mkdir(dir, 0o700), os.Mkdir(filepath.Join(dir, ledgerName), 0o700))
-		}, ErrUnavailable},
+		}, ErrUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "private")
@@ -150,7 +150,7 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
 			testutil.FailErr(t, "capture", openChat(t, d))
 			err := saveIn(t.Context(), d)
-			if !errors.Is(err, ErrUnavailable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
+			if !errors.Is(err, ErrUnreadable) || !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), ledgerName) {
 				t.Fatalf("save while the cause lasts = %v, want one that names the file and keeps %v", err, tc.cause)
 			}
 			if info, err := os.Lstat(filepath.Join(dir, ledgerName)); err == nil && info.IsDir() {

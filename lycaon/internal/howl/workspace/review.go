@@ -80,12 +80,21 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 			mode = "rw"
 		}
 		return d.useLedger(ctx, mode, func(db *sql.DB) error {
-			tx, err := db.BeginTx(ctx, nil)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// A canceled transaction is rolled back by a goroutine of database/sql,
+			// which the next ledger open can outrun. Roll back synchronously before
+			// releasing the turn; statements inside fn still observe ctx.
+			tx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = tx.Rollback() }()
 			if err := fn(tx); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			return tx.Commit()
