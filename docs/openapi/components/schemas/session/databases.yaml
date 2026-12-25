@@ -9,6 +9,14 @@ components:
         table: {type: string}
         effect: {x-go-type: "string", $ref: ../database-write-effect.generated.yaml#/components/schemas/DatabaseWriteEffect}
         existing_rows: {type: integer, format: int64}
+    DatabaseFileOutcome:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [path, result]
+      properties:
+        path: {type: string}
+        result: {x-go-type: "string", $ref: ../database-file-result.generated.yaml#/components/schemas/DatabaseFileResult}
     DatabasePlan:
       type: object
       x-go-generate: true
@@ -21,6 +29,10 @@ components:
         state: {x-go-type: "string", $ref: ../database-review-state.generated.yaml#/components/schemas/DatabaseReviewState}
         files: {type: integer}
         reason: {x-go-type: "string", $ref: ../database-review-reason.generated.yaml#/components/schemas/DatabaseReviewReason}
+        outcomes:
+          type: array
+          description: What became of each file, when some were not saved or it is not known whether they were.
+          items: {$ref: '#/components/schemas/DatabaseFileOutcome'}
         allowed_actions:
           type: array
           description: What this caller can do with the proposal now. The review route refuses anything else.

@@ -49,4 +49,4 @@ values:
   - id: no_publication
     comment: is a publication that saved no file.
   - id: inspect_source_ledger
-    comment: is a publication that saved some files, or that may have.
+    comment: is a publication whose result is not known for every file.

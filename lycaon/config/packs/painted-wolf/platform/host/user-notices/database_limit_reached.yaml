@@ -1,8 +1,8 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: Too large for a chat database
-message: This operation is larger than a chat database can handle.
-suggested_action: Choose fewer rows or a smaller file.
+title: Chat database limit reached
+message: This needs more room than this chat's databases have free.
+suggested_action: Try again when other work in this chat has finished, or choose fewer rows or a smaller file.
 scenarios:
   - id: default
     vars: {}

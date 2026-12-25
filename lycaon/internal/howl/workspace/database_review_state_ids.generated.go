@@ -17,8 +17,12 @@ const (
 	ReviewCanceled ReviewState = "canceled"
 	ReviewApplying ReviewState = "applying"
 	ReviewApplied  ReviewState = "applied"
-	// ReviewPartial is a publication that saved some files, or that may have.
+	// ReviewPartial is a publication that saved some of its files and not the
+	// others.
 	ReviewPartial ReviewState = "partial"
+	// ReviewUnconfirmed is a publication that may have saved more files than are
+	// known.
+	ReviewUnconfirmed ReviewState = "unconfirmed"
 	// ReviewFailed is a proposal that changed no file.
 	ReviewFailed ReviewState = "failed"
 	// ReviewAwaitingApproval is an SQL command that saved nothing and waits for a
@@ -38,6 +42,7 @@ var allReviewStateValues = []ReviewState{
 	ReviewApplying,
 	ReviewApplied,
 	ReviewPartial,
+	ReviewUnconfirmed,
 	ReviewFailed,
 	ReviewAwaitingApproval,
 	ReviewAuthorized,

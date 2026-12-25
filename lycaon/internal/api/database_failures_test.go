@@ -116,7 +116,7 @@ func databaseRequests(t *testing.T) (*workerHistoryTestEnv, []databaseRequest) {
 	approved.Mode, approved.Digest = "apply", restored.Digest
 	transfer := wire.InvestigationTransfer{Action: "copy", Owner: offer.Owner, RootID: root, OperationID: uuid.NewString(), Digest: offer.Digest, Adopt: offer.Adopt, Destination: "copied"}
 	check := transfer
-	check.Action = "check"
+	check.Action, check.OperationID = "check", uuid.NewString()
 	return e, []databaseRequest{
 		list, offers, restore,
 		archive("export", "inspect", "tasks", "", http.StatusOK),

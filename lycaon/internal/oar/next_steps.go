@@ -126,8 +126,12 @@ func rejectCopyOnlyFacts(ruleID, field, expr string) error {
 	if err != nil {
 		return err
 	}
+	passages, err := oarcopy.LoadPassages()
+	if err != nil {
+		return err
+	}
 	for _, name := range refs {
-		if slices.Contains(copyOnlyFacts, name) {
+		if _, passage := passages[name]; passage || slices.Contains(copyOnlyFacts, name) {
 			return fmt.Errorf("rule %s: %s reads %s, which only copy may bind", ruleID, field, name)
 		}
 	}

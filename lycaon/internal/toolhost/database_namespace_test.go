@@ -58,6 +58,10 @@ type namespaceFixture struct {
 	writableCtx        context.Context
 	readOnlyCtx        context.Context
 	latest             tools.ToolContext
+	// peer is the parent of the second folder.
+	peer string
+	// recordsFault is why the chat's records cannot be bound, if they cannot.
+	recordsFault error
 }
 
 // setMode switches the session mode and the profile's command effects with it.
@@ -84,7 +88,9 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	n := &namespaceFixture{}
 	home2 := t.TempDir()
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "django", f.Dir)
-	peer := t.TempDir()
+	n.peer = filepath.Join(t.TempDir(), "outer")
+	peer := filepath.Join(n.peer, "peer")
+	testutil.FailErr(t, "second folder", os.MkdirAll(peer, 0o700))
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "peer", peer)
 	_, err := f.Database.ExecContext(ctx, "UPDATE project_roots SET variable=label WHERE project_id=? AND kind!='outside'", testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "assign project variables", err)
@@ -114,6 +120,9 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 		tc.Source.AskMode = n.sess.Mode == api.SessionModeAsk
 		tc.Source.ReadOnly = tc.Source.AskMode
 		tc.Host.Databases, tc.Host.DatabaseFault = live.Host.Databases, live.Host.DatabaseFault
+		if n.recordsFault != nil {
+			tc.Host.BindRecords = func(context.Context, *tools.ToolContext) error { return n.recordsFault }
+		}
 		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
 		tc.Turn.TurnOfferedToolBindings = map[string]string{"command": "", "python": ""}
 		n.latest = *tc

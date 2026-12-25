@@ -216,11 +216,10 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		}
 		targets := bound.Operands().Values()
 		if len(targets) == 0 {
-			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "kill", "reason": "requires a session job"})
+			return nil, projectpaths.RefuseArguments(spec.Name, spec.Argv)
 		}
-		if _, _, err := jobSignal(signal); err != nil {
-			toolrejection.AsToolReject(err).Data["command"] = spec.Name
-			return nil, err
+		if _, _, ok := jobSignal(signal); !ok {
+			return nil, refuseSignal(spec.Name, spec.Argv, signal)
 		}
 		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
@@ -270,12 +269,7 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 	}
 	var pathErr *projectpaths.PathError
 	if errors.As(cause, &argvErr) {
-		code = argvErr.Code
-		data["word"], data["expected"] = argvErr.Word, argvErr.Expected
-		if code == policycode.CommandOperandInvalid {
-			data["operand_reason"] = string(projectpaths.OperandArguments)
-		}
-		data["source_start_byte"], data["source_end_byte"], data["source_line"], data["source_column"] = argvErr.Span.StartByte, argvErr.Span.EndByte, argvErr.Span.Line, argvErr.Span.Column
+		code, data = argvErr.Code, projectpaths.ArgvFacts(argvErr, spec)
 	} else if owner := toolrejection.AsToolReject(cause); owner != nil {
 		// An owner's own operand rule keeps its code and facts.
 		code = owner.Code

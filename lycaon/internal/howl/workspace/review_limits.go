@@ -110,7 +110,7 @@ func (r *Reviews) Close() {
 // proposalWire binds the original ready proposal, regardless of later
 // disposition or journal updates. Normalize only this value copy.
 func (item Review) proposalWire() ([]byte, error) {
-	item.Digest, item.State, item.Reason, item.JournalIDs = "", ReviewReady, "", nil
+	item.Digest, item.State, item.Reason, item.JournalIDs, item.Results = "", ReviewReady, "", nil, nil
 	return json.Marshal(item)
 }
 
@@ -126,6 +126,9 @@ func (r *Reviews) decode(b []byte, id string, state ReviewState) (Review, error)
 		}
 	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != ReviewPending && state != ReviewRefused && state != ReviewFailed {
 		return Review{}, corrupt("invalid saved proposal")
+	}
+	if len(item.Results) != 0 && len(item.Results) != len(item.Bases) {
+		return Review{}, corrupt("invalid publication results")
 	}
 	item.State = state
 	return item, nil

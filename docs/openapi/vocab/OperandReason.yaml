@@ -1,14 +1,16 @@
-# OperandReason: why a path operand of a command was refused.
+# OperandReason: why an operand of a command was refused.
 name: OperandReason
 go_package: lycaon/internal/tools/projectpaths
 go_type: OperandReason
 go_const_prefix: Operand
-description: Why a path operand could not be used. A refusal about folders or databases has its own code.
+description: Why an operand could not be used. A refusal about folders or databases has its own code.
 tool_schemas:
   - lycaon/config/packs/painted-wolf/platform/policy/COMMAND_OPERAND_INVALID.yaml
 values:
   - id: arguments
-    comment: is a path command whose arguments do not fit its form.
+    comment: is a command whose arguments do not fit its form.
+  - id: expected
+    comment: is a word in place of something else, which the refusal names.
   - id: empty_or_nul
     go: EmptyOrNUL
   - id: not_utf8

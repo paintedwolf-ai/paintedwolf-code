@@ -13,6 +13,7 @@ components:
         - applying
         - applied
         - partial
+        - unconfirmed
         - failed
         - awaiting_approval
         - authorized
