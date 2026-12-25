@@ -545,11 +545,11 @@ func projectReviewBindingSubject(ctx context.Context, binding reviewcoverage.Bin
 }
 
 // resolveReviewPathRoot binds a review fact path to its root. Only workers write
-// labels: a fact of scans alone has none. A bare path belongs to the one root all
-// of folders name, or to none.
+// labels, so a path that a scan names has none. A bare path belongs to the one
+// root all of folders name, or to none.
 func resolveReviewPathRoot(fact reviewcoverage.Fact, raw string, folders []string, roots []projectroot.RootRef) (rootID, rel string) {
 	bind := projectroot.BindRecordedPath
-	if len(fact.Scans) > 0 && len(fact.Tasks) == 0 {
+	if len(fact.Scans) > 0 {
 		bind = projectroot.BindUnlabeledPath
 	}
 	rootID, rel, bare := bind(roots, raw)

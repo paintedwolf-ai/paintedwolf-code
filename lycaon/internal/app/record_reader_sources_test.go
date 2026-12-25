@@ -349,6 +349,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 					{ID: "ob-scan-denied", Kind: "source_changed", Paths: []string{"denied.go"}, Scans: []string{"scan-vis"}},
 					{ID: "ob-scan-gone", Kind: "source_changed", Paths: []string{"gone.go"}, Scans: []string{"scan-gone"}},
 					{ID: "ob-scan-at", Kind: "source_changed", Paths: []string{"@types/a.d.ts"}, Scans: []string{"scan-vis"}},
+					{ID: "ob-scan-task", Kind: "source_changed", Paths: []string{"@types/a.d.ts"}, Tasks: []string{"task-vis"}, Scans: []string{"scan-vis"}},
 					{ID: "ob-scan-label", Kind: "source_changed", Paths: []string{"@vis/closed.go"}, Scans: []string{"scan-hid"}},
 					{ID: "ob-scan-labels", Kind: "source_changed", Paths: []string{"@vis/half-open.go"}, Scans: []string{"scan-vis", "scan-hid"}},
 					{ID: "ob-scan-folder", Kind: "source_changed", Paths: []string{"."}, Scans: []string{"scan-vis"}},
@@ -449,7 +450,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 			t.Fatalf("path without a recorded folder missing: %s in %s", folderless, *s.Facts)
 		}
 	}
-	for id, path := range map[string]string{"ob-scan-vis": "scanned.go", "ob-scan-at": "@types/a.d.ts", "ob-scan-folder": "."} {
+	for id, path := range map[string]string{"ob-scan-vis": "scanned.go", "ob-scan-at": "@types/a.d.ts", "ob-scan-task": "@types/a.d.ts", "ob-scan-folder": "."} {
 		if want := fmt.Sprintf(`{"id":%q,"kind":"source_changed","root_id":"root-vis","path":%q}`, id, path); !strings.Contains(*s.Facts, want) {
 			t.Errorf("path of a scan without its folder: want %s in %s", want, *s.Facts)
 		}
