@@ -570,6 +570,9 @@ var surveyTools = []invariants.Invariant{{
 	// the one place the prune policy applies.
 	Name:    "survey-walks-use-the-shared-primitive",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "SurveyWalk")},
+	Exempt: []invariants.Exemption{{
+		Key: "internal/workspace/held_work.go:holdsFiles", Reason: "asks whether a tree about to be deleted holds any file; what a survey prunes would be deleted unseen",
+	}},
 	Check: func(r *invariants.Run) {
 		walkDirTargets := []invariants.Identity{
 			{Pkg: "path/filepath", Name: "WalkDir"},
@@ -580,7 +583,9 @@ var surveyTools = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+				if !r.Exempt(f.Site(ref.Pos)) {
+					r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+				}
 			}, walkDirTargets...)
 		}
 	},
