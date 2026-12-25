@@ -97,7 +97,7 @@ func TestAskUserComparePreference(t *testing.T) {
 	}
 
 	got := takeAnswer(t, fx.wfMgr, fx.repositories, fx.sess.ID, "call_compare")
-	if got.Response != "B" || got.Purpose != "compare" || len(got.Choices) != 1 || got.Choices[0] != "B" {
+	if got.Response != "B — tighter spacing" || got.Purpose != "compare" || len(got.Choices) != 1 || got.Choices[0] != "B" {
 		t.Fatalf("answered body = %+v", got)
 	}
 }

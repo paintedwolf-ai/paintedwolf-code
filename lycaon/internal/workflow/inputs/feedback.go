@@ -289,7 +289,7 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 		pending.State = runstate.CoordinatorAskAnswered
 		pending.AnswerType = rt
 		pending.Choices = append([]string(nil), cleaned...)
-		pending.Response = strings.Join(cleaned, ", ")
+		pending.Response = runstate.ComposeChoiceAnswer(cleaned, comment)
 		pending.ResolvedBy, pending.ResolvedByPersonID = "user", answererID
 		now := time.Now().UTC()
 		pending.AnsweredAt = &now
@@ -303,11 +303,10 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 	if stamped == nil {
 		return nil, runstate.ErrNotFound
 	}
-	choiceAnswer := strings.Join(cleaned, ", ")
 	actionoutcome.MarkAskAnswer(ctx)
 	m.Cards.answered.add(sessionID, ask)
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, runstate.ComposeChoiceAnswer(cleaned, comment), answererID)
-	return m.advanceAfterFeedback(ctx, stamped, phaseID, choiceAnswer)
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, ask.Response, answererID)
+	return m.advanceAfterFeedback(ctx, stamped, phaseID, ask.Response)
 }
 func (m *Feedback) advanceAfterFeedback(ctx context.Context, run *api.WorkflowRun, phaseID, response string) (*api.WorkflowRun, error) {
 	m.NotifyResolved(ctx, run.SessionID, run.ID, phaseID, response)
