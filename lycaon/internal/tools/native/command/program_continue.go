@@ -204,7 +204,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.settlement.releaseFeedback != nil {
 		settled.ReleaseNotices = e.releaseNotices
 	}
-	settled.ProgramStop.Code = outcome.StopCode
+	settled.ProgramStop.Code, settled.ProgramStop.Unstarted = outcome.StopCode, e.settlement.unstarted
 	if refusal := outcome.Refusal; refusal != nil {
 		settled.ProgramStop.Code, settled.ProgramStop.Feedback = refusal.Code, refusal.Feedback
 	}

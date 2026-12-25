@@ -2,6 +2,7 @@ package commandsurface_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -61,5 +62,25 @@ echo {$(echo brace),plain}
 	}
 	if got := commandsurface.ExecutionLocations(nil); len(got) != 0 {
 		t.Fatalf("empty program locations = %v", got)
+	}
+}
+
+// TestLocationsPointIntoTheSource holds over texts inside texts as well: the
+// line and column of a location are those of its first byte.
+func TestLocationsPointIntoTheSource(t *testing.T) {
+	source := "echo one\ntrap 'echo two; echo three\n  echo $(echo four)' EXIT\ntrap \"trap 'echo five; echo six' 0\" 0\ntrap \"echo \\\"seven\\\"; echo eight\" 0\n"
+	texts := map[string]bool{}
+	for _, location := range commandsurface.ExecutionLocations(parseProgram(t, source).Statements) {
+		span := location.Span
+		before := source[:span.StartByte]
+		if line, column := 1+strings.Count(before, "\n"), span.StartByte-strings.LastIndex(before, "\n"); span.Line != line || span.Column != column {
+			t.Errorf("%q is placed at %d:%d, want %d:%d", source[span.StartByte:span.EndByte], span.Line, span.Column, line, column)
+		}
+		texts[source[span.StartByte:span.EndByte]] = true
+	}
+	for _, want := range []string{"echo two;", "echo three", "echo four", "echo five;", "echo six", `"echo \"seven\"; echo eight"`} {
+		if !texts[want] {
+			t.Errorf("no location for %q in %v", want, texts)
+		}
 	}
 }

@@ -168,7 +168,8 @@
             "init_git": true,
             "phase": "phase",
             "recovery_code": "recovery_code",
-            "updated_at": "2026-01-02T03:04:05Z"
+            "updated_at": "2026-01-02T03:04:05Z",
+            "waiting_for": "waiting_for"
           },
           "roots": [
             {
@@ -237,7 +238,8 @@
               "init_git": true,
               "phase": "phase",
               "recovery_code": "recovery_code",
-              "updated_at": "2026-01-02T03:04:05Z"
+              "updated_at": "2026-01-02T03:04:05Z",
+              "waiting_for": "waiting_for"
             },
             "roots": [
               {
@@ -284,7 +286,8 @@
                 "init_git": true,
                 "phase": "phase",
                 "recovery_code": "recovery_code",
-                "updated_at": "2026-01-02T03:04:05Z"
+                "updated_at": "2026-01-02T03:04:05Z",
+                "waiting_for": "waiting_for"
               },
               "roots": [
                 {

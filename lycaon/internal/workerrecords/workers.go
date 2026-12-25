@@ -376,10 +376,10 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 	})
 }
 
-// Withdraw closes a planned worker that is no longer wanted and reports whether
-// it did: a worker somebody else closed first is already gone.
-func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID string) (bool, error) {
-	_, err := s.Close(ctx, actor, op, workerID, CloseWithdrawn)
+// CloseIfOpen closes a worker that is no longer wanted and reports whether it
+// did: a worker somebody else closed first is already gone.
+func (s *Store) CloseIfOpen(ctx context.Context, actor Actor, op Op, workerID, reason string) (bool, error) {
+	_, err := s.Close(ctx, actor, op, workerID, reason)
 	if errors.Is(err, ErrWorkerClosed) {
 		return false, nil
 	}

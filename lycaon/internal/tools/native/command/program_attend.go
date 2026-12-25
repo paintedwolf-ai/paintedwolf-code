@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -80,6 +81,7 @@ type programSettlement struct {
 	// while a job of the program runs.
 	foreground      api.CommandProgramState
 	comparison      bool
+	unstarted       bgprocess.UnstartedStatements
 	releaseFeedback func()
 }
 
@@ -501,7 +503,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
 	}
-	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
+	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
+	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
+	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
 		return programSettlement{}, errors.Join(feedbackErr, settleErr)
@@ -548,7 +552,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		delayed.onOutcome(ctx, outcome)
 	}
 	settlement := programSettlement{
-		outcome: outcome, foreground: foregroundSettlement(run, result, evaluated, false).State,
+		outcome: outcome, unstarted: unstarted, foreground: foregroundSettlement(run, result, evaluated, false).State,
 		comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication,
 	}
 	if refusal != nil {
