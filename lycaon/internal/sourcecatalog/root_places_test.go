@@ -134,7 +134,8 @@ func TestSymlinkedRootInvalidationMatchesInMemoryAndRenewsOnRelease(t *testing.T
 
 	realBCanon, err := filepath.EvalSymlinks(realB)
 	testutil.FailErr(t, "eval realB", err)
-	if got := catalog.Trees.places.register(linkPath); got != filepath.Clean(realBCanon) {
+	catalog.Trees.places.register(linkPath)
+	if got := catalog.Trees.places.lookup(linkPath); got != filepath.Clean(realBCanon) {
 		t.Fatalf("renewed physical place = %q, want %q", got, filepath.Clean(realBCanon))
 	}
 }

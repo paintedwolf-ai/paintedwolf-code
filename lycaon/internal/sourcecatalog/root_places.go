@@ -42,15 +42,15 @@ func (p *rootPlaces) resolvePath(cleaned string) string {
 
 // register resolves rootPath once outside store locks and records its physical
 // directory. Callers must not hold TreeStores.mu, Catalog.mu, or fileMu.
-func (p *rootPlaces) register(rootPath string) string {
+func (p *rootPlaces) register(rootPath string) {
 	cleaned := cleanAbs(rootPath)
 	if cleaned == "" || p == nil {
-		return cleaned
+		return
 	}
 	p.mu.RLock()
-	if phys, ok := p.byPath[cleaned]; ok {
+	if _, ok := p.byPath[cleaned]; ok {
 		p.mu.RUnlock()
-		return phys
+		return
 	}
 	p.mu.RUnlock()
 
@@ -62,7 +62,6 @@ func (p *rootPlaces) register(rootPath string) string {
 	}
 	p.byPath[cleaned] = phys
 	p.mu.Unlock()
-	return phys
 }
 
 func (p *rootPlaces) registerRoot(root Root) {
@@ -86,10 +85,10 @@ func (p *rootPlaces) registerRoots(roots []Root) {
 
 // refresh re-resolves rootPath outside store locks and updates the cached
 // physical directory.
-func (p *rootPlaces) refresh(rootPath string) string {
+func (p *rootPlaces) refresh(rootPath string) {
 	cleaned := cleanAbs(rootPath)
 	if cleaned == "" || p == nil {
-		return cleaned
+		return
 	}
 	phys := p.resolvePath(cleaned)
 	p.mu.Lock()
@@ -98,7 +97,6 @@ func (p *rootPlaces) refresh(rootPath string) string {
 	}
 	p.byPath[cleaned] = phys
 	p.mu.Unlock()
-	return phys
 }
 
 // lookup returns the registered physical directory for rootPath, or its cleaned
