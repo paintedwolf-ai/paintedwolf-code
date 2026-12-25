@@ -214,15 +214,19 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 
 // A known change that has not reached the catalog leaves every list below the
 // watched root unsettled, whatever is rebuilt or delivered in the meantime.
+// Its delivery ends that, also when the change was undone before.
 func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		within         string
 		otherDelivered bool
+		undone         bool
 	}{
 		{name: "whole_root"},
 		{name: "whole_root_after_another_change", otherDelivered: true},
+		{name: "whole_root_change_undone", undone: true},
 		{name: "subfolder", within: "dir"},
+		{name: "subfolder_change_undone", within: "dir", undone: true},
 		{name: "subfolder_after_another_change", within: "dir", otherDelivered: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,6 +262,14 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 				if settled {
 					t.Fatal("the list counts as current while a known change is under way")
 				}
+				observed, err := catalog.Observe(t.Context(), "p", []Root{root})
+				testutil.FailErr(t, "observe while the change is under way", err)
+				if !observed.Moving {
+					t.Fatal("the served list does not say that a change overtook it")
+				}
+			}
+			if tc.undone {
+				testutil.FailErr(t, "undo the change", os.Remove(filepath.Join(project.Path, "dir/late.txt")))
 			}
 
 			deliver()
@@ -265,8 +277,8 @@ func TestChangeUnderWayLeavesListsUnsettled(t *testing.T) {
 			if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{root}); !settled {
 				t.Fatal("the list stays unsettled after the delivery")
 			}
-			if !slices.ContainsFunc(current.Entries, func(entry Entry) bool { return entry.Path == late }) {
-				t.Fatalf("list after the delivery lacks %s: %v", late, current.Entries)
+			if listed := slices.ContainsFunc(current.Entries, func(entry Entry) bool { return entry.Path == late }); listed == tc.undone {
+				t.Fatalf("list after the delivery has %s: %t, want %t", late, listed, !tc.undone)
 			}
 		})
 	}
