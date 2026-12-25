@@ -53,10 +53,10 @@ func TestAnswerToAWorkflowReachesTheNextModelRequest(t *testing.T) {
 			}))
 			h := BuildForTest(t, WithLLMClient(recorder))
 			phase := cell.phase
-			phase.ID, phase.Next, phase.AdvanceWhenGateMet = "ask", "work", api.AdvanceWhenGateMetAuto
+			phase.ID, phase.ActivityLabel, phase.Next, phase.AdvanceWhenGateMet = "ask", "Asking", "work", api.AdvanceWhenGateMetAuto
 			h.RegisterManifest(workflowdef.FinalizeManifest(workflowdef.Manifest{
 				ID: "asks-first", Version: "1.0.0", Request: cell.request,
-				PhaseDefs: []workflowdef.PhaseDef{phase, {ID: "work", CompleteWhen: "orchestration_complete", Terminal: true}},
+				PhaseDefs: []workflowdef.PhaseDef{phase, {ID: "work", ActivityLabel: "Working", CompleteWhen: "orchestration_complete", Terminal: true}},
 			}))
 			ctx := h.OwnerCtx(t, t.Context())
 			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
