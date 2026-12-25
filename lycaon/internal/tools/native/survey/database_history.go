@@ -104,12 +104,17 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		return true
 	}
 	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name string, raw []byte) error {
-		if _, dup := b.base.files[name]; dup || len(files) >= graph.MaxFiles {
+		if len(files) >= graph.MaxFiles {
 			return graph.ErrLimit
 		}
-		text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
-		if err != nil || len(text) > graph.MaxFileBytes {
-			return graph.ErrLimit
+		if _, dup := b.base.files[name]; dup {
+			partial = true
+			return nil
+		}
+		text, readable := historyText(raw)
+		if !readable {
+			partial = true
+			return nil
 		}
 		release, err := v.Memory.ReserveProgramState(ctx, int64(len(text)))
 		if err != nil {
@@ -119,11 +124,17 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		b.base.files[name] = databaseCapture{file, text, release}
 		files = append(files, file)
 		return nil
-	})
+	}, func(string) { partial = true })
 	return b.base.remember(ctx, files, partial || err != nil)
 }
 
 // Path lookup must use the historical inventory, including for new files.
+// historyText is the text of a saved file, or false when it cannot be compared.
+func historyText(raw []byte) (string, bool) {
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
+	return text, err == nil && len(text) <= graph.MaxFileBytes
+}
+
 func (b *historyView) FilesAt(ctx context.Context, path string) ([]graph.File, error) {
 	files, err := b.Files(ctx)
 	for _, f := range files {

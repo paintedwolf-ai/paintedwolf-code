@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 cc4dad32fc70dab93eb6dede313d411664f2540f2c6d9e0f544d6eea735285f3
+DDL SHA-256 4ee30568bb407b72d18eb3c15a0de18ceb132863de658a78bdd453729c94843a
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -264,13 +264,19 @@ CREATE TABLE changed_values(change_id TEXT NOT NULL, value_id TEXT NOT NULL, rol
 ## rename_requests
 
 ```sql
-CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL);
+CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL, preview INTEGER NOT NULL DEFAULT 0);
 ```
 
 ## retarget_requests
 
 ```sql
-CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
+CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL, preview INTEGER NOT NULL DEFAULT 0);
+```
+
+## apply_requests
+
+```sql
+CREATE TABLE apply_requests(plan_id TEXT NOT NULL, digest TEXT NOT NULL);
 ```
 
 ## git_commits
@@ -414,7 +420,7 @@ CREATE TABLE edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, oper
 ## catalog.edit_plans
 
 ```sql
-CREATE TABLE edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
+CREATE TABLE edit_plans(plan_id TEXT NOT NULL, request_id TEXT NOT NULL, target_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT, PRIMARY KEY(plan_id,target_id));
 ```
 
 ## catalog.edit_hunks

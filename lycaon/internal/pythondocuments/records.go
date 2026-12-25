@@ -62,10 +62,11 @@ type PublicationRecord struct {
 	CommittedRevision *DocumentRevision               `json:"committed_revision,omitempty"`
 	BytesWritten      int64                           `json:"bytes_written,omitempty"`
 	Conflict          *pythonruntime.RevisionConflict `json:"conflict,omitempty"`
-	PartialFailure    bool                            `json:"partial_failure,omitempty"`
-	WriteOriginFrame  *pythonruntime.DeclaredFrame    `json:"write_origin_frame,omitempty"`
-	FlushCloseFrame   *pythonruntime.DeclaredFrame    `json:"flush_close_frame,omitempty"`
-	RecordedAt        time.Time                       `json:"recorded_at"`
+	// PartialFailure marks a change of which only a part was made.
+	PartialFailure   bool                         `json:"partial_failure,omitempty"`
+	WriteOriginFrame *pythonruntime.DeclaredFrame `json:"write_origin_frame,omitempty"`
+	FlushCloseFrame  *pythonruntime.DeclaredFrame `json:"flush_close_frame,omitempty"`
+	RecordedAt       time.Time                    `json:"recorded_at"`
 }
 
 // EvidenceSink receives structured document read, overlay, and publication

@@ -1369,6 +1369,10 @@ components:
       $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabase
     DatabaseImpact:
       $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseImpact
+    DatabaseReviewSampleTable:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseReviewSampleTable
+    DatabaseStagedReview:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseStagedReview
     DatabasePlan:
       $ref: components/schemas/session/databases.yaml#/components/schemas/DatabasePlan
     DatabaseReviewRequest:

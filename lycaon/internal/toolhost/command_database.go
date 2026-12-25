@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,21 @@ import (
 )
 
 type databaseRelease func() error
+
+// commandBroker reads an attached database's name as the command reads its
+// own operand, so every spelling of one database reaches the same entry.
+type commandBroker struct {
+	shell.Broker
+	paths *projectpaths.ProgramPaths
+}
+
+func (b commandBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	path, _, err := projectpaths.DatabaseOperand(b.paths, operand)
+	if err != nil {
+		return nil, err
+	}
+	return b.Broker.Open(ctx, path, readonly)
+}
 
 func (f databaseRelease) Close() error { return f() }
 
@@ -96,17 +112,15 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 		return "", false
 	}
 	tc := root.ToolContext()
-	effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
-	if err != nil {
+	if _, err := boundary.CommandEffects(ctx, tc.ProfileID()); err != nil {
 		return "", false
 	}
-	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{})
 	if !ok {
 		return "", false
 	}
 	recordsScoped := reach.CommandScope == recordrelations.CommandScopeRecords
-	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !databaseWrites(ctx, boundary, tc))
 }
 
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState) command.NativeOperation {
@@ -206,8 +220,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
 					origin.MessageID = parent.MessageID
 				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
-				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
+				// Where evidence was incomplete, output stopped or a partial
+				// change committed, one typed line per statement.
+				var evidence strings.Builder
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: &evidence, Broker: commandBroker{Broker: broker, paths: paths}, Budget: budget, OperationID: execution, CopyState: copyState}
+				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly, "command")
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
@@ -272,6 +289,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						return outcome, renderErr
 					}
 					// Do not relay diagnostic text from saved or revoked inputs.
+					if _, err := io.WriteString(streams.Error, evidence.String()); err != nil {
+						return outcome, err
+					}
 					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
 				}
 				noteLimitedFiles(tc.Effects.DatabaseLimits, result)

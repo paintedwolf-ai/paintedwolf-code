@@ -558,7 +558,7 @@ type InvocationEffects struct {
 	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
 	ReportTerminalStop func(*toolrejection.ToolReject)
 	// CheckMutationProgress admits a reached project file creation or edit.
-	// Command programs install this at their native write boundary.
+	// Command programs install it; ReviewFileChanges calls it.
 	CheckMutationProgress func(context.Context, string, string) error
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)

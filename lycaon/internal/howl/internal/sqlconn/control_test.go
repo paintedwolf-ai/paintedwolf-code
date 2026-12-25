@@ -225,6 +225,14 @@ func TestMeterStopsAtItsDeadline(t *testing.T) {
 		if waited := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || waited != StatementDeadline {
 			t.Fatalf("stopped after %v with %v, want %v after %v", waited, err, context.DeadlineExceeded, StatementDeadline)
 		}
+		// A limit reached after the commit does not turn it into a failure.
+		testutil.FailErr(t, "work that finished before the deadline", Meter(t.Context(), c, StatementDeadline, func(ctx context.Context) error {
+			if _, err := c.ExecContext(ctx, "CREATE TABLE committed(n)"); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return nil
+		}))
 		checkUnmetered(t, c)
 	})
 }

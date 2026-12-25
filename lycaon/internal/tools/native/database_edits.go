@@ -155,7 +155,7 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 		if len(previews) != 1 || previews[0].Before.ID != doc.ID || previews[0].Before.Revision != d.pin.DocumentRevision {
 			return workspace.ErrStale
 		}
-		d.change = editorFileChange(tc, d.path, previews[0])
+		d.change = editorFileChange(tc, documentEditTarget(d.path), previews[0])
 		return nil
 	}
 	if d.original.Disk == nil {

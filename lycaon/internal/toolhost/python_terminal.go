@@ -1,21 +1,100 @@
 package toolhost
 
 import (
+	"errors"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+// refusedPythonFileChange returns the refusal of a file change that ended the
+// program's settlement before anything was saved.
+func refusedPythonFileChange(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
+	if resp.Settlement == nil || (programChanges{databases: resp.Databases, files: resp.Settlement}).saved() > 0 {
+		return nil
+	}
+	var refused *toolrejection.ChangeRefused
+	if !errors.As(resp.Settlement.PartialFailure, &refused) {
+		return nil
+	}
+	reject := toolrejection.AsToolReject(refused.Err)
+	if reject == nil {
+		return nil
+	}
+	out := *reject
+	out.Data = maps.Clone(reject.Data)
+	if out.Data == nil {
+		out.Data = map[string]any{}
+	}
+	out.Data["tool"] = "python"
+	return &out
+}
+
+// pythonTerminalRejectionForTurn answers for a program that did not end well,
+// with what it changed all the same. A refusal that the program saw as an
+// exception is not the cause of what it did next, except for a refused copy.
+func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) *toolrejection.ToolReject {
+	if resp == nil {
+		return nil
+	}
+	var reject *toolrejection.ToolReject
+	if resp.CopyRefused != nil {
+		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
+		reject.Data["program_effects_final"] = true
+	} else if reject = pythonRunRejection(resp, tc); reject == nil {
+		return nil
+	}
+	if reject.Code == policycode.PythonDatabaseProtected {
+		reject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+	}
+	completed, uncertain := pythonEffects(resp)
+	reject.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)
+	reject.Data["program_executed_children"] = int64(1)
+	reject.Data["program_completed_effects"] = completed
+	reject.Data["program_uncertain_effects"] = uncertain
+	return reject
+}
+
+// pythonEffects counts what a program changed outside itself: files, databases,
+// requests that were answered, and its shared temporary folder.
+func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int64) {
+	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
+	completed, uncertain = changes.saved()+changes.held(), changes.unresolved()
+	if resp.AdmissionEvidence != nil {
+		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
+			if request.EffectCertainty == toolcontract.EffectCompleted {
+				completed++
+			} else if request.Uncertain() {
+				uncertain++
+			}
+		}
+	}
+	if resp.SharedTempChanged {
+		completed++
+	}
+	return completed, uncertain
+}
 
 // The receipt is already finalized. Use the host's typed stop and settled facts
 // without interpreting the guest's output or exit status.
-func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
+func pythonRunRejection(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
+	if resp.Stop == nil {
+		if refusal := refusedPythonFileChange(resp); refusal != nil {
+			return refusal
+		}
+		return PythonChangesStop(resp.Databases, resp.Settlement)
+	}
 	stop := resp.Stop
 	data := map[string]any{
 		"tool": "python", "python_guest": true, "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
@@ -39,20 +118,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	if stop.SecretRequestPosition != "" {
 		data["secret_request_position"] = stop.SecretRequestPosition
 	}
-	completedEffects := 0
-	if receipts := resp.AdmissionEvidence; receipts != nil {
-		for _, request := range receipts.HTTPRecords() {
-			if request.Status != 0 && request.Error == "" && !request.PartialFailure {
-				completedEffects++
-			}
-		}
-	}
 	if record := stoppedPythonAdmission(resp); record.OperationID != "" {
 		data["stopped_operation"] = record.Operation
 		data["python_http_request"] = record.Family == pythonruntime.EffectHTTP
 	}
 	if settlement := resp.Settlement; settlement != nil {
-		completedEffects += len(settlement.Published)
 		if stop.Code == policycode.CommandRevisionConflict && len(settlement.Conflicts) > 0 {
 			conflict := settlement.Conflicts[0]
 			data["stopped_operation"] = "workspace publication"
@@ -62,7 +132,6 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 			data["revision_change_observed"] = true
 		}
 	}
-	data["prior_completed_effects"] = completedEffects
 	code := stop.Code
 	if stop.Code == policycode.CommandEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&

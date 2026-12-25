@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 
@@ -72,8 +71,6 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 //  1. Untrusted marks survive closing the first connection and opening a second.
 //  2. Final-delivery secret screening redacts synthetic secrets from guest stdout.
 //  3. Unmarked controls (trusted column only, clean row) do not mark untrusted.
-//  4. A latched copy refusal surfaces typed facts (Relations, Target, StopCode)
-//     even when the Python guest catches the exception and exits 0.
 func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 	image, err := DiscoverImageDir()
 	if err != nil {
@@ -85,7 +82,7 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 
 	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	rootDir := t.TempDir()
-	runGuest := func(code string, cs *shell.CopyState) *ToolResponse {
+	runGuest := func(code string) *ToolResponse {
 		t.Helper()
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		broker := &guestCopyBroker{readers: guestCopyReaders(syntheticSecret)}
@@ -100,9 +97,8 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Roots:     map[string]string{"records.db": "records.db"},
 					Broker:    broker,
 					Budget:    p,
-					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 					Refusal:   func(err error) string { return string(shell.Kind(err)) },
-					CopyState: cs,
 				}, nil
 			}},
 		})
@@ -123,7 +119,7 @@ clean = c2.execute("SELECT text FROM observation_lines WHERE handle_id='local#1'
 c2.close()
 print("OUT:", rows[0][0], "|", clean[0][0])
 `
-	resp := runGuest(closedFirstConn, nil)
+	resp := runGuest(closedFirstConn)
 	if resp.ExitCode != 0 || !resp.CleanCompletion {
 		t.Fatalf("closed-first-conn guest failed: exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
 	}
@@ -143,7 +139,7 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
     print(c.execute("SELECT handle_id FROM observations WHERE handle_id='web#1'").fetchone()[0])
 `
-	respCleanCol := runGuest(trustedColOnly, nil)
+	respCleanCol := runGuest(trustedColOnly)
 	if respCleanCol.ExitCode != 0 || respCleanCol.Untrusted {
 		t.Fatalf("trusted-column-only control: exit=%d untrusted=%v stderr=%q", respCleanCol.ExitCode, respCleanCol.Untrusted, respCleanCol.Stderr)
 	}
@@ -154,49 +150,9 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
     print(c.execute("SELECT text FROM observation_lines WHERE handle_id='local#1'").fetchone()[0])
 `
-	respCleanRow := runGuest(cleanRow, nil)
+	respCleanRow := runGuest(cleanRow)
 	if respCleanRow.ExitCode != 0 || respCleanRow.Untrusted {
 		t.Fatalf("clean-row control: exit=%d untrusted=%v stderr=%q", respCleanRow.ExitCode, respCleanRow.Untrusted, respCleanRow.Stderr)
-	}
-
-	// 4. Guest refusal projection: after the guest reads non-persistable messages
-	// into the shared CopyState, a latched refusal surfaces CleanCompletion=false,
-	// CopyRefused{Relations:[messages], Target:notes}, and StopRecordsCopyRefused
-	// even if the guest exits 0. Single-invocation real writable connection +
-	// caught refusal + independent next invocation remains joint PW02–03 evidence
-	// once OpenStaged composes on the writable guest path.
-	cs := shell.NewCopyState()
-	caughtCopy := `import os, sqlite3
-from pathlib import Path
-with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
-    _ = c.execute("SELECT body FROM messages").fetchall()
-    try:
-        c.execute("CREATE TABLE forbidden(x TEXT)")
-    except sqlite3.Error:
-        print("caught")
-`
-	// Pre-register a host check simulating the writable connection sharing CopyState:
-	// reading messages in the guest populates cs.nonPersistable; checking a persistent
-	// write target on cs latches refusal with exact typed facts.
-	respRead := runGuest(caughtCopy, cs)
-	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") {
-		t.Fatalf("guest messages read: exit=%d stdout=%q", respRead.ExitCode, respRead.Stdout)
-	}
-	if err := cs.CheckWrite("notes", nil); err == nil {
-		t.Fatal("expected shared CopyState to refuse persistent write after guest read messages")
-	}
-	// Re-enter guest with latched refusal: even if guest exits 0, ToolResponse
-	// must report CleanCompletion=false, CopyRefused{Relations:[messages], Target:notes},
-	// and StopRecordsCopyRefused.
-	respRefused := runGuest(`print("exited-zero-after-refusal")`, cs)
-	if respRefused.CleanCompletion {
-		t.Fatal("expected CleanCompletion=false when CopyState refusal latched")
-	}
-	if respRefused.CopyRefused == nil || respRefused.CopyRefused.Target != "notes" || !slices.Contains(respRefused.CopyRefused.Relations, "messages") {
-		t.Fatalf("CopyRefused = %+v, want target=notes relations=[messages]", respRefused.CopyRefused)
-	}
-	if respRefused.Stop == nil || respRefused.Stop.Code != policycode.CommandRecordsCopyRefused {
-		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, policycode.CommandRecordsCopyRefused)
 	}
 }
 
@@ -214,13 +170,13 @@ func TestNamespaceBoundaryInvariant(t *testing.T) {
 			Roots:     map[string]string{"records.db": "records.db"},
 			Broker:    &guestCopyBroker{readers: guestCopyReaders("unused")},
 			Budget:    p,
-			Validate:  func(ctx context.Context) error { return ctx.Err() },
+			Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 			Refusal:   func(err error) string { return string(shell.Kind(err)) },
 		}, latch, p)
 		if s == nil {
 			t.Fatal("newWorkspaceSession returned nil")
 		}
-		t.Cleanup(func() { _ = s.closeReader(); s.cancel() })
+		t.Cleanup(func() { _ = s.closeConnections(); s.cancel() })
 		return s, latch
 	}
 

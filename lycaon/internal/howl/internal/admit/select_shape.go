@@ -1,6 +1,9 @@
 package admit
 
-import "github.com/lycaon/lycaon/internal/howl/hardening"
+import (
+	"github.com/lycaon/lycaon/internal/howl/hardening"
+	"github.com/lycaon/lycaon/internal/howl/schema"
+)
 
 // TableRef summarizes how a table appears in a statement's FROM/JOIN clauses.
 type TableRef struct {
@@ -13,8 +16,8 @@ type TableRef struct {
 // CountForSchema returns the reference count and nullability for a resolved
 // SQLite schema (e.g. "main", "rec"), combining explicitly qualified references
 // to that schema with unqualified references when defaultSchema matches.
-func (r TableRef) CountForSchema(schema string, isDefault bool) (count int, nullable bool) {
-	key := Fold(schema)
+func (r TableRef) CountForSchema(name string, isDefault bool) (count int, nullable bool) {
+	key := schema.Fold(name)
 	if n := r.Schemas[key]; n > 0 {
 		count += n
 		if r.SchemaNullable[key] {
@@ -57,7 +60,7 @@ func ClassifySelect(p *Plan) SelectShape {
 	if len(toks) == 0 {
 		return shape
 	}
-	if Fold(toks[0]) != "select" {
+	if schema.Fold(toks[0]) != "select" {
 		// CTEs or other non-SELECT statements never earn row credit, but inspect
 		// them for aggregation diagnostics and table references.
 		_, agg := inspectNonSelect(toks, shape.Tables)
@@ -73,7 +76,7 @@ func ClassifySelect(p *Plan) SelectShape {
 func inspectNonSelect(toks []string, tables map[string]TableRef) (bool, bool) {
 	agg := false
 	for i := 0; i < len(toks); i++ {
-		if Fold(toks[i]) == "select" {
+		if schema.Fold(toks[i]) == "select" {
 			end := selectCoreEnd(toks, i)
 			_, subAgg := classifySelectCore(toks[i:end], tables, false)
 			agg = agg || subAgg
@@ -104,11 +107,11 @@ func selectCoreEnd(toks []string, start int) int {
 }
 
 func classifySelectCore(toks []string, tables map[string]TableRef, parentNullable bool) (plain bool, aggregated bool) {
-	if len(toks) == 0 || Fold(toks[0]) != "select" {
+	if len(toks) == 0 || schema.Fold(toks[0]) != "select" {
 		return false, false
 	}
 	plain = true
-	if len(toks) > 1 && Fold(toks[1]) == "distinct" {
+	if len(toks) > 1 && schema.Fold(toks[1]) == "distinct" {
 		plain = false
 		aggregated = true
 	}
@@ -117,7 +120,7 @@ func classifySelectCore(toks []string, tables map[string]TableRef, parentNullabl
 	clause := "select"
 	for i := 1; i < len(toks); i++ {
 		tok := toks[i]
-		f := Fold(tok)
+		f := schema.Fold(tok)
 		if tok == "(" {
 			depth++
 			continue
@@ -185,7 +188,7 @@ func scanNestedSubqueries(toks []string, tables map[string]TableRef) {
 	inFrom := false
 	for i := 1; i < len(toks); i++ {
 		tok := toks[i]
-		f := Fold(tok)
+		f := schema.Fold(tok)
 		if depth == 0 {
 			switch f {
 			case "from":
@@ -198,8 +201,8 @@ func scanNestedSubqueries(toks []string, tables map[string]TableRef) {
 			if !inFrom {
 				end := matchingParen(toks, i)
 				inner := toks[i+1 : end]
-				if len(inner) > 0 && (Fold(inner[0]) == "select" || Fold(inner[0]) == "with") {
-					if Fold(inner[0]) == "select" {
+				if len(inner) > 0 && (schema.Fold(inner[0]) == "select" || schema.Fold(inner[0]) == "with") {
+					if schema.Fold(inner[0]) == "select" {
 						classifySelectCore(inner, tables, false)
 					} else {
 						inspectNonSelect(inner, tables)
@@ -248,7 +251,7 @@ func parseFromClause(toks []string, start int, tables map[string]TableRef, paren
 			if isFromTerminator(toks[i]) {
 				return i - 1, plain, aggregated
 			}
-			f := Fold(toks[i])
+			f := schema.Fold(toks[i])
 			if f == "on" {
 				i = skipJoinExpr(toks, i+1, tables)
 				continue
@@ -312,9 +315,9 @@ func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable
 		inner := toks[i+1 : end]
 		before := snapshotSchemaCounts(tables)
 		var plain, agg bool
-		if len(inner) > 0 && Fold(inner[0]) == "select" {
+		if len(inner) > 0 && schema.Fold(inner[0]) == "select" {
 			plain, agg = classifySelectCore(inner, tables, nullable)
-		} else if len(inner) > 0 && (Fold(inner[0]) == "with" || Fold(inner[0]) == "values") {
+		} else if len(inner) > 0 && (schema.Fold(inner[0]) == "with" || schema.Fold(inner[0]) == "values") {
 			plain, agg = inspectNonSelect(inner, tables)
 		} else {
 			_, plain, agg = parseFromClause(inner, 0, tables, nullable)
@@ -360,14 +363,14 @@ func parseTableFactor(toks []string, i int, tables map[string]TableRef, nullable
 }
 
 func skipAliasAndIndexHint(toks []string, i int) int {
-	if i < len(toks) && Fold(toks[i]) == "as" {
+	if i < len(toks) && schema.Fold(toks[i]) == "as" {
 		i += 2
 	} else if i < len(toks) && !isJoinOrClauseKeyword(toks[i]) && toks[i] != "," && toks[i] != ")" && toks[i] != ";" {
 		i++
 	}
-	if i+2 < len(toks) && Fold(toks[i]) == "indexed" && Fold(toks[i+1]) == "by" {
+	if i+2 < len(toks) && schema.Fold(toks[i]) == "indexed" && schema.Fold(toks[i+1]) == "by" {
 		i += 3
-	} else if i+1 < len(toks) && Fold(toks[i]) == "not" && Fold(toks[i+1]) == "indexed" {
+	} else if i+1 < len(toks) && schema.Fold(toks[i]) == "not" && schema.Fold(toks[i+1]) == "indexed" {
 		i += 2
 	}
 	return i
@@ -381,36 +384,36 @@ func parseJoinOp(toks []string, i int) (leftNullable, rightNullable bool, next i
 		return false, false, i + 1, true
 	}
 	j := i
-	if Fold(toks[j]) == "natural" {
+	if schema.Fold(toks[j]) == "natural" {
 		j++
 	}
 	if j >= len(toks) {
 		return false, false, i, false
 	}
-	switch Fold(toks[j]) {
+	switch schema.Fold(toks[j]) {
 	case "left":
 		rightNullable = true
 		j++
-		if j < len(toks) && Fold(toks[j]) == "outer" {
+		if j < len(toks) && schema.Fold(toks[j]) == "outer" {
 			j++
 		}
 	case "right":
 		leftNullable = true
 		j++
-		if j < len(toks) && Fold(toks[j]) == "outer" {
+		if j < len(toks) && schema.Fold(toks[j]) == "outer" {
 			j++
 		}
 	case "full":
 		leftNullable = true
 		rightNullable = true
 		j++
-		if j < len(toks) && Fold(toks[j]) == "outer" {
+		if j < len(toks) && schema.Fold(toks[j]) == "outer" {
 			j++
 		}
 	case "inner", "cross":
 		j++
 	}
-	if j < len(toks) && Fold(toks[j]) == "join" {
+	if j < len(toks) && schema.Fold(toks[j]) == "join" {
 		return leftNullable, rightNullable, j + 1, true
 	}
 	return false, false, i, false
@@ -436,7 +439,7 @@ func skipJoinExpr(toks []string, i int, tables map[string]TableRef) int {
 		if depth == 0 && (isFromTerminator(tok) || tok == "," || isJoinStart(toks, i)) {
 			return i
 		}
-		if depth > 0 && Fold(tok) == "select" {
+		if depth > 0 && schema.Fold(tok) == "select" {
 			end := selectCoreEnd(toks, i)
 			classifySelectCore(toks[i:end], tables, false)
 			i = end
@@ -451,7 +454,7 @@ func isFromTerminator(tok string) bool {
 	if tok == ")" || tok == ";" {
 		return true
 	}
-	switch Fold(tok) {
+	switch schema.Fold(tok) {
 	case "where", "group", "having", "window", "order", "limit", "union", "intersect", "except":
 		return true
 	}
@@ -462,7 +465,7 @@ func isJoinOrClauseKeyword(tok string) bool {
 	if isFromTerminator(tok) {
 		return true
 	}
-	switch Fold(tok) {
+	switch schema.Fold(tok) {
 	case "on", "using", "join", "inner", "left", "right", "full", "outer", "cross", "natural", "indexed", "not":
 		return true
 	}
@@ -512,7 +515,7 @@ func callIdentName(tok string) (string, bool) {
 	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
 		return "", false
 	}
-	f := Fold(tok)
+	f := schema.Fold(tok)
 	if isSQLCallKeyword(f) {
 		return "", false
 	}
@@ -560,8 +563,8 @@ func countCallArguments(toks []string, open int) (int, int) {
 // followed by an optional FILTER (...) clause and an OVER window clause.
 func callHasOverClause(toks []string, closeIdx int) bool {
 	i := closeIdx + 1
-	if i < len(toks) && Fold(toks[i]) == "filter" && i+1 < len(toks) && toks[i+1] == "(" {
+	if i < len(toks) && schema.Fold(toks[i]) == "filter" && i+1 < len(toks) && toks[i+1] == "(" {
 		i = matchingParen(toks, i+1) + 1
 	}
-	return i < len(toks) && Fold(toks[i]) == "over"
+	return i < len(toks) && schema.Fold(toks[i]) == "over"
 }

@@ -1456,6 +1456,27 @@ type PythonReceipts struct {
 	CompletedAt string `json:"completed_at"`
 }
 
+type PythonSettlementSteps struct {
+	ID             int64          `json:"id"`
+	ExecutionID    string         `json:"execution_id"`
+	Position       int64          `json:"position"`
+	ChangeJson     string         `json:"change_json"`
+	Content        []byte         `json:"content"`
+	OperationsJson string         `json:"operations_json"`
+	ExpectedJson   string         `json:"expected_json"`
+	PublishedJson  sql.NullString `json:"published_json"`
+	FailureJson    sql.NullString `json:"failure_json"`
+	Finished       int64          `json:"finished"`
+}
+
+type PythonSettlements struct {
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	Outcome     string `json:"outcome"`
+	RecordJson  string `json:"record_json"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`

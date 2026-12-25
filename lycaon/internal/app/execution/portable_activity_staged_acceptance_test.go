@@ -7,19 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -40,6 +39,8 @@ func openStagedReceiptDB(t *testing.T) (string, string, *db.Store, *pythoneviden
 	return dbPath, sess.ID, conn, pythonevidence.NewSQLReceiptStore(conn)
 }
 
+var stagedAcceptanceCallSeq atomic.Int64
+
 func runRegisteredPythonWithOut(
 	t *testing.T,
 	ctx context.Context,
@@ -48,6 +49,9 @@ func runRegisteredPythonWithOut(
 	tc tools.ToolContext,
 ) (portablepython.ToolResponse, *tools.ToolInvocationOut, api.ActionDescriptor, error) {
 	t.Helper()
+	if tc.Identity.ToolCallID != "" {
+		tc.Identity.ToolCallID = fmt.Sprintf("%s-%d", tc.Identity.ToolCallID, stagedAcceptanceCallSeq.Add(1))
+	}
 	out := &tools.ToolInvocationOut{}
 	tc.Effects.Out = out
 	raw, err := rt.Host.Registry.Run(ctx, "python", args, tc)
@@ -224,7 +228,7 @@ func runStagedA14(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 		},
 	}
 	partialTC := workspaceTC(sessionID, "implement", "", wsPartial)
-	partialTC.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:z_conflict.txt"}
+	partialTC.Source.EditorDocuments = &bumpingConflictEditor{acceptanceEditorStub: editor, key: "root-main:z_conflict.txt"}
 	_, partialOut, partialDesc, err := runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
 		"purpose": "Partial settlement with landed write and later conflict",
 		"code":    "open('a_landed.txt','w').write('after\\n')\ncur = open('z_conflict.txt').read()\nopen('z_conflict.txt','w').write(cur + 'guest\\n')",
@@ -341,7 +345,7 @@ func runStagedA16Core(t *testing.T, ctx context.Context, rt execution.Runtime, s
 			},
 		},
 	}
-	tc.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:conflict.txt"}
+	tc.Source.EditorDocuments = &bumpingConflictEditor{acceptanceEditorStub: editor, key: "root-main:conflict.txt"}
 
 	_, out, desc, err = runRegisteredPythonWithOut(t, ctx, rt, map[string]any{
 		"purpose": "Trigger editor conflict",
@@ -448,26 +452,18 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	}
 }
 
+// bumpingConflictEditor lets the document move on before each edit.
 type bumpingConflictEditor struct {
-	tools.EditorDocuments
-	inner *acceptanceEditorStub
-	key   string
-}
-
-func (b *bumpingConflictEditor) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath string) (tools.EditorDocumentText, bool, error) {
-	return b.inner.OpenDocument(ctx, projectID, branch, rootID, relPath)
+	*acceptanceEditorStub
+	key string
 }
 
 func (b *bumpingConflictEditor) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	b.inner.mu.Lock()
-	if d, ok := b.inner.docs[b.key]; ok {
+	b.mu.Lock()
+	if d, ok := b.docs[b.key]; ok {
 		d.Revision++
-		b.inner.docs[b.key] = d
+		b.docs[b.key] = d
 	}
-	b.inner.mu.Unlock()
-	return b.inner.ApplyAgentEdit(ctx, projectID, edit)
-}
-
-func (b *bumpingConflictEditor) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
-	return b.inner.FreezeAgentReads(projectID, sessionID)
+	b.mu.Unlock()
+	return b.acceptanceEditorStub.ApplyAgentEdit(ctx, projectID, edit)
 }

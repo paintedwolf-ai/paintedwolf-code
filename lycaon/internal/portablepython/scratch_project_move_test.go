@@ -118,6 +118,8 @@ print("MOVED_FORWARD_OK")`,
 	}
 
 	// Leg 2: reverse move from project root back to $scratch with settlement order proof.
+	// Another session's provider may issue the same call ID. It is a new call.
+	tc.Identity.SessionID = "sess-scratch-move-back"
 	rawBack, err := rt.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `import os, shutil
 src = os.path.join(os.environ["proj"], "landed.txt")
@@ -142,6 +144,7 @@ print("MOVED_BACK_OK")`,
 	}
 
 	// Leg 3: $output read/copy succeeds and mutating $output is refused.
+	tc.Identity.ToolCallID = "call-output-copy"
 	rawCopy, err := rt.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `import os, shutil
 src = os.path.join(os.environ["output"], "report.txt")
@@ -161,6 +164,7 @@ print("COPIED_OUTPUT_OK")`,
 		t.Fatalf("copied_output.txt = %q, want %q", string(gotCopy), outputPayload)
 	}
 
+	tc.Identity.ToolCallID = "call-output-mutation"
 	rawMut, err := rt.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `import os
 try:

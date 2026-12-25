@@ -166,7 +166,7 @@ func TestDatabaseClaimOrigins(t *testing.T) {
 			t.Fatalf("unexpected facts for %q: %#v", v, got)
 		}
 		python := prompts.PythonDatabase{Namespace: strconv.Quote(ns), Basename: strconv.Quote(v + ".db")}
-		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(ns, v+".db"), map[string]any{"workspace_operand": python}) {
+		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(ns, v+".db", true), map[string]any{"workspace_operand": python, "workspace_writable": true}) {
 			t.Fatalf("wrong help operand for %q", v)
 		}
 	}

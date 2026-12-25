@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,6 +69,41 @@ func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 	testutil.FailErr(t, "delete session", mgr.Chats.Delete(t.Context(), sessionID))
 	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("checkpoint survived session deletion: %v", err)
+	}
+}
+
+type settlementsFunc func(context.Context, []string) error
+
+func (f settlementsFunc) StopSettlements(ctx context.Context, ids []string) error { return f(ctx, ids) }
+
+// A chat is deleted only once the unfinished file changes of its programs have
+// ended.
+func TestDeleteSessionEndsFileChangesFirst(t *testing.T) {
+	mgr, sessions := newTestManager(t)
+	ctx := t.Context()
+	parent, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	failure := errors.New("cannot end the file changes")
+	var ended []string
+	mgr.Chats.SetSettlements(settlementsFunc(func(ctx context.Context, ids []string) error {
+		for _, id := range ids {
+			if _, err := sessions.Sessions.Get(ctx, id); err != nil {
+				t.Errorf("session %s was deleted before its file changes ended: %v", id, err)
+			}
+		}
+		ended = ids
+		return failure
+	}))
+	if err := mgr.Chats.Delete(ctx, parent.ID); !errors.Is(err, failure) {
+		t.Fatalf("delete = %v, want the failure to end file changes", err)
+	}
+	if _, err := sessions.Sessions.Get(ctx, parent.ID); err != nil {
+		t.Fatalf("session is gone although its file changes could not be ended: %v", err)
+	}
+	failure = nil
+	testutil.FailErr(t, "delete session", mgr.Chats.Delete(ctx, parent.ID))
+	if !slices.Contains(ended, parent.ID) {
+		t.Fatalf("ended the file changes of %v, want %s", ended, parent.ID)
 	}
 }
 

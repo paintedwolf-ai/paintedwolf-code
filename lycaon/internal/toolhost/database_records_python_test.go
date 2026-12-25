@@ -266,16 +266,16 @@ func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
 	tc.Host.Databases = frame
 
 	obsResp := &portablepython.ToolResponse{ExitCode: 1, Workspace: portablepython.WorkspaceUsage{Refused: 1}}
-	if tr, code := resolvePythonTerminalReject(obsResp, tc, f.Boundary); tr != nil || code != "" {
-		t.Fatalf("observed records refusal synthesized causal stop: tr=%+v code=%q", tr, code)
+	if tr := pythonTerminalRejectionForTurn(obsResp, tc, f.Boundary); tr != nil {
+		t.Fatalf("observed records refusal synthesized causal stop: %+v", tr)
 	}
 
 	copyResp := &portablepython.ToolResponse{
 		ExitCode:    0,
 		CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
 	}
-	tr, code := resolvePythonTerminalReject(copyResp, tc, f.Boundary)
-	if tr == nil || code != policycode.CommandRecordsCopyRefused.String() || tr.DatabaseRecovery == nil {
-		t.Fatalf("host-proven CopyRefused stop = (%+v, %q), want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr, code)
+	tr := pythonTerminalRejectionForTurn(copyResp, tc, f.Boundary)
+	if tr == nil || tr.Code != policycode.CommandRecordsCopyRefused || tr.DatabaseRecovery == nil {
+		t.Fatalf("host-proven CopyRefused stop = %+v, want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr)
 	}
 }

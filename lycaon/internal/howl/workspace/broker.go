@@ -70,6 +70,9 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	if e.records {
 		return b.openRecords(ctx, e)
 	}
+	if err := b.frame.area.directory.finishDecided(ctx, e.Key); err != nil {
+		return nil, err
+	}
 	var lease *shell.Lease
 	var closed atomic.Bool
 	validate := func(ctx context.Context, key string) error {
@@ -178,22 +181,29 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			return func() {}, nil
 		}
 	}
-	db, err := privateDB(b.frame.area.directory.dir, mode)
+	d := b.frame.area.directory
+	ready, known, err := d.activation(ctx, key, mode)
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, err
 	}
-	defer func() { _ = db.Close() }()
-	var ready bool
-	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
-	if err := privateSidecars(path, l.ReadOnly); err != nil {
+	if known && !ready && l.ReadOnly {
+		// The first writer stopped before it could save anything. The next
+		// writer finishes that file; until then the database is empty.
+		l.Memory, l.New = true, true
+		return func() {}, nil
+	}
+	d.publishMu.Lock()
+	err = d.settledLocked(key, path, l.ReadOnly)
+	d.publishMu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	info, statErr := os.Lstat(path)
 	missing := errors.Is(statErr, os.ErrNotExist)
-	if !missing && (statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 && (ready || l.ReadOnly)) {
+	if !missing && (statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 && ready) {
 		return nil, ErrUnavailable
 	}
-	if errors.Is(err, sql.ErrNoRows) {
+	if !known {
 		if !missing {
 			return nil, ErrUnavailable
 		}
@@ -202,21 +212,13 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			l.New = true
 			return func() {}, nil
 		}
-		free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
-		if err != nil {
+		if err := d.announce(ctx, key); err != nil {
 			return nil, err
 		}
-		_, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
-		free()
-		if err != nil {
-			return nil, ErrUnavailable
-		}
-	} else if err != nil {
-		return nil, ErrUnavailable
 	}
 	l.Path = path
 	if !missing {
-		if err := b.frame.area.directory.observeImage(key, info); err != nil {
+		if err := d.observeImage(key, info); err != nil {
 			return nil, err
 		}
 	}
@@ -225,9 +227,6 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			return nil, ErrUnavailable
 		}
 		return func() {}, nil
-	}
-	if l.ReadOnly {
-		return nil, ErrUnavailable
 	}
 	if _, busy := initializing.LoadOrStore(path, true); busy {
 		return nil, ErrBusy
@@ -239,28 +238,75 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 				return ErrUnavailable
 			}
-			if err := b.frame.area.directory.observeImage(key, info); err != nil {
+			if err := d.observeImage(key, info); err != nil {
 				return err
 			}
-			free, err := claimWrite(ctx, filepath.Join(b.frame.area.directory.dir, ledgerName))
-			if err != nil {
-				return err
-			}
-			defer free()
-			db, err := privateDB(b.frame.area.directory.dir, "rw")
-			if err != nil {
-				return ErrUnavailable
-			}
-			defer func() { _ = db.Close() }()
-			result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
-			if err != nil {
-				return ErrUnavailable
-			}
-			if n, err := result.RowsAffected(); err != nil || n != 1 {
-				return ErrUnavailable
-			}
-			return nil
+			return d.activated(ctx, key)
 		})
 	}
 	return func() { initializing.Delete(path) }, nil
+}
+
+// claimLedger takes the ledger file for one short change. Changes of one
+// directory wait for each other, so none of them is refused as busy.
+func (d *Directory) claimLedger(ctx context.Context) (func(), error) {
+	d.ledgerMu.Lock()
+	free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+	if err != nil {
+		d.ledgerMu.Unlock()
+		return nil, err
+	}
+	return func() { free(); d.ledgerMu.Unlock() }, nil
+}
+
+// activation reports whether a database is known and whether its file is ready.
+func (d *Directory) activation(ctx context.Context, key, mode string) (ready, known bool, err error) {
+	d.ledgerMu.Lock()
+	defer d.ledgerMu.Unlock()
+	db, err := privateDB(d.dir, mode)
+	if err != nil {
+		return false, false, ErrUnavailable
+	}
+	defer func() { _ = db.Close() }()
+	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, ErrUnavailable
+	}
+	return ready, true, nil
+}
+
+// announce records that a database will get its file. Until activated confirms
+// the file, the database reads as empty.
+func (d *Directory) announce(ctx context.Context, key string) error {
+	_, err := d.changeLedger(ctx, "INSERT INTO activations VALUES(?,0) ON CONFLICT(owner) DO NOTHING", key)
+	return err
+}
+
+func (d *Directory) activated(ctx context.Context, key string) error {
+	n, err := d.changeLedger(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+	if err == nil && n != 1 {
+		return ErrUnavailable
+	}
+	return err
+}
+
+func (d *Directory) changeLedger(ctx context.Context, change, key string) (int64, error) {
+	free, err := d.claimLedger(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer free()
+	db, err := privateDB(d.dir, "rw")
+	if err != nil {
+		return 0, ErrUnavailable
+	}
+	defer func() { _ = db.Close() }()
+	result, err := db.ExecContext(ctx, change, key)
+	if err != nil {
+		return 0, ErrUnavailable
+	}
+	return result.RowsAffected()
 }

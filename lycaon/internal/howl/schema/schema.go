@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -55,6 +56,64 @@ const (
 	Intent
 	Record
 )
+
+// IntentTable declares one host-owned request table in the workspace schema.
+// All staged exclusions, provenance requirements, and schema classification
+// derive from this single typed inventory.
+type IntentTable struct {
+	Name             string
+	RequiresSnapshot bool
+}
+
+var intentTables = []IntentTable{
+	{Name: "rename_requests", RequiresSnapshot: true},
+	{Name: "retarget_requests", RequiresSnapshot: true},
+	{Name: "apply_requests", RequiresSnapshot: false},
+}
+
+// IntentTables returns a copy of the declared host-owned intent tables.
+func IntentTables() []IntentTable { return slices.Clone(intentTables) }
+
+// Fold implements SQLite's ASCII case-insensitive identifier comparison,
+// preserving all whitespace and non-ASCII bytes.
+func Fold(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+// IsIntentTable reports whether name is a declared host-owned intent table
+// under SQLite's ASCII identifier folding (quoted whitespace preserved).
+func IsIntentTable(name string) bool {
+	folded := Fold(name)
+	for _, t := range IntentTables() {
+		if folded == t.Name {
+			return true
+		}
+	}
+	return false
+}
+
+// IntentRequiresSnapshot reports whether the named intent table requires a
+// snapshot dependency in its selection.
+func IntentRequiresSnapshot(name string) bool {
+	folded := Fold(name)
+	for _, t := range IntentTables() {
+		if folded == t.Name {
+			return t.RequiresSnapshot
+		}
+	}
+	return false
+}
 
 type Column struct {
 	Name, Type string
@@ -190,7 +249,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind, obj.Records = Record, true
 		case typ == "table" && isRootRecord(obj.Name):
 			obj.Kind = Record
-		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
+		case IsIntentTable(obj.Name):
 			obj.Kind = Intent
 		case typ == "table":
 			obj.Kind = Graph

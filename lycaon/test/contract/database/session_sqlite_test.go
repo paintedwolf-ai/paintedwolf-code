@@ -62,6 +62,8 @@ func TestComposedSessionSQLite(t *testing.T) {
 	_, err = db.ExecContext(ctx, "CREATE TABLE ordinary(marker TEXT); INSERT INTO ordinary VALUES ('external-731')")
 	testutil.FailErr(t, "seed project database", err)
 	testutil.FailErr(t, "close project database", db.Close())
+	testutil.FailErr(t, "same-named project folder", os.Mkdir(filepath.Join(f.Dir, "@db"), 0o700))
+	testutil.FailErr(t, "project notes", os.WriteFile(filepath.Join(f.Dir, "@db", "notes.txt"), []byte("project notes"), 0o600))
 	original, err := os.ReadFile(ordinary)
 	testutil.FailErr(t, "before image", err)
 	for _, tc := range []struct{ script, want string }{
@@ -70,6 +72,12 @@ func TestComposedSessionSQLite(t *testing.T) {
 		{`stat -c '%s' "$db/root.db"`, "0\n"},
 		{`cd "$db" && sqlite3 -readonly root.db 'select 19'`, "19\n"},
 		{`sqlite3 -readonly @db/root.db 'select 31'`, "31\n"},
+		{`sqlite3 -readonly "$db/root.db" "ATTACH '$db/records.db' AS r; SELECT 32"`, "32\n"},
+		{`sqlite3 -readonly "$db/root.db" "ATTACH '@db/records.db' AS r; SELECT 33"`, "33\n"},
+		{`cd "$db" && sqlite3 -readonly root.db "ATTACH 'records.db' AS r; SELECT 34"`, "34\n"},
+		// A project folder that shares the reserved name keeps its own files.
+		{`cat ./@db/notes.txt`, "project notes"},
+		{`ls ./@db`, "notes.txt\n"},
 		{`sqlite3 -readonly "$db/root.db" "select 41+1"`, "42\n"},
 		{`printf 'select 11;\n' | sqlite3 -readonly "$db/root.db" | cat`, "11\n"},
 		{`sqlite3 -readonly "$db"/ro*.db 'select 13'`, "13\n"},
@@ -100,6 +108,9 @@ SQL
 			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/../root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
+			`sqlite3 -readonly "$db/root.db" "ATTACH './root.db' AS r"`,
+			`sqlite3 -readonly "$db/root.db" "ATTACH 'file:$db/records.db' AS r"`,
+			`sqlite3 -readonly "$db/root.db" "ATTACH './@db/records.db' AS r"`,
 			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
 			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
 			`cat "$db/root.db-journal"`,

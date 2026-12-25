@@ -114,6 +114,8 @@ var tableLifetimes = map[string]tableLifetime{
 	"session_spend_warnings":     {Class: lifetimeCache, Reason: "spend warning deduplication"},
 	"editor_replica_heads":       {Class: lifetimeCache, Reason: "editor replica head pointers"},
 	"editor_save_pins":           {Class: lifetimeCache, Reason: "in-flight save pins"},
+	"python_settlements":         cascadeOwnedBy("sessions"),
+	"python_settlement_steps":    cascadeOwnedBy("python_settlements"),
 	"source_head_entries":        cascadeOwnedBy("projects"),
 	"source_directories":         cascadeOwnedBy("projects"),
 	"source_git_heads":           {Class: lifetimeCache, Reason: "git head references"},

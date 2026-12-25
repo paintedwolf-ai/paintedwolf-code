@@ -114,8 +114,9 @@ func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, 
 
 // Walk visits regular files only. Filter every path before opening a blob.
 // Symlinks and submodules are never followed. The traversal is iterative,
-// bounded independently of a user's file selection or tree depth.
-func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(string, []byte) error) error {
+// bounded independently of a user's file selection or tree depth. An entry
+// that cannot be read goes to missing and the rest of the tree is visited.
+func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(string, []byte) error, missing func(string)) error {
 	type dir struct {
 		path string
 		oid  plumbing.Hash
@@ -129,7 +130,11 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 		stack = stack[:len(stack)-1]
 		tree, err := t.object(current.oid, plumbing.TreeObject)
 		if err != nil {
-			return err
+			if current.path == "" {
+				return err
+			}
+			missing(current.path)
+			continue
 		}
 		for len(tree) > 0 {
 			if err := ctx.Err(); err != nil {
@@ -141,22 +146,26 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 			limit--
 			mode, rest, ok := bytes.Cut(tree, []byte{' '})
 			if !ok {
-				return errLocalTree
+				missing(current.path)
+				break
 			}
 			raw, rest, ok := bytes.Cut(rest, []byte{0})
 			var hash plumbing.Hash
 			if !ok || len(rest) < len(hash) {
-				return errLocalTree
+				missing(current.path)
+				break
 			}
 			copy(hash[:], rest)
 			tree = rest[len(hash):]
 			entry := string(raw)
 			if !fs.ValidPath(entry) || entry == "." || strings.ContainsAny(entry, "/\\") {
-				return errLocalTree
+				missing(current.path)
+				continue
 			}
 			name := filepath.ToSlash(filepath.Join(current.path, entry))
 			if len(name) > 4096 {
-				return errLocalTree
+				missing(name)
+				continue
 			}
 			switch string(mode) {
 			case "40000":
@@ -169,14 +178,15 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 				}
 				data, err := t.object(hash, plumbing.BlobObject)
 				if err != nil {
-					return err
+					missing(name)
+					continue
 				}
 				if err := visit(name, data); err != nil {
 					return err
 				}
 			case "120000", "160000":
 			default:
-				return errLocalTree
+				missing(name)
 			}
 		}
 	}

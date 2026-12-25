@@ -252,6 +252,8 @@ var generatedDTOs = map[string]any{
 	"DatabasePlan":                          api.DatabasePlan{},
 	"DatabaseReviewRequest":                 api.DatabaseReviewRequest{},
 	"DatabaseReviewResult":                  api.DatabaseReviewResult{},
+	"DatabaseReviewSampleTable":             api.DatabaseReviewSampleTable{},
+	"DatabaseStagedReview":                  api.DatabaseStagedReview{},
 	"DenPerfEvent":                          api.DenPerfEvent{},
 	"DenPerfEventsRequest":                  api.DenPerfEventsRequest{},
 	"DetectionMatch":                        api.DetectionMatch{},

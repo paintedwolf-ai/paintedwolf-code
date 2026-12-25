@@ -1,5 +1,5 @@
-// Package hardeningtest provides test-only F1/F2 route registry and SQLite
-// engine-hardening verification helpers over internal/howl/hardening.
+// Package hardeningtest provides a route registry and SQLite engine-hardening
+// checks for tests over internal/howl/hardening.
 package hardeningtest
 
 import (

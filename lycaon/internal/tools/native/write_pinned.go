@@ -113,36 +113,10 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: pin.DocumentRevision, Content: newContent,
 		OperationID: uuid.NewString(), SessionID: tctx.Identity.SessionID, Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID, ToolName: "write",
 		Pin: &tools.EditorDocumentPin{Revision: pin.DocumentRevision, BaseSHA256: pin.DiskSHA256, Absent: pin.DiskSHA256 == ""}}
-	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
+	preview, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, documents, documentEditTarget(resolved), edit, admitSources)
 	if err != nil {
 		return landing{}, err
 	}
-	preview := previews[0]
-	if tctx.Effects.CheckMutationProgress != nil && resolved.Root.ID != "" {
-		if err := tctx.Effects.CheckMutationProgress(ctx, resolved.Root.ID, resolved.Abs); err != nil {
-			return landing{}, err
-		}
-	}
-	if err := tctx.ReviewFileChanges(ctx, editorFileChange(tctx, resolved, preview)); err != nil {
-		return landing{}, err
-	}
-	if tctx.Effects.CheckMutationProgress != nil && resolved.Root.ID != "" {
-		if err := tctx.Effects.CheckMutationProgress(ctx, resolved.Root.ID, resolved.Abs); err != nil {
-			return landing{}, err
-		}
-	}
-	if err := admitSources(); err != nil {
-		return landing{}, err
-	}
-	// The review fences the revision it previewed; typing after the capture is
-	// already anchored in that preview.
-	edit.ReviewedRevision = preview.Before.Revision
-	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
-	if err != nil {
-		return landing{}, err
-	}
-	tctx.RecordModelAuthoredCredentials(ctx, resolved.Abs, []byte(newContent))
-	recordLandedDocument(tctx, applied.Document)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	landed := landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved,
 		recreated: st.Editor.Absent && applied.Saved, heldVersionID: applied.HeldVersionID, publicationError: applied.PublicationError,

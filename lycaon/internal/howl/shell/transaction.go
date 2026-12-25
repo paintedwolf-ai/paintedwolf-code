@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -12,17 +13,21 @@ import (
 
 type transaction struct {
 	affected int64
+	writes   int
 	dirty    bool
 	deps     proof
+	dropped  map[string]bool
 	marks    []mark
 	outer    bool
 }
 type mark struct {
 	affected int64
+	writes   int
 	output   int
 	name     string
 	dirty    bool
 	deps     proof
+	dropped  map[string]bool
 }
 
 // rollback ends an open transaction, also when the context has ended.
@@ -84,6 +89,9 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 	if !p.Persistent() {
 		return nil
 	}
+	if s.store.isStaged() {
+		return s.admitStaged(ctx, deps, own)
+	}
 	if s.store.in.OperationID == "" {
 		return fail(Admission, "persistent SQL requires operation identity")
 	}
@@ -140,6 +148,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.store.releaseWriter()
 		return nil
 	}
+	if s.store.isStaged() {
+		return s.finishStaged(ctx, sql)
+	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
@@ -163,22 +174,12 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
 		return err
 	}
-	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
-	err = s.store.publish(ctx, ids, func() error {
-		err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) })
-		if err == nil {
-			s.store.generations["main"] = commit.Generation
-			s.result.Commits = append(s.result.Commits, commit)
-			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
-			s.store.tx = transaction{}
-		}
+	if err := s.commit(ctx, sql, func() {
+		s.store.generations["main"] = commit.Generation
+		s.result.Commits = append(s.result.Commits, commit)
+		s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
+	}); err != nil {
 		return err
-	})
-	if Kind(err) == RecordsCopyRefused {
-		return s.takeBack(ctx, err)
-	}
-	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
@@ -186,6 +187,29 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }
+
+// commit is the one way a transaction that wrote is saved, in the database
+// itself or in a program's staged copy. After a refused copy it saves nothing
+// and takes the transaction back.
+func (s *session) commit(ctx context.Context, sql string, saved func()) error {
+	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	err := s.store.publish(ctx, ids, func() error {
+		if err := s.copyState.Commit(func() error { return sqlconn.Change(ctx, s.store.c, sql) }); err != nil {
+			return err
+		}
+		saved()
+		s.store.tx = transaction{}
+		return nil
+	})
+	if Kind(err) == RecordsCopyRefused {
+		return s.takeBack(ctx, err)
+	}
+	if err != nil {
+		return fmt.Errorf("workspace publication: %w", err)
+	}
+	return nil
+}
+
 func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	tx := &s.store.tx
 	outer := s.store.autocommit()
@@ -223,14 +247,16 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
+		tx.writes = m.writes
 		s.discard(m.output)
 		tx.dirty = m.dirty
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
+		tx.dropped = maps.Clone(m.dropped)
 		tx.marks = tx.marks[:index+1]
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
@@ -319,10 +345,15 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 
 // Assert the generation vector while SQLite holds the read locks. A change
 // between dependency discovery and this point invalidates the whole plan.
+// A staged main image is private to this invocation and verified at open, so
+// TEMP-only transactions never take a SQLite read lock on main.
 func (s *workspaceStore) pin(ctx context.Context) error {
 	for alias, l := range s.leases {
 		if err := l.Validate(ctx); err != nil {
 			return err
+		}
+		if alias == "main" && s.isStaged() {
+			continue
 		}
 		if err := s.identity(ctx, alias); err != nil {
 			return err

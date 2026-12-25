@@ -21,6 +21,7 @@ type WriteChallenge struct {
 	ID, Digest            string
 	Parameters            int
 	Impacts               []WriteImpact
+	Review                *shell.StagedReviewRecord
 	Generation            int64
 	key, actor, authority string
 	granted               bool
@@ -33,6 +34,7 @@ type WriteChallenge struct {
 type WriteImpact struct {
 	Table, Effect string
 	Rows          int64
+	ResultingRows int64
 }
 
 type writeQueue struct {
@@ -40,8 +42,11 @@ type writeQueue struct {
 	items []WriteChallenge
 }
 
+// writeAuthority names what an approval was given for. An unrelated change to
+// the project's folders does not void it; a change to this one does, because
+// the registry advances the root's own authority.
 func (f *Frame) writeAuthority(e Entry) string {
-	return opaque(e.Key, e.root.Authority, f.Namespace(), e.Name, fmt.Sprint(f.Epoch()))
+	return opaque(e.Key, e.root.Authority, f.Namespace(), e.Name)
 }
 
 func (f *Frame) withWrites(ctx context.Context, e Entry, peers map[string]int64, fn func(*writeQueue) error) error {
@@ -193,8 +198,7 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 }
 
 // One gate per shell invocation. Bind to argv, ordered writes (including
-// stdin), typed parameters and the pre-write generation. A prefix is eligible
-// to retry only if a later challenge rolled back the entire transaction.
+// stdin), typed parameters and the pre-write generation.
 type WriteGate struct {
 	frame   *Frame
 	entry   Entry
@@ -215,14 +219,14 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 	if !w.Destructive {
 		return nil
 	}
-	if len(w.Peers) > 32 {
-		return ErrUnavailable
+	if len(w.Peers) > 32 || len(w.Objects) > 64 {
+		return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewLimit)
 	}
 	peerAuthority := g.frame.peerStamp(w.Peers)
 	if len(w.Peers) > 0 && peerAuthority == "" {
 		return ErrUnavailable
 	}
-	if len(w.Objects) == 0 || len(w.Objects) > 64 {
+	if len(w.Objects) == 0 {
 		return ErrUnavailable
 	}
 	impacts := make([]WriteImpact, 0, len(w.Objects))
@@ -234,9 +238,19 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		}
 		display += len(name) + len(effect)
 		if display > 8192 {
-			return ErrUnavailable
+			return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewLimit)
 		}
-		impacts = append(impacts, WriteImpact{Table: strings.Clone(name), Effect: strings.Clone(effect), Rows: w.PriorRows[name]})
+		impacts = append(impacts, WriteImpact{
+			Table:         strings.Clone(name),
+			Effect:        strings.Clone(effect),
+			Rows:          w.PriorRows[name],
+			ResultingRows: w.ResultingRows[name],
+		})
+	}
+	var reviewCopy *shell.StagedReviewRecord
+	if w.Review != nil {
+		cp := *w.Review
+		reviewCopy = &cp
 	}
 	f, e := g.frame, g.entry
 	return f.withWrites(ctx, e, w.Peers, func(q *writeQueue) error {
@@ -252,15 +266,15 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 				return nil
 			}
 			g.stopped = true
-			return ErrUnavailable
+			return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewPending)
 		}
 		var nonce [32]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return ErrUnavailable
 		}
-		q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority})
+		q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, Review: reviewCopy, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority})
 		g.stopped = true
-		return ErrUnavailable
+		return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewPending)
 	})
 }
 
@@ -275,8 +289,16 @@ func (q *writeQueue) add(c WriteChallenge) {
 // not whether it is still pending when the rejection is delivered.
 func (g *WriteGate) Challenged() bool { return g.stopped }
 
+// Finish gives an approval back when the change it was for did not happen.
 func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr error) {
-	if !g.stopped || len(g.claimed) == 0 || len(result.Commits) > 0 || shell.Kind(runErr) != shell.ReviewDenied {
+	if len(result.Commits) > 0 || shell.Kind(runErr) == shell.Uncertain {
+		return
+	}
+	g.restore(context.WithoutCancel(ctx))
+}
+
+func (g *WriteGate) restore(ctx context.Context) {
+	if len(g.claimed) == 0 {
 		return
 	}
 	_ = g.frame.withWrites(ctx, g.entry, nil, func(q *writeQueue) error {
@@ -294,6 +316,38 @@ func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr erro
 		}
 		return nil
 	})
+	g.claimed = nil
+}
+
+// StagedGate admits the staged changes of one program, which may span
+// databases. Every database is admitted before any is changed.
+type StagedGate struct {
+	frame   *Frame
+	program string
+	gates   map[string]*WriteGate
+}
+
+// StagedGate binds approvals to the program, the database and the exact
+// change. The execution is not part of it: approving asks for the program to
+// run again, and that run has a new one.
+func (f *Frame) StagedGate(program string) *StagedGate {
+	return &StagedGate{frame: f, program: program, gates: map[string]*WriteGate{}}
+}
+
+func (s *StagedGate) Admit(ctx context.Context, e Entry, w shell.Write) error {
+	g := s.gates[e.Key]
+	if g == nil {
+		g = s.frame.WriteGate(e, []string{s.program})
+		s.gates[e.Key] = g
+	}
+	return g.Admit(ctx, w)
+}
+
+// Restore gives every approval back. Call it when the program saves nothing.
+func (s *StagedGate) Restore(ctx context.Context) {
+	for _, g := range s.gates {
+		g.restore(context.WithoutCancel(ctx))
+	}
 }
 
 func (q *writeQueue) refresh(f *Frame) {

@@ -351,6 +351,13 @@ func TestActivationNeverReplacesExistingOrLostState(t *testing.T) {
 	if err := first.Close(); err != nil {
 		testutil.FailErr(t, "close", err)
 	}
+	for range 2 {
+		reader, err := open(false)
+		if err != nil || !reader.Memory || !reader.New || !reader.ReadOnly || reader.Path != "" {
+			t.Fatalf("read before the first writer finished: %+v %v", reader, err)
+		}
+		testutil.FailErr(t, "close reader", reader.Close())
+	}
 	retry, err := open(true)
 	if err != nil || !retry.New || retry.Path != first.Path {
 		t.Fatalf("unexpected area result: %v", err)

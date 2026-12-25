@@ -38,6 +38,12 @@ type AgentEditResult struct {
 	Saved            bool
 	// HeldVersionID addresses the retained state holding an unsaved edit.
 	HeldVersionID string
+	// Replayed reports that OperationID matched an existing durable receipt
+	// and did not apply a new edit.
+	Replayed bool
+	// CommittedRevision is the document revision produced by OperationID itself,
+	// even when Document reflects later intervening edits on replay.
+	CommittedRevision int64
 }
 
 // OpenText opens editable source into the shared document, including unsaved

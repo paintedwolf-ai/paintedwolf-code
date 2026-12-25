@@ -151,7 +151,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 				used[o.Name] = true
 			}
 		}
-		s.tracing.views[admit.Fold(name)] = used
+		s.tracing.views[schema.Fold(name)] = used
 	}
 	for o := range plan.Reads {
 		if o.DB == schema.CatalogSchema {
@@ -217,6 +217,11 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			return err
 		}
 		if p.DDL {
+			if db == "main" && s.isStaged() {
+				if err := s.recordDroppedTables(ctx); err != nil {
+					return err
+				}
+			}
 			// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
 			_, err := s.c.ExecContext(ctx, "DELETE FROM "+quote(db)+".howl_objects WHERE name NOT IN (SELECT name FROM "+quote(db)+".sqlite_schema)")
 			if err != nil {
@@ -224,7 +229,7 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			}
 		}
 		for name, kind := range objects {
-			if !written[admit.Fold(name)] {
+			if !written[schema.Fold(name)] {
 				if !p.DDL {
 					continue
 				}

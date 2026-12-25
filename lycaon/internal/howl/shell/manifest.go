@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -38,15 +37,15 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 		return err
 	}
 	// #nosec G202 -- Only the quoted schema alias varies.
-	rows, err := s.c.QueryContext(ctx, "SELECT type,name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL")
+	rows, err := s.c.QueryContext(ctx, "SELECT type,name,tbl_name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	users := map[string]string{}
 	for rows.Next() {
-		var kind, name, sql string
-		if err := rows.Scan(&kind, &name, &sql); err != nil {
+		var kind, name, table, sql string
+		if err := rows.Scan(&kind, &name, &table, &sql); err != nil {
 			return err
 		}
 		if expected, ok := required[name]; ok {
@@ -59,7 +58,7 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 		if name == "sqlite_sequence" && kind == "table" {
 			continue
 		}
-		if (kind != "table" && kind != "view" && kind != "index") || s.policy.Reserved(admit.Fold(name)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
+		if (kind != "table" && kind != "view" && kind != "index" && kind != "trigger") || s.policy.Reserved(name) || s.policy.Reserved(table) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
 			return fail(Recovery, "invalid workspace declaration")
 		}
 		users[name] = kind

@@ -74,7 +74,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
     try:
         db.execute("SELECT (")
     except sqlite3.DatabaseError as exc:
-        if exc.args != ("syntax",):
+        if exc.host_code != "COMMAND_DATABASE_STOPPED":
             raise
     else:
         raise AssertionError("invalid SQL accepted")

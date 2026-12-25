@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Keep the first preimage per affected table in the current publication.
@@ -142,7 +142,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		return err
 	}
 	var m preimage
-	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.store.leases["main"].RootID || admit.Fold(m.Table) != admit.Fold(name) {
+	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.store.leases["main"].RootID || schema.Fold(m.Table) != schema.Fold(name) {
 		return fail(Recovery, "invalid checkpoint")
 	}
 	deps := proof{}
@@ -174,7 +174,14 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		return err
 	}
 	for obj := range plan.Writes {
-		if obj.DB != "main" || obj.Name != admit.Fold(name) {
+		if obj.Name == schema.Fold(name) && obj.DB == "main" {
+			continue
+		}
+		var own bool
+		if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='trigger' AND name=?1 COLLATE NOCASE AND tbl_name=?2 COLLATE NOCASE)", obj.Name, name).Scan(&own); err != nil {
+			return err
+		}
+		if obj.DB != "main" || !own {
 			return fail(Unsupported, "checkpoint would change dependent objects")
 		}
 	}
@@ -188,7 +195,8 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err := s.store.record(ctx, plan, deps); err != nil {
 		return err
 	}
-	created, err := createTable(ctx, s.store.c, m.Table, s.store.policy, m.DDL)
+	layout, triggers := splitTriggers(m.DDL)
+	created, err := createTable(ctx, s.store.c, m.Table, s.store.policy, layout)
 	if err != nil {
 		return err
 	}
@@ -206,6 +214,11 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	}
 	if m.Sequence.Valid {
 		if _, err := s.store.c.ExecContext(ctx, "UPDATE main.sqlite_sequence SET seq=? WHERE name=?", m.Sequence.Int64, m.Table); err != nil {
+			return err
+		}
+	}
+	for _, trigger := range triggers {
+		if err := s.execAgentDDL(ctx, trigger.SQL); err != nil {
 			return err
 		}
 	}

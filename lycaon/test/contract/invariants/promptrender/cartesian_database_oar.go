@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -158,7 +160,162 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 		}
 	}
-	return runDatabaseRedirects(ctx, s, h, cells, sum)
+	if err := runDatabaseRedirects(ctx, s, h, cells, sum); err != nil {
+		return err
+	}
+	return runPythonDatabaseSettlementOAR(ctx, s, h, cells, sum)
+}
+
+func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	cases := []struct {
+		name       string
+		settlement *portablepython.DatabaseSettlement
+		fileReport *pythonruntime.SettlementReport
+		wantCode   policycode.Code
+	}{
+		{
+			name: "conflict-prepublication",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  "stale_generation",
+				Objects: []string{"session_notes"},
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "database-saved-file-changed-by-another",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:          portablepython.DatabaseIncomplete,
+				RestoreAvailable: true,
+				RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
+			},
+			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
+				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeConflict},
+				{Target: pythonruntime.CanonicalTarget{RelPath: "copy.txt"}, Reason: pythonruntime.FileChangeDependent},
+			}},
+			wantCode: policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "database-waits",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseDecided,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root1.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+					{Root: "root2.db", Outcome: portablepython.DatabaseDecided},
+				},
+			},
+			fileReport: &pythonruntime.SettlementReport{Waiting: []pythonruntime.CanonicalTarget{{RelPath: "out.txt"}}},
+			wantCode:   policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "nothing-saved",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:      portablepython.DatabaseIncomplete,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseIncomplete}},
+			},
+			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
+				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeUnresolved},
+			}},
+			wantCode: policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "discarded",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:             portablepython.DatabaseDiscarded,
+				DiscardedStatements: 2,
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "review-pending",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.ReviewDenied),
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), ReviewPending: true},
+				},
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "review-denied",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.ReviewDenied),
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied)},
+				},
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "resource-limit",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.BudgetExceeded),
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "recovery",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.Recovery),
+			},
+			wantCode: policycode.CommandDatabaseStateUnverified,
+		},
+		{
+			name: "shape-nullable-key",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
+				Reason:  string(shell.ShapeNullableKey),
+				Objects: []string{"session_notes"},
+			},
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
+		},
+		{
+			name: "shape-without-rowid",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
+				Reason:  string(shell.ShapeWithoutRowIDSchemaChange),
+				Objects: []string{"kv"},
+			},
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
+		},
+		{
+			name: "shape-generic",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
+			},
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
+		},
+	}
+	for _, cell := range cells {
+		for _, tc := range cases {
+			rejection := toolhost.PythonChangesStop(tc.settlement, tc.fileReport)
+			if rejection == nil {
+				return fmt.Errorf("python settlement %s: no rejection, want %s", tc.name, tc.wantCode)
+			}
+			if rejection.Code != tc.wantCode {
+				return fmt.Errorf("python settlement %s: got %s, want %s", tc.name, rejection.Code, tc.wantCode)
+			}
+			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
+			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)
+			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode.String() || obs.Historical == "" {
+				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
+			}
+			// The program already ran, so any offered call would repeat it or
+			// act on a state it no longer describes.
+			if len(obs.NextCalls) != 0 {
+				return fmt.Errorf("%s: a settled program must not offer calls %+v", label, obs.NextCalls)
+			}
+			sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+		}
+	}
+	return nil
 }
 
 // listScansQuery is the read an unknown scan id recovers with.

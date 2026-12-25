@@ -500,7 +500,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("guest exited with %d unclosed workspace write descriptor(s)", unclosedWriteDescs))
 	}
 
-	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
+	settlePythonWorkspace(ctx, inv.Workspace, res, latch)
 
 	return res, nil
 }

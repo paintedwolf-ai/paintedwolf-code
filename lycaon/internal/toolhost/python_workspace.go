@@ -147,10 +147,8 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		if err != nil || !filepath.IsLocal(rootRel) || fspath.CanonicalPath(root) != canonicalRoot {
 			return fs.ErrPermission
 		}
-		for _, protected := range portablepython.DefaultProtectedPaths() {
-			if confine.PathAtOrUnder(canonical, filepath.Join(canonicalRoot, filepath.FromSlash(protected))) {
-				return fs.ErrPermission
-			}
+		if portablepython.ProtectedPath(canonicalRoot, canonical) {
+			return fs.ErrPermission
 		}
 		if confine.ControlPlanePathDenied(canonical, write, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
 			return fs.ErrPermission

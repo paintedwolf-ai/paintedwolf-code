@@ -200,7 +200,7 @@ func storedColumns(ctx context.Context, from *sql.Conn, name string) ([]string, 
 		if err := cols.Scan(&col, &hidden); err != nil {
 			return nil, err
 		}
-		used[admit.Fold(col)] = true
+		used[schema.Fold(col)] = true
 		if hidden == 0 {
 			names = append(names, quote(col))
 		}
@@ -209,14 +209,22 @@ func storedColumns(ctx context.Context, from *sql.Conn, name string) ([]string, 
 		return nil, err
 	}
 	if !withoutRowID {
-		for _, id := range []string{"rowid", "_rowid_", "oid"} {
-			if !used[id] {
-				names = append(names, id)
-				break
-			}
+		if alias := rowIDAlias(used); alias != "" {
+			names = append(names, alias)
 		}
 	}
 	return names, nil
+}
+
+// rowIDAlias is the name that reaches a table's rowid, or empty when the
+// table's own columns take every one.
+func rowIDAlias(columns map[string]bool) string {
+	for _, id := range []string{"rowid", "_rowid_", "oid"} {
+		if !columns[id] {
+			return id
+		}
+	}
+	return ""
 }
 
 type declaration struct{ Kind, SQL string }
@@ -233,10 +241,9 @@ func declarations(ctx context.Context, from *sql.Conn, name string) ([]declarati
 		if err := rows.Scan(&kind, &text); err != nil {
 			return nil, err
 		}
-		if kind != "table" && kind != "index" {
+		if kind != "table" && kind != "index" && kind != "trigger" {
 			return nil, errors.New("unexpected image object")
 		}
-
 		list = append(list, declaration{kind, text})
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -255,14 +262,14 @@ func createTable(ctx context.Context, to *sql.Conn, name string, policy admit.Po
 		if err != nil {
 			return nil, err
 		}
-		if len(toks) < 3 || admit.Fold(toks[0]) != "create" || admit.Fold(toks[1]) != kind && !(kind == "index" && admit.Fold(toks[1]) == "unique" && admit.Fold(toks[2]) == "index") {
+		if len(toks) < 3 || schema.Fold(toks[0]) != "create" || schema.Fold(toks[1]) != kind && !(kind == "index" && schema.Fold(toks[1]) == "unique" && schema.Fold(toks[2]) == "index") {
 			return nil, errors.New("invalid image declaration")
 		}
 		plan, err := policy.Compile(ctx, to, text, toks)
 		if err != nil {
 			return nil, err
 		}
-		if !plan.Writes[admit.Object{DB: "main", Name: admit.Fold(name)}] || plan.Intent != "" || !plan.DDL {
+		if !plan.Writes[admit.Object{DB: "main", Name: schema.Fold(name)}] || plan.Intent != "" || !plan.DDL {
 			return nil, errors.New("unexpected image destination")
 		}
 		if err := sqlconn.Authorize(to, plan.Check); err != nil {
@@ -290,5 +297,25 @@ func independentLayout(ctx context.Context, from *sql.Conn, name string) ([]decl
 	if external {
 		return nil, fail(Unsupported, "cross-table constraints require a grouped transfer")
 	}
-	return declarations(ctx, from, name)
+	list, err := declarations(ctx, from, name)
+	if err != nil {
+		return nil, err
+	}
+	if _, triggers := splitTriggers(list); len(triggers) != 0 {
+		return nil, errors.New("a table with triggers requires a grouped transfer")
+	}
+	return list, nil
+}
+
+// splitTriggers separates what must exist before a table's rows return from
+// what must not see them return.
+func splitTriggers(list []declaration) (layout, triggers []declaration) {
+	for _, d := range list {
+		if d.Kind == "trigger" {
+			triggers = append(triggers, d)
+		} else {
+			layout = append(layout, d)
+		}
+	}
+	return layout, triggers
 }

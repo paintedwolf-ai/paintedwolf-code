@@ -78,7 +78,7 @@ func TestReader(t *testing.T) {
 		}
 		testutil.FailErr(t, "close formatted statement", c.Close())
 	}
-	for _, q := range []string{"SELECT 1;\n SELECT 2;\n", "SELECT 1;\tDELETE FROM local", "SELECT 1;\x00SELECT 2", "ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','i','a')"} {
+	for _, q := range []string{"SELECT 1;\n SELECT 2;\n", "SELECT 1;\tDELETE FROM local", "SELECT 1;\x00SELECT 2", "ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('s','i','a')"} {
 		if _, err = r.Execute(q, Parameters{}); err == nil {
 			t.Errorf("admitted %s", q)
 		}
@@ -192,6 +192,25 @@ func TestReaderRevokeAcrossDelivery(t *testing.T) {
 			}
 		})
 	}
+	t.Run("buffered_second_row", func(t *testing.T) {
+		h := graphHost(t)
+		r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
+		testutil.FailErr(t, "open reader", err)
+		defer r.Close()
+		testutil.FailErr(t, "attach", executePeer(r, "/db/peer.db"))
+		c, err := r.Execute("SELECT caller FROM peer.calls UNION ALL SELECT caller FROM peer.calls", Parameters{})
+		testutil.FailErr(t, "execute", err)
+		if row, err := c.Next(); err != nil || len(row) != 1 {
+			t.Fatalf("first row %v %v", row, err)
+		}
+		h.blocked["rootB"] = true
+		if row, err := c.Next(); err == nil || row != nil {
+			t.Fatalf("revoked buffered second row %v %v", row, err)
+		}
+		if err := c.Close(); err == nil {
+			t.Error("unverified close")
+		}
+	})
 }
 func TestReaderStatementAccounting(t *testing.T) {
 	h := graphHost(t)

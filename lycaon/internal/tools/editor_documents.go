@@ -148,6 +148,10 @@ type EditorDocumentApplied struct {
 	Saved            bool
 	// HeldVersionID addresses the retained state holding an unsaved edit.
 	HeldVersionID string
+	// Replayed reports that the edit matched an existing durable receipt.
+	Replayed bool
+	// CommittedRevision is the revision originally produced by this operation.
+	CommittedRevision int64
 }
 
 // EditorDocumentPreview describes the exact rebased text awaiting acceptance.
@@ -155,6 +159,8 @@ type EditorDocumentPreview struct {
 	Before                  EditorDocumentText
 	After, AfterSHA256      string
 	BeforeBytes, AfterBytes int64
+	// Accepted reports that the document already holds this operation's edit.
+	Accepted bool
 }
 
 type EditorDocumentPublicationCandidate struct {
@@ -186,6 +192,12 @@ type EditorDocuments interface {
 	// VisitUnsavedDocuments streams accepted metadata for an exact path or subtree.
 	// Empty path selects the root; no document is opened or reconciled.
 	VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(EditorDocumentState) error) error
+	// DocumentRevisions returns the present revision of each of the project's
+	// documents by its ID.
+	DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error)
+	// FirstTextSince returns the first revision after since in which a person or
+	// another tool call wrote in the document.
+	FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (revision int64, written bool, err error)
 	// RetainRevision keeps a document revision so a program edit prepared
 	// against it anchors there after later typing. A revision already passed
 	// and not retained returns ErrEditorDocumentMoved.

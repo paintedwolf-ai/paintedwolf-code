@@ -11,18 +11,21 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PythonMutationDoor adapts pythondocuments.MutationDoor onto Painted Wolf's
-// single apply-and-record source mutation door in source_write.go
-// (applyAgentStream, removeAgentPath, renameAgentEntry, mkdirAgentPath).
+// PythonMutationDoor makes the file changes of a Python program through the
+// source writes of source_write.go. Preview describes them for the review of the
+// whole program, so the writes themselves ask nobody again.
 type PythonMutationDoor struct {
 	tctx  tools.ToolContext
 	roots map[pythonRootKey]pythondocuments.HostRootConfig
+	ops   pythondocuments.OperationLedger
 }
 
 type pythonRootKey struct {
@@ -31,6 +34,30 @@ type pythonRootKey struct {
 }
 
 var _ pythondocuments.MutationDoor = (*PythonMutationDoor)(nil)
+
+// SetOperationLedger attaches the ledger that records each disk change.
+func (d *PythonMutationDoor) SetOperationLedger(ledger pythondocuments.OperationLedger) {
+	d.ops = ledger
+}
+
+// opMade reports whether a part of a move is made: recorded so, or begun before
+// a stop and landed.
+func (d *PythonMutationDoor) opMade(ctx context.Context, want pythondocuments.OperationRecord, landed func() bool) (bool, error) {
+	if want.OperationID == "" || d.ops == nil {
+		return false, nil
+	}
+	rec, ok, err := d.ops.LoadOperation(ctx, want.OperationID)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, nil
+	}
+	if err := rec.VerifyMatch(want); err != nil {
+		return false, err
+	}
+	return rec.Status == pythondocuments.OperationCommitted || rec.Status == pythondocuments.OperationPending && landed(), nil
+}
 
 // NewPythonMutationDoor constructs a MutationDoor that routes all Portable
 // Python workspace publications through the single attributed source_write.go
@@ -45,6 +72,27 @@ func NewPythonMutationDoor(tctx tools.ToolContext, roots []pythondocuments.HostR
 		tctx:  tctx,
 		roots: m,
 	}
+}
+
+// decided returns the context of a change that was already reviewed. Only a loss
+// that nobody accepted is still refused.
+func (d *PythonMutationDoor) decided(unrecoverable bool) tools.ToolContext {
+	return ReviewedPythonContext(d.tctx, unrecoverable)
+}
+
+// ReviewedPythonContext lets a change pass that was reviewed with the other
+// changes of its program.
+func ReviewedPythonContext(tc tools.ToolContext, unrecoverable bool) tools.ToolContext {
+	tc.Effects.CheckMutationProgress = nil
+	tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			if change.RecoveryLoss && !unrecoverable {
+				return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
+			}
+		}
+		return nil
+	}
+	return tc
 }
 
 func (d *PythonMutationDoor) rootFor(target pythonruntime.CanonicalTarget) (pythondocuments.HostRootConfig, error) {
@@ -74,47 +122,49 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	target := d.mutationTargetFor(root, req.Target.RelPath)
-	var conflict *pythonruntime.RevisionConflict
-	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
-		Mode:        newFileMode(req.Mode),
-		Target:      target,
-		Source:      bytes.NewReader(req.Bytes),
-		KnownAbsent: req.Create,
-		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
-			if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
-				conflict = c
-				return &pythondocuments.RevisionConflictError{Conflict: *c}
-			}
-			return nil
-		},
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return d.WriteLanded(req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+		target := d.mutationTargetFor(root, req.Target.RelPath)
+		var conflict *pythonruntime.RevisionConflict
+		stage, _, err := stageAgentStream(ctx, d.decided(req.Unrecoverable), agentStreamRequest{
+			Mode:        newFileMode(req.Mode),
+			Target:      target,
+			Source:      bytes.NewReader(req.Bytes),
+			KnownAbsent: req.Create,
+			BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
+				if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
+					conflict = c
+					return &pythondocuments.RevisionConflictError{Conflict: *c}
+				}
+				return nil
+			},
+		})
+		if err != nil {
+			return pythondocuments.PublishResult{Conflict: conflict}, err
+		}
+		defer stage.Close()
+		// Capture the pre-commit create/write classification before Commit can set
+		// aside an oversized existing file and rewrite stage.mutation.Op.
+		created := stage.mutation.Op == api.SourceChangeOpCreate
+		beforeRaw := stage.mutation.Before
+		markEffectStarted()
+		res, err := stage.Commit(ctx, d.decided(req.Unrecoverable))
+		if err != nil {
+			return pythondocuments.PublishResult{Conflict: conflict}, err
+		}
+		d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
+		backingID, modNano, hasMod := observeBackingMeta(target.Abs)
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:          req.Target.RootID,
+				Branch:          req.Target.Branch,
+				DiskSHA256:      res.SHA256,
+				BackingIdentity: backingID,
+				ModTimeUnixNano: modNano,
+				HasModTime:      hasMod,
+			},
+			BytesWritten: res.Bytes,
+		}, nil
 	})
-	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
-	}
-	defer stage.Close()
-	// Capture the pre-commit create/write classification before Commit can set
-	// aside an oversized existing file and rewrite stage.mutation.Op.
-	created := stage.mutation.Op == api.SourceChangeOpCreate
-	beforeRaw := stage.mutation.Before
-	res, err := stage.Commit(ctx, d.tctx)
-	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
-	}
-	d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
-	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "disk:" + res.SHA256,
-			DiskSHA256:       res.SHA256,
-			BackingIdentity:  backingID,
-			ModTimeUnixNano:  modNano,
-			HasModTime:       hasMod,
-		},
-		BytesWritten: res.Bytes,
-	}, nil
 }
 
 // RemovePath verifies the source base-revision precondition and removes the
@@ -125,22 +175,25 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
-	}
-	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
-		d.recordDeleteEdit(req.Target, target, before)
-	}); err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID: req.Target.RootID,
-			Branch: req.Target.Branch,
-			Absent: true,
-		},
-	}, nil
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return removalLanded(root, req.Target) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+		if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
+			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		}
+		target := d.mutationTargetFor(root, req.Target.RelPath)
+		target.Begin = markEffectStarted
+		if err := removeAgentPathObserved(ctx, d.decided(req.Unrecoverable), target, nil, func(before agentFileEvidence) {
+			d.recordDeleteEdit(req.Target, target, before)
+		}); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID: req.Target.RootID,
+				Branch: req.Target.Branch,
+				Absent: true,
+			},
+		}, nil
+	})
 }
 
 func (d *PythonMutationDoor) editLocation(target pythonruntime.CanonicalTarget, resolved mutationTarget) (string, string) {
@@ -200,29 +253,61 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{}, err
 	}
 
-	// Validate both source and target revision preconditions BEFORE touching disk.
-	if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
-	}
-	if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
-	}
-
 	if req.HasModifiedBytes {
-		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			Target:       req.Target,
-			BaseRevision: req.TargetBaseRevision,
-			Bytes:        req.Bytes,
-			Mode:         req.Mode,
-			Create:       req.TargetBaseRevision.Absent,
+		writeOpID := pythondocuments.StepOperationID(req.OperationID, "move_write")
+		deleteOpID := pythondocuments.StepOperationID(req.OperationID, "move_delete")
+		writeReq := pythondocuments.PublishWriteRequest{
+			OperationID:   writeOpID,
+			Unrecoverable: req.Unrecoverable,
+			Target:        req.Target,
+			BaseRevision:  req.TargetBaseRevision,
+			Bytes:         req.Bytes,
+			Mode:          req.Mode,
+			Create:        req.TargetBaseRevision.Absent,
+		}
+		writeDone, err := d.opMade(ctx, writeReq.Operation(), func() bool {
+			_, landed := d.WriteLanded(writeReq)
+			return landed
 		})
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		deleteReq := pythondocuments.PublishDeleteRequest{
+			OperationID:   deleteOpID,
+			Unrecoverable: req.Unrecoverable,
+			Target:        req.Source,
+			BaseRevision:  req.SourceBaseRevision,
+		}
+		deleteDone, err := d.opMade(ctx, deleteReq.Operation(), func() bool { return entryAbsent(root, req.Source) })
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		if !writeDone {
+			// Validate both source and target revision preconditions BEFORE touching disk.
+			if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
+				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+			if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+		}
+		writeRes, err := d.ApplyFile(ctx, writeReq)
 		if err != nil {
 			return writeRes, err
 		}
-		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
-			Target:       req.Source,
-			BaseRevision: req.SourceBaseRevision,
-		})
+		// Before any still-pending source removal, verify the destination still
+		// represents our committed move so we never delete the only remaining
+		// source copy after an external writer modified or removed dst.
+		if !deleteDone {
+			if c := checkLocationRevision(root.Dir, req.Target, writeRes.CommittedRevision); c != nil {
+				return pythondocuments.PublishResult{
+					CommittedRevision: writeRes.CommittedRevision,
+					BytesWritten:      writeRes.BytesWritten,
+					Conflict:          c,
+				}, &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+		}
+		rmRes, rmErr := d.RemovePath(ctx, deleteReq)
 		if rmErr != nil {
 			// Preserve the already-committed destination write so Settle reports
 			// exact agreement with disk state alongside the partial failure.
@@ -235,30 +320,39 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	from := d.mutationTargetFor(root, req.Source.RelPath)
-	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	f, err := fseffect.OpenRead(to.Location)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	sha := pythondocuments.SHA256Hex(data)
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "disk:" + sha,
-			DiskSHA256:       sha,
-		},
-		BytesWritten: int64(len(data)),
-	}, nil
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return renameLanded(root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+		// Validate both source and target revision preconditions BEFORE touching disk.
+		if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
+			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		}
+		if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		}
+		from := d.mutationTargetFor(root, req.Source.RelPath)
+		to := d.mutationTargetFor(root, req.Target.RelPath)
+		to.Begin = markEffectStarted
+		if err := renameAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, 0, nil, nil); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		f, err := fseffect.OpenRead(to.Location)
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		defer func() { _ = f.Close() }()
+		data, err := io.ReadAll(f)
+		if err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		sha := pythondocuments.SHA256Hex(data)
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:     req.Target.RootID,
+				Branch:     req.Target.Branch,
+				DiskSHA256: sha,
+			},
+			BytesWritten: int64(len(data)),
+		}, nil
+	})
 }
 
 // MkdirPath creates a directory through mkdirAgentPath.
@@ -267,21 +361,27 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	mode := req.Mode
-	if mode == 0 {
-		mode = 0o755
-	}
-	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "dir:created",
-		},
-	}, nil
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return folderLanded(root, req.Target) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+		mode := req.Mode
+		if mode == 0 {
+			mode = 0o755
+		}
+		target := d.mutationTargetFor(root, req.Target.RelPath)
+		target.Begin = markEffectStarted
+		if _, err := mkdirAgentPath(ctx, d.decided(false), target, mode); err != nil {
+			return pythondocuments.PublishResult{}, err
+		}
+		backingID, modNano, hasMod := observeBackingMeta(target.Abs)
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:          req.Target.RootID,
+				Branch:          req.Target.Branch,
+				BackingIdentity: backingID,
+				ModTimeUnixNano: modNano,
+				HasModTime:      hasMod,
+			},
+		}, nil
+	})
 }
 
 func checkHeldTargetRevision(
@@ -339,7 +439,7 @@ func checkHeldTargetRevision(
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
-			ActualRevision:   "rev=disk:" + actualSHA + "|sha256=" + actualSHA,
+			ActualRevision:   "sha256=" + actualSHA,
 		}
 	}
 	return nil
@@ -402,7 +502,7 @@ func checkLocationRevision(
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
-			ActualRevision:   "rev=disk:" + actualSHA + "|sha256=" + actualSHA,
+			ActualRevision:   "sha256=" + actualSHA,
 		}
 	}
 	return nil
@@ -417,37 +517,22 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	target := d.mutationTargetFor(root, req.Target.RelPath)
-	var conflict *pythonruntime.RevisionConflict
-	err = timesAgentPathChecked(ctx, d.tctx, target, req.Access, req.Modify, func(current fseffect.Target) error {
-		if c := d.checkHeldMetadataRevision(ctx, current, req.Target, req.BaseRevision); c != nil {
-			conflict = c
-			return &pythondocuments.RevisionConflictError{Conflict: *c}
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return timesLanded(root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+		target := d.mutationTargetFor(root, req.Target.RelPath)
+		var conflict *pythonruntime.RevisionConflict
+		err := timesAgentPathChecked(ctx, d.decided(false), target, req.Access, req.Modify, func(current fseffect.Target) error {
+			if c := d.checkHeldMetadataRevision(ctx, current, req.Target, req.BaseRevision); c != nil {
+				conflict = c
+				return &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+			markEffectStarted()
+			return nil
+		})
+		if err != nil {
+			return pythondocuments.PublishResult{Conflict: conflict}, err
 		}
-		return nil
+		return pythondocuments.PublishResult{CommittedRevision: timedRevision(root, req)}, nil
 	})
-	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
-	}
-	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
-	revStr := "meta:" + strconv.FormatInt(modNano, 10)
-	if req.BaseRevision.DiskSHA256 != "" {
-		revStr = "disk:" + req.BaseRevision.DiskSHA256 + "@mtime:" + strconv.FormatInt(modNano, 10)
-	}
-	return pythondocuments.PublishResult{
-		CommittedRevision: pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentID:       req.BaseRevision.DocumentID,
-			DocumentRevision: revStr,
-			DiskSHA256:       req.BaseRevision.DiskSHA256,
-			BackingIdentity:  backingID,
-			ModTimeUnixNano:  modNano,
-			HasModTime:       hasMod,
-			UnsavedDraft:     req.BaseRevision.UnsavedDraft,
-		},
-		BytesWritten: 0,
-	}, nil
 }
 
 func observeBackingMeta(abs string) (string, int64, bool) {
@@ -559,7 +644,7 @@ func (d *PythonMutationDoor) checkHeldMetadataRevision(
 				ActualRevision:   "doc=" + doc.ID + "|rev=" + matchedRev,
 			}
 		}
-		if base.DocumentRevision != "" && matchedRev != base.DocumentRevision {
+		if base.Version > 0 && doc.Revision != base.Version {
 			return &pythonruntime.RevisionConflict{
 				Target:           target,
 				ExpectedRevision: base.Identity(),

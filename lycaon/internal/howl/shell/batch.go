@@ -17,7 +17,7 @@ type batch struct {
 	text                                   strings.Builder
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
-	read                                   int
+	read, lexed                            int
 	onDot                                  func(line string) error
 	onStmt                                 func(text string, toks []string) error
 }
@@ -162,12 +162,17 @@ func (b *batch) run(ctx context.Context, s *session) error {
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text := b.text.String()
+	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
 	}
+	// A terminator inside a trigger body does not end the statement.
 	if terminated && !complete {
-		return fail(Unsupported, "unsupported compound statement")
+		if b.lexed > sqlconn.MaxSQL*MaxStatements {
+			return fail(BudgetExceeded, "script exceeds input limit")
+		}
+		return nil
 	}
 	b.text.Reset()
 	b.hasSQL = false

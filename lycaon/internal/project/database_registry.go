@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -131,7 +130,7 @@ func (d *databaseRegistry) inventory(p *Project, observed []observedRoot) (works
 	for i, root := range p.Roots {
 		inv.Roots = append(inv.Roots, workspace.Root{
 			ID: root.ID, Label: root.Label, Variable: root.Variable,
-			Authority: fmt.Sprintf("%d/%q/%q", r.databases.epoch(root.ID), root.Path, observed[i].authority),
+			Authority: workspace.RootAuthority{Epoch: r.databases.epoch(root.ID), Path: root.Path, Actor: observed[i].authority}.String(),
 			Visible:   observed[i].visible, ReadOnly: observed[i].readonly, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
 		})
 	}

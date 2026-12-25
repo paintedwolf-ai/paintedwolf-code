@@ -1,6 +1,9 @@
 package admit
 
-import "modernc.org/sqlite"
+import (
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"modernc.org/sqlite"
+)
 
 // Effect uses only SQLite's prepared actions for write classification. Tokens
 // refine the scope of a proven single target. Unknown forms (including CTEs
@@ -8,15 +11,19 @@ import "modernc.org/sqlite"
 // The strings are a closed vocabulary, safe to present without SQL or values.
 func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 	seen := map[sqlite.AuthorizerActionCode]bool{}
+	// A trigger on this table can change rows the statement's own filter
+	// leaves out.
+	triggered := false
 	for a := range p.actions {
 		switch a.Code {
 		case sqlite.AuthAlterTable:
-			if Fold(a.X) == o.DB && Fold(a.Y) == o.Name {
+			if schema.Fold(a.X) == o.DB && schema.Fold(a.Y) == o.Name {
 				seen[a.Code] = true
 			}
 		default:
-			if Fold(a.Database) == o.DB && Fold(a.X) == o.Name {
+			if schema.Fold(a.Database) == o.DB && schema.Fold(a.X) == o.Name {
 				seen[a.Code] = true
+				triggered = triggered || a.Origin != "" && (a.Code == sqlite.AuthDelete || a.Code == sqlite.AuthUpdate)
 			}
 		}
 	}
@@ -27,6 +34,10 @@ func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 		return "drop view", false
 	case seen[sqlite.AuthDropIndex]:
 		return "drop index", false
+	case seen[sqlite.AuthDropTrigger]:
+		return "drop trigger", false
+	case seen[sqlite.AuthCreateTrigger]:
+		return "create trigger", false
 	case seen[sqlite.AuthAlterTable]:
 		if keyword(p.Tokens, "drop") {
 			return "drop column", true
@@ -44,6 +55,10 @@ func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 		return "replace", true
 	case seen[sqlite.AuthDelete] && seen[sqlite.AuthUpdate]:
 		return "delete or update (up to all rows)", true
+	case triggered && seen[sqlite.AuthDelete]:
+		return "delete (up to all rows)", true
+	case triggered:
+		return "update (up to all rows)", true
 	case seen[sqlite.AuthDelete]:
 		return p.scope(o, "delete"), true
 	case seen[sqlite.AuthUpdate]:
@@ -60,7 +75,7 @@ func (p *Plan) Effect(o Object, tableDDL []string) (string, bool) {
 
 func keyword(tokens []string, word string) bool {
 	for _, t := range tokens {
-		if Fold(t) == word {
+		if schema.Fold(t) == word {
 			return true
 		}
 	}
@@ -70,12 +85,12 @@ func keyword(tokens []string, word string) bool {
 func (p *Plan) scope(o Object, verb string) string {
 	unknown := verb + " (up to all rows)"
 	t := p.Tokens
-	if len(t) < 3 || Fold(t[0]) != verb {
+	if len(t) < 3 || schema.Fold(t[0]) != verb {
 		return unknown
 	}
 	i := 1
 	if verb == "delete" {
-		if Fold(t[i]) != "from" {
+		if schema.Fold(t[i]) != "from" {
 			return unknown
 		}
 		i++
@@ -91,7 +106,7 @@ func (p *Plan) scope(o Object, verb string) string {
 	}
 	depth := 0
 	for _, token := range t[i+1:] {
-		switch Fold(token) {
+		switch schema.Fold(token) {
 		case "(":
 			depth++
 		case ")":

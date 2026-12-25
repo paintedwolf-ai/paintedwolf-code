@@ -75,7 +75,7 @@ func (d sourceDiscovery) find(ctx context.Context, p *admit.Plan) (proof, omissi
 			demands[o.DB] = append(demands[o.DB], o.Name)
 		}
 	}
-	if p.Intent != "" && !slices.Contains(demands["main"], "snapshot") {
+	if schema.IntentRequiresSnapshot(p.Intent) && !slices.Contains(demands["main"], "snapshot") {
 		demands["main"] = append(demands["main"], "snapshot")
 	}
 	if catalog || capabilities || plans {

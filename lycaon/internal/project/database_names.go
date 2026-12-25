@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"sync"
 
@@ -22,15 +23,52 @@ type databaseNames struct {
 	unnamed map[string]map[string]struct{}
 }
 
+// authorityPrefix keys each root's authority epoch. It is saved with the
+// change that advances it: an epoch that restarted at zero would match
+// approvals given for an earlier name.
+const authorityPrefix = "workspace-authority/v1/"
+
 // advanceEpoch ends every authority issued for a root before its name or path
-// changed.
-func (d *databaseNames) advanceEpoch(rootID string) {
+// changed, in the change's own transaction. Call the returned function after
+// that transaction commits.
+func (d *databaseNames) advanceEpoch(ctx context.Context, tx *sql.Tx, rootID string) (func(), error) {
+	var epoch uint64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO store_meta(key,value) VALUES(?,'1')
+ ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) RETURNING CAST(value AS INTEGER)`, authorityPrefix+rootID).Scan(&epoch); err != nil {
+		return nil, err
+	}
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.epochs == nil {
+			d.epochs = make(map[string]uint64)
+		}
+		d.epochs[rootID] = epoch
+	}, nil
+}
+
+func (d *databaseNames) restoreEpochs(ctx context.Context, conn db.Handle) error {
+	rows, err := conn.QueryContext(ctx, `SELECT substr(key,length(?1)+1),CAST(value AS INTEGER) FROM store_meta WHERE key GLOB ?1||'*'`, authorityPrefix)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	epochs := map[string]uint64{}
+	for rows.Next() {
+		var root string
+		var epoch uint64
+		if err := rows.Scan(&root, &epoch); err != nil {
+			return err
+		}
+		epochs[root] = epoch
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.epochs == nil {
-		d.epochs = make(map[string]uint64)
-	}
-	d.epochs[rootID]++
+	d.epochs = epochs
+	return nil
 }
 
 func (d *databaseNames) epoch(rootID string) uint64 {
@@ -126,9 +164,12 @@ func (d *databaseNames) restore(project, session, name string) {
 	d.reserveLocked(project, session, name)
 }
 
-// restoreSessions reloads every chat's history. A chat whose history records no
-// name gets one from nameChats.
+// restoreSessions reloads authority epochs and every chat's history. A chat
+// whose history records no name gets one from nameChats.
 func (d *databaseNames) restoreSessions(ctx context.Context, conn db.Handle) error {
+	if err := d.restoreEpochs(ctx, conn); err != nil {
+		return err
+	}
 	records, err := readDatabaseSessionHistory(ctx, conn)
 	if err != nil {
 		return err

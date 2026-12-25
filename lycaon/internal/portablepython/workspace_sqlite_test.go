@@ -81,7 +81,7 @@ idle=db.cursor()
 cur=db.cursor()
 for value in ("first","second"):
     assert cur.execute("select ?",(value,)).fetchone()==(value,)
-for method in (lambda: db.executescript("SELECT 1"), lambda: db.serialize(), lambda: cur.executemany("SELECT 1",[])):
+for method in (lambda: db.executescript("SELECT 1"), lambda: db.serialize(), lambda: db.backup(db)):
     try:
         method()
         raise AssertionError("unsupported")
@@ -126,14 +126,14 @@ func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
 				if boundary == "frame" {
 					return portablepython.Databases{}, refused
 				}
-				return portablepython.Databases{Namespace: "db", Order: []string{"name.db"}, Validate: func(context.Context) error {
+				return portablepython.Databases{Namespace: "db", Order: []string{"name.db"}, Validate: func(_ context.Context, _ ...string) error {
 					if boundary == "before" || rendered {
 						return refused
 					}
 					return nil
 				}}, nil
 			}
-			request.Databases.Help = func(context.Context, string, string) (string, error) {
+			request.Databases.Help = func(context.Context, string, string, bool) (string, error) {
 				rendered = true
 				if boundary == "cancel" {
 					cancel()

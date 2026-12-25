@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,6 +48,42 @@ func submitIntent(t *testing.T, ctx context.Context, reviews *workspace.Reviews,
 	return list[0]
 }
 
+// TestPlansNameEveryTarget covers a plan with several targets. Each has its own
+// row under the receipt that asked, and a later request that shares any of them
+// replaces the whole earlier plan.
+func TestPlansNameEveryTarget(t *testing.T) {
+	ctx := t.Context()
+	_, _, _, f, key := reviewFixture(t)
+	reviews, err := f.Reviews(key, reviewBudget{}, func(context.Context, relation.Intent) (relation.Preview, []string, error) {
+		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: "Y", Digest: "source"}}}, []string{"v1"}, nil
+	})
+	testutil.FailErr(t, "reviews", err)
+	ask := func(receipt string, sites ...string) string {
+		in := relation.Intent{RootID: key, OperationID: receipt, SnapshotID: "now", PreviewOnly: true}
+		for _, site := range sites {
+			in.Retarget = append(in.Retarget, relation.Retarget{SiteID: site, ExpectedCalleeID: "old", ReplacementID: "new"})
+		}
+		in.PlanID, _, err = in.Outbox()
+		testutil.FailErr(t, "encode", err)
+		testutil.FailErr(t, "enqueue", reviews.Enqueue(ctx, in))
+		return in.PlanID
+	}
+	first, second, third := ask("one", "a", "b"), ask("two", "c"), ask("three", "b", "d")
+	c, err := reviews.Catalog(ctx, key)
+	testutil.FailErr(t, "catalog", err)
+	got := map[string]string{}
+	for _, row := range c["edit_plans"] {
+		got[fmt.Sprintf("%s/%s", row[1], row[2])] = fmt.Sprintf("%s %s", row[0], row[5])
+	}
+	want := map[string]string{
+		"one/a": first + " canceled", "one/b": first + " canceled", "two/c": second + " ready",
+		"three/b": third + " ready", "three/d": third + " ready",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("plans %v, want %v", got, want)
+	}
+}
+
 func TestReviewedIntentDisposition(t *testing.T) {
 	ctx := t.Context()
 	r, dir, d, f, key := reviewFixture(t)
@@ -59,7 +97,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	reviews, err := f.Reviews(key, reviewBudget{}, proposal)
 	testutil.FailErr(t, "reviews", err)
 	newIntent := func(name string) relation.Intent {
-		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
 		id, _, err := in.Outbox()
 		testutil.FailErr(t, "encode", err)
 		in.PlanID = id
@@ -85,7 +123,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	}
 	second := submit("Z")
 	c, err := reviews.Catalog(ctx, key)
-	if err != nil || len(c["edit_hunks"]) != 2 || c["edit_plans"][1][3] != "canceled" {
+	if err != nil || len(c["edit_hunks"]) != 2 || c["edit_plans"][1][5] != "canceled" {
 		t.Fatal("missing supersession", c, err)
 	}
 	publications := 0
@@ -205,6 +243,154 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	list, err := reviews.List(ctx)
 	if err != nil || len(list) != 0 {
 		t.Fatal("visible after authority change", list, err)
+	}
+}
+
+// TestRecordsAfterRename stops an approved edit at each point, renames the
+// root, and then asks for the outcome as each caller would.
+func TestRecordsAfterRename(t *testing.T) {
+	type stage struct {
+		name             string
+		decide, journal  bool // Approve it; name the source operation first.
+		committed, clean bool // The source changed; the caller saw the result.
+		state            string
+		published        int // Publications in all, however often it is retried.
+	}
+	for _, c := range []stage{
+		{name: "awaiting a decision", state: "ready"},
+		{name: "stopped before the edit", decide: true, state: "failed"},
+		{name: "stopped after the edit", decide: true, journal: true, committed: true, state: "applied", published: 1},
+		{name: "stopped with the edit unknown", decide: true, journal: true, state: "partial"},
+		{name: "finished", decide: true, journal: true, committed: true, clean: true, state: "applied", published: 1},
+	} {
+		for _, recovery := range []string{"request", "startup"} {
+			t.Run(c.name+"/"+recovery, func(t *testing.T) {
+				ctx := t.Context()
+				r, dir, d, _, key := reviewFixture(t)
+				published := 0
+				authority := func(epoch uint64) string {
+					return workspace.RootAuthority{Epoch: epoch, Path: "/src", Actor: "worker"}.String()
+				}
+				open := func(epoch uint64) *workspace.Reviews {
+					testutil.FailErr(t, "close", d.Close())
+					r.Roots[0].Authority = authority(epoch)
+					d = workspace.NewDirectory(dir, nil)
+					f, err := d.Capture(ctx, r, r.Scope)
+					testutil.FailErr(t, "capture", err)
+					reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
+						return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"v1"}, nil
+					})
+					testutil.FailErr(t, "reviews", err)
+					return reviews.WithObserve(func(context.Context, string) (bool, bool) { return c.committed, c.committed })
+				}
+				defer func() { _ = d.Close() }()
+				in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
+				plan, _, err := in.Outbox()
+				testutil.FailErr(t, "encode", err)
+				in.PlanID = plan
+				reviews := open(1)
+				item := submitIntent(t, ctx, reviews, in)
+				if c.decide {
+					func() {
+						defer func() { _ = recover() }()
+						_, _ = reviews.Decide(ctx, plan, item.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) (int, bool, error) {
+							if c.journal {
+								testutil.FailErr(t, "record", record([]string{"operation"}))
+							}
+							if c.committed {
+								published++
+							}
+							if !c.clean {
+								panic("stopped")
+							}
+							return 1, false, nil
+						})
+					}()
+				}
+				reviews = open(2)
+				if list, err := reviews.List(ctx); err != nil || len(list) != 0 {
+					t.Fatalf("a review for the old name is offered: %+v %v", list, err)
+				}
+				if _, err := reviews.Decide(ctx, plan, item.Digest, true, nil); err == nil {
+					t.Fatal("approved under the old name")
+				}
+				if recovery == "startup" {
+					testutil.FailErr(t, "recover", reviews.RecoverPending(ctx))
+				}
+				for range 2 {
+					err = reviews.Enqueue(ctx, in)
+				}
+				list, listErr := reviews.List(ctx)
+				if listErr != nil || len(list) != 1 || list[0].State != c.state {
+					t.Fatalf("outcome %+v %v, want %s (enqueue: %v)", list, listErr, c.state, err)
+				}
+				if (err == nil) != (c.state == "ready" || c.state == "applied") || published != c.published {
+					t.Fatalf("enqueue=%v published=%d", err, published)
+				}
+				if c.state == "ready" && list[0].Digest == item.Digest {
+					t.Fatal("the new proposal carries the old approval identity")
+				}
+			})
+		}
+	}
+}
+
+// TestRenamedRootsReturnReviewSpace fills the review limit under one name.
+// Decided records under it make room; an unsettled one never does.
+func TestRenamedRootsReturnReviewSpace(t *testing.T) {
+	ctx := t.Context()
+	r, dir, d, _, key := reviewFixture(t)
+	defer func() { _ = d.Close() }()
+	open := func(epoch uint64) *workspace.Reviews {
+		testutil.FailErr(t, "close", d.Close())
+		r.Roots[0].Authority = workspace.RootAuthority{Epoch: epoch, Path: "/src", Actor: "worker"}.String()
+		d = workspace.NewDirectory(dir, nil)
+		f, err := d.Capture(ctx, r, r.Scope)
+		testutil.FailErr(t, "capture", err)
+		reviews, err := f.Reviews(key, reviewBudget{}, func(_ context.Context, in relation.Intent) (relation.Preview, []string, error) {
+			return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{"v1"}, nil
+		})
+		testutil.FailErr(t, "reviews", err)
+		return reviews
+	}
+	statement := 0
+	request := func() relation.Intent {
+		statement++
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", SnapshotID: "exec", PreviewOnly: true, Rename: &relation.Rename{DefinitionID: fmt.Sprint(statement), NewName: "Y"}}
+		plan, _, err := in.Outbox()
+		testutil.FailErr(t, "encode", err)
+		in.PlanID = plan
+		return in
+	}
+	reviews := open(1)
+	unsettled := submitIntent(t, ctx, reviews, request())
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = reviews.Decide(ctx, unsettled.Intent.PlanID, unsettled.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) (int, bool, error) {
+			testutil.FailErr(t, "record", record([]string{"operation"}))
+			panic("stopped")
+		})
+	}()
+	reviews = open(1)
+	for statement < 1000 {
+		if err := reviews.Enqueue(ctx, request()); err != nil {
+			if !errors.Is(err, shell.ErrQuota) {
+				testutil.FailErr(t, "enqueue", err)
+			}
+			break
+		}
+	}
+	reviews = open(2)
+	testutil.FailErr(t, "a new request after the rename", reviews.Enqueue(ctx, request()))
+	testutil.FailErr(t, "settle", reviews.WithObserve(func(context.Context, string) (bool, bool) { return true, true }).RecoverPending(ctx))
+	list, err := reviews.List(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, item := range list {
+		if item.Intent.PlanID == unsettled.Intent.PlanID && item.State != "applied" {
+			t.Fatalf("lost an edit that was made: %+v", item)
+		}
 	}
 }
 

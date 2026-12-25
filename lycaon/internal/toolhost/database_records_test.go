@@ -381,7 +381,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	for _, r := range allTC.Source.Roots {
 		allRoots = append(allRoots, pythondocuments.HostRootConfig{ID: r.ID, Dir: r.Path})
 	}
-	allProvider := pythonDatabases(ctx, f.Boundary, allTC, allRoots, "python")
+	allProvider := pythonDatabases(ctx, f.Boundary, allTC, allRoots, "python", true)
 	if allProvider == nil {
 		t.Fatal("all-roots host boundary returned nil provider")
 	}
@@ -390,6 +390,16 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
 		t.Fatalf("all-roots host boundary order: %+v", allDBs.Order)
 	}
+	if !allDBs.Writable["root.db"] || !allDBs.Writable["peer.db"] || allDBs.Writable[workspace.RecordsName] {
+		t.Fatalf("writable databases: %v", allDBs.Writable)
+	}
+	// A request to write the records still gets a private read-only view.
+	lease, err := allDBs.Broker.Open(ctx, allDBs.Roots[workspace.RecordsName], false)
+	testutil.FailErr(t, "open records for writing", err)
+	if !lease.Records || !lease.ReadOnly || !lease.Memory || lease.Source != nil {
+		t.Fatalf("records lease widened authority: %+v", lease)
+	}
+	testutil.FailErr(t, "close records lease", lease.Close())
 
 	// Real Portable Python guest: all roots + records.db side by side with exact
 	// typed sqlite3.DatabaseError codes, no-effect checks, and structured refusal counts.
@@ -401,18 +411,15 @@ with sqlite3.connect(dbdir / "root.db") as rdb:
     rdb.execute("ATTACH DATABASE ? AS rec", (str(dbdir / "records.db"),))
     assert rdb.execute("SELECT count(*) FROM saved_calls").fetchone() == (1,)
     rdb.execute("DETACH DATABASE rec")
-    try:
-        rdb.execute("CREATE TABLE forbidden_root(x)")
-        raise AssertionError("root.db accepted write in python")
-    except sqlite3.DatabaseError as err:
-        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
-    assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_root'").fetchall() == []
+    rdb.execute("CREATE TABLE made_in_python(x)")
+    assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'made_in_python'").fetchall() == [("made_in_python",)]
 with sqlite3.connect(dbdir / "peer.db") as pdb:
     assert pdb.execute("SELECT count(*) FROM files").fetchone() == (1,)
 with sqlite3.connect(dbdir / "records.db") as rec:
     assert rec.execute("SELECT 19").fetchone() == (19,)
     rec.execute("CREATE TEMP TABLE t(x)")
     rec.execute("INSERT INTO t VALUES (7)")
+    rec.commit()
     assert rec.execute("SELECT x FROM t").fetchone() == (7,)
     rec.execute("ATTACH DATABASE ? AS mainroot", (str(dbdir / "root.db"),))
     assert rec.execute("SELECT count(*) FROM mainroot.saved_calls").fetchone() == (1,)
@@ -430,7 +437,7 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 print("all-ok")
 `
-	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": allCode}); out.Stdout != "all-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 3 {
+	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": allCode}); out.Stdout != "all-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 2 {
 		t.Fatalf("all-roots python guest: %+v", out)
 	}
 	// Behavioral help evidence in a rooted session: execute the emitted Python
@@ -442,11 +449,13 @@ print("all-ok")
 	}
 	helpHeader := programtest.PythonHeader(t, managedHelp)
 	helpBlocks := programtest.CodeBlocks(t, managedHelp)["python"]
-	if len(helpBlocks) != 1 || helpHeader == "" {
-		t.Fatalf("rooted sqlite3 help missing single executable Python block: %q", managedHelp)
+	if helpHeader == "" {
+		t.Fatalf("rooted sqlite3 help has no executable Python block: %q", managedHelp)
 	}
-	if execHelp := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": helpBlocks[0]}); execHelp.Workspace.Partial != 0 || execHelp.Workspace.Refused != 0 || execHelp.Workspace.Statements == 0 {
-		t.Fatalf("rooted sqlite3 help example did not execute cleanly: %+v", execHelp)
+	for _, block := range helpBlocks {
+		if execHelp := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": block}); !execHelp.CleanCompletion || execHelp.Workspace.Partial != 0 || execHelp.Workspace.Refused != 0 || execHelp.Workspace.Statements == 0 {
+			t.Fatalf("rooted sqlite3 help example did not execute cleanly: %+v\n%s", execHelp, block)
+		}
 	}
 	helpProbe := helpHeader + "\n    assert db.execute(\"SELECT path, callee FROM saved_calls\").fetchall() == [(\"main.go\", \"helper\")]\nprint(\"help-root-ok\")\n"
 	if probeOut := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": helpProbe}); probeOut.Stdout != "help-root-ok\n" || probeOut.Workspace.Partial != 0 || probeOut.Workspace.Refused != 0 {
@@ -471,7 +480,7 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 	}
 	f.Configure(&narrowTC)
-	narrowProvider := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python")
+	narrowProvider := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python", true)
 	if narrowProvider == nil {
 		t.Fatal("narrowed host boundary returned nil provider")
 	}
@@ -485,12 +494,7 @@ from pathlib import Path
 dbdir = Path(os.environ["db"])
 with sqlite3.connect(dbdir / "root.db") as rdb:
     assert rdb.execute("SELECT count(*) FROM saved_calls").fetchone() == (1,)
-    try:
-        rdb.execute("CREATE TABLE forbidden_narrow_root(x)")
-        raise AssertionError("root.db accepted write under narrowing")
-    except sqlite3.DatabaseError as err:
-        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
-    assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_narrow_root'").fetchall() == []
+    rdb.execute("INSERT INTO made_in_python VALUES (1)")
 with sqlite3.connect(dbdir / "records.db") as rec:
     assert rec.execute("SELECT 23").fetchone() == (23,)
     try:
@@ -517,7 +521,7 @@ except sqlite3.DatabaseError as err:
     assert getattr(err, "host_code", "") == "COMMAND_DATABASE_NAME_UNKNOWN", repr(err)
 print("narrow-ok")
 `
-	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 5 {
+	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 4 {
 		t.Fatalf("narrowed python guest: %+v", out)
 	}
 
@@ -533,7 +537,7 @@ print("narrow-ok")
 	if projectpaths.WorkspaceImportAvailable(ctx, shadowTC, f.Boundary) {
 		t.Fatal("WorkspaceImportAvailable allowed shadowed sqlite3.py")
 	}
-	if p := pythonDatabases(ctx, f.Boundary, shadowTC, []pythondocuments.HostRootConfig{{ID: "r1", Dir: f.Dir}}, "python"); p != nil {
+	if p := pythonDatabases(ctx, f.Boundary, shadowTC, []pythondocuments.HostRootConfig{{ID: "r1", Dir: f.Dir}}, "python", true); p != nil {
 		t.Fatal("pythonDatabases bypassed shadow-import protection")
 	}
 }
@@ -541,6 +545,7 @@ print("narrow-ok")
 func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablepython.Service, writableProfile sandbox.ToolProfile, ordinaryHelp string) {
 	t.Helper()
 	f, noRootPrivate, noRootFrame, _ := recordsFixture(t, nil)
+	writableProfile.Records = []recordrelations.Kind{"session"}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{writableProfile} })
 	defer f.Boundary.SetProfileSource(nil)
 	observed := wireRecordsRecovery(t, f)
@@ -550,6 +555,11 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 		origConfigure(tc)
 		tc.Source.Roots = nil
 		tc.Source.ActiveRootID = ""
+		tc.Host.RecordReaders = &recordrelations.Readers{
+			Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+				return []recordrelations.MessagesRow{{MessageId: "m1", Ord: 1, Role: "user", CreatedAt: "2026-01-01T00:00:00Z", Body: "kept"}}, nil, nil
+			},
+		}
 	}
 
 	runner := &portablePythonRunner{boundary: f.Boundary}
@@ -574,11 +584,13 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
 	requireRecordsReadOnly(t, "rootless live recovery", ddlOut, *observed)
 
-	// Python code needs a folder to run in, so without one it is refused and
-	// only modules of the image run.
-	var refusal *toolrejection.ToolReject
-	if _, err := f.Invoke(t, ctx, "python", map[string]any{"code": "print(1)"}, runner.Run); !errors.As(err, &refusal) || refusal.Code != policycode.CwdOutOfScope {
-		t.Fatalf("python code without a folder = %v, want %s", err, policycode.CwdOutOfScope)
+	// Python code starts in the session scratch folder and reads the records.
+	code := `import os, sqlite3
+with sqlite3.connect(os.path.join(os.environ["db"], "records.db")) as con:
+    print(con.execute("SELECT message_id, body FROM messages").fetchall())
+`
+	if got := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": code}); got.Stdout != "[('m1', 'kept')]\n" {
+		t.Fatalf("records read from Python without a folder: %+v", got)
 	}
 	// Structured guidance consistency: buildPortablePythonRequest omits database help
 	// when no workspace root is matched, authorizes only records.db, and
@@ -608,7 +620,7 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	if projectpaths.WorkspaceImportAvailable(ctx, rootlessHelpTC, f.Boundary) {
 		t.Fatal("WorkspaceImportAvailable bypassed DatabasePythonAllowed in rootless session")
 	}
-	if p := pythonDatabases(ctx, f.Boundary, rootlessHelpTC, nil, "python"); p != nil {
+	if p := pythonDatabases(ctx, f.Boundary, rootlessHelpTC, nil, "python", true); p != nil {
 		t.Fatal("pythonDatabases bypassed eligibility in rootless session")
 	}
 

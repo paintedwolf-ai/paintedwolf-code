@@ -1,8 +1,6 @@
 package pythondocuments
 
 import (
-	"context"
-	"errors"
 	"io/fs"
 	"sort"
 	"time"
@@ -11,17 +9,19 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
+// opSetTimes is the settlement step that applies explicit file times.
+const opSetTimes = "set_times"
+
 type survivingMutation struct {
 	key              CanonicalKey
 	seq              uint64
-	op               string // a pythonruntime workspace operation or "set_times"
+	op               string // a pythonruntime workspace operation or opSetTimes
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
 	data             []byte
 	hasModifiedBytes bool
 	mode             fs.FileMode
 	isDir            bool
-	afterChild       *int64
 	accessTime       *time.Time
 	modifyTime       *time.Time
 	parentOpID       string
@@ -29,134 +29,33 @@ type survivingMutation struct {
 	flushCloseFrame  *pythonruntime.DeclaredFrame
 }
 
-// Settle publishes surviving net workspace mutations in stable recorded
-// mutation order when cleanCompletion is true, or discards all unpublished
-// overlay mutations with zero host publication calls when cleanCompletion is
-// false.
-func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pythonruntime.SettlementReport, error) {
+// Discard drops every staged change and names the entries they concerned.
+func (a *OverlayAdapter) Discard() *pythonruntime.SettlementReport {
 	a.mu.Lock()
-	mutations := a.collectSurvivingMutationsLocked()
-	if !cleanCompletion {
-		report := &pythonruntime.SettlementReport{
-			CleanCompletion: false,
-		}
-		for _, m := range mutations {
-			report.Discarded = append(report.Discarded, m.target)
-		}
-		clear(a.overlay)
-		a.mu.Unlock()
-		return report, nil
+	defer a.mu.Unlock()
+	report := &pythonruntime.SettlementReport{}
+	for _, m := range a.collectSurvivingMutationsLocked() {
+		report.Discarded = append(report.Discarded, m.target)
 	}
-	a.mu.Unlock()
+	clear(a.overlay)
+	return report
+}
 
-	report := &pythonruntime.SettlementReport{
-		CleanCompletion: true,
+// landedOperation names what a failed step did change. A move that wrote its
+// destination but kept its source created or wrote that destination.
+func landedOperation(op string, base DocumentRevision) string {
+	switch {
+	case op != pythonruntime.WorkspaceMove:
+		return op
+	case base.Absent:
+		return pythonruntime.WorkspaceCreate
+	default:
+		return pythonruntime.WorkspaceWrite
 	}
-	if a.store == nil || len(mutations) == 0 {
-		a.mu.Lock()
-		clear(a.overlay)
-		a.mu.Unlock()
-		return report, nil
-	}
+}
 
-	directories := trackDirectoryTimes(a.store, a.pins, mutations)
-	settleParentOpID := pythonruntime.ParentOperationID(ctx)
-	for _, m := range mutations {
-		parents := directories.pendingParents(ctx, m)
-		res, baseRev, err := a.publishOne(ctx, m)
-		parentOpID := settleParentOpID
-		if parentOpID == "" {
-			parentOpID = m.parentOpID
-		}
-		if err != nil {
-			// If a two-step operation (such as a modified-bytes move) committed
-			// the destination before failing on source cleanup, record the
-			// committed destination change so reported effects match disk state.
-			if res.CommittedRevision.HasIdentity() {
-				committed := res.CommittedRevision
-				partialOp := m.op
-				if partialOp == pythonruntime.WorkspaceMove {
-					if baseRev.Absent {
-						partialOp = pythonruntime.WorkspaceCreate
-					} else {
-						partialOp = pythonruntime.WorkspaceWrite
-					}
-				}
-				report.Published = append(report.Published, pythonruntime.PublishedChange{
-					Target:            m.target,
-					Operation:         partialOp,
-					BaseRevision:      baseRev.Identity(),
-					CommittedRevision: committed.Identity(),
-					BytesWritten:      res.BytesWritten,
-				})
-				a.recordPublication(parentOpID, survivingMutation{
-					key:              m.key,
-					seq:              m.seq,
-					op:               partialOp,
-					target:           m.target,
-					data:             m.data,
-					hasModifiedBytes: m.hasModifiedBytes,
-					mode:             m.mode,
-					parentOpID:       m.parentOpID,
-					writeOriginFrame: m.writeOriginFrame,
-					flushCloseFrame:  m.flushCloseFrame,
-				}, baseRev, &committed, res.BytesWritten, nil, true)
-				_ = a.pins.AdvanceAfterCommit(m.target, committed)
-			}
-			var conflictErr *RevisionConflictError
-			conflict := res.Conflict
-			if conflict == nil && errors.As(err, &conflictErr) {
-				c := conflictErr.Conflict
-				conflict = &c
-			}
-			if conflict != nil {
-				report.Conflicts = append(report.Conflicts, *conflict)
-			}
-			report.CleanCompletion = false
-			report.PartialFailure = err
-			report.PartialFailureError = err.Error()
-			a.recordPublication(parentOpID, m, baseRev, nil, 0, conflict, len(report.Published) > 0)
-			return report, err
-		}
-
-		directories.childCommitted(ctx, parents)
-		committed := res.CommittedRevision
-		change := pythonruntime.PublishedChange{
-			Target:            m.target,
-			Operation:         m.op,
-			PreviousTarget:    m.source,
-			BaseRevision:      baseRev.Identity(),
-			CommittedRevision: committed.Identity(),
-			BytesWritten:      res.BytesWritten,
-		}
-		report.Published = append(report.Published, change)
-		a.recordPublication(parentOpID, m, baseRev, &committed, res.BytesWritten, nil, false)
-
-		if err := a.pins.AdvanceAfterCommit(m.target, committed); err != nil {
-			report.CleanCompletion = false
-			report.PartialFailure = err
-			report.PartialFailureError = err.Error()
-			return report, err
-		}
-		if m.source != nil {
-			_ = a.pins.AdvanceAfterCommit(*m.source, DocumentRevision{
-				RootID: m.source.RootID,
-				Branch: m.source.Branch,
-				Absent: true,
-			})
-		}
-
-		// Clear the committed entry from the overlay so continuing contexts
-		// observe the committed state fresh.
-		a.mu.Lock()
-		delete(a.overlay, m.key)
-		if m.source != nil {
-			delete(a.overlay, a.canonicalKey(*m.source))
-		}
-		a.mu.Unlock()
-	}
-
-	return report, nil
+func (m survivingMutation) directoryTimes() bool {
+	return m.isDir && m.op == opSetTimes
 }
 
 func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, bool) {
@@ -166,7 +65,7 @@ func (n *overlayNode) timeMutationLocked(key CanonicalKey) (survivingMutation, b
 	m := survivingMutation{
 		key:              key,
 		seq:              n.metadataSeq,
-		op:               "set_times",
+		op:               opSetTimes,
 		target:           n.target,
 		isDir:            n.kind == nodeDir,
 		parentOpID:       n.metadataParentOpID,
@@ -321,61 +220,6 @@ func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) Docu
 		return pin.BaseRevision
 	}
 	return absentDocumentRevision(target)
-}
-
-func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
-	baseRev := a.pins.pinnedBase(m.target)
-	if m.afterChild != nil {
-		baseRev.ModTimeUnixNano = *m.afterChild
-	}
-	switch m.op {
-	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
-		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			Bytes:        m.data,
-			Mode:         m.mode,
-			Create:       m.op == pythonruntime.WorkspaceCreate,
-		})
-		return res, baseRev, err
-	case pythonruntime.WorkspaceDelete:
-		res, err := a.store.PublishDelete(ctx, PublishDeleteRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			IsDir:        m.isDir,
-		})
-		return res, baseRev, err
-	case "set_times":
-		res, err := a.store.PublishSetTimes(ctx, PublishSetTimesRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			Access:       m.accessTime,
-			Modify:       m.modifyTime,
-			IsDir:        m.isDir,
-		})
-		return res, baseRev, err
-	case pythonruntime.WorkspaceMove:
-		srcBase := a.pins.pinnedBase(*m.source)
-		res, err := a.store.PublishMove(ctx, PublishMoveRequest{
-			Source:             *m.source,
-			SourceBaseRevision: srcBase,
-			Target:             m.target,
-			TargetBaseRevision: baseRev,
-			HasModifiedBytes:   m.hasModifiedBytes,
-			Bytes:              m.data,
-			Mode:               m.mode,
-		})
-		return res, baseRev, err
-	case pythonruntime.WorkspaceMkdir:
-		res, err := a.store.PublishMkdir(ctx, PublishMkdirRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			Mode:         m.mode,
-		})
-		return res, baseRev, err
-	default:
-		return PublishResult{}, baseRev, errors.New("unsupported settlement mutation operation: " + m.op)
-	}
 }
 
 func (a *OverlayAdapter) recordPublication(parentOpID string, m survivingMutation, baseRev DocumentRevision, committed *DocumentRevision, bytesWritten int64, conflict *pythonruntime.RevisionConflict, partialFailure bool) {

@@ -17,7 +17,7 @@ import (
 var (
 	ErrUnavailable = errors.New("database unavailable or no longer authorized")
 	ErrStale       = errors.New("database binding changed")
-	ErrBusy        = errors.New("root promotion in progress")
+	ErrBusy        = fmt.Errorf("database in use: %w", shell.ErrContended)
 )
 
 // withdrawn marks an error that proves a database left this view or changed

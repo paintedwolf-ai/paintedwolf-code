@@ -21,6 +21,9 @@ import (
 // PythonExecutionRequest carries a managed Portable Python command invocation
 // from the command evaluator to the Portable Python runtime service.
 type PythonExecutionRequest struct {
+	// ExecutionID is the child invocation's own; one command can run several.
+	ExecutionID string
+
 	Mode     pythonruntime.ExecutionMode
 	Code     string
 	Script   string
@@ -49,10 +52,21 @@ type PythonExecutionResponse struct {
 	StopCode                 policycode.Code
 	StopMsg                  string
 	Untrusted                bool
-	CopyRelations            []string
-	CopyTarget               string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
+	CompletedEffects         int
+	UncertainEffects         int
+}
+
+// certainty reports what the run is known to have changed, also when it stopped.
+func (r PythonExecutionResponse) certainty() toolcontract.EffectCertainty {
+	switch {
+	case r.UncertainEffects > 0:
+		return toolcontract.EffectUnknown
+	case r.CompletedEffects > 0:
+		return toolcontract.EffectCompleted
+	}
+	return toolcontract.EffectNone
 }
 
 // PythonRunner executes managed pytest and markdown-it forms in the curated WASI image.
@@ -151,6 +165,8 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
+		ExecutionID: request.Invocation.Identity.ExecutionID,
+
 		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
 		RootPath: cwd.Root.Path,
 		RootID:   rootID,
@@ -211,19 +227,17 @@ func runManagedPython(
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
 		}
-		if len(resp.CopyRelations) > 0 {
-			facts["database_copy_relations"] = resp.CopyRelations
-		}
-		if resp.CopyTarget != "" {
-			facts["database_copy_target"] = resp.CopyTarget
-		}
-		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		refused := refusedResult(resp.StopCode)
+		refused.EffectCertainty = resp.certainty()
+		reject := toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		reject.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
+		return refused, reject
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: resp.ExitCode == 0,
-		EffectCertainty:     toolcontract.EffectNone,
+		EffectCertainty:     resp.certainty(),
 	}, nil
 }

@@ -36,6 +36,20 @@ type databaseAssignment struct {
 	mode    api.SessionMode
 }
 
+type rootResolver interface {
+	ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
+}
+
+// databaseOwner names the root chat, whose databases its workers share.
+func (m *Service) databaseOwner(ctx context.Context, session string) (string, error) {
+	resolver, ok := m.store.(rootResolver)
+	if !ok {
+		return "", workspace.ErrUnavailable
+	}
+	root, err := resolver.ResolveEffectiveMode(ctx, session)
+	return root.RootSessionID, err
+}
+
 // settledJob names the finished round this view reviews, if it is one.
 func (a databaseAssignment) settledJob() string {
 	if a.status == api.WorkerStatusComplete {
@@ -45,9 +59,7 @@ func (a databaseAssignment) settledJob() string {
 }
 
 func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool, error) {
-	resolver, ok := m.store.(interface {
-		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
-	})
+	resolver, ok := m.store.(rootResolver)
 	if !ok {
 		return databaseAssignment{}, false, nil
 	}

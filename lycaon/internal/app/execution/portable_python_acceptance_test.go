@@ -142,6 +142,7 @@ func copyTree(t *testing.T, src, dst string) {
 	testutil.FailErr(t, "copy tree "+src, err)
 }
 
+// acceptanceEditorStub is an editor that saves each edit.
 type acceptanceEditorStub struct {
 	tools.EditorDocuments
 	mu       sync.Mutex
@@ -161,6 +162,23 @@ func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourc
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (e *acceptanceEditorStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]tools.EditorDocumentPreview, len(edits))
+	for i, edit := range edits {
+		for _, d := range e.docs {
+			if d.ID == edit.DocumentID {
+				out[i] = tools.EditorDocumentPreview{Before: d, After: edit.Content}
+			}
+		}
+		if out[i].Before.ID == "" {
+			return nil, tools.ErrEditorDocumentMoved
+		}
+	}
+	return out, nil
+}
+
 func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -171,13 +189,33 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 			}
 			d.Revision++
 			d.Text = edit.Content
-			d.Dirty = true
+			d.Dirty = false
 			e.docs[k] = d
 			e.pubCount++
-			return tools.EditorDocumentApplied{Document: d, Saved: false}, nil
+			return tools.EditorDocumentApplied{Document: d, Saved: true}, nil
 		}
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+}
+
+func (e *acceptanceEditorStub) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]int64{}
+	for _, d := range e.docs {
+		out[d.ID] = d.Revision
+	}
+	return out, nil
+}
+
+func (*acceptanceEditorStub) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
+
+func (*acceptanceEditorStub) RetainRevision(context.Context, string, string, int64) error { return nil }
+
+func (*acceptanceEditorStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
 }
 
 func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {

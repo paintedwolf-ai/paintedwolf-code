@@ -25628,6 +25628,79 @@ components:
         existing_rows:
           type: integer
           format: int64
+        resulting_rows:
+          type: integer
+          format: int64
+    DatabaseReviewSampleTable:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - table
+        - columns
+        - rows
+        - total_rows
+        - sampled_rows
+        - truncated
+      properties:
+        table:
+          type: string
+        columns:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            type: array
+            items: {}
+        total_rows:
+          type: integer
+          format: int64
+        sampled_rows:
+          type: integer
+        truncated:
+          type: boolean
+    DatabaseStagedReview:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - base_generation
+        - destructive
+        - digest
+        - screened_count
+        - sample
+        - file_changes
+      properties:
+        root_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: RootID
+          description: The database's key in this session, as used in invocation_bases. It is not the project root's UUID.
+        base_generation:
+          type: integer
+          format: int64
+        invocation_bases:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+        destructive:
+          type: boolean
+        digest:
+          type: string
+        screened_count:
+          type: integer
+        sample:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseReviewSampleTable'
+        file_changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalFileChange'
     DatabasePlan:
       type: object
       x-go-generate: true
@@ -25666,6 +25739,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DatabaseImpact'
+        review:
+          $ref: '#/components/schemas/DatabaseStagedReview'
+          x-go-pointer: true
     DatabaseReviewRequest:
       type: object
       x-go-generate: true

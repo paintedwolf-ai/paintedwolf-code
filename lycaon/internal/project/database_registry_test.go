@@ -201,6 +201,46 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 	}
 }
 
+// TestRootAuthorityNeverRepeats restarts after every rename. A name that
+// returns must not bring back the approvals given for it before.
+func TestRootAuthorityNeverRepeats(t *testing.T) {
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "project.db")
+	r := project.NewSQLRegistry(store)
+	p, err := r.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir(), Label: "src"}, {Path: t.TempDir(), Label: "lib"}}})
+	testutil.FailErr(t, "create project", err)
+	scope := workspace.Scope{Project: p.ID, Session: "chat", Actor: "worker"}
+	authority := func() (renamed, other string) {
+		testutil.FailErr(t, "inventory", r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+			return func(project.Root) (string, bool, bool) { return "actor", true, false }, nil
+		}).WithInventory(ctx, func(inv workspace.Inventory) error {
+			for _, root := range inv.Roots {
+				if root.ID == p.Roots[0].ID {
+					renamed = root.Authority
+				} else {
+					other = root.Authority
+				}
+			}
+			return nil
+		}))
+		return renamed, other
+	}
+	first, untouched := authority()
+	seen := map[string]bool{first: true}
+	for _, label := range []string{"away", "src", "away", "src"} {
+		_, err := r.PatchRoot(ctx, p.ID, p.Roots[0].ID, project.PatchRootParams{Label: &label})
+		testutil.FailErr(t, "rename", err)
+		live, _ := authority()
+		r = project.NewSQLRegistry(store)
+		testutil.FailErr(t, "restore", r.RestoreDatabaseSessions(ctx))
+		restarted, other := authority()
+		if seen[live] || restarted != live || other != untouched {
+			t.Fatalf("live=%s restarted=%s seen=%v other=%s", live, restarted, seen, other)
+		}
+		seen[live] = true
+	}
+}
+
 // A folder that does not answer must not hold up any folder change. Each view
 // and delivery here changes folders itself, which waits forever under a lock it
 // shares.

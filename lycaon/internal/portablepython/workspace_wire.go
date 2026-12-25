@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strconv"
@@ -19,7 +20,15 @@ const (
 	workspaceTotal    = 16 << 20
 )
 
-var errWorkspace = errors.New("invalid workspace request")
+var (
+	errWorkspace      = errors.New("invalid workspace request")
+	errWorkspaceLimit = fmt.Errorf("workspace request limit: %w", shell.ErrQuota)
+)
+
+type workspaceRowParams struct {
+	Values []wireValue          `json:"values"`
+	Named  map[string]wireValue `json:"named"`
+}
 
 type workspaceRequestFrame struct {
 	Action     string               `json:"action"`
@@ -27,19 +36,28 @@ type workspaceRequestFrame struct {
 	Cursor     string               `json:"cursor"`
 	Root       string               `json:"root"`
 	SQL        string               `json:"sql"`
+	Isolation  string               `json:"isolation"`
 	Values     []wireValue          `json:"values"`
 	Named      map[string]wireValue `json:"named"`
+	Rows       []workspaceRowParams `json:"rows"`
 	Count      int                  `json:"count"`
-	Operation  string               `json:"operation"`
+	// Begin asks for CPython's legacy implicit transaction before DML.
+	Begin     bool   `json:"begin"`
+	Operation string `json:"operation"`
 }
 type workspaceReply struct {
-	Error      string        `json:"error,omitempty"`
-	Code       string        `json:"code,omitempty"`
-	Connection string        `json:"connection,omitempty"`
-	Cursor     string        `json:"cursor,omitempty"`
-	Columns    []string      `json:"columns,omitempty"`
-	Rows       [][]wireValue `json:"rows,omitempty"`
-	Done       bool          `json:"done,omitempty"`
+	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"`
+	// ErrorClass picks the guest's exception class.
+	ErrorClass    string        `json:"error_class,omitempty"`
+	Connection    string        `json:"connection,omitempty"`
+	Cursor        string        `json:"cursor,omitempty"`
+	Columns       []string      `json:"columns,omitempty"`
+	Rows          [][]wireValue `json:"rows,omitempty"`
+	Done          bool          `json:"done,omitempty"`
+	RowCount      *int64        `json:"rowcount,omitempty"`
+	LastRowID     *int64        `json:"lastrowid,omitempty"`
+	InTransaction *bool         `json:"in_transaction,omitempty"`
 	// Incomplete marks rows that a record source could not fully cover.
 	Incomplete bool     `json:"incomplete,omitempty"`
 	Names      []string `json:"names,omitempty"`
@@ -96,15 +114,69 @@ func readCell(d *json.Decoder) (wireValue, error) {
 	return v, err
 }
 
+func readValuesArray(d *json.Decoder) ([]wireValue, error) {
+	if t, err := d.Token(); err != nil || t != json.Delim('[') {
+		return nil, errWorkspace
+	}
+	var out []wireValue
+	for d.More() {
+		if len(out) >= 999 {
+			return nil, errWorkspace
+		}
+		v, err := readCell(d)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim(']') {
+		return nil, errWorkspace
+	}
+	return out, nil
+}
+
+func readNamedObject(d *json.Decoder) (map[string]wireValue, error) {
+	out := map[string]wireValue{}
+	err := readFields(d, 999, func(key string) error {
+		v, err := readCell(d)
+		out[key] = v
+		return err
+	})
+	return out, err
+}
+
+func readRowParams(d *json.Decoder) (workspaceRowParams, error) {
+	var row workspaceRowParams
+	got := 0
+	err := readFields(d, 1, func(k string) error {
+		got++
+		switch k {
+		case "values":
+			v, err := readValuesArray(d)
+			row.Values = v
+			return err
+		case "named":
+			m, err := readNamedObject(d)
+			row.Named = m
+			return err
+		}
+		return errWorkspace
+	})
+	if err != nil || got != 1 {
+		return row, errWorkspace
+	}
+	return row, nil
+}
+
 func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	var q workspaceRequestFrame
 	if len(b) == 0 || len(b) > workspaceRequest || !utf8.Valid(b) {
 		return q, errWorkspace
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
-	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "operation": &q.Operation}
+	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL, "isolation": &q.Isolation, "operation": &q.Operation}
 	got := map[string]bool{}
-	err := readFields(d, 4, func(k string) error {
+	err := readFields(d, 6, func(k string) error {
 		got[k] = true
 		if p := fields[k]; p != nil {
 			return readString(d, p)
@@ -115,26 +187,36 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 				return errWorkspace
 			}
 			return nil
+		case "begin":
+			t, err := d.Token()
+			v, ok := t.(bool)
+			if err != nil || !ok {
+				return errWorkspace
+			}
+			q.Begin = v
+			return nil
 		case "named":
-			q.Named = map[string]wireValue{}
-			return readFields(d, 999, func(key string) error {
-				v, err := readCell(d)
-				q.Named[key] = v
-				return err
-			})
+			m, err := readNamedObject(d)
+			q.Named = m
+			return err
 		case "values":
+			v, err := readValuesArray(d)
+			q.Values = v
+			return err
+		case "rows":
 			if t, err := d.Token(); err != nil || t != json.Delim('[') {
 				return errWorkspace
 			}
+			q.Rows = []workspaceRowParams{}
 			for d.More() {
-				if len(q.Values) >= 999 {
+				if len(q.Rows) >= 256 {
 					return errWorkspace
 				}
-				v, err := readCell(d)
+				row, err := readRowParams(d)
 				if err != nil {
-					return errWorkspace
+					return err
 				}
-				q.Values = append(q.Values, v)
+				q.Rows = append(q.Rows, row)
 			}
 			if t, err := d.Token(); err != nil || t != json.Delim(']') {
 				return errWorkspace
@@ -147,9 +229,11 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		return q, errWorkspace
 	}
 	required, ok := map[string][]string{
-		"connect": {"root"}, "rollback": {"connection"}, "close": {"connection"},
-		"execute": {"connection", "sql"}, "fetch": {"connection", "cursor", "count"},
-		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"},
+		"connect": {"root"}, "begin": {"connection"}, "rollback": {"connection"}, "commit": {"connection"}, "close": {"connection"},
+		"execute": {"connection", "sql"}, "executemany": {"connection", "sql", "rows"},
+		"many_open": {"connection", "sql"}, "many_step": {"connection"}, "many_close": {"connection"},
+		"fetch": {"connection", "cursor", "count"}, "close_cursor": {"connection", "cursor"},
+		"list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"},
 	}[q.Action]
 	if !ok {
 		return q, errWorkspace
@@ -161,7 +245,24 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		}
 		delete(got, key)
 	}
-	if len(got) != 0 && !(q.Action == "execute" && len(got) == 1 && (got["named"] || got["values"])) {
+	switch q.Action {
+	case "begin":
+		delete(got, "isolation")
+	case "execute":
+		delete(got, "begin")
+		delete(got, "isolation")
+		if len(got) == 1 && (got["named"] || got["values"]) {
+			clear(got)
+		}
+	case "executemany", "many_open":
+		delete(got, "begin")
+		delete(got, "isolation")
+	case "many_step":
+		if len(got) == 1 && (got["named"] || got["values"]) {
+			clear(got)
+		}
+	}
+	if len(got) != 0 {
 		return q, errWorkspace
 	}
 	return q, nil
@@ -204,29 +305,32 @@ func workspaceValue(x any) (wireValue, error) {
 		}
 		return wireValue{"f", strconv.FormatFloat(v, 'g', -1, 64)}, nil
 	case string:
-		if !utf8.ValidString(v) || len(v) > shell.ReaderRowLimit {
+		if len(v) > shell.ReaderRowLimit {
+			return wireValue{}, errWorkspaceLimit
+		}
+		if !utf8.ValidString(v) {
 			return wireValue{}, errWorkspace
 		}
 		return wireValue{"s", v}, nil
 	case []byte:
 		if len(v) > shell.ReaderRowLimit {
-			return wireValue{}, errWorkspace
+			return wireValue{}, errWorkspaceLimit
 		}
 		return wireValue{"b", base64.StdEncoding.EncodeToString(v)}, nil
 	}
 	return wireValue{}, errWorkspace
 }
 
-func (q workspaceRequestFrame) parameters() (shell.Parameters, error) {
+func decodeParameters(values []wireValue, named map[string]wireValue) (shell.Parameters, error) {
 	p := shell.Parameters{Named: map[string]any{}}
-	for _, cell := range q.Values {
+	for _, cell := range values {
 		v, err := cell.decode()
 		if err != nil {
 			return p, err
 		}
 		p.Positional = append(p.Positional, v)
 	}
-	for name, cell := range q.Named {
+	for name, cell := range named {
 		v, err := cell.decode()
 		if err != nil {
 			return p, err
@@ -234,4 +338,20 @@ func (q workspaceRequestFrame) parameters() (shell.Parameters, error) {
 		p.Named[name] = v
 	}
 	return p, nil
+}
+
+func (q workspaceRequestFrame) parameters() (shell.Parameters, error) {
+	return decodeParameters(q.Values, q.Named)
+}
+
+func (q workspaceRequestFrame) rowParameters() ([]shell.Parameters, error) {
+	out := make([]shell.Parameters, len(q.Rows))
+	for i, row := range q.Rows {
+		p, err := decodeParameters(row.Values, row.Named)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = p
+	}
+	return out, nil
 }

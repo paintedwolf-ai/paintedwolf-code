@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -63,10 +64,97 @@ type Lease struct {
 	// publication lock, calls commit at most once and returns its result.
 	Publish     func(context.Context, int64, func() error) error
 	Initialized func(context.Context) error
-	Validate    func(context.Context) error
-	Authorize   func(context.Context, string) error
-	Close       func() error
+	// Staged marks a writable invocation's private copy of a committed root.
+	// Commits stay in the copy. Staged receives the opening schema baseline,
+	// committed changes at every commit, final close state, or capture failure.
+	Staged    func(StagedClose) error
+	Validate  func(context.Context) error
+	Authorize func(context.Context, string) error
+	Close     func() error
 }
+
+// Stager is a broker that can give a writable invocation a staged image of
+// a committed root. Read-only roots and views refuse with ErrReadOnlyRoot.
+type Stager interface {
+	Stage(ctx context.Context, operand string) (Staging, error)
+}
+
+// Staging owns one invocation's staged image of one root. Each connection
+// takes a Lease in turn. Close discards the image.
+type Staging interface {
+	Lease(context.Context) (*Lease, error)
+	Changes() (StagedChanges, error)
+	Path() string
+	Close() error
+}
+
+// Holder is a broker that can save changes to several databases together. Every
+// change is complete in a prepared image before any database changes.
+type Holder interface {
+	Hold(ctx context.Context, stages []Staging) (Held, error)
+}
+
+// Held owns the writers of the databases one program changed. As a Broker it
+// opens their prepared images, so CommitStaged imports into those. Once Seal
+// has returned, no other work can keep a prepared image from being placed.
+type Held interface {
+	Broker
+	// Seal takes the operation that CommitStaged used for each root.
+	Seal(ctx context.Context, operations map[string]string) ([]PreparedImage, error)
+	Place(ctx context.Context, image PreparedImage) error
+	// Release gives the writers back. An image stays if a decided change still
+	// needs it.
+	Release(ctx context.Context)
+}
+
+// PreparedImage is a database as one program leaves it. Prior is the
+// generation it replaces, or -1 for a database that has no file yet.
+type PreparedImage struct {
+	RootID    string `json:"root_id"`
+	Image     string `json:"image"`
+	Operation string `json:"operation"`
+	Prior     int64  `json:"prior"`
+}
+
+// ErrReplaced reports that a prepared image or the database it was made for is
+// gone, so the change can never be placed.
+var ErrReplaced = classify(Recovery, errors.New("the database this change was made for is gone"))
+
+// StagedClose is one staged connection's contribution. Opened and Closed
+// digest the agent-writable schema when the connection opened and closed.
+type StagedClose struct {
+	Changeset       []byte
+	Opened, Closed  [32]byte
+	Committed       bool
+	Failed          bool
+	DroppedTables   []string
+	SequenceChanged bool
+	Written         bool
+	// Inputs names each other root the committed statements read and the
+	// generation it held then, or -1 for evidence without a live lease.
+	Inputs map[string]int64
+}
+
+// StagedChanges is everything an invocation staged. Generation is the base
+// generation read with the copy, or -1 when the root had no image yet.
+type StagedChanges struct {
+	Changeset       []byte
+	BaseSchema      [32]byte
+	SchemaChanged   bool
+	SequenceChanged bool
+	DroppedTables   []string
+	Written         bool
+	Generation      int64
+	Inputs          map[string]int64
+}
+
+// Empty reports whether nothing would change on publication.
+func (c StagedChanges) Empty() bool {
+	return len(c.Changeset) == 0 && !c.SchemaChanged && !c.SequenceChanged && len(c.DroppedTables) == 0 && !c.Written
+}
+
+// ErrReadOnlyRoot is the refusal to stage a root the view may only read.
+var ErrReadOnlyRoot = classify(ReadOnly, errors.New("read-only database root"))
 
 type Result struct {
 	Status             int
@@ -150,7 +238,9 @@ type Write struct {
 	Objects             []string
 	Parameters          map[string]any
 	PriorRows           map[string]int64
+	ResultingRows       map[string]int64
 	Destructive         bool
+	Review              *StagedReviewRecord
 }
 
 // Previews belongs to the host. Enqueue must deduplicate by PlanID across

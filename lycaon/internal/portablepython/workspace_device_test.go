@@ -67,10 +67,12 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 	t.Helper()
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
-	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal}, pythonruntime.NewStopLatch(nil), p)
+	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }, Refusal: testRefusal}, pythonruntime.NewStopLatch(nil), p)
 	d := &workspaceDevice{session: s}
 	t.Cleanup(func() {
-		_ = d.close()
+		_ = d.end()
+		d.session.closeStages()
+		d.session.cancel()
 		if p.held.Load() != 0 || p.leases.Load() != 0 {
 			t.Errorf("retained bytes=%d leases=%d", p.held.Load(), p.leases.Load())
 		}
@@ -103,10 +105,19 @@ func TestWorkspaceDeviceBounds(t *testing.T) {
 		}
 	}
 	f := pendingFrame(t, d, map[string]any{"action": "connect", "root": "@db/src.db"})
-	if _, errno := f.Write(make([]byte, workspaceRequest)); errno == 0 || p.held.Load() != 0 {
+	if _, errno := f.Write(make([]byte, workspaceRequest)); errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
+		t.Fatal(errno)
+	}
+	refusal := make([]byte, 64)
+	if n, errno := f.Read(refusal); errno != 0 || string(refusal[:n]) != limitReply || len(d.session.connections) != 0 {
+		t.Fatalf("oversized frame: errno=%v reply=%s", errno, refusal[:n])
+	}
+	if errno := f.Close(); errno != 0 || p.held.Load() != 0 {
 		t.Fatal("oversized frame retained")
 	}
-	_ = f.Close()
 	for _, payload := range []string{
 		`{"action":"execute","connection":"c","sql":"q","values":[],"named":{}}`,
 		`{"action":"execute","connection":"c","sql":"q","values":[{"t":"n","v":null}]}`,
@@ -122,13 +133,15 @@ func TestWorkspaceDeviceBounds(t *testing.T) {
 func TestWorkspaceDeviceRevocation(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
+	connReply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+	if err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2),(3)"}); err != nil {
+	execReply, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: connReply.Connection, SQL: "VALUES(1),(2),(3)"})
+	if err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
-	f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 2})
+	f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": connReply.Connection, "cursor": execReply.Cursor, "count": 2})
 	if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
 		t.Fatal(errno)
 	}
@@ -144,7 +157,7 @@ func TestWorkspaceDeviceRevocation(t *testing.T) {
 	if _, errno := f.Stat(); errno == 0 {
 		t.Fatal("stale length")
 	}
-	if d.close() == nil {
+	if d.end() == nil {
 		t.Fatal("accepted stale delivery")
 	}
 }
@@ -152,10 +165,11 @@ func TestWorkspaceDeviceRevocation(t *testing.T) {
 func TestWorkspaceDeviceStop(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
+	connReply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+	if err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
-	f := pendingFrame(t, d, map[string]any{"action": "execute", "connection": s.connectionID, "sql": "select path from calls"})
+	f := pendingFrame(t, d, map[string]any{"action": "execute", "connection": connReply.Connection, "sql": "select path from calls"})
 	done := make(chan struct{})
 	go func() { defer close(done); _, _ = f.Seek(0, io.SeekStart) }()
 	select {
@@ -168,7 +182,7 @@ func TestWorkspaceDeviceStop(t *testing.T) {
 	if n, errno := f.Read(make([]byte, 256)); n != 0 || errno == 0 {
 		t.Fatal("published after stop")
 	}
-	if d.close() == nil {
+	if d.end() == nil {
 		t.Fatal("cancelled query settled cleanly")
 	}
 }

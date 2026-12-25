@@ -3,13 +3,11 @@ package portablepython
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	w "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -20,7 +18,7 @@ type DatabaseAccess struct {
 	// Open admits the databases for one execution.
 	Open func(ctx context.Context, execution string) (Databases, error)
 	// Help describes how to connect to one of them.
-	Help func(ctx context.Context, namespace, basename string) (string, error)
+	Help func(ctx context.Context, namespace, basename string, writable bool) (string, error)
 }
 
 // One per invocation. The mount has no host paths and a single duplex
@@ -31,36 +29,6 @@ type workspaceDevice struct {
 	mu      sync.Mutex
 	active  *workspaceFile
 	closed  bool
-}
-
-// attachWorkspace mounts the session's databases into inv, or returns nil when
-// this run is not granted them or a local module would shadow their client.
-func (s *Service) attachWorkspace(ctx context.Context, req ToolRequest, inv *pythonruntime.Invocation, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceDevice {
-	if req.Databases.Open == nil || !s.WorkspaceAvailable() || !workspaceImportFree(ctx, *inv) {
-		return nil
-	}
-	access, err := req.Databases.Open(ctx, inv.ExecutionID)
-	if err != nil {
-		return nil
-	}
-	session := newWorkspaceSession(ctx, access, latch, observer)
-	if session == nil {
-		return nil
-	}
-	device := &workspaceDevice{session: session}
-	inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = device
-	inv.DatabaseNamespace = session.access.Namespace
-	inv.Workspace = workspaceSettlement{inv.Workspace, device}
-	return device
-}
-
-// runWithWorkspace runs the guest and then closes its database mount, if any;
-// a mount that does not close cleanly fails the run.
-func (s *Service) runWithWorkspace(ctx context.Context, inv pythonruntime.Invocation, device *workspaceDevice) (_ *pythonruntime.ExecutionResult, err error) {
-	if device != nil {
-		defer func() { err = errors.Join(err, device.close()) }()
-	}
-	return s.runtime.Execute(ctx, inv)
 }
 
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
@@ -101,35 +69,21 @@ func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	return sys.Stat_t{}, w.ENOENT
 }
 func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.Stat(name) }
-func (d *workspaceDevice) close() error {
+
+// end closes the program's connections. It fails when the program's work with
+// its databases cannot be trusted, and then nothing may be saved.
+func (d *workspaceDevice) end() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed {
-		return nil
-	}
 	d.closed = true
-	defer d.session.cancel()
 	if d.active != nil {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+	if s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
 		return errWorkspace
 	}
 	return nil
-}
-
-// Retire database handles before the ordinary workspace decides whether
-// the guest completed cleanly and may publish its staged file changes.
-type workspaceSettlement struct {
-	pythonruntime.WorkspaceAdapter
-	device *workspaceDevice
-}
-
-func (a workspaceSettlement) Settle(ctx context.Context, clean bool) (*pythonruntime.SettlementReport, error) {
-	err := a.device.close()
-	report, settleErr := a.WorkspaceAdapter.Settle(ctx, clean && err == nil)
-	return report, errors.Join(err, settleErr)
 }
 
 type workspaceDir struct{ w.UnimplementedFile }
@@ -151,6 +105,9 @@ type workspaceFile struct {
 	isError  bool
 	offset   int
 	release  func()
+	// oversized marks a request past the limit. Its bytes are dropped and the
+	// program gets the limit error in place of a reply.
+	oversized bool
 }
 
 func (f *workspaceFile) Dev() (uint64, w.Errno)    { return 5, 0 }
@@ -204,9 +161,10 @@ func (f *workspaceFile) Write(p []byte) (int, w.Errno) {
 	if !f.valid() || f.response != nil {
 		return 0, w.EACCES
 	}
-	if len(p) > workspaceRequest-f.request.Len() {
-		f.clear()
-		return 0, w.EINVAL
+	if f.oversized || len(p) > workspaceRequest-f.request.Len() {
+		f.oversized = true
+		f.request = bytes.Buffer{}
+		return len(p), 0
 	}
 	f.request.Write(p)
 	return len(p), 0
@@ -225,6 +183,10 @@ func (f *workspaceFile) Seek(offset int64, whence int) (int64, w.Errno) {
 	if offset != 0 || whence != io.SeekStart || f.response != nil {
 		return 0, w.EINVAL
 	}
+	if f.oversized {
+		f.response = f.d.session.refuseOversized()
+		return 0, 0
+	}
 	f.response, f.guard, f.isError = f.d.session.exchange(f.request.Bytes())
 	return 0, 0
 }
@@ -242,7 +204,7 @@ func (f *workspaceFile) Read(p []byte) (int, w.Errno) {
 	return n, 0
 }
 func (f *workspaceFile) publish(send func() error) bool {
-	if !f.isError && f.d.session.access.Validate(f.d.session.ctx) != nil {
+	if !f.isError && f.d.session.validate(f.d.session.ctx) != nil {
 		f.d.session.failed = true
 		return false
 	}

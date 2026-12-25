@@ -38,6 +38,9 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 
 func (e Entry) RootID() string { return e.root.ID }
 
+// ReadOnly reports whether this view may only read the root.
+func (e Entry) ReadOnly() bool { return e.root.ReadOnly }
+
 // Visible snapshots only current active identities and the records entry.
 // Listing never opens the storage broker. Direct stat requires the
 // additional dependency check.

@@ -6,27 +6,89 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Databases is an invocation-frozen view. Order contains authorized database
 // names. Roots maps them to private operands never exposed in guest responses.
+// Writable names the roots this invocation stages writes for: the
+// intersection of Python's write access and the command's database authority.
 type Databases struct {
 	Namespace string
 	Order     []string
 	Roots     map[string]string
+	Writable  map[string]bool
 	Broker    shell.Broker
 	Budget    relation.Budget
-	Validate  func(context.Context) error
+	// Validate confirms that Python may still use session databases and that
+	// each named root is still the one this invocation was given. A change to a
+	// root the program never used is not its concern.
+	Validate    func(ctx context.Context, roots ...string) error
+	Origin      relation.Origin
+	OperationID string
+	Previews    map[string]shell.Previews
+	Close       func()
+	AdmitWrite  func(ctx context.Context, rootName string, w shell.Write) error
+	// RestoreApprovals gives back the approvals that AdmitWrite used, for a
+	// program that saves nothing.
+	RestoreApprovals func(ctx context.Context)
+	Screen           func(string) (string, int)
+	ScreenKey        []byte
 	// Refusal is the typed token a guest exception carries for a refused
 	// request. The host's database stop owns its code and facts.
 	Refusal func(error) string
 	// RefusalCode optionally returns the structured host refusal code carried
 	// alongside Refusal on the guest exception.
 	RefusalCode func(error) string
-	// CopyState optionally shares invocation copy-refusal and untrusted state
-	// with the host caller; when nil, workspaceSession creates a fresh one.
-	CopyState *shell.CopyState
+}
+
+// DatabaseOutcome is what became of a program's changes.
+type DatabaseOutcome string
+
+const (
+	// DatabaseDecided: the changes go through. One of them, or the whole
+	// settlement, is not made yet.
+	DatabaseDecided DatabaseOutcome = "decided"
+	// DatabasePublished: every database and file change is made.
+	DatabasePublished DatabaseOutcome = "published"
+	// DatabaseIncomplete: what could be made is made, and the rest never will be.
+	DatabaseIncomplete DatabaseOutcome = "incomplete"
+	// DatabaseRefused: a check, a review or a conflict refused the changes and none was made.
+	DatabaseRefused DatabaseOutcome = "refused"
+	// DatabaseDiscarded: the program did not finish cleanly, so its staged changes were discarded.
+	DatabaseDiscarded DatabaseOutcome = "discarded"
+)
+
+// DatabaseRootOutcome is what became of the changes to one database.
+type DatabaseRootOutcome struct {
+	Root              string          `json:"root"`
+	Outcome           DatabaseOutcome `json:"outcome"`
+	OperationID       string          `json:"operation_id,omitempty"`
+	Generation        int64           `json:"generation,omitempty"`
+	PriorGeneration   int64           `json:"prior_generation,omitempty"`
+	Objects           []string        `json:"objects,omitempty"`
+	Destructive       bool            `json:"destructive,omitempty"`
+	Digest            string          `json:"digest,omitempty"`
+	Code              policycode.Code `json:"code,omitzero"`
+	Reason            string          `json:"reason,omitempty"`
+	RestoreAvailable  bool            `json:"restore_available,omitempty"`
+	RestoreGeneration int64           `json:"restore_generation,omitempty"`
+	// ReviewPending means that a person can still allow the refused change.
+	ReviewPending bool `json:"review_pending,omitempty"`
+}
+
+// DatabaseSettlement is the settlement as a tool result reports it.
+type DatabaseSettlement struct {
+	Outcome             DatabaseOutcome       `json:"outcome"`
+	ExecutionID         string                `json:"execution_id,omitempty"`
+	Roots               int                   `json:"roots"`
+	DiscardedStatements int                   `json:"discarded_statements,omitempty"`
+	RootOutcomes        []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
+	RestoreAvailable    bool                  `json:"restore_available,omitempty"`
+	Code                policycode.Code       `json:"code,omitzero"`
+	Reason              string                `json:"reason,omitempty"`
+	Objects             []string              `json:"objects,omitempty"`
 }
 
 // protectedOperations are the ordinary file operations the guest reports on a
@@ -64,7 +126,7 @@ func (d Databases) ResolveNamespacePath(raw string) (isDir bool, entry string, i
 // The namespace and basenames are supplied by the captured root frame, and a
 // name resolves as it does for command. The guest cannot change these bindings
 // by modifying its environment.
-func (d Databases) operand(public string) string {
+func (d Databases) name(public string) string {
 	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
 		return ""
 	}
@@ -75,25 +137,46 @@ func (d Databases) operand(public string) string {
 	name := public[len(prefix)+1:]
 	for _, entry := range d.Order {
 		if workspace.Name(entry).Matches(name) {
-			return d.Roots[entry]
+			return entry
 		}
 	}
 	return ""
 }
 
+func (d Databases) operand(public string) string { return d.Roots[d.name(public)] }
+
+// guestBroker opens roots read-only. A staged connection opens its one staged
+// image, bound to its operand, and nothing else for writing. A root this
+// program already staged is read from that image, so an attachment sees the
+// program's own committed work as sqlite3 would.
 type guestBroker struct {
 	shell.Broker
-	access Databases
+	access  Databases
+	stages  map[string]shell.Staging
+	used    map[string]bool
+	stage   shell.Staging
+	operand string
 }
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
-	operand := b.access.operand(public)
-	if !readonly || b.access.Validate(ctx) != nil {
-		return nil, errWorkspace
-	}
+	name := b.access.name(public)
+	operand := b.access.Roots[name]
 	if operand == "" {
 		// A name outside the view is unknown on every route.
 		return nil, shell.ErrUnknownName
+	}
+	if b.access.Validate(ctx, name) != nil {
+		return nil, errWorkspace
+	}
+	b.used[name] = true
+	if !readonly {
+		if b.stage == nil || operand != b.operand {
+			return nil, errWorkspace
+		}
+		return b.stage.Lease(ctx)
+	}
+	if st := b.stages[operand]; st != nil {
+		return st.Lease(ctx)
 	}
 	return b.Broker.Open(ctx, operand, true)
 }

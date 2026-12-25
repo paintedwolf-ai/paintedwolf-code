@@ -21,6 +21,15 @@ type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
 	total, reserved int64
+	// staged holds each image's growth over its base, and stagedCopies the
+	// base copy reserved before the image exists. stagedRoots names the root an
+	// image publishes to, so its growth is not charged to that root twice.
+	staged          map[string]int64
+	stagedRoots     map[string]string
+	stagedWriters   map[string]bool
+	stagedTotal     int64
+	stagedCopies    map[string]int64
+	stagedCopyTotal int64
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -65,7 +74,34 @@ func (d *Directory) audit(ctx context.Context) error {
 // Root growth and its rollback journal have a separate transient ceiling.
 // A database created here uses 4 KiB pages. Allow one original page per
 // journal record, an aligned header block per page and record overhead.
-func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err error) {
+func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
+	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+		charge := int64(shell.RootBytes) + journalBytes(before)
+		if charge > SessionBytes-d.usage.reserved {
+			return 0, noWriterSlot(charge)
+		}
+		return charge, nil
+	})
+}
+
+func journalBytes(size int64) int64 { return (size/shell.PageBytes + 1) * (shell.PageBytes + 8) }
+
+// acquireHeld takes one writer of a program that saves several databases
+// together, and charges the image and the journal that placing it needs. held
+// is what the program already reserved. Its databases fit the session limit, so
+// only other work can be in the way.
+func (d *Directory) acquireHeld(ctx context.Context, key string, held *int64) (func(), error) {
+	return d.reserveWriter(ctx, key, func(before int64) (int64, error) {
+		charge := before + journalBytes(before)
+		if d.usage.reserved > *held && charge > SessionBytes-d.usage.reserved {
+			return 0, ErrBusy
+		}
+		*held += charge
+		return charge, nil
+	})
+}
+
+func (d *Directory) reserveWriter(ctx context.Context, key string, reserve func(before int64) (int64, error)) (_ func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -101,9 +137,9 @@ func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err erro
 		u.files = nil
 		return nil, ErrStale
 	}
-	charge := int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
-	if charge > SessionBytes-u.reserved {
-		return nil, shell.ErrQuota
+	charge, err := reserve(before)
+	if err != nil {
+		return nil, err
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
@@ -136,7 +172,7 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if !u.writers[key] || u.files == nil || commit == nil {
 		return ErrUnavailable
 	}
-	if n <= 0 || n > shell.RootBytes || n > SessionBytes-u.total+u.files[key] {
+	if !u.fits(key, n) {
 		return shell.ErrQuota
 	}
 	if err := privateSidecars(filepath.Join(d.dir, key+".sqlite"), false); err != nil {
@@ -148,4 +184,162 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	u.total += n - u.files[key]
 	u.files[key] = n
 	return nil
+}
+
+// fits reports whether database key may grow to n bytes.
+func (u *diskUsage) fits(key string, n int64) bool {
+	return n > 0 && n <= shell.RootBytes && n <= SessionBytes-u.total-u.otherStaged(key)+u.files[key]
+}
+
+// otherStaged is the staged growth that publishing key does not replace.
+func (u *diskUsage) otherStaged(key string) int64 {
+	total := u.stagedTotal
+	for id, root := range u.stagedRoots {
+		if root == key {
+			total -= u.staged[id]
+		}
+	}
+	return total
+}
+
+// noWriterSlot separates waiting for other writers to finish from a file that
+// could never fit on its own.
+func noWriterSlot(charge int64) error {
+	if charge > SessionBytes {
+		return shell.ErrQuota
+	}
+	return ErrBusy
+}
+
+// acquireStaged reserves a staged image's writer slot and rollback journal
+// with the same charge a committed writer takes.
+func (d *Directory) acquireStaged(ctx context.Context, id, path string) (func(), error) {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	u := &d.usage
+	if u.stagedWriters[id] {
+		return nil, ErrBusy
+	}
+	info, err := os.Lstat(path)
+	var size int64
+	switch {
+	case err == nil && info.Mode().IsRegular():
+		size = info.Size()
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		return nil, ErrStale
+	}
+	charge := int64(shell.RootBytes) + journalBytes(size)
+	if charge > SessionBytes-u.reserved {
+		return nil, noWriterSlot(charge)
+	}
+	if u.stagedWriters == nil {
+		u.stagedWriters = map[string]bool{}
+	}
+	u.stagedWriters[id] = true
+	u.reserved += charge
+	return sync.OnceFunc(func() {
+		d.publishMu.Lock()
+		defer d.publishMu.Unlock()
+		delete(u.stagedWriters, id)
+		u.reserved -= charge
+	}), nil
+}
+
+// publishStaged charges the staged image's growth over its base against the
+// session limit, alongside committed work, and commits only if it fits.
+func (d *Directory) publishStaged(ctx context.Context, id, path string, base, n int64, commit func() error) error {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	u := &d.usage
+	if !u.stagedWriters[id] || commit == nil {
+		return ErrUnavailable
+	}
+	if u.files == nil {
+		if len(u.writers) != 0 {
+			return ErrBusy
+		}
+		if err := d.audit(ctx); err != nil {
+			return err
+		}
+	}
+	growth := max(n-base, 0)
+	if n <= 0 || n > shell.RootBytes || growth > SessionBytes-u.total-u.stagedTotal+u.staged[id] {
+		return shell.ErrQuota
+	}
+	if err := privateSidecars(path, false); err != nil {
+		return err
+	}
+	if err := commit(); err != nil {
+		return err
+	}
+	if u.staged == nil {
+		u.staged = map[string]int64{}
+	}
+	u.stagedTotal += growth - u.staged[id]
+	u.staged[id] = growth
+	return nil
+}
+
+// chargeStaged sets a staged image's charge after its connection settled.
+func (d *Directory) chargeStaged(id, key string, growth int64) {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	d.usage.chargeStaged(id, key, growth)
+}
+
+func (u *diskUsage) chargeStaged(id, key string, growth int64) {
+	if u.staged == nil {
+		u.staged = map[string]int64{}
+	}
+	if u.stagedRoots == nil {
+		u.stagedRoots = map[string]string{}
+	}
+	u.stagedRoots[id] = key
+	u.stagedTotal += growth - u.staged[id]
+	u.staged[id] = growth
+}
+
+// reserveStagedCopyLocked reserves a staged image's logical copy size against
+// remaining staged-byte capacity before cloning or copying. Caller holds
+// d.publishMu.
+func (d *Directory) reserveStagedCopyLocked(ctx context.Context, id string, size int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	u := &d.usage
+	if u.files == nil {
+		if len(u.writers) != 0 {
+			return ErrBusy
+		}
+		if err := d.audit(ctx); err != nil {
+			return err
+		}
+	}
+	if size <= 0 || size > shell.RootBytes || size > SessionBytes-u.total-u.stagedTotal-u.stagedCopyTotal {
+		return shell.ErrQuota
+	}
+	if u.stagedCopies == nil {
+		u.stagedCopies = map[string]int64{}
+	}
+	u.stagedCopies[id] = size
+	u.stagedCopyTotal += size
+	return nil
+}
+
+func (d *Directory) releaseStaged(id string) {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	u := &d.usage
+	u.stagedTotal -= u.staged[id]
+	delete(u.staged, id)
+	delete(u.stagedRoots, id)
+	u.stagedCopyTotal -= u.stagedCopies[id]
+	delete(u.stagedCopies, id)
 }
