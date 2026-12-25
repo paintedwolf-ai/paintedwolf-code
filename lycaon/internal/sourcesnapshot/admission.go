@@ -70,7 +70,8 @@ func admittedUnder(ctx context.Context, root Root, scope *sourcescope.Scope, rel
 			return sandbox.SurveyContinue, nil
 		}
 		rel := joinRel(relDir, filepath.ToSlash(item.Rel))
-		if visitErr = visit(fileRef{Path: rel, Abs: absPath(root.Path, rel), Entry: item.DirEntry}); visitErr != nil {
+		visitErr = visit(fileRef{Path: rel, Abs: absPath(root.Path, rel), Entry: item.DirEntry})
+		if visitErr != nil {
 			return sandbox.SurveyStop, visitErr
 		}
 		return sandbox.SurveyContinue, nil

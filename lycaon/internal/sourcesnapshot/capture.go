@@ -317,7 +317,7 @@ func (s *Store) applyPath(ctx context.Context, req Request, c *rootCandidate, re
 		return nil
 	case statErr != nil:
 		c.boundaries[rel] = (&TreeError{Path: abs, Cause: statErr}).Boundary(c.root.Path, rel)
-		return nil
+		return nil //nolint:nilerr // the boundary carries the error
 	case !c.scope.AdmitPath(rel, info.IsDir()):
 		return nil
 	case info.Mode().IsRegular():
