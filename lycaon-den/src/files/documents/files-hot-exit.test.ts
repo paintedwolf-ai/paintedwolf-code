@@ -230,7 +230,7 @@ describe("Files hot exit", () => {
     expect(projectFilesState(projectId).order).toHaveLength(1);
   });
 
-  it("holds the undo history of every file that is open or committed, whenever its tab opened or closed", async () => {
+  it("holds the undo history of exactly the files that are open, whenever their tabs opened or closed", async () => {
     const outbox = documentOutbox();
     const open = (documentId: string) => openFilesBuffer(projectId, {
       rootId: "root-1", rootLabel: "repo", path: `${documentId}.txt`, intent: "permanent", documentId,
@@ -250,7 +250,7 @@ describe("Files hot exit", () => {
       for (const { id, before, after } of tabs) {
         const key = Object.values(projectFilesState(projectId).byKey).find((buffer) => buffer.documentId === id)?.key;
         if (after && !before) open(id);
-        else if (before && !after && key) void closeFilesBuffer(projectId, key);
+        else if (before && !after && key) await closeFilesBuffer(projectId, key);
       }
       return entries;
     });
@@ -258,6 +258,6 @@ describe("Files hot exit", () => {
     listing.mockRestore();
     const held = (await outbox.list(projectId)).filter((entry) => entry.retainedClients?.includes(clientIdentity()));
     expect(held.map((entry) => entry.documentId).sort()).toEqual(
-      tabs.filter(({ before, after }) => after || before).map(({ id }) => id).sort());
+      tabs.filter(({ after }) => after).map(({ id }) => id).sort());
   });
 });
