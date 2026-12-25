@@ -1,4 +1,4 @@
-package wiring
+package workflows
 
 import (
 	"context"
@@ -30,6 +30,7 @@ import (
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // A blocked bugbash advance reaches the coordinator inject with its workflow,
@@ -98,11 +99,11 @@ func TestDefaultPipelineActiveWorkflowInjectVisible(t *testing.T) {
 // On the assembled host, a pending workflow question reaches the coordinator as
 // the feedback-pending kick, and the kick clears once the question is answered.
 func TestPendingWorkflowFeedbackReachesCoordinator(t *testing.T) {
-	h := BuildForTest(t, WithoutCoordinatorLoop())
+	h := wiring.BuildForTest(t, wiring.WithoutCoordinatorLoop())
 	ctx := h.OwnerCtx(t, t.Context())
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
 	testutil.FailErr(t, "create session", err)
-	AttachDefaultAmbient(t, h, ctx, sess.ID)
+	wiring.AttachDefaultAmbient(t, h, ctx, sess.ID)
 	pendingKick := anchor.InformRender(anchor.FeedbackPending)
 	if slices.Contains(h.Sessions.Manager.Coordinator.Guidance.PendingIDs(ctx, sess.ID), pendingKick) {
 		t.Fatal("feedback-pending kick queued before any question")
