@@ -1,11 +1,17 @@
 package workflowadmin_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -168,4 +174,54 @@ func TestOrchestratedTopologySkipsRunsWithoutTopology(t *testing.T) {
 
 	idle := newRoutesFixture(t, nil)
 	testutil.FailErr(t, "recover without orchestrator", idle.handler.Topology.RecoverOrchestratedTopologies(t.Context()))
+}
+
+type failingOrchestrator struct {
+	err    error
+	called chan struct{}
+}
+
+func (o *failingOrchestrator) LoadTopology(context.Context, extpacks.Source) (*orchestration.TopologySpec, error) {
+	return nil, nil
+}
+
+func (o *failingOrchestrator) Run(context.Context, orchestration.RunRequest) (*orchestration.RunResult, error) {
+	close(o.called)
+	return nil, o.err
+}
+
+func (o *failingOrchestrator) Status(context.Context, string) (*orchestration.RunStatus, error) {
+	return nil, nil
+}
+
+func TestStartOrchestratedTopologyReleasesParkedCoordinatorOnFailure(t *testing.T) {
+	orch := &failingOrchestrator{
+		err:    errors.New("transient advance read failure"),
+		called: make(chan struct{}),
+	}
+	f := newRoutesFixture(t, orch)
+	sess := f.createSession(t)
+	run, err := f.handler.RunControl.Workflows.Starts.StartHuman(t.Context(), sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	waits := f.handler.Topology.Sessions.Coordinator.Runtime.CoordinatorLoop().Waits
+	waits.ParkForHostObligation(t.Context(), sess.ID)
+	recBefore, armedBefore := waits.ActiveSleepRecord(sess.ID)
+	if !armedBefore || recBefore.Kind != loopwake.SleepHoldHostObligation {
+		t.Fatalf("expected coordinator parked on host obligation, got armed=%v rec=%+v", armedBefore, recBefore)
+	}
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(t.Context(), sess.ID, run)
+	select {
+	case <-orch.called:
+	case <-time.After(10 * time.Second):
+		t.Fatal("orchestrator Run was not invoked")
+	}
+
+	testutil.WaitFor(t, "coordinator unparked after failed topology settlement", func() bool {
+		_, armed := waits.ActiveSleepRecord(sess.ID)
+		return !armed
+	})
 }

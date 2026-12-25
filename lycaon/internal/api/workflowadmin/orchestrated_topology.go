@@ -60,6 +60,11 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 		})
 		if runErr != nil && runCtx.Err() == nil {
 			slog.ErrorContext(runCtx, "topology settlement failed", "workflow_run_id", run.ID, "err", runErr)
+			if s.Sessions != nil && s.Sessions.Coordinator != nil && s.Sessions.Coordinator.Runtime != nil {
+				s.Sessions.Coordinator.Runtime.CoordinatorLoop().Waits.BreakSleep(
+					runCtx, sessionID, fmt.Sprintf("topology settlement failed: %v", runErr), false,
+				)
+			}
 		}
 	})
 }

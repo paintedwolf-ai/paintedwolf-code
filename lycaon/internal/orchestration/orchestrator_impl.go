@@ -400,13 +400,18 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 		if err != nil {
 			return nil, err
 		}
+		waveOutputs := make(map[string]string, len(results))
 		for _, result := range results {
 			state.outputs[result.stage] = result.output
 			state.completed[result.stage] = true
-			if o.workflows != nil && state.workflowRunID != "" {
-				if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, result.stage, result.output, ""); err != nil {
-					return nil, err
-				}
+			waveOutputs[result.stage] = result.output
+		}
+		if o.workflows != nil && state.workflowRunID != "" && len(waveOutputs) > 0 {
+			if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, waveOutputs, ""); err != nil {
+				return nil, err
+			}
+			if _, err := o.workflows.Topology.TryAutoAdvance(ctx, state.workflowRunID); err != nil {
+				return nil, err
 			}
 		}
 		o.refreshRunPhase(ctx, state)
@@ -451,15 +456,21 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if o.workflows == nil || state.workflowRunID == "" {
 		return nil
 	}
+	completed := make(map[string]string, len(stages))
 	for _, stage := range stages {
 		if !state.completed[stage.Name] {
 			continue
 		}
-		if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage.Name, state.outputs[stage.Name], ""); err != nil {
-			return err
-		}
+		completed[stage.Name] = state.outputs[stage.Name]
 	}
-	return nil
+	if len(completed) == 0 {
+		return nil
+	}
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, ""); err != nil {
+		return err
+	}
+	_, err := o.workflows.Topology.TryAutoAdvance(ctx, state.workflowRunID)
+	return err
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {
