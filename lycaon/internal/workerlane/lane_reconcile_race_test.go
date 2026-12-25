@@ -436,7 +436,8 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 }
 
 // A lane that is given up after its branch was created and the clean-up of branches that no worker names
-// take the same branch from opposite ends. Neither waits for what the other holds, and the branch goes.
+// take the same branch from opposite ends. Neither waits for what the other holds. Whoever comes second
+// leaves the branch alone, and it is gone after the next clean-up at the latest.
 func TestAGivenUpLaneAndTheCleanUpDoNotWaitForEachOther(t *testing.T) {
 	f := newRealReconcileFixture(t)
 	wantViewID := laneViewID(f.workerID, 1)
@@ -475,6 +476,11 @@ func TestAGivenUpLaneAndTheCleanUpDoNotWaitForEachOther(t *testing.T) {
 		t.Fatalf("admit a closed worker = %v", err)
 	}
 	testutil.FailErr(t, "clean up", <-reconcileDone)
+	_, err = workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir,
+		func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+			return f.mgr.SettleForRemoval(ctx, hold, nil)
+		}, f.loadRetainedBranches)
+	testutil.FailErr(t, "clean up again", err)
 	if _, err := os.Lstat(createdRoot); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the given-up branch stays: %v", err)
 	}

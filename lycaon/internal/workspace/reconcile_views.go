@@ -108,6 +108,26 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 	return paths
 }
 
+// brokenRecordOfNothing reports a record that can never be read again beside neither a tree nor a mounted
+// view's files. Such a branch goes like one without a record: what recovery holds for its worker has
+// records of its own. A read that only failed this time, or any file left, keeps the branch.
+func brokenRecordOfNothing(branchRoot, root string, readErr error) (bool, error) {
+	if !errors.Is(readErr, recovery.ErrCorruptRecoveryMetadata) {
+		return false, nil
+	}
+	projectKey, name := branchIdentity(root)
+	for _, place := range []string{root, filepath.Join(branchRoot, adapterRuntimeDirName, projectKey, name)} {
+		_, err := os.Lstat(place)
+		if err == nil {
+			return false, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // recordedViewForBranch reads a branch's mounted view from its job metadata, and reports whether the
 // view is still held: a released one stays on record until the branch is rebuilt, and must not be
 // settled again. Materialized trees need no settlement: nothing but their own tree holds their state.
@@ -117,6 +137,9 @@ func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedVie
 		return recovery.RecordedView{}, false, nil
 	}
 	if err != nil {
+		if empty, placeErr := brokenRecordOfNothing(branchRoot, root, err); placeErr != nil || empty {
+			return recovery.RecordedView{}, false, placeErr
+		}
 		return recovery.RecordedView{}, false, err
 	}
 	if meta.PreparationKind != adapter.PreparationMounted || strings.TrimSpace(meta.ViewID) == "" {
@@ -382,7 +405,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		if err != nil {
 			return false, err
 		}
-		viewID := fmt.Sprintf("%s-%s", journalID, uuid.NewString()[:8])
+		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
 		runtimeDir := filepath.Join(m.branchRoot, adapterRuntimeDirName, projectKey)
 		req := adapter.PrepareRequest{
 			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
@@ -393,7 +416,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			HiddenNames: m.hiddenEngineNames(),
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
-			WorkerID: journalID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
+			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
 			Adapter: choice.Adapter, PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
@@ -415,10 +438,10 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			}
 		}
 		if choice.Facts.PreparationKind == adapter.PreparationMounted {
-			if err := m.adoptRecoveredMountedView(ctx, root, journalID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
 				return false, err
 			}
-		} else if err := m.adoptRecoveredMaterializedView(ctx, root, journalID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
 			return false, err
 		}
 		parkIdleView(result.PreparedView)
