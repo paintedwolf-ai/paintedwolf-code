@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultlanding"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -412,16 +413,26 @@ func TestWhatCannotBeReachedIsNotKnown(t *testing.T) {
 		t.Fatalf("a stacked worker reads %+v", known)
 	}
 	record := enginepaths.MetaDirForBranchRoot(child.task.WorkspaceRoot)
-	testutil.FailErr(t, "put the record out of reach", os.Rename(record, record+".away"))
-	lost := read()
-	if lost.kind != resultrelations.Unknown || lost.origin != resultrelations.Unknown || lost.included != 0 {
-		t.Errorf("a workspace out of reach reads %+v", lost)
-	}
-	for i, gaps := range lost.gaps {
-		if len(gaps) != 1 {
-			t.Errorf("relation %d of a workspace out of reach misses %+v", i, gaps)
+	unknown := func(why string) {
+		t.Helper()
+		lost := read()
+		if lost.kind != resultrelations.Unknown || lost.origin != resultrelations.Unknown || lost.included != 0 {
+			t.Errorf("a workspace %s reads %+v", why, lost)
+		}
+		for i, gaps := range lost.gaps {
+			if len(gaps) != 1 {
+				t.Errorf("relation %d of a workspace %s misses %+v", i, why, gaps)
+			}
 		}
 	}
+	lineage := h.source.Lineage
+	h.source.Lineage = func(ctx context.Context, tx *sql.Tx, projectID, _ string) (*resultlineage.Lineage, error) {
+		return lineage(ctx, tx, projectID, "another chat")
+	}
+	unknown("prepared from a checkpoint of no known result")
+	h.source.Lineage = lineage
+	testutil.FailErr(t, "put the record out of reach", os.Rename(record, record+".away"))
+	unknown("out of reach")
 	testutil.FailErr(t, "bring the record back", os.Rename(record+".away", record))
 	if again := read(); !reflect.DeepEqual(again, known) {
 		t.Errorf("a workspace that is back reads %+v, want %+v", again, known)
@@ -610,14 +621,15 @@ func TestReportedPathsAreIncomplete(t *testing.T) {
 	}
 }
 
-// adrift plans from stored lists that name a file under no root.
-type adrift struct{ resultrelations.Promotion }
+// storing plans from lists of stored files that a test gives.
+type storing struct {
+	resultrelations.Promotion
+	stored func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, round string) ([]overlayplan.Path, bool, error)
+}
 
-func (a adrift) PlanSources() promotionstate.PlanSources {
-	from := a.Promotion.PlanSources()
-	from.Stored = func(context.Context, *api.WorkerTask, []projectroot.RootRef, string) ([]overlayplan.Path, bool, error) {
-		return []overlayplan.Path{{RootID: "root-a", Rel: "main.go"}, {Rel: "lost.go"}}, true, nil
-	}
+func (s storing) PlanSources() promotionstate.PlanSources {
+	from := s.Promotion.PlanSources()
+	from.Stored = s.stored
 	return from
 }
 
@@ -628,7 +640,9 @@ func TestAnOverlapNamesItsRoot(t *testing.T) {
 		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
 		h.finish(t, w)
 	}
-	h.source.Promotion = adrift{h.source.Promotion}
+	h.source.Promotion = storing{h.source.Promotion, func(context.Context, *api.WorkerTask, []projectroot.RootRef, string) ([]overlayplan.Path, bool, error) {
+		return []overlayplan.Path{{RootID: "root-a", Rel: "main.go"}, {Rel: "lost.go"}}, true, nil
+	}}
 	shared, gaps := listed(t, h.readers(coordinator).OverlayOverlaps)
 	if len(shared) != 1 || shared[0].RootId != "root-a" || len(gaps) != 2 {
 		t.Fatalf("results that share a file under no root read %+v, missing %+v", shared, gaps)
@@ -686,10 +700,6 @@ func TestAnAnswerReadsOnlyItsSnapshot(t *testing.T) {
 type oneTask struct {
 	resultrelations.Tasks
 	task *api.WorkerTask
-}
-
-func (o oneTask) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
-	return o.task, true, nil
 }
 
 func (o oneTask) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {

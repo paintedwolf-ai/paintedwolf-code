@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -16,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Closed values of the workspace relations.
@@ -65,28 +63,15 @@ func workspaceID(l workerrecords.Lane) string {
 // originID names what one preparation started from, so no two workspaces share one.
 func (s space) originID() string { return "origin:" + s.id }
 
-// lanes are the workspaces of the actor's workers, or a worker's own.
-func (r reader) lanes(ctx context.Context) ([]workerrecords.Lane, error) {
-	return workerrecords.ReadLanesTx(ctx, r.tx, r.session, r.isWorker)
-}
-
-// spaces traces the lanes a statement asks for.
-func (r reader) spaces(ctx context.Context, lanes []workerrecords.Lane, asked filter) (chat, []space, error) {
-	lanes = slices.DeleteFunc(slices.Clone(lanes), func(l workerrecords.Lane) bool { return !asked.wants(workspaceID(l)) })
-	if len(lanes) == 0 {
-		return chat{}, nil, nil
+// spaces traces the lanes a request asks for.
+func (r reader) spaces(ctx context.Context, only filter) []space {
+	out := make([]space, 0, len(r.lanes))
+	for _, lane := range r.lanes {
+		if id := workspaceID(lane); only.wants(id) {
+			out = append(out, space{Lane: lane, id: id, from: r.origin(ctx, lane)})
+		}
 	}
-	c, err := r.chat(ctx)
-	if err != nil {
-		return chat{}, nil, err
-	}
-	out := make([]space, 0, len(lanes))
-	for _, lane := range lanes {
-		s := space{Lane: lane, id: workspaceID(lane)}
-		s.from = c.preparedFrom(ctx, lane.Root)
-		out = append(out, s)
-	}
-	return c, out, nil
+	return out
 }
 
 // untraced marks the workspaces whose origin could not be read in full.
@@ -101,18 +86,11 @@ func untraced(spaces []space) (gaps []recordrelations.Incomplete) {
 
 func (r reader) workspaces(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkspacesRow, []recordrelations.Incomplete, error) {
 	asked := filterOn(req, "workspace_id")
-	lanes, err := r.lanes(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	_, spaces, err := r.spaces(ctx, lanes, asked)
-	if err != nil {
-		return nil, nil, err
-	}
+	spaces := r.spaces(ctx, asked)
 	out, gaps := make([]recordrelations.WorkspacesRow, 0, len(spaces)+1), untraced(spaces)
 	// Coordinators work in the project, and so does a worker with no lane.
-	if !r.isWorker || len(lanes) == 0 {
-		row, err := r.projectWorkspace(ctx)
+	if !r.isWorker || len(r.lanes) == 0 {
+		row, err := r.projectWorkspace()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -124,25 +102,22 @@ func (r reader) workspaces(ctx context.Context, req recordrelations.Request) ([]
 		}
 	}
 	for _, s := range spaces {
-		state, restorable, err := r.laneState(ctx, s.Lane)
-		if err != nil {
-			return nil, nil, err
-		}
+		lane := once(r.states, s.id, func() laneState { return r.readLaneState(s.Lane) })
 		out = append(out, recordrelations.WorkspacesRow{
-			WorkspaceId: s.id, TaskId: stringPtr(s.JobID), Kind: s.kind(KindStacked, KindWorker), State: state,
-			Restorable: flag(restorable), OriginId: stringPtr(s.originID()), CreatedAt: stringPtr(s.PreparedAt),
+			WorkspaceId: s.id, TaskId: stringPtr(s.JobID), Kind: s.kind(KindStacked, KindWorker), State: lane.state,
+			Restorable: flag(lane.restorable), OriginId: stringPtr(s.originID()), CreatedAt: stringPtr(s.PreparedAt),
 		})
 	}
 	return out, gaps, nil
 }
 
-func (r reader) projectWorkspace(ctx context.Context) (recordrelations.WorkspacesRow, error) {
-	projectID, err := r.projectOf(ctx, r.session)
-	if err != nil {
-		return recordrelations.WorkspacesRow{}, err
+func (r reader) readProjectWorkspace(ctx context.Context) (recordrelations.WorkspacesRow, error) {
+	projectID := r.project
+	if projectID == "" {
+		return recordrelations.WorkspacesRow{}, fmt.Errorf("session %s has no project", r.session)
 	}
 	state := Unknown
-	if roots := r.roots(ctx, &api.WorkerTask{ProjectID: projectID}); len(roots) > 0 {
+	if roots := r.projectRoots; len(roots) > 0 {
 		state = StateLive
 		for _, root := range roots {
 			switch folderState(ctx, root.Path) {
@@ -157,9 +132,10 @@ func (r reader) projectWorkspace(ctx context.Context) (recordrelations.Workspace
 	return recordrelations.WorkspacesRow{WorkspaceId: "project:" + projectID, Kind: KindProject, State: state}, nil
 }
 
-// folderState reports whether a project folder is there. Only a folder that is
-// missing from one that can be read is gone: a whole missing path may lie on a
-// volume that is not mounted.
+// folderState reports whether a project folder is at its path. It is gone when
+// the folder around it can be read and does not hold it, which is also true of a
+// volume that is away and has left its empty mount point. Where nothing around
+// the path can be read either, it is not known.
 func folderState(ctx context.Context, dir string) string {
 	_, err := os.Stat(dir)
 	if err == nil {
@@ -174,16 +150,15 @@ func folderState(ctx context.Context, dir string) string {
 	return Unknown
 }
 
-func (r reader) laneState(ctx context.Context, l workerrecords.Lane) (state string, restorable bool, err error) {
-	latest, _, err := r.tasks.ReadTask(ctx, l.LatestJobID)
-	if err != nil {
-		return "", false, fmt.Errorf("read job %s: %w", l.LatestJobID, err)
-	}
-	binding, ok, err := r.tasks.ReadTask(ctx, l.JobID)
-	if err != nil {
-		return "", false, fmt.Errorf("read job %s: %w", l.JobID, err)
-	}
-	if ok && binding != nil {
+// laneState is what became of a worker's workspace.
+type laneState struct {
+	state      string
+	restorable bool
+}
+
+func (r reader) readLaneState(l workerrecords.Lane) laneState {
+	latest, binding := r.byID[l.LatestJobID], r.byID[l.JobID]
+	if binding != nil {
 		at := *binding
 		at.WorkspaceRoot = l.Root
 		binding = &at
@@ -191,22 +166,15 @@ func (r reader) laneState(ctx context.Context, l workerrecords.Lane) (state stri
 	found := workerworkspace.LaneState(latest, binding, l.Root, func(root string) bool {
 		return workspace.BranchVolumeAvailable(root) == nil
 	})
-	state = string(found)
+	state := string(found)
 	if found == workerworkspace.StateReady {
 		state = StateLive
 	}
-	return state, worker.BranchRecoverable(binding), nil
+	return laneState{state: state, restorable: worker.BranchRecoverable(binding)}
 }
 
 func (r reader) workspaceOrigins(ctx context.Context, _ recordrelations.Request) ([]recordrelations.WorkspaceOriginsRow, []recordrelations.Incomplete, error) {
-	lanes, err := r.lanes(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	_, spaces, err := r.spaces(ctx, lanes, filter{})
-	if err != nil {
-		return nil, nil, err
-	}
+	spaces := r.spaces(ctx, filter{})
 	out, gaps := make([]recordrelations.WorkspaceOriginsRow, 0, len(spaces)), untraced(spaces)
 	for _, s := range spaces {
 		row := recordrelations.WorkspaceOriginsRow{
@@ -238,15 +206,11 @@ func (r reader) workspaceOrigins(ctx context.Context, _ recordrelations.Request)
 // project already held when it was prepared. It follows recorded lineage only;
 // matching bytes establish nothing.
 func (r reader) includedResults(ctx context.Context, req recordrelations.Request) (out []recordrelations.IncludedResultsRow, gaps []recordrelations.Incomplete, err error) {
-	lanes, err := r.lanes(ctx)
-	if err != nil {
-		return nil, nil, err
+	spaces := r.spaces(ctx, filterOn(req, "workspace_id"))
+	if len(spaces) == 0 {
+		return nil, nil, nil
 	}
-	c, spaces, err := r.spaces(ctx, lanes, filterOn(req, "workspace_id"))
-	if err != nil || len(spaces) == 0 {
-		return nil, nil, err
-	}
-	seen, err := r.sight(ctx, c)
+	seen, err := r.sight()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -276,7 +240,7 @@ func (r reader) includedResults(ctx context.Context, req recordrelations.Request
 				add(res, Unknown)
 			}
 		}
-		for _, res := range c.results {
+		for _, res := range r.chat.results {
 			if res.LandedAt != "" && res.LandedAt <= s.PreparedAt {
 				add(res, IncludedPromoted)
 			}

@@ -29,15 +29,15 @@ type Tasks interface {
 // Promotion plans landings and tries them.
 type Promotion interface {
 	PlanSources() promotionstate.PlanSources
-	Read(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (promotionstate.Open, error)
+	ReadRecords(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (promotionstate.Open, error)
+	WithStored(ctx context.Context, open promotionstate.Open, from promotionstate.PlanSources) promotionstate.Open
 	Plan(ctx context.Context, open promotionstate.Open) (overlayplan.Plan, error)
 	Compose(ctx context.Context, open promotionstate.Open, jobIDs []string) (promotionstate.Composed, error)
 }
 
 // Sources are the host services the relations read.
 type Sources struct {
-	// Snapshot is the statement's view of the database, and what ends the
-	// reader's use of it.
+	// Snapshot opens a read transaction, and release ends it.
 	Snapshot func(ctx context.Context) (tx *sql.Tx, release func(), err error)
 	// Tasks reads jobs through a snapshot.
 	Tasks func(tx *sql.Tx) Tasks
@@ -66,53 +66,33 @@ func (s Sources) Check() error {
 
 // Bind attaches the relations to readers for the session at top.
 func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Topology) {
-	r := reader{src: src, session: top.SessionID, isWorker: top.IsWorker}
-	readers.OverlayPaths = bound(r, recorded(reader.overlayPaths))
-	readers.OverlayOverlaps = bound(r, reader.overlayOverlaps)
-	readers.PromotionOrder = bound(r, reader.promotionOrder)
-	readers.OverlayConflicts = bound(r, reader.overlayConflicts)
-	readers.ResultPreview = bound(r, reader.resultPreview)
-	readers.Workspaces = bound(r, recorded(reader.workspaces))
-	readers.WorkspaceOrigins = bound(r, recorded(reader.workspaceOrigins))
-	readers.IncludedResults = bound(r, recorded(reader.includedResults))
+	r, now := source{Sources: src, session: top.SessionID, isWorker: top.IsWorker}, &statements{}
+	readers.OverlayPaths = bound(r, now, reader.overlayPaths)
+	readers.OverlayOverlaps = bound(r, now, reader.overlayOverlaps)
+	readers.PromotionOrder = bound(r, now, reader.promotionOrder)
+	readers.OverlayConflicts = bound(r, now, reader.overlayConflicts)
+	readers.ResultPreview = bound(r, now, reader.resultPreview)
+	readers.Workspaces = bound(r, now, reader.workspaces)
+	readers.WorkspaceOrigins = bound(r, now, reader.workspaceOrigins)
+	readers.IncludedResults = bound(r, now, reader.includedResults)
 }
 
-// answer is the rows of one statement, with what it could not list. It is worked out
-// once the snapshot is released, from the project's files as they are then.
-type answer[Row any] func(ctx context.Context) ([]Row, []recordrelations.Incomplete, error)
+// read answers one request from what the reader's statement has read, with what it could not list.
+type read[Row any] func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)
 
-// read takes from the snapshot what an answer needs of it.
-type read[Row any] func(reader, context.Context, recordrelations.Request) (answer[Row], error)
-
-// recorded is a read whose rows come from the records alone.
-func recorded[Row any](from func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)) read[Row] {
-	return func(r reader, ctx context.Context, req recordrelations.Request) (answer[Row], error) {
-		rows, gaps, err := from(r, ctx, req)
-		return func(context.Context) ([]Row, []recordrelations.Incomplete, error) { return rows, gaps, nil }, err
-	}
-}
-
-func bound[Row any](r reader, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
+func bound[Row any](r source, now *statements, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 		if r.session == "" {
 			return nil, nil, nil
 		}
-		rest, err := inSnapshot(ctx, r, req, from)
+		now.mu.Lock()
+		defer now.mu.Unlock()
+		at, err := now.read(ctx, r)
 		if err != nil {
 			return nil, nil, err
 		}
-		return rest(ctx)
+		return from(at, ctx, req)
 	}
-}
-
-func inSnapshot[Row any](ctx context.Context, r reader, req recordrelations.Request, from read[Row]) (answer[Row], error) {
-	tx, release, err := r.src.Snapshot(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read results: %w", err)
-	}
-	defer release()
-	r.tx, r.tasks = tx, r.src.Tasks(tx)
-	return from(r, ctx, req)
 }
 
 // unlisted marks results the reader could not list, or not in full. The subject
@@ -121,35 +101,33 @@ func unlisted(subject string, count int) recordrelations.Incomplete {
 	return recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: int64(count)}
 }
 
-// reader is one actor's view: a coordinator's workers, or a worker's own
-// work. Every stored fact it reads comes from tx.
-type reader struct {
-	src      Sources
+// source is where one actor's statements read their records.
+type source struct {
+	Sources
 	session  string
 	isWorker bool
-
-	tx    *sql.Tx
-	tasks Tasks
 }
 
-// results reads the actor's jobs whose rounds left changes under a result: the
-// one asked for, or all of them.
-func (r reader) results(ctx context.Context, asked filter) ([]workerrecords.ChangedResult, error) {
-	rows, err := workerrecords.ReadChangedResultsTx(ctx, r.tx, r.session, r.isWorker)
-	return slices.DeleteFunc(rows, func(row workerrecords.ChangedResult) bool { return !asked.wants(row.ResultID) }), err
+// reader is one actor's view: a coordinator's workers, or a worker's own
+// work. Every stored fact it answers from is in its statement, and it holds no
+// way back to the database.
+type reader struct {
+	session   string
+	isWorker  bool
+	promotion Promotion
+
+	*statement
 }
 
-func (r reader) roots(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
-	return r.src.Roots(ctx, r.tx, task)
+// asked are the actor's results with changes: the one a request names, or all of them.
+func (r reader) asked(only filter) []workerrecords.ChangedResult {
+	return slices.DeleteFunc(slices.Clone(r.results), func(row workerrecords.ChangedResult) bool { return !only.wants(row.ResultID) })
 }
 
-// task loads the job of a recorded result.
-func (r reader) task(ctx context.Context, jobID string) (*api.WorkerTask, error) {
-	task, ok, err := r.tasks.ReadTask(ctx, jobID)
-	if err != nil {
-		return nil, fmt.Errorf("read job %s: %w", jobID, err)
-	}
-	if !ok || task == nil {
+// task is the job of a recorded result.
+func (r reader) task(jobID string) (*api.WorkerTask, error) {
+	task := r.byID[jobID]
+	if task == nil {
 		return nil, fmt.Errorf("job %s has a result and no record", jobID)
 	}
 	return task, nil

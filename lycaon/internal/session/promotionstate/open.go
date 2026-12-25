@@ -79,7 +79,16 @@ func (m *Service) PlanSources() PlanSources { return m.planSources }
 
 // Read reads what a plan of a chat's results rests on, apart from the project's files.
 func (m *Service) Read(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources) (Open, error) {
-	o := Open{SessionID: sessionID, Tasks: tasks, Roots: map[string][]projectroot.RootRef{}, Stored: map[string][]overlayplan.Path{}}
+	open, err := m.ReadRecords(ctx, sessionID, tasks, from)
+	if err != nil {
+		return Open{}, err
+	}
+	return m.WithStored(ctx, open, from), nil
+}
+
+// ReadRecords reads what the records say of a chat's results. It opens no stored result.
+func (*Service) ReadRecords(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources) (Open, error) {
+	o := Open{SessionID: sessionID, Tasks: tasks, Roots: map[string][]projectroot.RootRef{}}
 	if from.Results == nil {
 		return o, nil
 	}
@@ -93,23 +102,32 @@ func (m *Service) Read(ctx context.Context, sessionID string, tasks []api.Worker
 			return Open{}, err
 		}
 	}
-	known, _ := m.storedPaths.Load(sessionID)
-	pending := map[storedKey][]overlayplan.Path{}
-	defer func() { m.storedPaths.Store(sessionID, pending) }()
 	for i := range tasks {
-		task := &tasks[i]
-		if !task.MergeStatus.IsInFlight() {
-			continue
-		}
-		if from.Roots != nil {
+		if task := &tasks[i]; from.Roots != nil && task.MergeStatus.IsInFlight() {
 			o.Roots[task.ID] = from.Roots(ctx, task)
 		}
-		if from.Stored == nil || o.Results[task.ID].Handle == "" {
+	}
+	return o, nil
+}
+
+// WithStored adds the files that the stored results changed. It reads no records.
+func (m *Service) WithStored(ctx context.Context, o Open, from PlanSources) Open {
+	if from.Stored == nil {
+		return o
+	}
+	known, _ := m.storedPaths.Load(o.SessionID)
+	pending := map[storedKey][]overlayplan.Path{}
+	defer func() { m.storedPaths.Store(o.SessionID, pending) }()
+	o.Stored = map[string][]overlayplan.Path{}
+	for i := range o.Tasks {
+		task := &o.Tasks[i]
+		if !task.MergeStatus.IsInFlight() || o.Results[task.ID].Handle == "" {
 			continue
 		}
 		key := settlementOf(*task)
 		paths, ok := known[key]
 		if !ok {
+			var err error
 			if paths, ok, err = from.Stored(ctx, task, o.Roots[task.ID], o.Lineage.CheckpointOf(task.ID)); err != nil {
 				o.Unread = errors.Join(o.Unread, fmt.Errorf("read what job %s changed: %w", task.ID, err))
 				continue
@@ -119,7 +137,7 @@ func (m *Service) Read(ctx context.Context, sessionID string, tasks []api.Worker
 			pending[key], o.Stored[task.ID] = paths, paths
 		}
 	}
-	return o, nil
+	return o
 }
 
 func (o Open) sources() overlayplan.Sources {

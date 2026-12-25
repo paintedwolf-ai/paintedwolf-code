@@ -57,27 +57,20 @@ func refused(reason promotionstate.ComposeReason, overlayID string) *PreviewRefu
 
 // resultPreview lands results together in the host's order and lists what each
 // changes there. The files are those the project holds when it is asked.
-func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) (answer[recordrelations.ResultPreviewRow], error) {
+func (r reader) resultPreview(ctx context.Context, req recordrelations.Request) (out []recordrelations.ResultPreviewRow, gaps []recordrelations.Incomplete, err error) {
 	if r.isWorker {
-		return nil, refused(promotionstate.ComposeNotCoordinator, "")
+		return nil, nil, refused(promotionstate.ComposeNotCoordinator, "")
 	}
 	asked, _ := req.Equal["overlay_ids"].(string)
 	handles, err := previewed(asked)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	expand := true
 	if value, given := req.Equal["expand_lineage"].(int64); given {
 		expand = value != 0
 	}
-	g, err := r.gather(ctx, req)
-	return func(ctx context.Context) ([]recordrelations.ResultPreviewRow, []recordrelations.Incomplete, error) {
-		return g.preview(ctx, handles, expand)
-	}, err
-}
-
-func (g gathered) preview(ctx context.Context, handles []string, expand bool) (out []recordrelations.ResultPreviewRow, gaps []recordrelations.Incomplete, err error) {
-	plan, err := g.plan(ctx)
+	plan, err := r.plan()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -85,7 +78,7 @@ func (g gathered) preview(ctx context.Context, handles []string, expand bool) (o
 	if err != nil {
 		return nil, nil, err
 	}
-	composed, err := g.promotion.Compose(ctx, g.open, jobs)
+	composed, err := r.promotion.Compose(ctx, r.open(), jobs)
 	if why := (*promotionstate.ComposeRefusedError)(nil); errors.As(err, &why) {
 		if why.Err != nil {
 			slog.WarnContext(ctx, "compose results", "job_id", why.JobID, "error", why.Err)

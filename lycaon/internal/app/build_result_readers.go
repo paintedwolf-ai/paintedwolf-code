@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultrelations"
@@ -20,24 +22,28 @@ import (
 // wireResultReaders connects the relations over workers' results and
 // workspaces to the services that answer for them.
 func (b *serveBuilder) wireResultReaders() error {
-	bind, err := resultReaderBinder(b.storage.Database, resultrelations.Sources{
-		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return b.workerRuntime.Tasks.In(tx) },
-		// Only what a worker admits is read here, and neither a pending decision
-		// nor an approval changes that; the plan reads other landings itself.
-		Workers: func(tx *sql.Tx) workerops.Reader {
-			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), b.workerRuntime.Tasks.In(tx), nil, nil, nil)
-		},
-		Lineage: b.workerRuntime.Queue.Branches.LineageTx,
-		Roots: func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
-			return worker.TaskRootRefs(ctx, task, b.storage.Projects.In(tx))
-		},
-		Promotion: b.sessions.Manager.Promotion,
-	})
+	bind, err := resultReaderBinder(b.storage.Database, resultSources(b.workerRuntime, b.storage.Projects, b.sessions.Manager.Promotion))
 	if err != nil {
 		return err
 	}
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(bind)
 	return nil
+}
+
+func resultSources(workers *workerruntime.Runtime, projects *project.SQLRegistry, promotion resultrelations.Promotion) resultrelations.Sources {
+	return resultrelations.Sources{
+		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return workers.Tasks.In(tx) },
+		// Only what a worker admits is read here, and neither a pending decision
+		// nor an approval changes that; the plan reads other landings itself.
+		Workers: func(tx *sql.Tx) workerops.Reader {
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), workers.Tasks.In(tx), nil, nil, nil)
+		},
+		Lineage: workers.Queue.Branches.LineageTx,
+		Roots: func(ctx context.Context, tx *sql.Tx, task *api.WorkerTask) []projectroot.RootRef {
+			return worker.TaskRootRefs(ctx, task, projects.In(tx))
+		},
+		Promotion: promotion,
+	}
 }
 
 type readTxDB interface {

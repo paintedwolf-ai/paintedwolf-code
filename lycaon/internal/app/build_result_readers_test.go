@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -23,8 +24,8 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,16 +36,7 @@ import (
 func TestResultReadersNeedEverySource(t *testing.T) {
 	store := testdbfixture.Open(t, "store.db")
 	services := worker.NewSQLServices(store, 1)
-	tasks := services.Tasks
-	whole := resultrelations.Sources{
-		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return tasks.In(tx) },
-		Workers: func(tx *sql.Tx) workerops.Reader {
-			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), tasks.In(tx), nil, nil, nil)
-		},
-		Lineage:   services.Queue.Branches.LineageTx,
-		Roots:     func(context.Context, *sql.Tx, *api.WorkerTask) []projectroot.RootRef { return nil },
-		Promotion: promotionstate.New(),
-	}
+	whole := resultSources(&workerruntime.Runtime{Queue: services.Queue, Tasks: services.Tasks}, project.NewSQLRegistry(store), promotionstate.New())
 	if _, err := resultReaderBinder(store, whole); err != nil {
 		t.Fatalf("a host with every source does not start: %v", err)
 	}
@@ -62,9 +54,17 @@ func TestResultReadersNeedEverySource(t *testing.T) {
 	}
 }
 
-// The application's own services answer the relations for a worker that has
-// changed a file of the project.
-func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
+// resultsHost is a built application with a chat whose workers finish.
+type resultsHost struct {
+	*ServeApp
+	projects *project.SQLRegistry
+	chat     *api.Session
+	root     project.Root
+	actor    workerrecords.Actor
+}
+
+func newResultsHost(t *testing.T) *resultsHost {
+	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	ctx := t.Context()
@@ -82,58 +82,116 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	testutil.FailErr(t, "create project", err)
 	p, err := registry.Get(ctx, created.ID)
 	testutil.FailErr(t, "read project", err)
-	root := p.Roots[0]
-	chats := sessionstore.NewSQL(app.DB).Sessions
-	chat, err := chats.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
+	chat, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: p.ID, Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create chat", err)
-	child, err := chats.CreateChild(ctx, chat, api.SpawnChildRequest{AgentType: "implementer", Prompt: "change it"})
-	testutil.FailErr(t, "create worker chat", err)
+	return &resultsHost{ServeApp: app, projects: registry, chat: chat, root: p.Roots[0], actor: workerrecords.Actor{SessionID: chat.ID, Role: workerrecords.RoleCoordinator, PrincipalID: chat.ID}}
+}
 
-	actor := workerrecords.Actor{SessionID: chat.ID, Role: workerrecords.RoleCoordinator, PrincipalID: chat.ID}
-	hired, err := app.Workers.Records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create"},
-		workerrecords.WorkerSpec{Name: "builder", AgentType: "implementer", ScopeMode: "write", ChildSessionID: child.ID})
+// finish hires a worker that writes one file and finishes. Its job has the worker's name.
+func (h *resultsHost) finish(t *testing.T, name, file string) {
+	t.Helper()
+	ctx := t.Context()
+	child, err := sessionstore.NewSQL(h.DB).Sessions.CreateChild(ctx, h.chat, api.SpawnChildRequest{AgentType: "implementer", Prompt: "change it"})
+	testutil.FailErr(t, "create worker chat", err)
+	hired, err := h.Workers.Records.CreateWorker(ctx, h.actor, workerrecords.Op{ID: "create-" + name},
+		workerrecords.WorkerSpec{Name: name, AgentType: "implementer", ScopeMode: "write", ChildSessionID: child.ID})
 	testutil.FailErr(t, "create worker", err)
-	queue := app.Workers.Queue
+	queue := h.Workers.Queue
 	_, err = queue.Enqueue(ctx, api.WorkerTask{
-		ID: "job", ProjectID: p.ID, ParentSessionID: chat.ID, ChildSessionID: child.ID, WorkspacePath: root.Path, WorkspaceRootID: root.ID,
+		ID: name, ProjectID: h.chat.ProjectID, ParentSessionID: h.chat.ID, ChildSessionID: child.ID, WorkspacePath: h.root.Path, WorkspaceRootID: h.root.ID,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, AgentType: "implementer", Prompt: "change it", Brief: "change it",
 	})
 	testutil.FailErr(t, "enqueue", err)
-	_, err = app.Workers.Records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit"}, hired.WorkerID, workerrecords.RoundSpec{JobID: "job", ExecutionTarget: "local"})
+	_, err = h.Workers.Records.AdmitRound(ctx, h.actor, workerrecords.Op{ID: "admit-" + name}, hired.WorkerID, workerrecords.RoundSpec{JobID: name, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
-	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: p.ID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: h.chat.ProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
-	task, err := queue.Branches.ClaimWorkerBranch(ctx, "job")
+	task, err := queue.Branches.ClaimWorkerBranch(ctx, name)
 	testutil.FailErr(t, "claim workspace", err)
 	task.ClaimToken = claimed.ClaimToken
 	refs, err := workspace.BranchRootRefs(task.WorkspaceRoot)
 	testutil.FailErr(t, "locate worker roots", err)
-	at, ok := projectroot.RootRefByID(refs, root.ID)
+	at, ok := projectroot.RootRefByID(refs, h.root.ID)
 	if !ok {
-		t.Fatalf("the worker has no root %s in %+v", root.ID, refs)
+		t.Fatalf("the worker has no root %s in %+v", h.root.ID, refs)
 	}
-	testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(at.Path, "main.go"), []byte("package changed\n"), 0o644))
+	testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(at.Path, file), []byte("package changed\n"), 0o644))
 	won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 	if err != nil || !won {
 		t.Fatalf("complete: won=%v err=%v", won, err)
 	}
+}
 
-	tctx, err := app.Sessions.Manager.ToolContext.Build(ctx, chat, "coordinator", inject.Machine{})
+func (h *resultsHost) toolContext(t *testing.T) tools.ToolContext {
+	t.Helper()
+	tctx, err := h.Sessions.Manager.ToolContext.Build(t.Context(), h.chat, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "build tool context", err)
+	return tctx
+}
+
+// countedPlans counts how often the landing order is worked out.
+type countedPlans struct {
+	resultrelations.Promotion
+	count int
+}
+
+func (c *countedPlans) Plan(ctx context.Context, open promotionstate.Open) (overlayplan.Plan, error) {
+	c.count++
+	return c.Promotion.Plan(ctx, open)
+}
+
+// A statement that joins two relations sees the results of one moment, though
+// one of them lands before the second relation is read, and the landing order
+// is worked out once for it, not once per row.
+func TestAStatementAnswersFromOneMoment(t *testing.T) {
+	h := newResultsHost(t)
+	for _, name := range []string{"one", "two", "three"} {
+		h.finish(t, name, name+".go")
+	}
+	plans := &countedPlans{Promotion: h.Sessions.Manager.Promotion}
+	bind, err := resultReaderBinder(h.DB, resultSources(h.Workers, h.projects, plans))
+	testutil.FailErr(t, "bind the relations", err)
+	var readers recordrelations.Readers
+	bind(t.Context(), h.toolContext(t), &readers)
+	order, landed := readers.PromotionOrder, false
+	readers.PromotionOrder = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.PromotionOrderRow, []recordrelations.Incomplete, error) {
+		if !landed {
+			landed = true
+			_, err := h.Sessions.Manager.ProjectControl.PromoteOverlay(ctx, h.chat.ID, "one", api.PromoteOverlayInput{})
+			testutil.FailErr(t, "land a result", err)
+		}
+		return order(ctx, req)
+	}
+	conn := openAppRecords(t, &readers, nil)
+	for at, want := range [][]string{{"one.go", "three.go", "two.go"}, {"three.go", "two.go"}} {
+		got := queryRecords(t, conn, `SELECT p.path FROM overlay_paths p CROSS JOIN promotion_order o ON o.overlay_id = p.overlay_id ORDER BY p.path`)
+		if !slices.Equal(got, want) || plans.count != at+1 {
+			t.Errorf("statement %d reads %v and plans %d times in all, want %v and one plan for each statement", at+1, got, plans.count, want)
+		}
+	}
+}
+
+// The application's own services answer the relations for a worker that has
+// changed a file of the project.
+func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
+	h := newResultsHost(t)
+	h.finish(t, "builder", "main.go")
+	ctx, root := t.Context(), h.root
+	tctx := h.toolContext(t)
 	testutil.FailErr(t, "bind records", tctx.Host.BindRecords(ctx, &tctx))
 	readers := tctx.Host.RecordReaders
-	view, err := app.eventPub.Board.BuildView(ctx, p.ID, root.Path, chat.ID, api.BoardDetailLevelCompact)
+	view, err := h.eventPub.Board.BuildView(ctx, h.chat.ProjectID, root.Path, h.chat.ID, api.BoardDetailLevelCompact)
 	testutil.FailErr(t, "read the board a client is sent", err)
 	if plan := view.OverlayMergePlan; plan == nil || plan.PendingCount != 1 {
 		t.Errorf("one result can land, and a client reads the plan %+v", plan)
 	}
 	// A relation that needs a second connection to answer would never get one.
-	store, ok := app.DB.(*db.Store)
+	store, ok := h.DB.(*db.Store)
 	if !ok {
-		t.Fatalf("app.DB = %T", app.DB)
+		t.Fatalf("h.DB = %T", h.DB)
 	}
 	for range store.Stats().Reader.MaxOpenConnections - 1 {
-		held, err := app.DB.BeginReadTx(ctx)
+		held, err := h.DB.BeginReadTx(ctx)
 		testutil.FailErr(t, "hold a connection", err)
 		t.Cleanup(func() { _ = held.Rollback() })
 	}
