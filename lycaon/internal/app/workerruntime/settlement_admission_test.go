@@ -61,11 +61,32 @@ func (unapprovedBlueprints) IsApproved(context.Context, string, string) (bool, e
 	return false, nil
 }
 
+const coordinatorProfile = "coordinator"
+
+// allowCoordination lets the coordinator and every worker hold coordination.
+func allowCoordination(rt *Runtime) {
+	rt.Topology.CoordinationGate = admissiontest.Allow()
+	rt.Topology.ResolveCallerProfile = func(context.Context, string) (string, bool) { return coordinatorProfile, true }
+}
+
+// withdrawCoordination takes the kind from one profile and leaves the others.
+func withdrawCoordination(profile string) func(*workeradmission.CoordinationRecordsGate) {
+	return func(gate *workeradmission.CoordinationRecordsGate) {
+		gate.ProfileAllowsCoordination = func(_ context.Context, _, asked string) (bool, bool) { return asked != profile, true }
+	}
+}
+
+func denyCoordination(gate *workeradmission.CoordinationRecordsGate) {
+	gate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		return &workeradmission.CoordinationRuleDenial{}, nil
+	}
+}
+
 func TestCheckSettlementAdmission(t *testing.T) {
 	database := testdbfixture.Open(t, "settlement-admission.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	rt := New(database, nil, worker.WorkersConfig{})
-	rt.Topology.CoordinationGate = admissiontest.Allow()
+	allowCoordination(rt)
 	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
 
 	// Without Plan wired, admission passes cleanly.
@@ -97,9 +118,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	plain := worker.SettlementAdmissionRequest{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID, ScopeMode: workerrecords.ScopeWrite,
 	}
-	rt.Topology.CoordinationGate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-		return &workeradmission.CoordinationRuleDenial{}, nil
-	}
+	denyCoordination(rt.Topology.CoordinationGate)
 	ref, err = rt.checkSettlementAdmission(t.Context(), plain)
 	if err != nil || ref != wire.WorkerRoundNextRefusedCoordinationDenied {
 		t.Fatalf("denied coordination = (%q, %v), want coordination_denied", ref, err)
@@ -112,7 +131,14 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	if !errors.Is(err, unread) || ref != "" {
 		t.Fatalf("unreadable rules = (%q, %v), want (%q, %v)", ref, err, "", unread)
 	}
-	rt.Topology.CoordinationGate = admissiontest.Allow()
+	// So is a coordinator whose profile cannot be resolved.
+	allowCoordination(rt)
+	rt.Topology.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "", false }
+	ref, err = rt.checkSettlementAdmission(t.Context(), plain)
+	if !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) || ref != "" {
+		t.Fatalf("unresolved coordinator profile = (%q, %v), want an unavailable authority", ref, err)
+	}
+	allowCoordination(rt)
 
 	// Blueprint worker whose approval is missing is refused with approval_withdrawn.
 	bp, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-bp"}, workerrecords.WorkerSpec{
@@ -154,14 +180,15 @@ func TestCheckSettlementAdmission(t *testing.T) {
 }
 
 // Invariant I19: runs real checkSettlementAdmission from inside CompleteJob
-// while the completion holds the SQLite writer transaction, exercising both a
-// spend limit and a planned worker.
+// while the completion holds the SQLite writer transaction. What a round was
+// started under may change while it runs; its settlement goes by what holds then.
 func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 	cases := []struct {
 		name        string
 		spentUSD    float64
 		ceilingUSD  float64
 		approved    bool
+		duringRound func(*workeradmission.CoordinationRecordsGate)
 		wantNext    bool
 		wantRefused wire.WorkerRoundNextRefused
 	}{
@@ -189,6 +216,30 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			wantNext:    true,
 			wantRefused: "",
 		},
+		{
+			name:        "worker_profile_loses_coordination_during_round",
+			spentUSD:    1.0,
+			ceilingUSD:  5.0,
+			approved:    true,
+			duringRound: withdrawCoordination("worker"),
+			wantRefused: wire.WorkerRoundNextRefusedCoordinationProfileRequired,
+		},
+		{
+			name:        "coordinator_profile_loses_coordination_during_round",
+			spentUSD:    1.0,
+			ceilingUSD:  5.0,
+			approved:    true,
+			duringRound: withdrawCoordination(coordinatorProfile),
+			wantRefused: wire.WorkerRoundNextRefusedCoordinationProfileRequired,
+		},
+		{
+			name:        "rule_denies_coordination_during_round",
+			spentUSD:    1.0,
+			ceilingUSD:  5.0,
+			approved:    true,
+			duringRound: denyCoordination,
+			wantRefused: wire.WorkerRoundNextRefusedCoordinationDenied,
+		},
 	}
 
 	for _, tc := range cases {
@@ -205,7 +256,7 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			repos := sessionstore.NewSQL(database)
 			spendSvc := spendguard.New(repos.Sessions, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
 			rt := New(database, nil, worker.WorkersConfig{})
-			rt.Topology.CoordinationGate = admissiontest.Allow()
+			allowCoordination(rt)
 			rt.SetDependencies(Dependencies{
 				Storage: persistence.Runtime{
 					Database: database,
@@ -244,6 +295,9 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 				ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "claim job-1", err)
+			if tc.duringRound != nil {
+				tc.duringRound(rt.Topology.CoordinationGate)
+			}
 
 			ok, err := rt.Queue.Complete(t.Context(), claimed, wire.WorkerResult{
 				Status:     string(wire.WorkerSummaryStatusPartial),
@@ -291,7 +345,7 @@ func TestCheckSettlementAdmissionUnresolvableRunRefusedWorkflowStopped(t *testin
 			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 			testdbseed.InsertWorkflowRun(t, database, "run-gone", "parent", testdbseed.DefaultProjectID)
 			rt := New(database, nil, worker.WorkersConfig{})
-			rt.Topology.CoordinationGate = admissiontest.Allow()
+			allowCoordination(rt)
 			deps := plantest.Deps(rt.Records)
 			deps.Runs = stubWorkflowRuns{err: tc.err}
 			rt.Plan = plantest.New(t, deps)
