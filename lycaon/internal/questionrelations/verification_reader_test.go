@@ -88,9 +88,9 @@ func TestUnrecordedVerificationEndMatchesTasksAndDetails(t *testing.T) {
 	var details []recordrelations.VerificationDetailsRow
 	testutil.FailErr(t, "read tasks and details", db.InTx(t.Context(), storeDB, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
 		rc := questionrelations.ReaderContext{
-			Tx: tx, SessionID: "sess-1", RootSessionID: "sess-1",
-			CanReadKind: func(kind string) bool { return kind == recordrelations.SessionKind },
-			Guards:      settledGuards(),
+			Tx:     tx,
+			Reach:  recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-1"}},
+			Guards: settledGuards(),
 		}
 		var readErr error
 		if tasks, readErr = questionrelations.ReadTasks(t.Context(), rc, recordrelations.Request{}); readErr != nil {
