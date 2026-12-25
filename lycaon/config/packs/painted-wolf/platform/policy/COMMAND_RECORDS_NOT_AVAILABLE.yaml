@@ -6,14 +6,14 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.database_statement, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_approval_denied, paintedwolf.records_approval_in_transaction, paintedwolf.records_approval_other_kinds, paintedwolf.records_approval_required, paintedwolf.records_approval_unanswered, paintedwolf.records_kind, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_statement, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.record_relation, paintedwolf.records_approval_denied, paintedwolf.records_approval_in_transaction, paintedwolf.records_approval_other_kinds, paintedwolf.records_approval_required, paintedwolf.records_approval_unanswered, paintedwolf.records_kind, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_NOT_AVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: Requested host records are not available in this session
 what: >-
-  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.
+  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.record_relation %}{{ paintedwolf.record_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.
 cause: >-
   {% if paintedwolf.records_approval_denied %}The request to read these records was denied.{% else %}{% if paintedwolf.records_approval_unanswered %}The request to read these records ended without an answer.{% else %}{% if paintedwolf.records_approval_other_kinds %}These records need approval, and the approval given in this call covers other kinds.{% else %}{% if paintedwolf.records_approval_in_transaction %}These records need approval, which cannot be requested while a transaction is open.{% else %}{% if paintedwolf.records_approval_required %}These records need approval, which cannot be requested here.{% else %}This session's profile, approval rules, or topology withhold these host records from this request.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 why: >-
@@ -26,7 +26,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: processes
+      record_relation: processes
       database_discovery: '"$db/records.db"'
       records_kind: sandbox
       records_reader: coordinator
@@ -37,7 +37,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: definitions
+      record_relation: definitions
       database_discovery: '"$db/records.db"'
       records_kind: root
       records_reader: coordinator
@@ -48,7 +48,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: command_results
+      record_relation: command_results
       database_discovery: '"$db/records.db"'
       records_kind: session
       records_reader: person
@@ -60,7 +60,7 @@ x-paintedwolf-scenarios:
       tool: command
       database_statement: 3
       database_commits: 2
-      database_relation: workers
+      record_relation: workers
       database_discovery: '"$db/records.db"'
       records_kind: coordination
       records_reader: person
@@ -71,7 +71,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: review_runs
+      record_relation: review_runs
       records_kind: review
       records_reader: coordinator
       program_effects_final: true
@@ -81,7 +81,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: observations
+      record_relation: observations
       database_discovery: '"$db/records.db"'
       records_kind: session
       records_scope: project
@@ -93,7 +93,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: review_runs
+      record_relation: review_runs
       database_discovery: '"$db/records.db"'
       records_kind: review
       records_reader: person
@@ -105,7 +105,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 2
-      database_relation: review_runs
+      record_relation: review_runs
       database_discovery: '"$db/records.db"'
       records_kind: review
       records_reader: person
@@ -117,7 +117,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: review_runs
+      record_relation: review_runs
       database_discovery: '"$db/records.db"'
       records_kind: review
       records_reader: person
@@ -129,7 +129,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 2
-      database_relation: review_runs
+      record_relation: review_runs
       database_discovery: '"$db/records.db"'
       records_kind: review
       records_reader: person
@@ -141,7 +141,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: review_runs
+      record_relation: review_runs
       database_discovery: '"$db/records.db"'
       records_kind: review
       records_reader: person

@@ -6,14 +6,14 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.change_after_stop, paintedwolf.change_by_schema_object, paintedwolf.change_conflict_clause, paintedwolf.change_form_refused, paintedwolf.change_in_ask_mode, paintedwolf.change_in_background, paintedwolf.change_not_permitted, paintedwolf.change_row_unknown, paintedwolf.change_value_refused, paintedwolf.database_accepts, paintedwolf.database_commits, paintedwolf.database_relation, paintedwolf.database_statement, paintedwolf.database_trigger, paintedwolf.next_steps, paintedwolf.plan_reason, paintedwolf.plan_row_id, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.change_after_stop, paintedwolf.change_by_schema_object, paintedwolf.change_conflict_clause, paintedwolf.change_form_refused, paintedwolf.change_in_ask_mode, paintedwolf.change_in_background, paintedwolf.change_not_permitted, paintedwolf.change_row_unknown, paintedwolf.change_value_refused, paintedwolf.database_accepts, paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.database_trigger, paintedwolf.next_steps, paintedwolf.plan_reason, paintedwolf.plan_row_id, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.record_relation, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_PLAN_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: The host records did not accept this change
 what: >-
-  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change.
+  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.record_relation %}{{ paintedwolf.record_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change.
 cause: >-
   {% if paintedwolf.change_not_permitted %}This session may not make this change with a statement.{% else %}{% if paintedwolf.change_in_ask_mode %}The chat is in Ask mode, which leaves this change out.{% else %}{% if paintedwolf.change_in_background %}Host records change only through a statement that a command or Python call runs in the foreground.{% else %}{% if paintedwolf.change_by_schema_object %}The tables of the host records are fixed, and no trigger, view or index of yours may write them.{% else %}{% if paintedwolf.change_conflict_clause %}Host records take no conflict clause, such as OR REPLACE or ON CONFLICT.{% else %}{% if paintedwolf.change_form_refused %}The relation does not take this change, or not together with the others in the statement.{% else %}{% if paintedwolf.change_value_refused %}The statement leaves out a column that the row needs, names one that this session does not set, or holds a value that the column does not take.{% else %}{% if paintedwolf.change_row_unknown %}The statement names a row that is not among those this session may change.{% else %}{% if paintedwolf.change_after_stop %}The session was stopped before the change was made.{% else %}The host checks each change to its records, and this one breaks a rule{% if paintedwolf.plan_reason %}: {{ paintedwolf.plan_reason }}{% endif %}.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% if paintedwolf.plan_row_id %} It is about row {{ paintedwolf.plan_row_id }}.{% endif %}
 why: >-
@@ -26,7 +26,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_not_permitted: true
       program_effects_final: true
@@ -36,7 +36,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: python
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_in_ask_mode: true
       program_effects_final: true
@@ -46,7 +46,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_in_background: true
       program_effects_final: true
@@ -56,7 +56,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: python
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_by_schema_object: true
       database_trigger: keep_order
@@ -67,7 +67,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_conflict_clause: true
       program_effects_final: true
@@ -77,7 +77,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: python
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_form_refused: true
       program_effects_final: true
@@ -87,7 +87,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_value_refused: true
       program_effects_final: true
@@ -97,7 +97,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: python
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_row_unknown: true
       plan_row_id: w-7
@@ -108,7 +108,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: workers
+      record_relation: workers
       database_accepts: ['`INSERT`', '`UPDATE (stop, stop_reason)`', '`UPDATE (results_ahead)`']
       change_after_stop: true
       program_effects_final: true
@@ -118,7 +118,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_statement: 1
-      database_relation: plan
+      record_relation: plan
       plan_reason: too_many_rows
       program_effects_final: true
       program_completed_effects: 0

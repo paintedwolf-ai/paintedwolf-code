@@ -198,7 +198,7 @@ func (e *RequestRefusedError) RejectData() map[string]any {
 		data = map[string]any{}
 	}
 	delete(data, "tool")
-	data["database_relation"], data["database_row"] = string(e.Relation), e.Position
+	data["record_relation"], data["database_row"] = string(e.Relation), e.Position
 	return data
 }
 

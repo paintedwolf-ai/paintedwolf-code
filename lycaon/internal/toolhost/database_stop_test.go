@@ -24,7 +24,7 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 	if stop.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_NOT_AVAILABLE", stop.Code)
 	}
-	if stop.Data["database_relation"] != "observations" ||
+	if stop.Data["record_relation"] != "observations" ||
 		stop.Data["records_kind"] != "session" ||
 		stop.Data["records_reader"] != "coordinator" ||
 		stop.Data["records_scope"] != "project" ||
@@ -69,8 +69,8 @@ func TestDatabaseStopRecordRequestRefusals(t *testing.T) {
 	if rej.Code != policycode.CommandDatabaseHostOwned {
 		t.Fatalf("Code=%v, want COMMAND_DATABASE_HOST_OWNED", rej.Code)
 	}
-	if rej.Data["database_relation"] != "plan" || rej.Data["database_column"] != "id" {
-		t.Fatalf("Data=%v, want database_relation=plan database_column=id", rej.Data)
+	if rej.Data["record_relation"] != "plan" || rej.Data["database_column"] != "id" {
+		t.Fatalf("Data=%v, want record_relation=plan database_column=id", rej.Data)
 	}
 
 	invErr := &recordrelations.RequestInvalidError{Table: "plan_checks", Reason: "schema_protected", RowID: "r-1", Trigger: "bad_trig"}
@@ -81,7 +81,7 @@ func TestDatabaseStopRecordRequestRefusals(t *testing.T) {
 	if rej2.Code != policycode.CommandPlanInvalid {
 		t.Fatalf("Code=%v, want COMMAND_PLAN_INVALID", rej2.Code)
 	}
-	if rej2.Data["database_relation"] != "plan_checks" || rej2.Data["change_by_schema_object"] != true || rej2.Data["plan_row_id"] != "r-1" || rej2.Data["database_trigger"] != "bad_trig" {
+	if rej2.Data["record_relation"] != "plan_checks" || rej2.Data["change_by_schema_object"] != true || rej2.Data["plan_row_id"] != "r-1" || rej2.Data["database_trigger"] != "bad_trig" {
 		t.Fatalf("Data=%v, want full plan refusal fields", rej2.Data)
 	}
 }

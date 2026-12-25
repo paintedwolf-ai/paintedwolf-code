@@ -106,7 +106,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.RecordsNotAvailable:
 		if denied, ok := shell.RecordsDenied(err); ok {
 			if denied.Relation != "" {
-				data["database_relation"] = string(denied.Relation)
+				data["record_relation"] = string(denied.Relation)
 			}
 			if denied.Kind != "" {
 				data["records_kind"] = string(denied.Kind)
@@ -150,14 +150,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		}
 	case shell.DatabaseHostOwned:
 		if hostOwned, ok := shell.DatabaseHostOwnedRefusal(err); ok {
-			data["database_relation"] = hostOwned.Table
+			data["record_relation"] = hostOwned.Table
 			data["database_column"] = hostOwned.Column
 		}
 		code = policycode.CommandDatabaseHostOwned
 	case shell.PlanInvalid:
 		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
 			if invalid.Table != "" {
-				data["database_relation"] = invalid.Table
+				data["record_relation"] = invalid.Table
 			}
 			if len(invalid.Accepts) > 0 {
 				data["database_accepts"] = invalid.Accepts

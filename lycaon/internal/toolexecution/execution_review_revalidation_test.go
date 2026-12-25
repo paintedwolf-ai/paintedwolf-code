@@ -251,8 +251,8 @@ func TestARecordCommitFollowsTheRulesOfItsToolUntilItIsApplied(t *testing.T) {
 						applied := w.bench.Effects(recordcommitstest.Findings, "row")
 						if c.asked == deny || c.held == deny {
 							var refused *recordrelations.RequestRefusedError
-							if !errors.As(err, &refused) || refused.Code != policycode.ApprovalRuleDenied || len(applied) != 0 {
-								t.Fatalf("applied %v under a deny: %v", applied, err)
+							if !errors.As(w.outcome, &refused) || refused.Code != policycode.ApprovalRuleDenied || len(applied) != 0 {
+								t.Fatalf("applied %v under a deny: %v", applied, w.outcome)
 							}
 						} else if err != nil || len(applied) != 1 {
 							t.Fatalf("applied %v: %v", applied, err)
@@ -276,6 +276,8 @@ type ruledCommit struct {
 	manager    *separateReviewHITL
 	executor   *toolexecution.Executor
 	held       chan struct{}
+	// outcome is what the commit told the tool, which reports it in its own words.
+	outcome error
 }
 
 const (
@@ -319,6 +321,7 @@ func newRuledCommit(t *testing.T, tool string) *ruledCommit {
 		if err == nil {
 			_, err = call.Commit(ctx, proposal)
 		}
+		w.outcome = err
 		return "", err
 	}))
 	w.executor = toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvals), registry, "implement")
