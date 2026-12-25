@@ -463,34 +463,34 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 			t.Errorf("RetainedObjects = %d, want 0", got)
 		}
 	})
+}
 
-	t.Run("unreferenced_child_manifest_unreadable", func(t *testing.T) {
-		t.Parallel()
-		fx := newRecoveryFixture(t)
-		for _, w := range collectedWorkers() {
-			publishCollectedWorker(t, fx, w)
-		}
-		for _, name := range []string{"first", "second", "third"} {
-			testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
-		}
-		storeDir := fx.cpStore.RootDir()
-		recordsDir := filepath.Join(fx.baseDir, "recovery")
-		badManifest := filepath.Join(storeDir, "checkpoints", "cp-second", "manifest.json")
-		testutil.FailErr(t, "drop manifest", os.Remove(badManifest))
-		testutil.FailErr(t, "corrupt manifest", os.WriteFile(badManifest, []byte("{"), 0o600))
-		before := treeContent(t, storeDir, recordsDir)
+func TestCollectionUnreferencedChildManifestUnreadable(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	for _, w := range collectedWorkers() {
+		publishCollectedWorker(t, fx, w)
+	}
+	for _, name := range []string{"first", "second", "third"} {
+		testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
+	}
+	storeDir := fx.cpStore.RootDir()
+	recordsDir := filepath.Join(fx.baseDir, "recovery")
+	badManifest := filepath.Join(storeDir, "checkpoints", "cp-second", "manifest.json")
+	testutil.FailErr(t, "drop manifest", os.Remove(badManifest))
+	testutil.FailErr(t, "corrupt manifest", os.WriteFile(badManifest, []byte("{"), 0o600))
+	before := treeContent(t, storeDir, recordsDir)
 
-		_, err := fx.coord.CollectGarbage(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "cp-second") {
-			t.Fatalf("CollectGarbage err = %v, want error naming cp-second", err)
+	_, err := fx.coord.CollectGarbage(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "cp-second") {
+		t.Fatalf("CollectGarbage err = %v, want error naming cp-second", err)
+	}
+	after := treeContent(t, storeDir, recordsDir)
+	for file, content := range before {
+		if after[file] != content {
+			t.Errorf("collection modified %s while unreferenced child manifest was unreadable", file)
 		}
-		after := treeContent(t, storeDir, recordsDir)
-		for file, content := range before {
-			if after[file] != content {
-				t.Errorf("collection modified %s while unreferenced child manifest was unreadable", file)
-			}
-		}
-	})
+	}
 }
 
 func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
