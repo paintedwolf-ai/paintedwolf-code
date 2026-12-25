@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -85,13 +83,7 @@ func TestRecordWritesProfileContractExplicitGrantsAndEmptyPersistence(t *testing
 	}
 }
 
-func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "v1.0.2", "overlay_retired_denials.yaml"))
-	testutil.FailErr(t, "read v1.0.2 overlay fixture", err)
-
-	ov, err := ParseRecordsOverlay(raw)
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-
+func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 	base, err := ParseToolProfile([]byte("id: worker_base\nrecord_writes: [session, coordination]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
@@ -128,17 +120,19 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		},
 	)
 
-	// v1.0.2 overlay expands handoff_* strictly against the frozen v1.0.2 inventory
+	// Released denials expand handoff_* strictly against the frozen v1.0.2 inventory
 	// and joins to validated catalog operation IDs: removes path_reservations.* and
 	// workers.start while retaining deliveries.insert and shared_findings.insert.
-	narrowed, err := NarrowProfileRecordsWithCatalog(base, ov, nil, catalog, toolcontract.Retired)
-	testutil.FailErr(t, "NarrowProfileRecordsWithCatalog", err)
+	denied, err := TranslateReleasedSelectors([]string{"delegate_dispatch", "delegate_status", "handoff_*"}, nil, catalog, toolcontract.Retired)
+	testutil.FailErr(t, "TranslateReleasedSelectors", err)
 	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.start"}
-	if !slices.Equal(narrowed.DenyRecordWriteOperations, wantDenied) {
-		t.Fatalf("DenyRecordWriteOperations = %v, want %v", narrowed.DenyRecordWriteOperations, wantDenied)
+	if !slices.Equal(denied, wantDenied) {
+		t.Fatalf("denied operations = %v, want %v", denied, wantDenied)
 	}
+	narrowed := base
+	narrowed.DenyRecordWriteOperations = denied
 
-	// Frozen vs live reach: live profile cannot widen operations lost in frozen overlay snapshot.
+	// Frozen vs live reach: live profile cannot widen operations lost in the frozen snapshot.
 	b := NewBoundary(Config{}, []ToolProfile{narrowed})
 	ctx := WithSessionID(context.Background(), "s1")
 	frozenCtx, err := b.WithToolProfileSnapshot(ctx, "worker_base")
@@ -151,11 +145,11 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
 		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.release") ||
 		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.start") {
-		t.Fatal("v1.0.2 overlay failed to withhold path_reservations.* and workers.start")
+		t.Fatal("released denials failed to withhold path_reservations.* and workers.start")
 	}
 	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
 		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
-		t.Fatal("v1.0.2 overlay unexpectedly removed deliveries.insert or shared_findings.insert")
+		t.Fatal("released denials unexpectedly removed deliveries.insert or shared_findings.insert")
 	}
 
 	// Frozen v1.0.2 inventory excludes post-v1.0.2 preview tools from wildcard expansion.
@@ -186,7 +180,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		}
 		return toolcontract.Retired(name)
 	}
-	if _, _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
+	if _, err := recordrelations.ResolveReleasedToolOperations(catalog, nil, conflictLookup); err == nil {
 		t.Fatal("ResolveReleasedToolOperations accepted conflicting released_tools vs retirement mapping")
 	}
 
@@ -201,7 +195,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 			}},
 		},
 	}}
-	if _, _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
+	if _, err := recordrelations.ResolveReleasedToolOperations(unknownToolCat, nil, toolcontract.Retired); err == nil {
 		t.Fatal("ResolveReleasedToolOperations accepted unknown released_tools name")
 	}
 
@@ -239,30 +233,9 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 		t.Fatalf("unmapped command successor err = %v, want *OverlayTranslationError(%s)", err, OverlayErrMissingSuccessor)
 	}
 
-	// Unknown selector and unknown operation ID must fail closed.
+	// An unknown selector must fail closed.
 	_, err = TranslateReleasedSelectors([]string{"nonexistent_glob_*"}, nil, catalog, toolcontract.Retired)
 	if !errors.As(err, &transErr) || transErr.Reason != OverlayErrUnknownSelector {
 		t.Fatalf("unknown glob err = %v, want *OverlayTranslationError(%s)", err, OverlayErrUnknownSelector)
-	}
-	if _, err := NarrowProfileRecords(base, RecordsOverlay{DenyRecordWriteOperations: []string{"speculative.unshipped_op"}}); err == nil {
-		t.Fatal("NarrowProfileRecords accepted speculative unshipped operation ID")
-	}
-}
-
-func TestRecordsOverlayCannotWiden(t *testing.T) {
-	base, err := ParseToolProfile([]byte("id: narrow_base\nrecords: [session, coordination]\nrecord_writes: [session]\nrecord_write_operations: [shared_findings.insert]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
-	testutil.FailErr(t, "ParseToolProfile", err)
-
-	// Adding coordination to record_writes (even though coordination is in records) must fail.
-	widenWrite, err := ParseRecordsOverlay([]byte("record_writes: [session, coordination]\n"))
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-	if _, err := NarrowProfileRecords(base, widenWrite); err == nil {
-		t.Fatal("NarrowProfileRecords allowed overlay to add coordination to record_writes")
-	}
-
-	widenRead, err := ParseRecordsOverlay([]byte("records: [session, coordination, root]\n"))
-	testutil.FailErr(t, "ParseRecordsOverlay", err)
-	if _, err := NarrowProfileRecords(base, widenRead); err == nil {
-		t.Fatal("NarrowProfileRecords allowed overlay to add root to records")
 	}
 }
