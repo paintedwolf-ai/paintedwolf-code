@@ -2,6 +2,7 @@ package gitstate
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -158,32 +159,47 @@ func TestClassifyUnrecognizedActionIsOtherWithDetail(t *testing.T) {
 	}
 }
 
-// A position without a commit is followed by a first commit, or it was not read
-// rightly. What happened before it was observed is never new.
-func TestClassifyRecordsOnlyWhatFollowsAPositionWithoutACommit(t *testing.T) {
+// What happened before a position was observed is never new, and what happened
+// since is never lost.
+func TestClassifyAfterAPositionWithoutACommit(t *testing.T) {
 	observed := time.Unix(1000, 500)
 	older := RefLogEntry{Commit: "aaa", When: time.Unix(900, 0), Subject: "commit (initial): begin"}
 	first := RefLogEntry{Commit: "bbb", When: time.Unix(1000, 0), Subject: "commit (initial): begin here"}
 	second := RefLogEntry{Commit: "ccc", When: time.Unix(1100, 0), Subject: "commit: go on"}
+	entry := func(subject string) RefLogEntry {
+		return RefLogEntry{Commit: "ddd", When: time.Unix(1100, 0), Subject: subject}
+	}
+	commit, unknown := api.SourceGitChangeCommit, api.SourceGitChangeUnknown
 	for name, tc := range map[string]struct {
+		ref    string
 		reflog []RefLogEntry
-		want   int
+		want   []api.SourceGitChangeKind
 	}{
-		"first commits of the repository": {[]RefLogEntry{second, first}, 2},
-		"a new branch beside others":      {[]RefLogEntry{second, first, older}, 2},
-		"commits that were not seen":      {[]RefLogEntry{second, older}, 0},
-		"nothing since":                   {[]RefLogEntry{older}, 0},
+		"first commits of the repository": {"main", []RefLogEntry{second, first}, []api.SourceGitChangeKind{commit, commit}},
+		"a new branch beside others":      {"new", []RefLogEntry{second, first, older}, []api.SourceGitChangeKind{commit, commit}},
+		"nothing since":                   {"main", []RefLogEntry{older}, nil},
+		"no log":                          {"main", nil, []api.SourceGitChangeKind{unknown}},
+		"commits that were not seen":      {"main", []RefLogEntry{second, older}, []api.SourceGitChangeKind{unknown}},
+		"back to another branch":          {"new", []RefLogEntry{entry("checkout: moving from new to main"), older}, []api.SourceGitChangeKind{unknown}},
+		"first commit by a pull":          {"new", []RefLogEntry{entry("pull: Fast-forward"), older}, []api.SourceGitChangeKind{unknown}},
+		"first commit by a reset":         {"new", []RefLogEntry{entry("reset: moving to main"), older}, []api.SourceGitChangeKind{unknown}},
+		"never read":                      {unreadBranch, []RefLogEntry{second, older}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			next := repoAt(tc.reflog[0].Commit, "main")
-			got := Classify(repoAt("", "main"), next, observed, tc.reflog)
-			if len(got) != tc.want {
-				t.Fatalf("transitions = %+v, want %d", got, tc.want)
+			next := repoAt("ccc", "main")
+			if len(tc.reflog) > 0 {
+				next.HeadCommit = tc.reflog[0].Commit
 			}
+			var kinds []api.SourceGitChangeKind
+			got := Classify(repoAt("", tc.ref), next, observed, tc.reflog)
 			for _, transition := range got {
-				if transition.ToCommit == older.Commit {
-					t.Fatalf("an old movement was recorded: %+v", got)
-				}
+				kinds = append(kinds, transition.Kind)
+			}
+			if !slices.Equal(kinds, tc.want) {
+				t.Fatalf("transitions = %+v, want %v", got, tc.want)
+			}
+			if len(got) > 0 && (got[0].FromCommit != "" || got[len(got)-1].ToCommit != next.HeadCommit) {
+				t.Fatalf("endpoints = %+v", got)
 			}
 		})
 	}

@@ -37,13 +37,10 @@ func headFromFiles(repo gitrepo.Repo) (branch, oid string, err error) {
 	if ref, ok := headSymref(head); ok {
 		branch = strings.TrimPrefix(ref, branchRefPrefix)
 		if !FullReference(ref) {
-			return branch, "", fmt.Errorf("HEAD names no reference: %q", ref)
+			return branch, "", errors.New("HEAD names no reference")
 		}
 		oid, err = resolveRef(repo, ref)
 		return branch, oid, err
-	}
-	if !validObjectID(head) {
-		return "", "", fmt.Errorf("unrecognized HEAD: %q", head)
 	}
 	return "", head, nil
 }
@@ -83,14 +80,14 @@ func ReadBranch(projectDir string) (string, error) {
 // branchRefPrefix is where a checked-out branch lives.
 const branchRefPrefix = "refs/heads/"
 
-// readHead returns the trimmed contents of HEAD, which is per-worktree state: the shared
-// HEAD names whatever the main worktree has checked out.
+// readHead reads HEAD, which is per-worktree state: the shared HEAD names whatever
+// the main worktree has checked out.
 func readHead(repo gitrepo.Repo) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(repo.GitDir, "HEAD"))
-	if err != nil {
-		return "", err
+	head, found, err := readLooseRef(repo.GitDir, "HEAD")
+	if err == nil && !found {
+		err = errors.New("the repository has no HEAD")
 	}
-	return trimGitSpace(raw), nil
+	return head, err
 }
 
 // headSymref reports the ref that HEAD or a loose reference points at, and false
@@ -163,7 +160,7 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 			return value, nil
 		}
 		if !FullReference(target) {
-			return "", fmt.Errorf("ref %q names no reference: %q", ref, target)
+			return "", fmt.Errorf("ref %q names no reference", ref)
 		}
 		ref = target
 	}
@@ -206,22 +203,28 @@ func keepsReferencesInFiles(repo gitrepo.Repo) bool {
 	return err == nil && !bytes.Contains(bytes.ToLower(config), []byte("refstorage"))
 }
 
+// readLooseRef refuses links, also on the way to the file, so that nothing outside
+// the repository is read.
 func readLooseRef(home, ref string) (value string, found bool, err error) {
 	root, err := os.OpenRoot(home)
 	if err != nil {
 		return "", false, err
 	}
 	defer func() { _ = root.Close() }()
-	rel := filepath.FromSlash(ref)
-	info, err := root.Lstat(rel)
-	if noSuchFile(err) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return "", false, fmt.Errorf("ref %q is a symlink", ref)
+	var info fs.FileInfo
+	part := ""
+	for _, name := range strings.Split(ref, "/") {
+		part = filepath.Join(part, name)
+		info, err = root.Lstat(part)
+		if noSuchFile(err) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return "", false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, part)
+		}
 	}
 	if info.IsDir() {
 		return "", false, nil
@@ -230,7 +233,7 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
 	}
 	// Git replaces the file to move the reference, and removes it once it is packed.
-	f, err := root.Open(rel)
+	f, err := root.Open(part)
 	if noSuchFile(err) {
 		return "", false, nil
 	}
@@ -272,6 +275,9 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 	}
 	if err != nil {
 		return false, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return false, fmt.Errorf("%w: packed-refs", ErrUnsafeGitStorage)
 	}
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("packed-refs is not a regular file")

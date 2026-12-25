@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -183,7 +184,13 @@ func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
 					}
 					return strings.TrimSpace(string(out))
 				}
-				state, err := readRepositoryMetadata(t.Context(), dir)
+				plan := lyexec.HostLaunch("git")
+				plan.RecordStart = func(int) error {
+					t.Error("a look at the state or at a full reference started Git")
+					return nil
+				}
+				fromFiles := gitexec.WithAgentLaunch(t.Context(), gitexec.AgentLaunch{Plan: plan})
+				state, err := readRepositoryMetadata(fromFiles, dir)
 				if want := git("HEAD"); err != nil || state.Head != want {
 					t.Errorf("commit of the repository = %q, %v, want %q", state.Head, err, want)
 				}
@@ -197,14 +204,68 @@ func TestReferencesAreReadAsGitReadsThem(t *testing.T) {
 						t.Errorf("object of %q = %q, %v, want %q", selector, oid, err, want)
 					}
 				}
-				for _, reference := range references {
-					oid, exists, err := ResolveFullRef(t.Context(), dir, reference)
+				for _, reference := range append([]string{"HEAD"}, references...) {
+					oid, exists, err := ResolveFullRef(fromFiles, dir, reference)
 					if want := git(reference); err != nil || oid != want || exists != (want != "") {
 						t.Errorf("reference %q = %q, %t, %v, want %q", reference, oid, exists, err, want)
 					}
 				}
 			})
 		}
+	}
+}
+
+// A link could lead to a file that nobody but the host may read, and Git prints
+// lines of what it cannot read as its own.
+func TestLinkedReferencesAreRefusedAndNotShown(t *testing.T) {
+	t.Parallel()
+	const secret = "text of another file"
+	for name, tc := range map[string]struct {
+		link      string
+		directory bool
+		selectors []string
+	}{
+		"packed references": {link: "packed-refs", selectors: []string{"refs/heads/other", "other^{tree}"}},
+		"branch":            {link: "refs/heads/other", selectors: []string{"refs/heads/other", "other^{tree}"}},
+		"folder of branches": {link: "refs/heads/group", directory: true,
+			selectors: []string{"refs/heads/group/other", "group/other^{tree}"}},
+		"HEAD":      {link: "HEAD", selectors: []string{"HEAD", "HEAD^{tree}", "@^{tree}"}},
+		"autostash": {link: "MERGE_AUTOSTASH", selectors: []string{"MERGE_AUTOSTASH"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := operationFixture(t)
+			outside := filepath.Join(t.TempDir(), "outside")
+			file := outside
+			if tc.directory {
+				testutil.FailErr(t, "create folder outside", os.Mkdir(outside, 0o755))
+				file = filepath.Join(outside, "other")
+			}
+			testutil.FailErr(t, "write file outside", os.WriteFile(file, []byte("first line\n"+secret+"\n"), 0o600))
+			link := filepath.Join(dir, ".git", filepath.FromSlash(tc.link))
+			testutil.FailErr(t, "remove what is linked", os.RemoveAll(link))
+			testutil.FailErr(t, "link", os.Symlink(outside, link))
+			for _, selector := range tc.selectors {
+				if oid, err := ResolveOptionalObject(t.Context(), dir, selector); !errors.Is(err, ErrUnsafeGitStorage) || strings.Contains(err.Error(), secret) {
+					t.Errorf("object of %q = %q, %v", selector, oid, err)
+				}
+				if FullReference(selector) || selector == "HEAD" {
+					if oid, _, err := ResolveFullRef(t.Context(), dir, selector); !errors.Is(err, ErrUnsafeGitStorage) || strings.Contains(err.Error(), secret) {
+						t.Errorf("reference %q = %q, %v", selector, oid, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDamagedReferencesAreNotQuoted(t *testing.T) {
+	t.Parallel()
+	const damaged = "text that is no reference"
+	dir := operationFixture(t)
+	operationWrite(t, dir, ".git/packed-refs", damaged+"\n")
+	if _, _, err := ResolveFullRef(t.Context(), dir, "refs/heads/other"); err == nil || strings.Contains(err.Error(), damaged) {
+		t.Fatalf("reference in damaged packed-refs: %v", err)
 	}
 }
 

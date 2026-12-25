@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 
@@ -64,6 +65,9 @@ func fromFiles(oid string, err error) (string, bool) {
 }
 
 func resolveOptionalObjectWithGit(ctx context.Context, dir, selector string) (string, error) {
+	if err := refuseLinks(dir, selector); err != nil {
+		return "", err
+	}
 	out, code, err := gitexec.Run(ctx, dir, []string{"rev-parse", "--verify", "--quiet", "--end-of-options", selector}, hermeticOpts(0))
 	if err != nil {
 		return "", err
@@ -72,13 +76,75 @@ func resolveOptionalObjectWithGit(ctx context.Context, dir, selector string) (st
 		return "", confirmAbsent(ctx, dir, selector)
 	}
 	if code != 0 {
-		return "", fmt.Errorf("resolve Git selector failed: %s", out)
+		return "", gitFailure(ctx, "resolve the Git selector "+selector, out, code)
 	}
 	oid := strings.TrimSpace(string(out))
 	if !validObjectID(oid) {
 		return "", fmt.Errorf("malformed Git selector identity")
 	}
 	return oid, nil
+}
+
+// gitFailure keeps what Git printed out of the error, which can reach a model: it
+// can hold text of a file that Git could not read as its own.
+func gitFailure(ctx context.Context, action string, out []byte, code int) error {
+	slog.WarnContext(ctx, "git command failed", "action", action, "exit_code", code, "output", string(out))
+	return fmt.Errorf("%s: exit status %d", action, code)
+}
+
+// refuseLinks returns an error if a reference that the selector can name is a
+// link. Git would follow it out of the repository.
+func refuseLinks(dir, selector string) error {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return nil
+	}
+	for _, ref := range referencePlaces(selectorName(selector)) {
+		var err error
+		switch {
+		case ref == "HEAD":
+			_, _, err = headFromFiles(repo)
+		case FullReference(ref):
+			_, err = resolveRef(repo, ref)
+		case rootReference.MatchString(ref):
+			_, _, err = readLooseRef(repo.GitDir, ref)
+		}
+		if errors.Is(err, ErrUnsafeGitStorage) {
+			return err
+		}
+	}
+	return nil
+}
+
+// selectorName is the name or object that a selector starts from.
+func selectorName(selector string) string {
+	name := selector
+	if end := strings.IndexAny(name, "^~:"); end >= 0 {
+		name = name[:end]
+	}
+	name, _, _ = strings.Cut(name, "@{")
+	if name == "@" {
+		return "HEAD"
+	}
+	return name
+}
+
+// referencePlaces are the full names that Git tries for a name, in its order.
+func referencePlaces(name string) []string {
+	if name == "" || validObjectID(name) {
+		return nil
+	}
+	if strings.HasPrefix(name, "refs/") {
+		return []string{name}
+	}
+	var places []string
+	if rootReference.MatchString(name) {
+		places = append(places, name)
+	}
+	for _, rule := range referenceRules {
+		places = append(places, fmt.Sprintf(rule, name))
+	}
+	return places
 }
 
 // referenceRules are the places where Git looks for a short reference name.
@@ -91,29 +157,11 @@ var rootReference = regexp.MustCompile(`^[A-Z][A-Z_-]*$`)
 // known to name nothing. rev-parse gives one answer for what is absent, cannot be
 // read, or is damaged.
 func confirmAbsent(ctx context.Context, dir, selector string) error {
-	name := selector
-	if end := strings.IndexAny(name, "^~:"); end >= 0 {
-		name = name[:end]
-	}
-	name, _, _ = strings.Cut(name, "@{")
-	if name == "@" {
-		name = "HEAD"
-	}
+	name := selectorName(selector)
 	if validObjectID(name) {
 		return confirmReadableOrMissing(ctx, dir, name)
 	}
-	var places []string
-	if strings.HasPrefix(name, "refs/") {
-		places = []string{name}
-	} else if name != "" {
-		if rootReference.MatchString(name) {
-			places = append(places, name)
-		}
-		for _, rule := range referenceRules {
-			places = append(places, fmt.Sprintf(rule, name))
-		}
-	}
-	for _, ref := range places {
+	for _, ref := range referencePlaces(name) {
 		exists, err := referenceExists(ctx, dir, ref)
 		if err != nil {
 			return err
@@ -187,6 +235,6 @@ func referenceExists(ctx context.Context, dir, ref string) (bool, error) {
 	case 2:
 		return false, nil
 	default:
-		return false, fmt.Errorf("read the Git reference %s: %s", ref, strings.TrimSpace(string(out)))
+		return false, gitFailure(ctx, "read the Git reference "+ref, out, code)
 	}
 }

@@ -74,6 +74,18 @@ func gitObservationKey(projectID string, root RootSpec) string {
 type gitAttribution struct {
 	actor           Contributor
 	commandWindowID string
+	// started is when the command began that may have moved HEAD. It is zero for a
+	// managed mutation, which looks right before it begins.
+	started time.Time
+}
+
+// within drops the attribution if the log shows no movement since the command
+// began: the position then moved before it.
+func (a gitAttribution) within(reflog []gitstate.RefLogEntry) gitAttribution {
+	if !a.started.IsZero() && len(gitstate.EntriesSince(a.started, reflog)) == 0 {
+		return gitAttribution{}
+	}
+	return a
 }
 
 // Stable ordering prevents multi-root inventory from deadlocking a path observer.

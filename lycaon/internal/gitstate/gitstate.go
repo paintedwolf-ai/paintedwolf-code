@@ -59,7 +59,7 @@ const MaxTransitionsPerObservation = 16
 // oldest first. The reflog lists HEAD entries newest first. A movement the
 // reflog cannot explain yields one unknown transition; an empty result means
 // the position did not move, or that prev, observed at the time since, missed the
-// commit that was there: next is then where the record begins.
+// commit that was there.
 func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transition {
 	if prev.Equal(next) {
 		return nil
@@ -70,10 +70,16 @@ func Classify(prev, next State, since time.Time, reflog []RefLogEntry) []Transit
 	if prev.HeadCommit == next.HeadCommit {
 		return []Transition{classifyRefOnlyChange(prev, next, reflog)}
 	}
-	if prev.HeadCommit == "" && missedCommit(since, reflog) {
-		return []Transition{}
+	if prev.HeadCommit == "" && len(reflog) > 0 {
+		reflog = EntriesSince(since, reflog)
+		if len(reflog) == 0 {
+			return []Transition{}
+		}
 	}
 	explaining, found := explainingEntries(prev, reflog)
+	if !found && prev.HeadCommit == "" && prev.HeadRef == unreadBranch {
+		return []Transition{}
+	}
 	if !found || len(explaining) == 0 {
 		return []Transition{{
 			Kind: api.SourceGitChangeUnknown, FromCommit: prev.HeadCommit,
@@ -128,20 +134,20 @@ func classifyRefOnlyChange(prev, next State, reflog []RefLogEntry) Transition {
 	return out
 }
 
-// missedCommit reports whether HEAD had a commit when a position without one was
-// observed: the log goes back beyond that time without a first commit since. A
-// branch begun beside others has its own first commit.
-func missedCommit(since time.Time, reflog []RefLogEntry) bool {
-	for _, entry := range reflog {
-		// The log counts whole seconds.
+// unreadBranch is the name that HEAD's file holds where the repository keeps its
+// references in tables. Git allows no branch of this name. A position without a
+// commit that has it was stored without asking Git.
+const unreadBranch = ".invalid"
+
+// EntriesSince returns the rows that are not older than since. The log counts whole
+// seconds.
+func EntriesSince(since time.Time, reflog []RefLogEntry) []RefLogEntry {
+	for i, entry := range reflog {
 		if entry.When.Before(since.Truncate(time.Second)) {
-			return true
-		}
-		if firstCommit(entry) {
-			return false
+			return reflog[:i]
 		}
 	}
-	return false
+	return reflog
 }
 
 func firstCommit(entry RefLogEntry) bool {

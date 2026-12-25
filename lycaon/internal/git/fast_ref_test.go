@@ -133,8 +133,6 @@ func TestFastRead_HeadSHAInLinkedWorktree(t *testing.T) {
 	}
 }
 
-// The upstream a branch names lives in the shared config; a per-worktree git dir has none.
-
 func TestFastRead_LinkedWorktreeResolvesPackedRefs(t *testing.T) {
 	t.Parallel()
 	main, worktree := linkedWorktree(t, "feature")

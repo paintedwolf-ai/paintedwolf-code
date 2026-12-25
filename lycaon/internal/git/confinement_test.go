@@ -142,9 +142,8 @@ func TestPackedRefsConfinementBoundsAndLinkedWorktree(t *testing.T) {
 		testutil.FailErr(t, "write external packed-refs", os.WriteFile(outside, []byte(oid+" refs/heads/packed\n"), 0o600))
 		testutil.FailErr(t, "symlink packed-refs", os.Symlink(outside, filepath.Join(gitDir, "packed-refs")))
 
-		repo := gitrepo.Repo{Root: repoDir, GitDir: gitDir, CommonDir: gitDir}
-		if _, err := resolveRef(repo, "refs/heads/packed"); err == nil || errors.Is(err, ErrRefNotFound) {
-			t.Fatalf("resolveRef with symlinked packed-refs = %v", err)
+		if _, _, err := ResolveFullRef(t.Context(), repoDir, "refs/heads/packed"); !errors.Is(err, ErrUnsafeGitStorage) {
+			t.Fatalf("ResolveFullRef with symlinked packed-refs = %v, want ErrUnsafeGitStorage", err)
 		}
 		if clearBisectRefsFast(repoDir) {
 			t.Fatal("clearBisectRefsFast ignored symlinked packed-refs error")

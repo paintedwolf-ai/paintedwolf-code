@@ -55,7 +55,7 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 		attribution := gitAttribution{}
 		if window := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
 			attribution = gitAttribution{actor: Contributor{SessionID: window.sessionID, Turn: window.turn,
-				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id}
+				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id, started: window.started}
 		}
 		transitionID, err := s.observeRootGitState(ctx, projectID, root, attribution)
 		if err != nil {
@@ -100,6 +100,7 @@ func (s *Git) observeRootGitState(ctx context.Context, projectID string, root Ro
 		if entries, logErr := s.gitReader.RefLogHead(ctx, root.Path, gitstate.MaxTransitionsPerObservation*4); logErr == nil {
 			reflog = entries
 		}
+		attribution = attribution.within(reflog)
 	}
 	since, err := time.Parse(time.RFC3339Nano, prevRow.ObservedTs)
 	if err != nil {
