@@ -3,6 +3,7 @@ package scanadmin
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -61,7 +62,7 @@ func TestUpdateAndDeleteScannerApplySelection(t *testing.T) {
 		return nil, nil
 	}
 	h := Handler{
-		responses: &httpio.Responder{},
+		responses: &httpio.Responder{Logger: slog.Default()},
 		Deps: Deps{
 			ModuleRoot: filepath.Join(testutil.CheckoutRoot(t), "lycaon"),
 			Registry:   reg,
@@ -76,7 +77,7 @@ func TestUpdateAndDeleteScannerApplySelection(t *testing.T) {
 	}
 
 	patchW := httptest.NewRecorder()
-	patchR := withScannerID(httptest.NewRequest(http.MethodPatch, "/v1/scanners/lycaon-sca", strings.NewReader(`{"enabled":false}`)), "lycaon-sca")
+	patchR := withScannerID(httptest.NewRequest(http.MethodPatch, "/v1/scanners/lycaon-sca", strings.NewReader(`{"label":"SCA"}`)), "lycaon-sca")
 	patchR.Header.Set("Content-Type", "application/json")
 	h.HandleUpdateScanner(patchW, patchR)
 	if patchW.Code != http.StatusOK {
