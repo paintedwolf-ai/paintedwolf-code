@@ -93,6 +93,14 @@ type OperationError struct {
 func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }
 func (e *OperationError) Code() policycode.Code { return policycode.GitOperationPrecondition }
 
+// Data are the facts a refusal is told from.
+func (e *OperationError) Data() map[string]any {
+	return map[string]any{
+		"reason": e.Reason, "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
+		"git_ignored_files_in_the_way": e.Reason == ReasonIgnoredFilesInTheWay,
+	}
+}
+
 func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}
 }
@@ -170,6 +178,10 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 	// Re-resolve branch and stash selectors after review, including a branch that
 	// was absent when creating it. Metadata snapshots alone do not cover packed refs.
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
+		return result, err
+	}
+	// An ignored file can appear during the review; status does not show it.
+	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
 	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)

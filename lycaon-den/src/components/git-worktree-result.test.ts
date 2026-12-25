@@ -73,6 +73,18 @@ describe("worktree merge outcomes", () => {
           landed: false,
           base_branch: "main",
           commits: 0,
+          reason: "ignored_files_in_the_way",
+          conflicts: [".env"],
+        },
+        branch,
+      ).conflicts,
+    ).toEqual([".env"]);
+    expect(
+      formatWorktreeLandResult(
+        {
+          landed: false,
+          base_branch: "main",
+          commits: 0,
           reason: "base_branch_missing",
           conflicts: [],
         },

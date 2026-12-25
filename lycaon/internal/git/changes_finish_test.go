@@ -99,23 +99,29 @@ func behindUpstream(t *testing.T, s changeScene) {
 	gittest.Run(t, s.repo, "reset", "--hard", "HEAD~1")
 }
 
-func conflicted(command, ref string) func(*testing.T, changeScene) {
+func conflicted(args ...string) func(*testing.T, changeScene) {
 	return func(t *testing.T, s changeScene) {
 		t.Helper()
-		out, code, err := gitexec.Run(t.Context(), s.repo, []string{command, ref}, hermeticOpts(0))
+		out, code, err := gitexec.Run(t.Context(), s.repo, args, hermeticOpts(0))
 		if err != nil || code == 0 {
-			t.Fatalf("%s %s did not conflict: %v: %s", command, ref, err, out)
+			t.Fatalf("%v did not conflict: %v: %s", args, err, out)
 		}
 	}
 }
 
 // resolved is conflicted with the conflict settled in the file, not yet staged.
-func resolved(command, ref string) func(*testing.T, changeScene) {
+func resolved(args ...string) func(*testing.T, changeScene) {
 	return func(t *testing.T, s changeScene) {
 		t.Helper()
-		conflicted(command, ref)(t, s)
+		conflicted(args...)(t, s)
 		s.write(t, "shared.txt", "both\n")
 	}
+}
+
+func rebasingTwoBranches(t *testing.T, s changeScene) {
+	t.Helper()
+	gittest.Run(t, s.repo, "branch", "beside")
+	resolved("rebase", "--update-refs", "conflicting")(t, s)
 }
 
 func bisectingElsewhere(t *testing.T, s changeScene) {
@@ -140,17 +146,20 @@ type repositoryChange struct {
 	run     func(context.Context, changeScene) error
 	// kind and action name the operation, for one that Operate runs.
 	kind, action string
-	// takesBack marks a change that ends by taking itself back.
-	takesBack bool
-	// transfers marks a request that moves objects before its change begins, so
-	// a stop can still fall between the two.
-	transfers bool
+	// unchanged marks a request that ends without its change.
+	unchanged bool
+	// fetches marks a request that brings objects and remote refs before its
+	// change begins.
+	fetches bool
 }
 
 func operation(name string, prepare func(*testing.T, changeScene), req OperationRequest) repositoryChange {
 	return repositoryChange{name: "operation: " + name, prepare: prepare, kind: req.Kind, action: req.Action,
 		run: func(ctx context.Context, s changeScene) error {
-			_, err := s.mgr.Operate(ctx, s.repo, req)
+			result, err := s.mgr.Operate(ctx, s.repo, req)
+			if err == nil && result.Status == OperationFailed {
+				err = fmt.Errorf("operation failed: %s", result.Diagnostics)
+			}
 			return err
 		}}
 }
@@ -175,7 +184,7 @@ var repositoryChanges = []repositoryChange{
 	{name: "create branch", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.CreateBranch(ctx, s.repo, "topic") }},
 	{name: "stash everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.Stash(ctx, s.repo, "Work") }},
 	{name: "discard everything", prepare: dirty, run: func(ctx context.Context, s changeScene) error { return s.mgr.DiscardAll(ctx, s.repo) }},
-	{name: "pull", prepare: behindUpstream, transfers: true, run: func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
+	{name: "pull", prepare: behindUpstream, fetches: true, run: func(ctx context.Context, s changeScene) error { return s.mgr.Pull(ctx, s.repo) }},
 	{name: "restore reviewed files", prepare: dirty, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.Restore(ctx, s.repo, GitRestoreOpts{Paths: []string{"shared.txt"}, Source: "HEAD", Staged: true, Worktree: true,
 			Review: func(context.Context, []RestoreFile) error { return nil }})
@@ -214,12 +223,13 @@ var repositoryChanges = []repositoryChange{
 	operation("skip revert", conflicted("revert", "HEAD~1"), OperationRequest{Kind: "revert", Action: "skip"}),
 	operation("abandon revert", conflicted("revert", "HEAD~1"), OperationRequest{Kind: "revert", Action: "abort"}),
 	operation("continue rebase", resolved("rebase", "conflicting"), OperationRequest{Kind: "rebase", Action: "continue", Paths: []string{"shared.txt"}}),
+	operation("continue rebase of two branches", rebasingTwoBranches, OperationRequest{Kind: "rebase", Action: "continue", Paths: []string{"shared.txt"}}),
 	operation("skip rebase", conflicted("rebase", "conflicting"), OperationRequest{Kind: "rebase", Action: "skip"}),
 	operation("abandon rebase", conflicted("rebase", "conflicting"), OperationRequest{Kind: "rebase", Action: "abort"}),
 	operation("end bisect", bisectingElsewhere, OperationRequest{Kind: "checkout", Branch: "main", EndBisect: true}),
 
 	{name: "land worktree", prepare: linked("feature"), run: land("feature")},
-	{name: "land worktree with conflicts", prepare: linked("conflicting"), run: land("conflicting"), takesBack: true},
+	{name: "land worktree with conflicts", prepare: linked("conflicting"), run: land("conflicting"), unchanged: true},
 	{name: "add worktree", run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.AddWorktree(ctx, s.repo, s.worktree(), "topic", "feature")
 	}},
@@ -248,7 +258,7 @@ var repositoryChanges = []repositoryChange{
 		_, _, err := s.mgr.InitCommand(ctx, s.root, target, nil, nil, io.Discard)
 		return err
 	}},
-	{name: "clone", transfers: true, run: func(ctx context.Context, s changeScene) error {
+	{name: "clone", fetches: true, run: func(ctx context.Context, s changeScene) error {
 		return s.mgr.Clone(ctx, s.repo, filepath.Join(s.root, "cloned"))
 	}},
 }
@@ -325,12 +335,16 @@ func (c repositoryChange) check(t *testing.T, begun *begunChanges) {
 	}
 	s := start()
 	before := s.state(t)
-	result := c.run(begun.watch(t.Context()), s)
+	untouched := withoutObjects(fileStamps(s.root))
+	atBegin := sync.OnceValue(func() string { return withoutObjects(fileStamps(s.root)) })
+	result := c.run(begun.watch(t.Context(), func() { atBegin() }), s)
 	completed := s.state(t)
-	if changed := before != completed; changed == c.takesBack {
+	if got := atBegin(); !c.fetches && got != untouched {
+		t.Errorf("before the change began the files were\n%s\nwant\n%s", got, untouched)
+	}
+	if changed := before != completed; changed == c.unchanged {
 		t.Fatalf("changed the repository: %v (%v)\n%s", changed, result, completed)
 	}
-	stopped := false
 	for at := 1; ; at++ {
 		s := start()
 		ctx := stopAtChange(t, s.root, at)
@@ -342,13 +356,9 @@ func (c repositoryChange) check(t *testing.T, begun *begunChanges) {
 			}
 			break
 		}
-		stopped = true
 		if got != before && got != completed {
 			t.Fatalf("stopped at change %d (%v), the repository is\n%s\nneither unchanged\n%s\nnor complete\n%s", at, err, got, before, completed)
 		}
-	}
-	if stopped != c.transfers {
-		t.Fatalf("a stop fell between two changes: %v, want %v", stopped, c.transfers)
 	}
 }
 
@@ -358,8 +368,9 @@ type begunChanges struct {
 	functions map[string]bool
 }
 
-func (b *begunChanges) watch(ctx context.Context) context.Context {
+func (b *begunChanges) watch(ctx context.Context, begins func()) context.Context {
 	return gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
+		begins()
 		callers := make([]uintptr, 16)
 		frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
 		b.mu.Lock()
@@ -482,6 +493,17 @@ func fileStamps(root string) string {
 		}
 		return nil
 	})
+	return out.String()
+}
+
+// withoutObjects leaves out Git's objects. One that nothing names yet harms nobody.
+func withoutObjects(stamps string) string {
+	var out strings.Builder
+	for line := range strings.Lines(stamps) {
+		if !strings.Contains(filepath.ToSlash(line), "/objects/") {
+			out.WriteString(line)
+		}
+	}
 	return out.String()
 }
 

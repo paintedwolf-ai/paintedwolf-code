@@ -189,6 +189,12 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 		p.args = []string{kind, "--" + r.Action}
 		// Resuming commits with the recorded message; no editor runs.
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "core.editor=true", "sequence.editor=true")
+		if r.Action == actionContinue {
+			p.stage = r.Paths
+		}
+		if kind == "rebase" {
+			return p.pinRebasedBranches(ctx, dir)
+		}
 		return nil
 	}
 	refs := r.Refs
@@ -222,6 +228,35 @@ func (p *operationPlan) sequence(ctx context.Context, dir string) error {
 			return err
 		}
 		p.args = append(p.args, oid)
+	}
+	return nil
+}
+
+// pinRebasedBranches pins the branches an interrupted rebase moves when it
+// ends. HEAD is detached until then, so the state names none of them.
+func (p *operationPlan) pinRebasedBranches(ctx context.Context, dir string) error {
+	repo, ok := gitrepo.Discover(dir)
+	if !ok {
+		return ErrNotRepository
+	}
+	// update-refs lists the other branches: a name, then its old and new commit.
+	for _, name := range []string{"rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"} {
+		content, err := os.ReadFile(filepath.Join(repo.GitDir, filepath.FromSlash(name)))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(string(content)) {
+			ref := strings.TrimSpace(line)
+			if !strings.HasPrefix(ref, "refs/heads/") {
+				continue
+			}
+			if p.refs[ref], err = ResolveOptionalObject(ctx, dir, ref); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

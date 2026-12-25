@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -339,6 +340,28 @@ func TestGitWorktreeLandConflict(t *testing.T) {
 	testutil.FailErr(t, "status", err)
 	if st.Dirty {
 		t.Fatal("base tree must be clean after abort")
+	}
+}
+
+// A land that would replace an ignored file names it and leaves it.
+func TestGitWorktreeLandNamesAnIgnoredFileInTheWay(t *testing.T) {
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	sess, _, _ := contractfixture.CreateBoundSession(t, srv, projectID)
+	binding, _, _ := srv.Admin.SessionAdmin.Lifecycle.SessionStore.GetWorktreeBinding(t.Context(), sess.ID)
+	testutil.FailErr(t, "worktree file", os.WriteFile(filepath.Join(binding.WorktreePath, ".env"), []byte("theirs\n"), 0o644))
+	contractfixture.RunGitIn(t, binding.WorktreePath, "add", "-f", ".env")
+	contractfixture.RunGitIn(t, binding.WorktreePath, "commit", "-m", "settings")
+	exclude := filepath.Join(binding.Toplevel, ".git", "info", "exclude")
+	testutil.FailErr(t, "info folder", os.MkdirAll(filepath.Dir(exclude), 0o755))
+	testutil.FailErr(t, "ignore", os.WriteFile(exclude, []byte(".env\n"), 0o644))
+	testutil.FailErr(t, "own file", os.WriteFile(filepath.Join(binding.Toplevel, ".env"), []byte("mine\n"), 0o644))
+	w := contractfixture.LandWorktree(t, srv, sess.ID)
+	resp := contractfixture.DecodeErr(t, w)
+	if w.Code != http.StatusConflict || resp.Details["reason"] != git.ReasonIgnoredFilesInTheWay || !reflect.DeepEqual(resp.Details["conflicts"], []any{".env"}) {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if got, err := os.ReadFile(filepath.Join(binding.Toplevel, ".env")); err != nil || string(got) != "mine\n" {
+		t.Fatalf(".env holds %q (%v)", got, err)
 	}
 }
 

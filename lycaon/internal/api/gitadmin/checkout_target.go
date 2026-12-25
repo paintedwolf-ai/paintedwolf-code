@@ -342,6 +342,16 @@ func buildLockedMutationContext(
 	})
 }
 
+// ignoredInTheWay are the files that only the folder holds and the refused
+// change would have replaced.
+func ignoredInTheWay(err error) []string {
+	var refused *git.OperationError
+	if errors.As(err, &refused) && refused.Reason == git.ReasonIgnoredFilesInTheWay {
+		return refused.Paths
+	}
+	return nil
+}
+
 func writeCheckoutMutationError(
 	s *Handler,
 	w http.ResponseWriter,
@@ -357,6 +367,8 @@ func writeCheckoutMutationError(
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg)
 	case errors.Is(err, git.ErrExpectedHeadMismatch):
 		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
+	case len(ignoredInTheWay(err)) > 0:
+		s.gitCommandFailed(w, r, fallbackCode, "Nothing was changed. Git ignores "+strings.Join(ignoredInTheWay(err), ", ")+", and this would replace it. Move it, then try again.", err)
 	default:
 		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
 	}

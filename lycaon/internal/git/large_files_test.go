@@ -63,7 +63,10 @@ func newLargeFileScene(t *testing.T) largeFileScene {
 // Large files arrive before a change begins. One the remote cannot deliver
 // refuses the change, where Git would delete the file and then fail.
 func TestLargeFilesArriveBeforeAnythingChanges(t *testing.T) {
-	t.Parallel()
+	// The person's own git-lfs, if any, is never the one that runs.
+	other := t.TempDir()
+	testutil.FailErr(t, "write another git-lfs", os.WriteFile(filepath.Join(other, "git-lfs"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	t.Setenv("PATH", other+string(filepath.ListSeparator)+os.Getenv("PATH"))
 	for name, change := range map[string]struct {
 		prepare func(*testing.T, largeFileScene)
 		run     func(context.Context, largeFileScene) error
