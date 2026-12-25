@@ -70,8 +70,10 @@ func TestServeRecoveryRunsHealthyChatAlongsideUnreadableAndSealedPrompts(t *test
 			{"healthy-chat", "sub-healthy", string(healthyRaw)},
 		} {
 			testdbseed.InsertSession(t, seed, tc.sessionID, testdbseed.DefaultProjectID)
+			_, err := seed.ExecContext(t.Context(), `UPDATE sessions SET scratch_name = ? WHERE id = ?`, tc.sessionID, tc.sessionID)
+			testutil.FailErr(t, "set scratch_name for "+tc.sessionID, err)
 			testdbseed.BindSessionWorkspace(t, seed, tc.sessionID, workspaceDirs[tc.sessionID])
-			_, err := seed.ExecContext(t.Context(),
+			_, err = seed.ExecContext(t.Context(),
 				`INSERT INTO prompt_submissions (id, session_id, project_id, input_digest, input_json, status, origin, submitted_by, admission_seq, created_at)
 				 VALUES (?, ?, ?, ?, ?, 'queued', 'user', ?, 1, ?)`,
 				tc.submissionID, tc.sessionID, testdbseed.DefaultProjectID, tc.submissionID, tc.inputJSON, testdbseed.OwnerID(t, seed), now,
