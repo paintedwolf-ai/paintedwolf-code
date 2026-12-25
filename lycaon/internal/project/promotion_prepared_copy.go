@@ -116,16 +116,16 @@ func appendStageExtra(promotion *Promotion, entry stageEntryRecord, hooks *stage
 	if err != nil {
 		return err
 	}
-	buf := append(existing, line...)
-	buf = append(buf, '\n')
+	existing = append(existing, line...)
+	existing = append(existing, '\n')
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(buf),
+		Source:   bytes.NewReader(existing),
 		Mode:     0o600,
 		DirMode:  0o700,
 	})
 	if err == nil && hooks != nil && hooks.onRecordWrite != nil {
-		hooks.onRecordWrite(stageExtraFilename, len(buf))
+		hooks.onRecordWrite(stageExtraFilename, len(existing))
 	}
 	return err
 }
