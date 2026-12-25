@@ -81,7 +81,7 @@ func TestRecoverMetaPackTransactionKeepsTheRootOfAStateEditedSince(t *testing.T)
 	}
 }
 
-// Releases up to 1.0.3 recorded only what the operation would write.
+// Releases before 1.1 recorded only what the operation would write.
 func TestRecoverMetaPackTransactionSettlesTheReleasedRecord(t *testing.T) {
 	for name, tc := range map[string]struct {
 		desired, lock string
