@@ -1,7 +1,8 @@
 // Package failclosed holds the invariants that keep a security decision closed
-// when one of its inputs is absent, unset, undeclared or loaded from an
+// when one of its inputs is absent, unset, undeclared, unread or loaded from an
 // overlay: the decision takes the restrictive reading, a principal's state is
-// never shared under an empty identity, and an overlay never loosens a floor.
+// never shared under an empty identity, an overlay never loosens a floor, and
+// rules that cannot be read are never an empty set.
 package failclosed
 
 import (
@@ -47,5 +48,13 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Key: "internal/settings/approvals.go:bundledApprovalConfig:SecurityApprovals", Reason: "device and project approval preferences override the shipped defaults"},
 		},
 		Check: securityOverlaysOnlyTighten,
+	},
+	{
+		Name: "unread-rules-are-never-an-empty-set",
+		Anchors: []invariants.Anchor{
+			invariants.Dir("lycaon/" + catalogViewDir),
+			invariants.Decl("internal/session/catalog", "Service.RuleLayers"),
+		},
+		Check: unreadRulesAreNeverAnEmptySet,
 	},
 }}
