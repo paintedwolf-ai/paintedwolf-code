@@ -26,6 +26,7 @@ const (
 	programPublicationPreparing programPublicationState = "preparing"
 	programPublicationStaged    programPublicationState = "staged"
 	programPublicationCommitted programPublicationState = "committed"
+	programPublicationAbandoned programPublicationState = "abandoned"
 )
 
 type programPublicationIntent struct {
@@ -87,6 +88,11 @@ func (ev *sqlEvidence) BeginProgramPublication(ctx context.Context, sessionID, p
 	return err
 }
 
+func (ev *sqlEvidence) AbandonProgramPublication(ctx context.Context, sessionID, programID string) error {
+	_, err := ev.core.queries.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
+	return err
+}
+
 func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
 	intent := programPublicationIntent{Target: target, Provenance: prov}
 	data, err := intent.encode()
@@ -109,6 +115,9 @@ func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evide
 		return err
 	}
 	if programPublicationState(row.State) != programPublicationPreparing {
+		if programPublicationState(row.State) == programPublicationAbandoned {
+			return fmt.Errorf("program publication was abandoned")
+		}
 		if row.IntentDigest != digest {
 			return fmt.Errorf("program publication already has a different intent")
 		}

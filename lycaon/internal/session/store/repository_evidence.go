@@ -10,6 +10,7 @@ import (
 
 // EvidenceRepository persists evidence publication and its trust and custody state.
 type EvidenceRepository interface {
+	AbandonProgramPublication(ctx context.Context, sessionID, programID string) error
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
 	CommitDeliveredSource(ctx context.Context, sessionID string, observation evidence.DeliveredSourceObservation) (string, error)
 	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)

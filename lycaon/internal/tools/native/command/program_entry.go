@@ -92,7 +92,6 @@ type ProgramRuntime struct {
 	PortablePython PythonRunner
 
 	mu        sync.Mutex
-	outputs   map[string]*invocation.ProgramOutputRetention
 	resources map[string]*sessionOutputResources
 }
 
@@ -275,7 +274,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
-		return "", err
+		return "", errors.Join(err, r.abandonProgramPublication(context.WithoutCancel(ctx), run))
 	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
@@ -678,7 +677,17 @@ func beginProgramWithObjective(
 	if err := r.beginProgram(ctx, run, outputs, plan, scope, screening); err != nil {
 		return err
 	}
-	return (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding)
+	if err := (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding); err != nil {
+		return errors.Join(err, r.abandonProgramPublication(context.WithoutCancel(ctx), run))
+	}
+	return nil
+}
+
+func (r *ProgramRuntime) abandonProgramPublication(ctx context.Context, run *programRun) error {
+	if r == nil || r.Provenance == nil || run == nil {
+		return nil
+	}
+	return r.Provenance.AbandonProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 }
 
 func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, plan commandsurface.ProgramSnapshot, scope captureprojection.Scope, screening captureprojection.StreamOptions) error {
@@ -745,12 +754,12 @@ func evaluatedResult(outcome commandprogram.ProgramOutcome) toolcontract.Produce
 }
 
 func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID, outputDir string) (*invocation.ProgramOutputRetention, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if outputs, ok := r.outputs[sessionID]; ok {
-		return outputs, nil
+	resources := r.sessionResources(sessionID)
+	resources.connectMu.Lock()
+	defer resources.connectMu.Unlock()
+	if resources.outputs != nil {
+		return resources.outputs, nil
 	}
-	resources := sessionResourcesLocked(r, sessionID)
 	outputs, err := invocation.NewProgramOutputRetention(ctx, r.Recorder, r.Blobs, sessionID, outputDir, resources)
 	if err != nil {
 		return nil, err
@@ -758,10 +767,7 @@ func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID, outputDi
 	if err := resources.space.Connect(ctx, outputs.Remove); err != nil {
 		return nil, err
 	}
-	if r.outputs == nil {
-		r.outputs = map[string]*invocation.ProgramOutputRetention{}
-	}
-	r.outputs[sessionID] = outputs
+	resources.outputs = outputs
 	return outputs, nil
 }
 

@@ -11,7 +11,12 @@ WHERE i.session_id = ?1
   AND p.settled_at IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM invocation_program_publications w
-      WHERE w.program_id = p.id AND w.materialized = 0)
+      WHERE w.program_id = p.id AND w.materialized = 0
+        AND w.state IN (
+            -- codegen:ProgramPublicationState.unfinished:start
+            'preparing', 'staged', 'committed'
+            -- codegen:ProgramPublicationState.unfinished:end
+        ))
   AND unixepoch(o.created_at, 'subsec') < (
       SELECT unixepoch(m.ts, 'subsec') FROM messages m
       WHERE m.session_id = ?1 AND m.role = 'assistant' AND m.tool_calls_json <> ''

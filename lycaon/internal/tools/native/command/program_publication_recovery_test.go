@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -295,6 +296,88 @@ func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) 
 		testutil.FailErr(t, "scan recovered list", sc.Err())
 		if !slices.Equal(recovered, mutatedNames) {
 			t.Fatalf("recovered changed files list = %v, want %v", recovered, mutatedNames)
+		}
+	})
+}
+
+func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("delivery_failure_without_stop", func(t *testing.T) {
+		f := programtest.New(t, programtest.Options{})
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.Dir, "source.txt"), []byte(strings.Repeat("x", 4096)+"\n"), 0o600))
+		_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_stage BEFORE UPDATE ON invocation_program_publications
+			WHEN NEW.state = 'staged'
+			BEGIN SELECT RAISE(ABORT, 'stage failed'); END`)
+		testutil.FailErr(t, "install stage failure trigger", err)
+
+		if res, err := f.Call(t, ctx, "cat source.txt"); err == nil || res != "" {
+			t.Fatalf("expected stage failure, got res=%q err=%v", res, err)
+		}
+		var programID, pubState string
+		testutil.FailErr(t, "read publication state", f.Database.QueryRowContext(ctx, `SELECT program_id, state FROM invocation_program_publications`).Scan(&programID, &pubState))
+		if pubState != "abandoned" {
+			t.Fatalf("publication state after delivery failure = %q; want abandoned", pubState)
+		}
+		pending, err := f.Recorder.ProgramPublicationPending(ctx, f.Session, programID)
+		testutil.FailErr(t, "check pending", err)
+		if pending {
+			t.Fatal("abandoned publication still reported as pending")
+		}
+		// Advance two assistant tool-call steps so the abandoned program's output is eligible to age out.
+		for i := 1; i <= 2; i++ {
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, ts) VALUES (?, ?, ?, 'assistant', '', '[{}]', ?)`,
+				fmt.Sprintf("m-%d", i), f.Session, 100+i, fmt.Sprintf("2099-01-01T00:00:0%dZ", i))
+			testutil.FailErr(t, "seed assistant step", err)
+		}
+		var retained int64
+		testutil.FailErr(t, "sum retained", f.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs WHERE program_id=? AND state='present'`, programID).Scan(&retained))
+		if retained <= 0 {
+			t.Fatalf("expected retained bytes > 0 before aging, got %d", retained)
+		}
+		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: retained + 100, Result: 0, Start: 0})
+		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
+		rel, err := space.ReserveText(ctx, 200)
+		testutil.FailErr(t, "abandoned publication output should age out for new reservation", err)
+		rel()
+	})
+
+	t.Run("restart_between_attach_and_stage", func(t *testing.T) {
+		f := programtest.New(t, programtest.Options{})
+		// Simulate a crash between attaching output and StageProgramPublication:
+		// program is settled (or running), output is present, publication is still preparing.
+		_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, session_id, tool_name, tool_call_id, arguments_json, status, started_at, settled_at) VALUES ('rec-crash', ?, 'command', 'call-crash', '{}', 'running', '2026-01-01T00:00:00Z', NULL)`, f.Session)
+		testutil.FailErr(t, "seed crashed receipt", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, started_at, settled_at) VALUES ('prog-crash', 'rec-crash', '1', 'cat', 'src', 'ref', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+		testutil.FailErr(t, "seed crashed program", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, total_bytes, sha256, retained_bytes, state, created_at) VALUES ('out-crash', 'prog-crash', 'stdout', 500, 'deadbeef', 500, 'present', '2026-01-01T00:00:01Z')`)
+		testutil.FailErr(t, "seed crashed output", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_publications (program_id, session_id, state) VALUES ('prog-crash', ?, 'preparing')`, f.Session)
+		testutil.FailErr(t, "seed preparing publication", err)
+
+		// Startup recovery interrupts running work and abandons orphaned preparing publications.
+		_, err = f.Recorder.InterruptRunning(ctx)
+		testutil.FailErr(t, "startup InterruptRunning", err)
+
+		var pubState string
+		testutil.FailErr(t, "read crashed publication state", f.Database.QueryRowContext(ctx, `SELECT state FROM invocation_program_publications WHERE program_id='prog-crash'`).Scan(&pubState))
+		if pubState != "abandoned" {
+			t.Fatalf("crashed preparing publication state = %q after restart; want abandoned", pubState)
+		}
+		for i := 1; i <= 2; i++ {
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, ts) VALUES (?, ?, ?, 'assistant', '', '[{}]', ?)`,
+				fmt.Sprintf("mr-%d", i), f.Session, 200+i, fmt.Sprintf("2099-01-01T00:00:0%dZ", i))
+			testutil.FailErr(t, "seed assistant step", err)
+		}
+		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: 600, Result: 0, Start: 0})
+		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
+		rel, err := space.ReserveText(ctx, 200)
+		testutil.FailErr(t, "restarted abandoned output should age out", err)
+		rel()
+		var outState string
+		testutil.FailErr(t, "read output state", f.Database.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-crash'`).Scan(&outState))
+		if outState != "released" {
+			t.Fatalf("out-crash state = %q; want released", outState)
 		}
 	})
 }

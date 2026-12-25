@@ -422,8 +422,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
 	if feedbackErr != nil || settleErr != nil {
+		abandonErr := r.abandonProgramPublication(context.WithoutCancel(ctx), run)
 		releaseFeedback()
-		return programSettlement{}, errors.Join(feedbackErr, settleErr)
+		return programSettlement{}, errors.Join(feedbackErr, settleErr, abandonErr)
 	}
 	facts := receiptFacts{
 		refusal:        refusal,
@@ -443,8 +444,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	// start another program operation.
 	outcome, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
 	if err != nil {
+		abandonErr := r.abandonProgramPublication(context.WithoutCancel(ctx), run)
 		releaseFeedback()
-		return programSettlement{}, err
+		return programSettlement{}, errors.Join(err, abandonErr)
 	}
 	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{

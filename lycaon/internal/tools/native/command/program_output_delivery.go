@@ -228,9 +228,12 @@ func retainOutcome(spill *tooloutput.StreamSpill, screenErr error) (*tooloutput.
 		return spill, nil
 	}
 	if spill.Failure != nil {
-		return nil, errors.Join(spill.Failure, screenErr)
+		return nil, errors.Join(spill.Failure, screenErr, spill.Close())
 	}
-	return spill, screenErr
+	if screenErr != nil {
+		return nil, errors.Join(screenErr, spill.Close())
+	}
+	return spill, nil
 }
 
 type screenedProgramOutput struct {

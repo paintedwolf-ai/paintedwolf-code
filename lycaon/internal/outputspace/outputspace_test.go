@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -243,5 +244,32 @@ func TestFailedReleaseIsRetriedBeforeEvictingNewerOutput(t *testing.T) {
 	}
 	if !slices.Equal(removed, []string{"old", "old"}) {
 		t.Fatalf("removed = %v, want [old old] (newer must not be evicted)", removed)
+	}
+}
+
+func TestAbandonedPublicationOutputAgesWhileLiveAndStagedStay(t *testing.T) {
+	c := newChat(t)
+	c.keep(t, "live", at(0), 30)
+	c.exec(t, `INSERT INTO invocation_program_publications (program_id, session_id, state) VALUES ('live', ?, 'preparing')`, session)
+	c.keep(t, "staged", at(0), 30)
+	c.exec(t, `INSERT INTO invocation_program_publications (program_id, session_id, state, intent_json, intent_digest) VALUES ('staged', ?, 'staged', '{}', ?)`, session, strings.Repeat("a", 64))
+	c.keep(t, "abandoned", at(0), 30)
+	c.exec(t, `INSERT INTO invocation_program_publications (program_id, session_id, state) VALUES ('abandoned', ?, 'abandoned')`, session)
+	c.step(t, 1)
+	c.step(t, 2)
+
+	var removed []string
+	space := c.open(t, func(_ context.Context, id string) error {
+		removed = append(removed, id)
+		return nil
+	})
+	release, err := space.ReserveText(t.Context(), 30)
+	testutil.FailErr(t, "abandoned publication output should age out", err)
+	release()
+	if !slices.Equal(removed, []string{"abandoned"}) {
+		t.Fatalf("removed = %v, want [abandoned]", removed)
+	}
+	if _, err := space.ReserveText(t.Context(), 45); err == nil {
+		t.Fatal("evicted live or staged publication output")
 	}
 }

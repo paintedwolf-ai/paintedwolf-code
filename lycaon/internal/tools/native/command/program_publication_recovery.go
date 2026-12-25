@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -86,7 +87,9 @@ const commandStartBytes = 2*streamStepBytes + 2*tooloutput.KeptStepBytes
 // disk, and the memory that storing and reading them needs.
 type sessionOutputResources struct {
 	*toolcontract.ProgramMemory
-	space *outputspace.Space
+	space     *outputspace.Space
+	connectMu sync.Mutex
+	outputs   *invocation.ProgramOutputRetention
 }
 
 func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int64) (func(), error) {
@@ -137,10 +140,6 @@ func spaceLimit(err error) error {
 func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResources {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return sessionResourcesLocked(r, sessionID)
-}
-
-func sessionResourcesLocked(r *ProgramRuntime, sessionID string) *sessionOutputResources {
 	if resources, ok := r.resources[sessionID]; ok {
 		return resources
 	}

@@ -52,6 +52,9 @@ func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID
 	if _, err := tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=?,settled_at=? WHERE program_id=? AND session_id=? AND state='running'`, detailReference, at, programID, sessionID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE invocation_program_publications SET state='abandoned' WHERE program_id=? AND session_id=? AND state='preparing'`, programID, sessionID); err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, interruptProgramSQL, detailReference, at, programID, sessionID)
 	if err != nil {
 		return err
@@ -75,6 +78,10 @@ func interruptProgramRows(ctx context.Context, tx db.DBTX, sessionID, detailRefe
 		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=COALESCE((SELECT `+detail+` FROM invocation_programs p WHERE p.id=program_id),''),settled_at=? WHERE state='running' AND (?='' OR session_id=?)`, detailReference, detailReference, at, sessionID, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE invocation_program_publications SET state='abandoned' WHERE state='preparing' AND (?='' OR session_id=?)`, sessionID, sessionID)
 	if err != nil {
 		return 0, err
 	}

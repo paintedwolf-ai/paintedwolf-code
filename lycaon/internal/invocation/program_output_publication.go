@@ -14,7 +14,13 @@ type ProgramOutputPublicationFile struct {
 func (r *SQLRecorder) ProgramPublicationPending(ctx context.Context, session, program string) (bool, error) {
 	var pending bool
 	err := r.database.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM invocation_program_publications WHERE program_id=? AND session_id=? AND materialized=0
+		SELECT 1 FROM invocation_program_publications
+		WHERE program_id=? AND session_id=? AND materialized=0
+		  AND state IN (
+			-- codegen:ProgramPublicationState.unfinished:start
+			'preparing', 'staged', 'committed'
+			-- codegen:ProgramPublicationState.unfinished:end
+		  )
 	)`, program, session).Scan(&pending)
 	return pending, err
 }
