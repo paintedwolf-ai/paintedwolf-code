@@ -97,6 +97,12 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 		recordtest.Answer{State: "visible", SQL: "SELECT root_id FROM path_reservations WHERE task_id = 'job-1'", Rows: 1, First: "r1"},
 		recordtest.Answer{State: "task not recorded", SQL: "SELECT path || '|' || coalesce(root_id, 'folder unknown') FROM path_reservations WHERE task_id = 'gone'", Rows: 1, First: "b.go|folder unknown"})
 	recordtest.CheckAnswers(t, bind("r1"), true, seen)
+	var rootless []recordtest.Answer
+	for _, relation := range []string{"worker_paths", "path_reservations"} {
+		rootless = append(rootless, recordtest.Answer{State: "folder not recorded", Rows: 1, First: "a.go|folder unknown",
+			SQL: "SELECT path || '|' || coalesce(root_id, 'folder unknown') FROM " + relation + " WHERE task_id = 'job-1'"})
+	}
+	recordtest.CheckAnswers(t, bind(""), true, rootless)
 	recordtest.CheckAnswers(t, bind("r2", workflowdrafts.Record{WorkflowID: "w", ManifestYAML: "id: ["}), true, unseen)
 }
 
