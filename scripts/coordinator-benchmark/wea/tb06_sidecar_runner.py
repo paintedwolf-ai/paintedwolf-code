@@ -204,7 +204,8 @@ def _remove_folder(app: Any, project_id: str, root_id: str, *, max_wait_s: float
     # _http_call reports every success with a body as 200.
     while status == 200 and isinstance(answer, dict) and answer.get("progress") and time.monotonic() < deadline:
         time.sleep(0.05)
-        status, answer = _http_call(app, f"{path}/{operation_id}")
+        # The host answers with the removal that already runs for the same folder.
+        status, answer = _http_call(app, f"{path}/{answer['operation_id']}")
     if status != 200 or not isinstance(answer, dict):
         return {"status": status, "error": answer}
     return answer

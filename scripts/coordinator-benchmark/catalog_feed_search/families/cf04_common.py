@@ -299,7 +299,8 @@ class CF04SidecarClient:
         deadline = time.monotonic() + max_wait_s
         while root_removal_answered(answer) and answer.json_body.get("progress") and time.monotonic() < deadline:
             time.sleep(0.05)
-            answer = self.raw_call("GET", f"{path}/{operation_id}")
+            # The host answers with the removal that already runs for the same folder.
+            answer = self.raw_call("GET", f"{path}/{answer.json_body['operation_id']}")
         return answer
 
     def get_source_workspace(self, project_id: str) -> HTTPResponse:

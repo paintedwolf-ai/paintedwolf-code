@@ -255,10 +255,9 @@ export async function apiRemoveProject(
     expect(assessed.ok(), JSON.stringify(body)).toBeTruthy();
   }
   const assessment = (await assessed.json()) as ProjectRemovalAssessment;
-  const operationId = crypto.randomUUID();
   const removals = `/v1/projects/${projectId}/removals`;
   let result = await apiJson<ProjectRemovalResult>(request, "POST", removals, {
-    operation_id: operationId,
+    operation_id: crypto.randomUUID(),
     assessment_token: assessment.assessment_token,
     remove_extensions: [],
     force: true,
@@ -266,7 +265,7 @@ export async function apiRemoveProject(
   // The host accepts the removal and reports live progress until it settles.
   await expect
     .poll(async () => {
-      result = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${operationId}`);
+      result = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${result.operation_id}`);
       return result.progress ?? null;
     }, { timeout: 60_000 })
     .toBeNull();
@@ -529,13 +528,13 @@ export async function apiAttachProjectRoot(
 /** Removes a folder and waits for the host to record that it is gone. */
 export async function apiRemoveProjectFolder(request: APIRequestContext, projectId: string, rootId: string) {
   const removals = `/v1/projects/${projectId}/removals`;
-  const operationId = crypto.randomUUID();
-  await apiJson<ProjectRemovalResult>(request, "POST", removals, {
-    operation_id: operationId, root_id: rootId, assessment_token: "", remove_extensions: [], force: false,
+  // The host answers with the removal that already runs for the same folder.
+  const { operation_id } = await apiJson<ProjectRemovalResult>(request, "POST", removals, {
+    operation_id: crypto.randomUUID(), root_id: rootId, assessment_token: "", remove_extensions: [], force: false,
   });
   await expect
     .poll(async () => {
-      const { progress, root_state, reason } = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${operationId}`);
+      const { progress, root_state, reason } = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${operation_id}`);
       return progress ? "running" : [root_state, reason].filter(Boolean).join(": ");
     }, { timeout: 60_000 })
     .toBe("removed");

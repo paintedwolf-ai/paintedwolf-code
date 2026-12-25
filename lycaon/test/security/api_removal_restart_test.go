@@ -8,17 +8,21 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -31,6 +35,8 @@ type restartWorld struct {
 	waiting     string
 	otherChat   string
 	checkpoints string
+	// restore puts the real steps of the removal back.
+	restore func()
 }
 
 func newRestartWorld(t *testing.T, h *wiring.Harness, base string, wholeProject bool) *restartWorld {
@@ -52,8 +58,9 @@ func newRestartWorld(t *testing.T, h *wiring.Harness, base string, wholeProject 
 	keys, _ := checkpoint.RootKeys(dir)
 	w.checkpoints = filepath.Join(enginepaths.SessionCheckpointsRootUnder(testbaseline.DataDir(t, h.Store.DB())), keys[0])
 	testutil.FailErr(t, "keep a checkpoint", os.MkdirAll(w.checkpoints, 0o700))
-	run, remove, followUp := w.owner.Run, w.owner.Delete, w.owner.FollowUp
-	t.Cleanup(func() { w.owner.Run, w.owner.Delete, w.owner.FollowUp = run, remove, followUp })
+	run, remove, tell, cleanUp := w.owner.Run, w.owner.Delete, w.owner.Tell, w.owner.CleanUp
+	w.restore = func() { w.owner.Run, w.owner.Delete, w.owner.Tell, w.owner.CleanUp = run, remove, tell, cleanUp }
+	t.Cleanup(w.restore)
 	return w
 }
 
@@ -61,7 +68,7 @@ func newRestartWorld(t *testing.T, h *wiring.Harness, base string, wholeProject 
 // returns its operation. stop replaces a step of the real removal.
 func (w *restartWorld) crash(stop func(*projectremoval.Owner)) string {
 	w.t.Helper()
-	run, remove, followUp := w.owner.Run, w.owner.Delete, w.owner.FollowUp
+	run := w.owner.Run
 	answered, stopped := make(chan struct{}), make(chan struct{})
 	w.owner.Run = func(ctx context.Context, work func(context.Context)) {
 		run(ctx, func(ctx context.Context) {
@@ -80,7 +87,7 @@ func (w *restartWorld) crash(stop func(*projectremoval.Owner)) string {
 	w.call(http.MethodPost, "/removals", string(body), http.StatusAccepted)
 	close(answered)
 	<-stopped
-	w.owner.Run, w.owner.Delete, w.owner.FollowUp = run, remove, followUp
+	w.restore()
 	return request.OperationID
 }
 
@@ -208,15 +215,21 @@ func TestRestartAtEveryStepOfARemoval(t *testing.T) {
 			}
 		})},
 		{name: "gone without its follow-up", stopped: true, closed: true, gone: true, stop: func(o *projectremoval.Owner) {
-			o.FollowUp = func(context.Context, wire.ProjectRemovalResult, projectremoval.FollowUp) error {
+			o.Tell = func(context.Context, wire.ProjectRemovalResult, projectremoval.FollowUp, projectremoval.ChatNotice) error {
 				runtime.Goexit()
 				return nil
 			}
+			o.CleanUp = func(context.Context, wire.ProjectRemovalResult, []string) error { runtime.Goexit(); return nil }
 		}},
-		{name: "follow-up done and not recorded", stopped: true, closed: true, gone: true, stop: func(o *projectremoval.Owner) {
-			followUp := o.FollowUp
-			o.FollowUp = func(ctx context.Context, result wire.ProjectRemovalResult, owed projectremoval.FollowUp) error {
-				testutil.FailErr(t, "do the follow-up", followUp(ctx, result, owed))
+		{name: "one step of the follow-up done and not recorded", stopped: true, closed: true, gone: true, stop: func(o *projectremoval.Owner) {
+			tell, cleanUp := o.Tell, o.CleanUp
+			o.Tell = func(ctx context.Context, result wire.ProjectRemovalResult, owed projectremoval.FollowUp, chat projectremoval.ChatNotice) error {
+				testutil.FailErr(t, "tell a chat", tell(ctx, result, owed, chat))
+				runtime.Goexit()
+				return nil
+			}
+			o.CleanUp = func(ctx context.Context, result wire.ProjectRemovalResult, paths []string) error {
+				testutil.FailErr(t, "clean up", cleanUp(ctx, result, paths))
 				runtime.Goexit()
 				return nil
 			}
@@ -262,17 +275,27 @@ func TestRestartAtEveryStepOfARemoval(t *testing.T) {
 	}
 }
 
+// refuseNotice keeps messages out of the other chat until allow is called.
+func (w *restartWorld) refuseNotice() (allow func()) {
+	w.t.Helper()
+	w.exec("refuse the notice", `CREATE TRIGGER refuse_notice BEFORE INSERT ON messages
+		WHEN NEW.session_id = '`+w.otherChat+`' BEGIN SELECT RAISE(ABORT, 'notice refused'); END`)
+	allow = sync.OnceFunc(func() { w.exec("allow the notice", `DROP TRIGGER refuse_notice`) })
+	w.t.Cleanup(allow)
+	return allow
+}
+
 // A chat that cannot be told keeps the record open and nothing else from its
-// way. It is told at the first start that can, and a chat deleted by then counts as told.
+// way. It is told at the first start that can, or by its next turn ahead of the
+// prompt. A chat deleted by then counts as told.
 func TestAChatThatCannotBeToldHoldsUpNothingElse(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	httpSrv := httptest.NewServer(h.Server)
 	t.Cleanup(httpSrv.Close)
-	for _, deleted := range []bool{false, true} {
-		t.Run(map[bool]string{false: "told later", true: "deleted meanwhile"}[deleted], func(t *testing.T) {
+	for _, then := range []string{"told at a start", "told by its turn", "deleted meanwhile"} {
+		t.Run(then, func(t *testing.T) {
 			w := newRestartWorld(t, h, httpSrv.URL, false)
-			w.exec("refuse the notice", `CREATE TRIGGER refuse_notice BEFORE INSERT ON messages
-				WHEN NEW.session_id = '`+w.otherChat+`' BEGIN SELECT RAISE(ABORT, 'notice refused'); END`)
+			allow := w.refuseNotice()
 			operation := w.crash(func(*projectremoval.Owner) {})
 			for range 2 {
 				w.requireSettled(operation, false)
@@ -292,19 +315,97 @@ func TestAChatThatCannotBeToldHoldsUpNothingElse(t *testing.T) {
 			if next := w.remove(true); !next.removed {
 				t.Fatalf("another removal: %s; want it done", next.text)
 			}
-			w.exec("allow the notice", `DROP TRIGGER refuse_notice`)
-			if deleted {
+			allow()
+			switch then {
+			case "deleted meanwhile":
 				got := httptest.NewRecorder()
 				h.Server.ServeHTTP(got, AuthedRequest(t, http.MethodDelete, "/v1/sessions/"+w.otherChat, nil))
 				if got.Code != http.StatusNoContent {
 					t.Fatalf("delete chat status = %d body = %s", got.Code, got.Body.String())
 				}
-			}
-			w.startAgain()
-			w.requireSettled(operation, true)
-			if !deleted {
+				w.startAgain()
+			case "told by its turn":
+				_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), w.otherChat, "hello")
+				testutil.FailErr(t, "send a prompt", err)
+				w.requireBefore(w.otherChat, "the prompt", func(m wire.Message) bool { return m.Role == wire.MessageRoleUser && m.Content == "hello" }, false)
+			default:
+				w.startAgain()
 				w.requireTold(true)
+			}
+			w.requireSettled(operation, true)
+			if own, other := w.notices(w.chat), w.notices(w.otherChat); len(own) != 1 || (len(other) == 1) != (then != "deleted meanwhile") {
+				t.Fatalf("told %q and %q; want one notice each", own, other)
 			}
 		})
 	}
+}
+
+// requireBefore holds the notice in the chat to one side of another message.
+func (w *restartWorld) requireBefore(chat, what string, other func(wire.Message) bool, noticeLast bool) {
+	w.t.Helper()
+	messages, err := w.h.Store.Transcript.GetMessages(w.t.Context(), chat)
+	testutil.FailErr(w.t, "read the chat", err)
+	notice := slices.IndexFunc(messages, func(m wire.Message) bool { return m.HostSignalID == string(anchor.ProjectRootDetachCanceled) })
+	at := slices.IndexFunc(messages, other)
+	if notice < 0 || at < 0 || (notice > at) != noticeLast {
+		w.t.Fatalf("notice at %d and %s at %d; want the notice last = %v in %+v", notice, what, at, noticeLast, messages)
+	}
+}
+
+// openCall leaves a tool call of the chat without its result, as a stopped turn does.
+func (w *restartWorld) openCall(chat string) {
+	w.t.Helper()
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		w.t.Fatal("command contract is not declared")
+	}
+	message := uuid.NewString()
+	testutil.FailErr(w.t, "write the call", w.h.Store.Transcript.AppendMessages(w.t.Context(), chat, wire.Message{
+		ID: message, Role: wire.MessageRoleAssistant, Kind: wire.MessageKindDraft, Content: "working",
+		ToolCalls: []wire.ToolCall{{ID: "call-open", Name: "command"}},
+	}))
+	_, err := w.h.Sessions.Invocations.Begin(w.t.Context(), invocation.Start{
+		ProjectID: w.project.ID, SessionID: chat, AssistantMessageID: message, ToolCallID: "call-open", ToolName: "command",
+		Args: map[string]any{"command": "sleep 600"}, Contract: contract,
+	})
+	testutil.FailErr(w.t, "begin the call", err)
+}
+
+func isOpenCallResult(m wire.Message) bool {
+	return m.ToolResult != nil && m.ToolResult.ToolCallID == "call-open"
+}
+
+// The notice stands after the results of the calls that the chat made before,
+// whether the removal writes it or the start of the next host.
+func TestTheNoticeStandsAfterTheResultOfAnOpenCall(t *testing.T) {
+	dir := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(dir, "config"))
+	h := wiring.BuildForTestAt(t, dir)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+
+	settled := newRestartWorld(t, h, httpSrv.URL, false)
+	settled.openCall(settled.chat)
+	_, err := h.Sessions.Invocations.InterruptRunning(t.Context())
+	testutil.FailErr(t, "end the call", err)
+	if got := settled.remove(true); !got.removed {
+		t.Fatalf("removal: %s; want it done", got.text)
+	}
+	settled.requireBefore(settled.chat, "the result", isOpenCallResult, true)
+
+	cut := newRestartWorld(t, h, httpSrv.URL, false)
+	cut.openCall(cut.chat)
+	operation := cut.crash(func(o *projectremoval.Owner) {
+		o.Tell = func(context.Context, wire.ProjectRemovalResult, projectremoval.FollowUp, projectremoval.ChatNotice) error {
+			runtime.Goexit()
+			return nil
+		}
+	})
+	httpSrv.Close()
+	testutil.FailErr(t, "stop the host", h.Close())
+	cut.h = wiring.BuildForTestAt(t, dir)
+	contractfixture.DrainBackground(t, cut.h.Server)
+	cut.requireSettled(operation, true)
+	cut.requireTold(true)
+	cut.requireBefore(cut.chat, "the result", isOpenCallResult, true)
 }

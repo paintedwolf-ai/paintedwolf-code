@@ -63,10 +63,15 @@ func fixture(t *testing.T) (*Owner, *registry, string) {
 	id := uuid.NewString()
 	reg := &registry{rows: map[string]*project.Project{id: {ID: id, Name: "Remove me"}}}
 	owner := &Owner{Run: func(ctx context.Context, work func(context.Context)) { work(context.WithoutCancel(ctx)) }, Projects: reg, Extensions: extstatetest.Owner(t), Store: NewStore(testdbfixture.Open(t, "removals.db")), SuggestionsApply: func(project.Project) bool { return true }}
+	owner.Hold = func(context.Context, string) (func(context.Context) error, func(), error) {
+		return func(context.Context) error { return nil }, func() {}, nil
+	}
 	owner.Delete = func(_ context.Context, removal Removal) error {
 		reg.remove(removal)
 		return nil
 	}
+	owner.Tell = func(context.Context, wire.ProjectRemovalResult, FollowUp, ChatNotice) error { return nil }
+	owner.CleanUp = func(context.Context, wire.ProjectRemovalResult, []string) error { return nil }
 	return owner, reg, id
 }
 func install(t *testing.T, o *Owner, projectID, packID string) {

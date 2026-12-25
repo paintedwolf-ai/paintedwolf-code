@@ -1,6 +1,8 @@
 package projectcontrol
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -502,4 +504,50 @@ func postureReader(t *testing.T, reviewsConfinedWrites, externalHidden bool) pro
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "reader", err)
 	return reader
+}
+
+// A chat whose prompt does not show the folders gets a change saved at once, and
+// queued only if it cannot be saved. The record of a removal keeps its own.
+func TestAChatWithoutFoldersInItsPromptGetsTheChangeSaved(t *testing.T) {
+	before := []projectroot.RootRef{{ID: "one", Label: "api", Variable: "api", IsPrimary: true}, {ID: "two", Label: "web", Variable: "web"}}
+	after := before[:1]
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	registry, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	failed := errors.New("failed")
+	for name, tc := range map[string]struct {
+		lists               bool
+		readErr, saveErr    error
+		removal             bool
+		wantSaved, wantKept bool
+	}{
+		"shown in the prompt":        {lists: true, wantKept: true},
+		"not in the prompt":          {wantSaved: true},
+		"prompt cannot be read":      {readErr: failed, wantSaved: true},
+		"notice cannot be saved":     {saveErr: failed, wantSaved: true, wantKept: true},
+		"removal, shown":             {removal: true, lists: true, wantKept: true},
+		"removal, not in the prompt": {removal: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kicks := &kick.KickEngine{}
+			kicks.SetPromptEngine(engine)
+			bus := anchor.NewBus(kicks)
+			bus.SetRegistry(registry)
+			sessions := &detachSessions{sessions: []*api.Session{{ID: "chat", ProjectID: "project", WorkspaceRootID: "one"}}}
+			actions := &detachActions{sessions: sessions, noticeErr: map[string]error{"chat": tc.saveErr}}
+			svc := New(sessions, nil, nil, nil, nil, nil, nil)
+			svc.SetAnchors(bus)
+			svc.SetNotices(actions)
+			svc.SetFolderLists(func(context.Context, *api.Session) (bool, error) { return tc.lists, tc.readErr })
+			change := svc.EnqueueRootsChangedKick
+			if tc.removal {
+				change = svc.QueueFolderRemoval
+			}
+			change(t.Context(), "project", before, after)
+			_, kept := kicks.PeekPendingKickID("chat")
+			if saved := len(actions.notices) == 1 && actions.notices[0].id == anchor.ProjectRootsChanged; saved != tc.wantSaved || kept != tc.wantKept {
+				t.Fatalf("saved = %+v and queued = %v; want %v and %v", actions.notices, kept, tc.wantSaved, tc.wantKept)
+			}
+		})
+	}
 }

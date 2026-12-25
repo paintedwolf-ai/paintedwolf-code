@@ -67,7 +67,7 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                         removals.append(body)
                         return status, answer
                     if "/removals/" in route:
-                        self.assertTrue(route.endswith(removals[0]["operation_id"]))
+                        self.assertTrue(route.endswith("/op"), route)
                         return 200, settled
                     if name == "not attached":
                         return 409, {}

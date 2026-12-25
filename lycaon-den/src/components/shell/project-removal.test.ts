@@ -136,6 +136,16 @@ describe("project removal controller",()=>{
     expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>[request.force,request.operation_id])).toEqual([[false,"op-1"],[true,"op-2"],[false,"op-3"],[true,"op-4"]]);
     expect(f.review).toHaveBeenCalledTimes(2);expect(f.confirm).toHaveBeenCalledTimes(2);expect(f.retire).toHaveBeenCalledOnce();
   });
+  it("reviews and asks anew when a lost removal was kept by work",async()=>{
+    const f=setup();
+    const busy={...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",workers:1} as const;
+    f.client.createProjectRemoval.mockResolvedValueOnce(busy).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(result);
+    f.client.getProjectRemoval.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(busy);
+    await f.remove("p");expect(f.report).toHaveBeenCalledOnce();
+    await f.remove("p");
+    expect(f.client.createProjectRemoval.mock.calls.map(([,request])=>[request.force,request.operation_id])).toEqual([[false,"op-1"],[true,"op-2"],[false,"op-3"]]);
+    expect(f.review).toHaveBeenCalledTimes(2);expect(f.confirm).toHaveBeenCalledOnce();expect(f.retire).toHaveBeenCalledOnce();
+  });
   it("follows the removal that already runs",async()=>{
     const f=setup();
     f.client.createProjectRemoval.mockResolvedValueOnce({...result,operation_id:"running",project_state:"unknown",progress:{phase:"chats",completed:0,total:1}});

@@ -60,6 +60,11 @@ type Closure interface {
 
 // RequestReader projects a session's next model request.
 type RequestReader func(ctx context.Context, sess *api.Session, history []api.Message) (prompts.Reader, error)
+
+// ToolResults writes the results of settled calls that a stopped turn left out.
+type ToolResults interface {
+	ReconcileToolResults(ctx context.Context, sessionID string) error
+}
 type Service struct {
 	sessionStore    Sessions
 	transcriptStore TranscriptStore
@@ -72,6 +77,7 @@ type Service struct {
 	progress        Progress
 	closure         Closure
 	requestReader   RequestReader
+	toolResults     ToolResults
 	gateFeedback    *feedback.GateFeedbackCatalog
 	rejectFmt       *guidance.StaticRejectFormatter
 	renderer        *oar.Renderer
@@ -98,6 +104,7 @@ func (m *Service) SetWorkflow(workflows *WorkflowDomains)            { m.workflo
 func (m *Service) SetFrame(frame inject.CoordinatorTurnFrameSource)  { m.frame = frame }
 func (m *Service) SetProgress(progress Progress)                     { m.progress = progress }
 func (m *Service) SetRequestReader(reader RequestReader)             { m.requestReader = reader }
+func (m *Service) SetToolResults(results ToolResults)                { m.toolResults = results }
 func (m *Service) SetFeedback(catalog *feedback.GateFeedbackCatalog) { m.gateFeedback = catalog }
 func (m *Service) SetRejectFormatter(formatter *guidance.StaticRejectFormatter) {
 	m.rejectFmt = formatter

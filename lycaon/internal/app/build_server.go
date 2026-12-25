@@ -266,10 +266,11 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	}); err != nil {
 		return err
 	}
-	// The chats that a removal still has to tell need the whole runtime.
+	// Chats are told of a removal before the serve phase starts turns in them, and
+	// after the calls that a stopped turn left open have ended.
 	if err := b.registerRecovery(bootrecovery.Entry{
-		Name: "project-removals", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
-		Run: b.server.Server.Admin.Project.Removal.ResumeRemovals,
+		Name: "project-removals", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		After: []string{"tool-invocations", "session-turns"}, Run: b.server.Server.Admin.Project.Removal.ResumeRemovals,
 	}); err != nil {
 		return err
 	}

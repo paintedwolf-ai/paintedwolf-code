@@ -16,11 +16,6 @@ import (
 // removeRoot detaches a folder from its project. The files in it stay.
 func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal) error {
 	id, rootID := removal.ProjectID, removal.RootID
-	release, waitForDrain, err := s.begin(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer release()
 	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
 		return err
@@ -45,18 +40,21 @@ func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal
 	if err != nil {
 		return err
 	}
-	if err := s.awaitAdmittedTurns(ctx, removal, waitForDrain); err != nil {
+	if err := s.awaitAdmittedTurns(ctx, removal); err != nil {
 		return err
 	}
 	mutationCtx := ctx
 	if removal.Force {
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)
 	}
-	chats, err := s.Sessions.ProjectControl.NoticesOfEndedWork(ctx, id, ended)
+	chats, err := s.Sessions.ProjectControl.ChatsToTell(ctx, id, ended)
 	if err != nil {
 		return err
 	}
-	owed := projectremoval.FollowUp{Label: detached.Label, Chats: chats}
+	owed := projectremoval.FollowUp{
+		Label: detached.Label, Chats: chats, Folders: projectremoval.FoldersOf(before.SourceRoots()),
+		WorkEnded: len(ended.Workers) > 0 || len(ended.Overlays) > 0,
+	}
 	if detached.Path != "" {
 		owed.Paths = []string{detached.Path}
 	}
@@ -84,7 +82,7 @@ func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChang
 	afterRoots := change.After.SourceRoots()
 	s.Sessions.ProjectControl.ReassignSessionsAfterRootDetach(ctx, id, detached.ID, afterRoots)
 	s.Sessions.ProjectControl.InvalidateSessionWorkspacePaths(ctx, id)
-	s.Sessions.ProjectControl.EnqueueRootsChangedKick(ctx, id, change.Before.SourceRoots(), afterRoots)
+	s.Sessions.ProjectControl.QueueFolderRemoval(ctx, id, change.Before.SourceRoots(), afterRoots)
 	if path := detached.Path; path != "" {
 		s.releaseUnattachedSourceRoots(ctx, []string{path})
 		if !confine.PathObservationRestricted(path) {

@@ -15,21 +15,6 @@ import (
 // refuse the deletion, the chats stay too.
 func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Removal) error {
 	id := removal.ProjectID
-	release, waitForDrain, err := s.begin(ctx, id)
-	if err != nil {
-		return err
-	}
-	var resumeWatch func()
-	deleted := false
-	defer func() {
-		if resumeWatch != nil {
-			resumeWatch()
-		}
-		release()
-		if resumeWatch != nil && !deleted {
-			s.sourceWatch.ScheduleSourceWatch(context.WithoutCancel(ctx), id)
-		}
-	}()
 	p, err := project.GetForRemoval(ctx, s.Registry, id)
 	if err != nil {
 		return err
@@ -50,10 +35,13 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
 		return err
 	}
-	if err := s.awaitAdmittedTurns(ctx, removal, waitForDrain); err != nil {
+	if err := s.awaitAdmittedTurns(ctx, removal); err != nil {
 		return err
 	}
-	resumeWatch, err = s.sourceWatch.SuspendProjectWatch(ctx, id)
+	resumeWatch, err := s.sourceWatch.SuspendProjectWatch(ctx, id)
+	defer resumeWatch()
+	// A project that stays is watched again.
+	removal.Released(func() { s.sourceWatch.ScheduleSourceWatch(context.WithoutCancel(ctx), id) })
 	if err != nil {
 		return err
 	}
@@ -77,7 +65,6 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 	if err := s.Registry.Delete(mutationCtx, id); err != nil {
 		return err
 	}
-	deleted = true
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
 		if err := files.ForgetProject(context.WithoutCancel(ctx), id); err != nil {
 			slog.WarnContext(ctx, "remove credential-file evidence after project delete", "project_id", id, "error", err)

@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,6 +23,14 @@ type detachSessions struct {
 }
 
 func (s *detachSessions) List(context.Context) ([]*api.Session, error) { return s.sessions, nil }
+func (s *detachSessions) Get(_ context.Context, id string) (*api.Session, error) {
+	for _, sess := range s.sessions {
+		if sess != nil && sess.ID == id {
+			return sess, nil
+		}
+	}
+	return nil, store.ErrSessionNotFound
+}
 func (s *detachSessions) ReassignSessionsWorkspaceRoot(_ context.Context, p, r, replacement string) error {
 	s.reassign = []string{p, r, replacement}
 	return nil
@@ -56,12 +66,19 @@ func (a *detachActions) PublishIdle(_ context.Context, id string, _ api.SessionI
 }
 
 type savedNotice struct {
-	chat, message    string
-	workers, changes int
+	chat, message string
+	id            anchor.ID
+	// items counts the workers and changes, or the folder changes, that it names.
+	items int
 }
 
-func (a *detachActions) SaveNotice(_ context.Context, chat, message string, _ anchor.ID, vars map[string]any) error {
-	a.notices = append(a.notices, savedNotice{chat, message, len(vars["workers"].([]map[string]any)), len(vars["overlays"].([]map[string]any))})
+func (a *detachActions) SaveNotice(_ context.Context, chat, message string, id anchor.ID, vars map[string]any) error {
+	items := 0
+	for _, list := range []string{"workers", "overlays", "changes"} {
+		rows, _ := vars[list].([]map[string]any)
+		items += len(rows)
+	}
+	a.notices = append(a.notices, savedNotice{chat, message, id, items})
 	return a.noticeErr[chat]
 }
 func (a *detachActions) AbortWorkersForRoot(_ context.Context, _, root string, _ []projectroot.RootRef, _ string) error {
@@ -107,42 +124,60 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 }
 
-// Every chat of the project hears once of the work that ended with a folder:
-// the one it belongs to by name, the others that some did. A chat that cannot
-// be told keeps none of the others from it.
-func TestChatsHearOfTheWorkThatEndedWithAFolder(t *testing.T) {
+// Every chat of the project hears once of the work that ended with a folder: the
+// one it belongs to by name, the others that some did. One whose prompt does not
+// show the folders hears of the folder too, also when no work ended.
+func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 	sessions := &detachSessions{sessions: []*api.Session{
-		{ID: "had work", ProjectID: "project"}, {ID: "its worker", ProjectID: "project", ParentSessionID: "had work"},
-		{ID: "had none", ProjectID: "project"}, {ID: "foreign", ProjectID: "foreign"},
+		{ID: "had work", ProjectID: "project", WorkspaceRootID: "two"}, {ID: "its worker", ProjectID: "project", ParentSessionID: "had work"},
+		{ID: "had none", ProjectID: "project", WorkspaceRootID: "two"}, {ID: "foreign", ProjectID: "foreign"},
 	}}
 	actions := &detachActions{sessions: sessions}
 	s := New(sessions, actions, actions, nil, nil, nil, nil)
 	s.SetNotices(actions)
-	none, err := s.NoticesOfEndedWork(t.Context(), "project", RootDependents{Sessions: []RootDependentSession{{SessionID: "had work"}}})
-	if err != nil || len(none) != 0 {
-		t.Fatalf("a stopped turn alone tells %+v, %v", none, err)
-	}
-	chats, err := s.NoticesOfEndedWork(t.Context(), "project", RootDependents{
+	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "two", Label: "web", Path: t.TempDir(), IsPrimary: true}}}})
+	s.SetFolderLists(func(_ context.Context, sess *api.Session) (bool, error) { return sess.ID == "had work", nil })
+	chats, err := s.ChatsToTell(t.Context(), "project", RootDependents{
 		Workers:  []RootDependentWorker{{JobID: "a", SessionID: "had work"}, {JobID: "b", SessionID: "its worker"}},
 		Overlays: []RootDependentOverlay{{JobID: "c", SessionID: "had work"}, {JobID: "d"}},
 	})
 	testutil.FailErr(t, "sort the ended work", err)
-	operation := uuid.NewString()
-	refused := errors.New("refused")
-	actions.noticeErr = map[string]error{"had work": refused}
-	if err := s.TellChatsOfRemovedFolder(t.Context(), operation, "One", chats); !errors.Is(err, refused) {
-		t.Fatalf("a chat that cannot be told = %v; want its error", err)
+	owed := projectremoval.FollowUp{Label: "One", WorkEnded: true, Folders: []projectremoval.Folder{{ID: "one", Label: "One", Variable: "One", Primary: true}, {ID: "two", Label: "web", Variable: "web"}}}
+	tell := func(operation string) []savedNotice {
+		actions.notices = nil
+		for _, chat := range chats {
+			testutil.FailErr(t, "tell "+chat.ChatID, s.TellChatOfRemovedFolder(t.Context(), "project", operation, owed, chat))
+		}
+		return actions.notices
 	}
-	first := actions.notices
-	actions.notices, actions.noticeErr = nil, nil
-	testutil.FailErr(t, "tell the chats again", s.TellChatsOfRemovedFolder(t.Context(), operation, "One", chats))
-	if len(first) != 2 || first[0].chat != "had work" || first[0].workers != 2 || first[0].changes != 1 ||
-		first[1].chat != "had none" || first[1].workers+first[1].changes != 0 || first[0].message == first[1].message {
+	operation := uuid.NewString()
+	first := tell(operation)
+	if len(first) != 3 || first[0].chat != "had work" || first[0].items != 3 ||
+		first[1].chat != "had none" || first[1].items != 0 || first[1].id != anchor.ProjectRootDetachCanceled ||
+		first[2].chat != "had none" || first[2].items == 0 || first[2].id != anchor.ProjectRootsChanged {
 		t.Fatalf("told = %+v", first)
 	}
-	if !reflect.DeepEqual(first, actions.notices) {
-		t.Fatalf("a repetition says %+v; want the same messages as %+v", actions.notices, first)
+	ids := map[string]bool{}
+	for _, notice := range first {
+		ids[notice.message] = true
 	}
+	if len(ids) != len(first) {
+		t.Fatalf("messages share an id: %+v", first)
+	}
+	if again := tell(operation); !reflect.DeepEqual(first, again) {
+		t.Fatalf("a repetition says %+v; want the same messages as %+v", again, first)
+	}
+	owed.WorkEnded = false
+	if quiet := tell(uuid.NewString()); len(quiet) != 1 || quiet[0].chat != "had none" || quiet[0].id != anchor.ProjectRootsChanged {
+		t.Fatalf("told without ended work = %+v; want only the folders, where the prompt lacks them", quiet)
+	}
+
+	refused := errors.New("refused")
+	actions.noticeErr = map[string]error{"had none": refused}
+	if err := s.TellChatOfRemovedFolder(t.Context(), "project", operation, owed, projectremoval.ChatNotice{ChatID: "had none"}); !errors.Is(err, refused) {
+		t.Fatalf("a chat that cannot be told = %v; want its error", err)
+	}
+	testutil.FailErr(t, "tell a deleted chat", s.TellChatOfRemovedFolder(t.Context(), "project", operation, owed, projectremoval.ChatNotice{ChatID: "gone"}))
 }
 
 type quiescentAdmission struct{ complete bool }

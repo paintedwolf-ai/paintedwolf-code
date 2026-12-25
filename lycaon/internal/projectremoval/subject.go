@@ -15,6 +15,10 @@ type Removal struct {
 	// RootID names the folder; empty deletes the project.
 	RootID string
 	Force  bool
+	// Drained waits for the turns that the project had already admitted.
+	Drained func(context.Context) error
+	// Released runs work once the project admits turns again.
+	Released func(func())
 	// Progress reports how far the removal has come.
 	Progress func(wire.ProjectRemovalProgress)
 	// LeavesChanged adds files that interrupted merges leave changed to the record.

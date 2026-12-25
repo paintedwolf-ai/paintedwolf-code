@@ -10,12 +10,17 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// followUp does what a finished removal owes. Every step can be repeated, and
-// one that fails keeps none of the others from its turn.
-func (s *Removal) followUp(ctx context.Context, result wire.ProjectRemovalResult, owed projectremoval.FollowUp) error {
-	errs := []error{s.Sessions.ProjectControl.TellChatsOfRemovedFolder(ctx, result.OperationID, owed.Label, owed.Chats)}
+// tell writes in one chat what the removal of a folder did.
+func (s *Removal) tell(ctx context.Context, result wire.ProjectRemovalResult, owed projectremoval.FollowUp, chat projectremoval.ChatNotice) error {
+	return s.Sessions.ProjectControl.TellChatOfRemovedFolder(ctx, result.ProjectID, result.OperationID, owed, chat)
+}
+
+// cleanUp removes what the app kept of the folders. One step that fails keeps
+// none of the others from its turn.
+func (s *Removal) cleanUp(ctx context.Context, result wire.ProjectRemovalResult, paths []string) error {
+	var errs []error
 	// No chat can rewind into a folder that its project no longer has.
-	for _, path := range owed.Paths {
+	for _, path := range paths {
 		if err := s.Roots.removeRootCheckpoints(ctx, result.ProjectID, path); err != nil {
 			errs = append(errs, fmt.Errorf("remove checkpoints of %s: %w", path, err))
 		}

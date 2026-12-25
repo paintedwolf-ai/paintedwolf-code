@@ -21,18 +21,30 @@ import (
 // path. It captures s, so call it once the handler is at its final address.
 func (s *Removal) InitProjectRemoval() {
 	s.Owner = &projectremoval.Owner{
-		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database), Delete: s.remove, FollowUp: s.followUp,
+		Run: s.background.Go, Projects: s.Registry, Store: projectremoval.NewStore(s.Database),
+		Hold: s.hold, Delete: s.remove, Tell: s.tell, CleanUp: s.cleanUp,
 		Extensions: s.Extensions.Owner,
 		Managed:    projectremoval.ManagedFiles{DataDir: s.DataDir},
 		SuggestionsApply: func(p project.Project) bool {
 			return s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, p)
 		},
 	}
+	s.Sessions.Runner.SetOwedNotices(s.Owner.TellChat)
 }
 
-// ResumeRemovals settles interrupted removals beside the start: neither one that
-// cannot be settled nor a chat that cannot be told holds up serving.
-func (s *Removal) ResumeRemovals(context.Context) error {
+// ResumeRemovals tells the chats that removals still owe a notice, before any
+// turn of theirs starts, and settles the rest beside the start. Neither a chat
+// that cannot be told nor a removal that cannot be settled holds up serving.
+func (s *Removal) ResumeRemovals(ctx context.Context) error {
+	err := s.Owner.TellAll(ctx, func(projectID string) (func(), error) {
+		if err := s.MutationGate.BeginMutation(projectID); err != nil {
+			return nil, err
+		}
+		return func() { s.MutationGate.EndMutation(projectID) }, nil
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "tell chats of removed folders", "err", err)
+	}
 	s.background.Go(s.background.Context(), func(ctx context.Context) {
 		if err := s.Owner.Recover(ctx); err != nil {
 			slog.ErrorContext(ctx, "recover interrupted project removals", "err", err)

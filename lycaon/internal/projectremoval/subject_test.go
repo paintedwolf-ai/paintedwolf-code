@@ -89,11 +89,17 @@ func TestASecondRequestWhileARemovalRuns(t *testing.T) {
 		if running.OperationID != first.OperationID || running.Progress == nil {
 			t.Fatalf("answer = %+v; want the running operation", running)
 		}
-		different := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: other}
-		if _, err := o.Remove(t.Context(), id, different); !errors.Is(err, project.ErrProjectBusy) {
-			t.Fatalf("another removal = %v; want project busy", err)
+		// Nobody would say that the extensions of a second request are not removed.
+		refused := []wire.ProjectRemovalRequest{
+			{OperationID: uuid.NewString(), RootID: other},
+			{OperationID: uuid.NewString(), RootID: rootID, RemoveExtensions: []string{"acme/one"}},
 		}
-		for _, req := range []wire.ProjectRemovalRequest{same, different} {
+		for _, req := range refused {
+			if _, err := o.Remove(t.Context(), id, req); !errors.Is(err, project.ErrProjectBusy) {
+				t.Fatalf("%+v = %v; want project busy", req, err)
+			}
+		}
+		for _, req := range append(refused, same) {
 			if _, found, err := o.Store.read(t.Context(), req.OperationID); err != nil || found {
 				t.Fatalf("recorded = %v, %v", found, err)
 			}

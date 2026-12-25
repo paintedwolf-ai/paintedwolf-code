@@ -136,10 +136,14 @@ export function createRemovalOperation(options: RemovalTiming & {
 
     const settle = async (request: ProjectRemovalRequest) => follow(request, await accept(request));
 
-    /** The outcome of an earlier removal, or null when the host never got the request. */
+    /**
+     * The outcome of an earlier removal. Null when the host never got the request,
+     * or when work kept the subject then: what is in use now has to be asked anew.
+     */
     const earlier = async (request: ProjectRemovalRequest) => {
       try {
-        return await follow(request, await readStatus(request.operation_id));
+        const result = await follow(request, await readStatus(request.operation_id));
+        return result.failure_code === API_ERROR_CODE.ROOT_BUSY ? null : result;
       } catch (error) {
         if (!isUnknownRemoval(error)) throw error;
         pending.delete(key);

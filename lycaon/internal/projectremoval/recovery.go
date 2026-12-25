@@ -3,7 +3,6 @@ package projectremoval
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -11,27 +10,17 @@ import (
 )
 
 // Recover settles abandoned receipts without replaying deletion or extension
-// effects, and does the follow-up that a removal still owes. A record that it
-// cannot settle keeps no other one from it.
+// effects, and cleans up after the removals that were cut off. It tells no chat,
+// since turns can run beside it. A record that it cannot settle keeps no other
+// one from it.
 func (o *Owner) Recover(ctx context.Context) error {
-	after := ""
-	var failed []error
-	for {
-		ids, err := o.Store.unsettled(ctx, after)
-		if err != nil || len(ids) == 0 {
-			return errors.Join(append(failed, err)...)
+	return eachPage(func(after string) ([]string, error) { return o.Store.unsettled(ctx, after) }, func(id string) error {
+		row, err := o.recoverOperation(ctx, id)
+		if err != nil || !row.due() {
+			return err
 		}
-		for _, id := range ids {
-			row, err := o.recoverOperation(ctx, id)
-			if err == nil && row.FollowUp != nil && row.FollowUp.Due {
-				_, err = o.finish(ctx, row)
-			}
-			if err != nil {
-				failed = append(failed, fmt.Errorf("removal %s: %w", id, err))
-			}
-		}
-		after = ids[len(ids)-1]
-	}
+		return o.cleanUp(ctx, row)
+	})
 }
 
 func (o *Owner) recoverOperation(ctx context.Context, id string) (record, error) {
@@ -48,7 +37,7 @@ func (o *Owner) recoverOperation(ctx context.Context, id string) (record, error)
 }
 
 // replay answers from a record that no run holds. An interrupted removal gets
-// the outcome that the registry shows; a follow-up it owes is left to Recover.
+// the outcome that the registry shows; what it owes is left to the caller.
 func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 	if row.Settled {
 		if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
@@ -59,7 +48,7 @@ func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 		}
 		return row, nil
 	}
-	if row.FollowUp != nil && row.FollowUp.Due {
+	if row.due() {
 		return row, nil
 	}
 	if err := o.observe(ctx, &row.Result); err != nil {
@@ -81,7 +70,16 @@ func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 }
 
 func (s *Store) unsettled(ctx context.Context, after string) ([]string, error) {
-	rows, err := s.database.QueryContext(ctx, `SELECT operation_id FROM project_removals WHERE (settled=0 OR json_extract(result_json, '$.managed_files_state')='pending') AND operation_id>? ORDER BY operation_id LIMIT 128`, after)
+	return s.operations(ctx, `SELECT operation_id FROM project_removals WHERE (settled=0 OR json_extract(result_json, '$.managed_files_state')='pending') AND operation_id>? ORDER BY operation_id LIMIT 128`, after)
+}
+
+// openFolders lists the unsettled folder removals of a project, or of all.
+func (s *Store) openFolders(ctx context.Context, projectID, after string) ([]string, error) {
+	return s.operations(ctx, `SELECT operation_id FROM project_removals WHERE settled=0 AND json_extract(result_json, '$.root_id') IS NOT NULL AND (?='' OR project_id=?) AND operation_id>? ORDER BY operation_id LIMIT 128`, projectID, projectID, after)
+}
+
+func (s *Store) operations(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.database.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

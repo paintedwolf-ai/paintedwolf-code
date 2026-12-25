@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
 // FileTemplateEngine loads markdown templates from layered prompt_files roots.
@@ -125,12 +127,26 @@ func (e *FileTemplateEngine) Render(ctx context.Context, templateRef string, dat
 	return e.executeTemplate(ctx, ref, data)
 }
 
-// Register stores an in-memory template.
+// Shows reports whether the template, or one that it includes, reads the variable.
+func (e *FileTemplateEngine) Shows(templateRef, variable string) (bool, error) {
+	loader := newLayeredLoader(e.layers, e.registered)
+	if _, err := loader.Preflight(templateRef); err != nil {
+		return false, err
+	}
+	for _, source := range loader.sources {
+		if slices.Contains(pongoplain.VariableReferences(source), variable) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // RenderUnit renders one unit template with data.
 func (e *FileTemplateEngine) RenderUnit(ctx context.Context, ref string, data map[string]any) (string, error) {
 	return e.Render(ctx, ref, data)
 }
 
+// Register stores an in-memory template.
 func (e *FileTemplateEngine) Register(name, template string) error {
 	if e.layers.Revision() != "" {
 		return fmt.Errorf("cannot register a template on an immutable prompt snapshot")

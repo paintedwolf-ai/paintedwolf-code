@@ -70,6 +70,7 @@ type Service struct {
 	transcript                Transcript
 	anchors                   Anchors
 	notices                   Notices
+	listsFolders              func(context.Context, *api.Session) (bool, error)
 	changes                   OpenChanges
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map

@@ -55,12 +55,19 @@ type Owner struct {
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
 	SuggestionsApply func(project.Project) bool
-	Delete           func(context.Context, Removal) error
-	// FollowUp does what a finished removal owes. It can run again after it failed or was cut off.
-	FollowUp func(context.Context, wire.ProjectRemovalResult, FollowUp) error
-	Run      func(context.Context, func(context.Context))
-	Store    *Store
-	mu       sync.Mutex
+	// Hold keeps new turns of a project away until release, for the removal and
+	// all that it owes. It also returns the wait for the turns already admitted.
+	Hold   func(ctx context.Context, projectID string) (drained func(context.Context) error, release func(), err error)
+	Delete func(context.Context, Removal) error
+	// Tell writes in a chat what a removal did. It can run again after it failed or was cut off.
+	Tell func(context.Context, wire.ProjectRemovalResult, FollowUp, ChatNotice) error
+	// CleanUp removes what the app kept of the folders. It can run again too.
+	CleanUp func(ctx context.Context, result wire.ProjectRemovalResult, paths []string) error
+	Run     func(context.Context, func(context.Context))
+	Store   *Store
+	mu      sync.Mutex
+	// owedMu covers one change of what a due record owes.
+	owedMu   sync.Mutex
 	activeMu sync.RWMutex
 	active   map[string]wire.ProjectRemovalResult
 }
@@ -137,9 +144,10 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 		return acceptedRemoval{result: row.Result}, err
 	}
 	// A client that forgot its operation finds it again by asking for the same
-	// removal. Any other one is refused while the project changes, and not recorded.
+	// removal, with the same extensions. Any other one is refused while the project
+	// changes, and not recorded.
 	if running, ok := o.liveForProject(projectID); ok {
-		if running.RootID == req.RootID {
+		if running.RootID == req.RootID && slices.Equal(running.Extensions, req.RemoveExtensions) {
 			return acceptedRemoval{result: running}, nil
 		}
 		return acceptedRemoval{}, fmt.Errorf("project removal already running: %w", project.ErrProjectBusy)
@@ -175,9 +183,23 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 			return o.finish(ctx, row)
 		}
 	}
+	var released []func()
+	drained, release, err := o.Hold(ctx, projectID)
+	if err != nil {
+		row.Result = o.deletionFailure(receiptCtx, row.Result, err)
+		o.settleManagedFiles(receiptCtx, &row.Result)
+		return o.finish(ctx, row)
+	}
+	defer func() {
+		release()
+		for _, then := range released {
+			then()
+		}
+	}()
 	var work db.WorkTally
-	err := o.Delete(db.WithWorkTally(ctx, &work), Removal{
+	err = o.Delete(db.WithWorkTally(ctx, &work), Removal{
 		ProjectID: projectID, RootID: req.RootID, Force: req.Force,
+		Drained: drained, Released: func(then func()) { released = append(released, then) },
 		Progress: func(progress wire.ProjectRemovalProgress) { o.progress(req.OperationID, progress) },
 		LeavesChanged: func(files []string) error {
 			all := idset.UnionSorted(row.Result.MergedFiles, files)

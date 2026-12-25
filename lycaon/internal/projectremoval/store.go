@@ -5,12 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+// record is one operation as the host knows it. Requests are answered from the
+// result alone.
 type record struct {
 	ProjectID string
 	Request   string
@@ -20,17 +24,62 @@ type record struct {
 	Settled  bool
 }
 
-// stored is the outcome as the database keeps it. Requests are answered from
-// the embedded result alone.
-type stored struct {
-	wire.ProjectRemovalResult
-	FollowUp *FollowUp `json:"follow_up,omitempty"`
-}
+// followUpField is the member of the stored outcome that holds what is owed. The
+// members beside it are the result, in the form that released versions wrote.
+const followUpField = "follow_up"
 
 func (r record) encode() (string, error) {
-	encoded, err := json.Marshal(stored{ProjectRemovalResult: r.Result, FollowUp: r.FollowUp})
+	result, err := json.Marshal(r.Result)
+	if err != nil || r.FollowUp == nil {
+		return string(result), err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(result, &members); err != nil {
+		return "", err
+	}
+	if members[followUpField], err = json.Marshal(r.FollowUp); err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(members)
 	return string(encoded), err
 }
+
+func (r *record) decode(encoded string) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(encoded), &members); err != nil {
+		return err
+	}
+	if owed, ok := members[followUpField]; ok {
+		var err error
+		if r.FollowUp, err = decodeFollowUp(owed); err != nil {
+			return fmt.Errorf("read what the removal owes: %w", err)
+		}
+	}
+	return json.Unmarshal([]byte(encoded), &r.Result)
+}
+
+// decodeFollowUp refuses anything but exactly what encode writes: a member that
+// was lost or that nobody knows would leave something undone without a word.
+func decodeFollowUp(encoded json.RawMessage) (*FollowUp, error) {
+	var owed FollowUp
+	if err := json.Unmarshal(encoded, &owed); err != nil {
+		return nil, err
+	}
+	again, err := json.Marshal(owed)
+	if err != nil {
+		return nil, err
+	}
+	var want, got any
+	if err := errors.Join(json.Unmarshal(encoded, &want), json.Unmarshal(again, &got)); err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(want, got) {
+		return nil, errFollowUpShape
+	}
+	return &owed, nil
+}
+
+var errFollowUpShape = errors.New("the stored follow-up has unknown or missing members")
 
 // Store retains operation identity independently of deleted project rows.
 type Store struct {
@@ -51,9 +100,7 @@ func (s *Store) read(ctx context.Context, id string) (record, bool, error) {
 	if err != nil {
 		return row, false, err
 	}
-	var kept stored
-	err = json.Unmarshal([]byte(result), &kept)
-	row.Result, row.FollowUp = kept.ProjectRemovalResult, kept.FollowUp
+	err = row.decode(result)
 	return row, err == nil, err
 }
 

@@ -71,7 +71,8 @@ func SettleRemoval(ctx context.Context, host http.Handler, projectID string, rem
 		case <-ctx.Done():
 			return result, ctx.Err()
 		}
-		if err := call(http.MethodGet, "/"+removal.OperationID, nil, http.StatusOK); err != nil {
+		// The host answers with the removal that already runs for the same subject.
+		if err := call(http.MethodGet, "/"+result.OperationID, nil, http.StatusOK); err != nil {
 			return result, err
 		}
 	}

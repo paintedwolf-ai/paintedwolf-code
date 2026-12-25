@@ -2,13 +2,16 @@ package projectcontrol
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type latestAnchorProbe interface {
@@ -27,7 +30,23 @@ type droppableAnchors interface {
 // model addresses folders by changes, or the session's active folder
 // changes; a host path move under an unchanged ID and label records history
 // and notifies nothing. An unchanged root set records and notifies nothing.
+//
+// A chat whose prompt does not show the folders would never hear of a change
+// that a restart dropped from its queue, so it gets the notice saved at once.
+// The caller holds the project, and with it every chat, at rest.
 func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string, before, after []projectroot.RootRef) {
+	m.rootsChanged(ctx, projectID, before, after, func(sess *api.Session, data map[string]any) error {
+		return m.notices.SaveNotice(ctx, sess.ID, uuid.NewString(), anchor.ProjectRootsChanged, data)
+	})
+}
+
+// QueueFolderRemoval does the same for a removed folder, except that what is
+// saved is left to the record of the removal, which outlives a crash.
+func (m *Service) QueueFolderRemoval(ctx context.Context, projectID string, before, after []projectroot.RootRef) {
+	m.rootsChanged(ctx, projectID, before, after, func(*api.Session, map[string]any) error { return nil })
+}
+
+func (m *Service) rootsChanged(ctx context.Context, projectID string, before, after []projectroot.RootRef, save func(*api.Session, map[string]any) error) {
 	if m == nil {
 		return
 	}
@@ -55,6 +74,13 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 		if sess == nil || sess.ProjectID != projectID {
 			continue
 		}
+		if data, visible := folderChange(sess, change, before, after); visible && !m.promptListsFolders(ctx, sess) {
+			err := save(sess, data)
+			if err == nil {
+				continue
+			}
+			slog.WarnContext(ctx, "queue a folder change that could not be saved", "session_id", sess.ID, "error", err)
+		}
 		baseline := before
 		if hasProbe && probe.HasLatest(sess.ID, anchor.ProjectRootsChanged) {
 			if saved, ok := m.pendingRootBaselines.Load(sess.ID); ok {
@@ -68,25 +94,35 @@ func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string,
 			sessionChange = projectroot.DiffRoots(baseline, after)
 			sessionChange.Generation = change.Generation
 		}
-		prevFolder, prevOK := sessionFolder(baseline, sess.WorkspaceRootID)
-		newFolder, newOK := sessionFolder(after, sess.WorkspaceRootID)
-		folderChanged := prevOK != newOK ||
-			prevFolder.ID != newFolder.ID ||
-			prevFolder.Label != newFolder.Label ||
-			prevFolder.Variable != newFolder.Variable
-		if !sessionChange.ModelVisible() && !folderChanged {
+		data, visible := folderChange(sess, sessionChange, baseline, after)
+		if !visible {
 			m.pendingRootBaselines.Delete(sess.ID)
 			if drop, ok := m.anchors.(droppableAnchors); ok {
 				drop.Drop(sess.ID, anchor.ProjectRootsChanged)
 			}
 			continue
 		}
-		data := prompts.RootsChangedKickData(sessionChange, after, sess.WorkspaceRootID)
-		if folderChanged && newOK {
-			data["session_folder_changed"] = map[string]any{"label": newFolder.Label, "variable": newFolder.Variable}
-		}
 		m.anchors.Emit(ctx, sess.ID, anchor.ProjectRootsChanged, anchor.Envelope{Vars: data})
 	}
+}
+
+// folderChange returns what the notice of a change says to one chat, and whether
+// the chat can see any of it.
+func folderChange(sess *api.Session, change projectroot.RootChange, before, after []projectroot.RootRef) (map[string]any, bool) {
+	prevFolder, prevOK := sessionFolder(before, sess.WorkspaceRootID)
+	newFolder, newOK := sessionFolder(after, sess.WorkspaceRootID)
+	folderChanged := prevOK != newOK ||
+		prevFolder.ID != newFolder.ID ||
+		prevFolder.Label != newFolder.Label ||
+		prevFolder.Variable != newFolder.Variable
+	if !change.ModelVisible() && !folderChanged {
+		return nil, false
+	}
+	data := prompts.RootsChangedKickData(change, after, sess.WorkspaceRootID)
+	if folderChanged && newOK {
+		data["session_folder_changed"] = map[string]any{"label": newFolder.Label, "variable": newFolder.Variable}
+	}
+	return data, true
 }
 
 // sessionFolder resolves the session's active folder by ID, falling back to
