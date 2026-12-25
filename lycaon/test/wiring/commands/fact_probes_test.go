@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -257,7 +258,7 @@ func nameExampleFolder(t *testing.T, s *replaySession, examples map[string]any) 
 	} else if database == "" || name+".db" == workspace.RecordsName {
 		return
 	}
-	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", name, name, s.project)
+	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", name, project.AllocateRootVariable(name, nil, nil), s.project)
 	testutil.FailErr(t, "name example folder", err)
 }
 
