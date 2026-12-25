@@ -68,6 +68,12 @@ func newMovedDocuments(t *testing.T, opts ...contractfixture.TestDeps) *movedDoc
 		d.Source.EditorDocuments = f.editors
 	})
 	t.Cleanup(func() { testutil.FailErr(t, "close the documents", f.editors.Close(context.Background())) })
+	contractfixture.StopBackgroundOnCleanup(t, f.srv)
+	return f.withFreshProject(t)
+}
+
+func (f *movedDocuments) withFreshProject(t *testing.T) *movedDocuments {
+	t.Helper()
 	roots := make([]project.AttachRootParams, 2)
 	for i, label := range []string{"one", "two"} {
 		dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -76,9 +82,9 @@ func newMovedDocuments(t *testing.T, opts ...contractfixture.TestDeps) *movedDoc
 	}
 	p, err := f.srv.Sources.Workspace.ProjectRegistry.Create(t.Context(), project.CreateParams{Name: "moves", Roots: roots})
 	testutil.FailErr(t, "create project", err)
-	f.project = p
-	contractfixture.StopBackgroundOnCleanup(t, f.srv)
-	return f
+	clone := *f
+	clone.project = p
+	return &clone
 }
 
 func (f *movedDocuments) abs(root int, rel string) string {
@@ -329,10 +335,11 @@ func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
 		"file into folder": {"a.txt", "a.txt", "new/deep/a.txt", "new/deep/a.txt"},
 		"folder":           {"src/in/a.txt", "src", "lib", "lib/in/a.txt"},
 	}
+	base := newMovedDocuments(t)
 	for mover, move := range movers {
 		for entry, e := range entries {
 			t.Run(mover+"/"+entry, func(t *testing.T) {
-				f := newMovedDocuments(t)
+				f := base.withFreshProject(t)
 				f.seed(t, 0, e.file, "saved\n")
 				f.seed(t, 0, "stays.txt", "saved\n")
 				document := f.typed(t, 0, e.file, "unsaved\n")
@@ -479,9 +486,10 @@ func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
 			return true
 		}},
 	}
+	base := newMovedDocuments(t)
 	for mover, m := range movers {
 		t.Run(mover, func(t *testing.T) {
-			f := newMovedDocuments(t)
+			f := base.withFreshProject(t)
 			f.seed(t, 0, "a.txt", "saved a\n")
 			moving := f.typed(t, 0, "a.txt", "saved a\n\ntyped a\n")
 			if m.prepare != nil {
@@ -637,10 +645,11 @@ func TestDocumentsFollowWhatAProgramDoesInOneStep(t *testing.T) {
 	}
 	// before runs in a look of its own.
 	before := map[string]func(*movedDocuments) error{"bring a file back while another takes its place": leave}
+	base := newMovedDocuments(t)
 	for name, program := range programs {
 		for _, inventory := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, whole inventory %v", name, inventory), func(t *testing.T) {
-				f := newMovedDocuments(t)
+				f := base.withFreshProject(t)
 				f.seed(t, 0, "a.txt", "saved a\n")
 				f.seed(t, 0, "b.txt", "saved b, longer\n")
 				a, b := f.typed(t, 0, "a.txt", "unsaved a\n"), f.typed(t, 0, "b.txt", "unsaved b\n")
