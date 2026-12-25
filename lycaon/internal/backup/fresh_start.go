@@ -110,7 +110,7 @@ func StageFreshStart(ctx context.Context, opts FreshStartOpts) (StageResult, err
 }
 
 func createFreshStore(ctx context.Context, path string) error {
-	store, err := db.Open(path) //nolint:contextcheck // db.Open bounds schema initialization internally and accepts no context.
+	store, err := db.Open(path)
 	if err != nil {
 		return fmt.Errorf("backup: create fresh store: %w", err)
 	}

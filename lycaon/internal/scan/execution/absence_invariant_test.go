@@ -144,6 +144,7 @@ func (s *historySeries) reusable(scan api.CodeScan) bool {
 // the note exactly when the scan proves it gone, and a scan that another run
 // would complete never answers for a new request.
 func TestAbsenceIsAFixOnlyWhereTheScanProvesIt(t *testing.T) {
+	t.Parallel()
 	finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 	present := func() *scanoutput.Result {
 		return &scanoutput.Result{Findings: []api.SecurityFinding{finding}, ScannedPaths: []string{"a.go", "b.go"}}

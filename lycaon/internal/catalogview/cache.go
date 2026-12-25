@@ -98,53 +98,51 @@ func (c *Cache) For(ctx context.Context, eff *extpacks.EffectiveCatalog) (*View,
 		return nil, fmt.Errorf("catalogview: empty catalog revision")
 	}
 
-	for {
-		c.mu.Lock()
-		if e, ok := c.entries[key]; ok {
-			if e.view != nil {
-				c.touchLocked(key)
-				v := e.view
-				c.mu.Unlock()
-				return v, nil
-			}
+	c.mu.Lock()
+	if e, ok := c.entries[key]; ok {
+		if e.view != nil {
+			c.touchLocked(key)
+			v := e.view
 			c.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-e.done:
-			}
-			if e.err != nil {
-				return nil, e.err
-			}
-			return e.view, nil
+			return v, nil
 		}
-
-		e := &cacheEntry{done: make(chan struct{})}
-		c.entries[key] = e
 		c.mu.Unlock()
-
-		view, err := Build(ctx, c.moduleRoot, eff)
-
-		c.mu.Lock()
-		c.attempts++
-		if err != nil {
-			e.err = err
-			c.logFailOnceLocked(key, err)
-			if c.entries[key] == e {
-				delete(c.entries, key)
-			}
-			close(e.done)
-			c.mu.Unlock()
-			return nil, err
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-e.done:
 		}
-		e.view = view
-		c.builds++
-		c.touchLocked(key)
-		c.evictLocked()
+		if e.err != nil {
+			return nil, e.err
+		}
+		return e.view, nil
+	}
+
+	e := &cacheEntry{done: make(chan struct{})}
+	c.entries[key] = e
+	c.mu.Unlock()
+
+	view, err := Build(ctx, c.moduleRoot, eff)
+
+	c.mu.Lock()
+	c.attempts++
+	if err != nil {
+		e.err = err
+		c.logFailOnceLocked(key, err)
+		if c.entries[key] == e {
+			delete(c.entries, key)
+		}
 		close(e.done)
 		c.mu.Unlock()
-		return view, nil
+		return nil, err
 	}
+	e.view = view
+	c.builds++
+	c.touchLocked(key)
+	c.evictLocked()
+	close(e.done)
+	c.mu.Unlock()
+	return view, nil
 }
 
 func (c *Cache) touchLocked(key string) {
