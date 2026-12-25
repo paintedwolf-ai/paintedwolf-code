@@ -29,9 +29,13 @@ func Bind(readers *recordrelations.Readers, commands Source) {
 	s := &source{Source: commands}
 	readers.ProcessDetails = s.processDetails
 	readers.Output = s.output
-	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
-	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
-	readers.SandboxRefusals = confinementReader(s, refusalRows, unlistedRefusals)
+	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) (omitted, unscreened int) {
+		return task.NetworkOmitted, task.NetworkUnscreened
+	})
+	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) (omitted, unscreened int) { return 0, 0 })
+	readers.SandboxRefusals = confinementReader(s, refusalRows, func(task bgprocess.TaskConfinement) (omitted, unscreened int) {
+		return unlistedRefusals(task), task.RefusalsUnscreened
+	})
 }
 
 // processDetails reports an end that is not recorded yet as unsettled: if the
@@ -102,8 +106,8 @@ func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
 }
 
 // outputGaps counts the bytes of a task that the read asked for and did not
-// get: those the host has dropped and those it holds back until they can be
-// screened.
+// get: those the host has dropped, those it holds back until a value that has
+// begun is complete, and those it could not screen.
 func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []recordrelations.Incomplete {
 	first, last := req.Above["end_offset"], task.End+task.Unfinished
 	number, fromNumber := req.Above["seq"]
@@ -137,7 +141,29 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 	if held := last - max(kept, first); held > 0 {
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.ID, Count: held})
 	}
+	unscreened := int64(0)
+	for _, row := range task.Unscreened {
+		if asksFor(req, map[string]int64{"seq": int64(row.Seq), "offset": row.Offset, "end_offset": row.EndOffset}) { //nolint:gosec // A count of chunks fits.
+			unscreened += row.EndOffset - row.Offset
+		}
+	}
+	if unscreened > 0 {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonNotScreened, Subject: task.ID, Count: unscreened})
+	}
 	return gaps
+}
+
+// asksFor says whether a row with these values lies within the read's bounds.
+func asksFor(req recordrelations.Request, values map[string]int64) bool {
+	for column, value := range values {
+		if above, bounded := req.Above[column]; bounded && value <= above {
+			return false
+		}
+		if one, pinned := req.Equal[column].(int64); pinned && value != one {
+			return false
+		}
+	}
+	return true
 }
 
 // notRetained counts the commands in the statement's view whose job this host
@@ -184,10 +210,10 @@ func (s *source) outputMissing(req recordrelations.Request) func(taskID string) 
 	}
 }
 
-// confinementReader reads one relation of the retained jobs. omitted counts
-// what the host saw of a job and had no room to keep. A job whose text could
-// not be screened is a gap of its own.
-func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+// confinementReader reads one relation of the retained jobs. missing counts
+// what the host saw of a job and had no room to keep, and what it could not
+// screen.
+func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement) []R, missing func(bgprocess.TaskConfinement) (omitted, unscreened int)) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		seen, err := s.look(ctx)
 		if err != nil {
@@ -202,13 +228,13 @@ func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement)
 				continue
 			}
 			retained = append(retained, task.TaskID)
-			if task.Unscreened != nil {
-				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: task.TaskID, Count: 1})
-				continue
-			}
 			rows = append(rows, project(task)...)
-			if count := omitted(task); count > 0 {
-				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.TaskID, Count: int64(count)})
+			omitted, unscreened := missing(task)
+			if omitted > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: task.TaskID, Count: int64(omitted)})
+			}
+			if unscreened > 0 {
+				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonNotScreened, Subject: task.TaskID, Count: int64(unscreened)})
 			}
 		}
 		return rows, append(gaps, seen.notRetained(req, retained, func(string) bool { return true })...), nil

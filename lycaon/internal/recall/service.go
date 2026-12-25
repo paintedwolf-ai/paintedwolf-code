@@ -96,11 +96,15 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 
+	acrossWorkers, err := s.coversWorkers(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
 	out := &Result{
-		ScopeStated:     scope.Stated,
-		QueryStated:     statedQuery(result.Interpretation),
-		Issues:          issueStrings(result.Issues),
-		SeveralSessions: len(scope.Sessions) != 1,
+		ScopeStated:   scope.Stated,
+		QueryStated:   statedQuery(result.Interpretation),
+		Issues:        issueStrings(result.Issues),
+		AcrossWorkers: acrossWorkers,
 	}
 	if len(out.Issues) > 0 {
 		// The store is the only executor, and it returns no rows when it fails.
@@ -188,6 +192,21 @@ func (s *Service) scopePopulated(ctx context.Context, scope Scope) (bool, error)
 		return false, fmt.Errorf("recall: probe scope: %w", err)
 	}
 	return exists != 0, nil
+}
+
+// coversWorkers reports whether scope has results of workers, so that naming
+// one can narrow a search. The index keeps them after the worker's session.
+func (s *Service) coversWorkers(ctx context.Context, scope Scope) (bool, error) {
+	if scope.Role == RoleWorker {
+		return false, nil
+	}
+	where, args := scope.ScopeSQL("project_id", "session_id", "root_session_id")
+	where = append(where, "session_id != root_session_id")
+	var covers bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM evidence_index WHERE "+strings.Join(where, " AND ")+")", args...).Scan(&covers); err != nil {
+		return false, fmt.Errorf("recall: probe workers: %w", err)
+	}
+	return covers, nil
 }
 
 func partitionTombstones(hits []search.Hit) (live []search.Hit, removed int) {

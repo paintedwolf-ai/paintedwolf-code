@@ -27,19 +27,20 @@ type Result struct {
 	NextAction  string               `json:"next_action,omitempty"`
 	Receipt     Receipt              `json:"receipt"`
 	NextRequest *HistoryContinuation `json:"next_request,omitempty"`
-	// SeveralSessions is set when the search covered more than one session.
-	SeveralSessions bool `json:"-"`
+	// AcrossWorkers is set when the search covered results of workers beside
+	// the caller's own.
+	AcrossWorkers bool `json:"-"`
 }
 
 // OpenFacts states what a search answer leaves open. A degraded answer with
 // hits lacks bodies; one without hits comes from an index that failed.
 func (r *Result) OpenFacts() map[string]any {
 	return map[string]any{
-		"resolution":       string(r.Resolution),
-		"bodies_missing":   r.Resolution == ResolutionExecutorDegraded && len(r.Hits) > 0,
-		"truncated":        r.Truncated,
-		"removed":          r.Removed,
-		"several_sessions": r.SeveralSessions,
+		"resolution":     string(r.Resolution),
+		"bodies_missing": r.Resolution == ResolutionExecutorDegraded && len(r.Hits) > 0,
+		"truncated":      r.Truncated,
+		"removed":        r.Removed,
+		"across_workers": r.AcrossWorkers,
 	}
 }
 

@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -392,12 +393,22 @@ func TestLastWriteFollowsTheProgram(t *testing.T) {
 	}
 }
 
-func TestOutputRowsRefuseOutputThatCannotBeScreened(t *testing.T) {
+// Output that cannot be screened is named without its text, and an ended
+// request is an error and no gap.
+func TestOutputThatCannotBeScreenedIsNamedWithoutItsText(t *testing.T) {
 	reg := outputRegistry(t, DefaultRingBufferBytes, nil)
 	proc := outputProcess(t, reg, "a")
 	proc.buffer.Append("stdout", []byte("text"))
+	outputProcess(t, reg, "silent")
 	reg.Output.SetCaptureProjector(nil)
-	if rows, err := allRows(context.WithoutCancel(t.Context()), reg); err == nil {
-		t.Fatalf("read unscreened rows: %+v", rows)
+	got, err := allRows(t.Context(), reg)
+	want := []OutputRow{{Seq: 1, TaskID: "a", EndOffset: 4}}
+	if err != nil || len(got.Rows) != 0 || len(got.Tasks) != 2 || !slices.Equal(got.Tasks[0].Unscreened, want) || len(got.Tasks[1].Unscreened) != 0 {
+		t.Fatalf("rows = %+v, err = %v, want %+v without text", got, err, want)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := allRows(ended, reg); err == nil {
+		t.Fatalf("an ended read answers %+v", got)
 	}
 }

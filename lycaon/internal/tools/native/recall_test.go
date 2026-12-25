@@ -164,10 +164,10 @@ func TestRecallNextActionSaysEverythingLeftOpen(t *testing.T) {
 		}
 	}
 	alone := recall.Result{Resolution: recall.ResolutionMatched, Hits: hits, Truncated: true}
-	several := alone
-	several.SeveralSessions = true
-	if action(t.Context(), alone) == action(t.Context(), several) {
-		t.Error("a search of one session and one of several are narrowed alike")
+	across := alone
+	across.AcrossWorkers = true
+	if action(t.Context(), alone) == action(t.Context(), across) {
+		t.Error("a search with and one without results of workers are narrowed alike")
 	}
 	dispatcher := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall", "task"))
 	for _, result := range []recall.Result{

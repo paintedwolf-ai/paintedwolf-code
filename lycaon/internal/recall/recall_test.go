@@ -119,8 +119,8 @@ func TestCoordinatorReachesFinishedWorkerLeg(t *testing.T) {
 	if hit.Mine {
 		t.Error("a worker leg's row must not be marked mine")
 	}
-	if !res.SeveralSessions {
-		t.Error("a search over worker legs reads as one session")
+	if !res.AcrossWorkers {
+		t.Error("a search over worker legs names no workers")
 	}
 	if res.Facets == nil || res.Facets.ByAgent["scout"] != 1 {
 		t.Errorf("facets = %+v, want one scout row", res.Facets)
@@ -147,9 +147,31 @@ func TestWorkerCannotReachSibling(t *testing.T) {
 	if !res.Hits[0].Mine {
 		t.Error("a leg's own row must be marked mine")
 	}
-	if res.SeveralSessions {
-		t.Error("a leg's search of its own session reads as several")
+	if res.AcrossWorkers {
+		t.Error("a leg's search of its own session offers other workers")
 	}
+}
+
+// Naming a worker can narrow a search only where a worker has recorded
+// something, at every width and also after its session is deleted.
+func TestASearchNamesWorkersOnlyWhereTheyRecorded(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t, evidenceRow("e1", coordinatorSession, "read#1", "a.go", "own observation"))
+	widths := []recall.Widen{recall.WidenDefault, recall.WidenProject, recall.WidenAll}
+	check := func(state string, want bool) {
+		t.Helper()
+		for _, width := range widths {
+			if got := f.answer(t, coordinator(), "observation", width).AcrossWorkers; got != want {
+				t.Errorf("%s, width %q: across workers = %t, want %t", state, width, got, want)
+			}
+		}
+	}
+	check("workers without records", false)
+	f.seed(t, evidenceRow("e2", workerSession, "read#1", "a.go", "worker observation"))
+	check("a worker's record", true)
+	_, err := f.db.ExecContext(t.Context(), `DELETE FROM sessions WHERE id = ?`, workerSession)
+	testutil.FailErr(t, "delete worker session", err)
+	check("a deleted worker", true)
 }
 
 // A worker cannot widen its scope; the denial is a typed error, not a result.

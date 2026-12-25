@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -88,10 +89,13 @@ type OutputTask struct {
 	Unfinished int64
 	// Ended means the job writes nothing more.
 	Ended bool
+	// Unscreened has the task's rows, without their text, when that could not be
+	// screened.
+	Unscreened []OutputRow
 }
 
 // OutputRows is one read of a session's output. Every written byte of a task
-// is in Rows or outside its bounds.
+// is in Rows, among its task's unscreened ones, or outside its bounds.
 type OutputRows struct {
 	Epoch string
 	// Through is the last number before the first chunk kept back. It never
@@ -130,7 +134,8 @@ func (r *Output) LastNumber(sessionID string) uint64 {
 // a later read, so all tasks end at the same number. A chunk ending in the start
 // of a protected value stays back, with everything after it from its job, until
 // the value is complete or the output ends, because a delivered row cannot be
-// screened again.
+// screened again. A job whose text cannot be screened leaves out its own rows
+// only, so Rows fails only when ctx ends.
 func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
 	out := OutputRows{Epoch: r.epoch, Through: last}
 	for _, job := range r.jobs.outputJobs(sessionID, handles) {
@@ -173,12 +178,7 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 	proc.publishMu.Lock()
 	projection := r.projectWindow(ctx, proc, 0)
 	proc.publishMu.Unlock()
-	if projection.Limit != nil {
-		return nil, projection.Limit
-	}
-	if !projection.Screened {
-		return nil, captureprojection.ErrUnavailable
-	}
+	failed := projection.failure()
 	task.Head, task.Held, task.End = projection.Next, projection.Next, projection.Next
 	task.Evicted, task.Unfinished = proc.buffer.lastEvicted(), proc.buffer.unfinished(projection.Next)
 	if projection.Empty {
@@ -188,12 +188,13 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 	// The buffer may have dropped more since this window was taken.
 	task.Head, task.Evicted = first.Cursor, min(task.Evicted, first.Seq-1)
 	pending := projection.Next
-	if !task.Ended {
-		begun, err := r.begunValue(ctx, proc, joinOutputChunks(projection.retained))
-		if err != nil {
-			return nil, err
-		}
+	if failed == nil && !task.Ended {
+		var begun int
+		begun, failed = r.begunValue(ctx, proc, joinOutputChunks(projection.retained))
 		pending -= int64(begun)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	screened := make(map[uint64]string, len(projection.Chunks))
 	for _, chunk := range projection.Chunks {
@@ -215,7 +216,19 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *
 		rows = append(rows, OutputRow{Seq: chunk.Seq, TaskID: task.ID, Offset: chunk.Cursor, EndOffset: end, Text: screened[chunk.Seq]})
 	}
 	task.Held = min(task.Held, task.End)
+	if failed != nil {
+		for i := range rows {
+			rows[i].Text = ""
+		}
+		noteUnscreened(ctx, "output", proc.Handle, failed)
+		task.Unscreened, rows = rows, nil
+	}
 	return rows, nil
+}
+
+// noteUnscreened logs why text of a job was left out of a read.
+func noteUnscreened(ctx context.Context, what, handle string, err error) {
+	slog.WarnContext(ctx, "text of a command could not be screened", "text", what, "handle", handle, "err", err)
 }
 
 func (r *Output) begunValue(ctx context.Context, proc *Process, text string) (int, error) {

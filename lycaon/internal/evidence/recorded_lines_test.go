@@ -44,6 +44,7 @@ func TestRecordedLinesKeepTheirPlace(t *testing.T) {
 		"cut from the first":     {programRecord(t, "command", "notice\nh\ni\n", "", noHead), []string{"8 stdout h", "9 stdout i"}, false},
 		"stopped early":          {stopped, []string{"1 stdout a", "2 stdout b"}, false},
 		"window of another text": {programRecord(t, "command", "a", "", cut), nil, false},
+		"lines joined":           {programRecord(t, "command", "a\nc\n", "", window("stdout", 3, true)), []string{"1 stdout a", "2 stdout c"}, false},
 		"no window":              {programRecord(t, "command", "a", ""), []string{"1 stdout a"}, false},
 		"check":                  {programRecord(t, "verify", "ok", "", window("stdout", 1, true)), []string{"1 stdout ok"}, true},
 		"over the cap":           {overCap, nil, false},

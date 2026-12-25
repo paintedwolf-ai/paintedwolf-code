@@ -157,9 +157,10 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 	}
 }
 
-// A command whose text cannot be screened yet hides its own rows and says so.
-// Both commands' numbers of refusals and the other's rows stand.
-func TestACommandThatCannotBeScreenedHidesOnlyItsOwnRows(t *testing.T) {
+// A command whose text cannot be screened keeps what holds none of it, and
+// each relation that leaves some out says for which command and how much. The
+// other command's rows stand in all of them.
+func TestACommandThatCannotBeScreenedHidesOnlyItsText(t *testing.T) {
 	f := newFixture(t, bgprocess.DefaultConfig())
 	f.jobs.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, func(_ context.Context, _, root string) error {
 		if root == "locked" {
@@ -167,17 +168,22 @@ func TestACommandThatCannotBeScreenedHidesOnlyItsOwnRows(t *testing.T) {
 		}
 		return nil
 	}))
+	const line = "one line\n"
 	release := make(chan struct{})
 	defer close(release)
 	start := func(root string) string {
+		wrote := make(chan error, 1)
 		task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 			SessionID: "session", RootSessionID: root, ProjectID: testdbseed.DefaultProjectID, CommandLine: "make",
-			Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+				_, err := io.WriteString(stdout, line)
+				wrote <- err
 				<-release
-				return bgprocess.ProgramJobResult{}, nil
+				return bgprocess.ProgramJobResult{}, err
 			},
 		})
 		testutil.FailErr(t, "start program", err)
+		testutil.FailErr(t, "write output", <-wrote)
 		f.jobs.AttachProgramStage(t.Context(), "session", task, bgprocess.ProgramStage{
 			Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
 			Lease: &stageLease{refusals: refused(2), hosts: []confine.EgressHost{{Host: "a.example", Port: 443, Allowed: true, Attempts: 1}}},
@@ -186,39 +192,58 @@ func TestACommandThatCannotBeScreenedHidesOnlyItsOwnRows(t *testing.T) {
 	}
 	locked, open := start("locked"), start("open")
 	readers := f.readers("session")
-	details, gaps, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
-	if err != nil || len(details) != 2 || len(gaps) != 0 {
-		t.Fatalf("details = %+v, gaps = %+v, err = %v", details, gaps, err)
-	}
+	details, _, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read details", err)
 	for _, row := range details {
 		if row.Refusals == nil || *row.Refusals != 2 {
 			t.Errorf("refusals of %s = %v, want 2", row.Id, row.Refusals)
 		}
 	}
-	for name, rows := range map[recordrelations.Name]int{recordrelations.Network: 1, recordrelations.Confinement: 1, recordrelations.SandboxRefusals: 2, recordrelations.Output: 0} {
-		for _, asked := range []string{"", locked, open} {
-			req := recordrelations.Request{Equal: map[string]any{}}
-			if asked != "" {
-				req.Equal["task_id"] = asked
-			}
-			got, gaps, err := readers.Read(t.Context(), name, req)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, want := range map[recordrelations.Name]struct{ rows, hidden int }{
+		recordrelations.ProcessDetails:  {rows: 1},
+		recordrelations.Confinement:     {rows: 1},
+		recordrelations.Network:         {rows: 1, hidden: 1},
+		recordrelations.SandboxRefusals: {rows: 2, hidden: 2},
+		recordrelations.Output:          {rows: 1, hidden: len(line)},
+	} {
+		key := "task_id"
+		if name == recordrelations.ProcessDetails {
+			key = "id"
+		}
+		read := func(task string) (rows int, gaps []recordrelations.CoverageEntry) {
+			got, gaps, err := readers.Read(t.Context(), name, recordrelations.Request{Equal: map[string]any{key: task}})
 			testutil.FailErr(t, string(name), err)
-			want, hidden := rows, 0
-			if asked == locked {
-				want = 0
-			}
-			if asked != open && rows > 0 {
-				hidden = 1
-			}
-			if len(got) != want || len(gaps) != hidden {
-				t.Errorf("%s of %q: %d rows and gaps %+v, want %d rows and %d gap", name, asked, len(got), gaps, want, hidden)
-			}
-			for _, gap := range gaps {
-				if gap.Subject != locked {
-					t.Errorf("%s names %q, want %q", name, gap.Subject, locked)
+			for _, row := range got {
+				if slices.Contains(row, any(task)) {
+					rows++
 				}
 			}
+			return rows, gaps
 		}
+		if rows, gaps := read(open); rows != want.rows || len(gaps) != 0 {
+			t.Errorf("%s of the screened command: %d rows and gaps %+v, want %d rows", name, rows, gaps, want.rows)
+		}
+		kept, gap := want.rows, []recordrelations.CoverageEntry(nil)
+		if want.hidden > 0 {
+			kept, gap = 0, []recordrelations.CoverageEntry{{Relation: name, Reason: recordrelations.ReasonNotScreened, Subject: locked, Count: int64(want.hidden)}}
+		}
+		if rows, gaps := read(locked); rows != kept || !slices.Equal(gaps, gap) {
+			t.Errorf("%s of the other: %d rows and gaps %+v, want %d and %+v", name, rows, gaps, kept, gap)
+		}
+		all, gaps, err := readers.Read(t.Context(), name, recordrelations.Request{})
+		if err != nil || len(all) != want.rows+kept || !slices.Equal(gaps, gap) {
+			t.Errorf("%s of both: %d rows, gaps %+v, err %v, want %d and %+v", name, len(all), gaps, err, want.rows+kept, gap)
+		}
+		if got, gaps, err := readers.Read(ended, name, recordrelations.Request{}); err == nil {
+			t.Errorf("%s of a canceled read answers %+v with gaps %+v", name, got, gaps)
+		}
+	}
+	// A read that goes on after the last number lacks nothing of what came before.
+	_, gaps, err := readers.Output(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 2}})
+	if err != nil || len(gaps) != 0 {
+		t.Errorf("output after the last number: gaps %+v, err %v", gaps, err)
 	}
 }
 

@@ -24,9 +24,9 @@ type TaskConfinement struct {
 	Refusals *int
 	// SettledProcesses counts processes the host ended with the job.
 	SettledProcesses int
-	// Unscreened says why the job's text could not be screened. Its text is
-	// left out then; what the host counted stands.
-	Unscreened error
+	// NetworkUnscreened and RefusalsUnscreened count what Network and Report
+	// leave out because its text could not be screened.
+	NetworkUnscreened, RefusalsUnscreened int
 }
 
 // Confinements reads the session's retained jobs. It fails only when ctx ends.
@@ -55,10 +55,7 @@ func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConf
 		task.Refusals, task.Report = refusals.Counted(), confinement.Report.WithSandboxRefusals(refusals)
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
 		if err := screen.confinement(ctx, &task); err != nil {
-			if ctx.Err() != nil {
-				return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
-			}
-			task.Unscreened, task.Network, task.Report.SandboxRefusals = err, nil, nil
+			return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
 		}
 		// Masking can make two rows name the same thing, so it comes first.
 		task.Network, task.Report.SandboxRefusals = foldNetwork(task.Network), foldRefusals(task.Report.SandboxRefusals)
@@ -116,20 +113,32 @@ type taskScreen struct {
 	scope     captureprojection.Scope
 }
 
+// confinement leaves out what it cannot screen. It fails only when ctx ends.
 func (s taskScreen) confinement(ctx context.Context, task *TaskConfinement) error {
-	for i := range task.Network {
-		host := &task.Network[i]
-		if err := s.text(ctx, "capture.process.network", &host.Host, &host.RequestMethod, &host.RequestPath, &host.DialError); err != nil {
-			return err
+	var failed error
+	shown := func(label string, values ...*string) bool {
+		err := s.text(ctx, label, values...)
+		failed = cmp.Or(failed, err)
+		return err == nil
+	}
+	network := task.Network[:0]
+	for _, host := range task.Network {
+		if shown("capture.process.network", &host.Host, &host.RequestMethod, &host.RequestPath, &host.DialError) {
+			network = append(network, host)
 		}
 	}
-	for i := range task.Report.SandboxRefusals {
-		refusal := &task.Report.SandboxRefusals[i]
-		if err := s.text(ctx, "capture.process.refusal", &refusal.Target, &refusal.Process, &refusal.Grant, &refusal.OwnSocketReference); err != nil {
-			return err
+	refusals := task.Report.SandboxRefusals[:0]
+	for _, refusal := range task.Report.SandboxRefusals {
+		if shown("capture.process.refusal", &refusal.Target, &refusal.Process, &refusal.Grant, &refusal.OwnSocketReference) {
+			refusals = append(refusals, refusal)
 		}
 	}
-	return nil
+	task.NetworkUnscreened, task.RefusalsUnscreened = len(task.Network)-len(network), len(task.Report.SandboxRefusals)-len(refusals)
+	task.Network, task.Report.SandboxRefusals = network, refusals
+	if failed != nil {
+		noteUnscreened(ctx, "confinement", task.TaskID, failed)
+	}
+	return ctx.Err()
 }
 
 func (s taskScreen) text(ctx context.Context, label string, values ...*string) error {

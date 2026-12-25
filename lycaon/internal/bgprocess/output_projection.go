@@ -30,6 +30,18 @@ type safeProjection struct {
 	retained []OutputChunk
 }
 
+// failure is why the window could not be screened.
+func (p safeProjection) failure() error {
+	switch {
+	case p.Screened:
+		return nil
+	case p.Limit != nil:
+		return p.Limit
+	default:
+		return captureprojection.ErrUnavailable
+	}
+}
+
 // projectWindow screens retained bytes together and drops masked tails.
 //
 // Callers hold proc.publishMu.
