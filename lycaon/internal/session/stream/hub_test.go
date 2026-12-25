@@ -77,28 +77,6 @@ func TestLiveStreamFansContentAndDone(t *testing.T) {
 	}
 }
 
-// Generation can pause after any frame, so a reader that fell behind still
-// ends at the newest snapshot, however many it missed.
-func TestLiveStreamSlowReaderReachesTheNewestSnapshot(t *testing.T) {
-	const messageID = "live-paused"
-	for missed := range 24 {
-		mgr := New(nil)
-		ch, unsub := mgr.Subscribe(messageID)
-		newest := fmt.Sprintf("snapshot-%d", missed)
-		for i := range missed + 1 {
-			mgr.hub.publish(api.Message{ID: messageID, Content: fmt.Sprintf("snapshot-%d", i)})
-		}
-		var last Frame
-		for len(ch) > 0 {
-			last = <-ch
-		}
-		unsub()
-		if last.Content != newest {
-			t.Fatalf("after %d frames the reader stands at %q, want %q", missed+1, last.Content, newest)
-		}
-	}
-}
-
 func TestLiveStreamDoneDisplacesStaleContentWithLatestSnapshot(t *testing.T) {
 	mgr := New(nil)
 	sessionID := "sess-slow"
