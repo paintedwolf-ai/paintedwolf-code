@@ -126,10 +126,10 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 						t.Errorf("shows the covered file = %v, the file beside it = %v, approvals = %d:\n%s",
 							strings.Contains(result, canaryToken), strings.Contains(result, besideToken), cards, result)
 					}
-					if !strings.Contains(result, string(policycode.CoveredFilesLeftOut)) {
+					if !strings.Contains(result, policycode.CoveredFilesLeftOut.String()) {
 						t.Errorf("does not say that something was left out:\n%s", result)
 					}
-					if history := strings.HasPrefix(read.covers, "git log"); history != strings.Contains(result, string(policycode.CoveredCommitsLeftOut)) {
+					if history := strings.HasPrefix(read.covers, "git log"); history != strings.Contains(result, policycode.CoveredCommitsLeftOut.String()) {
 						t.Errorf("says that commits were left out = %v, want %v:\n%s", !history, history, result)
 					}
 				})
