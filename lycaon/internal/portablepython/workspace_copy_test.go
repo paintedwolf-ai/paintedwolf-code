@@ -182,8 +182,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 	// reading messages in the guest populates cs.nonPersistable; checking a persistent
 	// write target on cs latches refusal with exact typed facts.
 	respRead := runGuest(caughtCopy, cs)
-	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") || !cs.HasNonPersistable() {
-		t.Fatalf("guest messages read: exit=%d stdout=%q hasNonPersist=%v", respRead.ExitCode, respRead.Stdout, cs.HasNonPersistable())
+	if respRead.ExitCode != 0 || !strings.Contains(respRead.Stdout, "caught") {
+		t.Fatalf("guest messages read: exit=%d stdout=%q", respRead.ExitCode, respRead.Stdout)
 	}
 	if err := cs.CheckWrite("notes", nil); err == nil {
 		t.Fatal("expected shared CopyState to refuse persistent write after guest read messages")

@@ -19,7 +19,6 @@ func (s *Composition) HandlePersistWorkflow(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	s.SessionView.HydrateSessionWorkspace(r.Context(), sess)
 	var req wire.PersistWorkflowRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)

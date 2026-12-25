@@ -202,22 +202,11 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 }
 
 // DirectRecordQuery returns an executable read-only sqlite3 query that projects
-// the relation's unmodified identity and content columns against the records
-// database, or "" if the relation requires table-valued function arguments or
-// lives in a root database that needs an explicit typed database operand.
-func DirectRecordQuery(rel recordrelations.Relation) string {
-	if rel.Database != recordrelations.RecordsDatabase {
-		return ""
-	}
-	return DirectRecordQueryForDatabase(rel, recordrelations.RecordsDatabase, "$db/records.db")
-}
-
-// DirectRecordQueryForDatabase returns an executable read-only sqlite3 query
-// targeting dbOperand for rel when dbKind matches rel.Database, or "" if rel
-// cannot be addressed by that database or requires table-valued function arguments.
-func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrelations.Database, dbOperand string) string {
-	dbOperand = strings.TrimSpace(dbOperand)
-	if rel.Name == "" || dbOperand == "" || rel.Database != dbKind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
+// the relation's unmodified identity and content columns against the database
+// of the given kind, or "" if rel lives in another kind or needs function
+// arguments. operand is the quoted command word for that database.
+func DirectRecordQuery(rel recordrelations.Relation, kind recordrelations.Database, operand string) string {
+	if rel.Name == "" || operand == "" || rel.Database != kind || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
 		return ""
 	}
 	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))
@@ -244,7 +233,7 @@ func DirectRecordQueryForDatabase(rel recordrelations.Relation, dbKind recordrel
 		}
 		q += " WHERE " + strings.Join(preds, " AND ")
 	}
-	return `sqlite3 -readonly "` + dbOperand + `" "` + q + `"`
+	return "sqlite3 -readonly " + operand + ` "` + q + `"`
 }
 
 func newUncreditedRead(rel recordrelations.Relation, reason string) UncreditedRecordRead {
@@ -252,7 +241,6 @@ func newUncreditedRead(rel recordrelations.Relation, reason string) UncreditedRe
 		Relation:     string(rel.Name),
 		EvidenceKind: string(rel.Evidence.Kind),
 		Reason:       reason,
-		DirectQuery:  DirectRecordQuery(rel),
 	}
 }
 

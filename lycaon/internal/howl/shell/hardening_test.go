@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -132,64 +133,20 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 		},
 	}))
 
-	// Route 2: saved_view driving an actual saved view created on a real root
-	// workspace database and evaluated through OpenReader.
+	// Python guests and saved views both run through OpenReader.
+	testutil.FailErr(t, "register python route", reg.Register(hardeningtest.Route{
+		ID: hardening.RoutePython,
+		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
+			h := graphHost(t)
+			return readerConnection(ctx, hardening.RoutePython, recordsPath, hardeningBroker{recordsHost{h}}, h, "SELECT 19", "19\n")
+		},
+	}))
 	testutil.FailErr(t, "register saved_view route", reg.Register(hardeningtest.Route{
 		ID: hardening.RouteSavedView,
 		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
 			h := graphHost(t)
 			invoke(t, h, "seed-saved-view", 0, "", mainPath, "CREATE VIEW saved_calls AS SELECT caller FROM calls")
-			r, err := OpenReader(ctx, Invocation{
-				Args:        []string{mainPath},
-				Broker:      h,
-				Budget:      h,
-				OperationID: "hardening-saved-view",
-			})
-			if err != nil {
-				return nil, err
-			}
-			var lastStmt string
-			return &hardeningtest.LiveConnection{
-				Route:         hardening.RouteSavedView,
-				RawConn:       r.s.store.c,
-				KnownGoodSQL:  "SELECT caller FROM saved_calls",
-				WantKnownGood: "x\n",
-				Eval: func(_ context.Context, statement string) (string, error) {
-					lastStmt = statement
-					r.s.statements = 0
-					c, err := r.Execute(statement, Parameters{})
-					if err != nil {
-						return "", err
-					}
-					defer func() { _ = c.Close() }()
-					var buf strings.Builder
-					for {
-						row, err := c.Next()
-						if err != nil {
-							return buf.String(), err
-						}
-						if row == nil {
-							break
-						}
-						parts := make([]string, len(row))
-						for i, v := range row {
-							parts[i] = fmt.Sprint(v)
-						}
-						buf.WriteString(strings.Join(parts, "|"))
-						buf.WriteByte('\n')
-					}
-					return buf.String(), nil
-				},
-				VerifyAdmission: verifyAdmissionError,
-				VerifyFileRefusal: func(err error) error {
-					if isAttachStatement(lastStmt) && Kind(err) == AttachRefused {
-						return nil
-					}
-					return verifyFileRefusalError(err)
-				},
-				VerifyMissing: func(err error) error { return verifyNoReaderOrMissing(lastStmt, err) },
-				Close:         r.Close,
-			}, nil
+			return readerConnection(ctx, hardening.RouteSavedView, mainPath, h, h, "SELECT caller FROM saved_calls", "x\n")
 		},
 	}))
 
@@ -203,4 +160,52 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readerConnection(ctx context.Context, route hardening.RouteID, path string, broker Broker, budget relation.Budget, good, want string) (*hardeningtest.LiveConnection, error) {
+	r, err := OpenReader(ctx, Invocation{Args: []string{path}, Broker: broker, Budget: budget, OperationID: "hardening-" + string(route)})
+	if err != nil {
+		return nil, err
+	}
+	var lastStmt string
+	return &hardeningtest.LiveConnection{
+		Route:         route,
+		RawConn:       r.s.store.c,
+		KnownGoodSQL:  good,
+		WantKnownGood: want,
+		Eval: func(_ context.Context, statement string) (string, error) {
+			lastStmt = statement
+			r.s.statements = 0
+			c, err := r.Execute(statement, Parameters{})
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = c.Close() }()
+			var buf strings.Builder
+			for {
+				row, err := c.Next()
+				if err != nil {
+					return buf.String(), err
+				}
+				if row == nil {
+					return buf.String(), nil
+				}
+				parts := make([]string, len(row))
+				for i, v := range row {
+					parts[i] = fmt.Sprint(v)
+				}
+				buf.WriteString(strings.Join(parts, "|"))
+				buf.WriteByte('\n')
+			}
+		},
+		VerifyAdmission: verifyAdmissionError,
+		VerifyFileRefusal: func(err error) error {
+			if isAttachStatement(lastStmt) && Kind(err) == AttachRefused {
+				return nil
+			}
+			return verifyFileRefusalError(err)
+		},
+		VerifyMissing: func(err error) error { return verifyNoReaderOrMissing(lastStmt, err) },
+		Close:         r.Close,
+	}, nil
 }

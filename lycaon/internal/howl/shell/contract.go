@@ -24,16 +24,6 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
-	// ValidateRequests optionally validates and reserves staged host requests
-	// before SQLite commits, causing no visible host effect on failure.
-	ValidateRequests func(context.Context, []HostRequest) error
-	// ApplyRequests durably settles host-owned requests after their owning SQL
-	// transaction commits. Staging or committing host requests without an owner
-	// fails closed.
-	ApplyRequests func(context.Context, []HostRequest) error
-	// IsMintedID reports whether id is a genuinely host-minted identifier for
-	// (table, column). When nil, minted-ID columns default to protected.
-	IsMintedID func(table, column, id string) bool
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
@@ -111,7 +101,6 @@ type UncreditedRecordRead struct {
 	Relation     string
 	EvidenceKind string
 	Reason       string
-	DirectQuery  string
 }
 
 // StatementResult holds one completed statement's typed identity, status,

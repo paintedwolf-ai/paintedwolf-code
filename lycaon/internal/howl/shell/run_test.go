@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func invoke(t *testing.T, h *testHost, id string, status int, want string, args ...string) Result {
@@ -106,6 +107,21 @@ func TestBatchInput(t *testing.T) {
 		t.Fatalf("result: %+v %q %v", r, out.String(), err)
 	}
 }
+
+// Each text ends where the shell looks one byte ahead. The input reports an
+// error there, once, and then its end. The error is passed on and nothing runs.
+func TestBrokenInputRunsNothing(t *testing.T) {
+	for _, text := range []string{"SELECT 'a'", "SELECT 1 /* note *", "SELECT 1 /", "SELECT 1 -"} {
+		h := graphHost(t)
+		var out strings.Builder
+		in := iotest.TimeoutReader(strings.NewReader(text))
+		_, err := Run(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h, Stdout: &out, Stderr: io.Discard, Stdin: in})
+		if !errors.Is(err, iotest.ErrTimeout) || out.Len() != 0 {
+			t.Errorf("%q: %q %v", text, out.String(), err)
+		}
+	}
+}
+
 func TestScriptBoundaries(t *testing.T) {
 	h := graphHost(t)
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "adversarial", Stdout: io.Discard, Stderr: io.Discard}, mainPath, false)

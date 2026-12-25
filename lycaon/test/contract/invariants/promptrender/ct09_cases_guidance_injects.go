@@ -595,6 +595,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
+		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
 	}
 	return []guidanceCase{{
@@ -605,6 +606,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
 				RequiresIsolation: knobValue[int](knobs, set, "isolation") == 0,
 				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
+				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"

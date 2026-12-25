@@ -23,13 +23,13 @@ type askGroup struct {
 	rels  []recordrelations.Name
 }
 
-func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
+func (d *askDemand) add(records *recordsql.Module, policy admit.Policy, p *admit.Plan) {
 	for obj := range p.Reads {
 		reach := records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
 			continue
 		}
-		meta, ok := recordrelations.Lookup(obj.Name)
+		meta, ok := policy.Record(obj.DB, obj.Name)
 		if !ok || !reach.NeedsApproval(meta.Kind) {
 			continue
 		}
@@ -95,16 +95,6 @@ func (s *session) askAhead(ctx context.Context, text string, toks []string) erro
 	return f.ask.request(ctx)
 }
 
-// askPlan requests the approvals of one compiled statement.
-func (s *session) askPlan(ctx context.Context, p *admit.Plan) error {
-	if !s.store.autocommit() {
-		return nil
-	}
-	var ask askDemand
-	ask.add(s.records, p)
-	return ask.request(ctx)
-}
-
 // requireApproval refuses a read that nobody approved, without asking: the
 // statement's time is running and a transaction may be open.
 func (s *session) requireApproval(p *admit.Plan) error {
@@ -113,7 +103,7 @@ func (s *session) requireApproval(p *admit.Plan) error {
 		absent = recordrelations.ApprovalInTransaction
 	}
 	var ask askDemand
-	ask.add(s.records, p)
+	ask.add(s.records, s.store.policy, p)
 	for _, reach := range ask.order {
 		g := ask.groups[reach]
 		if err := reach.RequireApproval(g.kinds[0], g.rels[0], absent); err != nil {
@@ -191,7 +181,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	}
 	var p *admit.Plan
 	err = sqlconn.Meter(ctx, f.s.store.c, sqlconn.StatementDeadline, func(context.Context) (err error) {
-		p, err = f.s.compile(text, toks)
+		p, err = f.s.store.policy.Compile(ctx, f.s.store.c, text, toks)
 		return err
 	})
 	if ctx.Err() != nil {
@@ -200,7 +190,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 	if err != nil {
 		return errPreflightStop
 	}
-	f.ask.add(f.s.records, p)
+	f.ask.add(f.s.records, f.s.store.policy, p)
 	return nil
 }
 

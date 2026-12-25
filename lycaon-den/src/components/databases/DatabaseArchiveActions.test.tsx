@@ -71,7 +71,7 @@ it("waits for an accepted native save grant before fetching and publishing exact
     expect(review).toHaveBeenCalledTimes(1);
     invoke.mockResolvedValueOnce({ path: "/chosen", grant: "only-once" });
     await click("Approve export");
-    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("save_bytes", { grant: "only-once", bytes: [0, 1, 255] }));
+    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("save_bytes", new Uint8Array([0, 1, 255]), { headers: { "x-save-grant": "only-once" } }));
     expect(review).toHaveBeenLastCalledWith(session, {
       ...review.mock.calls[0]?.[1], mode: "apply", digest: "d".repeat(64),
     });

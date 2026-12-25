@@ -23,9 +23,10 @@ type SiblingNoteDeliveryRecorder interface {
 	CommitSiblingNotes(context.Context, string, string, int64, []inject.SiblingNote) error
 }
 
-// PeerReservationSource returns active handoff_reserve holds from sibling workers.
+// PeerReservationSource returns the paths sibling workers hold in folders that
+// this worker works in.
 type PeerReservationSource interface {
-	PeerReservations(ctx context.Context, childSessionID string) []inject.ReservedPath
+	PeerReservations(ctx context.Context, childSessionID string) ([]inject.ReservedPath, error)
 }
 
 // FilterChecklistDedup drops L3 checklist lines that duplicate the persona's process steps.
