@@ -228,6 +228,9 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if b.workerRuntime != nil {
 		b.server.Server.Admin.Project.Sandboxes.SettleWorker = b.workerRuntime.SandboxSettler()
 		b.server.Server.Admin.Project.Sandboxes.LaneRoots = b.workerRuntime.LaneRoots
+		b.sessions.Manager.Workers.Summaries.SetProgramsLeft(func(task *wire.WorkerTask) bool {
+			return b.workerRuntime.Workspace.ProgramsLeft(task.ID, task.WorkspaceRoot)
+		})
 		if err := b.registerRecovery(bootrecovery.Entry{
 			Name: "worker-views", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 			Run: b.workerRuntime.RecoverWorkerViews,

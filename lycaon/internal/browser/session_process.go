@@ -2,7 +2,9 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
@@ -32,7 +34,14 @@ func launchBrowserProcess(ctx context.Context, l *launcher.Launcher, chromePath 
 		return "", nil, err
 	}
 	exit := make(chan struct{})
-	go func() { _ = group.Wait(); cleanup(); close(exit) }()
+	go func() {
+		// Whoever closes a browser has nobody to tell; its own exit status says nothing.
+		if err := group.Wait(); errors.Is(err, execpkg.ErrStopIncomplete) {
+			slog.WarnContext(ctx, "the managed browser did not end completely", "component", "browser", "err", err)
+		}
+		cleanup()
+		close(exit)
+	}()
 	stop := func() { group.Stop(); <-exit }
 	url, err := waitParserURL(ctx, parser, exit)
 	if err != nil {

@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/workcount"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 const (
@@ -92,17 +94,22 @@ var refusalWatch = &refusalWatchT{
 // before the stream is live report an incomplete witness; a host that cannot
 // read the reports gives every action an unavailable one. Where each launch's
 // supervisor reports instead, the watch is live at once.
-func StartRefusalWatch(ctx context.Context, stateRoot string, track ProcessTracker) {
+func StartRefusalWatch(ctx context.Context, stateRoot string, custody ProcessCustody) {
 	if supervisedRefusalReports() {
 		refusalWatch.startSupervised()
 		return
 	}
-	refusalWatch.start(ctx, newRefusalSource(stateRoot, track))
+	refusalWatch.start(ctx, newRefusalSource(stateRoot, custody))
 }
 
-// ProcessTracker registers a child that must not outlive the engine, even when
-// the engine dies outright; the returned func forgets it once it has exited.
-type ProcessTracker func(pid int) (forget func())
+// ProcessCustody is what the executor does for a child of the watch.
+type ProcessCustody struct {
+	// Track registers a child that must not outlive the engine, even when the
+	// engine dies outright; the returned func forgets it once it has exited.
+	Track func(pid int) (forget func())
+	// End ends a child of an earlier engine and fails unless it has ended.
+	End func(osprocess.Incarnation) error
+}
 
 // startSupervised marks the watch live for launch-reported refusals.
 func (w *refusalWatchT) startSupervised() {

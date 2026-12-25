@@ -98,7 +98,8 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 				Cwd:       proc.Cwd,
 			})
 		}
-		if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason); err != nil {
+		err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, m.projectSessionIDs(ctx, projectID), detachedPath, handles, stopReason)
+		if err := settledStop(ctx, projectID, err); err != nil {
 			return err
 		}
 	}

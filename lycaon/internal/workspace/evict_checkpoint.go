@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -78,22 +77,14 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	if err != nil {
 		return nil, err
 	}
-	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
-	lifecycle.Lock()
-	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseUse()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
-	}
-	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
-	if err != nil {
-		return nil, err
-	}
-	return rep, removeEvictedTree(ctx, branchRoot)
+	var report *recovery.EvictionReport
+	err = evictUnusedBranch(ctx, branchRoot, func() (err error) {
+		if report, err = coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir); err != nil {
+			return err
+		}
+		return removeEvictedTree(ctx, branchRoot)
+	})
+	return report, err
 }
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and

@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -64,6 +65,30 @@ type processRuntimeState struct {
 	completedPersonWait *time.Duration
 	exitObservation     *ExitObservation
 	programStopCode     string
+	// stopLeft is what a stop of the job could not end.
+	stopLeft error
+}
+
+// noteStopLocked keeps what a stop of the job reported as incomplete, and for its
+// session longer than the job itself.
+func (r *processTable) noteStopLocked(p *Process, err error) {
+	if !errors.Is(err, exec.ErrStopIncomplete) {
+		return
+	}
+	p.stopLeft = err
+	if r.leftPrograms == nil {
+		r.leftPrograms = make(map[string]bool)
+	}
+	r.leftPrograms[p.SessionID] = true
+}
+
+func (p *Process) settledLocked() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Process) livenessLocked() api.JobLiveness {

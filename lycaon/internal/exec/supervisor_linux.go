@@ -6,17 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
@@ -29,36 +30,86 @@ var supervisorStarts sync.Map // *exec.Cmd -> *os.File
 // before it reports launch; tests hold that window open.
 var beforeSupervisorSignals = func() {}
 
+// supervisorLaunchResult is a supervisor's first report, made when it launched
+// its target or failed to.
 type supervisorLaunchResult struct {
 	Errno int `json:"errno"`
 	PID   int `json:"pid,omitempty"`
 }
 
-// supervisorStart is the parent's view of one supervisor's startup report.
+// supervisorEndResult is a supervisor's last report. Left says what it could not
+// end of its command, Programs who that is.
+type supervisorEndResult struct {
+	Left     string                  `json:"left,omitempty"`
+	Programs []osprocess.Incarnation `json:"programs,omitempty"`
+}
+
+// supervisorStart is the parent's view of one supervisor's reports.
 type supervisorStart struct {
 	read, write *os.File
-	target      string
+	// lifetime is the engine's end of the pipe that tells a supervisor when the
+	// engine is gone. A byte on it says that its report has arrived.
+	lifetime *os.File
+	// watched is the supervisor's end of it.
+	watched *os.File
+	target  string
 }
 
 // supervisorLaunch reads a supervised start's report: the supervisor's PID in
-// its execution namespace, or the target's launch failure. An unsupervised
-// command reports neither.
-func supervisorLaunch(cmd *exec.Cmd) (int, error) {
+// its execution namespace, or the target's launch failure. Once a target may
+// run, end reads what the supervisor left of it, and blocks until the supervisor
+// has said so or is gone. The pipes are closed once the last report is in, whether
+// or not anybody asks for it. An unsupervised command reports nothing.
+func supervisorLaunch(cmd *exec.Cmd) (served int, end func() error, err error) {
 	value, ok := supervisorStarts.LoadAndDelete(cmd)
 	if !ok {
-		return 0, nil
+		return 0, nil, nil
 	}
 	start := value.(supervisorStart)
-	defer func() { _ = start.read.Close() }()
-	_ = start.write.Close()
+	_, _ = start.write.Close(), start.watched.Close()
+	reports := json.NewDecoder(start.read)
 	var result supervisorLaunchResult
-	if err := json.NewDecoder(start.read).Decode(&result); err != nil {
-		return 0, fmt.Errorf("command supervisor startup: %w", err)
+	if err = reports.Decode(&result); err != nil {
+		err = fmt.Errorf("command supervisor startup: %w", err)
+	} else if result.Errno != 0 {
+		start.close()
+		return 0, nil, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
 	}
-	if result.Errno != 0 {
-		return 0, &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
+	left := make(chan error, 1)
+	go func() { left <- start.takeEnd(cmd, reports) }()
+	return max(result.PID, 0), func() error { return <-left }, err
+}
+
+// takeEnd awaits the supervisor's last report. The companion learns the programs
+// that it names before the supervisor may go, so that somebody always knows them.
+func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
+	defer s.close()
+	left := supervisorLeft(reports)
+	if left == nil {
+		return nil
 	}
-	return max(result.PID, 0), nil
+	if cmd.Process != nil {
+		trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
+	}
+	_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
+	return left
+}
+
+func (s supervisorStart) close() {
+	for _, file := range []*os.File{s.read, s.write, s.watched, s.lifetime} {
+		_ = file.Close()
+	}
+}
+
+func supervisorLeft(reports *json.Decoder) error {
+	var result supervisorEndResult
+	if err := reports.Decode(&result); err != nil {
+		return fmt.Errorf("the command supervisor ended without a report: %w", err)
+	}
+	if result.Left != "" {
+		return &unended{cause: errors.New(result.Left), programs: result.Programs}
+	}
+	return nil
 }
 
 func init() {
@@ -97,7 +148,8 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	}
 	resolveRelayedProgram(cmd, protectedState())
 	cmd.ExtraFiles = append(cmd.ExtraFiles, read, statusWrite)
-	supervisorStarts.Store(cmd, supervisorStart{read: statusRead, write: statusWrite, target: cmd.Path})
+	start := supervisorStart{read: statusRead, write: statusWrite, lifetime: write, watched: read, target: cmd.Path}
+	supervisorStarts.Store(cmd, start)
 	cmd.Args = append([]string{self, supervisorCommand, layout, string(priority), cmd.Path}, cmd.Args...)
 	cmd.Path = self
 	// Under the protected launch nothing the engine starts executes inside
@@ -105,20 +157,16 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	// generation and the administrator's executables: every supervisor,
 	// a confinement helper's included, starts through the broker.
 	if err := relayThroughBroker(cmd); err != nil {
-		_ = read.Close()
-		_ = write.Close()
-		_ = statusRead.Close()
-		_ = statusWrite.Close()
+		start.close()
 		supervisorStarts.Delete(cmd)
 		cleanup()
 		return nil, nil, err
 	}
 	return cmd, func() {
-		_ = read.Close()
-		_ = write.Close()
-		_ = statusRead.Close()
-		_ = statusWrite.Close()
-		supervisorStarts.Delete(cmd)
+		if _, unread := supervisorStarts.LoadAndDelete(cmd); unread {
+			start.close()
+		}
+		_ = start.lifetime.Close() // a supervisor that still runs learns that nobody hears it
 		cleanup()
 	}, nil
 }
@@ -126,11 +174,21 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 // commandSupervisor reports a supervised command: its supervisor, or the
 // broker relay standing in for a supervisor started outside the protected
 // namespace, which forwards the same signals.
-func commandSupervisor(cmd *exec.Cmd) bool {
-	if cmd == nil || len(cmd.Args) < 2 {
-		return false
+func commandSupervisor(cmd *exec.Cmd) bool { return cmd != nil && supervisorArguments(cmd.Args) }
+
+func supervisorArguments(args []string) bool {
+	return len(args) > 1 && args[1] == supervisorCommand ||
+		len(args) > 2 && args[1] == relayCommand && args[2] == supervisorCommand
+}
+
+// runsSupervisor reports that inc is a command supervisor by the arguments it was
+// started with, which no program below it can change.
+func runsSupervisor(inc osprocess.Incarnation) (bool, error) {
+	arguments, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", inc.PID))
+	if !inc.Phase().MayRun() {
+		return false, nil
 	}
-	return cmd.Args[1] == supervisorCommand || cmd.Args[1] == relayCommand && len(cmd.Args) > 2 && cmd.Args[2] == supervisorCommand
+	return err == nil && supervisorArguments(strings.Split(string(arguments), "\x00")), err
 }
 
 func signalSupervisor(pid int, start int64, hard bool) bool {
@@ -138,7 +196,7 @@ func signalSupervisor(pid int, start int64, hard bool) bool {
 	if hard {
 		sig = syscall.SIGUSR2
 	}
-	return osprocess.Signal(osprocess.Incarnation{PID: pid, Start: start}, sig) == nil
+	return procsignal.Signal(osprocess.Incarnation{PID: pid, Start: start}, sig) == nil
 }
 
 // supervisorTarget is the command the parent asked the supervisor to start.
@@ -201,26 +259,37 @@ func launchFailure(err error) supervisorLaunchResult {
 
 // reportLaunch answers supervisorLaunch with the target's launch errno
 // and the supervisor's own PID in its execution namespace.
-func reportLaunch(status io.WriteCloser, started error) error {
+func reportLaunch(reports *json.Encoder, started error) error {
 	launch := supervisorLaunchResult{PID: os.Getpid()}
 	if started != nil {
 		launch = launchFailure(started)
 	}
-	err := json.NewEncoder(status).Encode(launch)
-	return errors.Join(err, status.Close())
+	return reports.Encode(launch)
 }
 
-// awaitEngineLoss closes the returned channel once the engine's end of the
-// lifetime pipe closes, which also happens when the engine dies.
-func awaitEngineLoss(monitor *os.File) <-chan struct{} {
-	gone := make(chan struct{})
+// reportEnd tells the engine what is left of the command.
+func reportEnd(reports *json.Encoder, left error) {
+	var result supervisorEndResult
+	if left != nil {
+		result.Left, result.Programs = left.Error(), leftPrograms(left)
+	}
+	_ = reports.Encode(result) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
+}
+
+// watchEngine closes taken once the engine says that it has the last report, and
+// gone once its end of the lifetime pipe closes, as it does when the engine dies.
+func watchEngine(monitor *os.File) (taken, gone <-chan struct{}) {
+	received, lost := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer func() { _ = monitor.Close() }()
 		var b [1]byte
-		_, _ = monitor.Read(b[:])
-		_ = monitor.Close()
-		close(gone)
+		if n, _ := monitor.Read(b[:]); n > 0 {
+			close(received)
+			return
+		}
+		close(lost)
 	}()
-	return gone
+	return received, lost
 }
 
 func notifySupervisorSignals(events chan<- os.Signal, terminal bool) func() {
@@ -262,10 +331,11 @@ func runCommandSupervisor(args []string) int {
 	// Exec cleared close-on-exec on the supervisor's own pipes; keep them from the target.
 	syscall.CloseOnExec(lifetime)
 	syscall.CloseOnExec(status)
-	gone := awaitEngineLoss(os.NewFile(uintptr(lifetime), "engine-lifetime"))
+	taken, gone := watchEngine(os.NewFile(uintptr(lifetime), "engine-lifetime"))
 	cmd := target.command()
 	started := startSupervisorTarget(cmd, target.priority)
-	reported := reportLaunch(os.NewFile(uintptr(status), "command-startup"), started)
+	reports := json.NewEncoder(os.NewFile(uintptr(status), "supervisor-reports"))
+	reported := reportLaunch(reports, started)
 	if started != nil {
 		return 127
 	}
@@ -280,10 +350,19 @@ func runCommandSupervisor(args []string) int {
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
-	code, sig := supervisorExit(supervision{
-		root: os.Getpid(), finished: finished, events: events, gone: gone,
-		grace: TerminateGrace, reap: reapAdoptedChildren,
-	}.settle())
+	result, left := supervision{
+		root: os.Getpid(), primary: cmd.Process.Pid, finished: finished, events: events, gone: gone,
+		grace: TerminateGrace, ops: treeOps(),
+	}.settle()
+	reportEnd(reports, left)
+	if left != nil {
+		select {
+		case <-taken:
+		case <-gone:
+			reapChildren(0) // nobody else knows them, as in settle
+		}
+	}
+	code, sig := supervisorExit(result)
 	if sig != 0 {
 		exitWithSignal(sig)
 	}
@@ -326,15 +405,8 @@ func startSupervisorTarget(cmd *exec.Cmd, priority ProcessPriority) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if priority == ProcessPriorityBelowNormal {
-		tid := unix.Gettid()
-		nice, err := processNice(tid)
-		if err != nil {
+		if err := osprocess.RaiseNice(unix.Gettid(), DefaultBelowNormalNice); err != nil {
 			return err
-		}
-		if nice < DefaultBelowNormalNice {
-			if err := syscall.Setpriority(syscall.PRIO_PROCESS, tid, DefaultBelowNormalNice); err != nil {
-				return err
-			}
 		}
 	}
 	return cmd.Start()

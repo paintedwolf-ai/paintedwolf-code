@@ -2,11 +2,13 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // ProcessGroup retains the executor's actual supervisor, native Wait, and tree
@@ -14,6 +16,7 @@ import (
 type ProcessGroup struct {
 	command  *exec.Cmd
 	guard    runGuard
+	record   func(osprocess.Incarnation) error
 	cleanup  func()
 	waitOnce sync.Once
 	done     chan struct{}
@@ -25,13 +28,15 @@ type ProcessGroup struct {
 // StartInOwnGroup registers a prepared invocation's existing tree owner before
 // the helper releases payload execution. The caller retains its input cleanup.
 func StartInOwnGroup(ctx context.Context, cmd *exec.Cmd) (*ProcessGroup, error) {
-	if _, err := claimPrepared(cmd); err != nil {
+	state, err := claimPrepared(cmd)
+	if err != nil {
 		return nil, err
 	}
 	group, err := prepareProcessGroup(cmd)
 	if err != nil {
 		return nil, err
 	}
+	group.record = state.record
 	if err := confine.ValidateProcessInputs(ctx, group.command); err != nil {
 		return nil, group.release(err)
 	}
@@ -49,6 +54,24 @@ func prepareProcessGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
 	if err != nil {
 		return nil, err
 	}
+	return guardProcessGroup(cmd, cleanup)
+}
+
+// StartHostGroup starts a program of the host's own tools in a group that ends
+// every program it leaves behind. cmd runs as it is, without a supervisor, so that
+// the caller can measure exactly its processes.
+func StartHostGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
+	group, err := guardProcessGroup(cmd, func() {})
+	if err != nil {
+		return nil, err
+	}
+	if err := group.start(); err != nil {
+		return nil, err
+	}
+	return group, nil
+}
+
+func guardProcessGroup(cmd *exec.Cmd, cleanup func()) (*ProcessGroup, error) {
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	if err != nil {
 		cleanup()
@@ -62,7 +85,7 @@ func prepareProcessGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
 }
 
 func (g *ProcessGroup) release(err error) error {
-	g.guard.release()
+	err = errors.Join(err, g.guard.release())
 	g.cleanup()
 	return err
 }
@@ -77,7 +100,7 @@ func (g *ProcessGroup) start() error {
 	if err := g.command.Start(); err != nil {
 		return g.release(err)
 	}
-	if err := g.guard.onStarted(g.command); err != nil {
+	if err := g.guard.onStarted(g.command, g.record); err != nil {
 		return g.abort(err)
 	}
 	return nil
@@ -103,7 +126,9 @@ func (g *ProcessGroup) Wait() error {
 		g.mu.Lock()
 		g.settled = true
 		g.guard.kill(g.command)
-		g.guard.release()
+		if left := g.guard.release(); left != nil {
+			g.waitErr = errors.Join(g.waitErr, left)
+		}
 		g.cleanup()
 		g.mu.Unlock()
 		close(g.done)

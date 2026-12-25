@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 const publishOperation = "publish_checkpoint"
@@ -213,27 +214,21 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 	return nil
 }
 
-// BranchProcessRecorder returns the launch hook naming each process started in branchRoot's mounted
-// view. The view is looked up at each start because recovery can rebuild it on another adapter.
-func BranchProcessRecorder(branchRoot string) func(pid int) error {
+// BranchProcessRecorder returns the launch hook naming each process started in branchRoot, so that
+// the folder stays until it has ended: in the recovery record of a mounted view, else in the branch's
+// metadata. The view is looked up at each start because recovery can rebuild it on another adapter.
+func BranchProcessRecorder(branchRoot string) func(osprocess.Incarnation) error {
 	clean := filepath.Clean(branchRoot)
-	return func(pid int) error {
-		raw, ok := sharedBranchViews.Load(clean)
-		if !ok {
-			return nil
-		}
-		st := raw.(branchViewState)
+	return func(first osprocess.Incarnation) error {
+		raw, _ := sharedBranchViews.Load(clean)
+		st, _ := raw.(branchViewState)
 		if st.selection.Facts.PreparationKind != adapter.PreparationMounted || len(st.views) == 0 || st.views[0] == nil {
-			return nil
+			return recordBranchWriter(clean, adapter.IdentityOf(first))
 		}
 		if st.writers == nil {
 			return fmt.Errorf("mounted view of %s has no recovery record for its writers", clean)
 		}
-		identity, err := adapter.CurrentProcessIdentity(pid)
-		if err != nil {
-			return err
-		}
-		return st.writers.RecordWorkerProcess(jobIDForBranch(clean), st.views[0].ViewID, identity)
+		return st.writers.RecordWorkerProcess(jobIDForBranch(clean), st.views[0].ViewID, adapter.IdentityOf(first))
 	}
 }
 

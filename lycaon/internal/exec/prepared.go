@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/installbinding"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
@@ -20,7 +21,7 @@ type preparedLifecycle struct {
 	started, closed bool
 	cleanup         func()
 	untrack         func()
-	record          func(pid int) error
+	record          func(osprocess.Incarnation) error
 	executablePath  string
 	kind            LaunchKind
 	launchMark      sandboxmark.Launch
@@ -288,10 +289,8 @@ func StartPreparedWith(ctx context.Context, cmd *exec.Cmd, start func() error, r
 	if closed || untrack == nil {
 		return fail(fmt.Errorf("native process ownership unavailable or already released"))
 	}
-	if state.record != nil {
-		if err := state.record(cmd.Process.Pid); err != nil {
-			return fail(err)
-		}
+	if err := recordStarted(cmd, state.record); err != nil {
+		return fail(err)
 	}
 	if err := confine.ConfirmProcessLaunch(ctx, cmd); err != nil {
 		return fail(fmt.Errorf("native launch handoff: %w", err))

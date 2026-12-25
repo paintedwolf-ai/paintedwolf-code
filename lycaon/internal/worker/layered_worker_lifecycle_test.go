@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -503,6 +504,7 @@ func openFixtureRecovery(t *testing.T, branches string) *recovery.Coordinator {
 	testutil.FailErr(t, "open checkpoint store", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: root, CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
+		ProcessCtrl: recovery.RecordedProcessController{}, MountReconciler: recovery.ConnectionReconciler{},
 	})
 	testutil.FailErr(t, "open coordinator", err)
 	return coordinator
@@ -519,6 +521,27 @@ func fixtureMountedSelector() *adapter.Selector {
 	selector.BudgetFor = adaptertest.ZeroBudget
 	selector.RequireConfinement, selector.Confinement = true, fixtureConfinement{}
 	return selector
+}
+
+// skipWithoutMount turns on confinement, which a mounted view requires, and skips on a host with no
+// way to mount a view. Any other failure to mount is left for the test to report.
+func skipWithoutMount(t *testing.T, selector *adapter.Selector) {
+	t.Helper()
+	admissiontest.Enable(t)
+	testutil.RequireConfinement(t, confine.Available())
+	_, err := selector.Choose(t.Context(), adapter.ChooseRequest{
+		Probe:  adapter.ProbeConfig{RuntimeDir: t.TempDir()},
+		Grants: []adapter.RootGrant{{RootID: "probe", Label: "probe", SourcePath: t.TempDir(), IsPrimary: true}},
+	})
+	var adapterErr *adapter.AdapterError
+	if !errors.As(err, &adapterErr) {
+		return
+	}
+	switch adapterErr.ReasonCode {
+	case adapter.ReasonFUSEDeviceUnavailable, adapter.ReasonFUSEHelperUnavailable, adapter.ReasonUnsupportedPlatform:
+		t.Skipf("this host cannot mount a view: %s", adapterErr.ReasonCode)
+	default:
+	}
 }
 
 func requireMountedView(t *testing.T, views *adapter.ActiveViewRegistry, root string) *adapter.PreparedView {
@@ -601,6 +624,16 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 	}
 }
 
+// startedAs identifies a started command, which stays in the table until it is waited for.
+func startedAs(t *testing.T, cmd *osexec.Cmd) osprocess.Incarnation {
+	t.Helper()
+	inc, known := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !known {
+		t.Fatalf("process %d has no identity", cmd.Process.Pid)
+	}
+	return inc
+}
+
 // Fixture evidence: the view has no kernel mount, but the process and its settlement are real.
 func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, fixtureMountedSelector())
@@ -611,7 +644,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	go func() { waited <- writer.Wait() }()
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
-	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
+	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, writer)))
 	coordinator := openFixtureRecovery(t, fixture.branches)
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
@@ -636,7 +669,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 	for range 3 {
 		ended := osexec.Command("/usr/bin/true")
 		testutil.FailErr(t, "start", ended.Start())
-		testutil.FailErr(t, "record", record(ended.Process.Pid))
+		testutil.FailErr(t, "record", record(startedAs(t, ended)))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
 	identity, _, err := openFixtureRecovery(t, fixture.branches).LoadMountIdentity(task.ID, task.ID)

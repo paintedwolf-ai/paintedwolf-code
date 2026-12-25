@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -168,7 +169,11 @@ func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 	if out.Source.RecordViewProcess == nil {
 		t.Fatal("a write worker's launches record nothing")
 	}
-	testutil.FailErr(t, "a branch with no mounted view has nothing to record", out.Source.RecordViewProcess(os.Getpid()))
+	self, known := osprocess.IncarnationOf(os.Getpid())
+	if !known {
+		t.Fatal("this process has no identity")
+	}
+	testutil.FailErr(t, "record a launch", out.Source.RecordViewProcess(self))
 	if out.Source.WorkerBranchRoot != root || out.Source.BranchWorkspace != branch || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker || len(out.Source.Roots) != 1 || out.Source.Roots[0].ID != "root" || !reflect.DeepEqual(out.Source.WorkerSourceRoots, []string{root}) {
 		t.Fatalf("write branch context=%+v", out.Source)
 	}

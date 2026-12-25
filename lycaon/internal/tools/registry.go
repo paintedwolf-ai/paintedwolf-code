@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
@@ -233,7 +234,7 @@ type InvocationSource struct {
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
-	RecordViewProcess func(pid int) error
+	RecordViewProcess func(osprocess.Incarnation) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.
 	WorkerViewBoundary func() confine.ViewBoundary
 	// WorkerBaselinePath is the manifest sealed when the branch was prepared.

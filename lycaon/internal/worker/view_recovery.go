@@ -39,10 +39,7 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 		return nil
 	}
 	reports, err := views.RecoverWorkerViews(ctx)
-	if err != nil {
-		return err
-	}
-	var errs []error
+	errs := []error{err}
 	for _, report := range reports {
 		task, ok := queue.Get(report.WorkerID)
 		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {

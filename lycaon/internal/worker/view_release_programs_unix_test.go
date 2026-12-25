@@ -1,0 +1,285 @@
+//go:build unix
+
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// startWriter starts a command as the engine does, in a session of its own. Its
+// shell leaves a program that keeps writing into dir, then runs rest.
+func startWriter(t *testing.T, dir, rest string) (*osexec.Cmd, osprocess.Incarnation) {
+	t.Helper()
+	reported := filepath.Join(t.TempDir(), "writer.pid")
+	cmd := osexec.Command("/bin/sh", "-c", `(trap '' TERM HUP; while :; do echo more >> "$WRITTEN"; sleep 0.02; done) 2>/dev/null &
+echo $! > "$REPORTED.tmp" && mv "$REPORTED.tmp" "$REPORTED"; `+rest)
+	cmd.Env = append(os.Environ(), "WRITTEN="+filepath.Join(dir, "written"), "REPORTED="+reported)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	testutil.FailErr(t, "start command", cmd.Start())
+	var pid int
+	testutil.WaitFor(t, "the program reports", func() bool {
+		raw, err := os.ReadFile(reported)
+		if err == nil {
+			pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		}
+		return err == nil
+	})
+	writer, ok := osprocess.IncarnationOf(pid)
+	if !ok {
+		t.Fatal("the program ended at once")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	return cmd, writer
+}
+
+// A worker's folder goes only when every program started there has ended, not only
+// the command that started it, whatever kind of folder it is. Until then releasing
+// it fails, and releasing it again finds the program. The mounted view has no
+// kernel mount here; the processes and their settlement are real.
+func TestAWorkersFolderOutlivesEveryProgramStartedThere(t *testing.T) {
+	for kind, selector := range map[string]func() *adapter.Selector{
+		"mounted": fixtureMountedSelector, "materialized": func() *adapter.Selector { return nil },
+	} {
+		for name, tc := range map[string]struct {
+			rest string
+			// ended says that the command itself has ended before the release.
+			ended bool
+		}{
+			"the command runs":                   {rest: "wait"},
+			"the command ended, its program not": {rest: "exit 0", ended: true},
+		} {
+			for _, another := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/another command was started %t", kind, name, another), func(t *testing.T) {
+					fixture := newLayeredWorkerFixture(t, selector())
+					task := fixture.claim(t)
+					record := workspace.BranchProcessRecorder(task.WorkspaceRoot)
+					cmd, writer := startWriter(t, task.WorkspaceRoot, tc.rest)
+					testutil.FailErr(t, "record command", record(startedAs(t, cmd)))
+					waited := make(chan struct{})
+					go func() { _ = cmd.Wait(); close(waited) }()
+					if tc.ended {
+						testutil.AwaitClosed(t, "the command ends", waited)
+					}
+					if another {
+						next := osexec.Command("/bin/sh", "-c", "exit 0")
+						testutil.FailErr(t, "start another command", next.Start())
+						testutil.FailErr(t, "record another command", record(startedAs(t, next)))
+						testutil.FailErr(t, "wait for another command", next.Wait())
+					}
+					destroy := func() error {
+						return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+					}
+					err := destroy()
+					if err == nil && writer.Phase().MayRun() {
+						t.Fatal("the folder was released while a program started there still runs")
+					}
+					if err != nil {
+						if _, statErr := os.Stat(task.WorkspaceRoot); statErr != nil {
+							t.Fatalf("the release failed with %v and the folder went: %v", err, statErr)
+						}
+						testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
+						testutil.WaitFor(t, "the program ends", func() bool { return !writer.Phase().MayRun() })
+						testutil.FailErr(t, "release again", destroy())
+					}
+					if _, statErr := os.Stat(task.WorkspaceRoot); !os.IsNotExist(statErr) {
+						t.Fatalf("the released folder is still there: %v", statErr)
+					}
+				})
+			}
+		}
+	}
+}
+
+func folderHolds(t *testing.T, dir, content string) bool {
+	t.Helper()
+	found := false
+	testutil.FailErr(t, "search the folder", filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		found = found || string(raw) == content
+		return err
+	}))
+	return found
+}
+
+// After an engine was killed its companion may have failed too. The next engine
+// knows only what is on disk, and ends the programs left in every folder when it
+// starts, whatever fails for a folder before. A worker whose folder may still be
+// written into is held, and so is one whose view cannot be recovered, but nobody else
+// is. Each folder and what it holds stay, changes too that no result has yet.
+func TestTheNextEngineEndsProgramsLeftInEveryWorkersFolder(t *testing.T) {
+	const unsaved = "package unsaved\n"
+	overwrite := func(t *testing.T, path string) {
+		t.Helper()
+		testutil.FailErr(t, "make room for the file", os.MkdirAll(filepath.Dir(path), 0o700))
+		testutil.FailErr(t, "damage the file", os.WriteFile(path, []byte("{"), 0o600))
+	}
+	for kind, selector := range map[string]func() *adapter.Selector{
+		"mounted": fixtureMountedSelector, "copied": func() *adapter.Selector { return nil },
+	} {
+		for name, first := range map[string]struct {
+			damage func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask)
+			// unknown says that nothing names the programs of the folder any more.
+			unknown bool
+			// held says that the worker is held although its programs have ended.
+			held bool
+			only string // the one kind of folder that this can happen to
+		}{
+			"nothing fails": {damage: func(*testing.T, *layeredWorkerFixture, *api.WorkerTask) {}},
+			"the record of its programs cannot be read": {unknown: true, damage: func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask) {
+				record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "writers.json")
+				if kind == "mounted" {
+					record = filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "mounts", task.ID+"__"+task.ID+".json")
+				}
+				if _, err := os.Stat(record); err != nil {
+					t.Fatalf("the programs of the folder are not recorded there: %v", err)
+				}
+				overwrite(t, record)
+			}},
+			"its view cannot be recovered": {held: true, only: "mounted", damage: func(t *testing.T, fixture *layeredWorkerFixture, task *api.WorkerTask) {
+				writeThroughClaimedView(t, fixture.views, task, "main.go", unsaved)
+				overwrite(t, filepath.Join(openFixtureRecovery(t, fixture.branches).RootDir(), "journals", task.ID+".json"))
+			}},
+			"its result cannot be read": {damage: func(t *testing.T, _ *layeredWorkerFixture, task *api.WorkerTask) {
+				meta := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+				job, err := workspace.LoadJobMeta(meta)
+				testutil.FailErr(t, "read the worker's record", err)
+				job.CheckpointStoreDir, job.LastPublishedCheckpointID = t.TempDir(), "damaged"
+				overwrite(t, filepath.Join(job.CheckpointStoreDir, "checkpoints", job.LastPublishedCheckpointID, "manifest.json"))
+				testutil.FailErr(t, "name the damaged result", workspace.WriteJobMeta(meta, job))
+			}},
+		} {
+			if first.only != "" && first.only != kind {
+				continue
+			}
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				fixture := newLayeredWorkerFixture(t, selector())
+				fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
+				fixture.queue.maxRunning = 2
+				tasks := []*api.WorkerTask{fixture.claim(t), fixture.claim(t)}
+				slices.SortFunc(tasks, func(a, b *api.WorkerTask) int { return strings.Compare(a.ID, b.ID) })
+				writers := map[string]osprocess.Incarnation{}
+				for _, task := range tasks {
+					cmd, writer := startWriter(t, task.WorkspaceRoot, "wait")
+					testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, cmd)))
+					go func() { _ = cmd.Wait() }()
+					writers[task.ID] = writer
+				}
+				first.damage(t, fixture, tasks[0])
+
+				// Whatever fails for the first folder is returned; it is the workers that count here.
+				err := SettleWorkerViewsAtStartup(t.Context(), fixture.queue, fixture.queue.Branches, fixture.manager)
+				for i, task := range tasks {
+					unknown := first.unknown && i == 0
+					if left := writers[task.ID].Phase().MayRun(); left != unknown {
+						t.Errorf("a program still writes into folder %d: %t (start: %v)", i, left, err)
+					}
+					// A mounted view without a result is given up, which ends its worker. One that is held does not end.
+					current, known := fixture.queue.Get(task.ID)
+					held := known && !current.Status.IsTerminal() && isJobCancellationRequested(t.Context(), fixture.queue, task.ID)
+					if want := unknown || first.held && i == 0; held != want {
+						t.Errorf("worker %d is held: %t, want %t (start: %v)", i, held, want, err)
+					}
+					if first.held && i == 0 && !folderHolds(t, enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), unsaved) {
+						t.Error("the changes that no result has yet are gone")
+					}
+					if kind == "copied" {
+						if _, err := os.Stat(filepath.Join(task.WorkspaceRoot, "written")); err != nil {
+							t.Errorf("folder %d lost what was written: %v", i, err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// Whoever ends a worker's jobs learns when a program of theirs may be left, and
+// the worker's folder stays exactly as long as that program does.
+func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
+	const session, project = "worker-session", "worker-project"
+	for name, stop := range map[string]func(*bgprocess.ProcessLifecycle, string, string) error{
+		"the worker's session goes": func(jobs *bgprocess.ProcessLifecycle, _, _ string) error {
+			return jobs.DisposeSession(t.Context(), session, bgprocess.TerminationWorkerCompleted)
+		},
+		"its turn ends": func(jobs *bgprocess.ProcessLifecycle, _, _ string) error {
+			return jobs.StopTurnProcesses(t.Context(), session, bgprocess.TerminationStoppedByUser)
+		},
+		"a folder leaves the project": func(jobs *bgprocess.ProcessLifecycle, folder, _ string) error {
+			return jobs.StopUnderRoot(t.Context(), project, nil, folder, nil, bgprocess.TerminationRootDetached)
+		},
+		"a job is named with the folder": func(jobs *bgprocess.ProcessLifecycle, folder, handle string) error {
+			return jobs.StopUnderRoot(t.Context(), "", nil, folder,
+				[]bgprocess.RootProcess{{Handle: handle, SessionID: session, Cwd: folder}}, bgprocess.TerminationRootDetached)
+		},
+	} {
+		for _, complete := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/its jobs ended completely %t", name, complete), func(t *testing.T) {
+				fixture := newLayeredWorkerFixture(t, nil)
+				task := fixture.claim(t)
+				cmd, writer := startWriter(t, task.WorkspaceRoot, "exit 0")
+				testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(task.WorkspaceRoot)(startedAs(t, cmd)))
+				_ = cmd.Wait()
+
+				registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+				defer func() { _ = registry.Lifecycle.Close(context.WithoutCancel(t.Context())) }()
+				handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+					SessionID: session, ProjectID: project, CommandLine: "writer", Cwd: task.WorkspaceRoot, Continued: true,
+					Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+						<-ctx.Done()
+						if !complete {
+							return bgprocess.ProgramJobResult{ExitCode: -1}, fmt.Errorf("stop the writer: %w", exec.ErrStopIncomplete)
+						}
+						if err := syscall.Kill(writer.PID, syscall.SIGKILL); err != nil {
+							return bgprocess.ProgramJobResult{ExitCode: -1}, err
+						}
+						return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
+					},
+				})
+				testutil.FailErr(t, "start job", err)
+
+				err = stop(registry.Lifecycle, task.WorkspaceRoot, handle)
+				if errors.Is(err, exec.ErrStopIncomplete) == complete || complete && err != nil {
+					t.Fatalf("the stop returned %v, want it complete: %t", err, complete)
+				}
+				release := func() error {
+					return fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
+				}
+				if !complete {
+					err := release()
+					if _, statErr := os.Stat(task.WorkspaceRoot); err == nil || statErr != nil {
+						t.Fatalf("the release returned %v and looking for the folder %v while the program runs", err, statErr)
+					}
+					testutil.FailErr(t, "end the program", syscall.Kill(writer.PID, syscall.SIGKILL))
+				}
+				testutil.WaitFor(t, "the program ends", func() bool { return !writer.Phase().MayRun() })
+				testutil.FailErr(t, "release the folder", release())
+				if _, err := os.Stat(task.WorkspaceRoot); !os.IsNotExist(err) {
+					t.Fatalf("the released folder is still there: %v", err)
+				}
+			})
+		}
+	}
+}

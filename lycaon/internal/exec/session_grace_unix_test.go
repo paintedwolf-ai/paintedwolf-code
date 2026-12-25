@@ -1,0 +1,422 @@
+//go:build unix
+
+package exec
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// startStoppable starts a leader with one child, which no group signal reaches.
+// The child runs script with its report path as $1; the leader then runs rest.
+func startStoppable(t *testing.T, script, rest string) (*unixGuard, *exec.Cmd, osprocess.Incarnation) {
+	t.Helper()
+	dir := t.TempDir()
+	child, pidFile := filepath.Join(dir, "child.sh"), filepath.Join(dir, "child.pid")
+	testutil.FailErr(t, "write child", os.WriteFile(child, []byte(script), 0o600))
+	raw, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	guard := raw.(*unixGuard)
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
+		fmt.Sprintf("set -m; sh %s %s & %s", strconv.Quote(child), strconv.Quote(pidFile), rest))
+	guard.configure(cmd)
+	keepJobsOutOfTheGroupSignal(guard)
+	testutil.FailErr(t, "start leader", cmd.Start())
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+	inc, ok := osprocess.IncarnationOf(waitForPIDFile(t, pidFile))
+	if !ok {
+		t.Fatal("child incarnation unreadable")
+	}
+	t.Cleanup(func() { _ = procsignal.Signal(inc, syscall.SIGKILL) })
+	return guard, cmd, inc
+}
+
+const reportPID = "echo $$ > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
+
+// stopAndSettle ends a command the way its caller does: a running leader exits
+// on the stop, an exited one was reaped before it.
+func stopAndSettle(guard *unixGuard, cmd *exec.Cmd, leaderRuns bool) error {
+	if leaderRuns {
+		guard.terminate(cmd)
+		_ = guard.wait(cmd)
+		return guard.release()
+	}
+	_ = guard.wait(cmd)
+	guard.terminate(cmd)
+	return guard.release()
+}
+
+// afterLooks calls act once the guard has looked at inc several times since the
+// stop, which it does only while it waits for it.
+func afterLooks(guard *unixGuard, inc osprocess.Incarnation, act func()) {
+	const looks = 6
+	seen := 0
+	phase := guard.ops.phase
+	guard.ops.phase = func(asked osprocess.Incarnation) osprocess.Phase {
+		if asked == inc {
+			if seen++; seen == looks {
+				act()
+			}
+		}
+		return phase(asked)
+	}
+}
+
+func TestStoppedCommandGivesChildrenTheirTimeToExit(t *testing.T) {
+	forced := func(signals []syscall.Signal) bool {
+		return slices.ContainsFunc(signals, func(sig syscall.Signal) bool { return sig != syscall.SIGTERM })
+	}
+	for name, rest := range map[string]string{"the shell exits on the stop": "wait", "the shell had exited": "exit 0"} {
+		t.Run(name, func(t *testing.T) {
+			t.Run("a child that finishes is not forced", func(t *testing.T) {
+				dir := t.TempDir()
+				proceed, saved := filepath.Join(dir, "proceed"), filepath.Join(dir, "saved")
+				testutil.FailErr(t, "create pipe", syscall.Mkfifo(proceed, 0o600))
+				guard, cmd, child := startStoppable(t, fmt.Sprintf(
+					"exec 3<>%s\ntrap 'read -r go <&3; echo saved > %s; exit 0' TERM\n%swhile :; do sleep 30 & wait; done\n",
+					strconv.Quote(proceed), strconv.Quote(saved), reportPID), rest)
+				signals := recordSignals(&guard.ops.sessionOps)
+				guard.ops.afterFunc = func(time.Duration, func()) func() bool { return func() bool { return true } }
+				afterLooks(guard, child, func() {
+					pipe, err := os.OpenFile(proceed, os.O_RDWR, 0) // #nosec G304 -- the test's own pipe
+					testutil.FailErr(t, "open pipe", err)
+					t.Cleanup(func() { _ = pipe.Close() })
+					_, err = pipe.WriteString("go\n")
+					testutil.FailErr(t, "let the child finish", err)
+				})
+				err := stopAndSettle(guard, cmd, rest == "wait")
+				if forced(signals.to(child.PID)) {
+					t.Fatalf("the child got %v before its time was over", signals.to(child.PID))
+				}
+				if _, err := os.Stat(saved); err != nil {
+					t.Fatalf("the child did not finish its work: %v", err)
+				}
+				if err != nil {
+					t.Fatalf("a complete stop reported %v", err)
+				}
+			})
+			t.Run("a child that stays is ended when the time is over", func(t *testing.T) {
+				guard, cmd, child := startStoppable(t, "trap '' TERM\n"+reportPID+"while :; do sleep 30; done\n", rest)
+				signals := recordSignals(&guard.ops.sessionOps)
+				var end func()
+				guard.ops.afterFunc = func(grace time.Duration, fn func()) func() bool {
+					if grace != TerminateGrace {
+						t.Errorf("grace = %v, want %v", grace, TerminateGrace)
+					}
+					end = fn
+					return func() bool { return true }
+				}
+				afterLooks(guard, child, func() {
+					if forced(signals.to(child.PID)) {
+						t.Errorf("the child got %v before its time was over", signals.to(child.PID))
+					}
+					go end()
+				})
+				_ = stopAndSettle(guard, cmd, rest == "wait")
+				if !slices.Contains(signals.to(child.PID), syscall.SIGKILL) {
+					t.Fatalf("the child got only %v and was left running", signals.to(child.PID))
+				}
+				waitForProcessGone(t, child.PID)
+			})
+		})
+	}
+}
+
+// A process number that was a session's ID can name another session once every
+// member has left the first.
+func TestStopSparesASessionThatTookOverTheID(t *testing.T) {
+	startSession := func(t *testing.T) osprocess.Incarnation {
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sleep", "30")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		testutil.FailErr(t, "start session", cmd.Start())
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		inc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+		if !ok {
+			t.Fatal("session leader incarnation unreadable")
+		}
+		return inc
+	}
+	for _, name := range []string{"guard", "companion"} {
+		t.Run(name, func(t *testing.T) {
+			// The member started a session of its own; the ID now lists the other.
+			member, other := startSession(t), startSession(t)
+			listed := func(int) ([]osprocess.Incarnation, error) { return []osprocess.Incarnation{other}, nil }
+			var signals *signalRecord
+			raw, err := newRunGuard(ProcessPriorityNormal)
+			testutil.FailErr(t, "newRunGuard", err)
+			guard := raw.(*unixGuard)
+			cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "true")
+			guard.configure(cmd)
+			testutil.FailErr(t, "start leader", cmd.Start())
+			testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+			testutil.FailErr(t, "guard wait", guard.wait(cmd))
+			if name == "guard" {
+				signals = recordSignals(&guard.ops.sessionOps)
+				guard.ops.sessionMembers = listed
+				guard.snapshot = []osprocess.Incarnation{member}
+				guard.terminate(cmd)
+				guard.release()
+			} else {
+				guard.release()
+				ops := defaultReaperOps()
+				signals = recordSignals(&ops.sessionOps)
+				ops.sessionMembers = listed
+				reapWithOps(strings.NewReader(trackedGroup(guard.leader, member)), ops)
+			}
+			if len(signals.to(member.PID)) == 0 {
+				t.Error("the member that left the session was not stopped")
+			}
+			if len(signals.to(other.PID)) != 0 {
+				t.Errorf("the other session got %v", signals.to(other.PID))
+			}
+		})
+	}
+}
+
+// Settling a stop has one end, however many steps it takes. A program that
+// outlived it gets no further signal, and the last look decides whether it is
+// reported and stays tracked.
+func TestStopThatRanOutOfTimeIsNotRepeated(t *testing.T) {
+	for name, endsLate := range map[string]bool{"the program stays": false, "the program ends before the last look": true} {
+		t.Run(name, func(t *testing.T) {
+			guard, cmd, child := startStoppable(t, "trap '' TERM\n"+reportPID+"exec sleep 30\n", "wait")
+			deliver := guard.ops.signalProcess
+			guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				if inc == child {
+					return nil
+				}
+				return deliver(inc, sig)
+			}
+			signals := recordSignals(&guard.ops.sessionOps)
+			untrack, forgotten := guard.untrack, false
+			guard.untrack = func() { forgotten = true; untrack() }
+			guard.ops.endLimit = sessionEndPoll
+			guard.ops.afterFunc = func(_ time.Duration, fn func()) func() bool {
+				go fn()
+				return func() bool { return true }
+			}
+			guard.terminate(cmd)
+			_ = guard.wait(cmd)
+			ended := signals.to(child.PID)
+			if !slices.Contains(ended, syscall.SIGKILL) {
+				t.Fatalf("the child got only %v before its command settled", ended)
+			}
+			if endsLate {
+				testutil.FailErr(t, "end the child", procsignal.Signal(child, syscall.SIGKILL))
+				waitForSessionEmpty(t, guard.leader.PID)
+			}
+			if err := guard.release(); errors.Is(err, ErrStopIncomplete) == endsLate {
+				t.Errorf("the stop reported %v, want it complete: %t", err, endsLate)
+			}
+			if forgotten != endsLate {
+				t.Errorf("the companion was told to forget the command: %t, want %t", forgotten, endsLate)
+			}
+			if after := signals.to(child.PID); len(after) != len(ended) {
+				t.Errorf("the child got %v after the end that got it %v", after[len(ended):], ended)
+			}
+		})
+	}
+}
+
+// The end of the grace and the settling of the command can meet in any order.
+// They share one end.
+func TestKillAndReleaseShareOneEnd(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	for order, meet := range map[string]func(kill, release func()){
+		"the kill comes first": func(kill, release func()) { kill(); release() },
+		"the kill comes late":  func(kill, release func()) { release(); kill() },
+		"both at once": func(kill, release func()) {
+			var both sync.WaitGroup
+			both.Go(kill)
+			both.Go(release)
+			both.Wait()
+		},
+	} {
+		for _, stays := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/the program stays %t", order, stays), func(t *testing.T) {
+				table := newMortalProcesses()
+				table.sessions[member] = trackedSession
+				if stays {
+					table.answers[member] = func(syscall.Signal) error { return nil }
+				}
+				ops := table.companion().sessionOps
+				signals := recordSignals(&ops)
+				forgotten := false
+				guard := &unixGuard{ops: guardOps{sessionOps: ops}, leader: leader, reaped: true, terminated: true,
+					snapshot: []osprocess.Incarnation{member}, untrack: func() { forgotten = true }}
+				var err error
+				meet(func() { guard.kill(nil) }, func() { err = guard.release() })
+				if errors.Is(err, ErrStopIncomplete) != stays || forgotten == stays {
+					t.Errorf("settled with %v and forgotten %t although the program stays: %t", err, forgotten, stays)
+				}
+				kills := slices.DeleteFunc(signals.to(member.PID), func(sig syscall.Signal) bool { return sig != syscall.SIGKILL })
+				if len(kills) != 1 {
+					t.Errorf("the program was killed %d times, want once", len(kills))
+				}
+			})
+		}
+	}
+}
+
+// Whoever still holds a settled command reaches none of its programs, however it
+// ended and whatever is asked for.
+func TestASettledCommandIsNotSignalled(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	calls := map[string]func(*unixGuard, *exec.Cmd){
+		"terminate": (*unixGuard).terminate,
+		"kill":      (*unixGuard).kill,
+		"relay":     func(guard *unixGuard, cmd *exec.Cmd) { guard.relay(cmd, syscall.SIGINT) },
+		"its held stop is delivered": func(guard *unixGuard, cmd *exec.Cmd) {
+			guard.mu.Lock()
+			defer guard.mu.Unlock()
+			guard.deliverTerminateLocked(cmd)
+		},
+	}
+	for name, call := range calls {
+		for _, stopped := range []bool{false, true} {
+			for _, supervised := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/stopped %t/supervised %t", name, stopped, supervised), func(t *testing.T) {
+					table := newMortalProcesses()
+					// The leader's entry stays for as long as somebody could take it for alive.
+					table.sessions[leader], table.sessions[member] = trackedSession, trackedSession
+					table.answers[member] = func(syscall.Signal) error { return nil }
+					companion := table.companion()
+					signals := recordSignals(&companion.sessionOps)
+					guard := &unixGuard{ops: guardOps{sessionOps: companion.sessionOps, signalSupervisor: companion.signalSupervisor},
+						leader: leader, supervised: supervised, reaped: true, terminated: stopped, snapshot: []osprocess.Incarnation{member}}
+					guard.ops.afterFunc = func(time.Duration, func()) func() bool { return func() bool { return true } }
+					_ = guard.release()
+					before := len(signals.to(member.PID)) + len(signals.to(leader.PID))
+					call(guard, &exec.Cmd{})
+					if after := len(signals.to(member.PID)) + len(signals.to(leader.PID)); after != before {
+						t.Errorf("the settled command got %d signals", after-before)
+					}
+				})
+			}
+		}
+	}
+}
+
+// One command that is slow to end holds up nobody but those who ask for its
+// result: a caller that stops several commands gets on to the next.
+func TestAnEndInProgressHoldsUpNoOtherCaller(t *testing.T) {
+	leader, member := osprocess.Incarnation{PID: trackedSession, Start: 1}, osprocess.Incarnation{PID: 101, Start: 2}
+	table := newMortalProcesses()
+	table.sessions[member] = trackedSession
+	ops := table.companion().sessionOps
+	ending, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	list := ops.sessionMembers
+	ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		once.Do(func() { close(ending); <-proceed })
+		return list(sid)
+	}
+	signals := recordSignals(&ops)
+	guard := &unixGuard{ops: guardOps{sessionOps: ops}, leader: leader, reaped: true, terminated: true, snapshot: []osprocess.Incarnation{member}}
+	cmd := &exec.Cmd{}
+	go guard.kill(cmd)
+	testutil.AwaitClosed(t, "the end begins", ending)
+
+	others := make(chan struct{})
+	go func() {
+		defer close(others)
+		guard.terminate(cmd)
+		guard.kill(cmd)
+		guard.relay(cmd, syscall.SIGTERM)
+		guard.settledProcesses()
+		guard.confirmEnding(cmd, nil)
+	}()
+	testutil.AwaitClosed(t, "the other callers return", others)
+	if got := signals.to(member.PID); len(got) > 0 {
+		t.Errorf("the other callers sent %v beside the end", got)
+	}
+	released := make(chan struct{})
+	var err error
+	var running bool
+	go func() {
+		defer close(released)
+		err = guard.release()
+		_, running = table.sessions[member]
+	}()
+	close(proceed)
+	testutil.AwaitClosed(t, "the command settles", released)
+	if err != nil || running {
+		t.Errorf("the command settled with %v while its program ran: %t", err, running)
+	}
+}
+
+// waitForSessionEmpty waits until no process of the session can run any more.
+func waitForSessionEmpty(t *testing.T, sid int) {
+	t.Helper()
+	testutil.WaitFor(t, "the session is empty", func() bool {
+		members, err := osprocess.SessionMembers(sid)
+		return err == nil && !slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.Phase().MayRun() })
+	})
+}
+
+// A shell's own trap can start a program while the shell stops. That program has
+// not been asked, so it is, once, and it has the rest of the time.
+func TestAProgramStartedByTheStopIsAskedToo(t *testing.T) {
+	late := filepath.Join(t.TempDir(), "late.pid")
+	guard, cmd, _ := startStoppable(t, reportPID+"exec sleep 30\n",
+		fmt.Sprintf("trap 'sleep 30 & echo $! > %[1]s.tmp && mv %[1]s.tmp %[1]s; exit 0' TERM; wait", strconv.Quote(late)))
+	signals := recordSignals(&guard.ops.sessionOps)
+	testutil.FailErr(t, "stop", stopAndSettle(guard, cmd, true))
+	if got := signals.to(waitForPIDFile(t, late)); !slices.Equal(got, []syscall.Signal{syscall.SIGTERM}) {
+		t.Errorf("the program that the trap started got %v", got)
+	}
+}
+
+// A command that could not be identified at first is identified by the next stop.
+func TestAStopReachesACommandThatWasNotIdentifiedAtFirst(t *testing.T) {
+	raw, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	guard := raw.(*unixGuard)
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sleep", "30")
+	guard.configure(cmd)
+	identify, members := guard.ops.incarnationOf, guard.ops.sessionMembers
+	listed := make(chan struct{})
+	guard.ops.awaitExit = func(int) bool { return false }
+	guard.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+		select {
+		case <-listed:
+			return identify(pid)
+		default:
+			return osprocess.Incarnation{}, false
+		}
+	}
+	guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
+		defer sync.OnceFunc(func() {
+			select {
+			case <-listed:
+			default:
+				close(listed)
+			}
+		})()
+		return members(sid)
+	}
+	testutil.FailErr(t, "start", cmd.Start())
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
+	settled := make(chan struct{})
+	go func() { _ = guard.wait(cmd); close(settled) }()
+	t.Cleanup(func() { _ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL); <-settled })
+	testutil.AwaitClosed(t, "the guard lists the session", listed)
+	guard.terminate(cmd)
+	testutil.AwaitClosed(t, "the command ends", settled)
+	testutil.FailErr(t, "release", guard.release())
+}

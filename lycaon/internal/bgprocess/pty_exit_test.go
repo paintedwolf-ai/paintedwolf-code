@@ -336,3 +336,32 @@ func TestUnconfirmedPTYClosePreservesSettlementAcrossDelayedProjectHook(t *testi
 		}
 	})
 }
+
+type leftoverPTY struct{ exitedPTY }
+
+func (leftoverPTY) Close() error { return exec.ErrStopIncomplete }
+
+func TestPTYCloseReportsWhatTheStopLeftRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry(DefaultConfig(), Hooks{})
+		reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+		proc := &Process{
+			Handle: "pty-1", SessionID: "sess-leftover", RootSessionID: "sess-leftover",
+			kind: processKindPTY, mode: JobModeBackground, running: true,
+			processRuntimeState: processRuntimeState{done: make(chan struct{})},
+			processIOState: processIOState{
+				buffer: NewRingBuffer(DefaultRingBufferBytes), pty: leftoverPTY{},
+				ptyOutputDone: make(chan struct{}), screen: newPTYScreen(80, 24),
+			},
+		}
+		reg.jobs.sessions[proc.SessionID] = map[string]*Process{proc.Handle: proc}
+		close(proc.ptyOutputDone)
+		go reg.Terminal.waitPTY(t.Context(), proc)
+		synctest.Wait()
+		closed, err := reg.Terminal.ClosePTY(proc.SessionID, proc.Handle)
+		testutil.FailErr(t, "close the terminal", err)
+		if closed.Failure == nil || closed.Failure.Detail != exec.ErrStopIncomplete.Error() {
+			t.Fatalf("close reported %+v, want what is left running", closed.Failure)
+		}
+	})
+}

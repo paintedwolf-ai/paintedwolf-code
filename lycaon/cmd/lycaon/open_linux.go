@@ -8,13 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
-	"github.com/lycaon/lycaon/internal/osprocess"
+	hostexec "github.com/lycaon/lycaon/internal/exec"
 )
 
 // linuxDesktopLauncher is the installed desktop entry point, the same program the
@@ -51,15 +48,10 @@ func startDesktop(launch desktopLaunch) (appStart, error) {
 	cmd := exec.Command(launch.path) //nolint:gosec,noctx // G204 — fixed, ownership-verified installed launcher; the app outlives this CLI command
 	cmd.Env = launch.environment
 	cmd.Dir = "/"
-	// Its own session: the app outlives this command and the terminal's signals.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	started, err := hostexec.StartDetached(cmd, launch.grace)
+	if err != nil {
 		return nil, fmt.Errorf("could not start Painted Wolf Code: %w", err)
 	}
-	leader, _ := osprocess.IncarnationOf(cmd.Process.Pid)
-	started := &desktopStart{cmd: cmd, leader: leader, grace: launch.grace, exited: make(chan error, 1), done: make(chan struct{}),
-		observed: make(chan struct{}), reapAllowed: make(chan struct{}), signalGroup: osprocess.SignalGroup}
-	go started.wait()
 	return started, nil
 }
 
@@ -105,82 +97,4 @@ func trustedLauncher(path, anchor string, owner uint32) error {
 			return nil
 		}
 	}
-}
-
-// desktopStart owns one launched process group until the app is reachable.
-type desktopStart struct {
-	cmd                   *exec.Cmd
-	leader                osprocess.Incarnation
-	grace                 time.Duration
-	exited                chan error
-	done                  chan struct{}
-	stop                  sync.Once
-	mu                    sync.Mutex
-	stopping, reaped      bool
-	observed, reapAllowed chan struct{}
-	signalGroup           func(osprocess.Incarnation, syscall.Signal) error
-}
-
-func (d *desktopStart) wait() {
-	// Observe exit while leaving the leader unreaped. Its PID also pins the
-	// session's group ID until Stop has finished any group-wide signaling.
-	var info unix.Siginfo
-	var observedErr error
-	for {
-		observedErr = unix.Waitid(unix.P_PID, d.cmd.Process.Pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
-		if !errors.Is(observedErr, unix.EINTR) {
-			break
-		}
-	}
-	d.mu.Lock()
-	close(d.observed)
-	if d.stopping {
-		d.mu.Unlock()
-		<-d.reapAllowed
-		d.mu.Lock()
-	}
-	if observedErr != nil {
-		// A failed observer cannot leave Wait holding the ownership lock on a
-		// still-running child. Process.Kill uses the owned process handle.
-		_ = d.cmd.Process.Kill()
-	}
-	err := d.cmd.Wait()
-	if observedErr != nil {
-		err = fmt.Errorf("observe desktop exit without releasing its identity: %w", observedErr)
-	}
-	d.reaped = true
-	d.mu.Unlock()
-	if err == nil {
-		err = errors.New("exit status 0")
-	}
-	d.exited <- err
-	close(d.done)
-}
-
-func (d *desktopStart) Exited() <-chan error { return d.exited }
-
-// Stop retains the unreaped leader until its final group signal has completed.
-func (d *desktopStart) Stop() {
-	d.stop.Do(func() {
-		d.mu.Lock()
-		if d.reaped {
-			d.mu.Unlock()
-			<-d.done
-			return
-		}
-		d.stopping = true
-		_ = d.signalGroup(d.leader, syscall.SIGTERM)
-		d.mu.Unlock()
-		select {
-		case <-d.observed:
-		case <-time.After(d.grace):
-		}
-		// The leader has not been reaped, even if TERM made it exit. Finish
-		// owned descendants before permitting Wait to release its group ID.
-		d.mu.Lock()
-		_ = d.signalGroup(d.leader, syscall.SIGKILL)
-		close(d.reapAllowed)
-		d.mu.Unlock()
-		<-d.done
-	})
 }

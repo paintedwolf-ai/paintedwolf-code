@@ -7,31 +7,35 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
 type reaperOps struct {
-	markedProcesses  func(string) []osprocess.Incarnation
-	sessionMembers   func(int) []int
-	incarnationOf    func(int) (osprocess.Incarnation, bool)
-	incarnationAlive func(osprocess.Incarnation) bool
-	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
-	signalGroup      func(osprocess.Incarnation, syscall.Signal) error
+	sessionOps
+	markedProcesses  func(sandboxmark.Launch) ([]osprocess.Incarnation, error)
+	signalSupervisor func(osprocess.Incarnation, bool) bool
+	// supervises reports that a recorded process is a command supervisor.
+	supervises func(osprocess.Incarnation) (bool, error)
+	// everyoneListed says why a listing could leave out a process.
+	everyoneListed func() error
+	drainLimit     time.Duration
 }
 
 func defaultReaperOps() reaperOps {
+	platform := platformOps()
 	return reaperOps{
+		sessionOps:       platform.sessionOps,
 		markedProcesses:  sandboxmark.Processes,
-		sessionMembers:   osprocess.SessionMembers,
-		incarnationOf:    osprocess.IncarnationOf,
-		incarnationAlive: osprocess.Incarnation.Alive,
-		signalProcess:    osprocess.Signal,
-		signalGroup:      osprocess.SignalGroup,
+		signalSupervisor: platform.signalSupervisor,
+		supervises:       runsSupervisor,
+		everyoneListed:   osprocess.EveryoneListed,
+		drainLimit:       reaperDrainTimeout,
 	}
 }
 
@@ -79,7 +83,7 @@ func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEnt
 			if entry := entries[key]; entry != nil {
 				entry.count--
 				if entry.count <= 0 {
-					entry.members = retainAliveIncarnations(entry.members, ops.incarnationAlive)
+					entry.members = slices.DeleteFunc(entry.members, func(inc osprocess.Incarnation) bool { return !ops.phase(inc).MayRun() })
 					if len(entry.members) == 0 {
 						delete(entries, key)
 					} else {
@@ -153,55 +157,12 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaper
 			}
 			inc = osprocess.Incarnation{PID: id, Start: start}
 		} else {
-			var alive bool
-			inc, alive = ops.incarnationOf(id)
-			if !alive {
-				return "", nil
+			var known bool
+			if inc, known = ops.incarnationOf(id); !known {
+				inc = osprocess.Incarnation{PID: id} // gone, or not to be identified
 			}
 		}
 		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}
 	}
 	return "", nil
-}
-
-func retainAliveIncarnations(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) []osprocess.Incarnation {
-	var kept []osprocess.Incarnation
-	for _, member := range members {
-		if alive(member) {
-			kept = append(kept, member)
-		}
-	}
-	return kept
-}
-
-func aliveGroupWitness(entry *reaperEntry, alive func(osprocess.Incarnation) bool) (osprocess.Incarnation, bool) {
-	if alive(entry.leader) {
-		return entry.leader, true
-	}
-	for _, member := range entry.members {
-		if alive(member) {
-			return member, true
-		}
-	}
-	return osprocess.Incarnation{}, false
-}
-
-func scanReaperSession(sid int, witness osprocess.Incarnation, ops reaperOps) []osprocess.Incarnation {
-	if sid <= 0 || !ops.incarnationAlive(witness) {
-		return nil
-	}
-	pids := ops.sessionMembers(sid)
-	var members []osprocess.Incarnation
-	for _, pid := range pids {
-		if pid <= 0 || pid == sid {
-			continue
-		}
-		if inc, ok := ops.incarnationOf(pid); ok {
-			members = appendIncarnation(members, inc)
-		}
-	}
-	if !ops.incarnationAlive(witness) {
-		return nil
-	}
-	return members
 }

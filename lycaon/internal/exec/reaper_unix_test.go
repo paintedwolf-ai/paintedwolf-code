@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,19 +20,21 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // reaperRoleEnv selects which part a re-executed test binary plays.
 const reaperRoleEnv = "PW_TEST_REAPER_ROLE"
 
-// startGroup starts a leader in its own process group with one background
-// descendant, returning both pids once the descendant has reported itself.
+// startGroup starts a leader in its own session and returns its pid with that of
+// one descendant. Another descendant keeps the leader waiting when that one ends.
+// The leader starts nothing after it has reported, so the cleanup reaches all.
 func startGroup(t *testing.T) (leader, descendant int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; sleep 30", strconv.Quote(pidFile)))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & sleep 30 & echo $! > %s; wait", strconv.Quote(pidFile)))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	testutil.FailErr(t, "start group leader", cmd.Start())
 	go func() { _ = cmd.Wait() }()
 	descendant = waitForPIDFile(t, pidFile)
@@ -165,15 +168,18 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	for _, name := range []string{"own", "foreign"} {
 		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(mark, name), nil, 0o400))
 	}
-	var asked []string
+	var asked []sandboxmark.Launch
 	ops := defaultReaperOps()
-	ops.markedProcesses = func(dir string) []osprocess.Incarnation {
-		asked = append(asked, dir)
-		return []osprocess.Incarnation{marked}
+	ops.markedProcesses = func(one sandboxmark.Launch) ([]osprocess.Incarnation, error) {
+		asked = append(asked, one)
+		if !marked.Phase().MayRun() {
+			return nil, nil
+		}
+		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
-	if len(asked) != 1 || asked[0] != mark {
+	if slices.ContainsFunc(asked, func(one sandboxmark.Launch) bool { return one != sandboxmark.At(mark) }) {
 		t.Fatalf("reaper asked for marked processes under %q, want only %q", asked, mark)
 	}
 	if !osprocess.Alive(leader) {
@@ -542,7 +548,7 @@ func TestGuardedLaunchCountsItsProgram(t *testing.T) {
 	before := programLaunches.Count("true")
 	guard.configure(cmd)
 	testutil.FailErr(t, "start true", cmd.Start())
-	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd, nil))
 	_ = guard.wait(cmd)
 	if got := programLaunches.Count("true") - before; got != 1 {
 		t.Fatalf("one launch of true counted %d", got)

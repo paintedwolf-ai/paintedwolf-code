@@ -3,160 +3,119 @@
 package exec
 
 import (
+	"errors"
 	"os"
-	"strconv"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
-type descendant struct {
-	pid    int
-	parent int
-	start  uint64
+// errPrimaryRuns is the outcome of a command that is still running when its
+// supervisor has to give up on it.
+var errPrimaryRuns = errors.New("the command did not take the signals of its stop")
+
+// treeOps end everything below this process, which adopts what its children
+// leave behind. Tests let single operations fail.
+var treeOps = defaultTreeOps
+
+func defaultTreeOps() sessionOps {
+	ops := platformOps().sessionOps
+	ops.sessionMembers = osprocess.Descendants
+	ops.childless = func() bool { return reapChildren(syscall.WNOHANG) }
+	return ops
 }
 
-func procStat(pid int) (parent int, start uint64, ok bool) {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0, 0, false
-	}
-	record, err := osprocess.ParseLinuxStat(raw)
-	if err != nil || record.PID != pid {
-		return 0, 0, false
-	}
-	return record.ParentPID, record.StartTime, true
-}
-
-func commandDescendants(root int) []descendant {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
-	all := make(map[int]descendant)
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		if parent, start, ok := procStat(pid); ok {
-			all[pid] = descendant{pid: pid, parent: parent, start: start}
-		}
-	}
-	owned := map[int]bool{root: true}
-	var result []descendant
-	for changed := true; changed; {
-		changed = false
-		for pid, child := range all {
-			if !owned[pid] && owned[child.parent] {
-				owned[pid] = true
-				result = append(result, child)
-				changed = true
-			}
-		}
-	}
-	return result
-}
-
-// pidfds keep a disappearing descendant's PID from naming an unrelated replacement.
-func signalCommandDescendants(root int, sig unix.Signal) int {
-	children := commandDescendants(root)
-	for _, child := range children {
-		fd, err := unix.PidfdOpen(child.pid, 0)
-		if err != nil {
-			continue
-		}
-		// Confirm the snapshot incarnation before signalling through the stable descriptor.
-		if _, start, ok := procStat(child.pid); ok && start == child.start && descendantOf(child.pid, root) {
-			_ = unix.PidfdSendSignal(fd, sig, nil, 0)
-		}
-		_ = unix.Close(fd)
-	}
-	return len(children)
-}
-
-func reapAdoptedChildren() {
+// reapChildren collects ended children, adopted ones too, and reports whether
+// none is left. Without WNOHANG it waits until that is so.
+func reapChildren(options int) bool {
 	for {
 		var status syscall.WaitStatus
-		pid, err := syscall.Wait4(-1, &status, syscall.WNOHANG, nil)
-		if pid <= 0 || err != nil {
-			return
+		pid, err := syscall.Wait4(-1, &status, options, nil)
+		switch {
+		case errors.Is(err, syscall.EINTR), err == nil && pid > 0:
+		default:
+			return errors.Is(err, syscall.ECHILD)
 		}
 	}
-}
-
-// descendantOf revalidates ancestry so a stale intermediate PID cannot confer lineage.
-func descendantOf(pid, root int) bool {
-	seen := map[int]bool{}
-	for pid > 0 && !seen[pid] {
-		if pid == root {
-			return true
-		}
-		seen[pid] = true
-		parent, _, ok := procStat(pid)
-		if !ok {
-			return false
-		}
-		pid = parent
-	}
-	return false
 }
 
 // supervision settles one primary command and every descendant of root.
 type supervision struct {
-	root     int
-	finished <-chan error
-	events   <-chan os.Signal
+	root, primary int
+	finished      <-chan error
+	events        <-chan os.Signal
 	// gone closes when the engine that launched the command disappears.
 	gone  <-chan struct{}
 	grace time.Duration
-	reap  func()
+	ops   sessionOps
 }
 
-// settle terminates the tree once the primary finishes or the engine asks,
-// escalating to SIGKILL on request, on engine loss, or after the grace period.
-func (s supervision) settle() error {
-	var result error
-	hard, settled := false, false
-	gone := s.gone
+// settle ends the tree once the primary finishes or the engine asks, without
+// further delay on a kill request or engine loss. It returns the primary's
+// outcome and what it could not end. Without an engine nobody hears of that, so it
+// returns only once everything has ended: until then the engine's companion sees
+// the supervisor and keeps the directories that its programs may use.
+func (s supervision) settle() (result, left error) {
+	// The primary is known without a look at the process table.
+	var known []osprocess.Incarnation
+	if inc, ok := osprocess.IncarnationOf(s.primary); ok {
+		known = append(known, inc)
+	}
+	collected, hard := false, false
 	select {
 	case result = <-s.finished:
-		settled = true
+		collected = true
 	case sig := <-s.events:
 		hard = sig == syscall.SIGUSR2
-	case <-gone:
-		hard, gone = true, nil
+	case <-s.gone:
+		hard = true
 	}
-	// Wait owns only the primary child; adopted children are reaped after it settles.
-	deadline := time.Now().Add(s.grace)
-	for {
-		sig := unix.SIGTERM
-		if hard || time.Now().After(deadline) {
-			sig = unix.SIGKILL
-		}
-		remaining := signalCommandDescendants(s.root, sig)
-		if !settled {
+	// Wait owns only the primary child; adopted children are reaped after it.
+	childless := s.ops.childless
+	s.ops.childless = func() bool {
+		if !collected {
 			select {
 			case result = <-s.finished:
-				settled = true
+				collected = true
 			default:
+				return false
 			}
 		}
-		if settled {
-			s.reap()
-			if remaining == 0 && len(commandDescendants(s.root)) == 0 {
-				return result
-			}
-		}
+		return childless()
+	}
+	end := s.ops.newSessionEnd(osprocess.Incarnation{PID: s.root}, true, known)
+	if !collected && !hard {
+		end.signalAll(known, syscall.SIGTERM)
+	}
+	grace := time.NewTimer(s.grace)
+	defer grace.Stop()
+	for !hard && end.finishing() {
 		select {
 		case sig := <-s.events:
-			hard = hard || sig == syscall.SIGUSR2
-		case <-gone:
-			hard, gone = true, nil
-		case <-time.After(10 * time.Millisecond):
+			hard = sig == syscall.SIGUSR2
+		case <-s.gone:
+			hard = true
+		case <-grace.C:
+			hard = true
+		case <-time.After(sessionEndPoll):
 		}
 	}
+	left = end.run()
+	select {
+	case <-s.gone:
+		if !collected {
+			result = <-s.finished
+		}
+		reapChildren(0)
+		return result, nil
+	default:
+	}
+	if collected {
+		return result, left
+	}
+	if len(known) > 0 && end.mayRun(known[0]) {
+		return errPrimaryRuns, left
+	}
+	return <-s.finished, left
 }

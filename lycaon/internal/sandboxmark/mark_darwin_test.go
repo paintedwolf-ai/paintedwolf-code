@@ -49,8 +49,10 @@ func TestProcessesFindADetachedDaemonUnderTheMarkAndNothingElse(t *testing.T) {
 	testutil.FailErr(t, "start an unconfined bystander", bystander.Start())
 	t.Cleanup(func() { _ = bystander.Process.Kill(); _ = bystander.Wait() })
 
+	marked, err := Processes(At(mark))
+	testutil.FailErr(t, "search under the mark", err)
 	var found []int
-	for _, inc := range Processes(mark) {
+	for _, inc := range marked {
 		found = append(found, inc.PID)
 	}
 	if !slices.Contains(found, daemon) {
@@ -109,5 +111,32 @@ func TestLiveLaunchMarkRegistryTracksAndRemovesByOwner(t *testing.T) {
 	}
 	if got := LiveMarks(ownerB); !slices.Equal(got, []string{dirB}) {
 		t.Fatalf("LiveMarks(ownerB) affected by ownerA Remove: %v", got)
+	}
+}
+
+// Nobody under a mark that cannot be asked for is no proof that nobody runs.
+func TestASearchNeedsAMarkThatIsThere(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	launch := func() Launch {
+		mark, err := NewLaunch()
+		testutil.FailErr(t, "create the mark", err)
+		t.Cleanup(mark.Remove)
+		return mark
+	}
+	removed := launch()
+	removed.Remove()
+	half := launch()
+	testutil.FailErr(t, "remove one marker", os.Remove(filepath.Join(half.dir, foreignName)))
+	for name, mark := range map[string]Launch{
+		"none": {}, "a marker's own path": At(launch().Path()), "removed": removed, "without one of its markers": half,
+	} {
+		if found, err := Processes(mark); err == nil {
+			t.Errorf("%s: the search answered %v without an error", name, found)
+		}
+	}
+	found, err := Processes(launch())
+	testutil.FailErr(t, "search under an unused mark", err)
+	if len(found) > 0 {
+		t.Errorf("an unused mark holds %v", found)
 	}
 }

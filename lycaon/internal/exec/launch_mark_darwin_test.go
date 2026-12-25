@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,7 +35,7 @@ func TestConfinedLaunchSettlesOnlyItsOwnDetachedServer(t *testing.T) {
 	testutil.FailErr(t, "start background server", err)
 	defer func() { job.Stop(); _ = job.Wait() }()
 	peer := resolvedDaemonPID(t, backgroundPID)
-	owned := launchMarkMembers(background)
+	owned := launchMarkMembers(t, background)
 	if !addressesPID(owned, peer) {
 		t.Fatalf("background server %d is absent from its launch mark: %v", peer, owned)
 	}
@@ -43,7 +44,7 @@ func TestConfinedLaunchSettlesOnlyItsOwnDetachedServer(t *testing.T) {
 	testutil.FailErr(t, "run self-daemonized foreground launch", RunInOwnGroup(ctx, foreground))
 	finished := resolvedDaemonPID(t, foregroundPID)
 	testutil.WaitFor(t, "the foreground server process exits", func() bool { return !osprocess.Alive(finished) })
-	if addressesPID(launchMarkMembers(foreground), peer) || !addressesPID(launchMarkMembers(background), peer) {
+	if addressesPID(launchMarkMembers(t, foreground), peer) || !addressesPID(launchMarkMembers(t, background), peer) {
 		t.Fatalf("foreground settlement disturbed the background server %d", peer)
 	}
 	job.Stop()
@@ -78,16 +79,40 @@ func resolvedDaemonPID(t *testing.T, pidPath string) int {
 		return err == nil && pid > 1
 	})
 	if incarnation, ok := osprocess.IncarnationOf(pid); ok {
-		t.Cleanup(func() { _ = osprocess.Signal(incarnation, syscall.SIGKILL) })
+		t.Cleanup(func() { _ = procsignal.Signal(incarnation, syscall.SIGKILL) })
 	}
 	return pid
 }
 
-func launchMarkMembers(cmd *exec.Cmd) []osprocess.Incarnation {
+func launchMarkMembers(t *testing.T, cmd *exec.Cmd) []osprocess.Incarnation {
+	t.Helper()
 	value, _ := preparedLifecycles.Load(cmd)
-	return sandboxmark.Processes(filepath.Dir(value.(*preparedLifecycle).launchMark.Path()))
+	members, err := sandboxmark.Processes(value.(*preparedLifecycle).launchMark)
+	testutil.FailErr(t, "search under the launch mark", err)
+	return members
 }
 
 func addressesPID(members []osprocess.Incarnation, pid int) bool {
 	return slices.ContainsFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == pid })
+}
+
+// endByMark ends a program that has left the session of its sandboxed command.
+func endByMark(t *testing.T, want answer) (int, error) {
+	testutil.RequireConfinement(t, confine.Available())
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	cmd, reported := prepareConfinedDaemon(t, t.Context(), false)
+	mark, program := launchMark(cmd), 0
+	if want != nobody {
+		group, err := StartInOwnGroup(t.Context(), cmd)
+		testutil.FailErr(t, "start the command", err)
+		group.guard.(*unixGuard).mark = sandboxmark.Launch{} // so that this end is the only one
+		testutil.FailErr(t, "run the command", group.Wait())
+		program = waitForPIDFile(t, reported)
+	}
+	if want == couldNotLook {
+		mark = sandboxmark.At(mark.Path())
+	}
+	_, left := defaultReaperOps().endMarked(mark)
+	return program, left
 }

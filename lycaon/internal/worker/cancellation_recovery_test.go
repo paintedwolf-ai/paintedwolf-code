@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,4 +75,39 @@ func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("poller exit=%v", err)
 	}
+}
+
+type waitingRecoveryQueue struct {
+	WorkerQueue
+	waiting chan struct{}
+	proceed chan struct{}
+}
+
+func (q *waitingRecoveryQueue) RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error) {
+	select {
+	case q.waiting <- struct{}{}:
+	default:
+	}
+	<-q.proceed
+	return q.WorkerQueue.RecoverExpiredClaims(ctx)
+}
+
+// Maintenance waits for the programs of the workers that it settles. Other workers
+// are claimed and done meanwhile.
+func TestPollerClaimsWhileMaintenanceWaits(t *testing.T) {
+	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	queue := &waitingRecoveryQueue{WorkerQueue: base, waiting: make(chan struct{}, 1), proceed: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(queue.proceed) })
+	poller := NewLocalWorkerPoller(queue, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller.MaintenanceInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- poller.Run(ctx) }()
+	t.Cleanup(func() { release(); cancel(); <-done })
+	<-queue.waiting
+	id := enqueueCancellationWorker(t, base)
+	testutil.WaitFor(t, "a worker is done while maintenance waits", func() bool {
+		task, ok := base.Get(id)
+		return ok && task.Status == api.WorkerStatusComplete
+	})
 }

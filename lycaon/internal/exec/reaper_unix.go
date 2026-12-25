@@ -4,12 +4,14 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -145,13 +147,14 @@ func sendReaper(op, kind byte, payload string) bool {
 	return true
 }
 
-// reaperDrainTimeout bounds the wait for killed processes to exit before the
-// directories they may still be writing are removed.
+// reaperDrainTimeout bounds the wait for killed processes to exit. Directories
+// they may still be writing go only when all of them have ended.
 const reaperDrainTimeout = 5 * time.Second
 
 // RunReaper is the companion's main loop. It records what the engine tracks and,
 // once the engine is gone, kills each entry whose process or session member
-// matches its registered incarnation, then removes each directory still tracked.
+// matches its registered incarnation, then removes each directory still tracked
+// if all of them are proven to have ended.
 func RunReaper(in io.Reader) int {
 	// Only the engine's exit ends reaping, so stray signals are ignored.
 	signal.Ignore(syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM)
@@ -161,42 +164,47 @@ func RunReaper(in io.Reader) int {
 }
 
 // reap blocks until in closes, then kills what is still tracked and removes
-// tracked directories once the killed processes are gone.
+// tracked directories once the killed processes have ended.
 func reap(in io.Reader) {
 	reapWithOps(in, defaultReaperOps())
 }
 
 func reapWithOps(in io.Reader, ops reaperOps) {
-	entries := readReaperEntriesWithOps(in, ops)
-	var killed []osprocess.Incarnation
 	var dirs, marks []string
-	for _, entry := range entries {
+	var sessions []*sessionEnd
+	// Each look says why something that was tracked may still use a directory.
+	var looks []func() error
+	for _, entry := range readReaperEntriesWithOps(in, ops) {
 		switch entry.kind {
 		case reaperDir:
 			dirs = append(dirs, entry.path)
 		case reaperMark:
 			marks = append(marks, entry.path)
-			for _, inc := range ops.markedProcesses(entry.path) {
-				if ops.signalProcess(inc, syscall.SIGKILL) == nil {
-					killed = appendIncarnation(killed, inc)
-				}
-			}
+			looks = append(looks, func() error { return ops.killMarked(sandboxmark.At(entry.path)) })
 		case reaperSupervisor:
-			if ops.incarnationAlive(entry.leader) && signalSupervisor(entry.leader.PID, entry.leader.Start, true) {
-				killed = appendIncarnation(killed, entry.leader)
-			}
+			looks = append(looks, ops.askSupervisor(entry.leader))
 		case reaperProcess:
-			if ops.signalProcess(entry.leader, syscall.SIGKILL) == nil {
-				killed = appendIncarnation(killed, entry.leader)
-			}
+			_ = ops.signalProcess(entry.leader, syscall.SIGKILL)
+			looks = append(looks, func() error {
+				if ops.phase(entry.leader).MayRun() {
+					return fmt.Errorf("process %d may still run", entry.leader.PID)
+				}
+				return nil
+			})
 		case reaperGroup:
-			killed = reapGroupEntry(entry, ops, killed)
+			known := append([]osprocess.Incarnation{entry.leader}, entry.members...)
+			end := ops.newSessionEnd(entry.leader, false, known)
+			sessions, looks = append(sessions, end), append(looks, end.lookAgain)
 		}
 	}
-	if len(dirs) == 0 && len(marks) == 0 {
+	if len(sessions) > 0 {
+		_ = sessions[0].run(sessions[1:]...) // lookAgain has the last word on each
+	}
+	if err := awaitEnd(looks, ops.drainLimit); err != nil {
+		// Nobody is left to tell, and what still runs may use any of the directories.
+		slog.Warn("the engine's companion could not end every program and keeps their directories", "err", err)
 		return
 	}
-	awaitSignalledGone(killed, ops.incarnationAlive, reaperDrainTimeout)
 	for _, dir := range dirs {
 		_ = os.RemoveAll(dir)
 	}
@@ -205,37 +213,53 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 }
 
-func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarnation) []osprocess.Incarnation {
-	targets := append([]osprocess.Incarnation(nil), entry.members...)
-	if witness, ok := aliveGroupWitness(entry, ops.incarnationAlive); ok {
-		for _, inc := range scanReaperSession(entry.leader.PID, witness, ops) {
-			targets = appendIncarnation(targets, inc)
+// askSupervisor asks a supervisor to end its command and returns the look that
+// says why it may not have. It ends the programs below it by itself and stays until
+// the kernel knows none of them any more. Should it have been gone before, only a
+// listing of its session shows who is left, except programs that started a session
+// of their own.
+func (ops reaperOps) askSupervisor(leader osprocess.Incarnation) func() error {
+	asked := ops.signalSupervisor(leader, true)
+	end := ops.newSessionEnd(leader, false, []osprocess.Incarnation{leader})
+	return func() error {
+		err := end.lookAgain()
+		if err == nil && !asked {
+			err = ops.everyoneListed()
 		}
+		return err
 	}
-	if ops.incarnationAlive(entry.leader) {
-		if ops.signalGroup(entry.leader, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, entry.leader)
-		}
-		if ops.signalProcess(entry.leader, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, entry.leader)
-		}
-	}
-	for _, member := range targets {
-		if ops.signalProcess(member, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, member)
-		}
-	}
-	return killed
 }
 
-// awaitSignalledGone waits, within one shared bound, until no killed process
-// incarnation remains alive.
-func awaitSignalledGone(targets []osprocess.Incarnation, alive func(osprocess.Incarnation) bool, within time.Duration) {
+// killMarked kills what runs under mark. A child can start before its parent's
+// kill arrives, so only a search that finds nobody is the end.
+func (ops reaperOps) killMarked(mark sandboxmark.Launch) error {
+	marked, err := ops.markedProcesses(mark)
+	for _, inc := range marked {
+		_ = ops.signalProcess(inc, syscall.SIGKILL)
+	}
+	if len(marked) > 0 {
+		return errors.Join(fmt.Errorf("%d processes ran under sandbox mark %s", len(marked), mark.Path()), err)
+	}
+	return err
+}
+
+// awaitEnd repeats the looks, within one shared bound, until none has anything
+// to report, and returns what the last ones reported.
+func awaitEnd(looks []func() error, within time.Duration) error {
 	deadline := time.Now().Add(within)
-	for _, target := range targets {
-		for alive(target) && time.Now().Before(deadline) {
-			workcount.Polled(context.Background(), "exec.awaitSignalledGone")
-			time.Sleep(20 * time.Millisecond)
+	for {
+		var left []error
+		looks = slices.DeleteFunc(looks, func(look func() error) bool {
+			err := look()
+			if err != nil {
+				left = append(left, err)
+			}
+			return err == nil
+		})
+		if len(looks) == 0 || time.Now().After(deadline) {
+			return errors.Join(left...)
 		}
+		workcount.Polled(context.Background(), "exec.awaitEnd")
+		time.Sleep(20 * time.Millisecond)
 	}
 }

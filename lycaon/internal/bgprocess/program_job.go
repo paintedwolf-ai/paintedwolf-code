@@ -149,6 +149,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		}
 		proc.Stages[0].ExitCode, proc.Stages[0].Failed = &exitCode, exitCode != 0
 		proc.failure = hostcmd.ExecFailureOf(err)
+		r.jobs.noteStopLocked(proc, err)
 		proc.finishedAt = settled.FinishedAt
 		if proc.finishedAt.IsZero() {
 			proc.finishedAt = time.Now().UTC()

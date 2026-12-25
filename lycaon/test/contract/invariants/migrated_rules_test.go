@@ -168,7 +168,7 @@ func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
 	check.Exempt = []invariants.Exemption{
-		{Key: "internal/osprocess", Reason: "owns platform signaling"},
+		{Key: "internal/exec/internal/procsignal", Reason: "sends the signals of internal/exec"},
 	}
 	const config = "lycaon/.golangci.yml"
 	files := map[string]string{
@@ -187,7 +187,7 @@ func TestRawSignalsRule(t *testing.T) {
         - pattern: ^(golang\.org/x/sys/)?unix\.(Kill|Killpg|PidfdSendSignal)$
         - pattern: ^os\.FindProcess$
 `,
-		"lycaon/internal/osprocess/signal_linux.go": `package osprocess
+		"lycaon/internal/exec/internal/procsignal/signal_linux.go": `package procsignal
 import "syscall"
 func Signal() { syscall.Kill(1, 0) }
 `,
@@ -212,6 +212,6 @@ func main() {
 		config: strings.ReplaceAll(files[config], `- pattern: ^os\.FindProcess$`, `# - pattern: ^os\.FindProcess$`),
 	})), check), invariantstest.Violates, 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
+		"lycaon/internal/exec/internal/procsignal/signal_linux.go": "package procsignal; func Signal() {}",
 	})), check), invariantstest.StaleExemption, 0)
 }

@@ -3761,6 +3761,10 @@
       "emit": "guard:instruct_worker",
       "summary": "No worker in this session has that name."
     },
+    "WORKER_PROGRAMS_LEFT_RUNNING": {
+      "category": "recoverable",
+      "summary": "A program this worker started may still be running, because the host could not stop it. The worker's folder is kept until that program has ended."
+    },
     "WORKER_REPORT_REQUIRED": {
       "branch_instruction": "Reuse completed work and its evidence.",
       "category": "recoverable",
