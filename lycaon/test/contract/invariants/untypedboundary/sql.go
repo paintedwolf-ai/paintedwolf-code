@@ -77,13 +77,13 @@ func sqlArgumentsAreDriverValues(r *invariants.Run) {
 			fixed := fn.Type().(*types.Signature).Params().Len() - 1
 			if call.Ellipsis.IsValid() {
 				if slice, ok := site.pkg.Info.TypeOf(call.Args[len(call.Args)-1]).Underlying().(*types.Slice); ok && !driverValue(slice.Elem()) {
-					r.ReportAt(call.Args[len(call.Args)-1].Pos(), "%s binds elements of type %s, which the SQL driver cannot convert; convert each to its stored basic value", fn.FullName(), slice.Elem())
+					r.ReportAt(call.Args[len(call.Args)-1].Pos(), site.file.Site(call.Pos()), "%s binds elements of type %s, which the SQL driver cannot convert; convert each to its stored basic value", fn.FullName(), slice.Elem())
 				}
 				return true
 			}
 			for _, arg := range call.Args[min(fixed, len(call.Args)):] {
 				if t := site.pkg.Info.TypeOf(arg); t != nil && !driverValue(t) {
-					r.ReportAt(arg.Pos(), "%s binds a %s, which the SQL driver cannot convert; convert it to its stored basic value", fn.FullName(), t)
+					r.ReportAt(arg.Pos(), site.file.Site(arg.Pos()), "%s binds a %s, which the SQL driver cannot convert; convert it to its stored basic value", fn.FullName(), t)
 				}
 			}
 			return true

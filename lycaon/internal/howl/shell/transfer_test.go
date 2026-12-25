@@ -16,7 +16,6 @@ func transferOwner(h *testHost, op, path string) Invocation {
 func TestTableHandoff(t *testing.T) {
 	h := graphHost(t)
 	key := [32]byte{1, 2, 3}
-	const peer = "/db/peer.db"
 	invoke(t, h, "seed", 0, "", mainPath, `
  BEGIN;
  CREATE TABLE queue(id INTEGER PRIMARY KEY AUTOINCREMENT,n TEXT UNIQUE,value,created TIMESTAMP,nlen AS(length(n)));

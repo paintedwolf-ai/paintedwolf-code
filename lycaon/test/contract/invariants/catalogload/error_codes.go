@@ -11,21 +11,21 @@ import (
 // errorCodes is where production code raises each API error code.
 type errorCodes struct {
 	// handlers are codes API handlers emit.
-	handlers map[string]bool
+	handlers map[string]token.Pos
 	// hostErrors are codes promptHostErrorCode, session host errors and
 	// coded notice errors raise.
-	hostErrors map[string]bool
+	hostErrors map[string]token.Pos
 	// workerFailures are codes worker.ExecuteFailureCode maps to.
-	workerFailures map[string]bool
+	workerFailures map[string]token.Pos
 	// typed are codes other host packages hand to handlers as values.
-	typed map[string]bool
+	typed map[string]token.Pos
 }
 
-func (e *errorCodes) emitted() map[string]bool {
-	out := map[string]bool{}
-	for _, set := range []map[string]bool{e.handlers, e.hostErrors, e.workerFailures, e.typed} {
-		for code := range set {
-			out[code] = true
+func (e *errorCodes) emitted() map[string]token.Pos {
+	out := map[string]token.Pos{}
+	for _, set := range []map[string]token.Pos{e.handlers, e.hostErrors, e.workerFailures, e.typed} {
+		for code, pos := range set {
+			out[code] = pos
 		}
 	}
 	return out
@@ -36,9 +36,9 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 	return invariants.Part(r.Corpus, "error code inventory", func() (*errorCodes, error) {
 		apiCodes := generatedConstants(r, "pkg/api/api_error_code_ids.generated.go")
 		noticeCodes := generatedConstants(r, "pkg/api/notice_codes.generated.go")
-		inv := &errorCodes{handlers: map[string]bool{}, hostErrors: map[string]bool{}, workerFailures: map[string]bool{}, typed: map[string]bool{}}
+		inv := &errorCodes{handlers: map[string]token.Pos{}, hostErrors: map[string]token.Pos{}, workerFailures: map[string]token.Pos{}, typed: map[string]token.Pos{}}
 		code := func(expr ast.Expr, constants map[string]string) string {
-			if v, ok := invariants.StringLit(expr); ok {
+			if v, ok := invariants.LiteralString(expr); ok {
 				return v
 			}
 			switch e := expr.(type) {
@@ -49,9 +49,10 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 			}
 			return ""
 		}
-		add := func(set map[string]bool, v string) {
+		add := func(set map[string]token.Pos, expr ast.Expr, constants map[string]string) {
+			v := code(expr, constants)
 			if v != "" && contractcheck.IsErrorCodeShape(v) {
-				set[v] = true
+				set[v] = expr.Pos()
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
@@ -66,7 +67,7 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 						for _, elt := range node.Elts {
 							if kv, ok := elt.(*ast.KeyValueExpr); ok && invariants.SelectorName(kv.Key) == "" {
 								if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Code" {
-									add(inv.hostErrors, code(kv.Value, noticeCodes))
+									add(inv.hostErrors, kv.Value, noticeCodes)
 								}
 							}
 						}
@@ -79,25 +80,25 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 					// Fail* carry the code second; the positional forms carry it third.
 					at := map[string]int{"Fail": 1, "FailReason": 1, "FailDetails": 1, "Error": 2, "ErrorContext": 2, "ReasonError": 2}
 					if i, ok := at[name]; ok && i < len(node.Args) {
-						add(inv.handlers, code(node.Args[i], apiCodes))
+						add(inv.handlers, node.Args[i], apiCodes)
 					}
 					if (name == "NewSessionHostError" && len(node.Args) == 1) || (name == "HostError" && len(node.Args) == 2) {
-						add(inv.hostErrors, code(node.Args[0], noticeCodes))
+						add(inv.hostErrors, node.Args[0], noticeCodes)
 					}
 				case *ast.SelectorExpr:
 					if v, ok := apiCodes[node.Sel.Name]; ok {
-						inv.handlers[v] = true
+						inv.handlers[v] = node.Pos()
 					}
 				case *ast.KeyValueExpr:
 					if key, ok := node.Key.(*ast.Ident); ok && key.Name == "Code" {
-						add(inv.handlers, code(node.Value, apiCodes))
+						add(inv.handlers, node.Value, apiCodes)
 					}
 				}
 				return true
 			})
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Name.Name == "promptHostErrorCode" {
-					returns(fn, func(v ast.Expr) { add(inv.hostErrors, code(v, noticeCodes)) })
+					returns(fn, func(v ast.Expr) { add(inv.hostErrors, v, noticeCodes) })
 				}
 				indexes := errorCodeResults(fn.Type.Results)
 				if len(indexes) == 0 {
@@ -107,7 +108,7 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 					if ret, ok := n.(*ast.ReturnStmt); ok {
 						for _, i := range indexes {
 							if i < len(ret.Results) {
-								add(inv.handlers, code(ret.Results[i], apiCodes))
+								add(inv.handlers, ret.Results[i], apiCodes)
 							}
 						}
 					}
@@ -125,23 +126,23 @@ func errorCodeInventory(r *invariants.Run) *errorCodes {
 					}
 					switch {
 					case node.Name.Name == "NoticeCode" || (node.Name.Name == "PromptFailureCode" && f.Dir == "internal/actionoutcome"):
-						returns(node, func(v ast.Expr) { add(inv.hostErrors, code(v, noticeCodes)) })
+						returns(node, func(v ast.Expr) { add(inv.hostErrors, v, noticeCodes) })
 					case node.Name.Name == "ExecuteFailureCode" && node.Recv == nil && f.Dir == "internal/worker":
 						mappers++
-						returns(node, func(v ast.Expr) { add(inv.workerFailures, code(v, nil)) })
+						returns(node, func(v ast.Expr) { add(inv.workerFailures, v, nil) })
 					}
 				case *ast.CallExpr:
 					if name, ok := errorEmitCallee(node.Fun); ok && name == "NewSentinel" && len(node.Args) == 2 {
-						add(inv.hostErrors, code(node.Args[1], noticeCodes))
+						add(inv.hostErrors, node.Args[1], noticeCodes)
 					}
 				case *ast.SelectorExpr:
 					if v, ok := apiCodes[node.Sel.Name]; ok {
-						inv.typed[v] = true
+						inv.typed[v] = node.Pos()
 					}
 				case *ast.ValueSpec:
 					if invariants.TypeName(node.Type) == "ApiErrorCode" {
 						for _, value := range node.Values {
-							add(inv.typed, code(value, nil))
+							add(inv.typed, value, nil)
 						}
 					}
 				}
@@ -177,7 +178,7 @@ func generatedConstants(r *invariants.Run, rel string) map[string]string {
 			value := spec.(*ast.ValueSpec)
 			for i, name := range value.Names {
 				if i < len(value.Values) {
-					if v, ok := invariants.StringLit(value.Values[i]); ok {
+					if v, ok := invariants.LiteralString(value.Values[i]); ok {
 						out[name.Name] = v
 					}
 				}

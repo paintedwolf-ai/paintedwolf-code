@@ -49,7 +49,7 @@ func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(contex
 	if limit <= 0 || limit > ImageBytes/page {
 		return errors.New("invalid portable page limit")
 	}
-	return sqlconn.Meter(ctx, c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, c) })
+	return fn(ctx, c)
 }
 
 func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image []byte, canonical string, deps proof, err error) {

@@ -83,7 +83,7 @@ func TestWorkerArchivePartialLineage(t *testing.T) {
 	hand := func(a, b shell.Invocation, from, to workspace.Entry, table, name, source, target string, input, output int64) {
 		t.Helper()
 		b.OperationID = source + "-" + target
-		r, err := workspace.Handoff(ctx, a, b, workspace.Assignment{ID: "task", Project: "project", SourceSession: source, DestinationSession: target, From: from.Key, To: to.Key, Input: input, Output: output, Table: table, As: name, Guard: func(ctx context.Context, fn func() error) error { return fn() }})
+		r, err := workspace.Handoff(ctx, a, b, workspace.Assignment{ID: "task", Project: "project", SourceSession: source, DestinationSession: target, From: from.Key, To: to.Key, Input: input, Output: output, Table: table, As: name, Guard: always, Admit: always})
 		if err != nil || r.Status != 3 || len(r.Commits) != 1 || !r.Commits[0].Partial || owner.held != 0 {
 			t.Fatalf("handoff %s %+v %v", name, r, err)
 		}

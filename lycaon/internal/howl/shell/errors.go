@@ -18,6 +18,8 @@ import (
 	lib "modernc.org/sqlite/lib"
 )
 
+// Limit is the bound of the host that ended a statement.
+type Limit = sqlconn.Limit
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
@@ -111,6 +113,8 @@ func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(m
 // raw storage diagnostic that only the operation that met it can classify.
 func Decided(err error) bool { return decidedKind(err) != "" }
 
+// Kind says what ended an operation. A saved state that is not known outranks
+// what stopped the work, and the host's own limit is not an interruption.
 func Kind(err error) ErrorKind {
 	if kind := decidedKind(err); kind != "" || err == nil {
 		return kind
@@ -122,10 +126,21 @@ func decidedKind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
+	kind := causeKind(err)
+	var limit *Limit
+	switch {
+	case kind == Uncertain:
+		return kind
+	case errors.As(err, &limit):
+		return BudgetExceeded
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, io.ErrClosedPipe):
 		return Interrupted
 	}
-	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
+	return kind
+}
+
+func causeKind(err error) ErrorKind {
+	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
 	if errors.Is(err, graphsql.ErrGeneration) {
@@ -236,6 +251,24 @@ func prepareError(tokens []string, err error) error {
 type diagnostic struct{ cause error }
 
 func (e *diagnostic) Unwrap() error { return e.cause }
+
+// stopped adds the caller's cancellation to an error. What fails because the
+// caller left does not always say so. Every operation of the package returns
+// its error through it.
+func stopped(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	return errors.Join(ctx.Err(), err)
+}
+
+// report makes an operation's error a public diagnostic.
+func report(ctx context.Context, err *error) {
+	if *err != nil {
+		*err = &diagnostic{stopped(ctx, *err)}
+	}
+}
+
 func (e *diagnostic) Error() string {
 	var stmt *StatementError
 	if errors.As(e.cause, &stmt) {

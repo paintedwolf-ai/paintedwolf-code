@@ -17,11 +17,16 @@ import (
 	"modernc.org/sqlite"
 )
 
-func finalizeRunResult(stderr io.Writer, result Result, err error) (Result, error) {
+func finalizeRunResult(ctx context.Context, stderr io.Writer, result Result, err error) (Result, error) {
 	if err != nil {
 		result.Status = 1
-		err = &diagnostic{err}
-		fmt.Fprintf(stderr, "sqlite3: %.512s\n", err.Error())
+		err = &diagnostic{stopped(ctx, err)}
+		var stmt *StatementError
+		if errors.As(err, &stmt) {
+			fmt.Fprintf(stderr, "sqlite3: status=1 statement=%d kind=%s\n", stmt.Index, Kind(err))
+		} else {
+			fmt.Fprintf(stderr, "sqlite3: status=1 kind=%s\n", Kind(err))
+		}
 	} else if result.Partial() {
 		result.Status = 3
 	}
@@ -39,11 +44,11 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	opts, err := Parse(in.Args)
 	if err != nil {
-		return finalizeRunResult(in.Stderr, result, classify(Unsupported, err))
+		return finalizeRunResult(ctx, in.Stderr, result, classify(Unsupported, err))
 	}
 	s, err := openWorkspace(ctx, in, opts.Operand, opts.ReadOnly)
 	if err != nil {
-		return finalizeRunResult(in.Stderr, result, err)
+		return finalizeRunResult(ctx, in.Stderr, result, err)
 	}
 	return runOpenedSession(ctx, in, s, opts)
 }
@@ -57,7 +62,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	defer func() {
 		result.DamagedRequests = s.store.damaged
-		result, err = finalizeRunResult(in.Stderr, result, err)
+		result, err = finalizeRunResult(ctx, in.Stderr, result, err)
 	}()
 	defer func() {
 		closeErr := s.close(ctx)
@@ -160,7 +165,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err := sqlconn.Meter(ctx, s.store.c, func(ctx context.Context) error {
 		d, err := s.classifyStatement(toks)
 		if err != nil {
 			return err

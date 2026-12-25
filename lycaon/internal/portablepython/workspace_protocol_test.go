@@ -8,8 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -256,4 +259,43 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 // testRefusal stands in for the host's database stop.
 func testRefusal(err error) (code, text string) {
 	return "TEST_REFUSED", "TEST_REFUSED: " + string(shell.Kind(err))
+}
+
+// A guest whose statement reaches a limit of the host reads which one, with its
+// value, wherever the limit is reached.
+func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
+	const endless = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT "
+	work, elapsed := pythoncatalog.DatabaseLimit(0, 25_000_000), pythoncatalog.DatabaseLimit(15, 0)
+	for name, c := range map[string]struct {
+		sql, want string
+		wait      time.Duration
+	}{
+		"work before the first row": {sql: endless + "count(*) FROM n", want: work},
+		"work between rows":         {sql: endless + "x FROM n WHERE x%1000000=1", want: work},
+		"time between rows":         {sql: endless + "x FROM n", want: elapsed, wait: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d, _ := newDeviceProbe(t)
+				call := func(q map[string]any) (out workspaceReply) {
+					t.Helper()
+					b, err := json.Marshal(q)
+					testutil.FailErr(t, "request", err)
+					data, _ := d.session.exchange(b)
+					testutil.FailErr(t, "reply", json.Unmarshal(data, &out))
+					return out
+				}
+				conn := call(map[string]any{"action": "connect", "root": "@db/src.db"}).Connection
+				out := call(map[string]any{"action": "execute", "connection": conn, "sql": c.sql})
+				time.Sleep(c.wait)
+				for cursor := out.Cursor; out.Error == "" && !out.Done; {
+					out = call(map[string]any{"action": "fetch", "connection": conn, "cursor": cursor, "count": 32})
+				}
+				if out.Error != c.want {
+					t.Fatalf("guest reads %q, want %q", out.Error, c.want)
+				}
+				testutil.FailErr(t, "close", d.close())
+			})
+		})
+	}
 }

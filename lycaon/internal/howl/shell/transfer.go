@@ -229,6 +229,7 @@ func (s *session) recordTransfer(ctx context.Context, p *admit.Plan, deps proof)
 func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *session) error) (result Result, err error) {
 	defer func() {
 		if err != nil {
+			err = stopped(ctx, err)
 			result.Status = 1
 		} else if result.Partial() {
 			result.Status = 3
@@ -248,6 +249,6 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 	if s.store.policy.ReadOnly {
 		return result, fail(ReadOnly, "read-only database")
 	}
-	err = sqlconn.Meter(ctx, s.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, s) })
+	err = fn(ctx, s)
 	return s.result, err
 }

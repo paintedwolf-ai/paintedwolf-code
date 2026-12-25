@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -446,6 +447,12 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
 			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "`SELECT 1`" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
+		}
+	}
+	for _, reached := range []shell.Limit{{Time: 15 * time.Second}, {Instructions: 25_000_000}} {
+		stop := projectpaths.DatabaseStop(shell.BudgetExceeded, &shell.StatementError{Index: 1, Err: &reached}, shell.Result{})
+		if stop.Data["database_limit_seconds"] != int64(reached.Time/time.Second) || stop.Data["database_limit_instructions"] != reached.Instructions {
+			t.Fatalf("facts of %v: %v", &reached, stop.Data)
 		}
 	}
 	bare := projectpaths.DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})

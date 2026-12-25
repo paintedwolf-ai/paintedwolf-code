@@ -222,8 +222,13 @@ def remove_tree(candidate: Path) -> None:
             shutil.rmtree(child)
         else:
             child.unlink()
-    (candidate / ".lease").unlink(missing_ok=True)
-    candidate.rmdir()
+    (candidate / ".lease").unlink()
+    try:
+        candidate.rmdir()
+    except OSError:
+        # A leftover process without the lease wrote here again; only a leased folder is collected later.
+        (candidate / ".lease").touch()
+        raise
 
 
 def remove_released(candidate: Path, killed: frozenset = frozenset()) -> None:
