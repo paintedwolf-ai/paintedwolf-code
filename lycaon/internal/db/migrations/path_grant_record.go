@@ -2,13 +2,13 @@ package migrations
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/db/migrations/grantrewrite"
 )
 
 //go:embed path_grant_record.sql
@@ -17,7 +17,7 @@ var pathGrantRecordSQL []byte
 //go:embed path_grant_record.go
 var pathGrantRecordGo []byte
 
-//go:embed path_grant_record_rewrite.go
+//go:embed grantrewrite/path_grant_record.go
 var pathGrantRecordRewriteGo []byte
 
 func pathGrantRecordSource() []byte {
@@ -119,14 +119,14 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 	var inserts []chatGrantRow
 
 	for _, r := range all {
-		wasGeneric := deltaKindFromJSON(r.deltaJSON) == "generic_grant"
-		rewrittenList, changed, err := rewriteDeltaJSON([]byte(r.deltaJSON))
+		wasGeneric := grantrewrite.DeltaKindFromJSON(r.deltaJSON) == "generic_grant"
+		rewrittenList, changed, err := grantrewrite.PathDeltaJSON([]byte(r.deltaJSON))
 		if err != nil {
 			return fmt.Errorf("chat_grant %s: %w", r.id, err)
 		}
 		newBody, newDigest, bodyChanged := r.authorityBody, r.authorityDigest, false
 		if r.authorityFormat == "native_approval_authority_v1" && r.authorityBody != "" {
-			nb, nd, bc, err := rewriteNativeAuthorityBody(r.authorityBody)
+			nb, nd, bc, err := grantrewrite.PathNativeAuthorityBody(r.authorityBody)
 			if err != nil {
 				return fmt.Errorf("chat_grant %s authority_body: %w", r.id, err)
 			}
@@ -135,7 +135,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 			}
 		}
 		for idx, rawDelta := range rewrittenList {
-			pathKey := genericGrantPathKeyJSON(rawDelta)
+			pathKey := grantrewrite.GenericGrantPathKeyJSON(rawDelta)
 			if idx == 0 {
 				entry := keptEntry{
 					row: r, wasGeneric: wasGeneric,
@@ -160,7 +160,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 				continue
 			}
 			extra := r
-			extra.id = derivedExtraGrantID(r.id, idx)
+			extra.id = grantrewrite.DerivedExtraGrantID(r.id, idx)
 			extra.deltaJSON = string(rawDelta)
 			extra.authorityBody = newBody
 			extra.authorityDigest = newDigest
@@ -193,11 +193,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return nil
 }
 
-func derivedExtraGrantID(baseID string, index int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d", baseID, index)))
-	return "grant_" + hex.EncodeToString(sum[:8])
-}
-
 type checkpointAuthorityRow struct {
 	id              string
 	payloadJSON     sql.NullString
@@ -220,7 +215,7 @@ func rewriteCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 			newPayload := item.payloadJSON
 			payloadChanged := false
 			if item.payloadJSON.Valid && strings.TrimSpace(item.payloadJSON.String) != "" {
-				np, pc, err := rewriteCheckpointPayloadJSON([]byte(item.payloadJSON.String))
+				np, pc, err := grantrewrite.PathCheckpointPayloadJSON([]byte(item.payloadJSON.String))
 				if err != nil {
 					return fmt.Errorf("checkpoint %s payload_json: %w", item.id, err)
 				}
@@ -231,7 +226,7 @@ func rewriteCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 			}
 			newBody, newDigest, bodyChanged := item.authorityBody, item.authorityDigest, false
 			if item.authorityFormat == "native_approval_authority_v1" && item.authorityBody != "" {
-				nb, nd, bc, err := rewriteNativeAuthorityBody(item.authorityBody)
+				nb, nd, bc, err := grantrewrite.PathNativeAuthorityBody(item.authorityBody)
 				if err != nil {
 					return fmt.Errorf("checkpoint %s authority_body: %w", item.id, err)
 				}
@@ -290,7 +285,7 @@ func rewriteApprovalOperationsTable(ctx context.Context, tx *sql.Tx) error {
 		for _, item := range batch {
 			newOption, optChanged := item.optionJSON, false
 			if strings.TrimSpace(item.optionJSON) != "" {
-				no, oc, err := rewriteOptionJSON([]byte(item.optionJSON))
+				no, oc, err := grantrewrite.PathOptionJSON([]byte(item.optionJSON))
 				if err != nil {
 					return fmt.Errorf("approval_operation %s option_json: %w", item.checkpointID, err)
 				}
@@ -300,7 +295,7 @@ func rewriteApprovalOperationsTable(ctx context.Context, tx *sql.Tx) error {
 			}
 			newBody, newDigest, bodyChanged := item.authorityBody, item.authorityDigest, false
 			if item.authorityFormat == "native_approval_authority_v1" && item.authorityBody != "" {
-				nb, nd, bc, err := rewriteNativeAuthorityBody(item.authorityBody)
+				nb, nd, bc, err := grantrewrite.PathNativeAuthorityBody(item.authorityBody)
 				if err != nil {
 					return fmt.Errorf("approval_operation %s authority_body: %w", item.checkpointID, err)
 				}
