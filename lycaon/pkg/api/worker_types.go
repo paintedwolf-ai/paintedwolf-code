@@ -455,10 +455,10 @@ func (t WorkerTask) HasUndecidedOverlay() bool {
 		t.MergeStatus == WorkerMergeStatusPending
 }
 
-// WorkerTaskOverlayOpen reports write workers whose branch changes are not yet
-// decided on primary, however the round ended.
+// WorkerTaskOverlayOpen reports ended write workers whose branch changes are
+// not yet decided on primary, however the round ended.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
-	if task == nil {
+	if task == nil || !task.Status.IsTerminal() {
 		return false
 	}
 	// Omitted means no overlay. An unfamiliar nonempty phase is not proof

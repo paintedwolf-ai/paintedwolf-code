@@ -115,7 +115,7 @@ func checkGoUndecidedOverlay(r *invariants.Run, f *invariants.GoFile) {
 		found := false
 		r.RefsTo(f, node, func(invariants.Reference) { found = true }, workerMergeStatusPendingID)
 		if !found {
-			r.CallsTo(f, node, nil, func(*ast.CallExpr, invariants.Identity) { found = true }, workerMergeInFlightID)
+			r.CallsTo(f, node, invariants.AcceptUse("method value"), func(*ast.CallExpr, invariants.Identity) { found = true }, workerMergeInFlightID)
 		}
 		return found
 	}

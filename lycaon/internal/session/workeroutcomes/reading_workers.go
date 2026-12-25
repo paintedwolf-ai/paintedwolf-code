@@ -353,7 +353,7 @@ func resolveOverlayDisposition(
 		}
 		switch latestJob.MergeStatus {
 		case api.WorkerMergeStatusPending:
-			if isPendingWriteOverlay(*latestJob) {
+			if latestJob.HasUndecidedOverlay() {
 				return OverlayPending
 			}
 		case api.WorkerMergeStatusMerged:
