@@ -687,6 +687,7 @@ var stock = map[string]Code{
 	"VIDEO_UNDECODABLE":                                {"VIDEO_UNDECODABLE", api.ToolResultUiVisibilityBenign},
 	"VIDEO_WINDOW_INVALID":                             {"VIDEO_WINDOW_INVALID", api.ToolResultUiVisibilityBenign},
 	"WAIT_CONDITION_NOT_ALLOWED":                       {"WAIT_CONDITION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign},
+	"WAIT_HANDLE_DRAINED":                              {"WAIT_HANDLE_DRAINED", api.ToolResultUiVisibilityBenign},
 	"WAIT_HIDDEN_TEXT":                                 {"WAIT_HIDDEN_TEXT", api.ToolResultUiVisibilityBenign},
 	"WAIT_PROBE_SECRET_UNSUPPORTED":                    {"WAIT_PROBE_SECRET_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
 	"WATCH_CAPACITY_REACHED":                           {"WATCH_CAPACITY_REACHED", api.ToolResultUiVisibilityBenign},

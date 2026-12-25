@@ -633,6 +633,7 @@ var (
 	VideoUndecodable                            = Code{"VIDEO_UNDECODABLE", api.ToolResultUiVisibilityBenign}
 	VideoWindowInvalid                          = Code{"VIDEO_WINDOW_INVALID", api.ToolResultUiVisibilityBenign}
 	WaitConditionNotAllowed                     = Code{"WAIT_CONDITION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
+	WaitHandleDrained                           = Code{"WAIT_HANDLE_DRAINED", api.ToolResultUiVisibilityBenign}
 	WaitHiddenText                              = Code{"WAIT_HIDDEN_TEXT", api.ToolResultUiVisibilityBenign}
 	WaitProbeSecretUnsupported                  = Code{"WAIT_PROBE_SECRET_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	WatchCapacityReached                        = Code{"WATCH_CAPACITY_REACHED", api.ToolResultUiVisibilityBenign}

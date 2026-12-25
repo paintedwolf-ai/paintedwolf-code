@@ -3669,6 +3669,12 @@
       "emit": "guard:wait",
       "summary": "Wait condition {{ paintedwolf.condition }} is unavailable in profile {{ paintedwolf.tool_profile }}."
     },
+    "WAIT_HANDLE_DRAINED": {
+      "branch_instruction": "Do not wait on {{ paintedwolf.handle }} again",
+      "category": "recoverable",
+      "emit": "guard:watch",
+      "summary": "The wait ended at once, because nothing more can come from {{ paintedwolf.handle }}."
+    },
     "WAIT_HIDDEN_TEXT": {
       "branch_instruction": "{% if paintedwolf.mid_turn_evidence_unreadable %}Do not rewrite citations to clear this{% else %}Empty text does not clear this. Keep the same wait conditions and add the cited update.{% endif %}",
       "category": "recoverable",
