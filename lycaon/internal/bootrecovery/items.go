@@ -27,26 +27,6 @@ const (
 	ItemExtension      ItemKind = "extension"
 )
 
-// AllItemKinds returns every declared ItemKind.
-func AllItemKinds() []ItemKind {
-	return []ItemKind{
-		ItemApproval,
-		ItemChatPermission,
-		ItemChat,
-		ItemPrompt,
-		ItemHomeStart,
-		ItemProject,
-		ItemFileChange,
-		ItemDocument,
-		ItemRewind,
-		ItemWorker,
-		ItemWorkflow,
-		ItemWait,
-		ItemWatch,
-		ItemExtension,
-	}
-}
-
 // ItemError is one item a recovery left as it was. The next start tries it again.
 type ItemError struct {
 	Kind ItemKind

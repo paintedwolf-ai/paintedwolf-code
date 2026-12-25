@@ -292,6 +292,10 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 			ProviderID:          completion.ProviderID,
 			Model:               completion.Model,
 			Fallback:            completion.Fallback,
+			RouteProvider:       completion.RouteProvider,
+			GenerationID:        completion.GenerationID,
+			Usage:               completion.Usage,
+			FinishReason:        completion.FinishReason,
 			Reasoning:           "", // Sent before the terminal chunk.
 			ReasoningDetails:    completion.ReasoningDetails,
 			ToolCalls:           completion.ToolCalls,
