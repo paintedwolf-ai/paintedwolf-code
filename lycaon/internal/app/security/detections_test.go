@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
@@ -77,7 +78,7 @@ func TestProjectPacksRunWhereTheProjectTurnsThemOn(t *testing.T) {
 	testutil.FailErr(t, "turn every pack off on the device", detectionpack.WriteDisabledIDs(device, ids))
 	catalog, err := detectionpack.LoadCatalog(detectionpack.Input{ConfigDir: device, Contributed: shipped})
 	testutil.FailErr(t, "load packs", err)
-	semantics, err := detectionpack.LoadActionSemantics("")
+	semantics, err := detectionpack.LoadActionSemantics(securityoverlay.NewDeviceFiles(""))
 	testutil.FailErr(t, "load action semantics", err)
 
 	dirs := map[string]string{"": "", "other project": t.TempDir()}
