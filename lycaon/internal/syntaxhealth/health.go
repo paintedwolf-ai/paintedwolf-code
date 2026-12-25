@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -136,9 +137,19 @@ func Read(ctx context.Context, entry grammars.LangEntry, src []byte, purpose tsp
 	faults := treeFaults(ctx, root, lang, src)
 	read.FaultLine = faults.line
 	if supported(entry.Name) {
-		read.Report = judge(entry.Name, src, lang, append(faults.found, structuralFaults(ctx, entry.Name, root, lang, src)...))
+		faults.found = append(faults.found, structuralFaults(ctx, entry.Name, root, lang, src)...)
+		read.Report = judge(entry.Name, src, lang, faults.found)
+		// The report can name other lines: it is cut, and markup around a
+		// stylesheet is no fault of the tree.
+		var lines []int
+		for _, item := range faults.found {
+			lines = append(lines, int(item.from.Row)+1)
+		}
 		for _, diagnostic := range read.Report.Diagnostics {
-			read.FaultLine = min(cmp.Or(read.FaultLine, diagnostic.Row), diagnostic.Row)
+			lines = append(lines, diagnostic.Row)
+		}
+		if len(lines) > 0 {
+			read.FaultLine = min(cmp.Or(read.FaultLine, lines[0]), slices.Min(lines))
 		}
 	}
 	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {

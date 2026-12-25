@@ -20519,6 +20519,8 @@ export interface components {
                 line_count?: number;
                 language?: string;
                 outline_source?: string;
+                /** @description Set when a part of the source could not be read, with the line it starts at */
+                partial?: string;
                 import_path?: string;
                 log_digest?: string;
             }[];

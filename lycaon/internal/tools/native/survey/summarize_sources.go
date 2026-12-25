@@ -89,6 +89,7 @@ func (g *summarySources) structureFromContent(ctx context.Context, display, root
 		RootID:        rootID,
 		ScopeRel:      scopeRel,
 		Parses:        outline.Parses,
+		FaultLine:     outline.FaultLine,
 	}
 	if outline.TotalLines > 0 {
 		sc.LineCount = outline.TotalLines
@@ -172,13 +173,14 @@ func (g *summarySources) Outline(ctx context.Context, relPath string) (summarize
 func (g *summarySources) structureFromStream(ctx context.Context, abs, display, rootID, scopeRel string) (summarize.StructureCandidate, int, bool) {
 	chunkBytes := g.caps.Gather.FileChunkBytes
 	if chunkBytes <= 0 {
-		chunkBytes = 1 << 20
+		chunkBytes = tsparse.MaxAnalysisBytes
 	}
 	sc := summarize.StructureCandidate{
-		RelPath:  display,
-		Kind:     summarize.StructureKindFile,
-		RootID:   rootID,
-		ScopeRel: scopeRel,
+		RelPath:      display,
+		Kind:         summarize.StructureKindFile,
+		RootID:       rootID,
+		ScopeRel:     scopeRel,
+		ReadInPieces: true,
 	}
 	headLimit := chunkBytes
 	headLines := g.caps.Gather.FileHeadLines
@@ -198,9 +200,6 @@ func (g *summarySources) structureFromStream(ctx context.Context, abs, display, 
 			return err
 		}
 		g.noteParseFailure(display, "source chunk", outline.ParseFailure)
-		if outline.Parses != nil && !*outline.Parses {
-			sc.Parses = outline.Parses
-		}
 		if sc.Language == "" {
 			sc.Language = outline.Language
 		}

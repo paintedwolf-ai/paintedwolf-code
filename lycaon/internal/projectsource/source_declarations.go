@@ -1,14 +1,16 @@
 package projectsource
 
 import (
-	"cmp"
 	"context"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // DeclarationMatch selects how discovery matches a pattern in file content.
@@ -150,22 +152,34 @@ type FileDeclarations struct {
 }
 
 // ReadSourceDeclarations reads one root-relative source file through the
-// root-confined reader and analyzes it.
+// root-confined reader and analyzes it using the same byte-to-text step as the
+// declaration index.
 func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) FileDeclarations {
 	if err := ctx.Err(); err != nil {
 		return FileDeclarations{Problem: err.Error()}
 	}
-	read, err := ReadProjectSource(p, SourceReadRequest{Path: rel, RootID: rootID})
+	obs, err := ObserveProjectSourceBounded(p, SourceReadRequest{Path: rel, RootID: rootID}, declindex.MaxFileBytes)
 	if err != nil {
 		return FileDeclarations{Problem: err.Error()}
 	}
-	symbols, broken, err := contentDeclarations(ctx, rel, []byte(read.Content))
-	if err = cmp.Or(err, ctx.Err()); err != nil {
+	if obs.image {
+		return FileDeclarations{}
+	}
+	raw := obs.Revision.Bytes
+	if obs.OverLimit {
+		raw = obs.sniff
+	}
+	res := extractDeclarationsFromBytes(ctx, rel, raw, obs.OverLimit)
+	if err := ctx.Err(); err != nil {
 		return FileDeclarations{Problem: err.Error()}
 	}
-	out := FileDeclarations{Symbols: symbols, Content: read.Content, SHA256: read.SHA256}
-	if broken != nil {
-		out.Problem = broken.Error()
+	out := FileDeclarations{
+		Symbols: res.symbols,
+		Content: string(res.decoded),
+		SHA256:  obs.Revision.SHA256,
+	}
+	if res.err != nil {
+		out.Problem = res.err.Error()
 	}
 	return out
 }
@@ -217,15 +231,32 @@ type DeclarationGap struct {
 const namedSkippedFiles = 20
 
 // SkippedFilesGap is the gap that files leave whose declarations are not all
-// known. problems says what is wrong with each, by path.
+// known. problems says what is wrong with each, by root and path. When several
+// folders appear, each line names its folder; when more than namedSkippedFiles
+// are skipped, the tail reports how many more were omitted.
 func SkippedFilesGap(problems map[DeclarationFileKey]string) DeclarationGap {
+	roots := map[string]struct{}{}
+	for file := range problems {
+		if file.RootID != "" {
+			roots[file.RootID] = struct{}{}
+		}
+	}
+	multiRoot := len(roots) > 1
 	lines := make([]string, 0, len(problems))
 	for file, problem := range problems {
-		lines = append(lines, file.Path+": "+problem)
+		label := file.Path
+		if multiRoot && file.RootID != "" {
+			label = file.RootID + "/" + file.Path
+		}
+		lines = append(lines, label+": "+problem)
 	}
 	slices.Sort(lines)
+	shown := lines
+	if len(lines) > namedSkippedFiles {
+		shown = append(slices.Clone(lines[:namedSkippedFiles]), fmt.Sprintf("... and %d more", len(lines)-namedSkippedFiles))
+	}
 	return DeclarationGap{
-		Reason: DeclarationFilesSkipped, Count: len(lines), Message: strings.Join(lines[:min(len(lines), namedSkippedFiles)], "\n"),
+		Reason: DeclarationFilesSkipped, Count: len(lines), Message: strings.Join(shown, "\n"),
 	}
 }
 

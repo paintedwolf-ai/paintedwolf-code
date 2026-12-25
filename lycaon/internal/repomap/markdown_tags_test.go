@@ -1,12 +1,15 @@
 package repomap
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestMarkdownDefinitionBlockMatrix(t *testing.T) {
@@ -54,6 +57,142 @@ func TestMarkdownDefinitionsHandleProseAndTables(t *testing.T) {
 	}
 }
 
+// endingContext ends when it has been asked a number of times.
+type endingContext struct {
+	context.Context
+	asked, last int
+}
+
+func (c *endingContext) Err() error {
+	c.asked++
+	if c.asked > c.last {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A document is read no further when the time for it is over, wherever in a
+// line or post-parse step that is, and what was read of it is never an answer.
+func TestADocumentIsLeftWhenItsTimeIsOver(t *testing.T) {
+	markdown := grammars.DetectLanguageByName("markdown")
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"> ", "# first\n\n" + strings.Repeat("> ", 400)},
+		{">", "# first\n\n" + strings.Repeat(">", 400)},
+		{"- ", "# first\n\n" + strings.Repeat("- ", 400) + "x"},
+		{"1. ", "# first\n\n" + strings.Repeat("1. ", 400)},
+		{"> - ", "# first\n\n" + strings.Repeat("> - ", 400)},
+		{"line", "# first\n\n" + strings.Repeat("line\n", 400)},
+		{"blank", "# first\n\n" + strings.Repeat("\n", 400)},
+		{"table", "# first\n\n| a | b |\n| - | - |\n" + strings.Repeat("| a | b |\n", 400)},
+		{"heading", "# first\n\n" + strings.Repeat("# heading\n", 400)},
+		{"fence", "# first\n\n" + strings.Repeat("```\n", 400)},
+		{"link_def", "# first\n\n" + strings.Repeat("[a]: b\n", 400)},
+		{"link_def_quote", "# first\n\n" + strings.Repeat("[a]: 'x\n", 400)},
+		{"unclosed_label", "# first\n\n[\n" + strings.Repeat("line\n", 400)},
+		{"unclosed_title", "# first\n\n[a]: b '\n" + strings.Repeat("line\n", 400)},
+		{"indented", "# first\n\n" + strings.Repeat("    code\n", 400)},
+	}
+	for _, tc := range cases {
+		src := []byte(tc.src)
+		whole := &endingContext{Context: t.Context(), last: math.MaxInt}
+		if got := defaultTaggerCache.tag(whole, *markdown, src); got.failure != nil || len(got.facts.Tags) == 0 {
+			t.Fatalf("%s: %v, %d headings", tc.name, got.failure, len(got.facts.Tags))
+		}
+		if whole.asked < 400 {
+			t.Errorf("%s: asked %d times whether to go on", tc.name, whole.asked)
+		}
+		stops := make([]int, 0, 80)
+		for last := range 40 {
+			stops = append(stops, last)
+		}
+		// Also stop across the middle and tail so paragraph transformers, closure
+		// scans, and the heading loop are each interrupted in flight.
+		for _, frac := range []int{2, 4, 8} {
+			if mid := whole.asked / frac; mid >= 40 {
+				stops = append(stops, mid)
+			}
+		}
+		for back := 1; back <= 30 && whole.asked-back >= 40; back++ {
+			stops = append(stops, whole.asked-back)
+		}
+		for _, last := range stops {
+			ctx := &endingContext{Context: t.Context(), last: last}
+			got := defaultTaggerCache.tag(ctx, *markdown, src)
+			if got.failure == nil || got.failure.Reason != tsparse.ReasonCanceled || got.failure.Final() || len(got.facts.Tags) != 0 {
+				t.Errorf("%s: ended after %d: %v, %d headings", tc.name, last, got.failure, len(got.facts.Tags))
+			}
+			if ctx.asked > last+20 {
+				t.Errorf("%s: asked %d times more after the end (stop=%d, total=%d)", tc.name, ctx.asked-last, last, whole.asked)
+			}
+		}
+	}
+}
+
+// Link reference definitions and tables are transformed in linear work, and
+// neither produces a false setext heading on a following underline.
+func TestMarkdownLinkDefinitionsAndTablesStayLinearAndExact(t *testing.T) {
+	markdown := grammars.DetectLanguageByName("markdown")
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		unit   string
+	}{
+		{"link_def", "", "[a]: b\n"},
+		{"link_def_quote", "", "[a]: 'x\n"},
+		{"unclosed_label", "[\n", "line\n"},
+		{"unclosed_title", "[a]: b '\n", "line\n"},
+		{"table", "| a | b |\n| - | - |\n", "| a | b |\n"},
+	} {
+		steps := func(n int) int {
+			ctx := &endingContext{Context: t.Context(), last: math.MaxInt}
+			got := defaultTaggerCache.tag(ctx, *markdown, []byte(tc.prefix+strings.Repeat(tc.unit, n)))
+			if got.failure != nil {
+				t.Fatalf("%s (%d): %v", tc.name, n, got.failure)
+			}
+			return ctx.asked
+		}
+		once, fourTimes := steps(400), steps(1600)
+		if fourTimes > 5*once+40 {
+			t.Errorf("%s: %d steps for 400 lines, %d for 1600 lines (superlinear)", tc.name, once, fourTimes)
+		}
+		// Large link-definition paragraphs must finish promptly (catches uncounted
+		// quadratic inner loops such as scanning segments backward per definition).
+		if tc.name == "link_def" || tc.name == "link_def_quote" {
+			got := defaultTaggerCache.tag(t.Context(), *markdown, []byte(strings.Repeat(tc.unit, 20000)))
+			if got.failure != nil {
+				t.Fatalf("%s (20000): %v", tc.name, got.failure)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"link_def_before_underline", "[a]: b\n===\n", nil},
+		{"link_def_then_setext", "[a]: b\nTitle\n===\n", []string{"Title"}},
+		{"table_before_dash", "0\n-:\n-\n", nil},
+		{"table_then_heading", "| h1 | h2 |\n| - | - |\n| a | b |\n\n## After\n", []string{"After"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spans, _, _, err := DefinitionSpans(t.Context(), "markdown", "fixture.md", []byte(tc.src))
+			testutil.FailErr(t, "extract Markdown definitions", err)
+			if len(spans) != len(tc.want) {
+				t.Fatalf("headings = %+v, want %v", spans, tc.want)
+			}
+			for i, name := range tc.want {
+				if spans[i].Name != name {
+					t.Fatalf("heading[%d] = %q, want %q", i, spans[i].Name, name)
+				}
+			}
+		})
+	}
+}
+
 func FuzzMarkdownDefinitionRanges(f *testing.F) {
 	for _, seed := range []string{"# Heading\n", "> ## café 🐺\r\n", "first\nsecond\n===\n", "````\n# hidden\n````\n", "\x00\xff\n# after bytes\n", "# \v", "# \f"} {
 		f.Add(seed)
@@ -64,7 +203,7 @@ func FuzzMarkdownDefinitionRanges(f *testing.F) {
 		}
 		src := []byte(source)
 		previousEnd := 0
-		parsed := markdownTags(src)
+		parsed := markdownTags(t.Context(), src)
 		if parsed.failure != nil {
 			testutil.FailErr(t, "parse bounded Markdown input", parsed.failure)
 		}

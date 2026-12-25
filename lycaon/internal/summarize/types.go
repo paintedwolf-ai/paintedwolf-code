@@ -3,6 +3,7 @@ package summarize
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
@@ -84,8 +85,22 @@ type PackIdentity struct {
 	Parses        *bool
 	Errors        []string // bounded syntax diags
 	ErrorKind     string   // ErrorKindUnexpected | ErrorKindIncomplete (parse-flagged only)
+	FaultLine     int      // first line that could not be read, in any language, or 0
+	ReadInPieces  bool     // source was read in pieces rather than as one file
 	LogDigest     string
 	ImportPath    string
+}
+
+// ReadInPiecesNotice says that a source was read in pieces rather than as one
+// file, so a declaration across a cut can be missing.
+const ReadInPiecesNotice = "read in pieces: declarations across a cut can be missing"
+
+// Partial describes why a source was not read whole, or is empty when it was.
+func (id PackIdentity) Partial() string {
+	if id.ReadInPieces {
+		return ReadInPiecesNotice
+	}
+	return fileoutline.ReadInPart(id.FaultLine)
 }
 
 const (
@@ -198,6 +213,8 @@ type DefinitionItem struct {
 	Parses        *bool
 	Errors        []string
 	ErrorKind     string
+	FaultLine     int
+	ReadInPieces  bool
 	LogDigest     string
 	ImportPath    string
 	// Structured root identity of RelPath; empty when no root identity is available.
@@ -282,6 +299,8 @@ type StructureCandidate struct {
 	Parses        *bool
 	Errors        []string
 	ErrorKind     string
+	FaultLine     int
+	ReadInPieces  bool
 	LogDigest     string
 	// Structured root identity of RelPath; empty when no root identity is available.
 	RootID     string
