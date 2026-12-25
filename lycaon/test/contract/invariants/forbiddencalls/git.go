@@ -191,6 +191,7 @@ var gitChanges = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Key: "internal/git:prepareLeasedOperation", Reason: "reads for the review; apply makes the change"},
 		{Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
+		{Key: "internal/git:restoreReview.prepareFiles", Reason: "rehearses before/after trees in a private temporary directory; Restore makes the change"},
 		{Key: "internal/git:prepareOperation", Reason: "rehearses in a private copy of the repository"},
 		{Key: "internal/git:gitBranchManager.PushRef", Reason: "a push changes nothing here and stops with the request"},
 		{Key: "internal/git:Manager.FetchPull", Reason: "a fetch stops with the request; Operate takes what it brought"},
@@ -367,7 +368,7 @@ var gitReadDoors = map[invariants.Identity]int{
 // that makes a subcommand one where it has other forms. Transfers are here
 // because they stop with the request.
 var gitReads = map[string][]string{
-	"cat-file": nil, "check-attr": nil, "check-ignore": nil, "check-ref-format": nil, "config": nil, "diff": nil,
+	"blame": nil, "cat-file": nil, "check-attr": nil, "check-ignore": nil, "check-ref-format": nil, "config": nil, "diff": nil,
 	"diff-files": nil, "diff-index": nil, "diff-tree": nil, "for-each-ref": nil, "hash-object": {"--stdin-paths"}, "log": nil, "ls-files": nil, "ls-tree": nil,
 	"merge-base": nil, "merge-file": nil, "merge-tree": nil, "rev-list": nil, "rev-parse": nil, "show": nil, "show-ref": nil,
 	"status": nil, "write-tree": nil,

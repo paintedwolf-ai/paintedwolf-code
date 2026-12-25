@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -101,7 +102,11 @@ func (m *gitCommitManager) commitFiles(effect gitstate.Effect, dir string, opts 
 		return "", err
 	}
 	message := filepath.Join(scratch, "message")
-	if err := os.WriteFile(message, []byte(opts.Message), 0o600); err != nil {
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: scratch, Rel: "message"},
+		Source:   strings.NewReader(opts.Message),
+		Mode:     0o600,
+	}); err != nil {
 		return "", err
 	}
 	args := []string{"commit", "-F", message}
@@ -176,7 +181,7 @@ func stageSelected(effect gitstate.Effect, dir string, lock *indexLock, private 
 	if err != nil {
 		return "", err
 	}
-	if out, code, err := gitexec.Change(effect, dir, append([]string{"--literal-pathspecs", "add", "--"}, paths...), private); err != nil {
+	if out, code, err := gitexec.Change(effect, dir, gitAddArgs(paths...), private); err != nil {
 		return "", err
 	} else if code != 0 {
 		return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))

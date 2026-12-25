@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/literaljson"
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
@@ -139,7 +140,7 @@ func (m *gitCommitManager) unfinishedCommit(lockPath string) int {
 }
 
 func (l *indexLock) record() error {
-	raw, err := json.Marshal(l.indexClaim)
+	raw, err := literaljson.Marshal(l.indexClaim)
 	if err != nil {
 		return err
 	}

@@ -204,7 +204,7 @@ func countFlags(bound commandprogram.BoundArgv, flags ...string) int {
 }
 
 func sequenceAction(bound commandprogram.BoundArgv) string {
-	for _, act := range []string{"continue", "abort", "skip"} {
+	for _, act := range git.SequenceActions {
 		if has(bound, "--"+act) {
 			return act
 		}
