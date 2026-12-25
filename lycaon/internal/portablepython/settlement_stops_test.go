@@ -804,7 +804,7 @@ func TestStopWaitsForARunningSettlement(t *testing.T) {
 // proven-gone destination gives up.
 func TestResumePreservesDecidedFilesOnTransientReadFailure(t *testing.T) {
 	svc := newRealPortablePythonService(t)
-	shape := change{files: 1}
+	shape := change{files: "open('old.txt', 'w').write('after')", before: map[string]string{"old.txt": "before"}, after: map[string]string{"old.txt": "after"}}
 	t.Run("transient_read_error_then_healthy_start", func(t *testing.T) {
 		chat := newChangedChat(t, svc, shape)
 		first := chat.start(t, &interruption{at: 1, stopped: true})
