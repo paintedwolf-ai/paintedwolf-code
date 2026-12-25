@@ -156,9 +156,8 @@ func (c *Coordinator) interruptedWorkerDir(workerID string) string {
 }
 
 // ListInterruptedRecords loads all salvaged InterruptedWorkingRecords for workerID.
-// Readable records are returned even when other records for this worker (or
-// legacy records whose owner cannot be told from their path) cannot be read; in
-// that case the error is an *UnreadInterruptedRecordsError.
+// Readable records are returned even when other records for this worker cannot
+// be read; in that case the error is an *UnreadInterruptedRecordsError.
 func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWorkingRecord, error) {
 	return listInterruptedRecords(c, workerID)
 }
@@ -204,11 +203,6 @@ func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorki
 		return nil
 	}
 
-	// Legacy flat records have no worker folder; an unreadable one counts as
-	// unread for every worker alongside readable records.
-	if err := scanDir(c.interruptedDir, ""); err != nil {
-		return nil, err
-	}
 	workersRoot := filepath.Join(c.interruptedDir, interruptedWorkersSubdir)
 	if workerID != "" {
 		if err := scanDir(c.interruptedWorkerDir(workerID), workerID); err != nil && !errors.Is(err, fs.ErrNotExist) {

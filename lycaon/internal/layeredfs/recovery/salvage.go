@@ -196,24 +196,18 @@ func salvageBackingDir(
 }
 
 func loadInterruptedRecordLocked(c *Coordinator, workerID, id string) (*InterruptedWorkingRecord, bool, error) {
-	for _, path := range []string{
-		filepath.Join(c.interruptedWorkerDir(workerID), id+".json"),
-		filepath.Join(c.interruptedDir, id+".json"),
-	} {
-		raw, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, false, err
-		}
-		var rec InterruptedWorkingRecord
-		if err := decodeVersionedJSON(raw, &rec); err != nil {
-			return nil, false, err
-		}
-		return &rec, true, nil
+	raw, err := os.ReadFile(filepath.Join(c.interruptedWorkerDir(workerID), id+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
 	}
-	return nil, false, nil
+	if err != nil {
+		return nil, false, err
+	}
+	var rec InterruptedWorkingRecord
+	if err := decodeVersionedJSON(raw, &rec); err != nil {
+		return nil, false, err
+	}
+	return &rec, true, nil
 }
 
 // copyWorkingTree fails on any entry it cannot preserve, so a full disk leaves the source
@@ -269,10 +263,11 @@ func copyWorkingFile(src, dst string) (written int64, err error) {
 }
 
 // discardInterruptedCopies removes the preserved copies of a view's working storage once that view
-// resumed the storage itself.
+// resumed the storage itself. Unreadable records are kept untouched so a resumed view still stands.
 func (c *Coordinator) discardInterruptedCopies(workerID, viewID string) error {
 	records, err := c.ListInterruptedRecords(workerID)
-	if err != nil {
+	var unread *UnreadInterruptedRecordsError
+	if err != nil && !errors.As(err, &unread) {
 		return err
 	}
 	c.mu.Lock()
@@ -290,9 +285,6 @@ func (c *Coordinator) discardInterruptedCopies(workerID, viewID string) error {
 			return err
 		}
 		syncedDirs[filepath.Dir(recordPath)] = struct{}{}
-	}
-	if len(syncedDirs) == 0 {
-		syncedDirs[c.interruptedDir] = struct{}{}
 	}
 	for dirPath := range syncedDirs {
 		dir, err := os.Open(dirPath)

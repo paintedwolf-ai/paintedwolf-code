@@ -70,7 +70,8 @@ func salvageIfInterruptedOrUnsealed(
 	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
-		if err != nil {
+		var unread *UnreadInterruptedRecordsError
+		if err != nil && !errors.As(err, &unread) {
 			return nil, err
 		}
 		if len(existing) > 0 {

@@ -59,27 +59,22 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 		t.Fatalf("list A readable = %+v, want [%s]", gotA, recA2.ID)
 	}
 
-	// Delete refuses while anything is unread for worker A.
-	if err := coord.discardInterruptedCopies("worker-A", "view-2"); !errors.As(err, &unread) {
-		t.Fatalf("discardInterruptedCopies(A) = %v, want *UnreadInterruptedRecordsError", err)
+	// discardInterruptedCopies discards the readable view-2 copies while keeping
+	// the damaged view-1 record untouched, letting a resumed view stand.
+	testutil.FailErr(t, "discard readable A2 while A1 damaged", coord.discardInterruptedCopies("worker-A", "view-2"))
+	if _, statErr := os.Stat(recA2.QuarantineDir + ".json"); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("readable record A2 was not discarded: %v", statErr)
 	}
-	if _, statErr := os.Stat(recA2.QuarantineDir + ".json"); statErr != nil {
-		t.Fatalf("readable record A2 was deleted despite unread error: %v", statErr)
+	if _, statErr := os.Stat(recA.QuarantineDir + ".json"); statErr != nil {
+		t.Fatalf("damaged record A1 was removed instead of kept: %v", statErr)
 	}
 
-	// A legacy flat damaged record (no worker folder) counts as unread for all
-	// workers alongside their readable records.
-	legacyCorrupt := filepath.Join(coord.interruptedDir, "intr-legacy.json")
-	testutil.FailErr(t, "write legacy corrupt", os.WriteFile(legacyCorrupt, []byte("{legacy"), 0o600))
-
-	gotB, err = coord.ListInterruptedRecords("worker-B")
-	if !errors.As(err, &unread) {
-		t.Fatalf("list B with legacy corrupt err = %v, want *UnreadInterruptedRecordsError", err)
-	}
-	if len(gotB) != 1 || gotB[0].ID != recB.ID {
-		t.Fatalf("list B readable with legacy corrupt = %+v, want [%s]", gotB, recB.ID)
-	}
-	if err := coord.discardInterruptedCopies("worker-B", "view-1"); !errors.As(err, &unread) {
-		t.Fatalf("discardInterruptedCopies(B) with legacy corrupt = %v, want *UnreadInterruptedRecordsError", err)
+	// salvageIfInterruptedOrUnsealed with nothing interrupted since restores
+	// without error even when the worker has a damaged earlier record.
+	journal := &WorkerLifecycleJournal{WorkerID: "worker-A"}
+	gotRec, err := salvageIfInterruptedOrUnsealed(coord, journal, "view-3", "", checkpoint.Manifest{})
+	testutil.FailErr(t, "salvageIfInterruptedOrUnsealed with damaged earlier record", err)
+	if gotRec != nil {
+		t.Fatalf("expected nil record for clean view-3, got %+v", gotRec)
 	}
 }

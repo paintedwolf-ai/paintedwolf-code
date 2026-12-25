@@ -128,6 +128,16 @@ func TestAnInterruptedRoundSaysWhatMayBeMissing(t *testing.T) {
 	if told := w.missingWork(); told == nil || !told.Unread {
 		t.Fatalf("with an unreadable record: %+v", told)
 	}
+	// A subsequent startup recovery with nothing interrupted since still restores
+	// the worker's workspace and tells it that its earlier record could not be read.
+	engine = w.boot()
+	w.useRecords(w.records)
+	testutil.FailErr(t, "startup recovery with damaged earlier record", engine.RecoverWorkerViews(t.Context()))
+	claimed, err = engine.Queue.Branches.ClaimWorkerBranch(t.Context(), round.ID)
+	testutil.FailErr(t, "claim again with damaged earlier record", err)
+	if told := w.missingWork(); told == nil || !told.Unread {
+		t.Fatalf("after recovery with damaged earlier record: %+v", told)
+	}
 	testutil.FailErr(t, "restore the record", os.WriteFile(record, raw, 0o600))
 
 	_, err = engine.Queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "done"})
