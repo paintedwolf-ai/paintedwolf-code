@@ -82,7 +82,7 @@ func newAuthorshipService(t *testing.T, st *store.Repositories, wantAuthor strin
 				t.Errorf("replayed author = %q, want %q", in.AuthorPersonID, wantAuthor)
 			}
 			return &promptresult.Result{}, nil
-		}, nil, func(context.Context, string) bool { return true },
+		}, nil, nil,
 		func(context.Context, string) bool { return false })
 }
 
