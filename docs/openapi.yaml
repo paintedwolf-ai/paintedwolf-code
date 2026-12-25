@@ -25768,6 +25768,11 @@ components:
         reason:
           x-go-type: string
           $ref: '#/components/schemas/DatabaseReviewReason'
+        outcomes:
+          type: array
+          description: What became of each file, when some were not saved or it is not known whether they were.
+          items:
+            $ref: '#/components/schemas/DatabaseFileOutcome'
         allowed_actions:
           type: array
           description: What this caller can do with the proposal now. The review route refuses anything else.
@@ -25793,6 +25798,13 @@ components:
         - reconcile
         - authorize
         - decline
+    DatabaseFileResult:
+      type: string
+      description: What an approved proposal did to one of its files.
+      enum:
+        - saved
+        - not_saved
+        - unknown
     DatabaseReviewOperation:
       type: string
       description: What a proposal waiting for a person would do.
@@ -25832,6 +25844,7 @@ components:
         - applying
         - applied
         - partial
+        - unconfirmed
         - failed
         - awaiting_approval
         - authorized
@@ -38041,6 +38054,19 @@ components:
           type: integer
           minimum: 0
           description: Successful authenticated human reveals retained for this capability.
+    DatabaseFileOutcome:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - path
+        - result
+      properties:
+        path:
+          type: string
+        result:
+          x-go-type: string
+          $ref: '#/components/schemas/DatabaseFileResult'
     ArtifactReferenceKind:
       type: string
       description: |

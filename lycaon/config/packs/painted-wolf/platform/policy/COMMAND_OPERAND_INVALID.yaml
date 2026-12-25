@@ -18,7 +18,7 @@ fix: '{% if paintedwolf.parser_utf8_bom %}Remove the leading byte-order mark fro
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.operand_reason
-  values: [arguments, empty_or_nul, not_utf8, line_break, windows_path, windows_name, null_device, folder_changed, read_only_file] # codegen:OperandReason
+  values: [arguments, expected, empty_or_nul, not_utf8, line_break, windows_path, windows_name, null_device, folder_changed, read_only_file] # codegen:OperandReason
   words:
     arguments:
       cause: The command does not take these arguments.

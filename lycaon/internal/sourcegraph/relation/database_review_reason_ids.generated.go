@@ -40,8 +40,8 @@ const (
 	ReasonSourceChanged ReviewReason = "source_changed"
 	// ReasonNoPublication is a publication that saved no file.
 	ReasonNoPublication ReviewReason = "no_publication"
-	// ReasonInspectSourceLedger is a publication that saved some files, or that
-	// may have.
+	// ReasonInspectSourceLedger is a publication whose result is not known for
+	// every file.
 	ReasonInspectSourceLedger ReviewReason = "inspect_source_ledger"
 )
 
