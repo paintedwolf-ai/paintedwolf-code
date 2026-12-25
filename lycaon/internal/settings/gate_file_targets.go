@@ -90,11 +90,8 @@ func declaresFiles(action hitl.ProposedAction) bool {
 
 // declaredFileWrite reports whether the action writes its i-th file.
 func declaredFileWrite(action hitl.ProposedAction, i int) bool {
-	if targets := action.Invocation.NativePathTargets; targets != nil {
-		return i < len(targets) && targets[i].Write
-	}
-	write, _ := declaredFileWrites(action)
-	return write
+	targets := action.FileTargets()
+	return i >= 0 && i < len(targets) && targets[i].Write
 }
 
 // declaredFileTargets returns every declared path crossing.
@@ -142,7 +139,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		if bound := action.Invocation.NativePathTargets; bound != nil && bound[i].NamesOnly && !isFolder(action.Scope.ProjectDir, path) {
 			classify = g.sources.Locations.MatchName
 		}
-		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, paths, i))) {
+		if m, ok := classify(path, catalogMode); ok && (filepath.IsAbs(path) || !m.SaysNothingOf(storedPath(action, declared, i))) {
 			target.Sensitive = true
 			target.CatalogID = m.ID
 			target.CatalogTitle = m.Title
@@ -165,10 +162,10 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 	return targets
 }
 
-// storedPath follows links to the file an action reaches through paths[i].
-func storedPath(action hitl.ProposedAction, paths []string, i int) string {
-	path := strings.TrimSpace(paths[i])
-	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(paths) && strings.TrimSpace(resolved[i]) != "" {
+// storedPath follows links to the file an action reaches through declared[i].
+func storedPath(action hitl.ProposedAction, declared []hitl.FileTarget, i int) string {
+	path := strings.TrimSpace(declared[i].Path)
+	if resolved := action.Invocation.ResolvedFiles; len(resolved) == len(declared) && strings.TrimSpace(resolved[i]) != "" {
 		path = strings.TrimSpace(resolved[i])
 	}
 	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") {
