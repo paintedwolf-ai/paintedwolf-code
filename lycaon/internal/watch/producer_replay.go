@@ -118,12 +118,12 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 	for i, cond := range reg.Conditions {
 		switch cond.Kind {
 		case awaitstore.AllWorkersIdle:
-			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg, i, stateEvent)
+			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg.WatchID, i, stateEvent)
 			if err != nil || (matched && !reg.Lifecycle.Repeat) {
 				return err
 			}
 		case awaitstore.OverlayPromotePending:
-			if _, err := evaluateLevelCondition(s, ctx, reg, i, cond.Kind, stateEvent.OverlayPromotePending); err != nil {
+			if _, err := evaluateLevelCondition(s, ctx, reg.WatchID, i, cond.Kind, stateEvent.OverlayPromotePending); err != nil {
 				return err
 			}
 		}
