@@ -17,6 +17,7 @@ type LinuxStat struct {
 	PID       int
 	ParentPID int
 	SessionID int
+	State     byte
 	StartTime uint64
 	Command   string
 }
@@ -55,7 +56,7 @@ func ParseLinuxStat(raw []byte) (LinuxStat, error) {
 	if err != nil {
 		return LinuxStat{}, err
 	}
-	return LinuxStat{PID: int(pid), ParentPID: int(parent), SessionID: int(session), // #nosec G115 -- parsed with strconv.IntSize-1 bits
+	return LinuxStat{PID: int(pid), ParentPID: int(parent), SessionID: int(session), State: fields[0][0], // #nosec G115 -- parsed with strconv.IntSize-1 bits
 		StartTime: start, Command: string(raw[open+1 : close])}, nil
 }
 

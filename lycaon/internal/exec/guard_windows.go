@@ -103,9 +103,10 @@ func (g *windowsGuard) kill(cmd *exec.Cmd) {
 	}
 }
 
-func (g *windowsGuard) release() {
+func (g *windowsGuard) release() error {
 	if g != nil && g.job != 0 {
 		_ = windows.CloseHandle(g.job)
 		g.job = 0
 	}
+	return nil
 }

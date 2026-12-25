@@ -37,7 +37,7 @@ func leaderExited(pid int) bool {
 	return err == nil && info.Signo == int32(unix.SIGCHLD)
 }
 
-func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {
-	waitErr := cmd.Wait()
-	return confine.SettledProcesses(cmd), waitErr
+func waitWithLaunchMark(cmd *exec.Cmd) (ended int, stopErr, waitErr error) {
+	waitErr = cmd.Wait()
+	return confine.SettledProcesses(cmd), nil, waitErr
 }

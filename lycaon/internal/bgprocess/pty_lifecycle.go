@@ -9,6 +9,7 @@ import (
 	"time"
 
 	execution "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,6 +47,7 @@ func (r *Terminal) ClosePTY(sessionID, handle string) (PTYCloseResult, error) {
 	out := PTYCloseResult{
 		Running:  proc.running,
 		Liveness: proc.livenessLocked(),
+		Failure:  proc.failure,
 		Boundary: proc.boundary,
 		Report:   proc.facts.Report,
 		Network:  proc.facts.MediatedNetwork(),
@@ -69,7 +71,11 @@ func (r *Output) closePTY(ctx context.Context, proc *Process, pty execution.PTY)
 		return
 	}
 	err := pty.Close()
-	if !errors.Is(err, execution.ErrStopUnconfirmed) || r == nil || proc == nil {
+	if r == nil || proc == nil {
+		return
+	}
+	r.noteStopFailure(proc, err)
+	if !errors.Is(err, execution.ErrStopUnconfirmed) {
 		return
 	}
 	r.jobs.mu.Lock()
@@ -114,6 +120,18 @@ func (r *Output) closePTY(ctx context.Context, proc *Process, pty execution.PTY)
 			publish(ctx, proc.ProjectID, proc.SessionID, procEv)
 		}
 		proc.publishMu.Unlock()
+	}
+}
+
+// noteStopFailure records what the stop of a terminal could not end.
+func (r *Output) noteStopFailure(proc *Process, err error) {
+	if !errors.Is(err, execution.ErrStopIncomplete) {
+		return
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if proc.failure == nil {
+		proc.failure = hostcmd.ExecFailureOf(err)
 	}
 }
 

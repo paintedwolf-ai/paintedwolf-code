@@ -169,6 +169,7 @@ func reap(in io.Reader) {
 func reapWithOps(in io.Reader, ops reaperOps) {
 	entries := readReaperEntriesWithOps(in, ops)
 	var killed []osprocess.Incarnation
+	var sessions []*sessionEnd
 	var dirs, marks []string
 	for _, entry := range entries {
 		switch entry.kind {
@@ -190,8 +191,12 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 				killed = appendIncarnation(killed, entry.leader)
 			}
 		case reaperGroup:
-			killed = reapGroupEntry(entry, ops, killed)
+			known := append([]osprocess.Incarnation{entry.leader}, entry.members...)
+			sessions = append(sessions, ops.newSessionEnd(entry.leader.PID, false, known))
 		}
+	}
+	for _, inc := range reapSessions(sessions) {
+		killed = appendIncarnation(killed, inc)
 	}
 	if len(dirs) == 0 && len(marks) == 0 {
 		return
@@ -205,24 +210,18 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 }
 
-func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarnation) []osprocess.Incarnation {
-	targets := append([]osprocess.Incarnation(nil), entry.members...)
-	if witness, ok := aliveGroupWitness(entry, ops.incarnationAlive); ok {
-		for _, inc := range scanReaperSession(entry.leader.PID, witness, ops) {
-			targets = appendIncarnation(targets, inc)
-		}
+// reapSessions ends the sessions beside each other. Nobody is left to tell what
+// remains, so that goes to the log.
+func reapSessions(sessions []*sessionEnd) []osprocess.Incarnation {
+	if len(sessions) == 0 {
+		return nil
 	}
-	if ops.incarnationAlive(entry.leader) {
-		if ops.signalGroup(entry.leader, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, entry.leader)
-		}
-		if ops.signalProcess(entry.leader, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, entry.leader)
-		}
-	}
-	for _, member := range targets {
-		if ops.signalProcess(member, syscall.SIGKILL) == nil {
-			killed = appendIncarnation(killed, member)
+	_ = sessions[0].run(sessions[1:]...)
+	var killed []osprocess.Incarnation
+	for _, session := range sessions {
+		killed = append(killed, session.killed...)
+		if err := session.err(); err != nil {
+			slog.Warn("the engine's companion could not end a command", "err", err)
 		}
 	}
 	return killed

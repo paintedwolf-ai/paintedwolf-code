@@ -1,0 +1,252 @@
+//go:build unix
+
+package exec
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/workcount"
+)
+
+// sessionEndLimit bounds the end of sessions that keep a member, such as one the
+// kernel has blocked in a device or one that starts programs faster than they end.
+const sessionEndLimit = 2 * time.Second
+
+const sessionEndPoll = 5 * time.Millisecond
+
+type sessionOps struct {
+	sessionMembers   func(int) ([]osprocess.Incarnation, error)
+	inSession        func(osprocess.Incarnation, int) bool
+	incarnationOf    func(int) (osprocess.Incarnation, bool)
+	incarnationAlive func(osprocess.Incarnation) bool
+	phase            func(osprocess.Incarnation) osprocess.Phase
+	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
+	// childless reports that the kernel knows no process below the caller any
+	// more. It is nil where the programs are not the caller's own children.
+	childless func() bool
+	endLimit  time.Duration
+}
+
+func defaultSessionOps() sessionOps {
+	return sessionOps{
+		sessionMembers:   osprocess.SessionMembers,
+		inSession:        osprocess.Incarnation.InSession,
+		incarnationOf:    osprocess.IncarnationOf,
+		incarnationAlive: osprocess.Incarnation.Alive,
+		phase:            osprocess.Incarnation.Phase,
+		signalProcess:    osprocess.Signal,
+		endLimit:         sessionEndLimit,
+	}
+}
+
+// sessionEnd ends every program of one command: the members of its session, or
+// under a supervisor, which leads the session, every process below it. A member
+// can start a program after it was listed and before its signal arrives, so
+// listing and killing repeat until a listing made after every known member had
+// ended finds no other.
+//
+// A listing counts only while the session ID stays reserved. An exited leader
+// that nobody has reaped reserves it, as does the supervisor itself: held says
+// the caller has one. Otherwise a
+// known member that is still in the session after the listing has reserved it
+// throughout, since none can return to a session it left. That keeper is stopped
+// and killed last. With no member left in the session its ID may name another
+// one, so only the known members are killed, by their own identity.
+//
+// A supervisor adopts what its programs leave, so it ends only when the kernel
+// knows none of them. Without one, a program can escape whose parent started it
+// and then ended or was stopped between two looks at the process table.
+type sessionEnd struct {
+	ops  sessionOps
+	sid  int
+	held bool
+	// known members stay known by incarnation, whatever session they move to.
+	known   []osprocess.Incarnation
+	refused map[osprocess.Incarnation]error
+	killed  []osprocess.Incarnation
+	// unlisted says why the last listing failed, overdue that the end ran out of time.
+	unlisted, overdue error
+}
+
+func (ops sessionOps) newSessionEnd(sid int, held bool, known []osprocess.Incarnation) *sessionEnd {
+	return &sessionEnd{ops: ops, sid: sid, held: held, known: slices.Clone(known), refused: map[osprocess.Incarnation]error{}}
+}
+
+// run ends the session beside the others and reports what it could not end.
+func (e *sessionEnd) run(others ...*sessionEnd) error {
+	pending := append([]*sessionEnd{e}, others...)
+	deadline := time.Now().Add(e.ops.endLimit)
+	for {
+		if pending = slices.DeleteFunc(pending, (*sessionEnd).step); len(pending) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			for _, end := range pending {
+				end.giveUp()
+			}
+			break
+		}
+		workcount.Polled(context.Background(), "exec.endSession")
+		time.Sleep(sessionEndPoll)
+	}
+	return e.err()
+}
+
+// step lists and signals once, and reports whether nothing more can be done.
+func (e *sessionEnd) step() bool {
+	before := e.live()
+	if e.held {
+		listed := e.list(osprocess.Incarnation{})
+		members := e.live()
+		e.signalAll(members, syscall.SIGKILL)
+		return len(before) == 0 && len(members) == 0 && e.nobodyLeft(listed)
+	}
+	keeper, kept := e.keeper(before)
+	if !kept {
+		e.signalAll(before, syscall.SIGKILL)
+		return len(before) == 0
+	}
+	// Only a listing that began when the keeper was stopped has every program it started.
+	stopped := e.ops.phase(keeper) == osprocess.PhaseStopped
+	listed := e.list(keeper)
+	if !stopped {
+		// Nobody else is killed yet: should the keeper go first, another takes over.
+		e.signal(keeper, syscall.SIGSTOP)
+		return false
+	}
+	if !listed {
+		return false
+	}
+	others := slices.DeleteFunc(e.live(), func(inc osprocess.Incarnation) bool { return inc == keeper })
+	if len(before) == 1 && len(others) == 0 {
+		others = before
+	}
+	e.signalAll(others, syscall.SIGKILL)
+	return false
+}
+
+// giveUp stops every member before it lists and kills once more, so none of
+// them starts another program in between.
+func (e *sessionEnd) giveUp() {
+	members := e.live()
+	if len(members) > 0 || e.unlisted == nil {
+		e.overdue = fmt.Errorf("the programs of session %d did not end in time", e.sid)
+	}
+	e.signalAll(members, syscall.SIGSTOP)
+	if keeper, kept := e.keeper(members); e.held || kept {
+		e.list(keeper)
+	}
+	e.signalAll(e.live(), syscall.SIGKILL)
+}
+
+// finishing reports whether a member asked to exit may still be running. A
+// member it has not seen before is asked now, and no member is asked twice: many
+// programs take a second request as an order to drop their work.
+func (e *sessionEnd) finishing() bool {
+	members := e.live()
+	keeper, kept := e.keeper(members)
+	if !e.held && !kept {
+		return len(members) > 0
+	}
+	asked := len(e.known)
+	listed := e.list(keeper)
+	e.signalAll(slices.Clone(e.known[asked:]), syscall.SIGTERM)
+	return !listed || len(e.live()) > 0
+}
+
+// nobodyLeft settles an end that knows no live member. The kernel's own word,
+// where it can be had, stands above the process table. A program that refused
+// its signal is reported and not waited for.
+func (e *sessionEnd) nobodyLeft(listed bool) bool {
+	if e.ops.childless == nil {
+		return listed
+	}
+	if e.ops.childless() {
+		e.unlisted = nil
+		return true
+	}
+	return listed && len(e.refusing()) > 0
+}
+
+func (e *sessionEnd) keeper(members []osprocess.Incarnation) (osprocess.Incarnation, bool) {
+	for _, inc := range members {
+		if e.ops.inSession(inc, e.sid) {
+			return inc, true
+		}
+	}
+	return osprocess.Incarnation{}, false
+}
+
+// live returns the known members that may still run and accept our signals.
+func (e *sessionEnd) live() []osprocess.Incarnation {
+	var members []osprocess.Incarnation
+	for _, inc := range e.known {
+		if e.refused[inc] == nil && e.mayRun(inc) {
+			members = append(members, inc)
+		}
+	}
+	return members
+}
+
+func (e *sessionEnd) mayRun(inc osprocess.Incarnation) bool {
+	phase := e.ops.phase(inc)
+	return phase != osprocess.PhaseGone && phase != osprocess.PhaseExited
+}
+
+// list adds the session's members if the listing counts, and reports whether the
+// process table could be read.
+func (e *sessionEnd) list(keeper osprocess.Incarnation) bool {
+	members, err := e.ops.sessionMembers(e.sid)
+	if err != nil {
+		e.unlisted = err
+		return false
+	}
+	if !e.held && !e.ops.inSession(keeper, e.sid) {
+		return true
+	}
+	e.unlisted = nil
+	for _, inc := range members {
+		if !e.held || inc.PID != e.sid {
+			e.known = appendIncarnation(e.known, inc)
+		}
+	}
+	return true
+}
+
+func (e *sessionEnd) signalAll(members []osprocess.Incarnation, sig syscall.Signal) {
+	for _, inc := range members {
+		e.signal(inc, sig)
+	}
+}
+
+func (e *sessionEnd) signal(inc osprocess.Incarnation, sig syscall.Signal) {
+	err := e.ops.signalProcess(inc, sig)
+	if errors.Is(err, syscall.EPERM) {
+		e.refused[inc] = fmt.Errorf("stop process %d: %w", inc.PID, err)
+	}
+	if err == nil && sig == syscall.SIGKILL {
+		e.killed = appendIncarnation(e.killed, inc)
+	}
+}
+
+// refusing returns why each program that may still run did not take its signal.
+func (e *sessionEnd) refusing() []error {
+	var refusals []error
+	for _, inc := range e.known {
+		if refusal := e.refused[inc]; refusal != nil && e.mayRun(inc) {
+			refusals = append(refusals, refusal)
+		}
+	}
+	return refusals
+}
+
+// err names what the end left running, or could not look for.
+func (e *sessionEnd) err() error {
+	return errors.Join(append(e.refusing(), e.overdue, e.unlisted)...)
+}

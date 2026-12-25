@@ -14,6 +14,6 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), _ ProcessPriority) (*exec.C
 func commandSupervisor(*exec.Cmd) bool       { return false }
 func signalSupervisor(int, int64, bool) bool { return false }
 
-func supervisorLaunch(*exec.Cmd) (int, error) { return 0, nil }
+func supervisorLaunch(*exec.Cmd) (int, func() error, error) { return 0, nil, nil }
 
 func launchTarget(cmd *exec.Cmd) string { return cmd.Path }

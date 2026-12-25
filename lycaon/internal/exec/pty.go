@@ -71,8 +71,9 @@ type ptySession struct {
 
 	waitOnce sync.Once
 	waitErr  error
-	mu       sync.Mutex
-	closed   bool
+
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func (p *ptySession) Read(b []byte) (int, error)  { return p.main.Read(b) }
@@ -112,15 +113,14 @@ func (p *ptySession) Kill() {
 	}
 }
 
+// Close ends the terminal's session once. Every caller waits for that end and
+// learns what it left running.
 func (p *ptySession) Close() error {
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return nil
-	}
-	p.closed = true
-	p.mu.Unlock()
+	p.closeOnce.Do(func() { p.closeErr = p.end() })
+	return p.closeErr
+}
 
+func (p *ptySession) end() error {
 	p.Kill()
 	if p.guard != nil {
 		waitDone := make(chan struct{})
@@ -135,19 +135,18 @@ func (p *ptySession) Close() error {
 			err := p.closeMain()
 			go func() {
 				<-waitDone
-				p.settle()
+				// The caller already knows that the stop is unconfirmed.
+				_ = p.settle()
 			}()
 			return errors.Join(ErrStopUnconfirmed, err)
 		}
 		<-waitDone
 		err := p.closeMain()
-		p.settle()
-		return err
+		return errors.Join(err, p.settle())
 	}
 	_ = p.Wait()
 	err := p.closeMain()
-	p.settle()
-	return err
+	return errors.Join(err, p.settle())
 }
 
 func (p *ptySession) closeMain() error {
@@ -157,15 +156,17 @@ func (p *ptySession) closeMain() error {
 	return p.main.Close()
 }
 
-// settle releases the session's resources once its leader is reaped.
-func (p *ptySession) settle() {
+// settle releases the session's resources once its leader is reaped, and returns
+// what the stop left running.
+func (p *ptySession) settle() error {
 	_ = p.Wait()
 	if p.cleanup != nil {
 		p.cleanup()
 	}
 	if p.guard != nil {
-		p.guard.release()
+		return p.guard.release()
 	}
+	return nil
 }
 
 func normalizeWinSize(size WinSize) WinSize {

@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -110,7 +111,7 @@ func (a *AsyncPipeline) wait(runCtx context.Context, opts ExecOpts, stdinReader 
 	a.result, a.err = a.run.finalize(nil, false, maxOut)
 	// The commit outlives the run deadline so output written before it still lands.
 	if err := redirect.commit(context.WithoutCancel(runCtx)); err != nil {
-		a.err = fmt.Errorf("%w: %w", ErrRedirectCommit, err)
+		a.err = errors.Join(a.err, fmt.Errorf("%w: %w", ErrRedirectCommit, err))
 	}
 }
 

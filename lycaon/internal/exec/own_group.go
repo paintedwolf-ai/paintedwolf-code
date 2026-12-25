@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
@@ -62,7 +63,7 @@ func prepareProcessGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
 }
 
 func (g *ProcessGroup) release(err error) error {
-	g.guard.release()
+	err = errors.Join(err, g.guard.release())
 	g.cleanup()
 	return err
 }
@@ -103,7 +104,9 @@ func (g *ProcessGroup) Wait() error {
 		g.mu.Lock()
 		g.settled = true
 		g.guard.kill(g.command)
-		g.guard.release()
+		if left := g.guard.release(); left != nil {
+			g.waitErr = errors.Join(g.waitErr, left)
+		}
 		g.cleanup()
 		g.mu.Unlock()
 		close(g.done)
