@@ -107,7 +107,7 @@ var providers = map[string]descriptor{
 	"apex":       {"method_declaration constructor_declaration", "method_invocation object_creation_expression", false, "static_method", specialized, nameCaseInsensitive, pathModule},
 	"bash":       {"function_definition", "command", false, "literal_function", specialized, nameSyntaxOnly, pathModule},
 	"c":          {"function_definition", "call_expression", false, "translation_unit", lexical, nameC, pathModule},
-	"c_sharp":    {"method_declaration local_function_statement lambda_expression", "invocation_expression object_creation_expression", false, "using_alias", specialized, nameSyntaxOnly, declaredPackage},
+	"c_sharp":    {"method_declaration constructor_declaration local_function_statement lambda_expression", "invocation_expression object_creation_expression", false, "using_alias", specialized, nameSyntaxOnly, declaredPackage},
 	"cairo":      {"function_definition function_item", "call_expression function_call", true, "module_use", lexical, nameSyntaxOnly, pathModule},
 	"circom":     {"template_definition function_definition template_declaration", "call_expression function_call", false, "template_input", specialized, nameSyntaxOnly, pathModule},
 	"clojure":    {"", "list_lit", true, "namespace_alias", specialized, nameSyntaxOnly, declaredPackage},

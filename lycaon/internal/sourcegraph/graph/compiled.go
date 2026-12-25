@@ -41,7 +41,7 @@ func (d *document) finalizePythonExports() {
 		k := symbol{d.scope[i], dec.name}
 		_, competing := d.imports[k]
 		_, wildcard := d.imports[symbol{k.scope, "*"}]
-		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
+		dec.exported = !competing && !wildcard && !d.pyWrites[k] && !d.bindings.hasAny(k.scope, k.name)
 		d.decls[i] = dec
 	}
 }

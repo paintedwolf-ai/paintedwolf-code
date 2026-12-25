@@ -47,9 +47,7 @@ func (d *document) slots(i int) {
 						name = d.unit.name(d.unit.paramName(p))
 					}
 				}
-				if name != "" {
-					d.mask(p, name)
-				}
+				binders{d}.recordParam(i, p)
 				d.analysis.emit("parameters", d.ids[p], d.ids[i], int64(position), nullable(name))
 			}
 			d.parameters[i] = params
@@ -75,34 +73,7 @@ func (d *document) slots(i int) {
 			d.returnValue(owner, i, 0, true)
 		}
 	}
-	// A jsonnet local without parameters binds a value.
-	if d.unit.file.Lang == "jsonnet" && n.Kind == "bind" && d.unit.field(i, "function") < 0 {
-		if j := d.unit.first[i]; j > 0 && d.unit.nodes[j].Kind == "id" {
-			d.mask(j, d.unit.name(j))
-		}
-	}
-	if d.unit.file.Lang == "lua" && n.Kind == "variable_list" {
-		for j := d.unit.first[i]; j > 0; j = d.unit.next[j] {
-			if isName(d.unit.nodes[j].Kind) {
-				d.mask(j, d.unit.name(j))
-			}
-		}
-	}
-	if assignment(n.Kind) {
-		j := d.unit.field(i, "left", "name", "pattern")
-		if j < 0 {
-			return
-		}
-		if isName(d.unit.nodes[j].Kind) {
-			d.mask(j, d.unit.name(j))
-		} else if has("expression_list pattern_list tuple_pattern", d.unit.nodes[j].Kind) {
-			for c := d.unit.first[j]; c > 0; c = d.unit.next[c] {
-				if isName(d.unit.nodes[c].Kind) {
-					d.mask(c, d.unit.name(c))
-				}
-			}
-		}
-	}
+	binders{d}.record(i)
 }
 
 func assignment(kind string) bool {

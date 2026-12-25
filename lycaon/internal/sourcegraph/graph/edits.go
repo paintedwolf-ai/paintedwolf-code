@@ -46,7 +46,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	if b.kind != "function" || kind != callable {
 		return false
 	}
-	if len(b.doc.symbols[b.doc.binds(b.index, b.name)]) != 1 {
+	if len(b.doc.symbols[binders{b.doc}.declarationKey(b.index, b.name)]) != 1 {
 		return false
 	}
 	spans := map[location]string{}
@@ -185,7 +185,7 @@ func (q *selection) retarget(req relation.Retarget) bool {
 	site := q.nodes[req.SiteID]
 	d := site.doc
 	kind, _, _ := d.provider.edit("retarget")
-	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || d.binds(next.index, next.name).scope != d.binds(old.index, old.name).scope || kind != callable {
+	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || (binders{d}).declarationKey(next.index, next.name).scope != (binders{d}).declarationKey(old.index, old.name).scope || kind != callable {
 		return false
 	}
 	field := d.unit.callName(site.index)

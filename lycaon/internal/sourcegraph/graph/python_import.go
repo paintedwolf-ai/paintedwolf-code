@@ -143,7 +143,7 @@ func (d *document) pythonWrite(i int) {
 		return
 	}
 	k := symbol{d.scope[i], name}
-	if len(d.masks[k]) > 0 {
+	if d.bindings.hasAny(k.scope, k.name) {
 		return
 	}
 	if d.pyWrites == nil {

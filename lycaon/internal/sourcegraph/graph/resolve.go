@@ -499,40 +499,6 @@ func (d *document) result(i int) (any, string) {
 	}
 }
 
-// Lua local declarations take effect after the initializer and expire at
-// the end of the enclosing block. Parameters shadow the whole function.
 func (f frame) shadowed(name string, site int) bool {
-	d, masks := f.doc, f.writes(name)
-	if len(masks) == 0 {
-		return false
-	}
-	if d.unit.file.Lang != "lua" {
-		return masks[0] <= site || d.unit.file.Lang == "python"
-	}
-	for index, mask := range masks {
-		if mask > site {
-			break
-		}
-		if index >= MaxCandidates {
-			return true
-		}
-		stmt := d.unit.ancestor(mask, "variable_declaration assignment_statement parameters")
-		if stmt < 0 || d.unit.nodes[stmt].Kind == "parameters" {
-			return true
-		}
-		if d.unit.nodes[stmt].End > d.unit.nodes[site].Start {
-			continue
-		}
-		parent := d.unit.nodes[stmt].Parent
-		if parent > 0 && d.unit.nodes[parent].Kind == "variable_declaration" {
-			stmt = parent
-		}
-		if d.unit.nodes[stmt].Kind == "variable_declaration" {
-			if block := d.unit.ancestor(stmt, "block"); block > 0 && d.unit.nodes[block].End <= d.unit.nodes[site].Start {
-				continue
-			}
-		}
-		return true
-	}
-	return false
+	return binders{f.doc}.shadowed(f, name, site)
 }

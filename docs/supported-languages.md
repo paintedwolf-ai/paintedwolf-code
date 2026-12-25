@@ -118,10 +118,16 @@ TypeScript and Vue, where classes and functions share their names. PromQL
 functions are listed as calls, though PromQL cannot declare one.
 
 A call is listed with a callee only when the language lets that name, at that
-place, mean that declaration. A bare name does not reach a member where the
-language asks for a receiver. An import from outside the project stays
-unresolved, also when a file of the project has the same path. So do Go imports
-of the project's own packages.
+place, mean that declaration. A local variable, parameter, destructured name,
+loop or catch binding, or member field that hides an outer function leaves the
+call open (`shadowed_binding`), as does any binding form the parser could not
+read. A declaration reaches only where the language puts it in scope — for
+example, inside its own block, only inside a named function expression, or after
+a non-recursive `let` in OCaml. A bare name does not reach a member where the
+language asks for a receiver, and an unseen base type, mixin or language-generated
+member leaves an outer match open (`ambiguous_target`). An import from outside
+the project stays unresolved, also when a file of the project has the same path;
+so do Go imports of the project's own packages.
 
 ## Which files the workspace database reads
 

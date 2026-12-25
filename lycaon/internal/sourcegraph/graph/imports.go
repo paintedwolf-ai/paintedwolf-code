@@ -116,7 +116,7 @@ func (d *document) webImport(i int) {
 			continue
 		}
 		if typeOnly || strings.HasPrefix(d.unit.raw(j), "type ") {
-			d.mask(j, alias)
+			binders{d}.maskNode(j, alias)
 			continue
 		}
 		nameNode := -1
@@ -220,14 +220,6 @@ func bindOrigins(d *document, i, nameNode int, module, name, alias string, match
 		d.gap(i, "imports", "unresolved_import")
 	}
 	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
-}
-
-func (d *document) mask(i int, name string) {
-	if name == "" {
-		return
-	}
-	key := symbol{d.scope[i], name}
-	d.masks[key] = append(d.masks[key], i)
 }
 
 // Follow only explicit one-to-one value reexports. Never choose an origin

@@ -159,6 +159,7 @@ func TestMembersKeepTheirPlace(t *testing.T) {
 		{"ruby class side", "a.rb", "class A\n def self.seed()\n  1\n end\n def self.go()\n  seed()\n end\n def run()\n  seed()\n end\nend\n", "a.A.seed unresolved_target"},
 		{"ruby other receiver", "a.rb", "def A.seed()\n 1\nend\nseed()\n", "unresolved_target"},
 		{"ruby singleton class", "a.rb", "class A\n class << self\n  def seed()\n   1\n  end\n end\n def run()\n  seed()\n end\nend\n", "unresolved_target"},
+		{"ruby brace block", "a.rb", "Class.new { def seed; 1 end }\nseed()\n", "unresolved_target unresolved_target"},
 		{"ocaml method", "a.ml", "let o = object method seed () = 1 method go () = seed () end\n", "unresolved_target"},
 		{"ql module", "a.ql", "module M { predicate seed() { any() } predicate go() { seed() } }\npredicate out() { seed() }\n", "a.M.seed unresolved_target"},
 		{"jsonnet field", "a.jsonnet", "local seed(x) = x;\n{ seed(x):: seed(x), go: seed(1) }\n", "a.seed a.seed"},
@@ -194,7 +195,11 @@ func TestBasesDecideWhatABareNameMeans(t *testing.T) {
 		{"kotlin entry", "a.kt", "enum class E { X { fun go(): Int = seed() };\n fun seed(): Int = 1 }\n", "a.E.seed"},
 		{"kotlin receiver", "a.kt", kt + "fun String.go(): Int = seed()\n", "ambiguous_target"},
 		{"kotlin every class", "a.kt", "fun hashCode(): Int = 1\nclass A { fun go(): Int = hashCode() }\n", "ambiguous_target"},
+		{"kotlin data class", "a.kt", "fun copy(): Int = 1\nfun component1(): Int = 1\ndata class D(val x: Int) { fun go() { copy(); component1() } }\n", "ambiguous_target ambiguous_target"},
+		{"kotlin companion base", "a.kt", "fun seed(): Int = 1\nclass C { companion object : Helper() { fun go(): Int = seed() } }\n", "ambiguous_target"},
 		{"java no base", "O.java", java + "class A { int go() { return seed(); } } }\n", "O.O.seed"},
+		{"java record accessor", "O.java", "class O { static int size() { return 1; } record Node(int size) { boolean e() { return size() == 0; } } }\n", "ambiguous_target"},
+		{"java enum generated", "O.java", "class O { static int ordinal() { return 1; } enum E { A; int go() { return ordinal(); } } }\n", "ambiguous_target"},
 		{"java elsewhere", "O.java", java + "class A extends B { int go() { return seed(); } } }\n", "ambiguous_target"},
 		{"java interface", "O.java", java + "class A implements B { int go() { return seed(); } } }\n", "ambiguous_target"},
 		{"java known", "O.java", java + "class B {}\n class A extends B { int go() { return seed(); } } }\n", "O.O.seed"},
@@ -264,4 +269,61 @@ func TestImportsFromOutsideMeanNothingInside(t *testing.T) {
 	}
 	inside := callPlace{"rust module", "src/lib.rs", "mod log;\nuse log::seed;\nfn g() { seed() }\n", "src.log.seed"}
 	t.Run(inside.name, func(t *testing.T) { inside.checkWith(t, workspace{"src/log.rs": "pub fn seed() {}\n"}) })
+}
+
+// Local variables, destructured parameters, loop/catch/match bindings, and
+// member fields hide an outer function of the same name within their reach.
+func TestLocalBindingsHideOuterFunctions(t *testing.T) {
+	t.Run("js param destructure", func(t *testing.T) {
+		callPlace{"js param destructure", "a.js", "import { format } from \"./format\"\nfunction row({ format }) { return format(1) }\n", "shadowed_binding"}.checkWith(t, workspace{"format.js": "export function format(x) { return x }\n"})
+	})
+	t.Run("ts param destructure", func(t *testing.T) {
+		callPlace{"ts param destructure", "a.ts", "import { format } from \"./format\"\nfunction row({ format }: { format: (x: number) => number }) { return format(1) }\n", "shadowed_binding"}.checkWith(t, workspace{"format.ts": "export function format(x: number) { return x }\n"})
+	})
+	t.Run("vue param destructure", func(t *testing.T) {
+		callPlace{"vue param destructure", "a.vue", "<script>\nfunction format(x) { return x }\nfunction row({ format }) { return format(1) }\n</script>\n", "shadowed_binding"}.check(t)
+	})
+	for _, tc := range []callPlace{
+		{"js var destructure", "a.js", "function load() { return 1 }\nfunction go(ctx) { const { load } = ctx; return load() }\n", "shadowed_binding"},
+		{"js array destructure", "a.js", "function load() { return 1 }\nfunction go(xs) { const [load] = xs; return load() }\n", "shadowed_binding"},
+		{"js for of", "a.js", "function load() { return 1 }\nfunction go(loaders) { for (const load of loaders) load() }\n", "shadowed_binding"},
+		{"js for of expires", "a.js", "function load() { return 1 }\nfunction go(loaders) { for (const load of loaders) load(); return load() }\n", "a.load shadowed_binding"},
+		{"js catch", "a.js", "function load() { return 1 }\nfunction go() { try {} catch (load) { load() } }\n", "shadowed_binding"},
+		{"ts var destructure", "a.ts", "function load() { return 1 }\nfunction go(ctx: { load: () => number }) { const { load } = ctx; return load() }\n", "shadowed_binding"},
+		{"go range", "a.go", "package a\nfunc check() {}\nfunc go(checks []func()) { for _, check := range checks { check() } }\n", "shadowed_binding"},
+		{"go range expires", "a.go", "package a\nfunc check() {}\nfunc go(checks []func()) { for _, check := range checks { check() }\n check() }\n", "check shadowed_binding"},
+		{"cpp auto", "a.cpp", "int seed() { return 1; }\nint go() { auto seed = [] { return 2; }; return seed(); }\n", "shadowed_binding"},
+		{"cpp field", "a.cpp", "int seed() { return 1; }\nstruct A { int (*seed)(); int go() { return seed(); } };\n", "shadowed_binding"},
+		{"cpp range for", "a.cpp", "int seed() { return 1; }\nvoid go(int xs) { for (auto seed : xs) { seed(); } }\n", "shadowed_binding"},
+		{"kotlin val", "a.kt", "fun seed(): Int = 1\nfun go(): Int { val seed = { 2 }; return seed() }\n", "shadowed_binding"},
+		{"kotlin field", "a.kt", "fun seed(): Int = 1\nclass A { val seed = { 2 }\n fun go(): Int = seed() }\n", "shadowed_binding"},
+		{"swift let", "a.swift", "func seed() -> Int { return 1 }\nfunc go() -> Int { let seed = { 2 }; return seed() }\n", "shadowed_binding"},
+		{"swift field", "a.swift", "func seed() -> Int { return 1 }\nstruct A { let seed = { 2 }\n func go() -> Int { return seed() } }\n", "shadowed_binding"},
+		{"scala val", "a.scala", "object M { def seed(): Int = 1\n def go(): Int = { val seed = () => 2; seed() } }\n", "shadowed_binding"},
+		{"scala field", "a.scala", "object M { def seed(): Int = 1\n class A { val seed = () => 2\n def go(): Int = seed() } }\n", "shadowed_binding"},
+		{"rust for", "a.rs", "fn seed() -> i32 { 1 }\nfn go(xs: Vec<fn() -> i32>) { for seed in xs { seed(); } }\n", "shadowed_binding"},
+		{"rust match", "a.rs", "fn seed() -> i32 { 1 }\nfn go(x: Option<fn() -> i32>) { match x { Some(seed) => { seed(); } None => {} } }\n", "shadowed_binding"},
+	} {
+		t.Run(tc.name, tc.check)
+	}
+}
+
+// A declaration's name reaches only where the language puts it in scope:
+// OCaml let without rec after itself, named function expressions only inside
+// themselves, and block-scoped functions only inside their block.
+func TestDeclarationReach(t *testing.T) {
+	for _, tc := range []callPlace{
+		{"ocaml non rec external", "a.ml", "let print_string s = print_string (String.trim s)\n", "unresolved_target unresolved_target"},
+		{"ocaml non rec earlier", "a.ml", "let seed x = x\nlet seed x = seed x\n", "a.seed"},
+		{"ocaml rec", "a.ml", "let rec seed x = seed x\n", "a.seed"},
+		{"ocaml let in", "a.ml", "let seed x = x\nlet go x = let seed y = y in seed x\n", "a.go.seed"},
+		{"js named fn expr", "a.js", "const api = {}\napi.fetch = function fetch(u) { return fetch(u) }\nfetch(1)\n", "a.fetch unresolved_target"},
+		{"ts named fn expr", "a.ts", "const api: any = {}\napi.fetch = function fetch(u: number): number { return fetch(u) }\nfetch(1)\n", "a.fetch unresolved_target"},
+		{"vue named fn expr", "a.vue", "<script>\nconst api = {}\napi.fetch = function fetch(u) { return fetch(u) }\nfetch(1)\n</script>\n", "a.fetch unresolved_target"},
+		{"rust block fn", "a.rs", "fn seed() -> i32 { 1 }\nfn go(x: bool) -> i32 { if x { fn seed() -> i32 { 2 } return seed(); } seed() }\n", "a.go.seed a.seed"},
+		{"js block fn", "a.js", "function seed() { return 1 }\nexport function go(x) { if (x) { function seed() { return 2 } seed() } return seed() }\n", "a.go.seed a.seed"},
+		{"lua block fn", "a.lua", "function seed() return 1 end\nfunction go() do local function seed() return 2 end seed() end return seed() end\n", "a.go.seed a.seed"},
+	} {
+		t.Run(tc.name, tc.check)
+	}
 }

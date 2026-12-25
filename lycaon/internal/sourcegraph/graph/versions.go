@@ -54,7 +54,7 @@ func (pass *flowPass) reaches(i int, name string) {
 	possible := pass.ambiguousFlow[d.owner[i]]
 	use, _ := pass.versionChoice(i)
 	for f := range d.frames(i) {
-		writes := f.writes(name)
+		writes := binders{d}.writeNodes(f, name)
 		end, defining := slices.BinarySearch(writes, i)
 		if defining {
 			return

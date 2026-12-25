@@ -131,6 +131,8 @@ type frame struct {
 	part  int
 	// at is the use, or the scope inside this one that has it.
 	at int
+	// site is the node where the use stands.
+	site int
 	// sealed means that the use does not see the functions of this scope.
 	sealed bool
 }
@@ -140,7 +142,7 @@ type frame struct {
 func (d *document) frames(i int) iter.Seq[frame] {
 	rules, holders := scopings[d.unit.file.Lang], holdings[d.unit.file.Lang]
 	return func(yield func(frame) bool) {
-		f := frame{doc: d}
+		f := frame{doc: d, site: i}
 		for f.at = i; ; f.at = f.owner {
 			f.owner, f.part = d.scope[f.at], d.part[f.at]
 			kind := d.unit.nodes[f.owner].Kind
@@ -160,7 +162,7 @@ func (f frame) declared(name string) []binding {
 	}
 	list := f.doc.symbols[symbol{f.owner, name}]
 	if !slices.ContainsFunc(list, func(b binding) bool { return !f.reaches(b) }) {
-		return list
+		return narrowDeclsByReach(list)
 	}
 	var seen []binding
 	for _, b := range list {
@@ -168,7 +170,7 @@ func (f frame) declared(name string) []binding {
 			seen = append(seen, b)
 		}
 	}
-	return seen
+	return narrowDeclsByReach(seen)
 }
 
 // imported is the import of a name that the use can mean here.
@@ -186,20 +188,6 @@ func (f frame) open() bool {
 	return star && scopings[f.doc.unit.file.Lang].stars
 }
 
-// writes lists the parameters and variables of a name that the use can mean
-// here, in the order of the text.
-func (f frame) writes(name string) []int {
-	list := f.doc.masks[symbol{f.owner, name}]
-	if f.part == 0 {
-		return list
-	}
-	end := f.doc.unit.nodes[f.part].End
-	if past := slices.IndexFunc(list, func(w int) bool { return f.doc.unit.nodes[w].Start >= end }); past >= 0 {
-		return list[:past]
-	}
-	return list
-}
-
 // unsettled reports a name that the body declares and that a use in front of the
 // body may or may not mean.
 func (f frame) unsettled(name string) bool {
@@ -208,5 +196,5 @@ func (f frame) unsettled(name string) bool {
 	}
 	key := symbol{f.owner, name}
 	_, brought := f.doc.imports[key]
-	return brought || len(f.doc.symbols[key]) > 0 || len(f.doc.masks[key]) > len(f.writes(name))
+	return brought || len(f.doc.symbols[key]) > 0 || f.doc.bindings.hasAfter(f.owner, name, f.doc.unit.nodes[f.part].End, f.doc.unit)
 }

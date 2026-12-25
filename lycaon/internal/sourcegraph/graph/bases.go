@@ -47,6 +47,9 @@ func (from bases) brings(scope, at int, name string, seen map[int]bool) bool {
 	if from.classlike(scope) && has(roots[d.unit.file.Lang], name) {
 		return true
 	}
+	if from.generated(scope, name) {
+		return true
+	}
 	parts := slices.DeleteFunc(from.parts(scope), func(part int) bool { return part == scope })
 	for _, base := range from.of(scope, at) {
 		holders := from.holders(scope, base)
@@ -57,7 +60,7 @@ func (from bases) brings(scope, at int, name string, seen map[int]bool) bool {
 	}
 	return slices.ContainsFunc(parts, func(part int) bool {
 		key := symbol{part, name}
-		return !seen[part] && (len(d.symbols[key]) > 0 || len(d.masks[key]) > 0 || from.brings(part, 0, name, seen))
+		return !seen[part] && (len(d.symbols[key]) > 0 || d.bindings.hasAny(part, name) || from.brings(part, 0, name, seen))
 	})
 }
 
@@ -76,7 +79,7 @@ func (from bases) parts(scope int) []int {
 	if !ok || !b.container() {
 		return nil
 	}
-	return containers(d.symbols[d.binds(scope, b.name)])
+	return containers(d.symbols[binders{d}.declarationKey(scope, b.name)])
 }
 
 func containers(list []binding) []int {
@@ -165,7 +168,7 @@ func (from bases) of(scope, at int) []string {
 	// A Groovy closure with functions is the body of a form that was not read.
 	switch inside := u.nodes[at].Kind; u.file.Lang {
 	case "ruby":
-		if has("module do_block", n.Kind) && has("method singleton_method", inside) {
+		if has("module do_block block", n.Kind) && has("method singleton_method", inside) {
 			list = append(list, elsewhere)
 		}
 	case "groovy":
@@ -206,9 +209,69 @@ func (from bases) written(i int, clauses string) []string {
 			list = append(list, from.leaves(u.next[u.first[j]])...)
 		case n.Field == "body" || has("template_body body_statement", n.Kind):
 			list = append(list, from.written(j, clauses)...)
+		case u.file.Lang == "kotlin" && has("class_body companion_object", n.Kind):
+			list = append(list, from.written(j, clauses)...)
 		}
 	}
 	return list
+}
+
+// generated reports a member that the language writes for a type without
+// spelling it in the body: Java record accessors and enum methods, and Kotlin
+// data and enum class methods.
+func (from bases) generated(scope int, name string) bool {
+	if scope <= 0 {
+		return false
+	}
+	u := from.doc.unit
+	n := u.nodes[scope]
+	switch u.file.Lang {
+	case "java":
+		if n.Kind == "enum_declaration" {
+			return has("name ordinal values valueOf compareTo getDeclaringClass describeConstable", name)
+		}
+		if n.Kind == "record_declaration" {
+			if params := u.field(scope, "parameters"); params > 0 {
+				for c := u.first[params]; c != 0; c = u.next[c] {
+					if u.name(u.field(c, "name")) == name {
+						return true
+					}
+				}
+			}
+		}
+	case "kotlin":
+		if n.Kind == "class_declaration" && from.hasModifier(scope, "data") {
+			if name == "copy" {
+				return true
+			}
+			if rest, ok := strings.CutPrefix(name, "component"); ok && len(rest) > 0 && rest[0] >= '1' && rest[0] <= '9' {
+				for k := 1; k < len(rest); k++ {
+					if rest[k] < '0' || rest[k] > '9' {
+						return false
+					}
+				}
+				return true
+			}
+		}
+		if n.Kind == "class_declaration" && from.hasModifier(scope, "enum") {
+			return has("values valueOf entries compareTo", name)
+		}
+	}
+	return false
+}
+
+func (from bases) hasModifier(i int, word string) bool {
+	u := from.doc.unit
+	for c := u.first[i]; c != 0; c = u.next[c] {
+		if u.nodes[c].Kind == "modifiers" {
+			for m := u.first[c]; m != 0; m = u.next[m] {
+				if strings.TrimSpace(u.raw(m)) == word {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // leaves lists the names in a type, without the arguments that it is given.

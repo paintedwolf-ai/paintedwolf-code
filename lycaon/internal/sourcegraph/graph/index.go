@@ -45,7 +45,7 @@ type document struct {
 	decls       map[int]decl
 	symbols     map[symbol][]binding
 	imports     map[symbol]imported
-	masks       map[symbol][]int
+	bindings    nameBindings
 	parameters  map[int][]int
 	returns     map[int][]int
 }
@@ -55,6 +55,7 @@ type binding struct {
 	index                 int
 	kind, name, qualified string
 	at                    place
+	reach                 span
 }
 
 // place is where a name is spelled: bytes of one syntax node. The zero place
@@ -116,7 +117,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), scope: make([]int, n), part: make([]int, n),
 		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{},
-		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
+		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	d.circuit.doc = d
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
@@ -305,7 +306,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	return true
 }
 func (d *document) define(i int, kind, name, qualified string, at place) {
-	b := binding{d, i, kind, name, qualified, at}
+	b := binding{d, i, kind, name, qualified, at, binders{d}.declarationReach(i)}
 	d.definitions[i] = b
 	v := d.unit.nodes[i]
 	d.decls[i] = decl{
@@ -323,7 +324,7 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 	}
 	d.names[i] = name
 	if i != 0 {
-		k := d.binds(i, name)
+		k := binders{d}.declarationKey(i, name)
 		d.symbols[k] = append(d.symbols[k], b)
 	}
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)

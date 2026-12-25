@@ -52,7 +52,7 @@ var holdings = map[string]holding{
 	"php":    {open: "namespace_definition", closed: "class_declaration trait_declaration interface_declaration enum_declaration anonymous_class", unnamed: "anonymous_class"},
 	"python": {closed: "class_definition"},
 	"ql":     {open: "module dataclass", bases: "typeExpr"},
-	"ruby":   {open: "class module singleton_class do_block", unnamed: "singleton_class do_block", bases: "superclass"},
+	"ruby":   {open: "class module singleton_class do_block block", unnamed: "singleton_class do_block block", bases: "superclass"},
 	"rust":   {open: "mod_item", closed: "impl_item trait_item", sealed: "mod_item"},
 	"scala": {
 		open:    "class_definition object_definition trait_definition enum_definition package_object given_definition extension_definition template_body",
@@ -185,19 +185,14 @@ func (u *unit) writtenReceiver(i int) (string, bool) {
 // unreachable is the scope of names that need a receiver.
 const unreachable = -1
 
-// binds is the key under which a bare name finds declaration i.
-func (d *document) binds(i int, name string) symbol {
-	if _, apart := d.unit.writtenReceiver(i); apart {
-		return symbol{unreachable, name}
-	}
-	return symbol{d.scope[i], name}
-}
-
 // reaches reports whether the use sees this declaration of the frame. A bare name
 // in Ruby calls a method of self, which is the class in its body and in its own
 // methods, and an object in the others.
 func (f frame) reaches(b binding) bool {
 	u := f.doc.unit
+	if !b.reach.covers(u.nodes[f.site].Start) {
+		return false
+	}
 	if f.sealed && b.kind != "macro" {
 		return b.container() && holdings[u.file.Lang].absolute
 	}
@@ -217,7 +212,7 @@ func (f frame) reaches(b binding) bool {
 		return !ofClass
 	case has("class module singleton_class", within):
 		return false
-	case within == "do_block":
+	case has("do_block block", within):
 		return true
 	default:
 		return ofClass
