@@ -42,7 +42,7 @@ func TestASlowStatementHoldsUpNoOtherSession(t *testing.T) {
 		BootID: "b", Clock: &manualClock{now: time.Unix(0, 0)}, Catalog: baseCatalog(), Evaluator: eval,
 		KeyProvider: staticKeyProvider{key: []byte("k")},
 		OnScheduled: func() { stepped <- struct{}{} },
-		OnDelivery:  func(env DeliveryEnvelope) error { told <- env.WatchID; return nil },
+		Arbiter:     offeredTo(func(env DeliveryEnvelope) error { told <- env.WatchID; return nil }),
 	})
 	for watchID, session := range map[string]string{"first": "slow", "second": "slow", "other": "quick"} {
 		_, refusal, err := eng.Register(t.Context(), RegisterInput{
@@ -58,7 +58,7 @@ func TestASlowStatementHoldsUpNoOtherSession(t *testing.T) {
 	mu.Lock()
 	revision, slow = 2, true
 	mu.Unlock()
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 
 	var running sync.WaitGroup
 	eng.StartEvaluations(t.Context(), &running)

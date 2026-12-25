@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
@@ -56,15 +60,15 @@ func TestAWaitEndsItsWatchWhenItsBasisChanges(t *testing.T) {
 	}()
 	testutil.WaitFor(t, "the query is watched", func() bool { return len(engine.LiveHandles("s1")) == 1 })
 	narrowed.Store(true)
-	engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceVisibility, VisibilityReason: queryengine.VisReadGrantChanged, NewRoute: &narrower})
+	engine.ReconsiderVisibility(t.Context())
 	testutil.WaitFor(t, "the watch ends", func() bool {
-		engine.StepScheduler(t.Context())
+		step(t, engine)
 		return len(engine.LiveHandles("s1")) == 0
 	})
 	testutil.FailErr(t, "wait", <-ended)
 	var fire watchFire
 	testutil.FailErr(t, "decode "+output.String(), json.Unmarshal(output.Bytes(), &fire))
-	if fire.Reason != queryengine.DeliveryBasisChanged || fire.VisibilityReason != queryengine.VisReadGrantChanged || len(fire.Rows) != 0 {
+	if fire.Reason != queryengine.DeliveryBasisChanged || len(fire.Rows) != 0 {
 		t.Fatalf("the wait prints %s", output.String())
 	}
 }
@@ -85,5 +89,34 @@ func TestAWaitEndsItsWatchWhenItIsCanceled(t *testing.T) {
 	}
 	if live := engine.LiveHandles("s1"); len(live) != 0 {
 		t.Fatalf("still watched: %v", live)
+	}
+}
+
+// A query without an answer says so and why, before a wait blocks and when a
+// subscription starts. What it waits for comes later on its output.
+func TestAQueryWithoutAnAnswerSaysWhy(t *testing.T) {
+	for _, words := range [][]string{{"wait"}, {"subscribe", "--change"}} {
+		t.Run(words[0], func(t *testing.T) {
+			port, _, eval := newTestWatchPort(t, queryengine.EvalSnapshot{})
+			eval.answer = func(string) queryengine.EvalSnapshot {
+				snap := findingsAt(1)
+				snap.Complete = false
+				snap.Gaps = []queryengine.Gap{{Relation: "scan_findings", Reason: recordrelations.ReasonShallowHistory}}
+				return snap
+			}
+			var output, unknown bytes.Buffer
+			_, err := run(t.Context(), port, time.Millisecond, commandprogram.Streams{Output: &output, Error: &unknown}, append(words, "$db/records.db", findingsIn("open"))...)
+			testutil.FailErr(t, words[0], err)
+			var told struct {
+				Answer string `json:"answer"`
+				queryengine.Undecided
+			}
+			line, _, _ := strings.Cut(unknown.String(), "\n")
+			testutil.FailErr(t, "decode "+unknown.String(), json.Unmarshal([]byte(line), &told))
+			want := []queryengine.Gap{{Relation: "scan_findings", Reason: recordrelations.ReasonShallowHistory}}
+			if told.Answer != "unknown" || told.InputsChanging || !slices.Equal(told.Incomplete, want) {
+				t.Fatalf("it says %s, want the gap %+v", line, want)
+			}
+		})
 	}
 }

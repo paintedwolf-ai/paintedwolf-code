@@ -89,6 +89,8 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
+    watch:
+      unwatchable_reason: history
   messages:
     database: records
     kind: session

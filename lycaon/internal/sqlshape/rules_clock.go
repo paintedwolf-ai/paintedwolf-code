@@ -118,7 +118,7 @@ func checkTemporalFunc(fn FuncCallExpr, rc *refusalCollector) {
 	}
 }
 
-func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
+func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	for _, tr := range branchTables(br) {
 		rel := strings.ToLower(tr.Name)
 		spec, ok := specs[rel]
@@ -173,14 +173,5 @@ func checkBranchCalendar(req AnalyzeRequest, br *SelectBranch, specs map[string]
 			rc.add(Refusal{Reason: RefusalTimeShape, Relation: rel, Column: "zone"})
 		}
 		out.CalendarPredicates = append(out.CalendarPredicates, preds...)
-		if catalog != nil && hasTimeEq && len(zoneValues) <= 1 {
-			horizon := req.HorizonDays
-			if horizon <= 0 {
-				horizon = 400
-			}
-			if !catalog.HasCalendarDueInstant(preds, horizon) {
-				rc.add(Refusal{Reason: RefusalNeverDue, Relation: rel, HorizonDays: horizon})
-			}
-		}
 	}
 }

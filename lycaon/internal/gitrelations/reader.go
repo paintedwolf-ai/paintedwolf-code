@@ -381,24 +381,23 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	}
 }
 
+// unavailable is the gap of a repository that cannot be read now.
+func (r *Reader) unavailable() []recordrelations.Incomplete {
+	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: 1}}
+}
+
+// shallowGaps reports what a read of the history lacks, because the clone was cut
+// short or cannot be read.
 func (r *Reader) shallowGaps(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) ([]recordrelations.Incomplete, error) {
 	if state == gitstate.RepoUnreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
+		return r.unavailable(), nil
 	}
 	shallow, unreadable, err := r.isShallowRepo(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	if unreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
+		return r.unavailable(), nil
 	}
 	if shallow {
 		return []recordrelations.Incomplete{{

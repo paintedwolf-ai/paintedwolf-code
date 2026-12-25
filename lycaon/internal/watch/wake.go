@@ -15,6 +15,9 @@ import (
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
 type AmbientWakeGate struct {
+	// QueryFires reports whether a fire of a query subscription owes the session
+	// a turn and no wait holds it. Without it, only matches wake.
+	QueryFires      func(ctx context.Context, sessionID string) (bool, error)
 	SessionEligible func(ctx context.Context, sessionID string) (eligible bool, retryable bool)
 	WorkflowAdmit   func(ctx context.Context, sessionID string) (allow bool, hasWorkflow bool)
 	DispatchTurn    func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error
@@ -42,9 +45,12 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		}
 	}
 
-	fires, err := s.queryFiresOwed(ctx, sessionID)
-	if err != nil {
-		return false, err
+	fires := false
+	if gate.QueryFires != nil {
+		var err error
+		if fires, err = gate.QueryFires(ctx, sessionID); err != nil {
+			return false, err
+		}
 	}
 	now := s.clock.Now()
 	batch, retryAt, hasWork, err := prepareAmbientWakeBatch(ctx, s, sessionID, now, fires)

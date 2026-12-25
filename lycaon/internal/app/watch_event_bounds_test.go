@@ -74,7 +74,7 @@ func TestWithheldKindsNeitherHideNorInventALoss(t *testing.T) {
 					snap, err := f.evaluator.Evaluate(ctx, f.route, sub)
 					testutil.FailErr(t, "look", err)
 					if !snap.Complete {
-						t.Fatalf("the finished scans are incomplete: %s", snap.IncompleteReason)
+						t.Fatalf("the finished scans are incomplete: %+v", snap.Gaps)
 					}
 					return snap
 				}

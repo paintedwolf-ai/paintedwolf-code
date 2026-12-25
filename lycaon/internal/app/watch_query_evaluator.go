@@ -126,26 +126,39 @@ func prepareWatch(reader *watchReader, statement string) (*shell.Prepared, sqlsh
 	return prepared, facts, nil
 }
 
-// query runs one statement to its end and returns its columns and rows.
-func (r *watchReader) query(prepared *shell.Prepared, args ...any) ([]string, [][]any, error) {
+// watchAnswer is what one statement returned, and what it could not read.
+type watchAnswer struct {
+	columns []string
+	rows    [][]any
+	gaps    []queryengine.Gap
+}
+
+// query runs one statement to its end.
+func (r *watchReader) query(prepared *shell.Prepared, args ...any) (watchAnswer, error) {
 	cursor, err := prepared.Execute(shell.Parameters{Positional: args})
 	if err != nil {
-		return nil, nil, err
+		return watchAnswer{}, err
 	}
 	defer func() { _ = cursor.Close() }()
-	var rows [][]any
+	var out watchAnswer
 	for {
 		row, err := cursor.Next()
 		if err != nil {
-			return nil, nil, err
+			return watchAnswer{}, err
 		}
 		if row == nil {
-			return cursor.Columns, rows, nil
+			out.columns = cursor.Columns
+			for _, entry := range cursor.Coverage() {
+				if gap := (queryengine.Gap{Relation: entry.Relation, Reason: entry.Reason}); !slices.Contains(out.gaps, gap) {
+					out.gaps = append(out.gaps, gap)
+				}
+			}
+			return out, nil
 		}
-		if len(rows) == queryengine.MaxEvaluationRows {
-			return nil, nil, &queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows", Message: "evaluation exceeded maximum row budget"}
+		if len(out.rows) == queryengine.MaxEvaluationRows {
+			return watchAnswer{}, &queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows", Message: "evaluation exceeded maximum row budget"}
 		}
-		rows = append(rows, row)
+		out.rows = append(out.rows, row)
 	}
 }
 
@@ -267,7 +280,24 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 	if sub == nil || sub.Analysis == nil {
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "missing subscription analysis"}
 	}
-	reader, err := e.openReader(ctx, route, sub.Request)
+	source, err := e.open(ctx, route)
+	if err != nil {
+		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
+	}
+	// Records of the host store alone are read from one state of it, so writes
+	// that go on meanwhile cannot spoil the look.
+	oneState := !slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+		return input.Contract == sqlshape.ContractObserved
+	})
+	if oneState {
+		state, end, err := e.hostDB.ReadingOneState(ctx)
+		if err != nil {
+			return queryengine.EvalSnapshot{}, fmt.Errorf("%w: read host records: %w", queryengine.ErrAuthorityOutage, err)
+		}
+		defer end()
+		ctx = state
+	}
+	reader, err := source.read(ctx, sub.Request.Database, sub.Request.Attached)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
@@ -277,8 +307,9 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 	}
 	snap.VisibilityFingerprint = route.VisibilityFingerprint
-	if !snap.Complete && sub.Analysis.Mode == sqlshape.ModeSatisfied {
-		if err := e.readCompleteBranches(ctx, route, sub.Request, &snap); err != nil {
+	snap.Stands = snap.Stands || oneState
+	if !snap.Complete && !snap.RowsHold && sub.Analysis.Mode == sqlshape.ModeSatisfied {
+		if err := readCompleteBranches(ctx, source, sub.Request, &snap); err != nil {
 			return queryengine.EvalSnapshot{}, watchReadError(ctx, err)
 		}
 	}
@@ -288,13 +319,13 @@ func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine
 // readCompleteBranches replaces the rows of an incomplete UNION with those of its
 // complete branches, when these have any. Each branch is read on a connection of
 // its own, because a connection says only whether all it has read is complete.
-func (e *appWatchQueryEvaluator) readCompleteBranches(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, snap *queryengine.EvalSnapshot) error {
+func readCompleteBranches(ctx context.Context, source *watchSource, req sqlshape.AnalyzeRequest, snap *queryengine.EvalSnapshot) error {
 	compound, ok := sqlshape.SplitCompound(req.SQL)
 	if !ok {
 		return nil
 	}
 	read := func(branches ...int) ([]queryengine.Row, bool, error) {
-		reader, err := e.openReader(ctx, route, req)
+		reader, err := source.read(ctx, req.Database, req.Attached)
 		if err != nil {
 			return nil, false, err
 		}
@@ -304,11 +335,11 @@ func (e *appWatchQueryEvaluator) readCompleteBranches(ctx context.Context, route
 		if err != nil {
 			return nil, false, err
 		}
-		columns, rows, err := reader.query(prepared, watchArgs(params)...)
+		answer, err := reader.query(prepared, watchArgs(params)...)
 		if err != nil {
 			return nil, false, err
 		}
-		return watchRows(columns, rows, occurrenceSource{}, reader.Untrusted(), !reader.CopyState().HasNonPersistable()), !reader.IncompleteEvidence(), nil
+		return watchRows(answer.columns, answer.rows, occurrenceSource{}, reader.Untrusted(), !reader.CopyState().HasNonPersistable()), !reader.IncompleteEvidence(), nil
 	}
 	var complete []int
 	for i := range compound.Branches() {
@@ -328,7 +359,7 @@ func (e *appWatchQueryEvaluator) readCompleteBranches(ctx context.Context, route
 		return err
 	}
 	if whole && len(rows) > 0 {
-		snap.Rows, snap.CompleteBranches = rows, true
+		snap.Rows, snap.RowsHold = rows, true
 	}
 	return nil
 }
@@ -379,18 +410,17 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		}
 		args = append(args, slices.Min(append(owed, after+1)), after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
-	columns, rows, err := reader.query(prepared, args...)
+	answer, err := reader.query(prepared, args...)
 	if err != nil {
 		return snap, err
 	}
-	snap.Columns = columns
-	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(rows) == queryengine.OccurrencePageSize
-	snap.Rows = watchRows(columns, rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
-	snap.OnlyLaterRows = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
+	snap.Columns = answer.columns
+	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(answer.rows) == queryengine.OccurrencePageSize
+	snap.Rows = watchRows(answer.columns, answer.rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
+	// A write only adds later rows to the occurrences of one epoch.
+	snap.Stands = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
 		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
-	if snap.Complete = !reader.IncompleteEvidence(); !snap.Complete {
-		snap.IncompleteReason = "incomplete_evidence"
-	}
+	snap.Complete, snap.Gaps, snap.RowsHold = !reader.IncompleteEvidence(), answer.gaps, sub.Analysis.RowsHold
 	return snap, nil
 }
 
@@ -442,9 +472,8 @@ func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untr
 }
 
 // ValidateBasis reports whether a snapshot still describes the recipient's
-// current authority, databases and source revisions. Record readers do not
-// share one host snapshot, so an advance during the read rejects it unless it can
-// only have added later rows.
+// current authority and databases, and whether what it read belongs together. An
+// advance during the read rejects a snapshot that does not stand by itself.
 func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
 	if snap.VisibilityFingerprint == "" || snap.VisibilityFingerprint != route.VisibilityFingerprint {
 		return false, nil
@@ -469,7 +498,7 @@ func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route querye
 			return false, err
 		}
 	}
-	if snap.OnlyLaterRows {
+	if snap.Stands {
 		return true, nil
 	}
 	for key, read := range snap.Position.Entries {
@@ -505,12 +534,12 @@ func (e *appWatchQueryEvaluator) CheckKnownKeys(ctx context.Context, route query
 			return nil, err
 		}
 		for _, id := range ids {
-			_, rows, err := reader.query(prepared, id.Any())
+			answer, err := reader.query(prepared, id.Any())
 			if err != nil {
 				return nil, err
 			}
-			if len(rows) > 0 || !reader.IncompleteEvidence() {
-				known[relation+":"+sqlshape.FormatSQLLiteral(id)] = len(rows) > 0
+			if len(answer.rows) > 0 || !reader.IncompleteEvidence() {
+				known[relation+":"+sqlshape.FormatSQLLiteral(id)] = len(answer.rows) > 0
 			}
 		}
 	}

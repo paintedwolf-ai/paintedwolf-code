@@ -28,14 +28,12 @@ type Subscription struct {
 	Full bool
 
 	// Committed evaluation state.
-	Position             PositionVector
-	Complete             bool
-	VisibilityGeneration int64
-	CatalogVersion       int64
-	LastEvalID           int64
-	LastBootID           string
-	AnchorTime           time.Time // registration or last fire, from which "elapsed" counts
-	DueAt                *time.Time
+	Position   PositionVector
+	Complete   bool
+	LastEvalID int64
+	LastBootID string
+	AnchorTime time.Time // registration or last fire, from which "elapsed" counts
+	DueAt      *time.Time
 
 	// Mode-specific committed state.
 	Armed       bool
@@ -50,8 +48,9 @@ type Subscription struct {
 	// Unreadable says why the stored state did not decode.
 	Unreadable error
 	// Undelivered holds fires that could not be offered, oldest first.
-	Undelivered     []DeliveryEnvelope
-	EvaluationCount int64
+	Undelivered []DeliveryEnvelope
+	// undecided says why the last look gave no answer, or is nil when it gave one.
+	undecided *Undecided
 }
 
 // Baseline is the answer that a watch for changes compares the next one with.
@@ -72,28 +71,18 @@ type OccurrenceProgress struct {
 // Retry counts what went wrong since the last evaluation that succeeded.
 type Retry struct {
 	SQLFailures int
-	Contentions int
 	At          time.Time // no evaluation before
 }
 
 // PendingWork is what an evaluation still has to look at.
 type PendingWork struct {
 	Eval       bool
-	VisReason  VisibilityReason
-	NewRoute   *RouteContext
-	CatalogVer int64
 	DueReached bool
 }
 
-// restore puts back what an evaluation took and did not settle, without
-// overwriting a newer advance that arrived meanwhile. Its caller says whether it
-// is looked at again at once.
-func (p *PendingWork) restore(taken PendingWork) {
-	if taken.VisReason != "" && p.VisReason == "" {
-		p.VisReason, p.NewRoute = taken.VisReason, taken.NewRoute
-	}
-	p.CatalogVer = max(p.CatalogVer, taken.CatalogVer)
-	p.DueReached = p.DueReached || taken.DueReached
+// giveBack has the next evaluation look at what one took and did not settle.
+func (p *PendingWork) giveBack(taken PendingWork) {
+	p.Eval, p.DueReached = true, p.DueReached || taken.DueReached
 }
 
 // startAt places a new subscription where its source stands.
@@ -124,6 +113,12 @@ func (s *Subscription) runnable() bool {
 	return s.Pending.Eval && !s.Registering && s.State != StateTerminal && !s.Paused && !s.Full
 }
 
+// hasBaseline reports whether a watch for changes has an answer to compare the
+// next one with. Until then its position stays where it was registered.
+func (s *Subscription) hasBaseline() bool {
+	return s.Analysis.Mode == sqlshape.ModeChange && s.State == StateArmed
+}
+
 // awaitsEmpty reports whether a repeating condition has told its answer and
 // looks for the empty one that arms it again. A fire resets the time that
 // "elapsed" counts, so the next look differs although no source moved.
@@ -143,6 +138,14 @@ func (s *Subscription) OccurrencesToRead(epoch string) (after int64, owed []int6
 		}
 	}
 	return s.Occurrences.ExaminedThrough, owed
+}
+
+// leaveUndecided records that a look at all that can be read gave no answer.
+func (s *Subscription) leaveUndecided(snap EvalSnapshot) {
+	s.undecided = &Undecided{Incomplete: snap.Gaps}
+	if s.State == StateReconciling {
+		s.State = StateWaitingForCompleteness
+	}
 }
 
 func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
@@ -220,8 +223,6 @@ func (s *Subscription) applyCandidateCommit(cand *Subscription) {
 	s.Terminal = cand.Terminal
 	s.Position = cand.Position
 	s.Complete = cand.Complete
-	s.VisibilityGeneration = cand.VisibilityGeneration
-	s.CatalogVersion = cand.CatalogVersion
 	s.LastEvalID = cand.LastEvalID
 	s.LastBootID = cand.LastBootID
 	s.AnchorTime = cand.AnchorTime
@@ -230,6 +231,7 @@ func (s *Subscription) applyCandidateCommit(cand *Subscription) {
 	s.Baseline = cand.Baseline
 	s.Occurrences = cand.Occurrences
 	s.Retry = cand.Retry
+	s.undecided = cand.undecided
 	if cand.Pending.Eval && s.State != StateTerminal {
 		s.Pending.Eval = true
 	}

@@ -31,6 +31,9 @@ type recordSnapshot struct {
 
 func openRecordSnapshot(ctx context.Context, database db.ReadHandle) (recordSnapshot, func(), error) {
 	return recordrelations.Shared(ctx, database, func(ctx context.Context) (recordSnapshot, func(), error) {
+		if tx := db.StateRead(ctx, database); tx != nil {
+			return recordSnapshot{tx: tx, now: time.Now()}, func() {}, nil
+		}
 		tx, err := database.BeginReadTx(ctx)
 		if err != nil {
 			return recordSnapshot{}, nil, fmt.Errorf("begin records read tx: %w", err)

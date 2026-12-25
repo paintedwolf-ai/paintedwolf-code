@@ -474,12 +474,12 @@ func querySubscriptions(ctx context.Context, q interface {
 }, where string, args ...any) ([]*Subscription, error) {
 	rows, err := q.QueryContext(ctx, `
 SELECT watch_id, handle, invocation_id,
-       project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json, catalog_version,
+       project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json,
        sql_text, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
        repeat, delivery_mode, expires_at, standing, state, terminal_reason,
        position_json, complete, armed, multiset_json, keyed_json, result_digest,
        occurrence_epoch, examined_through, delivered_through, pending_occ_json,
-       consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id, paused
+       consecutive_sql_failures, anchor_time, last_eval_id, last_boot_id, paused
 FROM watch_query_subscriptions s
 WHERE `+where, args...)
 	if err != nil {
@@ -559,28 +559,28 @@ func insertSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subscription) er
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_subscriptions (
     watch_id, handle, invocation_id,
-    project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json, catalog_version,
+    project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json,
     sql_text, normalized_sql, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
     repeat, delivery_mode, expires_at, standing, state, terminal_reason,
     position_json, complete, armed, multiset_json, keyed_json, result_digest,
     occurrence_epoch, examined_through, delivered_through, pending_occ_json,
-    consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id, updated_at
+    consecutive_sql_failures, anchor_time, last_eval_id, last_boot_id, updated_at
 ) VALUES (
     ?1, ?2, ?3,
-    ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-    ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
-    ?22, ?23, ?24, ?25, ?26, ?27,
-    ?28, ?29, ?30, ?31, ?32, ?33,
-    ?34, ?35, ?36, ?37,
-    ?38, ?39, ?40, ?41, ?42, ?43
+    ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+    ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+    ?21, ?22, ?23, ?24, ?25, ?26,
+    ?27, ?28, ?29, ?30, ?31, ?32,
+    ?33, ?34, ?35, ?36,
+    ?37, ?38, ?39, ?40, ?41
 )`,
 		sub.WatchID, sub.Handle, sub.InvocationID,
-		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
+		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON,
 		sub.Request.SQL, f.normalized, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
 		boolToInt(sub.Repeat), string(deliveryMode), f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
 		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,
-		sub.Retry.SQLFailures, sub.Retry.Contentions, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
+		sub.Retry.SQLFailures, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
 	)
 	return err
 }
@@ -598,30 +598,28 @@ UPDATE watch_query_subscriptions SET
     root_id = ?2,
     baseline_id = ?3,
     included_results_json = ?4,
-    catalog_version = ?5,
-    state = ?6,
-    terminal_reason = ?7,
-    position_json = ?8,
-    complete = ?9,
-    armed = ?10,
-    multiset_json = ?11,
-    keyed_json = ?12,
-    result_digest = ?13,
-    occurrence_epoch = ?14,
-    examined_through = ?15,
-    delivered_through = ?16,
-    pending_occ_json = ?17,
-    consecutive_sql_failures = ?18,
-    contention_retry_idx = ?19,
-    anchor_time = ?20,
-    last_eval_id = ?21,
-    last_boot_id = ?22,
-    updated_at = ?23
-WHERE watch_id = ?24 AND state != 'terminal'`,
-		sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion, string(sub.State), string(sub.Terminal),
+    state = ?5,
+    terminal_reason = ?6,
+    position_json = ?7,
+    complete = ?8,
+    armed = ?9,
+    multiset_json = ?10,
+    keyed_json = ?11,
+    result_digest = ?12,
+    occurrence_epoch = ?13,
+    examined_through = ?14,
+    delivered_through = ?15,
+    pending_occ_json = ?16,
+    consecutive_sql_failures = ?17,
+    anchor_time = ?18,
+    last_eval_id = ?19,
+    last_boot_id = ?20,
+    updated_at = ?21
+WHERE watch_id = ?22 AND state != 'terminal'`,
+		sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
 		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,
-		sub.Retry.SQLFailures, sub.Retry.Contentions, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
+		sub.Retry.SQLFailures, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
 		sub.WatchID,
 	)
 	if err != nil {

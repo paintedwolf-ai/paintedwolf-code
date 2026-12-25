@@ -21,15 +21,12 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 		if spec.QuestionRelation {
 			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
 		}
-		if spec.RequiresTarget {
-			rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel})
-		}
 	}
 	checkFullSQLOrder(tokens, specs, rc)
 	if req.Mode == ModeChange {
 		top := topLevelTokens(tokens)
-		out.HasLimit = slices.ContainsFunc(top, func(tok Token) bool { return tok.Upper == "LIMIT" })
-		if out.HasLimit && !fullSQLOrderIsTotal(top) {
+		limited := slices.ContainsFunc(top, func(tok Token) bool { return tok.Upper == "LIMIT" })
+		if limited && !fullSQLOrderIsTotal(top) {
 			rc.add(Refusal{Reason: RefusalUnstableOrder})
 		}
 	}

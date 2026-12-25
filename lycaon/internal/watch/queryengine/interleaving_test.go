@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -27,20 +28,23 @@ type journey struct {
 	mode     sqlshape.Mode
 	contract sqlshape.SourceContract
 
-	// writes says before which steps the source gains a row, and onlyRegistering
-	// that it does so only until the registration has returned.
-	writes          func(step int) bool
-	onlyRegistering bool
-	stopAt          int
+	// writes says before which steps the source gains a row.
+	writes func(step int) bool
+	stopAt int
+	// oneState reads the revision and the rows from one state of the source.
+	oneState bool
 	// onStep runs before each named step.
 	onStep func(name string)
 
 	// visibility is what the reader may see now.
 	visibility string
 	// hidden keeps the rows from the reader until its view widens.
-	hidden     bool
-	incomplete bool
-	refuses    bool
+	hidden bool
+	// incomplete says that the source never tells whether it has more rows, and
+	// failingLooks counts the next looks that find it unavailable.
+	incomplete   bool
+	failingLooks int
+	refuses      bool
 	// unstorable rows may not be written to disk.
 	unstorable bool
 	// fails makes the named step return an error.
@@ -71,13 +75,16 @@ type journey struct {
 	engine  *Engine
 	arbiter *SQLDeliveryArbiter
 
-	registering, registered bool
-	// atStart is what the source held when the registration began and atReturn
-	// when it returned.
-	atStart, atReturn int
-	told              []int
-	fires             []DeliveryEnvelope
-	reasons           []DeliveryReason
+	registered bool
+	// atStart is what the source held when the registration began.
+	atStart int
+	// comparedWith is what the stored first answer of a watch for changes held, and
+	// late says that the registration returned without one.
+	compares, late bool
+	comparedWith   int
+	told           []int
+	fires          []DeliveryEnvelope
+	reasons        []DeliveryReason
 }
 
 // at is one step that a write or a stop can precede.
@@ -87,7 +94,7 @@ func (j *journey) at(name string) {
 	if j.onStep != nil {
 		j.onStep(name)
 	}
-	if j.writes != nil && j.writes(j.step) && (j.registering || !j.onlyRegistering) {
+	if j.writes != nil && j.writes(j.step) {
 		j.write()
 	}
 	if j.step == j.stopAt {
@@ -115,7 +122,7 @@ func (j *journey) advance() {
 	if j.contract == sqlshape.ContractObserved {
 		kind, key = AdvanceObserved, StoreKey{Store: "source"}
 	}
-	j.engine.SignalAdvance(AdvanceEvent{Kind: kind, Store: key, Revision: j.counter})
+	j.engine.SignalAdvance(AdvanceEvent{Kind: kind, Store: key})
 }
 
 // empty takes every row away.
@@ -173,8 +180,8 @@ func (j *journey) boot() {
 }
 
 // steppedEvaluator reads the source as the application does: the revision
-// before the rows, and valid only while the revision stands or can only have
-// added later rows.
+// before the rows, and valid only while the revision stands, unless both come
+// from one state or a write can only have added later rows.
 type steppedEvaluator struct{ j *journey }
 
 func (e steppedEvaluator) Authorize(context.Context, RouteContext, sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
@@ -207,11 +214,23 @@ func (steppedEvaluator) Close() error { return nil }
 
 func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error) {
 	e.j.at("read the revision")
-	snap := EvalSnapshot{VisibilityFingerprint: route.VisibilityFingerprint, Columns: []string{"id"}, Complete: !e.j.incomplete, Position: e.j.position(), WallClock: e.j.clock.Now()}
+	snap := EvalSnapshot{VisibilityFingerprint: route.VisibilityFingerprint, Columns: []string{"id"}, Complete: !e.j.incomplete, RowsHold: sub.Analysis.RowsHold, Position: e.j.position(), WallClock: e.j.clock.Now()}
 	after, owed := sub.OccurrencesToRead("epoch")
-	latest := int64(e.j.rows)
+	rows := e.j.rows
+	latest := int64(rows)
 	e.j.at("read the rows")
-	for id := 1; id <= e.j.rows && !e.j.hidden; id++ {
+	if !e.j.oneState {
+		rows = e.j.rows
+	}
+	switch {
+	case e.j.failingLooks > 0:
+		e.j.failingLooks--
+		snap.Complete, rows = false, 0
+		snap.Gaps = []Gap{{Relation: "source", Reason: recordrelations.ReasonLedgerUnavailable}}
+	case e.j.incomplete:
+		snap.Gaps = []Gap{{Relation: "source", Reason: recordrelations.ReasonShallowHistory}}
+	}
+	for id := 1; id <= rows && !e.j.hidden; id++ {
 		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: !e.j.unstorable}
 		if e.j.wide > 0 {
 			row.Values = append(row.Values, sqlshape.TextParam(strings.Repeat("x", e.j.wide)))
@@ -231,8 +250,9 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 	if e.j.elapsed > 0 && e.j.clock.Now().Sub(sub.AnchorTime) >= e.j.elapsed {
 		snap.Rows = append(snap.Rows, Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(e.j.elapsed.Milliseconds())}, Persistable: true})
 	}
+	snap.Stands = e.j.oneState
 	if e.j.mode == sqlshape.ModeOccurrence {
-		snap.OnlyLaterRows = true
+		snap.Stands = true
 		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", 1, latest
 	}
 	return snap, e.j.failure("read the rows")
@@ -243,7 +263,7 @@ func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap 
 	if snap.VisibilityFingerprint != e.j.route().VisibilityFingerprint {
 		return false, nil
 	}
-	valid := snap.OnlyLaterRows || snap.Position.AtLeast(e.j.position())
+	valid := snap.Stands || snap.Position.AtLeast(e.j.position())
 	e.j.at("validated")
 	return valid, e.j.failure("validate")
 }
@@ -257,9 +277,17 @@ type steppedStore struct {
 	j *journey
 }
 
+// compare notes the first answer that was stored.
+func (j *journey) compare(sub *Subscription, err error) {
+	if err == nil && !j.compares && sub.hasBaseline() {
+		j.compares, j.comparedWith = true, len(sub.Baseline.Keyed)
+	}
+}
+
 func (s steppedStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
 	s.j.at("save the registration")
 	err := s.SQLStore.RegisterAtomic(ctx, sub, owed)
+	s.j.compare(sub, err)
 	s.j.at("publish the registration")
 	return err
 }
@@ -270,6 +298,8 @@ func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscript
 		return err
 	}
 	err := s.SQLStore.CommitEvaluationAtomic(ctx, sub, pending, settles)
+	s.j.late = s.j.late || !s.j.compares
+	s.j.compare(sub, err)
 	s.j.at("publish the evaluation")
 	return err
 }
@@ -316,38 +346,33 @@ func (j *journey) route() RouteContext {
 	return RouteContext{ProjectID: "p", SessionID: "s", OwnerID: "o", VisibilityFingerprint: "v" + j.visibility}
 }
 
-// register starts the subscription, again when its source did not settle.
+// register starts the subscription.
 func (j *journey) register() {
-	j.registering = true
-	for !j.registered {
-		j.at("register")
-		j.atStart = j.rows
-		in := RegisterInput{
-			WatchID: journeyWatch, Handle: "w_journey", Route: j.route(), Repeat: j.repeats || j.mode != sqlshape.ModeSatisfied,
-			Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM source", Mode: j.mode},
-		}
-		switch j.mode {
-		case sqlshape.ModeChange:
-			in.Request.On, in.Request.Keys = []sqlshape.Transition{sqlshape.TransitionAdded}, []string{"id"}
-		case sqlshape.ModeOccurrence:
-			in.Request.SQL, in.Request.Since = "SELECT seq, epoch FROM source", j.since
-		case sqlshape.ModeSatisfied:
-		}
-		if j.elapsed > 0 {
-			in.Request.SQL = fmt.Sprintf("SELECT ms FROM elapsed WHERE ms >= %d", j.elapsed.Milliseconds())
-			if !j.timeOnly {
-				in.Request.SQL = "SELECT id FROM source UNION ALL " + in.Request.SQL
-			}
-		}
-		_, refusal, err := j.engine.Register(j.t.Context(), in)
-		testutil.FailErr(j.t, "register", err)
-		if refusal != nil && refusal.Reason != sqlshape.RefusalUnsettledInputs {
-			j.t.Fatalf("register: %v", refusal)
-		}
-		j.registered = refusal == nil
+	j.at("register")
+	j.atStart = j.rows
+	in := RegisterInput{
+		WatchID: journeyWatch, Handle: "w_journey", Route: j.route(), Repeat: j.repeats || j.mode != sqlshape.ModeSatisfied,
+		Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM source", Mode: j.mode},
 	}
-	j.registering = false
-	j.atReturn = j.rows
+	switch j.mode {
+	case sqlshape.ModeChange:
+		in.Request.On, in.Request.Keys = []sqlshape.Transition{sqlshape.TransitionAdded}, []string{"id"}
+	case sqlshape.ModeOccurrence:
+		in.Request.SQL, in.Request.Since = "SELECT seq, epoch FROM source", j.since
+	case sqlshape.ModeSatisfied:
+	}
+	if j.elapsed > 0 {
+		in.Request.SQL = fmt.Sprintf("SELECT ms FROM elapsed WHERE ms >= %d", j.elapsed.Milliseconds())
+		if !j.timeOnly {
+			in.Request.SQL = "SELECT id FROM source UNION ALL " + in.Request.SQL
+		}
+	}
+	_, refusal, err := j.engine.Register(j.t.Context(), in)
+	testutil.FailErr(j.t, "register", err)
+	if refusal != nil {
+		j.t.Fatalf("register: %v", refusal)
+	}
+	j.registered = true
 }
 
 // settle runs the engine until it waits for an advance, and takes its fires.
@@ -434,10 +459,26 @@ func (j *journey) check() {
 	t.Helper()
 	if j.mode == sqlshape.ModeSatisfied {
 		// A host that stopped before the only write leaves a condition unmet.
-		if want := min(j.rows, 1); len(j.fires) != want {
-			t.Errorf("a condition that %d rows meet was told %d times", j.rows, len(j.fires))
+		met := 0
+		for _, reason := range j.reasons {
+			if reason == DeliverySatisfied {
+				met++
+			}
+		}
+		if met != min(j.rows, 1) {
+			t.Errorf("a condition that %d rows meet was told %d times", j.rows, met)
 		}
 		return
+	}
+	// A first answer that came late tells by one notice that something changed.
+	notices := 0
+	for _, fire := range j.fires {
+		if fire.Reason == DeliveryFirstAnswer && fire.ChangesToldFrom != nil {
+			notices++
+		}
+	}
+	if changed := j.late && j.comparedWith > j.atStart; notices > 1 || changed && notices == 0 || !j.late && notices > 0 {
+		t.Errorf("a first answer with %d rows after %d at the start (late %t) was told %d times", j.comparedWith, j.atStart, j.late, notices)
 	}
 	for id := j.atStart + 1; id <= j.rows; id++ {
 		told := 0
@@ -446,10 +487,9 @@ func (j *journey) check() {
 				told++
 			}
 		}
-		// A change during the registration may be part of its first answer.
-		inFirstAnswer := j.mode == sqlshape.ModeChange && id <= j.atReturn
+		inFirstAnswer := j.mode == sqlshape.ModeChange && id <= j.comparedWith
 		if told > 1 || told == 0 && !inFirstAnswer {
-			t.Errorf("row %d was told %d times; %d rows at the start of the registration, %d when it returned", id, told, j.atStart, j.atReturn)
+			t.Errorf("row %d was told %d times; %d rows at the start of the registration, %d in the first answer", id, told, j.atStart, j.comparedWith)
 		}
 	}
 	if slices.ContainsFunc(j.told, func(id int) bool { return id <= j.atStart }) {
@@ -486,25 +526,27 @@ func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
 	for _, source := range []struct {
 		mode     sqlshape.Mode
 		contract sqlshape.SourceContract
+		oneState bool
 	}{
-		{sqlshape.ModeSatisfied, sqlshape.ContractTransactional},
-		{sqlshape.ModeSatisfied, sqlshape.ContractObserved},
-		{sqlshape.ModeChange, sqlshape.ContractTransactional},
-		{sqlshape.ModeChange, sqlshape.ContractObserved},
-		{sqlshape.ModeOccurrence, sqlshape.ContractTransactional},
+		{sqlshape.ModeSatisfied, sqlshape.ContractTransactional, true},
+		{sqlshape.ModeSatisfied, sqlshape.ContractTransactional, false},
+		{sqlshape.ModeSatisfied, sqlshape.ContractObserved, false},
+		{sqlshape.ModeChange, sqlshape.ContractTransactional, true},
+		{sqlshape.ModeChange, sqlshape.ContractTransactional, false},
+		{sqlshape.ModeChange, sqlshape.ContractObserved, false},
+		{sqlshape.ModeOccurrence, sqlshape.ContractTransactional, true},
 	} {
-		t.Run(fmt.Sprintf("%s/%s", source.mode, source.contract), func(t *testing.T) {
-			// The longest burst outlasts every attempt of one registration. Later
-			// it would rightly end the watch, so it stops with the registration.
+		t.Run(fmt.Sprintf("%s/%s/one state %t", source.mode, source.contract, source.oneState), func(t *testing.T) {
+			// The longest burst spoils several looks in a row.
 			for _, burst := range []int{1, 3, 20} {
 				for first := 1; ; first++ {
 					writes := func(step int) bool { return step >= first && step < first+burst }
-					whole := &journey{mode: source.mode, contract: source.contract, writes: writes, onlyRegistering: burst > 3}
+					whole := &journey{mode: source.mode, contract: source.contract, writes: writes, oneState: source.oneState}
 					run(t, whole)
 					whole.check()
 					whole.checkOwed()
 					for stop := 1; stop <= whole.step; stop++ {
-						j := &journey{mode: source.mode, contract: source.contract, writes: writes, onlyRegistering: burst > 3, stopAt: stop}
+						j := &journey{mode: source.mode, contract: source.contract, writes: writes, oneState: source.oneState, stopAt: stop}
 						run(t, j)
 						if j.registered {
 							j.check()
@@ -659,7 +701,8 @@ func signalled(offers <-chan struct{}) bool {
 func TestAFireIsWholeOrGoneHoweverALookEnds(t *testing.T) {
 	ends := map[string]func(*journey){
 		"it is stored":          func(*journey) {},
-		"it is undecided":       func(j *journey) { j.incomplete = true },
+		"it is incomplete":      func(j *journey) { j.incomplete = true },
+		"the source is away":    func(j *journey) { j.failingLooks = 1 },
 		"the count fails":       func(j *journey) { j.fails = "counted the unread rows" },
 		"the evaluation fails":  func(j *journey) { j.fails = "read the rows" },
 		"the validation fails":  func(j *journey) { j.fails = "validate" },
@@ -702,7 +745,7 @@ func TestAFireIsWholeOrGoneHoweverALookEnds(t *testing.T) {
 						j.engine.StepScheduler(t.Context())
 						reached, j.onStep = was(), nil
 
-						if end != "it is stored" {
+						if end != "it is stored" && end != "it is incomplete" {
 							if woken := signalled(offers); woken != reached {
 								t.Fatalf("asked at step %d = %t, and the wait was woken = %t: %v", n, reached, woken, j.names)
 							}

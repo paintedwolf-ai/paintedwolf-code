@@ -5,11 +5,8 @@ import (
 )
 
 type stubCatalog struct {
-	rels        map[string]RelationSpec
-	idKinds     map[string]string
-	permitted   map[string]bool
-	effects     map[string][]DeliveryEffect
-	calendarDue bool
+	rels    map[string]RelationSpec
+	effects map[string][]DeliveryEffect
 }
 
 func (s *stubCatalog) LookupRelation(_, name string) (RelationSpec, bool) {
@@ -17,40 +14,12 @@ func (s *stubCatalog) LookupRelation(_, name string) (RelationSpec, bool) {
 	return spec, ok
 }
 
-func (s *stubCatalog) ResolveIDKind(rel string, id ParamValue) (string, bool) {
-	if id.Type != ParamText {
-		return "", false
-	}
-	k, ok := s.idKinds[rel+":"+id.Text]
-	return k, ok
-}
-
-func (s *stubCatalog) CheckTarget(rel string, target ParamValue) TargetCheckResult {
-	if target.Type != ParamText {
-		return TargetCheckResult{Permitted: false, Detail: "target must be text"}
-	}
-	ok := s.permitted[rel+":"+target.Text]
-	return TargetCheckResult{Permitted: ok, Detail: "target not permitted"}
-}
-
 func (s *stubCatalog) DeliveryEffects(dest string) []DeliveryEffect {
 	return s.effects[dest]
 }
 
-func (s *stubCatalog) HasCalendarDueInstant(_ []CalendarPredicate, _ int) bool {
-	return s.calendarDue
-}
-
 func testCatalog() *stubCatalog {
 	return &stubCatalog{
-		calendarDue: true,
-		idKinds: map[string]string{
-			"tasks:task-1": "worker",
-			"tasks:scan-1": "scan",
-		},
-		permitted: map[string]bool{
-			"endpoint_readiness:http://localhost:3000/health": true,
-		},
 		effects: map[string][]DeliveryEffect{
 			"session": {{Relation: "messages"}, {Relation: "events", Kind: "notice"}},
 		},
@@ -147,8 +116,6 @@ func testCatalog() *stubCatalog {
 				Watchable:      true,
 				Kind:           RelationState,
 				RevisionScope:  ScopeSession,
-				RequiresTarget: true,
-				TargetColumn:   "target",
 				Columns:        []string{"target", "protocol", "method", "ready"},
 				RevisionInputs: []RevisionInput{{Store: "memory", Table: "endpoint_prober", Contract: ContractObserved}},
 			},
@@ -216,10 +183,10 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 		t.Fatalf("got refusal %+v, want kind_required", ref)
 	}
 
-	// id = ? resolved to scan + NOT accounted -> column_not_applicable
+	// a scan + NOT accounted -> column_not_applicable
 	_, ref = Analyze(
 		AnalyzeRequest{
-			SQL:    "SELECT id FROM tasks WHERE id = ? AND NOT accounted",
+			SQL:    "SELECT id FROM tasks WHERE id = ? AND kind = 'scan' AND NOT accounted",
 			Mode:   ModeSatisfied,
 			Params: []ParamValue{TextParam("scan-1")},
 		},
@@ -230,7 +197,7 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 		t.Fatalf("got refusal %+v, want column_not_applicable", ref)
 	}
 
-	// Unknown id -> target_unbound
+	// An id alone does not name the kind -> kind_required
 	_, ref = Analyze(
 		AnalyzeRequest{
 			SQL:    "SELECT id FROM tasks WHERE id = ? AND state = 'done'",
@@ -240,8 +207,8 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 		cat,
 		AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "state"}}},
 	)
-	if ref == nil || ref.Reason != RefusalTargetUnbound {
-		t.Fatalf("got refusal %+v, want target_unbound", ref)
+	if ref == nil || ref.Reason != RefusalKindRequired {
+		t.Fatalf("got refusal %+v, want kind_required", ref)
 	}
 }
 
@@ -314,9 +281,6 @@ func TestAnalyzeOccurrenceAugmentationAndShapeRefusals(t *testing.T) {
 	)
 	if ref != nil {
 		t.Fatalf("unexpected refusal: %+v", ref)
-	}
-	if !ana.OccurrenceKeyAdded {
-		t.Fatal("expected OccurrenceKeyAdded=true when seq, epoch omitted")
 	}
 	if ana.EvaluatedSQL == ana.NormalizedSQL || ana.EvaluatedSQL == "SELECT kind, task_id FROM events WHERE kind = 'decision_opened'" {
 		t.Fatalf("EvaluatedSQL was not augmented: %q", ana.EvaluatedSQL)
@@ -476,6 +440,44 @@ func TestFullSQLRefusesResultsThatDependOnTheRowOrder(t *testing.T) {
 		)
 		if (ref != nil) != refused || ref != nil && ref.Reason != RefusalOrderSensitive {
 			t.Errorf("%s gives %+v, want refused=%t", call, ref, refused)
+		}
+	}
+}
+
+// A row found among some of the records is told only when the rest cannot take it
+// away again.
+func TestRowsHoldOnlyWhenMoreRecordsCannotTakeThemAway(t *testing.T) {
+	const found, exists = "SELECT id FROM scan_findings", "EXISTS (SELECT 1 FROM scan_runs WHERE status = 'failed')"
+	for statement, holds := range map[string]bool{
+		found: true,
+		found + " WHERE state = 'open' AND severity IN ('high', 'low')": true,
+		found + " LIMIT 1":                                                          true,
+		found + " ORDER BY id":                                                      true,
+		"SELECT DISTINCT state FROM scan_findings":                                  true,
+		found + " WHERE " + exists:                                                  true,
+		found + " WHERE state = 'open' OR " + exists:                                true,
+		found + " UNION SELECT run_id FROM scan_runs":                               true,
+		found + " INTERSECT SELECT run_id FROM scan_runs":                           true,
+		"SELECT f.id FROM scan_findings f JOIN scan_runs r ON r.run_id = f.id":      true,
+		"SELECT f.id FROM scan_findings f LEFT JOIN scan_runs r ON r.run_id = f.id": false,
+		found + " EXCEPT SELECT run_id FROM scan_runs":                              false,
+		found + " WHERE NOT " + exists:                                              false,
+		found + " WHERE (" + exists + ") = 0":                                       false,
+		found + " ORDER BY id LIMIT 1":                                              false,
+		found + " LIMIT 1 OFFSET 1":                                                 false,
+		"SELECT count(*) FROM scan_findings":                                        false,
+		"SELECT state FROM scan_findings GROUP BY state":                            false,
+		"SELECT 1 FROM scan_findings HAVING count(*) < 3":                           false,
+		found + " UNION ALL SELECT max(id) FROM scan_findings":                      false,
+	} {
+		tokens, err := Lex(statement)
+		if err != nil {
+			t.Errorf("%s: %v", statement, err)
+			continue
+		}
+		ast, err := ParseStrict(tokens)
+		if got := err == nil && rowsHold(ast); got != holds {
+			t.Errorf("%s: rows hold = %t (%v), want %t", statement, got, err, holds)
 		}
 	}
 }

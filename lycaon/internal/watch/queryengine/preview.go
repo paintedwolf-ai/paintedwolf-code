@@ -22,7 +22,7 @@ type PreviewResult struct {
 	BacklogSize       int64                    `json:"backlog_size,omitempty"`
 	DueAt             *time.Time               `json:"due_at,omitempty"`
 	Complete          bool                     `json:"complete"`
-	IncompleteReason  string                   `json:"incomplete_reason,omitempty"`
+	Incomplete        []Gap                    `json:"incomplete,omitempty"`
 	FixedKinds        map[string][]string      `json:"fixed_kinds,omitempty"`
 	KnownKeys         map[string]bool          `json:"known_keys,omitempty"`
 	SinceOptions      []sqlshape.Since         `json:"since_options,omitempty"`
@@ -78,19 +78,19 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		stores = append(stores, StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table})
 	}
 	res := PreviewResult{
-		Admitted:         true,
-		ReadRelations:    analysis.ReadRelations,
-		PositionStores:   stores,
-		EffectiveRoute:   route.Role,
-		Mode:             analysis.Mode,
-		Complete:         snap.Complete,
-		IncompleteReason: snap.IncompleteReason,
-		FixedKinds:       analysis.FixedKinds,
-		RootID:           route.RootID,
-		BaselineID:       route.BaselineID,
-		IncludedResults:  route.IncludedResults,
-		Inputs:           analysis.RevisionInputs,
-		KeyStability:     analysis.KeyStability,
+		Admitted:        true,
+		ReadRelations:   analysis.ReadRelations,
+		PositionStores:  stores,
+		EffectiveRoute:  route.Role,
+		Mode:            analysis.Mode,
+		Complete:        snap.Complete,
+		Incomplete:      snap.Gaps,
+		FixedKinds:      analysis.FixedKinds,
+		RootID:          route.RootID,
+		BaselineID:      route.BaselineID,
+		IncludedResults: route.IncludedResults,
+		Inputs:          analysis.RevisionInputs,
+		KeyStability:    analysis.KeyStability,
 	}
 	if analysis.Mode == sqlshape.ModeSatisfied {
 		holds := snap.decides() && len(snap.Rows) > 0

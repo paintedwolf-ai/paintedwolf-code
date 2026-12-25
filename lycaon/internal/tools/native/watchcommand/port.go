@@ -47,11 +47,17 @@ func (r WaitResult) print(output io.Writer) error {
 	return nil
 }
 
+// Unknown is told of a query that has no answer yet, with what the last look
+// says about why.
+type Unknown func(queryengine.Undecided)
+
 // SubscribeResult is the outcome of `subscribe <db> "<SELECT>"`.
 type SubscribeResult struct {
 	Handle      string
 	WaitCommand string
 	State       queryengine.SubscriptionState
+	// Undecided says why the query has no first answer, when it has none.
+	Undecided *queryengine.Undecided
 }
 
 // ControlResult is the outcome of `subscribe --stop|--pause|--resume|--deliver <handle>`.
@@ -67,8 +73,8 @@ type ControlResult struct {
 type Port interface {
 	HasRecordsDB(ctx context.Context) bool
 	Preview(ctx context.Context, parsed queryengine.ParsedBuiltin) (queryengine.PreviewResult, error)
-	WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WaitResult, *sqlshape.Refusal, error)
-	WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WaitResult, error)
+	WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, *sqlshape.Refusal, error)
+	WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, error)
 	Subscribe(ctx context.Context, invocationID string, parsed queryengine.ParsedBuiltin) (SubscribeResult, *sqlshape.Refusal, error)
 	SubscribeControl(ctx context.Context, parsed queryengine.ParsedBuiltin) (ControlResult, error)
 }
@@ -121,7 +127,7 @@ func (p *EnginePort) register(ctx context.Context, in queryengine.RegisterInput)
 	return res, refusal, err
 }
 
-func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WaitResult, *sqlshape.Refusal, error) {
+func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, *sqlshape.Refusal, error) {
 	if p.Engine == nil || p.Arbiter == nil {
 		return WaitResult{}, nil, errors.New("watch engine or delivery arbiter unavailable")
 	}
@@ -153,14 +159,14 @@ func (p *EnginePort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBui
 	}
 	res, err := awaitFire(ctx, offers, func() (WaitResult, bool, error) {
 		return p.reserve(ctx, handle)
-	}, execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
+	}, p.tellUnknown(handle, unknown), execWait, capDuration, fmt.Sprintf("wait %q %q", parsed.Database, parsed.SQL))
 	// Nobody else can receive from this watch. It has ended already when its
 	// condition was met, and a notice such as a changed basis leaves it live.
 	_ = p.Engine.Cancel(context.WithoutCancel(ctx), watchID)
 	return res, nil, err
 }
 
-func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration) (WaitResult, error) {
+func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *commandprogram.ExecutionWait, capDuration time.Duration, unknown Unknown) (WaitResult, error) {
 	if p.Engine == nil || p.Arbiter == nil {
 		return WaitResult{}, errors.New("watch engine or delivery arbiter unavailable")
 	}
@@ -188,7 +194,17 @@ func (p *EnginePort) WaitHandle(ctx context.Context, handle string, execWait *co
 			return WaitResult{}, false, waitHandleFailure(ctx, handle, err)
 		}
 		return p.reserve(ctx, handle)
-	}, execWait, capDuration, "wait "+handle)
+	}, p.tellUnknown(handle, unknown), execWait, capDuration, "wait "+handle)
+}
+
+// tellUnknown returns what a wait does before it blocks: it says why the query
+// of handle has no answer, when it has none.
+func (p *EnginePort) tellUnknown(handle string, unknown Unknown) func() {
+	return func() {
+		if undecided := p.Engine.Undecided(handle); undecided != nil && unknown != nil {
+			unknown(*undecided)
+		}
+	}
 }
 
 // unreadable tells the end of a subscription whose query its session may no
@@ -285,11 +301,13 @@ func (p *EnginePort) taken(ctx context.Context, handle string, route queryengine
 	return res, true, nil
 }
 
-// awaitFire returns what take reserves, now or after a later offer.
+// awaitFire returns what take reserves, now or after a later offer. It calls
+// blocked once before it waits for one.
 func awaitFire(
 	ctx context.Context,
 	offers <-chan struct{},
 	take func() (WaitResult, bool, error),
+	blocked func(),
 	execWait *commandprogram.ExecutionWait,
 	capDuration time.Duration,
 	statement string,
@@ -297,6 +315,7 @@ func awaitFire(
 	if res, ok, err := take(); ok || err != nil {
 		return res, err
 	}
+	blocked()
 	limited, release := ctx, func() bool { return false }
 	if capDuration > 0 {
 		limited, release = execWait.Expire(ctx, execWait.Now().Add(capDuration), statement)
@@ -372,6 +391,7 @@ func (p *EnginePort) Subscribe(ctx context.Context, invocationID string, parsed 
 		Handle:      res.Handle,
 		WaitCommand: "wait " + res.Handle,
 		State:       res.State,
+		Undecided:   res.Undecided,
 	}, nil, nil
 }
 

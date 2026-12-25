@@ -104,7 +104,7 @@ func (f *fireFixture) fire(t *testing.T, id string, persistable bool) {
 	for _, rows := range [][]Row{nil, {{Values: []sqlshape.ParamValue{sqlshape.TextParam(id), sqlshape.TextParam("open")}, Persistable: persistable}}} {
 		f.rows = rows
 		f.revision++
-		f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: f.revision})
+		f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}})
 		f.engine.StepScheduler(t.Context())
 	}
 }
@@ -229,7 +229,7 @@ func TestAFireKeepsAllOfItsRows(t *testing.T) {
 		f.rows = append(f.rows, Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(i)), sqlshape.TextParam(strings.Repeat("x", 500))}, Persistable: true})
 	}
 	f.revision++
-	f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: f.revision})
+	f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}})
 	f.engine.StepScheduler(t.Context())
 	f.start(t)
 	fire, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", f.route)
@@ -247,7 +247,7 @@ func TestAFireKeepsAllOfItsRows(t *testing.T) {
 func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
 	lost := []TerminalReason{TerminalAuthorityLost, TerminalRelationRemoved}
 	for _, reason := range []TerminalReason{
-		TerminalCompleted, TerminalExpired, TerminalCanceled, TerminalAuthorityLost, TerminalUnsettledInputs,
+		TerminalCompleted, TerminalExpired, TerminalCanceled, TerminalAuthorityLost,
 		TerminalRelationRemoved, TerminalBudget, TerminalSQLError, TerminalSessionStopped,
 	} {
 		for _, offered := range []bool{true, false} {

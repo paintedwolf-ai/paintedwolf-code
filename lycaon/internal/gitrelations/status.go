@@ -19,20 +19,10 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
 	if state == gitstate.RepoUnreadable || r.cfg.ViewUnavailable {
-		if r.cfg.ViewUnavailable && len(gaps) == 0 {
-			gaps = append(gaps, recordrelations.Incomplete{
-				Reason:  recordrelations.ReasonLedgerUnavailable,
-				Subject: r.cfg.RootID,
-				Count:   1,
-			})
-		}
-		return nil, gaps, nil
+		return nil, r.unavailable(), nil
 	}
+	var gaps []recordrelations.Incomplete
 
 	var pathFilter string
 	hasPathFilter := false

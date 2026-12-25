@@ -141,7 +141,7 @@ func requireOneWakeTold(t *testing.T, app *ServeApp, sessionID string, handles m
 		return len(owed) == len(handles)
 	})
 	loop := coordinator.Runtime.CoordinatorLoop()
-	watches, gate := loop.Waits.Subscriptions.WatchStore(), ambientWakeGate(app.Sessions.Manager, loop)
+	watches, gate := loop.Waits.Subscriptions.WatchStore(), ambientWakeGate(app.Sessions.Manager, loop, queryengine.NewSQLDeliveryArbiter(app.DB, nil, nil).OwesTurn)
 	// The turn ends with its opening, before the model is asked.
 	gate.DispatchTurn = func(ctx context.Context, sessionID, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 		if !admission.Eligible(ctx) {

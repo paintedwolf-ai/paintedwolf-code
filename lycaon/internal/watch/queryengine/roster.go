@@ -63,14 +63,6 @@ func (r *roster) byWatch(watchID string) (*Subscription, bool) {
 	return sub, ok
 }
 
-// byName returns the subscription registered under handle.
-func (r *roster) byName(handle string) (*Subscription, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sub, ok := r.byHandle[handle]
-	return sub, ok
-}
-
 // liveHandles lists the live subscriptions of a session in the order they began.
 func (r *roster) liveHandles(sessionID string) []string {
 	r.mu.Lock()
@@ -164,13 +156,6 @@ func (r *roster) markAdvanced(ev AdvanceEvent) bool {
 		}
 		matched = true
 		sub.Pending.Eval = true
-		if ev.Kind == AdvanceVisibility {
-			sub.Pending.VisReason = ev.VisibilityReason
-			sub.Pending.NewRoute = ev.NewRoute
-		}
-		if ev.Kind == AdvanceCatalog && ev.CatalogVersion > sub.Pending.CatalogVer {
-			sub.Pending.CatalogVer = ev.CatalogVersion
-		}
 	}
 	return matched
 }
@@ -178,12 +163,6 @@ func (r *roster) markAdvanced(ev AdvanceEvent) bool {
 func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 	if sub.Analysis == nil {
 		// Not readmitted yet; its evaluation is pending and reads everything.
-		return true
-	}
-	if ev.Kind == AdvanceVisibility || ev.Kind == AdvanceCatalog {
-		if ev.NewRoute != nil && ev.NewRoute.SessionID != "" && sub.Route.SessionID != "" && ev.NewRoute.SessionID != sub.Route.SessionID {
-			return false
-		}
 		return true
 	}
 	if ev.Kind == AdvanceObserved {
@@ -245,11 +224,16 @@ func (r *roster) reconsider(sub *Subscription) bool {
 	return live
 }
 
-// postpone leaves sub as it is until its authority may be readable again.
+// postpone leaves sub as it is until its source may be readable again.
 func (r *roster) postpone(sub *Subscription) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	sub.Retry.At = r.clock.Now().Add(retryDelays[len(retryDelays)-1])
+	sub.Retry.At = r.sourceRetry()
+}
+
+// sourceRetry returns when a source that cannot be read now is asked again.
+func (r *roster) sourceRetry() time.Time {
+	return r.clock.Now().Add(retryDelays[len(retryDelays)-1])
 }
 
 // turns counts the evaluations that run: at most MaxConcurrentAgentPer in a

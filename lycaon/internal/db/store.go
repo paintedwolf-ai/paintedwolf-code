@@ -94,6 +94,9 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 	if s == nil || s.reader == nil {
 		return nil, errors.New("query durable store: reader is closed")
 	}
+	if tx := StateRead(ctx, s); tx != nil {
+		return tx.QueryContext(ctx, query, args...)
+	}
 	return s.reader.QueryContext(ctx, query, args...)
 }
 
@@ -101,6 +104,9 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if s == nil || s.reader == nil {
 		panic("query durable store: nil reader")
+	}
+	if tx := StateRead(ctx, s); tx != nil {
+		return tx.QueryRowContext(ctx, query, args...)
 	}
 	return s.reader.QueryRowContext(ctx, query, args...)
 }

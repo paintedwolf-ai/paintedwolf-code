@@ -39,20 +39,8 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string, steps ..
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	for _, id := range ids {
-		if err := releaseSessionUncommittedDeliveriesTx(ctx, tx, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_session_state
-			(session_id, next_seq, stop_fence_seq, stopped_at, wake_retry_due_at, queued_wake_batch_id)
-			VALUES (?, 1, 1, ?, NULL, NULL)
-			ON CONFLICT(session_id) DO UPDATE SET
-				stop_fence_seq = watch_session_state.stop_fence_seq + 1,
-				stopped_at = excluded.stopped_at,
-				wake_retry_due_at = NULL`,
-			id, nowStr); err != nil {
-			return err
-		}
+	if err := fenceSessionsTx(ctx, tx, ids, nowStr); err != nil {
+		return err
 	}
 	for _, step := range steps {
 		if err := step(ctx, tx, ids); err != nil {
@@ -84,6 +72,25 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string, steps ..
 	}
 	for _, id := range ids {
 		s.heap.Remove(KindWakeRetry, id)
+	}
+	return nil
+}
+
+func fenceSessionsTx(ctx context.Context, tx *sql.Tx, ids []string, now string) error {
+	for _, id := range ids {
+		if err := releaseSessionUncommittedDeliveriesTx(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_session_state
+			(session_id, next_seq, stop_fence_seq, stopped_at, wake_retry_due_at, queued_wake_batch_id)
+			VALUES (?, 1, 1, ?, NULL, NULL)
+			ON CONFLICT(session_id) DO UPDATE SET
+				stop_fence_seq = watch_session_state.stop_fence_seq + 1,
+				stopped_at = excluded.stopped_at,
+				wake_retry_due_at = NULL`,
+			id, now); err != nil {
+			return err
+		}
 	}
 	return nil
 }

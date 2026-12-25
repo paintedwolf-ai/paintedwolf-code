@@ -144,7 +144,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	eng := NewEngine(Config{
 		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-oneshot", Handle: "watch#oneshot", Repeat: false, Route: route,
@@ -158,7 +158,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	fStore.failCommitEval = errors.New("disk full")
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1")}}}
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng.StepScheduler(t.Context())
 
 	sub, _ := eng.Subscription("w-oneshot")
@@ -201,7 +201,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	engOcc := NewEngine(Config{
 		BootID: "b-occ", Clock: clk, Catalog: baseCatalog(), Evaluator: occEval,
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(env DeliveryEnvelope) error { occDeliveries = append(occDeliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { occDeliveries = append(occDeliveries, env); return nil }),
 	})
 	_, ref, err = engOcc.Register(t.Context(), RegisterInput{
 		WatchID: "w-occ-fault", Handle: "watch#occ-fault", Repeat: true, Route: route,
@@ -214,7 +214,7 @@ func TestEvaluationFaultMatrixPreservesLiveStateAndRecovers(t *testing.T) {
 	fStore.failCommitEval = errors.New("tx failed")
 	occRev = 2
 	occRows = []Row{{Values: []sqlshape.ParamValue{sqlshape.IntParam(1)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 1, Persistable: true}}
-	engOcc.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "event_log"}, Revision: 2})
+	engOcc.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "event_log"}})
 	engOcc.StepScheduler(t.Context())
 
 	occSub, _ := engOcc.Subscription("w-occ-fault")
@@ -295,12 +295,12 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 	eng1 := NewEngine(Config{
 		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(_ DeliveryEnvelope) error {
+		Arbiter: offeredTo(func(_ DeliveryEnvelope) error {
 			if failEmit {
 				return errors.New("emit transport failed")
 			}
 			return nil
-		},
+		}),
 	})
 	_, ref, err := eng1.Register(t.Context(), RegisterInput{
 		WatchID: "w-1shot", Handle: "watch#1shot", Repeat: false, Route: route,
@@ -313,7 +313,7 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 	// Condition holds -> persists terminal(completed) + actual pending delivery, then emit fails.
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("finding-exact-42")}, Persistable: true}}
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng1.StepScheduler(t.Context())
 
 	// Fresh engine b2 with CommitPresentation failing (failed ack): recovers exact payload.
@@ -322,7 +322,7 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 	eng2 := NewEngine(Config{
 		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(env DeliveryEnvelope) error { del2 = append(del2, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { del2 = append(del2, env); return nil }),
 	})
 	if _, err := eng2.RestoreFromStore(t.Context()); err != nil {
 		t.Fatalf("RestoreFromStore b2: %v", err)
@@ -337,7 +337,7 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 	eng3 := NewEngine(Config{
 		BootID: "b3", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(env DeliveryEnvelope) error { del3 = append(del3, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { del3 = append(del3, env); return nil }),
 	})
 	if _, err := eng3.RestoreFromStore(t.Context()); err != nil {
 		t.Fatalf("RestoreFromStore b3: %v", err)
@@ -351,7 +351,7 @@ func TestOneShotPendingDeliveryRecoversActualPayloadAfterFailedEmitAndAck(t *tes
 	eng4 := NewEngine(Config{
 		BootID: "b4", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(env DeliveryEnvelope) error { del4 = append(del4, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { del4 = append(del4, env); return nil }),
 	})
 	if _, err := eng4.RestoreFromStore(t.Context()); err != nil {
 		t.Fatalf("RestoreFromStore b4: %v", err)
@@ -389,10 +389,12 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 		},
 	}
 
+	live := routeV1
 	eng := NewEngine(Config{
-		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
+		LiveRouteResolver: func(context.Context, *Subscription) (RouteContext, error) { return live, nil },
+		BootID:            "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: fStore,
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-vis-retry", Handle: "watch#vis-retry", Repeat: true, Route: routeV1,
@@ -404,17 +406,18 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 
 	// Narrow visibility (v1 -> v2) while CommitEvaluationAtomic fails.
 	fStore.failCommitEval = errors.New("save failed")
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceVisibility, VisibilityReason: VisRootDetached, NewRoute: &routeV2})
+	live = routeV2
+	eng.ReconsiderVisibility(t.Context())
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 0 {
 		t.Fatalf("expected 0 deliveries on failed save, got %d", len(deliveries))
 	}
 
-	// Clear fault: retry must still carry VisRootDetached + routeV2 (not old v1).
+	// The retry still tells of the changed view.
 	fStore.failCommitEval = nil
 	clk.Advance(retryDelays[0])
 	eng.StepScheduler(t.Context())
-	if len(deliveries) != 1 || deliveries[0].Reason != DeliveryBasisChanged || deliveries[0].VisibilityReason != VisRootDetached {
+	if len(deliveries) != 1 || deliveries[0].Reason != DeliveryBasisChanged {
 		t.Fatalf("retry lost narrowed visibility facts: %+v", deliveries)
 	}
 	sub, _ := eng.Subscription("w-vis-retry")
@@ -426,14 +429,14 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 	if err := sqlStore.CancelAtomic(t.Context(), "w-vis-retry", TerminalCanceled); err != nil {
 		t.Fatalf("durable cancel: %v", err)
 	}
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng.StepScheduler(t.Context())
 
 	// Fresh engine must restore no watch (stale eval did not overwrite durable cancellation).
 	engFresh := NewEngine(Config{
 		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: sqlStore,
-		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+		Arbiter: offeredTo(func(_ DeliveryEnvelope) error { return nil }),
 	})
 	if n, rErr := engFresh.RestoreFromStore(t.Context()); rErr != nil || n != 0 {
 		t.Fatalf("stale eval overwrote durable cancellation: restored=%d err=%v", n, rErr)
@@ -467,7 +470,7 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 	eng := NewEngine(Config{
 		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
 		KeyProvider: keys, Store: sqlStore,
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-key", Handle: "watch#key", Repeat: true, Route: route,
@@ -483,7 +486,7 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 	keys.mu.Unlock()
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("A")}}, {Values: []sqlshape.ParamValue{sqlshape.TextParam("B")}}}
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng.StepScheduler(t.Context())
 
 	sub, _ := eng.Subscription("w-key")

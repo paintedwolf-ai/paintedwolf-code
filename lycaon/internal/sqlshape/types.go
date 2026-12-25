@@ -127,7 +127,6 @@ const (
 	RefusalRelationNotWatchable  RefusalReason = "relation_not_watchable"
 	RefusalRelationRemoved       RefusalReason = "relation_removed"
 	RefusalKindRequired          RefusalReason = "kind_required"
-	RefusalTargetUnbound         RefusalReason = "target_unbound"
 	RefusalFeedsOwnDelivery      RefusalReason = "feeds_own_delivery"
 	RefusalTempObject            RefusalReason = "temp_object"
 	RefusalCrossDatabase         RefusalReason = "cross_database"
@@ -136,12 +135,10 @@ const (
 	RefusalImmutableSource       RefusalReason = "immutable_source"
 	RefusalPreviewSource         RefusalReason = "preview_source"
 	RefusalParameters            RefusalReason = "parameters"
-	RefusalTargetNotPermitted    RefusalReason = "target_not_permitted"
 	RefusalColumnNotApplicable   RefusalReason = "column_not_applicable"
 	RefusalSnapshotScopedID      RefusalReason = "snapshot_scoped_id"
 	RefusalClockDependent        RefusalReason = "clock_dependent"
 	RefusalTimeShape             RefusalReason = "time_shape"
-	RefusalNeverDue              RefusalReason = "never_due"
 	RefusalOccurrenceSource      RefusalReason = "occurrence_source"
 	RefusalOccurrenceShape       RefusalReason = "occurrence_shape"
 	RefusalOrderSensitive        RefusalReason = "order_sensitive"
@@ -150,9 +147,6 @@ const (
 	RefusalUnstableOrder         RefusalReason = "unstable_order"
 	RefusalTransitionKey         RefusalReason = "transition_key"
 	RefusalBudget                RefusalReason = "budget"
-	// RefusalUnsettledInputs refuses a registration whose sources changed during
-	// every read of its first answer.
-	RefusalUnsettledInputs RefusalReason = "unsettled_inputs"
 	// RefusalRecordsUnavailable refuses a query whose records the host cannot
 	// read now.
 	RefusalRecordsUnavailable RefusalReason = "records_unavailable"
@@ -165,7 +159,6 @@ var refusalPrecedence = []RefusalReason{
 	RefusalRelationNotWatchable,
 	RefusalRelationRemoved,
 	RefusalKindRequired,
-	RefusalTargetUnbound,
 	RefusalFeedsOwnDelivery,
 	RefusalTempObject,
 	RefusalCrossDatabase,
@@ -174,12 +167,10 @@ var refusalPrecedence = []RefusalReason{
 	RefusalImmutableSource,
 	RefusalPreviewSource,
 	RefusalParameters,
-	RefusalTargetNotPermitted,
 	RefusalColumnNotApplicable,
 	RefusalSnapshotScopedID,
 	RefusalClockDependent,
 	RefusalTimeShape,
-	RefusalNeverDue,
 	RefusalOccurrenceSource,
 	RefusalOccurrenceShape,
 	RefusalOrderSensitive,
@@ -188,7 +179,6 @@ var refusalPrecedence = []RefusalReason{
 	RefusalUnstableOrder,
 	RefusalTransitionKey,
 	RefusalBudget,
-	RefusalUnsettledInputs,
 	RefusalRecordsUnavailable,
 }
 
@@ -213,7 +203,6 @@ type Refusal struct {
 	Kind           string             `json:"kind,omitempty"`
 	ExpectedParams int                `json:"expected_params,omitempty"`
 	GotParams      int                `json:"got_params,omitempty"`
-	HorizonDays    int                `json:"horizon_days,omitempty"`
 	Limit          string             `json:"limit,omitempty"`
 	SQLError       string             `json:"sql_error,omitempty"`
 	Suggestion     string             `json:"suggestion,omitempty"`
@@ -285,17 +274,9 @@ type RelationSpec struct {
 	SnapshotScoped     []string
 	ClockColumns       []ClockColumnSpec
 	IntegerColumns     []string
-	RequiresTarget     bool
-	TargetColumn       string
 	QuestionRelation   bool
 	Kinds              map[string]KindSpec
 	Columns            []string
-}
-
-// TargetCheckResult reports whether a bound target is permitted for a relation.
-type TargetCheckResult struct {
-	Permitted bool
-	Detail    string
 }
 
 // DeliveryEffect identifies a relation (and optional kind) written by a delivery.
@@ -308,16 +289,8 @@ type DeliveryEffect struct {
 // to storage or relation-reader implementations.
 type CatalogView interface {
 	LookupRelation(schema, name string) (RelationSpec, bool)
-	// ResolveIDKind resolves an `id = ?` bound value on a question relation to its kind.
-	// Returning ("", false) signals target_unbound.
-	ResolveIDKind(relation string, id ParamValue) (string, bool)
-	// CheckTarget validates a bound target for relations requiring named targets.
-	CheckTarget(relation string, target ParamValue) TargetCheckResult
 	// DeliveryEffects returns the relations/kinds written by deliveries to destination.
 	DeliveryEffects(destination string) []DeliveryEffect
-	// ValidateCalendarNeverDue reports whether a calendar query has any due instant
-	// within the watch horizon; optional (nil or returning true admits).
-	HasCalendarDueInstant(predicates []CalendarPredicate, horizonDays int) bool
 }
 
 // CalendarPredicate captures one column equality/predicate on a generated calendar relation.
@@ -375,34 +348,30 @@ type AnalyzeRequest struct {
 	Params         []ParamValue
 	Standing       bool
 	Destination    string
-	HorizonDays    int
 	ReAdmission    bool
 	ExpectedParams int // if > 0, overrides placeholder count check when already counted
 }
 
 // Analysis is the typed result of an admitted subscription statement.
 type Analysis struct {
-	NormalizedSQL       string
-	EvaluatedSQL        string // augmented with seq, epoch for occurrence mode when omitted
-	Mode                Mode
-	StrictTier          bool
-	ReadRelations       []string
-	ReadColumns         map[string][]string
-	FixedKinds          map[string][]string // question relation -> fixed kinds
-	BoundTargets        map[string][]ParamValue
-	BoundIDs            map[string][]ParamValue
-	RevisionInputs      []RevisionInput
-	ClockComparisons    []ClockComparison
-	HasClockInput       bool
-	KeyColumns          []string
-	KeyStability        KeyStability
-	KeyDisclosure       KeyDisclosure
-	Transitions         []Transition
-	OccurrenceKeyAdded  bool
-	BranchCount         int
-	BranchReadRelations [][]string
-	OrderByColumns      []string
-	HasLimit            bool
-	ProjectedColumns    []string
-	CalendarPredicates  []CalendarPredicate
+	NormalizedSQL    string
+	EvaluatedSQL     string // augmented with seq, epoch for occurrence mode when omitted
+	Mode             Mode
+	ReadRelations    []string
+	ReadColumns      map[string][]string
+	FixedKinds       map[string][]string // question relation -> fixed kinds
+	BoundIDs         map[string][]ParamValue
+	RevisionInputs   []RevisionInput
+	ClockComparisons []ClockComparison
+	HasClockInput    bool
+	KeyColumns       []string
+	KeyStability     KeyStability
+	KeyDisclosure    KeyDisclosure
+	Transitions      []Transition
+	// RowsHold says that each row found in a part of the records is also a row of
+	// the whole answer, so it may be told although others could not be read.
+	RowsHold           bool
+	OrderByColumns     []string
+	ProjectedColumns   []string
+	CalendarPredicates []CalendarPredicate
 }

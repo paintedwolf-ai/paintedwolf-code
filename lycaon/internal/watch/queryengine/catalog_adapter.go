@@ -14,24 +14,13 @@ type CatalogAdapterOptions struct {
 	// Relations overrides recordrelations.All() when non-nil (useful for tests
 	// or custom catalog snapshots).
 	Relations []recordrelations.Relation
-	// KnownIDResolver resolves an id = ? bound parameter on a question relation
-	// to its kind (returns "", false if the ID does not exist -> target_unbound).
-	KnownIDResolver func(relation string, id sqlshape.ParamValue) (kind string, exists bool)
-	// TargetChecker validates a bound target for relations requiring named targets.
-	TargetChecker func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
-	// CalendarDueChecker validates whether a calendar query has a due instant
-	// within the watch horizon.
-	CalendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
 }
 
 // RecordRelationsCatalog adapts recordrelations into sqlshape.CatalogView
 // without duplicating the relation readers.
 type RecordRelationsCatalog struct {
-	byName             map[string]sqlshape.RelationSpec
-	deliveryEffects    []sqlshape.DeliveryEffect
-	knownIDResolver    func(relation string, id sqlshape.ParamValue) (string, bool)
-	targetChecker      func(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult
-	calendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
+	byName          map[string]sqlshape.RelationSpec
+	deliveryEffects []sqlshape.DeliveryEffect
 }
 
 // HostStoreDatabase identifies the host's own store in revision inputs. Every
@@ -57,13 +46,7 @@ func NewRecordRelationsCatalog(opts CatalogAdapterOptions) *RecordRelationsCatal
 			effects = append(effects, sqlshape.DeliveryEffect{Relation: string(r.Name)})
 		}
 	}
-	return &RecordRelationsCatalog{
-		byName:             byName,
-		deliveryEffects:    effects,
-		knownIDResolver:    opts.KnownIDResolver,
-		targetChecker:      opts.TargetChecker,
-		calendarDueChecker: opts.CalendarDueChecker,
-	}
+	return &RecordRelationsCatalog{byName: byName, deliveryEffects: effects}
 }
 
 func (c *RecordRelationsCatalog) LookupRelation(_, name string) (sqlshape.RelationSpec, bool) {
@@ -71,30 +54,9 @@ func (c *RecordRelationsCatalog) LookupRelation(_, name string) (sqlshape.Relati
 	return spec, ok
 }
 
-func (c *RecordRelationsCatalog) ResolveIDKind(relation string, id sqlshape.ParamValue) (string, bool) {
-	if c.knownIDResolver == nil {
-		return "", false
-	}
-	return c.knownIDResolver(relation, id)
-}
-
-func (c *RecordRelationsCatalog) CheckTarget(relation string, target sqlshape.ParamValue) sqlshape.TargetCheckResult {
-	if c.targetChecker == nil {
-		return sqlshape.TargetCheckResult{Permitted: true}
-	}
-	return c.targetChecker(relation, target)
-}
-
 // DeliveryEffects returns what every delivery writes, whatever its destination.
 func (c *RecordRelationsCatalog) DeliveryEffects(string) []sqlshape.DeliveryEffect {
 	return c.deliveryEffects
-}
-
-func (c *RecordRelationsCatalog) HasCalendarDueInstant(predicates []sqlshape.CalendarPredicate, horizonDays int) bool {
-	if c.calendarDueChecker == nil {
-		return true
-	}
-	return c.calendarDueChecker(predicates, horizonDays)
 }
 
 func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
@@ -106,7 +68,7 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	}
 	if r.Watch == nil {
 		spec.Watchable = false
-		spec.NonWatchableReason = defaultNonWatchableReason(r)
+		spec.NonWatchableReason = sqlshape.NonWatchableUndeclared
 		return spec
 	}
 	w := r.Watch
@@ -176,11 +138,4 @@ func revisionInput(inp recordrelations.WatchRevisionInput) sqlshape.RevisionInpu
 		out.Database = HostStoreDatabase
 	}
 	return out
-}
-
-func defaultNonWatchableReason(r recordrelations.Relation) sqlshape.NonWatchableReason {
-	if r.Completeness == recordrelations.GitHistory {
-		return sqlshape.NonWatchableHistory
-	}
-	return sqlshape.NonWatchableUndeclared
 }

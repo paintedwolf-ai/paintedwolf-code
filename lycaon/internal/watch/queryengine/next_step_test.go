@@ -39,7 +39,7 @@ func TestEveryFailureIsFollowedByANamedInstant(t *testing.T) {
 		{"authority", func(_ *faultyStore, _ *mockEvaluator, read, _ *error) {
 			*read = fmt.Errorf("%w: store busy", ErrAuthorityOutage)
 		}},
-		{"contention", func(_ *faultyStore, eval *mockEvaluator, _, _ *error) { eval.validateOK = false }},
+		{"spoiled", func(_ *faultyStore, eval *mockEvaluator, _, _ *error) { eval.validateOK = false }},
 		{"save", func(store *faultyStore, _ *mockEvaluator, _, _ *error) { store.failCommitEval = failure }},
 		{"delivery", func(_ *faultyStore, _ *mockEvaluator, _, deliver *error) { *deliver = failure }},
 		{"acknowledgement", func(store *faultyStore, _ *mockEvaluator, _, _ *error) { store.failCommitPres = failure }},
@@ -68,12 +68,12 @@ func TestEveryFailureIsFollowedByANamedInstant(t *testing.T) {
 			eng := NewEngine(Config{
 				BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: eval,
 				KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-				OnDelivery: func(env DeliveryEnvelope) error {
+				Arbiter: offeredTo(func(env DeliveryEnvelope) error {
 					if deliver == nil {
 						delivered[env.PresentationID]++
 					}
 					return deliver
-				},
+				}),
 			})
 			_, refusal, err := eng.Register(t.Context(), RegisterInput{
 				WatchID: "w", Handle: "watch#1", Repeat: true,
@@ -89,9 +89,9 @@ func TestEveryFailureIsFollowedByANamedInstant(t *testing.T) {
 
 			tc.fail(store, eval, &read, &deliver)
 			revision, rows = 2, []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("a")}}}
-			eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
+			eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 			eng.StepScheduler(t.Context())
-			if at, ok := eng.NextStep(); tc.name != "nothing" && (!ok || !at.After(clk.Now())) {
+			if at, ok := eng.NextStep(); tc.name != "nothing" && (!ok || at.After(clk.Now()) == (tc.name == "spoiled")) {
 				t.Fatalf("after the failure the next step is %s, %t", at, ok)
 			}
 			read, deliver, eval.validateOK, store.failCommitEval, store.failCommitPres = nil, nil, true, nil, nil

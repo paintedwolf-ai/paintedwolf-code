@@ -53,16 +53,7 @@ func (m *mockCatalog) LookupRelation(_, name string) (sqlshape.RelationSpec, boo
 	r, ok := m.rels[name]
 	return r, ok
 }
-func (m *mockCatalog) ResolveIDKind(_ string, _ sqlshape.ParamValue) (string, bool) {
-	return "worker", true
-}
-func (m *mockCatalog) CheckTarget(_ string, _ sqlshape.ParamValue) sqlshape.TargetCheckResult {
-	return sqlshape.TargetCheckResult{Permitted: true}
-}
 func (m *mockCatalog) DeliveryEffects(_ string) []sqlshape.DeliveryEffect { return nil }
-func (m *mockCatalog) HasCalendarDueInstant(_ []sqlshape.CalendarPredicate, _ int) bool {
-	return true
-}
 
 type mockEvaluator struct {
 	mu         sync.Mutex
@@ -199,7 +190,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 		Catalog:     baseCatalog(),
 		Evaluator:   eval,
 		KeyProvider: staticKeyProvider{key: []byte("root-key")},
-		OnDelivery:  func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter:     offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
@@ -225,7 +216,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 	// Step 1: A,B -> A (removal only; on=[added] does not fire, must advance baseline).
 	rev = 2
 	currentRows = currentRows[:1]
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: rev})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 0 {
 		t.Fatalf("expected no fire on removal when on=[added], got %d", len(deliveries))
@@ -237,7 +228,7 @@ func TestChangeModeBaselineAdvancesEvenWithoutFiring(t *testing.T) {
 		{Values: []sqlshape.ParamValue{sqlshape.TextParam("A"), sqlshape.TextParam("high")}},
 		{Values: []sqlshape.ParamValue{sqlshape.TextParam("B"), sqlshape.TextParam("high")}},
 	}
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: rev})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 || deliveries[0].Change == nil || deliveries[0].Change.Added != 1 {
 		t.Fatalf("expected added=1 after baseline advance, got %+v", deliveries)
@@ -266,7 +257,7 @@ func TestAChangeWithoutKeysTellsTheRowsThatWereAdded(t *testing.T) {
 			},
 		},
 		KeyProvider: staticKeyProvider{key: []byte("root-key")},
-		OnDelivery:  func(env DeliveryEnvelope) error { fires = append(fires, env); return nil },
+		Arbiter:     offeredTo(func(env DeliveryEnvelope) error { fires = append(fires, env); return nil }),
 	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w1", Handle: "watch#1", Repeat: true,
@@ -286,7 +277,7 @@ func TestAChangeWithoutKeysTellsTheRowsThatWereAdded(t *testing.T) {
 	} {
 		rows, fires = step.rows, nil
 		rev++
-		eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: store, Revision: rev})
+		eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: store})
 		eng.StepScheduler(t.Context())
 		if len(fires) != 1 || !reflect.DeepEqual(fires[0].Rows, step.added) {
 			t.Fatalf("after %+v the fires are %+v, want the rows %+v", step.rows, fires, step.added)
@@ -312,14 +303,16 @@ func TestVisibilityNarrowingDeliversBasisChangedNoFalseRemovals(t *testing.T) {
 			return EvalSnapshot{Columns: []string{"id", "severity"}, Rows: currentRows, Complete: true, Position: pos, WallClock: clk.Now()}, nil
 		},
 	}
-	eng := NewEngine(Config{
-		Clock:       clk,
-		Catalog:     baseCatalog(),
-		Evaluator:   eval,
-		KeyProvider: staticKeyProvider{key: []byte("root-key")},
-		OnDelivery:  func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
-	})
 	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "o1", Role: "coordinator", VisibilityFingerprint: "v1"}
+	live := route
+	eng := NewEngine(Config{
+		Clock:             clk,
+		Catalog:           baseCatalog(),
+		Evaluator:         eval,
+		KeyProvider:       staticKeyProvider{key: []byte("root-key")},
+		Arbiter:           offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
+		LiveRouteResolver: func(context.Context, *Subscription) (RouteContext, error) { return live, nil },
+	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-vis", Handle: "watch#vis", Route: route, Repeat: true,
 		Request: sqlshape.AnalyzeRequest{SQL: "SELECT id, severity FROM scan_findings", Mode: sqlshape.ModeChange, Keys: []string{"id"}},
@@ -328,21 +321,23 @@ func TestVisibilityNarrowingDeliversBasisChangedNoFalseRemovals(t *testing.T) {
 		t.Fatalf("Register: %v %+v", err, ref)
 	}
 
-	// Narrow visibility (root_detached): B disappears from view
+	// A narrower view: B disappears from it.
 	currentRows = currentRows[:1]
-	newRoute := route
-	newRoute.VisibilityFingerprint = "v2"
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceVisibility, VisibilityReason: VisRootDetached, NewRoute: &newRoute})
+	live.VisibilityFingerprint = "v2"
+	eng.ReconsiderVisibility(t.Context())
 	eng.StepScheduler(t.Context())
 
-	if len(deliveries) != 1 || deliveries[0].Reason != DeliveryBasisChanged || deliveries[0].VisibilityReason != VisRootDetached || deliveries[0].Change != nil {
+	if len(deliveries) != 1 || deliveries[0].Reason != DeliveryBasisChanged || deliveries[0].Change != nil {
 		t.Fatalf("expected single basis_changed with no row diff, got %+v", deliveries)
 	}
 }
 
-func TestContentionBackoffEndsUnsettledInputsInSilence(t *testing.T) {
+// A look that writes spoiled stays owed however often that happens. It costs no
+// delay, says nothing false, and the first one that holds tells.
+func TestALookThatWritesSpoilStaysOwed(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
 	var deliveries []DeliveryEnvelope
+	var rows []Row
 	eval := &mockEvaluator{
 		validateOK: true,
 		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
@@ -351,12 +346,12 @@ func TestContentionBackoffEndsUnsettledInputsInSilence(t *testing.T) {
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
 			pos := NewPositionVector()
 			pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = 1
-			return EvalSnapshot{Columns: []string{"id"}, Complete: true, Position: pos, WallClock: clk.Now()}, nil
+			return EvalSnapshot{Columns: []string{"id"}, Rows: rows, Complete: true, Position: pos, WallClock: clk.Now()}, nil
 		},
 	}
 	eng := NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 	_, _, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-cont", Handle: "watch#cont", Repeat: true,
@@ -367,17 +362,22 @@ func TestContentionBackoffEndsUnsettledInputsInSilence(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	// Inject permanent contention and send one advance, then complete silence.
 	eval.validateOK = false
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
-
-	runUntilIdle(t, eng, clk)
-	sub, _ := eng.Subscription("w-cont")
-	if sub.State != StateTerminal || sub.Terminal != TerminalUnsettledInputs {
-		t.Fatalf("got state=%q terminal=%q, want terminal/unsettled_inputs", sub.State, sub.Terminal)
+	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.IntParam(1)}}}
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
+	for range 100 {
+		eng.StepScheduler(t.Context())
+		if at, ok := eng.NextStep(); !ok || at.After(clk.Now()) || len(deliveries) != 0 {
+			t.Fatalf("after a spoiled look the next is at %s (%t), and %+v was told", at, ok, deliveries)
+		}
 	}
-	if len(deliveries) != 1 || deliveries[0].TerminalReason != TerminalUnsettledInputs {
-		t.Fatalf("expected unsettled_inputs delivery, got %+v", deliveries)
+	if why := eng.Undecided("watch#cont"); why == nil || !why.InputsChanging {
+		t.Fatalf("a spoiled look says %+v, want that its inputs change", why)
+	}
+	eval.validateOK = true
+	runUntilIdle(t, eng, clk)
+	if len(deliveries) != 1 || deliveries[0].Reason != DeliverySatisfied {
+		t.Fatalf("told %+v, want the condition once", deliveries)
 	}
 }
 

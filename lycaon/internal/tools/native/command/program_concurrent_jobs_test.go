@@ -118,7 +118,7 @@ type answeredPort struct {
 
 func (*answeredPort) HasRecordsDB(context.Context) bool { return true }
 
-func (p *answeredPort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, _ *commandprogram.ExecutionWait, _ time.Duration) (watchcommand.WaitResult, *sqlshape.Refusal, error) {
+func (p *answeredPort) WaitQuery(ctx context.Context, parsed queryengine.ParsedBuiltin, _ *commandprogram.ExecutionWait, _ time.Duration, _ watchcommand.Unknown) (watchcommand.WaitResult, *sqlshape.Refusal, error) {
 	p.waiting.Add(1)
 	defer p.waiting.Add(-1)
 	select {

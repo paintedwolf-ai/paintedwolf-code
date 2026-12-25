@@ -107,7 +107,6 @@ func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t
 		RootID:                "ws-alpha",
 		BaselineID:            "base-42",
 		IncludedResults:       []string{"scan-a", "scan-b"},
-		CatalogVersion:        7,
 	}
 
 	eng1 := NewEngine(Config{
@@ -135,7 +134,7 @@ func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t
 	rev = 2
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f1"), sqlshape.TextParam("open")}, Persistable: true}}
 	mu.Unlock()
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: 2})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}})
 	eng1.StepScheduler(ctx)
 	if len(delivered) != 1 {
 		t.Fatalf("expected 1 delivery before restart, got %d", len(delivered))
@@ -147,7 +146,7 @@ func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t
 	rev = 3
 	rows = nil
 	mu.Unlock()
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: 3})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}})
 	eng1.StepScheduler(ctx)
 
 	// Restart into a fresh engine and verify complete route + standing + included_results round-trip.
@@ -179,7 +178,7 @@ func TestRoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringRestart(t
 	rev = 4
 	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f2"), sqlshape.TextParam("open")}, Persistable: true}}
 	mu.Unlock()
-	eng2.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}, Revision: 4})
+	eng2.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}})
 	eng2.StepScheduler(ctx)
 	if len(delivered) != 2 {
 		t.Fatalf("expected 2 deliveries across restart, got %d", len(delivered))
@@ -255,10 +254,10 @@ func TestSerializeInitialEvalAgainstRegistration(t *testing.T) {
 		Catalog:     cat,
 		Evaluator:   eval,
 		KeyProvider: contractKey(),
-		OnDelivery: func(env DeliveryEnvelope) error {
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error {
 			delivered = append(delivered, env)
 			return nil
-		},
+		}),
 	})
 
 	doneReg := make(chan error, 1)
@@ -274,7 +273,7 @@ func TestSerializeInitialEvalAgainstRegistration(t *testing.T) {
 
 	<-inEval
 	// Signal an advance and step the scheduler while Register's initial eval is in flight.
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "items"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "items"}})
 	ranDuringReg := eng.StepScheduler(ctx)
 	if ranDuringReg != 0 {
 		t.Fatalf("StepScheduler must not evaluate a subscription while Register is in progress, ran=%d", ranDuringReg)
@@ -321,10 +320,10 @@ func TestContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 		Catalog:     cat,
 		Evaluator:   eval,
 		KeyProvider: contractKey(),
-		OnDelivery: func(env DeliveryEnvelope) error {
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error {
 			delivered = append(delivered, env)
 			return nil
-		},
+		}),
 	})
 
 	snap = EvalSnapshot{
@@ -356,7 +355,7 @@ func TestContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 		LatestOccurrenceSeq: 5,
 		Rows:                []Row{{Values: []sqlshape.ParamValue{sqlshape.IntParam(5)}, OccurrenceEpoch: "ep1", OccurrenceSeq: 5, Persistable: true}},
 	}
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}, Revision: 5})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}})
 	eng.StepScheduler(ctx)
 	// Follow-up step without any new write must deliver seq 5.
 	eng.StepScheduler(ctx)
@@ -374,7 +373,7 @@ func TestContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 		LatestOccurrenceSeq: 1,
 		Rows:                []Row{{Values: []sqlshape.ParamValue{sqlshape.IntParam(1)}, OccurrenceEpoch: "ep2", OccurrenceSeq: 1, Persistable: true}},
 	}
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}, Revision: 6})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "events"}})
 	eng.StepScheduler(ctx)
 	// Follow-up step without any new write must deliver ep2 seq 1.
 	eng.StepScheduler(ctx)
@@ -440,7 +439,7 @@ func TestNestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 		Catalog:     cat,
 		Evaluator:   eval,
 		KeyProvider: contractKey(),
-		OnDelivery:  func(env DeliveryEnvelope) error { delivered = append(delivered, env); return nil },
+		Arbiter:     offeredTo(func(env DeliveryEnvelope) error { delivered = append(delivered, env); return nil }),
 	})
 	_, regRef, err := eng.Register(ctx, RegisterInput{
 		WatchID: "w-att",
@@ -453,14 +452,14 @@ func TestNestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 	}
 
 	// Unrelated root-c advance must not wake this subscription.
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/root-c.db", Store: "main", Table: "items"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/root-c.db", Store: "main", Table: "items"}})
 	if ran := eng.StepScheduler(ctx); ran != 0 {
 		t.Fatalf("unrelated root advance should not schedule eval, ran=%d", ran)
 	}
 
 	// Attached-only change on root-b must wake and deliver.
 	revB = 2
-	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/root-b.db", Store: "main", Table: "items"}, Revision: 2})
+	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/root-b.db", Store: "main", Table: "items"}})
 	if ran := eng.StepScheduler(ctx); ran != 1 || len(delivered) != 1 {
 		t.Fatalf("expected attached-only change to wake and deliver, ran=%d delivered=%d", ran, len(delivered))
 	}
@@ -574,12 +573,12 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 			}
 			return sub.Route, nil
 		},
-		OnDelivery: func(env DeliveryEnvelope) error {
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error {
 			if failDelivery.Load() {
 				return context.DeadlineExceeded
 			}
 			return arbiter.Present(ctx, env.PresentationID, env)
-		},
+		}),
 	})
 	_, ref, err := eng.Register(ctx, RegisterInput{
 		WatchID: "w-park",

@@ -12,19 +12,14 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
 message: The query has no answer ({{ paintedwolf.rejection_reason }})
 what: Nothing is being watched, because the answer of the query could not be read ({{ paintedwolf.rejection_reason }}).
-cause: budget means the query went over the limit on rows or work. unsettled_inputs means its records changed during every read of the first answer. records_unavailable means the host could not read its records.
-why: Later changes are compared with the first answer, so without one a change could be missed.
-fix: Narrow the query so that it reads fewer records. After unsettled_inputs or records_unavailable, running the same command again can be enough.
+cause: budget means the query went over the limit on rows or work. records_unavailable means the host could not read its records.
+why: A query that the host cannot read now could change without anybody being told.
+fix: Narrow the query so that it reads fewer records. After records_unavailable, running the same command again can be enough.
 instead: Do not assume that the query is being watched
 x-paintedwolf-scenarios:
   - id: default
     vars:
       reason: budget
-      profile: coordinator
-      tool: command
-  - id: unsettled_inputs
-    vars:
-      reason: unsettled_inputs
       profile: coordinator
       tool: command
   - id: records_unavailable

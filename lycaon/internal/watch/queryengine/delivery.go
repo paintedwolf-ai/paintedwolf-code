@@ -11,13 +11,12 @@ import (
 // deliveries offers fires to their readers and keeps those that could not be
 // offered. It stores the end of a subscription with the notice that it owes.
 type deliveries struct {
-	live       *roster
-	authority  authority
-	fires      fireBuilder
-	store      DurableStore
-	retained   RetainedBodyStore
-	arbiter    PresentationArbiter
-	onDelivery func(DeliveryEnvelope) error
+	live      *roster
+	authority authority
+	fires     fireBuilder
+	store     DurableStore
+	retained  RetainedBodyStore
+	arbiter   PresentationArbiter
 }
 
 // offer keeps a fire that could not be offered and names when it is
@@ -69,14 +68,10 @@ func (d *deliveries) offerOne(ctx context.Context, sub *Subscription, env Delive
 	if err != nil || !offer {
 		return err
 	}
-	switch {
-	case d.arbiter != nil:
-		err = d.arbiter.Present(ctx, prepared.PresentationID, prepared)
-	case d.onDelivery != nil:
-		err = d.onDelivery(prepared)
-	}
-	if err != nil {
-		return err
+	if d.arbiter != nil {
+		if err := d.arbiter.Present(ctx, prepared.PresentationID, prepared); err != nil {
+			return err
+		}
 	}
 	return d.settle(ctx, prepared)
 }
@@ -224,7 +219,7 @@ func (d *deliveries) takeBack(ctx context.Context, cand *Subscription, fires []D
 			for _, key := range env.OccurrenceKeys {
 				cand.Occurrences.Owed = append(cand.Occurrences.Owed, Row{OccurrenceEpoch: key.Epoch, OccurrenceSeq: key.Seq})
 			}
-		case DeliveryChanged, DeliveryEpochReset, DeliveryOverflow, DeliveryEndOfOutput, DeliveryBasisChanged, DeliveryTerminal:
+		case DeliveryChanged, DeliveryEpochReset, DeliveryOverflow, DeliveryFirstAnswer, DeliveryIncomplete, DeliveryBasisChanged, DeliveryTerminal:
 		}
 		takenBack = append(takenBack, env.PresentationID)
 		freed += env.RowBytes

@@ -444,10 +444,12 @@ END;`)
 	defer func() { _ = readerDB.Close() }()
 	rtx, err := readerDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin drain tx", err)
-	revs, err := ReadTableRevisions(ctx, rtx, []string{"worker_jobs", "event_log"})
-	testutil.FailErr(t, "read revisions", err)
-	if revs["worker_jobs"] != 5 || revs["event_log"] != 0 {
-		t.Fatalf("revisions = %+v, want worker_jobs=5, event_log=0", revs)
+	var jobs, events int64
+	testutil.FailErr(t, "read revisions", rtx.QueryRowContext(ctx, `SELECT
+ COALESCE((SELECT revision FROM watch_table_revisions WHERE table_name = 'worker_jobs'), 0),
+ COALESCE((SELECT revision FROM watch_table_revisions WHERE table_name = 'event_log'), 0)`).Scan(&jobs, &events))
+	if jobs != 5 || events != 0 {
+		t.Fatalf("revisions = worker_jobs %d, event_log %d, want 5 and 0", jobs, events)
 	}
 	drained, err := DrainWakeWork(ctx, rtx, 10)
 	testutil.FailErr(t, "drain wake work", err)

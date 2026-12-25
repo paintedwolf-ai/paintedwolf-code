@@ -41,6 +41,12 @@ func ValidIncompleteReason(r IncompleteReason) bool {
 	return slices.Contains(incompleteReasons, r)
 }
 
+// Passes reports whether the gap closes by itself, so that a later read can be
+// complete although no record changed.
+func (r IncompleteReason) Passes() bool {
+	return r == ReasonSettling || r == ReasonLedgerUnavailable || r == ReasonInventoryRevisionMoved
+}
+
 // Allows reports whether a relation with completeness rule c may report reason r.
 func (c Completeness) Allows(r IncompleteReason) bool {
 	if r == ReasonBudget || r == ReasonUnreadableRecord {

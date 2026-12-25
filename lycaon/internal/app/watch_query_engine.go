@@ -30,6 +30,7 @@ func (b *serveBuilder) wireWatchQueries() *queryengine.Engine {
 		agents = b.agents.Registry
 	}
 	queries := newWatchQueries(b.storage.Database, b.storage.Directory, newWatchRecipients(&b.storage, b.sessions, b.execution, b.security, agents), b.watchStore())
+	b.watchStore().SetAmbientWakeGate(ambientWakeGate(b.sessions.Manager, b.server.Coordinator.CoordinatorLoop(), queries.arbiter.OwesTurn))
 	if b.execution.Host != nil && b.execution.Host.Commands != nil {
 		b.execution.Host.Commands.SetWatchBuiltins(queries.port)
 		b.execution.Host.Commands.SetProgramMaxSleep(programMaxSleep(b.settings.SessionLimits, b.sessions.Manager, b.storage.Sessions.Sessions))
@@ -55,7 +56,6 @@ func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchR
 	store := queryengine.NewSQLStore(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, func(env queryengine.DeliveryEnvelope) { watches.OfferAmbientWake(env.RecipientSessionID) })
 	arbiter.OnRelease(watches.OfferAmbientWake)
-	watches.SetQueryFires(arbiter.OwesTurn)
 
 	liveRoute := func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error) {
 		if sub == nil {

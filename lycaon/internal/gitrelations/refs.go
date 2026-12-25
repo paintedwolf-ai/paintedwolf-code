@@ -21,12 +21,8 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
 	if state == gitstate.RepoUnreadable {
-		return nil, gaps, nil
+		return nil, r.unavailable(), nil
 	}
 
 	view, err := r.resolveView(ctx, state, repo)
@@ -34,12 +30,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		return nil, nil, err
 	}
 	if view.unreadable {
-		gaps = append(gaps, recordrelations.Incomplete{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		})
-		return nil, gaps, nil
+		return nil, r.unavailable(), nil
 	}
 
 	var nameFilter string
@@ -47,7 +38,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	if nv, ok := req.Equal["name"]; ok {
 		s, isStr := nv.(string)
 		if !isStr {
-			return nil, gaps, nil
+			return nil, nil, nil
 		}
 		nameFilter = s
 		hasNameFilter = true
@@ -61,9 +52,9 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 				Kind:   "head",
 				Sha:    view.tipSHA,
 				IsHead: 1,
-			}}, gaps, nil
+			}}, nil, nil
 		}
-		return nil, gaps, nil
+		return nil, nil, nil
 	}
 
 	args := []string{
@@ -73,7 +64,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	}
 	if hasNameFilter {
 		if !isSafeRefPattern(nameFilter) {
-			return nil, gaps, nil
+			return nil, nil, nil
 		}
 		args = append(args, nameFilter)
 	}
@@ -83,32 +74,19 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		if isFatalError(ctx, err) {
 			return nil, nil, err
 		}
-		gaps = append(gaps, recordrelations.Incomplete{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		})
-		return nil, gaps, nil
+		return nil, r.unavailable(), nil
 	}
 	if code != 0 {
-		gaps = append(gaps, recordrelations.Incomplete{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		})
-		return nil, gaps, nil
+		return nil, r.unavailable(), nil
 	}
 
 	rows, malformed := parseForEachRefZ(r.cfg.RootID, out, view)
 	if len(rows) > r.cfg.MaxRefs {
 		return nil, nil, ErrWorkBudget
 	}
+	var gaps []recordrelations.Incomplete
 	if malformed {
-		gaps = append(gaps, recordrelations.Incomplete{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		})
+		gaps = r.unavailable()
 	}
 
 	if !hasNameFilter && view.detached && view.tipSHA != "" {

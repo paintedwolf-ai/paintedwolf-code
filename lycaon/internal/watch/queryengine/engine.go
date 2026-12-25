@@ -34,6 +34,15 @@ type RegisterResult struct {
 	Replayed bool
 	Analysis *sqlshape.Analysis
 	DueAt    *time.Time
+	// Undecided says why there is no first answer, when there is none.
+	Undecided *Undecided
+}
+
+func (s *Subscription) registration() RegisterResult {
+	return RegisterResult{
+		WatchID: s.WatchID, Handle: s.Handle, State: s.State,
+		Analysis: s.Analysis, DueAt: s.DueAt, Undecided: s.undecided,
+	}
 }
 
 // ErrEvidenceExpired is returned when reading kept rows whose lifetime ended.
@@ -65,7 +74,6 @@ type Config struct {
 	Store             DurableStore
 	Arbiter           PresentationArbiter
 	LiveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
-	OnDelivery        func(DeliveryEnvelope) error
 	// OnScheduled is called when work or a deadline was added outside a step. It
 	// must not block or call the engine.
 	OnScheduled func()
@@ -104,7 +112,7 @@ func NewEngine(cfg Config) *Engine {
 	fires := fireBuilder{bootID: boot, clock: clk, catalog: cfg.Catalog}
 	offers := &deliveries{
 		live: live, authority: reach, fires: fires,
-		store: cfg.Store, retained: retained, arbiter: cfg.Arbiter, onDelivery: cfg.OnDelivery,
+		store: cfg.Store, retained: retained, arbiter: cfg.Arbiter,
 	}
 	if cfg.Arbiter != nil {
 		cfg.Arbiter.OnRelease(live.collectAgain)
@@ -123,8 +131,8 @@ func NewEngine(cfg Config) *Engine {
 func (e *Engine) Now() time.Time { return e.clock.Now() }
 
 // Register admits, takes the atomic watermark + retention pin (plus observed
-// handshake), runs the initial reconciling evaluation, and commits armed or
-// waiting_for_completeness.
+// handshake) and looks once. A look that gives no answer leaves the subscription
+// registered; a later one gives it.
 func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult, *sqlshape.Refusal, error) {
 	if e.authority.evaluator == nil {
 		return RegisterResult{}, nil, errors.New("source evaluator is nil")
@@ -135,14 +143,8 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		e.live.mu.Lock()
 		if existingID, ok := e.live.byInvocation[invocationKey(in.Route.SessionID, in.InvocationID)]; ok {
 			if sub, exists := e.live.byID[existingID]; exists {
-				res := RegisterResult{
-					WatchID:  sub.WatchID,
-					Handle:   sub.Handle,
-					State:    sub.State,
-					Replayed: true,
-					Analysis: sub.Analysis,
-					DueAt:    sub.DueAt,
-				}
+				res := sub.registration()
+				res.Replayed = true
 				e.live.mu.Unlock()
 				return res, nil, nil
 			}
@@ -171,25 +173,24 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 	now := e.clock.Now()
 	sub := &Subscription{
-		WatchID:        in.WatchID,
-		Handle:         in.Handle,
-		InvocationID:   in.InvocationID,
-		Route:          in.Route,
-		Request:        req,
-		Analysis:       analysis,
-		StatementHash:  StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached),
-		Repeat:         in.Repeat,
-		DeliveryMode:   deliveryMode,
-		ExpiresAt:      in.ExpiresAt,
-		Standing:       in.Standing,
-		State:          StateReconciling,
-		Registering:    true,
-		Position:       NewPositionVector(),
-		CatalogVersion: in.Route.CatalogVersion,
-		LastBootID:     e.bootID,
-		AnchorTime:     now,
-		Armed:          true,
-		Baseline:       Baseline{Rows: RowMultiset{}, Keyed: KeyedMap{}},
+		WatchID:       in.WatchID,
+		Handle:        in.Handle,
+		InvocationID:  in.InvocationID,
+		Route:         in.Route,
+		Request:       req,
+		Analysis:      analysis,
+		StatementHash: StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached),
+		Repeat:        in.Repeat,
+		DeliveryMode:  deliveryMode,
+		ExpiresAt:     in.ExpiresAt,
+		Standing:      in.Standing,
+		State:         StateReconciling,
+		Registering:   true,
+		Position:      NewPositionVector(),
+		LastBootID:    e.bootID,
+		AnchorTime:    now,
+		Armed:         true,
+		Baseline:      Baseline{Rows: RowMultiset{}, Keyed: KeyedMap{}},
 	}
 
 	watermark, err := e.authority.evaluator.OpenWatermark(ctx, in.Route, req, analysis)
@@ -234,19 +235,14 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	if sub.DueAt != nil && sub.State != StateTerminal {
 		e.live.deadlines.Upsert(watch.KindSubscriptionDue, sub.WatchID, *sub.DueAt)
 	}
+	res := sub.registration()
 	e.live.mu.Unlock()
 	e.live.scheduled()
 
 	e.deliveries.offer(ctx, sub, fires...)
 
-	return RegisterResult{
-		WatchID:  sub.WatchID,
-		Handle:   sub.Handle,
-		State:    sub.State,
-		Fires:    fires,
-		Analysis: analysis,
-		DueAt:    sub.DueAt,
-	}, nil, nil
+	res.Fires = fires
+	return res, nil, nil
 }
 
 // Cancel persists terminal state atomically before mutating in-memory state
@@ -288,9 +284,15 @@ func (e *Engine) NextStep() (time.Time, bool) { return e.live.nextStep() }
 // Subscription returns the subscription by ID.
 func (e *Engine) Subscription(watchID string) (*Subscription, bool) { return e.live.byWatch(watchID) }
 
-// SubscriptionByHandle returns the subscription registered under handle.
-func (e *Engine) SubscriptionByHandle(handle string) (*Subscription, bool) {
-	return e.live.byName(handle)
+// Undecided says why the last look of a subscription gave no answer. It is nil
+// when it gave one, and before the first look after a restart.
+func (e *Engine) Undecided(handle string) *Undecided {
+	e.live.mu.Lock()
+	defer e.live.mu.Unlock()
+	if sub := e.live.byHandle[handle]; sub != nil && sub.State != StateTerminal {
+		return sub.undecided
+	}
+	return nil
 }
 
 // LiveHandles lists the live subscriptions of a session in the order they began.
@@ -302,14 +304,13 @@ func (e *Engine) ForgetSession(sessionID string) { e.live.forgetSession(sessionI
 // SignalHostAdvance signals one durable advance of a table in the host store.
 func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 	e.SignalAdvance(AdvanceEvent{
-		Kind:     AdvanceData,
-		Store:    StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
-		Revision: row.Revision,
+		Kind:  AdvanceData,
+		Store: StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
 	})
 }
 
-// SignalAdvance notifies matching live subscriptions of a data, visibility, or
-// catalog advance. Pending evaluations coalesce to at most one per subscription.
+// SignalAdvance has the live subscriptions that read a source look again. Each
+// of them owes at most one look.
 func (e *Engine) SignalAdvance(ev AdvanceEvent) {
 	if e.live.markAdvanced(ev) {
 		e.live.scheduled()
@@ -351,16 +352,6 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 		}
 	}
 	return triggered
-}
-
-// StepScheduler runs one fair round over the pending subscriptions, one after
-// the other.
-func (e *Engine) StepScheduler(ctx context.Context) int {
-	picked := e.live.takeTurns()
-	for _, sub := range picked {
-		e.takeTurn(ctx, sub)
-	}
-	return len(picked)
 }
 
 // StartEvaluations starts the evaluations whose turn it is and returns, so a

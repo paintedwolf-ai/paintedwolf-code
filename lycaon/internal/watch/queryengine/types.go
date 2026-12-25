@@ -6,8 +6,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
@@ -28,8 +30,7 @@ const (
 	RetainedRowsLifetime = 7 * 24 * time.Hour
 )
 
-// retryDelays is the backoff of an evaluation that did not commit. A read that
-// is still contended after the last one ends the watch.
+// retryDelays is the backoff of an evaluation that failed.
 var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}
 
 // StoreKey uniquely identifies one entry in a subscription's position vector.
@@ -68,6 +69,18 @@ func (v PositionVector) AtLeast(other PositionVector) bool {
 	return true
 }
 
+// MovedSince reports whether a store of v may have changed since other was read.
+// Of a store that other does not name nothing is known, such as one in memory
+// after a restart.
+func (v PositionVector) MovedSince(other PositionVector) bool {
+	for k, rev := range v.Entries {
+		if before, known := other.Entries[k]; !known || rev > before {
+			return true
+		}
+	}
+	return false
+}
+
 // AnyAdvanced reports whether any entry in v is strictly > other.
 func (v PositionVector) AnyAdvanced(other PositionVector) bool {
 	for k, rev := range v.Entries {
@@ -84,21 +97,7 @@ type AdvanceKind string
 const (
 	AdvanceData AdvanceKind = "data"
 	// AdvanceObserved is an advance of an in-memory store. It is never stored.
-	AdvanceObserved   AdvanceKind = "observed"
-	AdvanceVisibility AdvanceKind = "visibility"
-	AdvanceCatalog    AdvanceKind = "catalog"
-)
-
-// VisibilityReason is the typed reason carried by a basis_changed delivery.
-type VisibilityReason string
-
-const (
-	VisRootAttached     VisibilityReason = "root_attached"
-	VisRootDetached     VisibilityReason = "root_detached"
-	VisRootReplaced     VisibilityReason = "root_replaced"
-	VisRootHidden       VisibilityReason = "root_hidden"
-	VisReadGrantChanged VisibilityReason = "read_grant_changed"
-	VisRedactionChanged VisibilityReason = "redaction_changed"
+	AdvanceObserved AdvanceKind = "observed"
 )
 
 // SubscriptionState is the lifecycle state of a query subscription.
@@ -119,7 +118,6 @@ const (
 	TerminalExpired         TerminalReason = "expired"
 	TerminalCanceled        TerminalReason = "canceled"
 	TerminalAuthorityLost   TerminalReason = "authority_lost"
-	TerminalUnsettledInputs TerminalReason = "unsettled_inputs"
 	TerminalRelationRemoved TerminalReason = "relation_removed"
 	TerminalBudget          TerminalReason = "budget"
 	TerminalSQLError        TerminalReason = "sql_error"
@@ -149,8 +147,14 @@ const (
 	DeliveryEpochReset   DeliveryReason = "epoch_reset"
 	DeliveryOverflow     DeliveryReason = "overflow"
 	DeliveryBasisChanged DeliveryReason = "basis_changed"
-	DeliveryEndOfOutput  DeliveryReason = "end_of_output"
-	DeliveryTerminal     DeliveryReason = "terminal"
+	// DeliveryFirstAnswer tells that a watch for changes began without an answer
+	// to compare with, that its sources changed meanwhile, and from when on it
+	// tells changes.
+	DeliveryFirstAnswer DeliveryReason = "first_answer"
+	// DeliveryIncomplete tells that a watch can no longer read all that its
+	// answer needs.
+	DeliveryIncomplete DeliveryReason = "incomplete"
+	DeliveryTerminal   DeliveryReason = "terminal"
 )
 
 // EvalErrorCode distinguishes budget vs runtime SQL errors.
@@ -194,15 +198,29 @@ func (r Row) size() int64 {
 	return int64(len(encoded))
 }
 
+// Gap names a relation that a read did not return every row of, and why.
+type Gap struct {
+	Relation recordrelations.Name             `json:"relation"`
+	Reason   recordrelations.IncompleteReason `json:"reason"`
+}
+
+// Undecided says why the last look of a subscription gave no answer.
+type Undecided struct {
+	Incomplete []Gap `json:"incomplete,omitempty"`
+	// InputsChanging says that the sources changed while they were read.
+	InputsChanging bool `json:"inputs_changing,omitempty"`
+}
+
 // EvalSnapshot is the result of evaluating a subscription at one read basis.
 type EvalSnapshot struct {
 	Columns  []string
 	Rows     []Row
 	Complete bool
-	// CompleteBranches says that the snapshot is not complete, and that its rows
-	// are those of the statement's branches that are.
-	CompleteBranches      bool
-	IncompleteReason      string
+	// RowsHold says that each row is one of the whole answer, also when the
+	// snapshot is not complete.
+	RowsHold bool
+	// Gaps say why the snapshot is not complete.
+	Gaps                  []Gap
 	Position              PositionVector
 	VisibilityFingerprint string
 	ViewDigests           map[string]string
@@ -211,13 +229,12 @@ type EvalSnapshot struct {
 	MonoClock             time.Duration
 	// Occurrence metadata at this snapshot.
 	OccurrenceEpoch string
-	// OnlyLaterRows is true when a write during the read can only add later rows,
-	// so the snapshot stands although its source moved on.
-	OnlyLaterRows       bool
+	// Stands says that a write during the read leaves the snapshot true: it was
+	// read from one state of the host store, or a write can only add later rows.
+	Stands              bool
 	OldestRetainedSeq   int64
 	LatestOccurrenceSeq int64
 	HasMorePages        bool
-	EndOfOutput         bool
 	// Produced clock rows (including rows filtered out by other WHERE predicates)
 	// so due-time calculation covers every produced row.
 	ClockRows []Row
@@ -225,8 +242,16 @@ type EvalSnapshot struct {
 	NextGeneratedDue *time.Time
 }
 
-// decides reports whether the snapshot can settle the subscription's condition.
-func (s EvalSnapshot) decides() bool { return s.Complete || s.CompleteBranches }
+// decides reports whether the snapshot says if the condition holds. Rows that
+// were found prove that it does; finding none proves nothing while some could
+// not be read.
+func (s EvalSnapshot) decides() bool { return s.Complete || s.RowsHold && len(s.Rows) > 0 }
+
+// awaitsSource reports whether a later look may read more although nothing
+// changes.
+func (s EvalSnapshot) awaitsSource() bool {
+	return slices.ContainsFunc(s.Gaps, func(g Gap) bool { return g.Reason.Passes() })
+}
 
 // OccurrenceWatermark captures an occurrence relation's state at registration.
 type OccurrenceWatermark struct {
@@ -246,7 +271,6 @@ type RouteContext struct {
 	RootID                string
 	BaselineID            string
 	IncludedResults       []string
-	CatalogVersion        int64
 }
 
 // SourceEvaluator is the Go interface bridging the subscription engine to
@@ -359,20 +383,24 @@ type PresentationArbiter interface {
 
 // DeliveryEnvelope is the structured output of a subscription fire or notice.
 type DeliveryEnvelope struct {
-	Handle           string           `json:"handle"`
-	WatchID          string           `json:"watch_id"`
-	StatementHash    string           `json:"statement_hash"`
-	Mode             sqlshape.Mode    `json:"mode"`
-	Reason           DeliveryReason   `json:"reason"`
-	VisibilityReason VisibilityReason `json:"visibility_reason,omitempty"`
-	TerminalReason   TerminalReason   `json:"terminal_reason,omitempty"`
+	Handle         string         `json:"handle"`
+	WatchID        string         `json:"watch_id"`
+	StatementHash  string         `json:"statement_hash"`
+	Mode           sqlshape.Mode  `json:"mode"`
+	Reason         DeliveryReason `json:"reason"`
+	TerminalReason TerminalReason `json:"terminal_reason,omitempty"`
 	// ExceededLimit names the budget that ended the subscription.
-	ExceededLimit  string `json:"exceeded_limit,omitempty"`
-	PositionToken  string `json:"position_token"`
-	Complete       bool   `json:"complete"`
-	TotalCount     int    `json:"total_count"`
-	DeliveredCount int    `json:"delivered_count"`
-	CompactedCount int    `json:"compacted_count,omitempty"`
+	ExceededLimit string `json:"exceeded_limit,omitempty"`
+	PositionToken string `json:"position_token"`
+	Complete      bool   `json:"complete"`
+	// Incomplete says what could not be read when Complete is false.
+	Incomplete []Gap `json:"incomplete,omitempty"`
+	// ChangesToldFrom is the time of the answer that later changes are compared
+	// with. What changed before it is not told.
+	ChangesToldFrom *time.Time `json:"changes_told_from,omitempty"`
+	TotalCount      int        `json:"total_count"`
+	DeliveredCount  int        `json:"delivered_count"`
+	CompactedCount  int        `json:"compacted_count,omitempty"`
 	// OmittedCount is how many rows did not fit into the fire.
 	OmittedCount int `json:"omitted_count,omitempty"`
 	// CollectingStopped says that the session's subscriptions collect nothing more
@@ -397,14 +425,10 @@ type DeliveryEnvelope struct {
 	DeliveredAt           time.Time          `json:"delivered_at"`
 }
 
-// AdvanceEvent signals a source, visibility, or catalog change to the engine.
+// AdvanceEvent signals to the engine that a source changed.
 type AdvanceEvent struct {
-	Kind             AdvanceKind
-	Store            StoreKey
-	Revision         int64
-	VisibilityReason VisibilityReason
-	NewRoute         *RouteContext
-	CatalogVersion   int64
+	Kind  AdvanceKind
+	Store StoreKey
 	// SessionID limits an observed advance to one session; empty reaches all.
 	SessionID string
 }

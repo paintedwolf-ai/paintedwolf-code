@@ -216,28 +216,6 @@ VALUES (?1, ?2, ?3, ?4)`,
 	return hints, nil
 }
 
-// ReadTableRevisions reads the current revisions for tables inside an existing
-// read transaction so rows and revisions come from one snapshot.
-func ReadTableRevisions(ctx context.Context, tx *sql.Tx, tables []string) (map[string]int64, error) {
-	out := make(map[string]int64, len(tables))
-	for _, tbl := range tables {
-		low := strings.ToLower(strings.TrimSpace(tbl))
-		if low == "" {
-			continue
-		}
-		out[low] = 0
-		var rev int64
-		err := tx.QueryRowContext(ctx, `SELECT revision FROM watch_table_revisions WHERE table_name = ?`, low).Scan(&rev)
-		if err != nil && !IsNoRows(err) {
-			return nil, err
-		}
-		if err == nil {
-			out[low] = rev
-		}
-	}
-	return out, nil
-}
-
 // DrainWakeWork reads pending wake-work rows in ascending ID order and deletes
 // them inside the caller's transaction (so deletion is atomic with recording
 // the pending evaluations those rows cause).

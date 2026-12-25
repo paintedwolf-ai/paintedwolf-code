@@ -74,10 +74,9 @@ func (x *exchange) boot() {
 		}
 	}
 	x.watches = watch.NewStore(database, x.clock, watch.ProjectRootAuthority(database))
-	x.watches.SetAmbientWakeGate(watch.AmbientWakeGate{DispatchTurn: x.turn})
 	retained := NewSQLRetainedBodyStore(database, x.clock, unscreened)
 	arbiter := NewSQLDeliveryArbiter(database, retained, func(env DeliveryEnvelope) { x.watches.OfferAmbientWake(env.RecipientSessionID) })
-	x.watches.SetQueryFires(arbiter.OwesTurn)
+	x.watches.SetAmbientWakeGate(watch.AmbientWakeGate{QueryFires: arbiter.OwesTurn, DispatchTurn: x.turn})
 	x.engine = NewEngine(Config{
 		Clock: x.clock, KeyProvider: staticKeyProvider{key: []byte("k")}, Catalog: &mockCatalog{rels: relations},
 		Store: NewSQLStore(database, retained), Arbiter: arbiter,
@@ -106,7 +105,7 @@ func (x *exchange) boot() {
 
 func (x *exchange) write(table string) {
 	x.rows[table]++
-	x.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: table}, Revision: x.rows[table]})
+	x.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: table}})
 	x.engine.StepScheduler(x.t.Context())
 }
 

@@ -45,7 +45,6 @@ type Store struct {
 	authority             AuthorityChecker
 	onLeaseWake           LeaseWakeFunc
 	wakeGate              AmbientWakeGate
-	queryFires            func(ctx context.Context, sessionID string) (bool, error)
 	wakes                 wakeWorkers
 	treeStopping          func(sessionID string) bool
 	onProcessKickTransfer func(sessionID, handle string)
@@ -248,27 +247,6 @@ func (s *Store) SetAmbientWakeGate(gate AmbientWakeGate) {
 	s.mu.Lock()
 	s.wakeGate = gate
 	s.mu.Unlock()
-}
-
-// SetQueryFires sets what reports whether a fire of a query subscription owes
-// the session a turn and no wait holds it.
-func (s *Store) SetQueryFires(owed func(ctx context.Context, sessionID string) (bool, error)) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.queryFires = owed
-	s.mu.Unlock()
-}
-
-func (s *Store) queryFiresOwed(ctx context.Context, sessionID string) (bool, error) {
-	s.mu.RLock()
-	owed := s.queryFires
-	s.mu.RUnlock()
-	if owed == nil {
-		return false, nil
-	}
-	return owed(ctx, sessionID)
 }
 
 func (s *Store) SetTreeStoppingFunc(fn func(sessionID string) bool) {

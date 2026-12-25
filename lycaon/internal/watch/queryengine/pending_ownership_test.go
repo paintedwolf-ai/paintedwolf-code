@@ -196,7 +196,7 @@ func TestCompletedOneShotNarrowedAcrossRestart(t *testing.T) {
 		Rows:     []Row{{Values: []sqlshape.ParamValue{sqlshape.TextParam("f9"), sqlshape.TextParam("wide-only")}, Persistable: true}},
 	}
 	arb2.failNext = errors.New("delivery transport down")
-	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 3})
+	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng3.StepScheduler(ctx)
 	if arb2.visibleCount != 0 {
 		t.Fatalf("expected 0 visible deliveries on failed transport, got %d", arb2.visibleCount)
@@ -324,7 +324,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 		}},
 	}
 	arb.failNext = errors.New("delivery failed before restart")
-	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "event_log"}, Revision: 2})
+	eng1.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "event_log"}})
 	eng1.StepScheduler(ctx)
 
 	var rawEnv string
@@ -404,7 +404,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 			Persistable: true,
 		}},
 	}
-	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 11})
+	eng3.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	eng3.StepScheduler(ctx)
 	if arbAck.visibleCount != 1 {
 		t.Fatalf("expected 1 visible presentation before ack loss, got %d", arbAck.visibleCount)
@@ -444,7 +444,7 @@ func TestNonPersistableNoEmptyShellsAndArbiterIdempotency(t *testing.T) {
 
 // TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice verifies Decision 294 #3:
 //   - Failed CancelWithNoticeAtomic during authority-loss termination retains
-//     ALL pending visibility/route facts by default via defer.
+//     the pending look by default via defer.
 //   - Owed terminal notices are durably persisted in watch_query_deliveries
 //     and delivered on fresh-engine restart if immediate delivery fails.
 func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
@@ -482,17 +482,19 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	}
 
 	arb := newIdempotentArbiter()
+	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"}
+	live := route
 	eng1 := NewEngine(Config{
-		BootID:      "boot-1",
-		Clock:       clk,
-		Catalog:     cat,
-		Evaluator:   eval,
-		KeyProvider: testPendingKeyProvider(),
-		Store:       fs,
-		Arbiter:     arb,
+		LiveRouteResolver: func(context.Context, *Subscription) (RouteContext, error) { return live, nil },
+		BootID:            "boot-1",
+		Clock:             clk,
+		Catalog:           cat,
+		Evaluator:         eval,
+		KeyProvider:       testPendingKeyProvider(),
+		Store:             fs,
+		Arbiter:           arb,
 	})
 
-	route := RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"}
 	_, ref, err := eng1.Register(ctx, RegisterInput{
 		WatchID: "w-term-notice",
 		Handle:  "watch#term-notice",
@@ -512,20 +514,16 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	revokedRoute.VisibilityFingerprint = "vis-revoked"
 	revoked = true
 	fs.failCancel = errors.New("sqlite busy on terminal cancel")
-	eng1.SignalAdvance(AdvanceEvent{
-		Kind:             AdvanceVisibility,
-		VisibilityReason: VisReadGrantChanged,
-		NewRoute:         &revokedRoute,
-	})
+	live = revokedRoute
+	eng1.ReconsiderVisibility(ctx)
 	eng1.StepScheduler(ctx)
 
 	sub, _ := eng1.Subscription("w-term-notice")
 	if sub.State == StateTerminal {
 		t.Fatalf("live sub must NOT become terminal when CancelWithNoticeAtomic failed")
 	}
-	if !sub.Pending.Eval || sub.Pending.VisReason != VisReadGrantChanged || sub.Pending.NewRoute == nil || sub.Pending.NewRoute.VisibilityFingerprint != "vis-revoked" {
-		t.Fatalf("defer MUST retain full pending visibility facts on failed terminal cancel, got pending=%v vis=%q route=%+v",
-			sub.Pending.Eval, sub.Pending.VisReason, sub.Pending.NewRoute)
+	if !sub.Pending.Eval {
+		t.Fatal("the look of a failed end is no longer owed")
 	}
 
 	// 2. Store heals, but delivery transport fails: terminal state + owed notice

@@ -52,41 +52,23 @@ func refusedEvaluation(err error) (*sqlshape.Refusal, error) {
 	return &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL, SQLError: failed.Message}, nil
 }
 
-// initial evaluates a subscription that is being registered.
+// initial looks once at a subscription that is being registered. When that gives
+// no answer the look stays owed, and the subscription starts without one.
 func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]DeliveryEnvelope, *sqlshape.Refusal, error) {
-	// Every candidate snapshot must validate before publication (never accept an unvalidated retry).
-	const maxRegValidationAttempts = 1 + len(retryDelays)
-	var snap EvalSnapshot
-	validated := false
-	for attempt := 0; attempt < maxRegValidationAttempts; attempt++ {
-		var err error
-		snap, err = v.authority.evaluator.Evaluate(ctx, sub.Route, sub)
-		if err != nil {
-			refusal, err := refusedEvaluation(err)
-			return nil, refusal, err
-		}
-		v.live.mu.Lock()
-		sub.EvaluationCount++
-		v.live.mu.Unlock()
-
-		valid, vErr := v.authority.evaluator.ValidateBasis(ctx, sub.Route, snap)
-		if vErr != nil {
-			return nil, nil, vErr
-		}
-		if valid {
-			validated = true
-			break
-		}
+	snap, err := v.authority.evaluator.Evaluate(ctx, sub.Route, sub)
+	if err != nil {
+		refusal, err := refusedEvaluation(err)
+		return nil, refusal, err
 	}
-	if !validated {
-		if sub.Analysis.Mode == sqlshape.ModeChange {
-			// Without a baseline, a change made after this answer would be lost.
-			return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalUnsettledInputs}, nil
-		}
+	valid, err := v.authority.evaluator.ValidateBasis(ctx, sub.Route, snap)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !valid || snap.awaitsSource() && !tells(sub, snap) {
 		v.live.mu.Lock()
-		sub.State = StateReconciling
 		sub.Pending.Eval = true
 		v.live.mu.Unlock()
+		v.owe(sub, snap, valid)
 		return nil, nil, nil
 	}
 
@@ -102,10 +84,43 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 	}
 	v.live.mu.Lock()
 	defer v.live.mu.Unlock()
+	if snap.Complete {
+		// What changed during the registration is part of its first answer.
+		sub.Position = snap.Position.Clone()
+	}
 	sub.LastEvalID = v.last.Add(1)
-	fires := v.fires.settle(sub, snap, key, unread, "")
+	fires := v.settle(sub, snap, key, unread, false)
 	sub.updateDueTime(snap, false)
 	return fires, nil, nil
+}
+
+// tells reports whether a look has something to tell although it did not read
+// everything.
+func tells(sub *Subscription, snap EvalSnapshot) bool {
+	return sub.Analysis.Mode == sqlshape.ModeSatisfied && sub.Armed && snap.decides()
+}
+
+// settle moves sub to the answer. While more may be read without a change, the
+// next look stays owed.
+func (v *evaluations) settle(sub *Subscription, snap EvalSnapshot, key []byte, unread int64, viewChanged bool) []DeliveryEnvelope {
+	fires := v.fires.settle(sub, snap, key, unread, viewChanged)
+	if snap.awaitsSource() && sub.State != StateTerminal {
+		sub.Pending.Eval = true
+		sub.Retry.At = v.live.sourceRetry()
+	}
+	return fires
+}
+
+// owe leaves a look that gave no answer to the next one. Sources that changed
+// meanwhile are read again at once, and one that could not be read a while later.
+func (v *evaluations) owe(sub *Subscription, snap EvalSnapshot, valid bool) {
+	v.live.mu.Lock()
+	defer v.live.mu.Unlock()
+	if !valid {
+		sub.undecided, sub.Retry.At = &Undecided{InputsChanging: true}, v.live.clock.Now()
+		return
+	}
+	sub.undecided, sub.Retry.At = &Undecided{Incomplete: snap.Gaps}, v.live.sourceRetry()
 }
 
 // run evaluates a subscription once and settles the answer. Whatever ends it
@@ -122,15 +137,14 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	sub.Pending = PendingWork{}
 
 	// Every exit gives back what was taken, unless the answer was stored or
-	// nothing had changed.
-	committed := false
+	// nothing had changed. A look that was thrown away sets its own time.
+	committed, owed := false, false
 	defer func() {
 		if !committed {
 			v.live.mu.Lock()
 			if sub.State != StateTerminal {
-				sub.Pending.Eval = true
-				sub.Pending.restore(taken)
-				if now := v.live.clock.Now(); !sub.Retry.At.After(now) {
+				sub.Pending.giveBack(taken)
+				if now := v.live.clock.Now(); !owed && !sub.Retry.At.After(now) {
 					sub.Retry.At = now.Add(retryDelays[0])
 				}
 			}
@@ -151,20 +165,12 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		v.live.postpone(sub)
 		return
 	}
-	if v.authority.resolve == nil && taken.NewRoute != nil {
-		live = *taken.NewRoute
-	}
 	stale, release, err := v.deliveries.stale(ctx, sub.WatchID, live.VisibilityFingerprint)
 	defer release()
 	if err != nil {
 		return
 	}
-	if taken.VisReason == "" && (len(stale) > 0 || live.VisibilityFingerprint != sub.Route.VisibilityFingerprint) {
-		taken.VisReason = VisReadGrantChanged
-	}
-	if taken.VisReason != "" {
-		taken.NewRoute = &live
-	}
+	viewChanged := len(stale) > 0 || live.VisibilityFingerprint != sub.Route.VisibilityFingerprint
 
 	// Marked before the count is read, so a fire that is read meanwhile finds the
 	// mark and takes it away.
@@ -172,14 +178,13 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	sub.Full = true
 	v.live.mu.Unlock()
 	unread, held, err := v.unread(ctx, sub)
-	if err == nil && unread >= MaxUnreadBytes && taken.VisReason == "" {
+	if err == nil && unread >= MaxUnreadBytes && !viewChanged {
 		if err = v.store.Hold(ctx, sub.WatchID); err == nil {
 			// Reading a fire brings the turn back, with everything that is pending.
 			committed = true
 			v.live.mu.Lock()
 			if sub.State != StateTerminal {
-				sub.Pending.Eval = true
-				sub.Pending.restore(taken)
+				sub.Pending.giveBack(taken)
 			}
 			v.live.mu.Unlock()
 			return
@@ -200,18 +205,12 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		return
 	}
 	cand := sub.cloneForCandidate()
-	isVisAdvance := taken.VisReason != ""
-	isCatAdvance := taken.CatalogVer > cand.CatalogVersion
-	if isVisAdvance && taken.NewRoute != nil {
-		cand.Route = *taken.NewRoute
-		cand.VisibilityGeneration++
-	}
-	if isCatAdvance {
-		cand.CatalogVersion = taken.CatalogVer
+	if viewChanged {
+		cand.Route = live
 	}
 	v.live.mu.Unlock()
 
-	if isVisAdvance || isCatAdvance {
+	if viewChanged {
 		analysis, err := v.authority.readmit(ctx, cand.Route, cand.Request)
 		if err != nil {
 			committed = v.authorityFailed(ctx, sub, err)
@@ -235,9 +234,6 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	// Execute evaluation at one read basis against the candidate.
 	snap, err := v.authority.evaluator.Evaluate(ctx, cand.Route, cand)
 	cand.AnchorTime = lastFire
-	v.live.mu.Lock()
-	sub.EvaluationCount++
-	v.live.mu.Unlock()
 
 	if isAuthorityFailure(err) {
 		committed = v.authorityFailed(ctx, sub, err)
@@ -266,22 +262,12 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		committed = v.authorityFailed(ctx, sub, vErr)
 		return
 	}
-	if vErr != nil || !valid {
-		if v.contended(ctx, sub) {
-			committed = true
-		}
+	if vErr != nil {
 		return
 	}
-
-	if isVisAdvance && !snap.decides() {
-		// What the reader sees now is not known yet. The next advance asks again,
-		// also one that arrived during this look.
-		committed = true
-		v.live.mu.Lock()
-		if sub.State != StateTerminal {
-			sub.Pending.restore(taken)
-		}
-		v.live.mu.Unlock()
+	if !valid || snap.awaitsSource() && !tells(cand, snap) {
+		v.owe(sub, snap, valid)
+		owed = true
 		return
 	}
 
@@ -312,8 +298,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		return
 	}
 	somethingChanged := snap.Position.AnyAdvanced(cand.Position) ||
-		isVisAdvance ||
-		isCatAdvance ||
+		viewChanged ||
 		snap.Complete != cand.Complete ||
 		cand.LastBootID != v.fires.bootID ||
 		taken.DueReached ||
@@ -326,6 +311,9 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	if !somethingChanged {
 		committed = true
 		sub.Retry = Retry{}
+		if snap.Complete {
+			sub.undecided = nil
+		}
 		v.live.mu.Unlock()
 		return
 	}
@@ -335,7 +323,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	cand.LastEvalID = v.last.Add(1)
 
 	cand.Pending.Eval = false
-	envelopes := v.fires.settle(cand, snap, key, unread, taken.VisReason)
+	envelopes := v.settle(cand, snap, key, unread, viewChanged)
 	cand.updateDueTime(snap, awaited)
 	v.live.mu.Unlock()
 
@@ -392,26 +380,13 @@ func (v *evaluations) unread(ctx context.Context, sub *Subscription) (int64, boo
 }
 
 // authorityFailed ends a watch whose authority is gone and keeps one
-// that only lost its sources for now. An outage counts neither as contention
-// nor as an SQL failure, so it never ends a valid watch.
+// that only lost its sources for now. An outage does not count as an SQL
+// failure, so it never ends a valid watch.
 func (v *evaluations) authorityFailed(ctx context.Context, sub *Subscription, err error) bool {
 	if errors.Is(err, ErrAuthorityRevoked) {
 		return v.deliveries.end(ctx, sub, revocationReason(err))
 	}
 	v.live.postpone(sub)
-	return false
-}
-
-func (v *evaluations) contended(ctx context.Context, sub *Subscription) bool {
-	v.live.mu.Lock()
-	if sub.Retry.Contentions >= len(retryDelays) {
-		v.live.mu.Unlock()
-		return v.deliveries.end(ctx, sub, TerminalUnsettledInputs)
-	}
-	delay := retryDelays[sub.Retry.Contentions]
-	sub.Retry.Contentions++
-	sub.Retry.At = v.live.clock.Now().Add(delay)
-	v.live.mu.Unlock()
 	return false
 }
 

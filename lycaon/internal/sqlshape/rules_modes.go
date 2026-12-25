@@ -6,10 +6,7 @@ import (
 	"strings"
 )
 
-func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
-	out.BranchCount = len(ast.Branches)
-	out.BranchReadRelations = make([][]string, len(ast.Branches))
-
+func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	if req.Mode == ModeOccurrence {
 		checkOccurrenceAST(req, ast, specs, out, rc)
 	}
@@ -19,18 +16,15 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 		}
 	}
 
-	for bi, br := range ast.Branches {
-		var branchRels []string
-		collectBranchReadKeys(br, &branchRels)
-		out.BranchReadRelations[bi] = branchRels
-		checkSelectBranch(req, br, nil, specs, catalog, out, rc)
+	for _, br := range ast.Branches {
+		checkSelectBranch(req, br, nil, specs, out, rc)
 	}
 
 	if len(ast.Branches) > 0 {
 		out.ProjectedColumns = projectedNames(ast.Branches[0])
 	}
 
-	out.HasLimit = ast.HasLimit
+	out.RowsHold = rowsHold(ast)
 	for _, oi := range ast.OrderBy {
 		if col, ok := oi.Expr.(ColumnRef); ok {
 			out.OrderByColumns = append(out.OrderByColumns, strings.ToLower(col.Column))
@@ -48,20 +42,19 @@ func checkAST(req AnalyzeRequest, ast *QueryAST, specs map[string]RelationSpec, 
 	}
 }
 
-func checkSelectBranch(req AnalyzeRequest, br *SelectBranch, outerAliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
+func checkSelectBranch(req AnalyzeRequest, br *SelectBranch, outerAliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	if br == nil {
 		return
 	}
 	aliases := mergeAliases(outerAliases, branchAliases(br))
 	checkBranchExpressions(req, br, aliases, specs, out, rc)
-	checkBranchQuestionKinds(req, br, aliases, specs, catalog, out, rc)
-	checkBranchTargets(req, br, aliases, specs, catalog, out, rc)
-	checkBranchCalendar(req, br, specs, catalog, out, rc)
+	checkBranchQuestionKinds(req, br, aliases, specs, out, rc)
+	checkBranchCalendar(req, br, specs, out, rc)
 
 	// Recursively analyze every nested EXISTS subquery with outer + inner scope.
 	visitNested := func(e Expr) {
 		walkExprShallowExists(e, func(sub *SelectBranch) {
-			checkSelectBranch(req, sub, aliases, specs, catalog, out, rc)
+			checkSelectBranch(req, sub, aliases, specs, out, rc)
 		})
 	}
 	for _, item := range br.Columns {
@@ -86,34 +79,6 @@ func mergeAliases(outer, inner map[string]string) map[string]string {
 		m[k] = v
 	}
 	return m
-}
-
-func collectBranchReadKeys(br *SelectBranch, dst *[]string) {
-	if br == nil {
-		return
-	}
-	for _, tr := range branchTables(br) {
-		key := qualifiedReadKey(tr.Schema, tr.Name)
-		if !slices.Contains(*dst, key) {
-			*dst = append(*dst, key)
-		}
-	}
-	visit := func(e Expr) {
-		walkExprShallowExists(e, func(sub *SelectBranch) {
-			collectBranchReadKeys(sub, dst)
-		})
-	}
-	for _, item := range br.Columns {
-		visit(item.Expr)
-	}
-	for _, j := range br.Joins {
-		visit(j.On)
-	}
-	visit(br.Where)
-	visit(br.Having)
-	for _, oi := range br.OrderBy {
-		visit(oi.Expr)
-	}
 }
 
 func walkExprShallowExists(e Expr, onExists func(*SelectBranch)) {
@@ -193,7 +158,6 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 			}
 			prefix := strings.Join(add, ", ") + ", "
 			out.EvaluatedSQL = req.SQL[:br.SelectEnd] + " " + prefix + strings.TrimLeft(req.SQL[br.SelectEnd:], " \t\n\r")
-			out.OccurrenceKeyAdded = true
 		}
 	}
 }
@@ -339,7 +303,7 @@ func orderByCoversUniqueKey(orderBy []OrderItem, aliases map[string]string, spec
 	return namesKeyOfEach(slices.Collect(maps.Values(aliases)), orderedCols, specs)
 }
 
-func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
+func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, out *Analysis, rc *refusalCollector) {
 	conjuncts := topLevelConjuncts(br.Where)
 	for _, tr := range branchTables(br) {
 		rel := qualifiedReadKey(tr.Schema, tr.Name)
@@ -350,7 +314,6 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 		alias := tr.EffectiveName()
 		var kinds []string
 		foundKind := false
-		boundIDAttempted := false
 		for _, c := range conjuncts {
 			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
 				for _, v := range vals {
@@ -361,24 +324,11 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 				}
 			}
 			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "id", aliases, specs, req.Params); matched {
-				boundIDAttempted = true
-				for _, v := range vals {
-					out.BoundIDs[rel] = append(out.BoundIDs[rel], v)
-					if catalog != nil {
-						if resolvedKind, ok := catalog.ResolveIDKind(rel, v); ok && resolvedKind != "" {
-							kinds = append(kinds, resolvedKind)
-							foundKind = true
-						} else {
-							rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel, Column: "id"})
-						}
-					}
-				}
+				out.BoundIDs[rel] = append(out.BoundIDs[rel], vals...)
 			}
 		}
 		if !foundKind {
-			if !boundIDAttempted {
-				rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
-			}
+			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
 			continue
 		}
 		for _, k := range kinds {
@@ -401,41 +351,6 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 						Column:   col,
 						Kind:     k,
 					})
-				}
-			}
-		}
-	}
-}
-
-func checkBranchTargets(req AnalyzeRequest, br *SelectBranch, aliases map[string]string, specs map[string]RelationSpec, catalog CatalogView, out *Analysis, rc *refusalCollector) {
-	conjuncts := topLevelConjuncts(br.Where)
-	for _, tr := range branchTables(br) {
-		rel := qualifiedReadKey(tr.Schema, tr.Name)
-		spec, ok := specs[rel]
-		if !ok || !spec.RequiresTarget {
-			continue
-		}
-		targetCol := spec.TargetColumn
-		if targetCol == "" {
-			targetCol = "target"
-		}
-		alias := tr.EffectiveName()
-		var targets []ParamValue
-		for _, c := range conjuncts {
-			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, targetCol, aliases, specs, req.Params); matched {
-				targets = append(targets, vals...)
-			}
-		}
-		if len(targets) == 0 {
-			rc.add(Refusal{Reason: RefusalTargetUnbound, Relation: rel, Column: targetCol})
-			continue
-		}
-		out.BoundTargets[rel] = append(out.BoundTargets[rel], targets...)
-		if catalog != nil {
-			for _, t := range targets {
-				res := catalog.CheckTarget(rel, t)
-				if !res.Permitted {
-					rc.add(Refusal{Reason: RefusalTargetNotPermitted, Relation: rel, Column: targetCol})
 				}
 			}
 		}

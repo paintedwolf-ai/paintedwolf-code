@@ -78,7 +78,7 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 		return 0, unavailable("wait")
 	}
 	if parsed.Kind == queryengine.BuiltinHandleWait {
-		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit)
+		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit, tellUnknown(streams))
 		return b.tell(ctx, res, err, streams)
 	}
 	if reject := b.Databases.name(&parsed); reject != nil {
@@ -87,7 +87,7 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	if parsed.Preview {
 		return 0, b.preview(ctx, "wait", parsed, streams)
 	}
-	res, refusal, err := b.Port.WaitQuery(ctx, parsed, wait, limit)
+	res, refusal, err := b.Port.WaitQuery(ctx, parsed, wait, limit, tellUnknown(streams))
 	if err := Refused(ctx, "wait", refusal, err); err != nil {
 		return 0, err
 	}
@@ -156,8 +156,27 @@ func (b Builtins) Subscribe(ctx context.Context, request commandprogram.Operatio
 	if err := Refused(ctx, "subscribe", refusal, err); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(orDiscard(streams.Output), "%s\n%s\n", res.Handle, res.WaitCommand)
-	return err
+	if _, err := fmt.Fprintf(orDiscard(streams.Output), "%s\n%s\n", res.Handle, res.WaitCommand); err != nil {
+		return err
+	}
+	if res.Undecided != nil {
+		tellUnknown(streams)(*res.Undecided)
+	}
+	return nil
+}
+
+// tellUnknown writes that a query has no answer yet, and why, beside the
+// command's output.
+func tellUnknown(streams commandprogram.Streams) Unknown {
+	return func(undecided queryengine.Undecided) {
+		line, err := literaljson.Marshal(struct {
+			Answer string `json:"answer"`
+			queryengine.Undecided
+		}{"unknown", undecided})
+		if err == nil {
+			_, _ = fmt.Fprintf(orDiscard(streams.Error), "%s\n", line)
+		}
+	}
 }
 
 // Refused returns the rejection of a query that cannot be watched, or that the
@@ -185,7 +204,7 @@ func unavailable(cmd string) error {
 // not one that cannot be watched, so it has a code of its own.
 func refusalRejection(cmd string, ref *sqlshape.Refusal) error {
 	code := policycode.WatchQueryUnwatchable
-	if slices.Contains([]sqlshape.RefusalReason{sqlshape.RefusalBudget, sqlshape.RefusalUnsettledInputs, sqlshape.RefusalRecordsUnavailable}, ref.Reason) {
+	if slices.Contains([]sqlshape.RefusalReason{sqlshape.RefusalBudget, sqlshape.RefusalRecordsUnavailable}, ref.Reason) {
 		code = policycode.WatchQueryEvaluationFailed
 	}
 	data := map[string]any{

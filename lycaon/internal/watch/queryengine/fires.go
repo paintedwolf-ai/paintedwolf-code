@@ -23,46 +23,67 @@ type fireBuilder struct {
 }
 
 // settle moves sub to the answer that snap holds and returns the fires it owes
-// for it. visReason says why its reader sees something else than before, if so.
-func (b fireBuilder) settle(sub *Subscription, snap EvalSnapshot, key []byte, unread int64, visReason VisibilityReason) []DeliveryEnvelope {
-	sub.Position, sub.Complete = snap.Position.Clone(), snap.Complete
-	if visReason == "" && !snap.decides() {
-		if sub.State == StateReconciling {
-			sub.State = StateWaitingForCompleteness
-		}
-		return nil
-	}
-	first := sub.State == StateWaitingForCompleteness || sub.State == StateReconciling
-	sub.State = StateArmed
+// for it. viewChanged says that its reader sees something else than before.
+func (b fireBuilder) settle(sub *Subscription, snap EvalSnapshot, key []byte, unread int64, viewChanged bool) []DeliveryEnvelope {
+	registered, hadBaseline, wasComplete := sub.Position, sub.hasBaseline(), sub.Complete
+	sub.Position, sub.Complete, sub.undecided = snap.Position.Clone(), snap.Complete, nil
 
 	var fires []DeliveryEnvelope
-	if visReason != "" {
-		notice := b.fire(sub, snap, DeliveryBasisChanged, nil, nil, nil)
-		notice.VisibilityReason = visReason
-		fires = append(fires, notice)
+	if viewChanged {
+		fires = append(fires, b.fire(sub, snap, DeliveryBasisChanged, nil, nil, nil))
 	}
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeSatisfied:
+		if !snap.decides() {
+			sub.leaveUndecided(snap)
+			break
+		}
+		sub.State = StateArmed
 		// The answer under the new view says more than that the view changed.
 		if env := b.satisfied(sub, snap); env != nil {
 			fires = []DeliveryEnvelope{*env}
 		}
 	case sqlshape.ModeChange:
-		if first || visReason != "" {
-			sub.takeBaseline(key, snap)
+		if !snap.Complete {
+			// Only whole answers can be compared.
+			sub.leaveUndecided(snap)
+			switch {
+			case viewChanged:
+				sub.State, sub.Baseline = StateWaitingForCompleteness, Baseline{Rows: RowMultiset{}, Keyed: KeyedMap{}}
+			case !hadBaseline:
+				sub.Position = registered
+			}
 			break
 		}
-		if env := b.changed(sub, snap, key); env != nil {
-			fires = append(fires, *env)
-			if !sub.Repeat {
-				sub.end(TerminalCompleted)
+		sub.State = StateArmed
+		if hadBaseline && !viewChanged {
+			if env := b.changed(sub, snap, key); env != nil {
+				fires = append(fires, *env)
+				if !sub.Repeat {
+					sub.end(TerminalCompleted)
+				}
 			}
+			break
+		}
+		sub.takeBaseline(key, snap)
+		if !viewChanged && snap.Position.MovedSince(registered) {
+			fires = append(fires, b.fire(sub, snap, DeliveryFirstAnswer, nil, nil, nil))
+		}
+		for i := range fires {
+			fires[i].ChangesToldFrom = &snap.WallClock
 		}
 	case sqlshape.ModeOccurrence:
+		sub.State = StateArmed
+		if !snap.Complete {
+			sub.leaveUndecided(snap)
+		}
 		fires = append(fires, b.occurrences(sub, snap, unread)...)
 		if snap.HasMorePages && sub.State != StateTerminal {
 			sub.Pending.Eval = true
 		}
+	}
+	if wasComplete && sub.undecided != nil && len(fires) == 0 {
+		fires = append(fires, b.fire(sub, snap, DeliveryIncomplete, nil, nil, nil))
 	}
 	return fires
 }
@@ -185,13 +206,6 @@ func (b fireBuilder) occurrences(sub *Subscription, snap EvalSnapshot, unread in
 		return !snap.HasMorePages || r.OccurrenceSeq <= snap.Rows[len(snap.Rows)-1].OccurrenceSeq
 	})
 	if len(newRows) == 0 {
-		if snap.EndOfOutput {
-			env := b.fire(sub, snap, DeliveryEndOfOutput, nil, nil, nil)
-			if !sub.Repeat {
-				sub.end(TerminalCompleted)
-			}
-			return []DeliveryEnvelope{env}
-		}
 		return nil
 	}
 
@@ -325,6 +339,7 @@ func (b fireBuilder) fire(
 		Reason:                reason,
 		PositionToken:         opaquePositionToken(snap.Position, sub.LastEvalID),
 		Complete:              snap.Complete,
+		Incomplete:            snap.Gaps,
 		TotalCount:            total,
 		DeliveredCount:        len(rows),
 		Change:                change,
@@ -366,7 +381,7 @@ func (b fireBuilder) terminalNotice(sub *Subscription, reason TerminalReason) De
 }
 
 func basisChangedInPlace(env DeliveryEnvelope, route RouteContext) DeliveryEnvelope {
-	env.Reason, env.VisibilityReason = DeliveryBasisChanged, VisReadGrantChanged
+	env.Reason, env.Incomplete, env.ChangesToldFrom = DeliveryBasisChanged, nil, nil
 	env.Columns, env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys = nil, nil, "", nil
 	env.TotalCount, env.DeliveredCount, env.CompactedCount, env.OmittedCount, env.RowBytes = 0, 0, 0, 0, 0
 	env.Change, env.Overflow, env.Missed = nil, nil, nil

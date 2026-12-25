@@ -39,7 +39,6 @@ type endingWatch struct {
 	holds    bool
 	revoked  bool
 	removed  bool
-	unstable bool
 	fails    error
 }
 
@@ -90,9 +89,7 @@ func (w *endingWatch) Evaluate(context.Context, queryengine.RouteContext, *query
 }
 
 func (w *endingWatch) ValidateBasis(context.Context, queryengine.RouteContext, queryengine.EvalSnapshot) (bool, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return !w.unstable, nil
+	return true, nil
 }
 
 // boot replaces the engine, as a host that starts again does.
@@ -125,10 +122,10 @@ func (w *endingWatch) boot(t *testing.T) {
 func (w *endingWatch) settle(t *testing.T) {
 	t.Helper()
 	w.change(func() { w.position++ })
-	w.port.Engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceData, Store: findingsTable, Revision: w.position})
+	w.port.Engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceData, Store: findingsTable})
 	for range 20 {
 		w.port.Engine.StepDueDeadlines(t.Context())
-		w.port.Engine.StepScheduler(t.Context())
+		step(t, w.port.Engine)
 		w.change(func() { w.now = w.now.Add(3 * time.Second) })
 	}
 }
@@ -195,7 +192,6 @@ func watchEnds() []watchEnd {
 		}},
 		{name: "its relation is removed", reason: queryengine.TerminalRelationRemoved, told: true, unreadable: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.removed = true })
-			w.port.Engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceCatalog, CatalogVersion: 1})
 			w.settle(t)
 		}},
 		{name: "its stored state does not decode", reason: queryengine.TerminalUnreadable, told: true, atStart: true, end: func(t *testing.T, w *endingWatch, _ string) {
@@ -205,10 +201,6 @@ func watchEnds() []watchEnd {
 		}},
 		{name: "a limit is exceeded", reason: queryengine.TerminalBudget, told: true, end: failing(&queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: "rows"})},
 		{name: "the statement keeps failing", reason: queryengine.TerminalSQLError, told: true, end: failing(errors.New("no such column"))},
-		{name: "its inputs never settle", reason: queryengine.TerminalUnsettledInputs, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
-			w.change(func() { w.unstable = true })
-			w.settle(t)
-		}},
 		{name: "a person stops the session", reason: queryengine.TerminalSessionStopped, told: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			tx, err := w.database.BeginTx(t.Context(), nil)
 			testutil.FailErr(t, "begin the stop", err)
@@ -313,7 +305,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 					results := make(chan result, waiters)
 					for range waiters {
 						go func(port *EnginePort) {
-							res, err := port.WaitHandle(t.Context(), sub.Handle, nil, 0)
+							res, err := port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil)
 							results <- result{res, err}
 						}(w.port)
 					}
@@ -334,7 +326,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 						w.boot(t)
 					}
 					for range 2 {
-						if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0); w.take(t, res, err) {
+						if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil); w.take(t, res, err) {
 							told++
 						}
 					}
@@ -351,7 +343,7 @@ func TestEveryEndOfASubscriptionEndsEveryWaitOnIt(t *testing.T) {
 			w := newEndingWatch(t)
 			ended := make(chan result, 1)
 			go func() {
-				res, refusal, err := w.port.WaitQuery(t.Context(), parsed, nil, 0)
+				res, refusal, err := w.port.WaitQuery(t.Context(), parsed, nil, 0, nil)
 				if refusal != nil {
 					err = errors.New(string(refusal.Reason))
 				}
@@ -413,7 +405,7 @@ func TestNothingOfAnEndedSubscriptionStaysUnreadable(t *testing.T) {
 				}
 				rows, notices := 0, 0
 				for {
-					res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0)
+					res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil)
 					if !w.take(t, res, err) {
 						break
 					}
@@ -453,11 +445,11 @@ func TestAPermissionLostAfterTheEndTakesBackTheResult(t *testing.T) {
 	w.change(func() { w.holds = true })
 	w.settle(t)
 	w.change(func() { w.revoked = true })
-	res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0)
+	res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil)
 	if !w.take(t, res, err) || res.Envelope.TerminalReason != queryengine.TerminalAuthorityLost || len(res.Envelope.Rows) != 0 {
 		t.Fatalf("the wait returned %+v, %v", res.Envelope, err)
 	}
-	if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0); w.take(t, res, err) {
+	if res, err := w.port.WaitHandle(t.Context(), sub.Handle, nil, 0, nil); w.take(t, res, err) {
 		t.Fatalf("a second result was told: %+v", res.Envelope)
 	}
 }

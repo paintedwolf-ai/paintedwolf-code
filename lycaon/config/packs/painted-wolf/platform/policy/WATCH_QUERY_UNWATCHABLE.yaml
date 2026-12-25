@@ -11,10 +11,10 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
 message: Query cannot be watched ({{ paintedwolf.rejection_reason }})
-what: The wait or subscribe query was refused at admission with reason {{ paintedwolf.rejection_reason }}.
-cause: Subscription admission requires a valid read-only statement whose sources are watchable, observable, and compatible with the requested mode.
-why: Unobservable or malformed subscriptions would either miss changes, fire falsely, or feed their own delivery.
-fix: Rewrite the query into an admitted form for the requested mode, or run it with --preview to inspect its read set and mode requirements.
+what: Nothing is being watched, because the host cannot tell when the answer of this query changes ({{ paintedwolf.rejection_reason }}).
+cause: A watched query is one read-only SELECT over tables whose changes the host is told of, and it has to fit --new, --change or neither.
+why: Watching it anyway would miss changes, report ones that did not happen, or be woken by its own reports.
+fix: Change the query so that the reason no longer applies. With --preview it is only checked, and the tables it reads are listed.
 instead: Do not retry the same refused query unchanged
 x-paintedwolf-scenarios:
   - id: default

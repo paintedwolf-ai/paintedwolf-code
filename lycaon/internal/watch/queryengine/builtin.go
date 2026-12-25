@@ -95,7 +95,7 @@ func ParseWaitArgs(args []string, hasRecordsDB bool) (ParsedBuiltin, *sqlshape.R
 			}
 			return ParsedBuiltin{
 				Kind:     BuiltinQueryWait,
-				Database: "$db/records.db",
+				Database: RecordsDatabase,
 				SQL:      args[0],
 				Mode:     sqlshape.ModeSatisfied,
 				Attached: map[string]string{},

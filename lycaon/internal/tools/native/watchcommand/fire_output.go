@@ -16,9 +16,10 @@ type watchFire struct {
 	Handle            string                         `json:"handle"`
 	Mode              sqlshape.Mode                  `json:"mode"`
 	Reason            queryengine.DeliveryReason     `json:"reason"`
-	VisibilityReason  queryengine.VisibilityReason   `json:"visibility_reason,omitempty"`
 	TerminalReason    queryengine.TerminalReason     `json:"terminal_reason,omitempty"`
 	Complete          bool                           `json:"complete"`
+	Incomplete        []queryengine.Gap              `json:"incomplete,omitempty"`
+	ChangesToldFrom   *time.Time                     `json:"changes_told_from,omitempty"`
 	TotalCount        int                            `json:"total_count"`
 	DeliveredCount    int                            `json:"delivered_count"`
 	CompactedCount    int                            `json:"compacted_count,omitempty"`
@@ -37,8 +38,9 @@ type watchFire struct {
 func formatEnvelopeOutput(env queryengine.DeliveryEnvelope) (string, error) {
 	out := watchFire{
 		Handle: env.Handle, Mode: env.Mode, Reason: env.Reason,
-		VisibilityReason: env.VisibilityReason, TerminalReason: env.TerminalReason,
-		Complete: env.Complete, TotalCount: env.TotalCount, DeliveredCount: env.DeliveredCount,
+		TerminalReason: env.TerminalReason,
+		Complete:       env.Complete, Incomplete: env.Incomplete, ChangesToldFrom: env.ChangesToldFrom,
+		TotalCount: env.TotalCount, DeliveredCount: env.DeliveredCount,
 		CompactedCount: env.CompactedCount, OmittedCount: env.OmittedCount,
 		CollectingStopped: env.CollectingStopped, EvidenceExpired: env.EvidenceExpired,
 		Change: env.Change, Overflow: env.Overflow, Missed: env.Missed,

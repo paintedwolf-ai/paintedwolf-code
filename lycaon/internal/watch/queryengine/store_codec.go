@@ -202,12 +202,12 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	var expiresRaw, anchorRaw string
 	dest := []any{
 		&sub.WatchID, &sub.Handle, &sub.InvocationID,
-		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.RootID, &sub.Route.BaselineID, &includedRaw, &sub.CatalogVersion,
+		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.RootID, &sub.Route.BaselineID, &includedRaw,
 		&sub.Request.SQL, &sub.Request.Database, &modeStr, &paramsRaw, &attachedRaw, &onRaw, &keysRaw, &sinceStr,
 		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,
 		&sub.Occurrences.Epoch, &sub.Occurrences.ExaminedThrough, &sub.Occurrences.DeliveredThrough, &pendingRaw,
-		&sub.Retry.SQLFailures, &sub.Retry.Contentions, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused,
+		&sub.Retry.SQLFailures, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused,
 	}
 	if err := rows.Scan(dest...); err != nil {
 		return nil, fmt.Errorf("scan subscription: %w", err)
@@ -221,7 +221,6 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	sub.Terminal = TerminalReason(termStr)
 	sub.Complete = completeInt != 0
 	sub.Armed = armedInt != 0
-	sub.Route.CatalogVersion = sub.CatalogVersion
 
 	sub.Unreadable = func() error {
 		if err := json.Unmarshal([]byte(includedRaw), &sub.Route.IncludedResults); err != nil {

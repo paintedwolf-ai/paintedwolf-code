@@ -125,11 +125,9 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		NormalizedSQL: NormalizeSQL(tokens),
 		EvaluatedSQL:  req.SQL,
 		Mode:          req.Mode,
-		StrictTier:    needsStrict,
 		ReadRelations: readOrder,
 		ReadColumns:   map[string][]string{},
 		FixedKinds:    map[string][]string{},
-		BoundTargets:  map[string][]ParamValue{},
 		BoundIDs:      map[string][]ParamValue{},
 		HasClockInput: hasClockRel || hasGeneratedRel,
 		Transitions:   normalizeTransitions(req),
@@ -145,7 +143,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 
 	// Judgments 2 & 3: Observability and mode shape checks.
 	if ast != nil {
-		checkAST(req, ast, specs, catalog, analysis, &rc)
+		checkAST(req, ast, specs, analysis, &rc)
 	} else {
 		checkFullSQL(req, tokens, specs, readCols, analysis, &rc)
 	}

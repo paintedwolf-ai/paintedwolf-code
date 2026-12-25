@@ -56,7 +56,7 @@ func TestRegistrationRejectsTwoConsecutiveInvalidBasesWithoutPublishing(t *testi
 	}
 	eng := NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 	res, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-inv", Handle: "watch#inv", Repeat: true,
@@ -101,9 +101,8 @@ func TestAdvanceDuringRegistrationIsPreservedWithoutSleeps(t *testing.T) {
 			if n == 1 {
 				// Simulate a write arriving while registration's initial eval is running.
 				eng.SignalAdvance(AdvanceEvent{
-					Kind:     AdvanceData,
-					Store:    StoreKey{Store: "main", Table: "scan_findings"},
-					Revision: 2,
+					Kind:  AdvanceData,
+					Store: StoreKey{Store: "main", Table: "scan_findings"},
 				})
 				pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = 1
 				return EvalSnapshot{Columns: []string{"id"}, Rows: nil, Complete: true, Position: pos, WallClock: clk.Now()}, nil
@@ -120,7 +119,7 @@ func TestAdvanceDuringRegistrationIsPreservedWithoutSleeps(t *testing.T) {
 	}
 	eng = NewEngine(Config{
 		Clock: clk, Catalog: baseCatalog(), Evaluator: eval, KeyProvider: staticKeyProvider{key: []byte("k")},
-		OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 	})
 	_, ref, err := eng.Register(t.Context(), RegisterInput{
 		WatchID: "w-race", Handle: "watch#race", Repeat: false,
@@ -186,7 +185,7 @@ func TestDurableRestartRecoveryLostHintsAndPresentationBoundary(t *testing.T) {
 	eng1 := NewEngine(Config{
 		BootID: "boot-1", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) error { del1 = append(del1, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { del1 = append(del1, env); return nil }),
 	})
 	_, ref, err := eng1.Register(t.Context(), RegisterInput{
 		WatchID: "w-dur", Handle: "watch#dur", Repeat: true, Route: route,
@@ -228,7 +227,7 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 	eng2 := NewEngine(Config{
 		BootID: "boot-2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) error { del2 = append(del2, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { del2 = append(del2, env); return nil }),
 	})
 	restored, err := eng2.RestoreFromStore(t.Context())
 	if err != nil || restored != 1 {
@@ -249,7 +248,7 @@ ON CONFLICT(presentation_id) DO UPDATE SET envelope_json = excluded.envelope_jso
 	eng3 := NewEngine(Config{
 		BootID: "boot-3", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) error { del3 = append(del3, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { del3 = append(del3, env); return nil }),
 	})
 	if _, err := eng3.RestoreFromStore(t.Context()); err != nil {
 		t.Fatalf("RestoreFromStore boot-3: %v", err)
@@ -296,7 +295,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	eng1 := NewEngine(Config{
 		BootID: "b1", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(_ DeliveryEnvelope) error { return deliveryErr },
+		Arbiter: offeredTo(func(_ DeliveryEnvelope) error { return deliveryErr }),
 	})
 	_, ref, err := eng1.Register(t.Context(), RegisterInput{
 		WatchID: "w-ack", Handle: "watch#ack", Repeat: true, Route: route,
@@ -326,7 +325,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	engRevoked := NewEngine(Config{
 		BootID: "b-rev", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(true),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(env DeliveryEnvelope) error { revokedDel = append(revokedDel, env); return nil },
+		Arbiter: offeredTo(func(env DeliveryEnvelope) error { revokedDel = append(revokedDel, env); return nil }),
 	})
 	if n, rErr := engRevoked.RestoreFromStore(t.Context()); rErr != nil || n != 0 {
 		t.Fatalf("RestoreFromStore revoked = %d, %v; want 0, nil", n, rErr)
@@ -339,7 +338,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	eng2 := NewEngine(Config{
 		BootID: "b2", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+		Arbiter: offeredTo(func(_ DeliveryEnvelope) error { return nil }),
 	})
 	_, ref, err = eng2.Register(t.Context(), RegisterInput{
 		WatchID: "w-cancel", Handle: "watch#cancel", Repeat: true, Route: route,
@@ -357,7 +356,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	eng3 := NewEngine(Config{
 		BootID: "b3", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+		Arbiter: offeredTo(func(_ DeliveryEnvelope) error { return nil }),
 	})
 	if n, rErr := eng3.RestoreFromStore(t.Context()); rErr != nil || n != 1 {
 		t.Fatalf("RestoreFromStore before cancel = %d, %v; want 1, nil", n, rErr)
@@ -374,7 +373,7 @@ func TestCancelPersistenceFailClosedRestoreAndDeliveryAck(t *testing.T) {
 	eng4 := NewEngine(Config{
 		BootID: "b4", Clock: clk, Catalog: baseCatalog(), Evaluator: makeEval(false),
 		KeyProvider: staticKeyProvider{key: []byte("k")}, Store: store,
-		OnDelivery: func(_ DeliveryEnvelope) error { return nil },
+		Arbiter: offeredTo(func(_ DeliveryEnvelope) error { return nil }),
 	})
 	if n, rErr := eng4.RestoreFromStore(t.Context()); rErr != nil || n != 0 {
 		t.Fatalf("fresh engine after Cancel restored %d watches (err=%v), want 0", n, rErr)

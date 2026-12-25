@@ -77,11 +77,16 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 				Evaluator: &failingSource{mockEvaluator: mock, err: func(at string) error {
 					return map[bool]error{true: failure}[place == at && !errors.Is(failure, unserved)]
 				}},
-				OnDelivery: func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil },
+				LiveRouteResolver: func(_ context.Context, sub *Subscription) (RouteContext, error) {
+					live := sub.Route
+					live.VisibilityFingerprint = fmt.Sprint("v", revision)
+					return live, nil
+				},
+				Arbiter: offeredTo(func(env DeliveryEnvelope) error { deliveries = append(deliveries, env); return nil }),
 			})
 			_, refusal, err := eng.Register(t.Context(), RegisterInput{
 				WatchID: "w", Handle: "watch#1", Repeat: true,
-				Route:   RouteContext{ProjectID: "p", SessionID: "s", OwnerID: "s", VisibilityFingerprint: "v"},
+				Route:   RouteContext{ProjectID: "p", SessionID: "s", OwnerID: "s", VisibilityFingerprint: "v1"},
 				Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM scan_findings", Mode: sqlshape.ModeSatisfied},
 			})
 			if err != nil || refusal != nil {
@@ -89,9 +94,9 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 			}
 			advance := func(steps int) {
 				revision++
-				// A new catalog has the stored query admitted again.
-				eng.SignalAdvance(AdvanceEvent{Kind: AdvanceCatalog, CatalogVersion: revision})
-				eng.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "scan_findings", Revision: revision})
+				// Another view has the stored query admitted again.
+				eng.ReconsiderVisibility(t.Context())
+				eng.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "scan_findings"})
 				for range steps {
 					clk.Advance(retryDelays[len(retryDelays)-1])
 					eng.StepScheduler(t.Context())

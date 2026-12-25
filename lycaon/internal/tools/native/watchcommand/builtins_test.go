@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,7 +116,14 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EnginePort,
 	retained := queryengine.NewSQLRetainedBodyStore(database, watch.RealClock{}, unscreened)
 	store := queryengine.NewSQLStore(database, retained)
 	arbiter := queryengine.NewSQLDeliveryArbiter(database, retained, nil)
+	var port *EnginePort
 	eng := queryengine.NewEngine(queryengine.Config{
+		LiveRouteResolver: func(ctx context.Context, sub *queryengine.Subscription) (queryengine.RouteContext, error) {
+			if sub.Route.SessionID == port.Route.SessionID {
+				return port.currentRoute(ctx)
+			}
+			return sub.Route, nil
+		},
 		BootID:      "boot-cmd",
 		Catalog:     testWatchCatalog(),
 		Evaluator:   eval,
@@ -123,13 +131,21 @@ func newTestWatchPort(t *testing.T, snap queryengine.EvalSnapshot) (*EnginePort,
 		Store:       store,
 		Arbiter:     arbiter,
 	})
-	port := &EnginePort{
+	port = &EnginePort{
 		Engine:    eng,
 		Arbiter:   arbiter,
 		Route:     queryengine.RouteContext{ProjectID: "p1", SessionID: "s1", OwnerID: "u1", Role: "coordinator", VisibilityFingerprint: "vis-1"},
 		RecordsDB: true,
 	}
 	return port, eng, eval
+}
+
+// step runs the evaluations whose turn it is to their end.
+func step(t *testing.T, engine *queryengine.Engine) {
+	t.Helper()
+	var running sync.WaitGroup
+	engine.StartEvaluations(t.Context(), &running)
+	running.Wait()
 }
 
 // sameAddress stands for a program whose operands are addresses already.
@@ -220,9 +236,10 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		t.Fatalf("expected handle + 'wait <handle>', got %q", out.String())
 	}
 	handle := lines[0]
-	sub, ok := eng.SubscriptionByHandle(handle)
-	if !ok || sub.State != queryengine.StateArmed {
-		t.Fatalf("expected armed subscription for %s, got ok=%v sub=%+v", handle, ok, sub)
+	sub, err := eng.AuthorizeHandle(ctx, port.Route, handle)
+	testutil.FailErr(t, "find the subscription", err)
+	if sub.State != queryengine.StateArmed {
+		t.Fatalf("the subscription is %s, want armed", sub.State)
 	}
 
 	// Real control operations: pause, resume, deliver collect, and foreign-session refusal.

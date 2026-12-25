@@ -372,7 +372,7 @@ func TestWatchReadsTheCompleteBranchesOfAUnion(t *testing.T) {
 			snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, req))
 			testutil.FailErr(t, "evaluate", err)
 			var decided []string
-			if snap.CompleteBranches {
+			if snap.RowsHold {
 				for _, row := range snap.Rows {
 					decided = append(decided, row.Values[0].Text)
 				}
@@ -468,6 +468,58 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	snap.AttachmentIDs = replaced
 	if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok {
 		t.Fatalf("replaced database basis = %v, %v", ok, err)
+	}
+}
+
+// What is written while a look goes on cannot spoil one that reads only the
+// host's records, which come from one state. It shows as a later revision, for
+// which another look is owed. A look at any other source is thrown away.
+func TestAWriteDuringALook(t *testing.T) {
+	var f *watchReadFixture
+	var write func()
+	f = newWatchReadFixture(t, oneRowReaders(false, func() ([]recordrelations.Incomplete, error) { write(); return nil, nil }), recordrelations.Kinds()...)
+	advances := int64(0)
+	for _, relation := range subscribableRelations() {
+		if relation.Name == recordrelations.GitRefs || relation.Name == recordrelations.GitStatus {
+			continue // the fixture reads these from the repository
+		}
+		t.Run(string(relation.Name), func(t *testing.T) {
+			stands := true
+			for _, input := range relation.Watch.RevisionInputs {
+				stands = stands && input.Contract == recordrelations.WatchContractTransactional
+			}
+			written := 0
+			write = func() {
+				written++
+				for _, input := range relation.Watch.RevisionInputs {
+					if input.Contract == recordrelations.WatchContractObserved {
+						advances++
+						f.evaluator.ObservedStoreAdvanced(input.Store, f.route.SessionID, advances)
+						continue
+					}
+					_, err := f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES (?1, 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
+					testutil.FailErr(t, "advance "+input.Table, err)
+				}
+			}
+			sub := f.subscription(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
+			look := func() queryengine.EvalSnapshot {
+				t.Helper()
+				snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
+				testutil.FailErr(t, "evaluate", err)
+				return snap
+			}
+			during := look()
+			if written == 0 {
+				t.Fatal("nothing was written during the look")
+			}
+			if valid, err := f.evaluator.ValidateBasis(t.Context(), f.route, during); err != nil || valid != stands {
+				t.Fatalf("the look holds = %t, %v, want %t", valid, err, stands)
+			}
+			write = func() {}
+			if later := look(); !later.Position.MovedSince(during.Position) {
+				t.Fatalf("the write does not show: %+v, then %+v", during.Position, later.Position)
+			}
+		})
 	}
 }
 

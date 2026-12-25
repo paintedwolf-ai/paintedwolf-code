@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,6 +26,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -90,28 +93,9 @@ const openingMessages = "messages"
 // may read no other host table: a change there would leave the watch showing
 // rows that an ordinary query no longer returns.
 func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
-	t.Setenv("LYCAON_LLM_MOCK", "1")
-	t.Setenv("LYCAON_API_TOKEN", "test-token")
-	ctx := t.Context()
-	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	var reads tableReads
-	reads.observe(t, cfg.DBPath)
-	app, err := Build(ctx, cfg)
-	testutil.FailErr(t, "build app", err)
-	t.Cleanup(func() { _ = app.Close() })
-
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "root", err)
-	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
-	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
-	testutil.FailErr(t, "project", err)
-	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
-	testutil.FailErr(t, "session", err)
-	seedWatchedRows(t, app, sess, proj.Roots[0].Path)
-
-	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
-	testutil.FailErr(t, "tool context", err)
-	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
+	app, proj, tc := newWatchedApp(t, &reads)
+	ctx := t.Context()
 	var unread []recordrelations.Name
 	for _, relation := range subscribableRelations() {
 		readers := tc.Host.RecordReaders
@@ -156,6 +140,103 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 	}
 	if noReaderYet := []recordrelations.Name{recordrelations.CommandResults, recordrelations.EndpointReadiness}; !slices.Equal(unread, noReaderYet) {
 		t.Errorf("relations without a reader: %v, want %v", unread, noReaderYet)
+	}
+}
+
+// newWatchedApp builds the host with a session that has rows in every relation
+// of the host store, and returns the session's tools.
+func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, project.Project, tools.ToolContext) {
+	t.Helper()
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+	ctx := t.Context()
+	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	reads.observe(t, cfg.DBPath)
+	app, err := Build(ctx, cfg)
+	testutil.FailErr(t, "build app", err)
+	t.Cleanup(func() { _ = app.Close() })
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "root", err)
+	testutil.FailErr(t, "seed root", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644))
+	proj, err := project.NewSQLRegistry(app.DB).Create(ctx, project.CreateParams{Name: "watched", Roots: []project.AttachRootParams{{Path: dir, Label: "watched"}}})
+	testutil.FailErr(t, "project", err)
+	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
+	testutil.FailErr(t, "session", err)
+	seedWatchedRows(t, app, sess, proj.Roots[0].Path)
+
+	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
+	testutil.FailErr(t, "tool context", err)
+	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
+	return app, proj, tc
+}
+
+// A look at the host's records reads one state of them. So a reader of such a
+// relation sees none of what is written after that state was opened, here the
+// loss of everything that the relations hold.
+func TestWatchedHostRecordsAreReadFromOneState(t *testing.T) {
+	var reads tableReads
+	app, proj, tc := newWatchedApp(t, &reads)
+	var relations []recordrelations.Relation
+	tables := map[string]bool{}
+	for _, relation := range subscribableRelations() {
+		if slices.ContainsFunc(relation.Watch.RevisionInputs, func(input recordrelations.WatchRevisionInput) bool {
+			return input.Contract != recordrelations.WatchContractTransactional
+		}) {
+			continue
+		}
+		relations = append(relations, relation)
+		for _, input := range relation.Watch.RevisionInputs {
+			tables[input.Table] = true
+		}
+	}
+	read := func(ctx context.Context, relation recordrelations.Relation) any {
+		t.Helper()
+		readers := tc.Host.RecordReaders
+		if relation.Database != recordrelations.RecordsDatabase {
+			readers = tc.Host.RootRecordReaders(proj.Roots[0].ID, "")
+		}
+		rows, _, err := readers.ReadRows(ctx, relation.Name, recordrelations.Request{})
+		testutil.FailErr(t, "read "+string(relation.Name), err)
+		return rows
+	}
+	state, end, err := app.DB.ReadingOneState(t.Context())
+	testutil.FailErr(t, "open one state", err)
+	defer end()
+	before := map[recordrelations.Name]any{}
+	for _, relation := range relations {
+		before[relation.Name] = read(state, relation)
+	}
+	loseTables(t, app, tables)
+	for _, relation := range relations {
+		if now := reflect.ValueOf(read(t.Context(), relation)); now.Len() != 0 {
+			t.Errorf("%s: %d rows are left, so a read of the later state would not show", relation.Name, now.Len())
+		}
+		if after := read(state, relation); !reflect.DeepEqual(after, before[relation.Name]) {
+			t.Errorf("%s: read %+v from the state that held %+v", relation.Name, after, before[relation.Name])
+		}
+	}
+}
+
+// loseTables empties the tables, whatever refers to them or guards them.
+func loseTables(t *testing.T, app *ServeApp, tables map[string]bool) {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := app.DB.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'trigger'`)
+	testutil.FailErr(t, "list triggers", err)
+	statements := []string{`PRAGMA foreign_keys = OFF`}
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "read a trigger", rows.Scan(&name))
+		statements = append(statements, `DROP TRIGGER "`+name+`"`)
+	}
+	testutil.FailErr(t, "read triggers", errors.Join(rows.Err(), rows.Close()))
+	for table := range tables {
+		statements = append(statements, `DELETE FROM "`+table+`"`)
+	}
+	for _, statement := range statements {
+		_, err := app.DB.ExecContext(ctx, statement)
+		testutil.FailErr(t, statement, err)
 	}
 }
 

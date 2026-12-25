@@ -69,7 +69,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 			b.sessions.Manager.Verification.Evidence.SetWatchMatches(watchStore)
 		}
 	}
-	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions, b.server.Coordinator.CoordinatorLoop())
+	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions)
 	if watchStore != nil {
 		if b.execution.Host != nil && b.execution.Host.Commands != nil {
 			b.execution.Host.Commands.SetDerivedWatches(derivedCommandWatchAdapter{store: watchStore})
@@ -173,9 +173,10 @@ func newCoordinatorWatchStore(
 }
 
 // ambientWakeGate admits the turns that watches start, with and without a
-// workflow.
-func ambientWakeGate(mgr *session.Host, coordLoop *loopwake.LoopEngine) watch.AmbientWakeGate {
+// workflow. firesOwed reports whether a watched query owes the session a turn.
+func ambientWakeGate(mgr *session.Host, coordLoop *loopwake.LoopEngine, firesOwed func(ctx context.Context, sessionID string) (bool, error)) watch.AmbientWakeGate {
 	return watch.AmbientWakeGate{
+		QueryFires:      firesOwed,
 		SessionEligible: mgr.Submissions.AmbientWakeEligible,
 		WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
 		DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
@@ -191,7 +192,6 @@ func wireCoordinatorWatchDelivery(
 	watchStore *watch.Store,
 	database *db.Store,
 	sessRuntime *sessions.Runtime,
-	coordLoop *loopwake.LoopEngine,
 ) {
 	if watchStore == nil || database == nil || sessRuntime == nil || sessRuntime.Manager == nil {
 		return
@@ -210,9 +210,6 @@ func wireCoordinatorWatchDelivery(
 			return jobID
 		},
 	})
-	if coordLoop != nil {
-		watchStore.SetAmbientWakeGate(ambientWakeGate(mgr, coordLoop))
-	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
 		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
