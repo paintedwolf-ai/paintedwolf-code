@@ -587,10 +587,16 @@ func TestARecoveryTheStoreRefusedIsFinishedByThePass(t *testing.T) {
 // Receipts that cannot be read are asked for again, and only a pass ends the wait
 // without them. A command completed or was interrupted only if they say so.
 func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
-	for state, outcome := range map[api.CommandProgramState]awaitstore.Outcome{
+	outcomes := map[api.CommandProgramState]awaitstore.Outcome{
 		api.CommandProgramStateCompleted: awaitstore.OutcomeCompleted, api.CommandProgramStateFailed: awaitstore.OutcomeCompleted,
-		api.CommandProgramStateInterrupted: awaitstore.OutcomeInterrupted, api.CommandProgramStateRunning: awaitstore.OutcomeUnavailable,
-	} {
+		api.CommandProgramStateRejected: awaitstore.OutcomeCompleted, api.CommandProgramStateInterrupted: awaitstore.OutcomeInterrupted,
+		api.CommandProgramStateRunning: awaitstore.OutcomeUnavailable, api.CommandProgramStateWaiting: awaitstore.OutcomeUnavailable,
+	}
+	for _, state := range api.AllCommandProgramStateValues() {
+		outcome, ok := outcomes[state]
+		if !ok {
+			t.Fatalf("how a lost command in state %q ends has no case here", state)
+		}
 		// The restart reads, then what happens elsewhere, then the first pass.
 		for unread := range 4 {
 			for _, published := range []bool{true, false} {
