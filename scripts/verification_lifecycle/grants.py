@@ -8,7 +8,11 @@ def minimum(candidate):
 
 def grant(candidate, records, capacity):
     """Return the demand to check. Below the floor, full demand keeps the stage waiting."""
-    free = capacity - sum(entry["workers"] for entry in records if entry["state"] == "running")
+    present = {entry.get("ticket") for entry in records if entry.get("ticket")}
+    used = sum(entry["workers"] for entry in records
+               if entry["state"] == "running"
+               and (not entry.get("parent_ticket") or entry["parent_ticket"] not in present))
+    free = capacity - used
     return min(free, candidate["workers"]) if free >= minimum(candidate) else candidate["workers"]
 
 

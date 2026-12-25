@@ -6,55 +6,93 @@ import os
 from pathlib import Path
 import time
 
+from verification_lifecycle.admission import batch_limit, host_memory_mib
+from verification_lifecycle.grants import minimum
+from verification_lifecycle.thinmint import scheduler_revision
 from verification_plan import stage_key
 from verification_resources import capacity
 
 
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
-          "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers")
+          "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
+          "requested_max", "effective_min", "parent_ticket", "scheduler_revision", "lock_source",
+          "blocked_on", "stage_id")
 
 
 def project(entry):
     """Omit the invoking environment, absolute source paths, command lines and process data."""
     row = {key: entry[key] for key in FIELDS if key in entry}
+    if type(row.get("workers")) is int and row["workers"] > 0:
+        row.setdefault("requested_max", row["workers"])
+        row.setdefault("effective_min", minimum(row))
     if entry.get("kind") == "request":
-        row["admissions"] = [{key: spec[key] for key in FIELDS if key in spec}
-                             for spec in entry.get("admissions", [])]
+        admissions = []
+        for spec in entry.get("admissions", []):
+            projected = {key: spec[key] for key in FIELDS if key in spec}
+            if type(projected.get("workers")) is int and projected["workers"] > 0:
+                projected.setdefault("requested_max", projected["workers"])
+                projected.setdefault("effective_min", minimum(projected))
+            admissions.append(projected)
+        row["admissions"] = admissions
         row["stages"] = [stage["name"] for stage in entry["plan"]["stages"]]
         row["go"] = [{"name": stage["name"], "key": stage_key(stage), "packages": stage["packages"]}
                      for stage in entry["plan"]["stages"] if stage["kind"] == "go"]
     return row
 
 
-def observations(root, seconds):
+def project_assignment(entry):
+    """Record only the assigned batch ticket, omitting any local directory path."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("ticket"), str) or not entry["ticket"]:
+        raise ValueError("invalid assignment record")
+    return {"ticket": entry["ticket"]}
+
+
+def _sample_pressure():
+    mem = host_memory_mib()
+    if mem["available_mib"] is None and mem["total_mib"] is None:
+        return None
+    return {"available_memory_mib": mem["available_mib"], "memory_total_mib": mem["total_mib"]}
+
+
+def observations(root, seconds, *, include_pressure=False):
     """Publish an initial snapshot, changes and a final boundary, including any paused intervals."""
-    until = time.monotonic() + seconds
+    start_mono = time.monotonic()
+    until = start_mono + seconds
     previous = {}
     stamps = {}
     first = True
     while True:
         current = {}
         for path in root.glob("*"):
-            if path.suffix not in {".lease", ".resource"} or path.is_symlink():
+            is_assignment = path.name.endswith(".batch.json")
+            if (path.suffix not in {".lease", ".resource"} and not is_assignment) or path.is_symlink():
                 continue
             key = path.name
             try:
                 stamp = path.stat().st_mtime_ns
                 if stamp != stamps.get(key):
-                    current[key] = project(json.loads(path.read_bytes()))
+                    raw = json.loads(path.read_bytes())
+                    current[key] = project_assignment(raw) if is_assignment else project(raw)
                     stamps[key] = stamp
                 elif key in previous:
                     current[key] = previous[key]
-            except (FileNotFoundError, json.JSONDecodeError):
+            except (FileNotFoundError, json.JSONDecodeError, ValueError):
                 # A writer may still be replacing the contents of a held lease.
                 if key in previous and path.exists():
                     current[key] = previous[key]
         current["paused"] = (root / "paused.json").exists()
         changes = {key: current.get(key) for key in sorted(current.keys() | previous.keys())
                    if current.get(key) != previous.get(key)}
-        remaining = until - time.monotonic()
+        now_mono = time.monotonic()
+        remaining = until - now_mono
         if first or changes or remaining <= 0:
-            yield {"at": time.time(), "changes": changes}
+            row = {"at": time.time(), "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
+                   "changes": changes}
+            if include_pressure:
+                pressure = _sample_pressure()
+                if pressure is not None:
+                    row["pressure"] = pressure
+            yield row
         if remaining <= 0:
             return
         for key in previous.keys() - current.keys():
@@ -66,8 +104,18 @@ def observations(root, seconds):
 def record(seconds):
     default = f"/tmp/test-execution-{os.getuid()}"
     root = Path(os.environ.get("PW_TEST_EXECUTION_ROOT", default))
-    print(json.dumps({"version": 1, "capacity": capacity()}), flush=True)
-    for row in observations(root, seconds):
+    cap = capacity()
+    mem = host_memory_mib()
+    header = {
+        "version": 1,
+        "capacity": cap,
+        "batch_limit": batch_limit(cap),
+        "scheduler_revision": scheduler_revision(),
+    }
+    if mem["total_mib"] is not None:
+        header["memory_total_mib"] = mem["total_mib"]
+    print(json.dumps(header), flush=True)
+    for row in observations(root, seconds, include_pressure=True):
         print(json.dumps(row, separators=(",", ":")), flush=True)
 
 
@@ -79,8 +127,11 @@ def validate(row, *, admission=False):
         value = row.get(field)
         if value is not None and (type(value) not in (float, int) or not math.isfinite(value) or value < 0):
             raise ValueError(f"invalid {field}")
-    for field in ("floor", "admitted_workers"):
-        if field in row and (type(row[field]) is not int or row[field] <= 0):
+    for field in ("floor", "admitted_workers", "requested_max", "effective_min"):
+        if field in row and row[field] is not None and (type(row[field]) is not int or row[field] <= 0):
+            raise ValueError(f"invalid {field}")
+    for field in ("parent_ticket", "scheduler_revision", "lock_source", "blocked_on", "stage_id"):
+        if field in row and row[field] is not None and not isinstance(row[field], str):
             raise ValueError(f"invalid {field}")
     for key in ("locks", "shared_locks", "members", "stages", "admissions"):
         if key in row and not isinstance(row[key], list):
@@ -104,25 +155,59 @@ def validate(row, *, admission=False):
         validate(spec, admission=True)
 
 
-def read_trace(lines):
-    """Reconstruct observed lease and reservation lifetimes from incremental snapshots."""
+def _validate_pressure(pressure):
+    if not isinstance(pressure, dict):
+        raise ValueError("expected pressure object")
+    for key, value in pressure.items():
+        if not isinstance(key, str):
+            raise ValueError("invalid pressure key")
+        if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            raise ValueError(f"invalid pressure value for {key}")
+
+
+def read_trace_full(lines):
+    """Reconstruct trace header, lease/reservation lifetimes, and recorded pressure samples."""
     from collections import defaultdict
     events = defaultdict(list)
+    pressure_samples = []
     first = last = None
-    capacity = None
+    last_mono = None
+    header = None
     for number, line in enumerate(lines, 1):
         try:
             row = json.loads(line)
             if not isinstance(row, dict):
                 raise ValueError("expected a JSON object")
             if number == 1:
-                capacity = row.get("capacity")
-                if row.get("version") != 1 or type(capacity) is not int or capacity < 1:
+                cap = row.get("capacity")
+                if row.get("version") != 1 or type(cap) is not int or cap < 1:
                     raise ValueError("invalid trace header")
+                b_limit = row.get("batch_limit")
+                if b_limit is not None and (type(b_limit) is not int or b_limit < 1):
+                    raise ValueError("invalid batch_limit")
+                mem_total = row.get("memory_total_mib")
+                if mem_total is not None and (type(mem_total) is not int or mem_total < 0):
+                    raise ValueError("invalid memory_total_mib")
+                header = {
+                    "version": 1,
+                    "capacity": cap,
+                    "batch_limit": b_limit,
+                    "memory_total_mib": mem_total,
+                    "scheduler_revision": row.get("scheduler_revision"),
+                }
                 continue
             at = row["at"]
             if type(at) not in (int, float) or not math.isfinite(at) or last is not None and at < last:
                 raise ValueError("times must be finite and nondecreasing")
+            if "monotonic_delta" in row:
+                mono = row["monotonic_delta"]
+                if (type(mono) not in (int, float) or not math.isfinite(mono) or mono < 0
+                        or (last_mono is not None and mono < last_mono)):
+                    raise ValueError("monotonic_delta must be finite and nondecreasing")
+                last_mono = mono
+            if "pressure" in row and row["pressure"] is not None:
+                _validate_pressure(row["pressure"])
+                pressure_samples.append((at, dict(row["pressure"])))
             if first is None:
                 first = at
             last = at
@@ -135,6 +220,10 @@ def read_trace(lines):
                 elif entry is None:
                     if not events.get(key) or events[key][-1][1] is None:
                         raise ValueError("end without a start")
+                elif key.endswith(".batch.json"):
+                    if (not isinstance(entry, dict) or set(entry.keys()) != {"ticket"}
+                            or not isinstance(entry.get("ticket"), str) or not entry["ticket"]):
+                        raise ValueError("invalid assignment entry")
                 else:
                     if events.get(key) and events[key][-1][1] is None:
                         raise ValueError("ticket reused after release")
@@ -148,13 +237,19 @@ def read_trace(lines):
             raise ValueError(f"trace line {number}: {error}") from error
     if first is None or first == last:
         raise ValueError("expected at least two distinct sample times")
-    return capacity, first, last, events
+    return header, first, last, events, pressure_samples
+
+
+def read_trace(lines):
+    """Reconstruct observed lease and reservation lifetimes from incremental snapshots."""
+    header, first, last, events, _ = read_trace_full(lines)
+    return header["capacity"], first, last, events
 
 
 def operations(events):
     """Include capture, queue-only blockers and workers released before a stage ends."""
     for key, rows in events.items():
-        if key == "paused":
+        if key == "paused" or key.endswith(".batch.json"):
             continue
         arrival, first = rows[0]
         if key.endswith(".lease"):

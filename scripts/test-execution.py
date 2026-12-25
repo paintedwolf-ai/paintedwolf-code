@@ -295,9 +295,11 @@ class Queue:
     def status(self):
         with self.locked():
             pause = self.root / "paused.json"
+            from verification_lifecycle.admission import independent_operations
             from verification_resources import capacity, entries
             operations = entries(self, lock_file)
-            reserved = sum(entry["workers"] for entry in operations if entry["state"] == "running")
+            reserved = sum(entry["workers"] for entry in independent_operations(operations)
+                           if entry["state"] == "running")
             return {"paused": json.loads(pause.read_text()) if pause.exists() else None, "runs": self.entries(),
                     "capacity": {"workers": capacity(), "reserved": reserved, "available": max(0, capacity() - reserved)},
                     "operations": operations}

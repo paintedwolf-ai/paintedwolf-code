@@ -15,6 +15,20 @@ from verification_lifecycle.digest import PreviewFilter, deliver, invocation_dig
 from verification_history import estimate, read_history
 from verification_plan import compatibility, outcome_exit
 from verification_resources import blocked_reason, explain_block, foreground_git_environment, order_of
+from verification_lifecycle.admission import (
+    DEFAULT_MAX_ACTIVE_BATCHES,
+    MAX_REQUESTS,
+    admission_block as _admission_block,
+    can_start_batch,
+    decide_operation,
+    decide_request,
+    effective_operation_resources,
+    host_snapshot,
+    independent_operations,
+    plan_batch_prefix,
+    request_admissions_list,
+    request_waiting_admissions,
+)
 from verification_lifecycle.grants import minimum
 from verification_health import annotate, identity, owner_identity, report
 from artifact_paths import artifact_root, run_root
@@ -29,8 +43,7 @@ from verification_lifecycle.provenance import (
 )
 
 
-MAX_REQUESTS = 32
-MAX_ACTIVE_BATCHES = 8
+MAX_ACTIVE_BATCHES = DEFAULT_MAX_ACTIVE_BATCHES
 KEEP_BATCHES = 20
 MAX_RETAINED_BYTES = 512 * 1024 * 1024
 LEASE_FD = 200
@@ -85,18 +98,16 @@ def active_members(queue, members):
 
 
 def admissions(entry):
-    return entry.get("admissions") or [entry["admission"]]
+    return request_admissions_list(entry)
 
 
 def waiting_admissions(entry):
-    return [{**spec, "ticket": entry["ticket"], "name": entry["name"], "state": "queued", "order": order_of(entry)}
-            for spec in admissions(entry)]
+    return request_waiting_admissions(entry)
 
 
 def admission_block(entry, records):
     """A request can make progress once any of its stages could start; the detail explains its first wait."""
-    details = [explain_block({**spec, "ticket": "~"}, records) for spec in waiting_admissions(entry)]
-    return None if None in details else details[0]
+    return _admission_block(entry, records)
 
 
 def admission_blocked(entry, records):
@@ -107,44 +118,68 @@ def admission_blocked(entry, records):
 def batch_prefix(entries, operations):
     """Batch membership is fixed before source capture. Invocations are admitted through their own
     reservations, which `operations` already carries."""
-    running = [e for e in entries if e["state"] == "running" and e.get("kind") == "batch"]
-    if len(running) >= MAX_ACTIVE_BATCHES:
-        return []
-    assigned = {member for entry in running for member in entry.get("members", [])}
-    requests = [e for e in entries if e.get("kind") == "request" and e["state"] != "running"
-                and e["ticket"] not in assigned]
-    older = []
-    for start, candidate in enumerate(requests):
-        if admission_blocked(candidate, [*older, *operations]) is None:
-            break
-        older.extend(waiting_admissions(candidate))
-    else:
-        return []
-    first = requests[start]
-    members = []
-    for entry in requests[start:start + MAX_REQUESTS]:
-        if entry["compatibility"] != first["compatibility"]:
-            break
-        members.append(entry)
-    return members
+    return plan_batch_prefix(entries, operations, batch_ceiling=MAX_ACTIVE_BATCHES)
+
+
+def _apply_blocker_fields(target, blocker):
+    if blocker is None:
+        return
+    for key in ("blocking_ticket", "relevant_lock", "lock_source",
+                "required_workers", "free_workers", "earlier_operation"):
+        if blocker.get(key) is not None:
+            target[key] = blocker[key]
+
+
+def _operation_scope(op, run_kinds):
+    if op.get("locks") == ["snapshot"] and op.get("name") == "Source capture":
+        return "capture"
+    kind = run_kinds.get(op.get("batch"))
+    if kind == "batch":
+        return "stage"
+    return "invocation"
 
 
 def status_details(queue):
     status = queue.status()
-    active = [entry for entry in status["runs"] if entry["state"] == "running" and entry.get("kind") == "batch"]
-    members = {member for entry in active for member in entry.get("members", [])}
-    waiting = [entry for entry in status["runs"] if entry["state"] == "queued" and entry.get("kind") == "request"
-               and entry["ticket"] not in members]
-    eligible = batch_prefix(status["runs"], status["operations"])
+    paused = bool(status["paused"])
+    snapshot = host_snapshot(status["runs"], status["operations"], paused=paused,
+                             capacity_limit=status["capacity"]["workers"],
+                             batch_ceiling=MAX_ACTIVE_BATCHES)
+    status["sampled_at"] = snapshot["sampled_at"]
+    status["sampled_monotonic"] = snapshot["sampled_monotonic"]
+    status["scheduler_revision"] = snapshot["scheduler_revision"]
+    status["capacity"].update(
+        reserved=snapshot["reserved_workers"],
+        available=snapshot["available_workers"],
+        memory_total_mib=snapshot["memory_total_mib"],
+        available_memory_mib=snapshot["available_memory_mib"],
+        active_batches=snapshot["active_batches"],
+        batch_limit=snapshot["batch_limit"],
+    )
+    status["backlog"] = {
+        "queued_requests": snapshot["queued_requests"],
+        "queued_stages": snapshot["queued_stages"],
+        "active_batches": snapshot["active_batches"],
+        "batch_limit": snapshot["batch_limit"],
+    }
+    run_kinds = {entry["ticket"]: entry.get("kind") for entry in status["runs"]}
     reservations_by_batch = {}
     for operation in status["operations"]:
+        op_decision = decide_operation(operation, status["operations"], paused=paused, snapshot=snapshot)
+        operation.update(effective_operation_resources(operation))
+        operation["scope"] = _operation_scope(operation, run_kinds)
+        operation["admission_state"] = op_decision["admission_state"]
+        operation["first_blocker"] = op_decision["first_blocker"]
+        if operation.get("state") == "queued" and op_decision["first_blocker"] is not None:
+            operation["blocked_on"] = op_decision["first_blocker"]["reason"]
+            _apply_blocker_fields(operation, op_decision["first_blocker"])
         batch_ticket = operation.get("batch")
         if batch_ticket is not None:
             reservations_by_batch.setdefault(batch_ticket, []).append(operation)
-    label = lambda entry: f"{entry['name']} ({entry['ticket']})"
     for entry in status["runs"]:
         entry["scheduler_revision"] = entry.get("scheduler_revision") or "unknown"
         entry_reservations = reservations_by_batch.get(entry["ticket"], [])
+        independent_res = independent_operations(entry_reservations)
         reservation = entry_reservations[0] if entry_reservations else None
         if entry_reservations:
             res_details = []
@@ -153,36 +188,38 @@ def status_details(queue):
                     "ticket": op["ticket"],
                     "name": op.get("name"),
                     "state": op.get("state"),
+                    "scope": op.get("scope"),
                     "locks": op.get("locks", []),
-                    "requested_max": op.get("requested_max", op.get("workers")),
-                    "effective_min": minimum(op),
-                    "current_grant": op.get("workers") if op.get("state") == "running" else None,
+                    "requested_max": op["requested_max"],
+                    "effective_min": op["effective_min"],
+                    "current_grant": op["current_grant"],
+                    "admission_state": op["admission_state"],
                     "blocked_on": op.get("blocked_on"),
+                    "first_blocker": op.get("first_blocker"),
                     **({"lock_source": op["lock_source"]} if op.get("lock_source") is not None else {}),
                 }
-                if op.get("state") == "queued" and not status["paused"]:
-                    block = explain_block(op, status["operations"])
-                    if block is not None:
-                        op_detail["blocked_on"] = block["reason"]
-                        for key in ("blocking_ticket", "relevant_lock", "lock_source",
-                                    "required_workers", "free_workers", "earlier_operation"):
-                            if block.get(key) is not None:
-                                op_detail[key] = block[key]
+                if op.get("state") == "queued" and not paused:
+                    _apply_blocker_fields(op_detail, op.get("first_blocker"))
                 res_details.append(op_detail)
             entry["reservations"] = res_details
-            running_ops = [op for op in entry_reservations if op.get("state") == "running"]
+            running_ops = [op for op in independent_res if op.get("state") == "running"]
             if entry.get("kind") == "batch":
-                entry["requested_max"] = sum(op.get("requested_max", op.get("workers", 0)) for op in entry_reservations)
-                entry["effective_min"] = sum(minimum(op) for op in entry_reservations)
+                entry["requested_max"] = sum(op.get("requested_max", op.get("workers", 0)) for op in independent_res)
+                entry["effective_min"] = sum(minimum(op) for op in independent_res)
                 entry["current_grant"] = (sum(op.get("workers", 0) for op in running_ops)
                                           if running_ops else None)
+                entry["admission_state"] = "capturing" if entry.get("phase") == "capture" else "running"
+                entry["first_blocker"] = next(
+                    (op.get("first_blocker") for op in independent_res
+                     if op.get("state") == "queued" and op.get("first_blocker") is not None),
+                    None,
+                )
         if reservation is not None and entry.get("kind") != "batch":
             if "label" in reservation and "label" not in entry:
                 entry["label"] = reservation["label"]
-            entry["requested_max"] = reservation.get("requested_max", reservation.get("workers"))
-            entry["effective_min"] = minimum(reservation)
-            entry["current_grant"] = (reservation.get("workers")
-                                      if reservation.get("state") == "running" else None)
+            entry["requested_max"] = reservation["requested_max"]
+            entry["effective_min"] = reservation["effective_min"]
+            entry["current_grant"] = reservation["current_grant"]
             if reservation.get("lock_source") is not None:
                 entry["lock_source"] = reservation["lock_source"]
         elif reservation is None and entry.get("admission"):
@@ -191,46 +228,53 @@ def status_details(queue):
             entry["effective_min"] = minimum(admission)
             entry["current_grant"] = admission.get("workers") if entry["state"] == "running" else None
         if entry.get("kind") == "batch":
+            entry.setdefault("admission_state", "capturing" if entry.get("phase") == "capture" else "running")
             entry["progress"] = read_optional(Path(entry["directory"]) / "progress.json")
             continue
         assigned = read_optional(queue.root / (entry["ticket"] + ".batch.json"))
+        if entry.get("kind") == "request":
+            decision = decide_request(entry, status["runs"], status["operations"], paused=paused,
+                                      snapshot=snapshot, assigned_batch=assigned)
+            entry["admission_state"] = decision["admission_state"]
+            entry["first_blocker"] = decision["first_blocker"]
+            entry["admission_decision"] = decision
+            if assigned:
+                entry.update(state="sharing", batch=assigned)
+                entry["current_grant"] = decision["current_grant"]
+                continue
+            if entry["state"] != "queued":
+                if reservation is not None and reservation.get("locks"):
+                    entry.setdefault("relevant_lock", reservation["locks"][0])
+                continue
+            blocker = decision["first_blocker"]
+            entry["blocked_on"] = blocker["reason"] if blocker is not None else None
+            _apply_blocker_fields(entry, blocker)
+            continue
         if assigned:
             entry.update(state="sharing", batch=assigned)
             continue
         if entry["state"] != "queued":
+            entry["admission_state"] = "running"
+            entry["first_blocker"] = None
             if reservation is not None and reservation.get("locks"):
                 entry.setdefault("relevant_lock", reservation["locks"][0])
             continue
-        detail = None
-        if status["paused"]:
-            reason = "paused"
-        elif entry.get("kind") != "request":
-            if reservation is not None:
-                detail = explain_block(reservation, status["operations"])
-                reason = detail["reason"] if detail is not None else reservation.get("blocked_on")
-            else:
-                reason = None
-        elif len(active) >= MAX_ACTIVE_BATCHES:
-            reason = "active batch limit"
-        elif entry not in eligible:
-            earlier = waiting[:waiting.index(entry)]
-            older = [spec for run in earlier for spec in waiting_admissions(run)]
-            detail = admission_block(entry, [*older, *status["operations"]])
-            reason = detail["reason"] if detail is not None else None
-            if reason is None and earlier:
-                reason = "earlier request: " + label(earlier[0])
-                detail = {"reason": reason, "blocking_ticket": earlier[0]["ticket"],
-                          "earlier_operation": {"ticket": earlier[0]["ticket"], "name": earlier[0]["name"]}}
+        if paused:
+            entry["admission_state"] = "paused"
+            entry["first_blocker"] = {"kind": "paused", "reason": "paused"}
+            entry["blocked_on"] = "paused"
+        elif reservation is not None:
+            decision = decide_operation(reservation, status["operations"], paused=False, snapshot=snapshot)
+            entry["admission_state"] = decision["admission_state"]
+            entry["first_blocker"] = decision["first_blocker"]
+            entry["admission_decision"] = decision
+            blocker = decision["first_blocker"]
+            entry["blocked_on"] = blocker["reason"] if blocker is not None else reservation.get("blocked_on")
+            _apply_blocker_fields(entry, blocker)
         else:
-            detail = explain_block({"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)},
-                                   status["operations"])
-            reason = detail["reason"] if detail is not None else None
-        entry["blocked_on"] = reason
-        if detail is not None:
-            for key in ("blocking_ticket", "relevant_lock", "lock_source",
-                        "required_workers", "free_workers", "earlier_operation"):
-                if detail.get(key) is not None:
-                    entry[key] = detail[key]
+            entry["admission_state"] = "admissible"
+            entry["first_blocker"] = None
+            entry["blocked_on"] = None
     return advisories.observe(queue, annotate(queue, status))
 
 
@@ -323,14 +367,12 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                     elif not paused:
                         from verification_resources import entries as reservations
                         operations = reservations(queue, lock_file)
-                        members = batch_prefix(entries, operations)
-                        if members and members[0]["ticket"] == lease.entry["ticket"]:
-                            capture = {"ticket": "~", "locks": ["snapshot"], "workers": 1,
-                                       "order": order_of(members[0])}
-                            if blocked_reason(capture, operations) is None:
-                                supervisor = launch(queue, members, environment, lock_file)
-                                assignment = read_json(assignment_path)
-                                entries = queue.entries()
+                        members = can_start_batch(entries, operations, lease.entry["ticket"],
+                                                  paused=paused, batch_ceiling=MAX_ACTIVE_BATCHES)
+                        if members:
+                            supervisor = launch(queue, members, environment, lock_file)
+                            assignment = read_json(assignment_path)
+                            entries = queue.entries()
                 if assignment:
                     directory = Path(assignment["directory"])
                     if log is None:

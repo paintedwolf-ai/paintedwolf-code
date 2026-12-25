@@ -264,8 +264,9 @@ def expected_end(entry, now):
     return end if end > now else None
 
 
-def shadow_start(waiter, running, now):
+def shadow_start(waiter, running, now, *, capacity_limit=None):
     """The earliest time the running work lets `waiter` start, or None when that cannot be predicted."""
+    limit = capacity() if capacity_limit is None else capacity_limit
     start = now
     for entry in running:
         if resource_conflict(waiter, entry):
@@ -273,7 +274,7 @@ def shadow_start(waiter, running, now):
             if end is None:
                 return None
             start = max(start, end)
-    free = capacity() - sum(entry["workers"] for entry in running)
+    free = limit - sum(entry["workers"] for entry in running)
     if free >= minimum(waiter):
         return start
     for entry in sorted(running, key=lambda item: expected_end(item, now) or float("inf")):
@@ -321,38 +322,45 @@ def _entry_lock_source(entry):
     return lock_source(entry.get("name", ""), entry)
 
 
-def explain_block(candidate, records, now=None):
+def explain_block(candidate, records, now=None, *, capacity_limit=None):
     """Structured admission check shared by execution and status. Returns None when admissible."""
     now = time.time() if now is None else now
-    candidate = allocated(candidate, records, capacity())
-    running = [entry for entry in records if entry["state"] == "running"]
+    limit = capacity() if capacity_limit is None else capacity_limit
+    present = {entry.get("ticket") for entry in records if entry.get("ticket")}
+    independent = [entry for entry in records
+                   if not entry.get("parent_ticket") or entry["parent_ticket"] not in present]
+    candidate = allocated(candidate, independent, limit)
+    running = [entry for entry in independent if entry["state"] == "running"]
     used = sum(entry["workers"] for entry in running)
-    free = max(0, capacity() - used)
+    free = max(0, limit - used)
     for entry in running:
         if resource_conflict(candidate, entry):
             return {
+                "kind": "lock",
                 "reason": f"resource held by {entry['name']} ({entry['ticket']})",
                 "blocking_ticket": entry["ticket"],
                 "relevant_lock": _conflict_lock(candidate, entry),
                 "lock_source": _entry_lock_source(entry),
             }
-    if used + candidate["workers"] > capacity():
+    if used + candidate["workers"] > limit:
         return {
+            "kind": "capacity",
             "reason": "worker capacity",
             "required_workers": candidate["workers"],
             "free_workers": free,
         }
     estimate = candidate.get("estimate")
-    for entry in sorted(records, key=lambda item: (order_of(item), item["ticket"])):
+    for entry in sorted(independent, key=lambda item: (order_of(item), item["ticket"])):
         if entry["state"] != "queued" or not precedes(entry, candidate):
             continue
         # Running work the waiter conflicts with must finish before it starts, freeing those workers.
         beside = sum(other["workers"] for other in running if not resource_conflict(entry, other))
-        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > capacity()):
+        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > limit):
             continue
-        start = shadow_start(entry, running, now)
+        start = shadow_start(entry, running, now, capacity_limit=limit)
         if estimate is None or start is None or now + estimate > start:
             detail = {
+                "kind": "earlier_operation",
                 "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
                 "blocking_ticket": entry["ticket"],
                 "earlier_operation": {"ticket": entry["ticket"], "name": entry["name"]},
@@ -369,10 +377,10 @@ def explain_block(candidate, records, now=None):
     return None
 
 
-def blocked_reason(candidate, records, now=None):
+def blocked_reason(candidate, records, now=None, *, capacity_limit=None):
     """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
     estimated completion falls before that waiter could start anyway."""
-    detail = explain_block(candidate, records, now)
+    detail = explain_block(candidate, records, now, capacity_limit=capacity_limit)
     return detail["reason"] if detail is not None else None
 
 
@@ -392,8 +400,9 @@ class Reservation:
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
         if flexible and "floor" in spec:
             self.entry["floor"] = spec["floor"]
+        self.entry["effective_min"] = minimum(self.entry)
         if metadata:
-            for key in ("label", "scheduler_revision", "lock_source"):
+            for key in ("label", "scheduler_revision", "lock_source", "parent_ticket"):
                 if metadata.get(key) is not None:
                     self.entry[key] = metadata[key]
         self.path = queue.root / (self.entry["ticket"] + ".resource")
