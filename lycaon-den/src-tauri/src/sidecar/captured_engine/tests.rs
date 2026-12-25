@@ -59,11 +59,11 @@ fn package(root: &Path, running: &Path) -> RetainedEngine {
 }
 
 fn refusal(engine: &RetainedEngine) -> Option<AdmissionError> {
-    engine.command().err()
+    engine.command().err().map(|refused| refused.kind)
 }
 
-const REINSTALL: Option<AdmissionError> = Some(AdmissionError::Package(Refusal::Unverifiable));
-const RESTART: Option<AdmissionError> = Some(AdmissionError::Package(Refusal::Replaced));
+const REINSTALL: Option<AdmissionError> = Some(AdmissionError::Package(PackageRefusal::Unverifiable));
+const RESTART: Option<AdmissionError> = Some(AdmissionError::Package(PackageRefusal::Replaced));
 
 #[test]
 fn every_manifest_size_the_package_may_have_is_admitted() {
@@ -155,9 +155,19 @@ fn an_engine_changed_after_its_check_is_refused() {
 }
 
 async fn answer(engine: &RetainedEngine, argument: &str) -> String {
-    let output = engine.command().unwrap().arg(argument).output().await.unwrap();
+    let output = engine.command().unwrap().command.arg(argument).output().await.unwrap();
     assert!(output.status.success(), "{}: {}", output.status, String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn a_handed_out_engine_starts_after_it_is_no_longer_retained() {
+    let (root, running) = fixture_with_engine(build_descriptor_program);
+    let engine = package(&root, &running);
+    let mut handed_out = engine.command().unwrap();
+    drop(engine);
+    let output = handed_out.command.arg("held").output().await.unwrap();
+    assert_eq!(output.stdout, b"held\n");
 }
 
 #[tokio::test]

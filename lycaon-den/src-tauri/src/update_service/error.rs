@@ -12,6 +12,7 @@ pub enum UpdateErrorCode {
     CandidateMissing,
     CandidateChanged,
     PackageManaged,
+    UnpackagedInstallation,
     InstallSourceUnavailable,
     PackageOwnershipUnknown,
     DesktopRestartRequired,

@@ -1,12 +1,12 @@
 //! Auxiliary children execute a retained engine from the running desktop generation.
-use super::installation::Refusal;
+use super::installation::{record_refusal, PackageRefusal, Refused};
 use super::manifest::{Executable, Manifest};
 use crate::installation_mode::InstallationMode;
 use std::fs::{File, Metadata};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const ENGINE: &str = "bin/pw";
 
@@ -14,7 +14,7 @@ static RETAINED: OnceLock<Option<RetainedEngine>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdmissionError {
-    Package(Refusal),
+    Package(PackageRefusal),
     NixGeneration,
     UnqualifiedInstallation,
 }
@@ -29,19 +29,27 @@ struct RetainedEngine {
     state: Mutex<State>,
 }
 
-struct State {
-    opened: Option<InstalledFiles>,
-    verified: Option<VerifiedEngine>,
+enum State {
+    Opened(InstalledFiles),
+    Verified(VerifiedEngine),
+    /// Nothing is retained, with the reason.
+    Lost(String),
+}
+
+/// Keep this value alive through spawn: the command names the open file by its number.
+pub(crate) struct EngineCommand {
+    pub(crate) command: tokio::process::Command,
+    _image: Arc<File>,
 }
 
 struct InstalledFiles {
     manifest: File,
     running: File,
-    engine: File,
+    engine: Arc<File>,
 }
 
 struct VerifiedEngine {
-    file: File,
+    file: Arc<File>,
     expected: Executable,
     stamp: Stamp,
 }
@@ -54,12 +62,16 @@ pub(super) fn setup() {
 }
 
 /// Reads and hashes the installation the first time, so it belongs on a blocking thread.
-pub(crate) fn command() -> Result<tokio::process::Command, AdmissionError> {
+pub(crate) fn command() -> Result<EngineCommand, AdmissionError> {
     RETAINED
         .get()
         .and_then(Option::as_ref)
         .ok_or(AdmissionError::UnqualifiedInstallation)?
         .command()
+        .map_err(|refused| {
+            record_refusal(&refused.cause);
+            refused.kind
+        })
 }
 
 impl RetainedEngine {
@@ -73,43 +85,39 @@ impl RetainedEngine {
     }
 
     fn open_at(root: &Path, running: &Path, owner: Option<u32>) -> Self {
-        let opened = InstalledFiles::open(root, running)
-            .inspect_err(|cause| eprintln!("Installed engine not retained: {cause}"))
-            .ok();
+        let state = InstalledFiles::open(root, running).map_or_else(State::Lost, State::Opened);
         Self {
             root: root.to_path_buf(),
             running: running.to_path_buf(),
             owner,
-            state: Mutex::new(State { opened, verified: None }),
+            state: Mutex::new(state),
         }
     }
 
     /// Only a verified engine is kept. After a refusal the installation is read again.
-    fn command(&self) -> Result<tokio::process::Command, AdmissionError> {
+    fn command(&self) -> Result<EngineCommand, Refused<AdmissionError>> {
         let mut state = self.state.lock().unwrap();
-        if let Some(engine) = &mut state.verified {
-            match engine.recheck() {
+        let retained = match &mut *state {
+            State::Verified(engine) => match engine.recheck() {
                 Ok(()) => return Ok(engine.command()),
-                Err(cause) => eprintln!("Retained engine refused: {cause}"),
-            }
-            state.verified = None;
-        }
-        let retained = match &state.opened {
-            Some(files) => files.verify(&self.root, self.owner),
-            None => Err("not opened at start".into()),
+                Err(cause) => {
+                    *state = State::Lost(cause.clone());
+                    Err(cause)
+                }
+            },
+            State::Opened(files) => files.verify(&self.root, self.owner),
+            State::Lost(cause) => Err(cause.clone()),
         };
-        let engine = retained
-            .or_else(|cause| {
-                eprintln!("Retained engine refused: {cause}");
-                InstalledFiles::open(&self.root, &self.running)?.verify(&self.root, self.owner)
-            })
-            .map_err(|cause| {
-                eprintln!("Installed engine refused: {cause}");
-                self.refusal()
-            })?;
+        let engine = retained.or_else(|retained| {
+            InstalledFiles::open(&self.root, &self.running)
+                .and_then(|files| files.verify(&self.root, self.owner))
+                .map_err(|installed| Refused {
+                    kind: self.refusal(),
+                    cause: format!("{installed}; retained: {retained}"),
+                })
+        })?;
         let command = engine.command();
-        state.opened = None;
-        state.verified = Some(engine);
+        *state = State::Verified(engine);
         Ok(command)
     }
 
@@ -118,8 +126,8 @@ impl RetainedEngine {
             return AdmissionError::NixGeneration;
         }
         AdmissionError::Package(match File::open(&self.running) {
-            Ok(running) => Refusal::now(&self.root, &running),
-            Err(_) => Refusal::Unverifiable,
+            Ok(running) => PackageRefusal::now(&self.root, &running),
+            Err(_) => PackageRefusal::Unverifiable,
         })
     }
 }
@@ -132,7 +140,7 @@ impl InstalledFiles {
         Ok(Self {
             manifest: open(&root.join("manifest.json"))?,
             running: open(running)?,
-            engine: open(&root.join(ENGINE))?,
+            engine: Arc::new(open(&root.join(ENGINE))?),
         })
     }
 
@@ -150,8 +158,7 @@ impl InstalledFiles {
         let manifest = Manifest::from_file(&self.manifest, root)?;
         manifest.verify_running(&self.running)?;
         let expected = manifest.verify(&root.join(ENGINE), &self.engine)?.clone();
-        let file = self.engine.try_clone().map_err(|error| error.to_string())?;
-        VerifiedEngine { file, expected, stamp: Stamp::of(&engine) }.settled()
+        VerifiedEngine { file: self.engine.clone(), expected, stamp: Stamp::of(&engine) }.settled()
     }
 }
 
@@ -178,8 +185,11 @@ impl VerifiedEngine {
     }
 
     /// The kernel resolves the retained descriptor before closing it during ELF exec.
-    fn command(&self) -> tokio::process::Command {
-        tokio::process::Command::new(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
+    fn command(&self) -> EngineCommand {
+        EngineCommand {
+            command: tokio::process::Command::new(format!("/proc/self/fd/{}", self.file.as_raw_fd())),
+            _image: self.file.clone(),
+        }
     }
 }
 

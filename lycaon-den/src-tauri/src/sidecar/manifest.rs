@@ -290,6 +290,12 @@ impl Executable {
     }
 }
 
+/// One byte more than the limit admits.
+#[cfg(test)]
+pub(crate) fn oversized() -> Vec<u8> {
+    vec![b' '; LIMITS.max_bytes as usize + 1]
+}
+
 /// The file list of a released package, in bytes.
 #[cfg(test)]
 const RELEASED_MANIFEST_BYTES: u64 = 6_085_686;

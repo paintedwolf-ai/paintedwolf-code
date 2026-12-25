@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { engineDown, engineState, parseEngineState, setEngineStateForTest } from "./engine-supervision.ts";
+import { INSTALLATION_STOPS, engineDown, engineState, parseEngineState, setEngineStateForTest } from "./engine-supervision.ts";
 
 const exit = { signal: 9, description: "was killed by signal 9 (SIGKILL)" };
 
@@ -16,10 +16,13 @@ describe("engine supervision state", () => {
       .toEqual({ state: "stopped", exit, failure: "another engine is already serving this store" });
   });
 
-  it("preserves the native restart requirement", () => {
-    expect(parseEngineState({ state: "stopped", exit, installation: "desktop_reinstall_required" }))
-      .toEqual({ state: "stopped", exit, installation: "desktop_reinstall_required" });
-    expect(parseEngineState({ state: "stopped", exit, installation: "yes" })).toBeNull();
+  it.each(INSTALLATION_STOPS)("keeps %s as the reason no engine can start", (installation) => {
+    expect(parseEngineState({ state: "stopped", exit, installation })).toEqual({ state: "stopped", exit, installation });
+  });
+
+  it("reports a stopped engine whose reason it does not know", () => {
+    expect(parseEngineState({ state: "stopped", exit, failure: "refused", installation: "unknown_reason" }))
+      .toEqual({ state: "stopped", exit, failure: "refused" });
   });
 
   it("refuses shapes the shell does not publish", () => {

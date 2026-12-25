@@ -280,7 +280,7 @@ where
         return Ok(info);
     }
     installation::ensure_current()
-        .map_err(installation::Refusal::start_error)?;
+        .map_err(installation::Refused::start_error)?;
     stop_sidecar_locked(state);
 
     launch_sidecar_locked(state, emit)
@@ -294,7 +294,7 @@ where
     F: Fn(StartupProgress),
 {
     installation::ensure_current()
-        .map_err(installation::Refusal::start_error)?;
+        .map_err(installation::Refused::start_error)?;
     state.cancel_start.store(false, Ordering::Release);
     state.starting.store(true, Ordering::Release);
     let _starting = StartingGuard(&state.starting);
@@ -389,7 +389,7 @@ where
         return attach_or_explain(&crate::config_dir::host_config_dir()?);
     }
     installation::ensure_current()
-        .map_err(installation::Refusal::start_error)?;
+        .map_err(installation::Refused::start_error)?;
     state.crashes.lock().unwrap().clear();
     stop_sidecar_locked(state);
     launch_sidecar_locked(state, &emit)
@@ -406,7 +406,7 @@ fn reset_credential_vault(state: &SidecarState) -> Result<(), String> {
     if child_alive(state.process.lock().unwrap().as_mut()) {
         return Err("The credential vault cannot be reset while the engine is running.".into());
     }
-    installation::ensure_current().map_err(|refusal| refusal.guidance().to_owned())?;
+    installation::ensure_current().map_err(|refused| refused.cause)?;
     let bin = resolve_lycaon_binary()?;
     let image = crate::linux_generation::capture_helper(&bin)?;
     let config_dir = crate::config_dir::host_config_dir()?;

@@ -1,6 +1,6 @@
 //! One bounded private request resolves policy for one effective destination.
 use crate::sidecar::captured_engine::{self, AdmissionError};
-use crate::sidecar::installation::Refusal;
+use crate::sidecar::installation::PackageRefusal;
 use crate::update_service::{UpdateError, UpdateErrorCode as Failure};
 use serde::{Deserialize, Serialize};
 use std::process::Stdio;
@@ -39,11 +39,10 @@ impl From<ProxyError> for UpdateError {
             return Self::new(Failure::CheckFailed, error);
         };
         match refused {
-            AdmissionError::Package(Refusal::Replaced) => Failure::DesktopRestartRequired,
-            AdmissionError::Package(Refusal::Unverifiable) => Failure::DesktopReinstallRequired,
-            AdmissionError::Package(Refusal::OwnershipUnknown(_)) => Failure::PackageOwnershipUnknown,
+            AdmissionError::Package(PackageRefusal::Replaced) => Failure::DesktopRestartRequired,
+            AdmissionError::Package(PackageRefusal::Unverifiable) => Failure::DesktopReinstallRequired,
             AdmissionError::NixGeneration => Failure::NixGenerationUnverified,
-            AdmissionError::UnqualifiedInstallation => Failure::UnsupportedInstallation,
+            AdmissionError::UnqualifiedInstallation => Failure::UnpackagedInstallation,
         }
         .into()
     }
@@ -66,15 +65,15 @@ struct Reply {
 }
 
 pub(super) async fn resolve(target: &str) -> Result<Option<String>, ProxyError> {
-    let command = tauri::async_runtime::spawn_blocking(captured_engine::command)
+    let mut engine = tauri::async_runtime::spawn_blocking(captured_engine::command)
         .await
         .map_err(|_| ProxyError::HelperUnavailable)?
         .map_err(ProxyError::Engine)?;
-    exchange(command, target).await
+    exchange(&mut engine.command, target).await
 }
 
 async fn exchange(
-    mut command: tokio::process::Command,
+    command: &mut tokio::process::Command,
     target: &str,
 ) -> Result<Option<String>, ProxyError> {
     let requested = serde_json::to_vec(&Request {

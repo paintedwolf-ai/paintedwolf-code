@@ -10,7 +10,7 @@ export const UPDATE_ERROR_MESSAGES = {
   unpackaged_installation: "This copy was not installed from a package, so no update command is available. Install the .deb or .rpm package to receive update notices.",
   package_ownership_unknown: "The app could not confirm which package owns this installation, so it shows no package update command. Wait for any package operation to finish, then check again.",
   desktop_restart_required: "The installed package changed while the app was running, so updates were not checked. Quit Painted Wolf Code, finish any package operation, then open it again.",
-  desktop_reinstall_required: "Painted Wolf Code can't verify this installation, so updates were not checked. Quit, install the current package again, then open it.",
+  desktop_reinstall_required: "Painted Wolf Code can't verify this installation, so updates were not checked. Quit, finish any package operation, then open it. If this comes back, install the current package again.",
   nix_generation_unverified: "Painted Wolf Code can't verify this Nix generation, so updates were not checked. Quit, repair the Nix store or switch to another generation, then open it.",
   install_source_unavailable: "The app could not verify how it was installed. Reinstall it using the same method, then try again.",
   preferences_unavailable: "Update preferences could not be read or saved. Check storage permissions and available space, then try again.",

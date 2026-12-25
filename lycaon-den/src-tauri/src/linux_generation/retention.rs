@@ -12,7 +12,7 @@ pub(crate) struct Retention {
 }
 
 fn unverified(cause: String) -> String {
-    eprintln!("Nix generation refused: {cause}");
+    crate::sidecar::installation::record_refusal(&cause);
     super::UNVERIFIED_GUIDANCE.into()
 }
 
