@@ -16,9 +16,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 EVENTS = {"pull_request", "merge_group", "schedule", "push"}
 # Qualification is dispatched, not scheduled, yet every release requires it.
 QUALIFICATION = "qualification.yml"
-RUNNERS = {"macos": ("darwin", "arm64"), "ubuntu-24.04-arm": ("linux", "arm64"), "ubuntu": ("linux", "amd64"),
-           "windows": ("windows", "amd64")}
-RUNNER_OS = {"darwin": "macOS", "linux": "Linux", "windows": "Windows"}
+# Go's system and architecture on each runner image, and the name GitHub gives the system there.
+RUNNERS = {"macos": ("darwin", "arm64", "macOS"), "ubuntu-24.04-arm": ("linux", "arm64", "Linux"),
+           "ubuntu": ("linux", "amd64", "Linux"), "windows": ("windows", "amd64", "Windows")}
 # A shell expansion, or an element a list literal computes; regex anchors stay literal.
 DYNAMIC = re.compile(r"\$[{(A-Za-z_]")
 # The bundled-scanner wrapper exports its variables inside the stage, after the scheduler's environment filter.
@@ -249,8 +249,8 @@ def lane_environments(workflows):
     environments = {}
     for profile in sorted(PROFILES):
         for row in matrix(profile)["include"]:
-            goos, _ = platform(row["runner"])
-            values = Values(row, {"profile": profile}, RUNNER_OS[goos], job["steps"])
+            *_, system = platform(row["runner"])
+            values = Values(row, {"profile": profile}, system, job["steps"])
             known = environments.setdefault(row["lane"], [])
             if values.runs(job) is False or values.runs(takers[0]) is False:
                 continue
@@ -268,7 +268,7 @@ def lane_runs(workflows, module, taskfile):
     runs = []
     for name, environments in lane_environments(workflows).items():
         lane = catalog()["ci"][name]
-        goos, goarch = platform(lane.get("runner", "ubuntu-24.04"))
+        goos, goarch, _ = platform(lane.get("runner", "ubuntu-24.04"))
         for target in lane["targets"]:
             cli = lane.get("arguments", []) if len(lane["targets"]) == 1 else []
             for environment in environments:
@@ -327,7 +327,8 @@ def workflow_runs(workflows, module, taskfile):
             if target is None:
                 continue
             steps = job.get("steps", [])
-            values = Values(None, {}, RUNNER_OS[target[0]], steps)
+            goos, goarch, system = target
+            values = Values(None, {}, system, steps)
             if values.runs(job) is False:
                 continue
             for step in steps:
@@ -339,5 +340,5 @@ def workflow_runs(workflows, module, taskfile):
                         environment.update(values.environment(source))
                     environment = execution_environment(environment)
                     label = f"{name} {job_name}: {step.get('name', names)}"
-                    runs += go_runs(names, cli, label, *target, environment, module, taskfile)
+                    runs += go_runs(names, cli, label, goos, goarch, environment, module, taskfile)
     return runs
