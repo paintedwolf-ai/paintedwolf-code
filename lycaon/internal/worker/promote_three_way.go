@@ -70,10 +70,10 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 		}
 	}
-	if _, ok := openPromoteText(primaryBytes); !ok {
+	if !isPromoteText(primaryBytes) {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
-	if _, ok := openPromoteText(branchBytes); !ok {
+	if !isPromoteText(branchBytes) {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
 	base, err := baselineVersion(ctx, baseline, rel)
@@ -273,9 +273,9 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	return out, nil
 }
 
-func openPromoteText(raw []byte) (string, bool) {
-	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-	return text, err == nil
+func isPromoteText(raw []byte) bool {
+	_, _, err := textfile.Decode(raw, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+	return err == nil
 }
 
 func artifactConflict(rel string) PromoteConflict {

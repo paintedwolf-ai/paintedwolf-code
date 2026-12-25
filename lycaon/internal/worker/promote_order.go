@@ -82,7 +82,7 @@ func computePathPromoteOrder(
 	if err != nil || !branchPresent {
 		return tierAPathOrder(rel, siblingIDs)
 	}
-	if _, ok := openPromoteText(branchRaw); !ok {
+	if !isPromoteText(branchRaw) {
 		return tierAPathOrder(rel, siblingIDs)
 	}
 	base, err := baselineVersion(ctx, baseline, rel)
@@ -157,7 +157,7 @@ func simulateCleanAfter(
 	if err != nil || !branchPresent {
 		return out
 	}
-	if _, ok := openPromoteText(primaryRaw); !ok {
+	if !isPromoteText(primaryRaw) {
 		return out
 	}
 	simulated := checkpoint.FileVersion{Exists: true, Body: primaryRaw}
