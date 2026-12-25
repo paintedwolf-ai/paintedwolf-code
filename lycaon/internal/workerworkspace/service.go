@@ -139,8 +139,8 @@ type Service struct {
 	restores        map[string]*restoreFlight
 	restoreJoinHook func()
 
-	treeErrMu   sync.Mutex
-	treeReadErr map[string]string
+	treeErrMu      sync.Mutex
+	treeReadFailed map[string]bool
 }
 
 type restoreFlight struct {
@@ -581,21 +581,20 @@ func (s *Service) ComputeChangeMarks(ctx context.Context, branchRoot string, roo
 }
 
 func (s *Service) logBranchTreeReadErr(branchRoot string, err error) {
-	msg := err.Error()
 	s.treeErrMu.Lock()
-	if s.treeReadErr == nil {
-		s.treeReadErr = make(map[string]string)
+	if s.treeReadFailed == nil {
+		s.treeReadFailed = make(map[string]bool)
 	}
-	prev := s.treeReadErr[branchRoot]
-	s.treeReadErr[branchRoot] = msg
+	alreadyFailed := s.treeReadFailed[branchRoot]
+	s.treeReadFailed[branchRoot] = true
 	s.treeErrMu.Unlock()
-	if prev != msg {
+	if !alreadyFailed {
 		slog.Warn("worker branch tree could not be read", "component", "workerworkspace", "branch_root", branchRoot, "error", err)
 	}
 }
 
 func (s *Service) clearBranchTreeReadErr(branchRoot string) {
 	s.treeErrMu.Lock()
-	delete(s.treeReadErr, branchRoot)
+	delete(s.treeReadFailed, branchRoot)
 	s.treeErrMu.Unlock()
 }

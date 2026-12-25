@@ -65,7 +65,7 @@ func TestBranchRootScopeAcrossRemovalAndEviction(t *testing.T) {
 					})
 					t.Cleanup(mgr.GiveUpBranchRoot)
 
-					binding, err := mgr.CreateWorkerWorkspaceMultiRoot(t.Context(), sources, "job-scope")
+					binding, _, err := mgr.CreateWorkerBranch(t.Context(), sources, sources[0].ID, "job-scope")
 					testutil.FailErr(t, "create branch", err)
 
 					var extraPath string

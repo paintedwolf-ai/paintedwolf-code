@@ -864,6 +864,7 @@ func TestRepeatedStopNeverHitsLaterRound(t *testing.T) {
 
 	// Settle job-a as canceled and start job-b.
 	f.settle(t, "job-a", "canceled", "")
+	f.jobs["job-a"].Status = api.WorkerStatusCanceled
 	f.job(t, "job-b", api.WorkerStatusRunning, "")
 	_, err = f.records.AdmitRound(t.Context(), f.coord, op("admit-b"), f.workerID, workerrecords.RoundSpec{
 		JobID: "job-b", ExecutionTarget: "local",
