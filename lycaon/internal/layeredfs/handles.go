@@ -276,7 +276,7 @@ func openMutableTarget(c *Core, targetPath QualifiedPath, flags OpenFlags, mode 
 		return 0, EntryAttr{}, err
 	}
 
-	if flags&OpenTruncate != 0 && node.size > 0 {
+	if flags&OpenTruncate != 0 && (node.size > 0 || node.mode&(os.ModeSetuid|os.ModeSetgid) != 0) {
 		if tErr := wf.Truncate(0); tErr != nil {
 			_ = wf.Close()
 			return 0, EntryAttr{}, tErr

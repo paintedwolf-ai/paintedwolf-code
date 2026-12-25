@@ -71,3 +71,43 @@ func TestNewContentLosesSetuidAndSetgid(t *testing.T) {
 		})
 	}
 }
+
+func TestStrippedSetuidAndSetgidSurviveResumeAndEmptyTruncate(t *testing.T) {
+	granted := os.ModeSetuid | os.ModeSetgid
+	mode := 0o755 | granted | os.ModeSticky
+	want := mode &^ granted
+
+	t.Run("write handle then resume", func(t *testing.T) {
+		f := newLogFixture(t, map[string]string{"run.sh": "old content"})
+		c := f.open(t)
+		_, err := c.SetAttr(rp("run.sh"), SetAttrRequest{Mode: &mode})
+		testutil.FailErr(t, "set mode", err)
+		handle, _, err := c.Open(rp("run.sh"), OpenReadWrite, 0)
+		testutil.FailErr(t, "open", err)
+		_, err = c.WriteHandle(handle, []byte("new content"), 0)
+		testutil.FailErr(t, "write", err)
+		testutil.FailErr(t, "close", c.CloseHandle(handle))
+
+		resumed, _, err := Resume(f.config())
+		testutil.FailErr(t, "resume", err)
+		attr, err := resumed.Lstat(rp("run.sh"))
+		testutil.FailErr(t, "lstat after resume", err)
+		if attr.Mode != want {
+			t.Fatalf("mode after resume = %v, want %v", attr.Mode, want)
+		}
+	})
+
+	t.Run("open truncate on empty file", func(t *testing.T) {
+		c, _ := newIdentityCore(t, map[string]string{"empty.sh": ""})
+		_, err := c.SetAttr(rp("empty.sh"), SetAttrRequest{Mode: &mode})
+		testutil.FailErr(t, "set mode", err)
+		handle, _, err := c.Open(rp("empty.sh"), OpenWriteOnly|OpenTruncate, 0)
+		testutil.FailErr(t, "open truncate", err)
+		testutil.FailErr(t, "close", c.CloseHandle(handle))
+		attr, err := c.Lstat(rp("empty.sh"))
+		testutil.FailErr(t, "lstat", err)
+		if attr.Mode != want {
+			t.Fatalf("mode after empty open-truncate = %v, want %v", attr.Mode, want)
+		}
+	})
+}

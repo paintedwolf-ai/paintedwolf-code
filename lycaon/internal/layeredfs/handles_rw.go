@@ -126,7 +126,10 @@ func writeHandleAdmitted(c *Core, hid HandleID, data []byte, offset int64) (int,
 func contentWrittenLocked(c *Core, node *privateNode, size int64) {
 	now := time.Now()
 	node.size, node.mtime, node.ctime = size, now, now
-	node.mode &^= os.ModeSetuid | os.ModeSetgid
+	if stripped := node.mode &^ (os.ModeSetuid | os.ModeSetgid); stripped != node.mode {
+		node.mode = stripped
+		c.state.noteNode(node.id)
+	}
 	node.flags.contentChanged = true
 	if node.flags.backingPath != "" {
 		markDirtyBackingFileLocked(c, node.flags.backingPath)

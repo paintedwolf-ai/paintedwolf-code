@@ -289,6 +289,7 @@ func (s *viewState) settleResumed(workDir string) error {
 		// Every recorded change sets ctime, so a backing file written later is newer than it.
 		if info.Size() != n.size || info.ModTime().After(n.ctime) {
 			n.size, n.mtime, n.ctime, n.flags.contentChanged = info.Size(), info.ModTime(), info.ModTime(), true
+			n.mode &^= os.ModeSetuid | os.ModeSetgid
 		}
 		s.markDirtyBackingFile(n.flags.backingPath)
 	}
