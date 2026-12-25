@@ -127,11 +127,6 @@ func (b *Detections) Load(configDir string, protections *securityoverlay.DeviceF
 	if semanticsErr != nil {
 		slog.Warn("detection action semantics unavailable", "error", semanticsErr)
 	}
-	if semantics != nil {
-		for _, warning := range semantics.Warnings {
-			slog.Warn("detection action semantics warning", "warning", warning)
-		}
-	}
 	b.semantics, b.projects = semantics, projects
 	authority.SetDetectionSource(b.GateSource)
 	authority.SetEgressDetectionSource(egressDetectionAdapter{source: b.EgressSource})
