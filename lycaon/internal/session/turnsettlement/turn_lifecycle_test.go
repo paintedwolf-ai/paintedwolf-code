@@ -3,7 +3,9 @@ package turnsettlement
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -40,7 +42,7 @@ type stubWorkflowPolicy struct{}
 func (stubWorkflowPolicy) AssertSessionCompletion(context.Context, string) error {
 	return errors.New("workflow incomplete")
 }
-func (stubWorkflowPolicy) CurrentPhase(context.Context, string) string { return "plan" }
+func (stubWorkflowPolicy) CurrentPhase(context.Context, string) (string, error) { return "plan", nil }
 
 // idleWorkersRuntime builds a coordinator runtime whose parent reading reports
 // no outstanding workers.
@@ -118,6 +120,33 @@ func TestSettlingIdleReleasesTheSessionsWaitsFromTheTurnClock(t *testing.T) {
 		if progress.Clock(sess.ID).Running() {
 			t.Fatalf("done edge %v: the clock outlived the settled turn", doneEdge)
 		}
+	}
+}
+
+type phaseReading struct {
+	stubWorkflowPolicy
+	phase string
+	err   error
+}
+
+func (p phaseReading) CurrentPhase(context.Context, string) (string, error) { return p.phase, p.err }
+
+// Only a session known to have no active workflow phase loses its timer.
+func TestTimerBackstopIsDroppedOnlyWithoutAnActivePhase(t *testing.T) {
+	for _, reading := range []phaseReading{{}, {phase: "plan"}, {err: errors.New("run unreadable")}} {
+		rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+		svc := New(storetest.New(t, "proj-1").Sessions, stubGate{}, &promptstate.MutexRegistry{}, nil, nil, &batchcontrol.Service{})
+		svc.SetRuntime(rt)
+		svc.SetWorkflow(&WorkflowDomains{Policy: reading})
+		waits := rt.CoordinatorLoop().Waits
+		waits.EnterSleep(t.Context(), "waiting", time.Now().UTC().Add(time.Hour), "test",
+			[]loopwake.WaitTrigger{loopwake.WaitTriggerTimer}, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+		svc.DisarmInactiveWorkflow(t.Context(), "waiting")
+		dropped := !slices.Contains(waits.Triggers("waiting"), loopwake.WaitTriggerTimer)
+		if inactive := reading.phase == "" && reading.err == nil; dropped != inactive {
+			t.Errorf("timer dropped = %v with phase %q, %v", dropped, reading.phase, reading.err)
+		}
+		waits.StopSleepTimers()
 	}
 }
 

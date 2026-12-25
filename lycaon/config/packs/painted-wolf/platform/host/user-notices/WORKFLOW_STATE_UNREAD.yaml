@@ -1,0 +1,10 @@
+surfaces: [closeout_blocked]
+notification: { tier: non_catastrophic, scope: session }
+title: Could not read the workflow
+message: >-
+  Painted Wolf Code paused this turn because it could not read the session's
+  workflow state. The next message or update continues the work.
+suggested_action: Send a message to continue now.
+scenarios:
+  - id: default
+    vars: {}

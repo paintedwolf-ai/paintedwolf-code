@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,6 @@ type HostObligationHold struct {
 }
 
 // HostObligationHolds returns the active run's unsettled host obligations.
-// Callers leave turns enabled on read errors so the session can report failures.
 func (m *Obligations) HostObligationHolds(ctx context.Context, sessionID string) ([]HostObligationHold, error) {
 	if m == nil || m.Runs == nil {
 		return nil, nil
@@ -34,9 +34,9 @@ func (m *Obligations) HostObligationHolds(ctx context.Context, sessionID string)
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return nil, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
 	}
 	if !def.MayHostHold() {
 		return nil, nil
@@ -85,10 +85,7 @@ func (m *Obligations) HostObligationHolds(ctx context.Context, sessionID string)
 // HostObligationHeld reports whether a host observer holds the current phase.
 func (m *Obligations) HostObligationHeld(ctx context.Context, sessionID string) (bool, error) {
 	holds, err := m.HostObligationHolds(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	return len(holds) > 0, nil
+	return len(holds) > 0, runstate.Unread("host obligations of phase", err)
 }
 
 // HostObligationHoldKinds names the holding kinds for park reasons and copy.

@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/pkg/pathglob"
 	"gopkg.in/yaml.v3"
 )
 
@@ -251,9 +250,10 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 	return nil
 }
 
-// MatchesReviewPath reports whether tool/path requires human edit review.
-// A rule paused by DisabledUntil is inert until that instant passes.
-func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
+// MatchesReviewPath reports whether a change by tool to path, in the folder
+// root, requires human edit review. A rule paused by DisabledUntil is inert
+// until that instant passes.
+func (cfg ReviewConfig) MatchesReviewPath(tool, root, path string) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
 		if r.Tool != "" && r.Tool != tool {
@@ -262,23 +262,11 @@ func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {
 			continue
 		}
-		if reviewPathCovers(r.Path, path) {
+		if PathPatternCovers(root, r.Path, path) {
 			return true
 		}
 	}
 	return false
-}
-
-// reviewPathCovers reports whether a review rule's path glob covers path. A bare
-// `*` or `**` names the whole tree; everything else is repo-relative coverage,
-// where a plain directory names its descendants. An empty pattern cannot arrive
-// here — normalizeReviewConfig drops a rule that names no path.
-func reviewPathCovers(pattern, path string) bool {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "*" || pattern == "**" {
-		return true
-	}
-	return pathglob.Covers(pattern, path)
 }
 
 func userReviewPath() (string, error) {

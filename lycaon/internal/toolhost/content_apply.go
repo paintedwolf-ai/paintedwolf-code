@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,18 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PhaseContentReview describes active workflow phase edit-review policy.
-type PhaseContentReview struct {
-	Tools []string
-	Paths []string
-}
-
-// SessionContentReviewSource returns phase-scoped content review when a workflow run is active.
-type SessionContentReviewSource interface {
-	PhaseContentReview(ctx context.Context, sessionID string) (*PhaseContentReview, error)
+// WorkflowReviewSource returns the review a session's workflow has in force and
+// the name of that workflow, or nil when no workflow states one.
+type WorkflowReviewSource interface {
+	ContentReview(ctx context.Context, sessionID string) (string, *workflowdef.PhaseContentReview, error)
 }
 
 // ContentReviewSkipSource lists the files a person left out of the review settings.
@@ -41,26 +38,41 @@ type ContentReviewSkipSource interface {
 type ContentApplyService struct {
 	Mgr      hitl.CheckpointManager
 	Review   *settings.ReviewStore
-	PhaseSrc SessionContentReviewSource
+	Workflow WorkflowReviewSource
 	Skips    ContentReviewSkipSource
 }
 
-// RequiresReview reports whether this edit pauses for a person. A review the
-// workflow phase asks for always does; one the settings ask for does unless a
-// person left this file out. Policy that cannot be read asks.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) bool {
+// ReviewNeed reports whether a person reviews a change. Workflow names the
+// workflow that asks, when one does.
+type ReviewNeed struct {
+	Required bool
+	Workflow string
+}
+
+// RequiresReview reports whether this change pauses for a person: because the
+// workflow in force asks, or because a review rule of the project or device
+// does and nobody left this file out of them. A workflow's review that cannot
+// be read refuses the change, because a person cannot answer for it.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (ReviewNeed, error) {
 	if s == nil || s.Mgr == nil || s.Review == nil {
-		return false
+		return ReviewNeed{}, nil
 	}
-	path := resolved.DisplayPath
-	if s.PhaseSrc != nil {
-		phase, err := s.PhaseSrc.PhaseContentReview(ctx, tctx.Identity.SessionID)
-		if err != nil || phaseRequiresReview(phase, tool, path) {
-			return true
+	root, path := tctx.ActiveRootPath(), resolved.DisplayPath
+	if s.Workflow != nil {
+		name, review, err := s.Workflow.ContentReview(ctx, tctx.Identity.SessionID)
+		if err != nil {
+			slog.WarnContext(ctx, "change refused: workflow review could not be read", "session_id", tctx.Identity.SessionID, "error", err)
+			return ReviewNeed{}, &toolrejection.ToolReject{
+				Code: policycode.WorkflowReviewUnread, FailureClass: api.FailureClassOwnerError, Retryable: true,
+				Data: map[string]any{"path": path, "tool": tool},
+			}
+		}
+		if workflowReviewCovers(review, tool, root, path) {
+			return ReviewNeed{Required: true, Workflow: name}, nil
 		}
 	}
-	cfg := s.Review.Get(llm.SettingsScopeProject, tctx.ActiveRootPath())
-	return toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) && !s.skipped(ctx, resolved, tctx)
+	cfg := s.Review.Get(llm.SettingsScopeProject, root)
+	return ReviewNeed{Required: toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, root, path) && !s.skipped(ctx, resolved, tctx)}, nil
 }
 
 func (s *ContentApplyService) skipped(ctx context.Context, resolved projectpaths.Resolved, tctx tools.ToolContext) bool {
@@ -107,50 +119,23 @@ func stringOrEmpty(s *string) string {
 	return *s
 }
 
-func phaseRequiresReview(phase *PhaseContentReview, tool, path string) bool {
-	if phase == nil {
+func workflowReviewCovers(review *workflowdef.PhaseContentReview, tool, root, path string) bool {
+	if review == nil || review.None || len(review.Tools) > 0 && !slices.Contains(review.Tools, tool) {
 		return false
 	}
-	if len(phase.Tools) > 0 {
-		match := false
-		for _, t := range phase.Tools {
-			if t == tool {
-				match = true
-				break
-			}
-		}
-		if !match {
-			return false
-		}
-	}
-	if len(phase.Paths) > 0 {
-		for _, p := range phase.Paths {
-			if reviewGlobMatch(p, path) {
-				return true
-			}
-		}
-		return false
-	}
-	return true
-}
-
-func reviewGlobMatch(pattern, path string) bool {
-	pattern = strings.TrimSpace(pattern)
-	path = strings.TrimSpace(path)
-	if pattern == "" || pattern == "**" || pattern == "*" {
-		return true
-	}
-	if strings.HasSuffix(pattern, "/**") {
-		prefix := strings.TrimSuffix(pattern, "/**")
-		return path == prefix || strings.HasPrefix(path, prefix+"/")
-	}
-	return pattern == path
+	return len(review.Paths) == 0 || slices.ContainsFunc(review.Paths, func(pattern string) bool {
+		return settings.PathPatternCovers(root, pattern, path)
+	})
 }
 
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
-	if !s.RequiresReview(ctx, tool, resolved, tctx) {
+	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
+	if err != nil {
+		return "", err
+	}
+	if !need.Required {
 		return after, nil
 	}
 	path := resolved.DisplayPath
@@ -177,6 +162,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolv
 		Before:     maskedBefore,
 		After:      maskedAfter,
 		Target:     reviewTarget(tctx, resolved),
+		Workflow:   need.Workflow,
 	}
 	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,

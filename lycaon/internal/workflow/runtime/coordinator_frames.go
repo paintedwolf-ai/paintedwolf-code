@@ -71,18 +71,29 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 
 	active, vars, err := l.Runs.ActiveStateBySession(ctx, sessionID)
 	if err != nil {
-		return inject.CoordinatorTurnFrame{RunContext: out}, err
+		return inject.CoordinatorTurnFrame{RunContext: out}, runstate.Unread("active workflow run", err)
 	}
 	if active == nil || sess != nil && sess.Mode == api.SessionModeAsk && runstate.IsAmbientRun(active) {
 		out.AllowedAgents = spawn.AmbientAllowedAgents()
 		return inject.CoordinatorTurnFrame{RunContext: out}, nil
 	}
+	// The run is known before its manifest is, so a run that cannot continue is
+	// still named in the context returned with the error.
+	out.WorkflowID = active.WorkflowID
+	out.WorkflowVersion = active.WorkflowVersion
+	out.CurrentPhase = active.CurrentPhase
+	out.RunID = active.ID
+	out.RunStatus = string(active.Status)
 	manifest, err := l.Resolver.ForRun(ctx, active)
 	if err != nil {
-		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, err
+		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, runstate.Unread("workflow of run", err)
+	}
+	phase, err := manifest.CurrentPhase(active)
+	if err != nil {
+		return inject.CoordinatorTurnFrame{WorkflowRevision: active.Revision, RunContext: out}, runstate.Unread("phase of run", err)
 	}
 	runtime := l.Snapshots.Project(ctx, active, manifest, vars)
-	if err := l.attachPhaseVerdictCall(ctx, sessionID, active, manifest, runtime.PhaseExit); err != nil {
+	if err := l.attachPhaseVerdictCall(ctx, sessionID, active, manifest, phase, runtime.PhaseExit); err != nil {
 		var invalid *reviewContractError
 		if !errors.As(err, &invalid) {
 			return inject.CoordinatorTurnFrame{}, err
@@ -92,13 +103,9 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 				return inject.CoordinatorTurnFrame{}, blockErr
 			}
 		}
-		return inject.CoordinatorTurnFrame{}, &runstate.NotRunnableError{RunID: active.ID, Status: api.WorkflowRunStatusPaused, Reason: runstate.ReviewBlockedReason}
+		out.RunStatus = string(api.WorkflowRunStatusPaused)
+		return inject.CoordinatorTurnFrame{RunContext: out}, &runstate.NotRunnableError{RunID: active.ID, Status: api.WorkflowRunStatusPaused, Reason: runstate.ReviewBlockedReason}
 	}
-	out.WorkflowID = active.WorkflowID
-	out.WorkflowVersion = active.WorkflowVersion
-	out.CurrentPhase = active.CurrentPhase
-	out.RunID = active.ID
-	out.RunStatus = string(active.Status)
 	out.AllowedAgents = l.Policy.RosterFor(active, manifest)
 	if request, ok := runstate.RequestStateFromVars(vars); ok {
 		out.Request = request
@@ -132,9 +139,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 			out.WorkflowInvestigateEligible = &eligible
 		}
 	}
-	if def, ok := manifest.PhaseForRun(active, active.CurrentPhase); ok {
-		out.AdvanceWhenGateMet = string(workflowdef.EffectiveAdvancePolicy(manifest, def))
-	}
+	out.AdvanceWhenGateMet = string(workflowdef.EffectiveAdvancePolicy(manifest, phase))
 	// A read error leaves the phase unheld, so the turn can report the failure.
 	if held, heldErr := l.Obligations.HostObligationHeld(ctx, sessionID); heldErr == nil {
 		out.PhaseHostHeld = held
@@ -237,27 +242,23 @@ type reviewContractError struct{ error }
 
 // attachPhaseVerdictCall gives a review phase's exit the submit_verdict call it
 // accepts, composed from the session's effective catalog.
-func (l *CoordinatorFrames) attachPhaseVerdictCall(ctx context.Context, sessionID string, active *api.WorkflowRun, manifest workflowdef.Manifest, exit *inject.PhaseExitView) error {
-	if exit == nil || l.VerdictCatalog == nil {
-		return nil
-	}
-	def, ok := manifest.PhaseForRun(active, active.CurrentPhase)
-	if !ok || def.ReviewLoop == nil {
+func (l *CoordinatorFrames) attachPhaseVerdictCall(ctx context.Context, sessionID string, active *api.WorkflowRun, manifest workflowdef.Manifest, phase workflowdef.PhaseDef, exit *inject.PhaseExitView) error {
+	if exit == nil || l.VerdictCatalog == nil || phase.ReviewLoop == nil {
 		return nil
 	}
 	catalog := l.VerdictCatalog(ctx, sessionID)
 	if catalog == nil {
 		return nil
 	}
-	if err := verdictcall.Attach(exit, catalog, *def.ReviewLoop, manifest.ReportBrief()); err != nil {
+	if err := verdictcall.Attach(exit, catalog, *phase.ReviewLoop, manifest.ReportBrief()); err != nil {
 		return &reviewContractError{err}
 	}
-	if def.ReviewLoop.CarriesCoverage() && l.Coverage != nil {
+	if phase.ReviewLoop.CarriesCoverage() && l.Coverage != nil {
 		facts, err := l.Coverage.CoverageFacts(ctx, active, manifest)
 		if err != nil {
 			return fmt.Errorf("load coverage contract facts: %w", err)
 		}
-		if err = verdictcall.CheckCoverageIDs(exit.SubmitVerdictArgsSchema, *def.ReviewLoop, facts); err != nil {
+		if err = verdictcall.CheckCoverageIDs(exit.SubmitVerdictArgsSchema, *phase.ReviewLoop, facts); err != nil {
 			return &reviewContractError{err}
 		}
 	}

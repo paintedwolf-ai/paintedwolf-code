@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const sourceHistoryWindowUnknownNote = "this session has no recorded turn boundary, so its window is unknown; source_history(path) has one file's record"
+const sourceHistoryWindowUnknownNote = "this session has no recorded start, so its window is unknown; source_history(path) has one file's record"
 
 // sourceHistorySince is the exclusive ledger ordinal a session window starts after.
 type sourceHistorySince struct {
@@ -17,7 +17,7 @@ type sourceHistorySince struct {
 
 // sessionWindow resolves the ordinal a session's changes start after. A worker
 // branch is private to its job, so all of it happened during the leg; elsewhere
-// the window starts at the session's first turn boundary. ok=false means the
+// the ledger records where the session's own work starts. ok=false means the
 // window is unknown, never that nothing changed.
 func sessionWindow(ctx context.Context, tctx tools.ToolContext, ledger tools.SourceHistory) (ordinal int64, ok bool, err error) {
 	if tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker {

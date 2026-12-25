@@ -128,8 +128,11 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir str
 	if err != nil {
 		return nil, err
 	}
-	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || def.HumanApproval == nil {
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if def.HumanApproval == nil {
 		return run, nil
 	}
 	return m.recordHumanApproval(ctx, runID, projectDir, run.CurrentPhase, def.HumanApproval)
@@ -147,8 +150,11 @@ func (m *Approvals) validateHumanApprovalReady(ctx context.Context, runID, proje
 		if err != nil {
 			return nil, false, err
 		}
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || def.HumanApproval == nil {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, false, err
+		}
+		if def.HumanApproval == nil {
 			return nil, false, nil
 		}
 		bound = true
@@ -283,8 +289,8 @@ func (m *Approvals) currentPhaseHasHumanApproval(ctx context.Context, run *api.W
 	if err != nil {
 		return false, err
 	}
-	phase, ok := manifest.PhaseByID(run.CurrentPhase)
-	return ok && phase.HumanApproval != nil, nil
+	phase, err := manifest.CurrentPhase(run)
+	return phase.HumanApproval != nil, err
 }
 
 func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, def workflowdef.PhaseDef, vars map[string]any) (map[string]any, error) {
