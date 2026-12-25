@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -153,6 +153,10 @@ func unansweredQuestion(messages []wire.Message) (asked bool, tries int) {
 func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	if err := m.work.pass(ctx); err != nil {
 		return nil, err
+	}
+	// A scout's report is accepted only once it has read something.
+	if !calledTool(req.Messages, "command") {
+		return toolCall("read-1", "command", map[string]any{"command": "cat main.go"}), nil
 	}
 	if m.kind == owedQuestion && !calledTool(req.Messages, "request_decision") {
 		return toolCall("ask-1", "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
@@ -382,6 +386,15 @@ func endedWell(t *testing.T, dump storeDump) map[string]bool {
 	return ended
 }
 
+// workerAsked reports whether a round stopped for its question. The question is
+// owed only until it is answered, so its row can be gone.
+func workerAsked(t *testing.T, dump storeDump) bool {
+	t.Helper()
+	return slices.ContainsFunc(rowsOf(t, dump, "worker_attempts"), func(row map[string]any) bool {
+		return row["status"] == string(db.WorkerAttemptStatusSuspended)
+	})
+}
+
 // checkOwedShownOnce holds a store to the rule that each finish reached the
 // session in one message, and that the model answered after it. The messages
 // are counted without reading what the rows say about them. The work must have
@@ -390,10 +403,10 @@ func endedWell(t *testing.T, dump storeDump) map[string]bool {
 func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owedKind) {
 	t.Helper()
 	ended := endedWell(t, dump)
-	missing := map[string]bool{string(work.last()): true}
-	if work == owedQuestion {
-		missing[string(owedresults.KindWorkerQuestion)] = true
+	if work == owedQuestion && !workerAsked(t, dump) {
+		t.Error("the worker never asked its question")
 	}
+	finishOwed := false
 	order := map[string]float64{}
 	for _, entry := range rowsOf(t, dump, "session_entries") {
 		order[entry["id"].(string)] = entry["ord"].(float64)
@@ -408,14 +421,14 @@ func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owe
 			t.Errorf("%v %v was never shown", row["kind"], row["source_id"])
 		}
 		kind, source := row["kind"].(string), row["source_id"].(string)
-		delete(missing, kind)
+		finishOwed = finishOwed || kind == string(work.last())
 		if kind != string(owedresults.KindWorkerQuestion) && !ended[source] {
 			t.Errorf("%s %s did not end with its own result", kind, source)
 		}
 		owed[fmt.Sprintf("%s/%s/%v", row["source_id"], row["kind"], row["attempt"])] = ref
 	}
-	if len(missing) > 0 {
-		t.Fatalf("the session was never owed %v", slices.Collect(maps.Keys(missing)))
+	if !finishOwed {
+		t.Fatalf("the session was never owed a %s", work.last())
 	}
 	var shown int
 	var lastShown, lastAnswer float64

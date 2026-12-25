@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/cost/costtest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/recovery"
@@ -662,6 +663,7 @@ func TestARecoveredHostTurnRunsWithinTheOpenRound(t *testing.T) {
 				_, err = repos.Turns.RecoverTurns(ctx)
 				testutil.FailErr(t, "recover the turn", err)
 				after := newTestManagerWithStore(t, repos)
+				after.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 				workers := &queueRoundWorkerQueue{jobs: []api.WorkerTask{{
 					ID: "job", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, Status: status,
 				}}}
