@@ -7,6 +7,7 @@ import (
 	"fmt"
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -62,12 +63,10 @@ type storeCore struct {
 	instance  uint64
 	projectID string
 	mu        storeMutex
-	root      Root
-	// rootPhys and watchPhys record the resolved physical directories of root
-	// and its watch root, read outside locks. Empty means unknown.
-	rootPhys  string
-	watchPhys string
-	file      string
+	root Root
+	// places points to TreeStores.places, the single owner of resolved physical directories.
+	places *rootPlaces
+	file   string
 	status    TreeStatus
 	// loading is open while the first opener reads the store's file.
 	loading  chan struct{}
@@ -120,31 +119,6 @@ type projectionStore interface {
 
 func (s *storeCore) core() *storeCore { return s }
 
-// refreshPhysicalPlaceLocked updates the store's recorded physical directories
-// from a newly resolved place. When an already-known place moved (for example a
-// symlink was repointed while the store stayed open), it invalidates the store
-// for a full pass and reports true.
-func (s *storeCore) refreshPhysicalPlaceLocked(rootPhys, watchPhys string) bool {
-	if rootPhys == "" {
-		return false
-	}
-	moved := (s.rootPhys != "" && s.rootPhys != rootPhys) ||
-		(watchPhys != "" && s.watchPhys != "" && s.watchPhys != watchPhys)
-	s.rootPhys = rootPhys
-	if watchPhys != "" {
-		s.watchPhys = watchPhys
-	} else if s.root.watchRoot() == s.root.Path {
-		s.watchPhys = rootPhys
-	}
-	if moved {
-		s.recordChanges(nil)
-		s.epoch = repochange.Epoch{}
-		s.observed = repochange.Epoch{}
-		s.swept = repochange.Epoch{}
-	}
-	return moved
-}
-
 const maxPendingTreePaths = 4096
 
 func (s *storeCore) recordChanges(paths []string) {
@@ -193,17 +167,11 @@ func (s *storeCore) refreshingLocked() bool {
 }
 
 func (s *storeCore) rootKey() string {
-	if s.rootPhys != "" {
-		return s.rootPhys
-	}
-	return cleanAbs(s.root.Path)
+	return s.places.key(s.root.Path)
 }
 
 func (s *storeCore) watchKey() string {
-	if s.watchPhys != "" {
-		return s.watchPhys
-	}
-	return cleanAbs(s.root.watchRoot())
+	return s.places.key(s.root.watchRoot())
 }
 
 // awaitingLocked reports whether a change that may touch the store is on its
@@ -513,23 +481,12 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 	for {
 		if err == nil {
 			core.mu.Lock()
-			needPhys := core.full || core.rootPhys == "" || core.watchPhys == ""
+			needPhys := core.full || trees.knownPlace(core.root.Path) == "" || trees.knownPlace(core.root.watchRoot()) == ""
 			core.mu.Unlock()
 			if needPhys {
-				rootPhys, rootOK := trees.resolvePhysicalDir(core.root.Path)
-				watchPhys, watchOK := rootPhys, rootOK
+				_, _ = trees.resolveAndNotePhysicalDir(core.root.Path)
 				if watchRoot := core.root.watchRoot(); watchRoot != core.root.Path {
-					watchPhys, watchOK = trees.resolvePhysicalDir(watchRoot)
-				}
-				if rootOK || watchOK {
-					core.mu.Lock()
-					if rootOK {
-						core.rootPhys = rootPhys
-					}
-					if watchOK {
-						core.watchPhys = watchPhys
-					}
-					core.mu.Unlock()
+					_, _ = trees.resolveAndNotePhysicalDir(watchRoot)
 				}
 			}
 			if indexed {
@@ -601,6 +558,45 @@ func (s *storeCore) sweptThrough(rootPath string, through repochange.Epoch) bool
 	return evClean == s.rootKey() || evClean == cleanAbs(s.root.Path)
 }
 
+// onTreePlaceMoved invalidates every tree and declaration store for rootPath
+// when its resolved physical directory changes, requesting a full pass against
+// the new location. Detached os.Root handles are closed after TreeStores.mu is
+// released so no filesystem I/O executes under TreeStores.mu.
+func (c *TreeStores) onTreePlaceMoved(rootPath string, _, _ PhysicalDir) {
+	if c == nil || rootPath == "" {
+		return
+	}
+	var detachedRoots []*os.Root
+	c.mu.Lock()
+	for _, s := range c.trees {
+		core := s.core()
+		if cleanAbs(core.root.Path) != rootPath && cleanAbs(core.root.watchRoot()) != rootPath {
+			continue
+		}
+		core.mu.Lock()
+		core.recordChanges(nil)
+		core.epoch = repochange.Epoch{}
+		core.observed = repochange.Epoch{}
+		core.swept = repochange.Epoch{}
+		if index, ok := s.(*indexStore); ok {
+			index.invalidateObservationsLocked(nil)
+			index.invalidateContentLocked()
+			if detached := index.navigation.Detach(); detached != nil {
+				detachedRoots = append(detachedRoots, detached)
+			}
+		}
+		if !core.building && core.status.State != "" {
+			core.startRefresh(context.Background(), s, c, repochange.CurrentEpochByKey(core.rootKey())) //nolint:contextcheck // Catalog refresh outlives event delivery.
+		}
+		core.mu.Unlock()
+	}
+	c.mu.Unlock()
+	for _, root := range detachedRoots {
+		_ = root.Close()
+	}
+	c.invalidateDeclarationsByRoot(rootPath)
+}
+
 // invalidateTrees records changes accepted at through; zero means unknown.
 // Under TreeStores.mu and core.mu it performs in-memory selection and recording
 // only; filesystem checks (boundaries, symlink resolution) happen in the
@@ -615,7 +611,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 	for _, s := range c.trees {
 		core := s.core()
 		core.mu.Lock()
-		changed, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, core.rootPhys, paths)
+		changed, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, c.knownPlace(core.root.Path), paths)
 		if !relevant {
 			core.mu.Unlock()
 			continue
@@ -659,7 +655,7 @@ func (c *TreeStores) adoptTreeEpoch(rootPath string) {
 	for _, s := range c.trees {
 		core := s.core()
 		core.mu.Lock()
-		if _, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, core.rootPhys, []string{"."}); !relevant {
+		if _, relevant := treeChangesForKnownPlaces(rootPath, core.root.Path, c.knownPlace(core.root.Path), []string{"."}); !relevant {
 			core.mu.Unlock()
 			continue
 		}

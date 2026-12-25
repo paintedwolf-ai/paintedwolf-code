@@ -46,11 +46,6 @@ type record struct {
 	projectID string
 	signature string
 	roots     []Root
-	// rootPhys and watchPhys hold each root's resolved physical directories,
-	// parallel to roots. Empty entries mean unknown and are resolved by the
-	// background build.
-	rootPhys  []string
-	watchPhys []string
 	scoped    bool
 	snapshot  Snapshot
 	// bytes is the retained size of the published generation, zero while cold.
@@ -151,8 +146,10 @@ func New() *Catalog {
 		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
 	}
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
-	catalog.Literals.cache.resolveRoot = func(path string) (string, bool) {
-		return catalog.Trees.resolvePhysicalDir(path)
+	catalog.Trees.onPlaceMoved = catalog.onRootMoved
+	catalog.Literals.cache.knownPlace = catalog.Trees.knownPlace
+	catalog.Literals.cache.resolveRoot = func(path string) (PhysicalDir, bool) {
+		return catalog.Trees.resolveAndNotePhysicalDir(path)
 	}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
@@ -188,6 +185,11 @@ func (c *Catalog) follow() (stop func()) {
 // A change that leaves the tree alone needs nothing here: the end of its
 // delivery adopts the epoch.
 func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
+	if event.ProjectDir != "" && event.PhysicalDir != "" {
+		if old := c.Trees.knownPlace(event.ProjectDir); old != "" && string(old) != cleanAbs(event.PhysicalDir) {
+			c.Trees.notePhysicalPlace(event.ProjectDir, PhysicalDir(event.PhysicalDir))
+		}
+	}
 	rootPhys := event.PhysicalDir
 	if rootPhys == "" {
 		rootPhys = event.ProjectDir
@@ -203,6 +205,18 @@ func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	case repochange.IndexChanged:
 		// Staging changes no file.
 	}
+}
+
+// onRootMoved propagates a root's renewed physical directory to every
+// sourcecatalog view (tree stores, file list records, literal cache, and
+// declarations) and requests a full pass for each.
+func (c *Catalog) onRootMoved(rootPath string, oldPhys, newPhys PhysicalDir) {
+	if c == nil || rootPath == "" {
+		return
+	}
+	c.Trees.onTreePlaceMoved(rootPath, oldPhys, newPhys)
+	c.onRecordRootMoved(rootPath)
+	c.Literals.cache.invalidateByRoot(rootPath)
 }
 
 // OpenDependencyIndex builds a fresh request-owned index without expanding the eager catalog.
@@ -332,8 +346,10 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				}, c.volumesBelow(rootPath), rootPath)
 			},
 			NextMetadataEntry: nextMetadataEntry,
-			ResolveRoot: func(rootPath string) (string, bool) {
-				return c.resolvePhysicalDir(rootPath)
+			ResolveRoot: func(rootPath string) {
+				if c.knownPlace(rootPath) == "" {
+					_, _ = c.resolveAndNotePhysicalDir(rootPath)
+				}
 			},
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)
@@ -581,8 +597,17 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
-	c.declManager().Invalidate(func(storeRootPath, storeRootPhys string) ([]string, bool) {
-		return treeChangesForKnownPlaces(rootPath, storeRootPath, storeRootPhys, paths)
+	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
+		return treeChangesForKnownPlaces(rootPath, storeRootPath, c.knownPlace(storeRootPath), paths)
+	})
+}
+
+func (c *TreeStores) invalidateDeclarationsByRoot(rootPath string) {
+	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
+		if cleanAbs(storeRootPath) == rootPath {
+			return nil, true
+		}
+		return nil, false
 	})
 }
 

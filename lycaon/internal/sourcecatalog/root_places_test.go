@@ -217,13 +217,10 @@ func TestFailedRootResolutionStaysUnknownAndRetries(t *testing.T) {
 		return filepath.EvalSymlinks(path)
 	}
 
-	store, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
+	_, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
 	testutil.FailErr(t, "open store while resolve fails", err)
-	store.mu.Lock()
-	initialPhys := store.rootPhys
-	store.mu.Unlock()
-	if initialPhys != "" {
-		t.Fatalf("failed resolve cached rootPhys = %q, want empty (unknown)", initialPhys)
+	if initialPhys := catalog.Trees.knownPlace(linkRoot.Path); initialPhys != "" {
+		t.Fatalf("failed resolve cached physical place = %q, want empty (unknown)", initialPhys)
 	}
 
 	// Once the drive answers, the store's refresh retries and learns the real path.
@@ -231,11 +228,8 @@ func TestFailedRootResolutionStaysUnknownAndRetries(t *testing.T) {
 	_ = waitIndex(t, catalog, linkRoot)
 	realCanon, err := filepath.EvalSymlinks(realDir)
 	testutil.FailErr(t, "eval realDir", err)
-	store.mu.Lock()
-	learnedPhys := store.rootPhys
-	store.mu.Unlock()
-	if learnedPhys != filepath.Clean(realCanon) {
-		t.Fatalf("retried rootPhys = %q, want %q", learnedPhys, filepath.Clean(realCanon))
+	if learnedPhys := catalog.Trees.knownPlace(linkRoot.Path); string(learnedPhys) != filepath.Clean(realCanon) {
+		t.Fatalf("retried physical place = %q, want %q", learnedPhys, filepath.Clean(realCanon))
 	}
 }
 
@@ -318,23 +312,110 @@ func TestBusDeliveryMatchesSymlinkedRootAcrossAliasesAndRepoint(t *testing.T) {
 		}
 	}
 
-	// Repoint link1 -> realB while the store stays open (without ReleaseTreeRoot).
+	// Repoint link1 -> realB while the store and file list stay open (without ReleaseTreeRoot).
 	testutil.FailErr(t, "remove old symlink", os.Remove(link1))
 	testutil.FailErr(t, "symlink link1 -> real-b", os.Symlink(realB, link1))
 
-	paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{})
-	if len(paths) != 1 || paths[0] != "second.txt" {
-		t.Fatalf("index after repointing open store = %v, want [second.txt]", paths)
+	// A bus event whose reported name is link1 but whose real place is now realB
+	// proves the symlink moved and invalidates both the tree store and file list.
+	writeIndexFile(t, realB, "third.txt", "three")
+	callsBefore := resolveCalls.Load()
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: link1,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"third.txt"},
+	})
+	if got := resolveCalls.Load(); got != callsBefore {
+		t.Fatalf("repoint bus delivery invoked resolveRoot %d times, want 0", got-callsBefore)
 	}
-	store, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
-	testutil.FailErr(t, "get repointed store", err)
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); settled {
+		t.Fatal("catalog list stayed settled on old folder after symlink repoint")
+	}
+
+	paths := indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{})
+	if len(paths) != 2 || paths[0] != "second.txt" || paths[1] != "third.txt" {
+		t.Fatalf("index after repointing open store = %v, want [second.txt third.txt]", paths)
+	}
+	list, _, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after repoint", err)
+	if len(list.Entries) != 2 {
+		t.Fatalf("catalog entries after repoint = %d, want 2", len(list.Entries))
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); !settled {
+		t.Fatal("catalog list did not settle on new folder after repoint")
+	}
 	realBCanon, err := filepath.EvalSymlinks(realB)
 	testutil.FailErr(t, "eval realB", err)
-	store.mu.Lock()
-	renewedPhys := store.rootPhys
-	store.mu.Unlock()
-	if renewedPhys != filepath.Clean(realBCanon) {
+	if renewedPhys := catalog.Trees.knownPlace(linkRoot.Path); string(renewedPhys) != filepath.Clean(realBCanon) {
 		t.Fatalf("renewed physical place = %q, want %q", renewedPhys, filepath.Clean(realBCanon))
+	}
+
+	// A subsequent change reported under realB reaches both the index and the file list.
+	writeIndexFile(t, realB, "fourth.txt", "four")
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: realB,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"fourth.txt"},
+	})
+	paths = indexedPaths(t, waitIndex(t, catalog, linkRoot), FileScope{})
+	if len(paths) != 3 {
+		t.Fatalf("index after change in new folder = %v, want 3 paths", paths)
+	}
+	list, _, err = catalog.ObserveWithin(t.Context(), "p", []Root{linkRoot}, time.Minute)
+	testutil.FailErr(t, "observe after change in new folder", err)
+	if len(list.Entries) != 3 {
+		t.Fatalf("catalog entries after change in new folder = %d, want 3", len(list.Entries))
+	}
+	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{linkRoot}); !settled {
+		t.Fatal("catalog list did not settle after change in new folder")
+	}
+}
+
+// A running content build for a root opened through a symlink is invalidated
+// when a change arrives through the bus under the root's real directory.
+func TestInvalidateContentMatchesSymlinkedRootDuringBuild(t *testing.T) {
+	catalog := New()
+	catalog.Trees.treeDir = t.TempDir()
+	t.Cleanup(catalog.follow())
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	testutil.FailErr(t, "mkdir real", os.MkdirAll(realDir, 0o755))
+	writeIndexFile(t, realDir, "one.txt", "alpha")
+	linkPath := filepath.Join(base, "link")
+	testutil.FailErr(t, "symlink real", os.Symlink(realDir, linkPath))
+	linkRoot := Root{ID: "link", Path: linkPath}
+
+	_ = waitIndex(t, catalog, linkRoot)
+	store, err := catalog.Trees.indexStore(t.Context(), "p", linkRoot)
+	testutil.FailErr(t, "get symlink store", err)
+
+	build := &contentBuild{done: make(chan struct{})}
+	store.mu.Lock()
+	if store.content == nil {
+		store.content = make(map[string]*contentBuild)
+	}
+	store.content["in-flight"] = build
+	store.mu.Unlock()
+	t.Cleanup(func() {
+		close(build.done)
+		store.mu.Lock()
+		delete(store.content, "in-flight")
+		store.mu.Unlock()
+	})
+
+	writeIndexFile(t, realDir, "one.txt", "beta")
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: realDir,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"one.txt"},
+	})
+
+	store.mu.Lock()
+	invalidated := build.invalidated
+	store.mu.Unlock()
+	if !invalidated {
+		t.Fatal("running content build for symlinked root was not invalidated by bus change under real path")
 	}
 }
 

@@ -26,10 +26,35 @@ func (c *Catalog) InvalidateRootChange(rootPath string, contentPaths []string, s
 func (c *Catalog) resolveEventRoot(rootPath string) string {
 	if c != nil {
 		if phys, ok := c.Trees.resolvePhysicalDir(rootPath); ok {
-			return phys
+			if old := c.Trees.knownPlace(rootPath); old != "" && old != phys {
+				c.Trees.notePhysicalPlace(rootPath, phys)
+			}
+			return string(phys)
 		}
 	}
 	return cleanAbs(rootPath)
+}
+
+func (c *Catalog) onRecordRootMoved(rootPath string) {
+	if c == nil || rootPath == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, rec := range c.records {
+		for _, root := range rec.roots {
+			if cleanAbs(root.Path) != rootPath && cleanAbs(root.watchRoot()) != rootPath {
+				continue
+			}
+			rec.stale = true
+			rec.fullReconcile = true
+			rec.dirtyPaths = nil
+			rec.mustAdvanceRevision = true
+			rec.observed = repochange.Epoch{}
+			rec.snapshot.Epochs = nil
+			break
+		}
+	}
 }
 
 func (c *Catalog) invalidateRootResolved(rootPhys string, paths ...string) {
@@ -67,16 +92,8 @@ func (c *Catalog) observeRecords(rootPhys string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, rec := range c.records {
-		for i, root := range rec.roots {
-			phys := ""
-			if i < len(rec.rootPhys) {
-				phys = rec.rootPhys[i]
-			}
-			target := phys
-			if target == "" {
-				target = cleanAbs(root.Path)
-			}
-			if target != rootPhys {
+		for _, root := range rec.roots {
+			if c.Trees.rootKey(root.Path) != rootPhys {
 				continue
 			}
 			rec.observed = epoch
@@ -136,13 +153,9 @@ func (c *Catalog) markRootStale(rootPath string, advanceRevision bool, paths ...
 	}
 	c.mu.Lock()
 	for _, rec := range c.records {
-		for i, root := range rec.roots {
-			phys := ""
-			if i < len(rec.rootPhys) {
-				phys = rec.rootPhys[i]
-			}
+		for _, root := range rec.roots {
 			// A subtree generation hears its attached root's changes below it.
-			changed, relevant := treeChangesForKnownPlaces(rootPath, root.Path, phys, paths)
+			changed, relevant := treeChangesForKnownPlaces(rootPath, root.Path, c.Trees.knownPlace(root.Path), paths)
 			if !relevant {
 				continue
 			}

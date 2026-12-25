@@ -97,15 +97,8 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	}
 	m.mu.Unlock()
 	if existingStore != nil {
-		existingStore.mu.Lock()
-		unknownPhys := existingStore.rootPhys == ""
-		existingStore.mu.Unlock()
-		if unknownPhys && m.host.ResolveRoot != nil {
-			if phys, ok := m.host.ResolveRoot(rootPath); ok {
-				existingStore.mu.Lock()
-				existingStore.rootPhys = phys
-				existingStore.mu.Unlock()
-			}
+		if m.host.ResolveRoot != nil {
+			m.host.ResolveRoot(rootPath)
 		}
 		return existingStore, nil
 	}
@@ -117,11 +110,8 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	var rootPhys string
 	if m.host.ResolveRoot != nil {
-		if phys, ok := m.host.ResolveRoot(rootPath); ok {
-			rootPhys = phys
-		}
+		m.host.ResolveRoot(rootPath)
 	}
 	sum := sha256.Sum256([]byte(schema + "\x00" + key))
 	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
@@ -137,13 +127,6 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 		}
 		if !existing.IsRetired() {
 			existing.lastUsedNano.Store(time.Now().UnixNano())
-			if rootPhys != "" {
-				existing.mu.Lock()
-				if existing.rootPhys == "" {
-					existing.rootPhys = rootPhys
-				}
-				existing.mu.Unlock()
-			}
 			return existing, nil
 		}
 	}
@@ -152,7 +135,6 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 		projectID: projectID,
 		rootID:    rootID,
 		rootPath:  rootPath,
-		rootPhys:  rootPhys,
 		file:      file,
 	}
 	s.lastUsedNano.Store(time.Now().UnixNano())
@@ -202,7 +184,7 @@ func (m *Manager) evictIdleDBs(keep *Store) {
 }
 
 // Invalidate marks affected stores dirty using a caller-supplied root matcher.
-func (m *Manager) Invalidate(match func(storeRootPath, storeRootPhys string) ([]string, bool)) {
+func (m *Manager) Invalidate(match func(storeRootPath string) ([]string, bool)) {
 	if m == nil {
 		return
 	}
@@ -214,10 +196,7 @@ func (m *Manager) Invalidate(match func(storeRootPath, storeRootPhys string) ([]
 	m.mu.Unlock()
 
 	for _, s := range stores {
-		s.mu.Lock()
-		phys := s.rootPhys
-		s.mu.Unlock()
-		changed, relevant := match(s.rootPath, phys)
+		changed, relevant := match(s.rootPath)
 		if !relevant {
 			continue
 		}
@@ -381,7 +360,6 @@ type Store struct {
 	projectID    string
 	rootID       string
 	rootPath     string
-	rootPhys     string
 	file         string
 	lastUsedNano atomic.Int64
 

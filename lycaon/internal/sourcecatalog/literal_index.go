@@ -34,12 +34,12 @@ type literalIndexCache struct {
 	fileMu       sync.Mutex
 	files        literalFileCache
 	fileReads    map[*literalFileRead]struct{}
-	rootPhys     map[string]string
 	workingBytes int64
 	available    chan struct{}
 	drained      bool
 	versionOf    func(string, Entry) fspath.FileObservation
-	resolveRoot  func(string) (string, bool)
+	knownPlace   func(string) PhysicalDir
+	resolveRoot  func(string) (PhysicalDir, bool)
 }
 
 type literalFileRead struct {
@@ -72,33 +72,50 @@ func newLiteralIndexCache() *literalIndexCache {
 	return &literalIndexCache{fileReads: make(map[*literalFileRead]struct{}), available: make(chan struct{}), versionOf: fileVersion}
 }
 
-func (c *literalIndexCache) recordRootPhys(rootPath string) {
+func (c *literalIndexCache) ensureRootPlace(rootPath string) {
 	cleaned := cleanAbs(rootPath)
-	if cleaned == "" || c == nil {
+	if cleaned == "" || c == nil || c.resolveRoot == nil {
+		return
+	}
+	if c.knownPlace != nil && c.knownPlace(cleaned) != "" {
+		return
+	}
+	_, _ = c.resolveRoot(cleaned)
+}
+
+func (c *literalIndexCache) knownRootPlace(rootPath string) PhysicalDir {
+	if c == nil || c.knownPlace == nil {
+		return ""
+	}
+	return c.knownPlace(rootPath)
+}
+
+// invalidateByRoot drops all cached blooms and fences active captures for
+// rootPath when its resolved physical directory changes.
+func (c *literalIndexCache) invalidateByRoot(rootPath string) {
+	if c == nil {
+		return
+	}
+	rootPath = cleanAbs(rootPath)
+	if rootPath == "" {
 		return
 	}
 	c.fileMu.Lock()
-	known := c.rootPhys[cleaned] != ""
-	c.fileMu.Unlock()
-	if known {
-		return
+	defer c.fileMu.Unlock()
+	for read := range c.fileReads {
+		if cleanAbs(read.rootPath) == rootPath {
+			read.invalidated = true
+		}
 	}
-	var phys string
-	var ok bool
-	if c.resolveRoot != nil {
-		phys, ok = c.resolveRoot(cleaned)
-	} else {
-		phys, ok = resolvePhysicalDir(nil, cleaned)
+	roots := make([]string, 0, len(c.files.roots))
+	for r := range c.files.roots {
+		roots = append(roots, r)
 	}
-	if !ok || phys == "" {
-		return
+	for _, r := range roots {
+		if cleanAbs(r) == rootPath {
+			c.files.drop(r, ".")
+		}
 	}
-	c.fileMu.Lock()
-	if c.rootPhys == nil {
-		c.rootPhys = make(map[string]string)
-	}
-	c.rootPhys[cleaned] = phys
-	c.fileMu.Unlock()
 }
 
 // invalidate fences active captures and releases only the written subtrees.
@@ -113,7 +130,7 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 	c.fileMu.Lock()
 	defer c.fileMu.Unlock()
 	prefixesFor := func(targetRoot string) ([]string, bool) {
-		changed, relevant := treeChangesForKnownPlaces(rootPath, targetRoot, c.rootPhys[cleanAbs(targetRoot)], paths)
+		changed, relevant := treeChangesForKnownPlaces(rootPath, targetRoot, c.knownRootPlace(targetRoot), paths)
 		if !relevant {
 			return nil, false
 		}
@@ -136,9 +153,6 @@ func (c *literalIndexCache) invalidate(rootPath string, paths []string) {
 		if prefixes, ok := prefixesFor(r); ok {
 			for _, prefix := range prefixes {
 				c.files.drop(r, prefix)
-			}
-			if _, still := c.files.roots[r]; !still {
-				delete(c.rootPhys, cleanAbs(r))
 			}
 		}
 	}
@@ -226,7 +240,7 @@ func (c *literalIndexCache) probeBloom(rootPath string, entry Entry) (literalBlo
 }
 
 func (c *literalIndexCache) fileBloom(ctx context.Context, rootPath string, entry Entry, open func(Entry) (io.ReadCloser, error)) error {
-	c.recordRootPhys(rootPath)
+	c.ensureRootPlace(rootPath)
 	var read *literalFileRead
 	for {
 		if err := ctx.Err(); err != nil {

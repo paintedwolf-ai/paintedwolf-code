@@ -702,7 +702,7 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	// Edit a file in evicted root 1 and invalidate while its DB handle is closed.
 	// Reopening must observe the invalidation and pick up the edited declaration.
 	testutil.FailErr(t, "edit root 1", os.WriteFile(filepath.Join(roots[1], "a.go"), []byte("DECL function G\n"), 0o600))
-	mgr.Invalidate(func(storeRootPath, _ string) ([]string, bool) {
+	mgr.Invalidate(func(storeRootPath string) ([]string, bool) {
 		if filepath.Clean(storeRootPath) == filepath.Clean(roots[1]) {
 			return []string{"a.go"}, true
 		}

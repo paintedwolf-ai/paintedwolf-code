@@ -196,10 +196,9 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	root = cleaned[0]
-	rootPhys, _ := c.resolvePhysicalDir(root.Path)
-	watchPhys := rootPhys
+	_, _ = c.resolveAndNotePhysicalDir(root.Path)
 	if watchRoot := root.watchRoot(); watchRoot != root.Path {
-		watchPhys, _ = c.resolvePhysicalDir(watchRoot)
+		_, _ = c.resolveAndNotePhysicalDir(watchRoot)
 	}
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	if err := policy.scope.Err(); err != nil {
@@ -212,21 +211,15 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		}
 	}
 	return admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
-		return c.admitIndexStoreLocked(ctx, projectID, root, rootPhys, watchPhys, policy, key, createdDir)
+		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir)
 	})
 }
 
 // admitIndexStoreLocked runs with treeLifecycle read-locked.
-func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, rootPhys, watchPhys string, policy walkPolicy, key, createdDir string) (*indexStore, storeAdmission, error) {
+func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string) (*indexStore, storeAdmission, error) {
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, storeAdmission{}, pagedview.ErrExpired
 	}
-	var detachedRoot *os.Root
-	defer func() {
-		if detachedRoot != nil {
-			_ = detachedRoot.Close()
-		}
-	}()
 	workcount.LockCounted(ctx, &c.mu)
 	defer c.mu.Unlock()
 	if c.trees == nil {
@@ -235,10 +228,6 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	if found, ok := c.trees[key].(*indexStore); ok && found != nil {
 		found.mu.Lock()
 		found.lastUsed = time.Now()
-		if found.refreshPhysicalPlaceLocked(rootPhys, watchPhys) {
-			found.invalidateObservationsLocked(nil)
-			detachedRoot = found.navigation.Detach()
-		}
 		found.mu.Unlock()
 		return found, storeAdmission{}, nil
 	}
@@ -259,7 +248,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		return nil, storeAdmission{gate: gate}, nil
 	}
 	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{
-		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, rootPhys: rootPhys, watchPhys: watchPhys, file: file,
+		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, places: &c.places, file: file,
 		full: true, lastUsed: time.Now(), policy: policy,
 	}}
 	s.invalidateObservationsLocked(nil)

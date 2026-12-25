@@ -39,7 +39,100 @@ var treeStoresLock = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	Name:    "root-physical-dir-single-owner",
+	Claim:   "PhysicalDir is stored only inside rootPlaces: no struct field, map, slice, or package variable outside rootPlaces may hold a copy of PhysicalDir.",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/sourcecatalog", "rootPlaces"), invariants.Decl("internal/sourcecatalog", "PhysicalDir")},
+	Check: func(r *invariants.Run) {
+		for _, pkgPath := range []string{"internal/sourcecatalog", "internal/sourcecatalog/declindex"} {
+			pkg := r.TypedPackage(pkgPath)
+			if pkg == nil {
+				continue
+			}
+			checkPhysicalDirSingleOwner(r, pkg)
+		}
+	},
 }}
+
+func checkPhysicalDirSingleOwner(r *invariants.Run, pkg *invariants.TypedPackage) {
+	for _, f := range pkg.Files {
+		if f.IsTest {
+			continue
+		}
+		for _, decl := range f.File.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name.Name == "rootPlaces" || s.Name.Name == "PhysicalDir" {
+						continue
+					}
+					if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
+						for _, field := range st.Fields.List {
+							if typeStoresPhysicalDir(pkg.Info.TypeOf(field.Type)) {
+								fieldName := "<embedded>"
+								if len(field.Names) > 0 {
+									fieldName = field.Names[0].Name
+								}
+								r.ReportAt(field.Pos(), f.Rel+":"+s.Name.Name+"."+fieldName, "%s.%s stores PhysicalDir outside rootPlaces", s.Name.Name, fieldName)
+							}
+						}
+						continue
+					}
+					if typeStoresPhysicalDir(pkg.Info.TypeOf(s.Type)) {
+						r.ReportAt(s.Pos(), f.Rel+":"+s.Name.Name, "type %s stores PhysicalDir outside rootPlaces", s.Name.Name)
+					}
+				case *ast.ValueSpec:
+					if gen.Tok != token.VAR {
+						continue
+					}
+					for _, name := range s.Names {
+						if obj := pkg.Info.Defs[name]; obj != nil && typeStoresPhysicalDir(obj.Type()) {
+							r.ReportAt(name.Pos(), f.Rel+":"+name.Name, "var %s stores PhysicalDir outside rootPlaces", name.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func typeStoresPhysicalDir(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if named, ok := t.(*types.Named); ok {
+		obj := named.Obj()
+		if obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == lycaonModulePrefix+"internal/sourcecatalog" && obj.Name() == "PhysicalDir" {
+			return true
+		}
+		return false
+	}
+	switch u := t.(type) {
+	case *types.Alias:
+		return typeStoresPhysicalDir(types.Unalias(u))
+	case *types.Pointer:
+		return typeStoresPhysicalDir(u.Elem())
+	case *types.Slice:
+		return typeStoresPhysicalDir(u.Elem())
+	case *types.Array:
+		return typeStoresPhysicalDir(u.Elem())
+	case *types.Map:
+		return typeStoresPhysicalDir(u.Key()) || typeStoresPhysicalDir(u.Elem())
+	case *types.Chan:
+		return typeStoresPhysicalDir(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if typeStoresPhysicalDir(u.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 type treeStoreIOHit struct {
 	pos    token.Pos

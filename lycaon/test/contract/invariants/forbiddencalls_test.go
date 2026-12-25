@@ -160,6 +160,39 @@ func (c *TreeStores) Good(s store, p string) {
 	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/stores.go", 26, "internal/sourcecatalog/stores.go:BadInterfaceAndCrossPkg:os.Lstat")
 }
 
+// PhysicalDir may be stored only inside rootPlaces; struct fields, maps, or
+// package variables elsewhere in sourcecatalog must ask rootPlaces instead.
+func TestRootPhysicalDirSingleOwner(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"internal/sourcecatalog/places.go": `package sourcecatalog
+
+type PhysicalDir string
+
+type rootPlaces struct {
+	byRoot map[string]PhysicalDir
+}
+
+type goodConsumer struct {
+	places     *rootPlaces
+	knownPlace func(string) PhysicalDir
+}
+
+type badStore struct {
+	copy   PhysicalDir
+	copies map[string]PhysicalDir
+}
+
+var leaked = map[string]PhysicalDir{}
+`,
+	}
+	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "root-physical-dir-single-owner"))
+	invariantstest.Expect(t, res, invariantstest.Violates, 3)
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/places.go", 15, "internal/sourcecatalog/places.go:badStore.copy")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/places.go", 16, "internal/sourcecatalog/places.go:badStore.copies")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/places.go", 19, "internal/sourcecatalog/places.go:leaked")
+}
+
 // A direct field read fails. The same method may use the accessor.
 func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	t.Parallel()

@@ -181,7 +181,7 @@ type Host struct {
 	IsRootFenced      func(projectID, rootPath string) bool
 	AdmitBackground   func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
 	NextMetadataEntry func(ctx context.Context, path string) error
-	ResolveRoot       func(rootPath string) (string, bool)
+	ResolveRoot       func(rootPath string)
 	StampOf           func(os.FileInfo) FileStamp
 	PathAllowed       func(rel string, scope Scope) bool
 	MaxOpenStores     int

@@ -62,12 +62,9 @@ func (c *Catalog) joinBuild(ctx context.Context, projectID string, root Root, bu
 // runRootBuild detaches admitted walks from request cancellation.
 func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, build *rootBuild) {
 	started := time.Now()
-	if rootPhys, ok := c.Trees.resolvePhysicalDir(root.Path); ok {
-		watchPhys := rootPhys
-		if watchRoot := root.watchRoot(); watchRoot != root.Path {
-			watchPhys, _ = c.Trees.resolvePhysicalDir(watchRoot)
-		}
-		c.setRecordRootPhys(key, root.Path, rootPhys, watchPhys)
+	_, _ = c.Trees.resolveAndNotePhysicalDir(root.Path)
+	if watchRoot := root.watchRoot(); watchRoot != root.Path {
+		_, _ = c.Trees.resolveAndNotePhysicalDir(watchRoot)
 	}
 	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
 	if buildErr != nil {
@@ -133,55 +130,8 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 	return repochange.Epoch{}
 }
 
-func (c *Catalog) setRecordRootPhys(key, rootPath, rootPhys, watchPhys string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	rec := c.records[key]
-	if rec == nil {
-		return
-	}
-	if len(rec.rootPhys) < len(rec.roots) {
-		grown := make([]string, len(rec.roots))
-		copy(grown, rec.rootPhys)
-		rec.rootPhys = grown
-	}
-	if len(rec.watchPhys) < len(rec.roots) {
-		grown := make([]string, len(rec.roots))
-		copy(grown, rec.watchPhys)
-		rec.watchPhys = grown
-	}
-	for i, root := range rec.roots {
-		if root.Path == rootPath {
-			rec.rootPhys[i] = rootPhys
-			rec.watchPhys[i] = watchPhys
-		}
-	}
-}
-
-func (c *Catalog) recordPhysicalKeys(projectID string, root Root) (string, string) {
-	rootKeyStr := cleanAbs(root.Path)
-	watchKeyStr := cleanAbs(root.watchRoot())
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	rec := c.records[rootKey(projectID, root)]
-	if rec == nil {
-		return rootKeyStr, watchKeyStr
-	}
-	for i, r := range rec.roots {
-		if r.Path != root.Path {
-			continue
-		}
-		if i < len(rec.rootPhys) && rec.rootPhys[i] != "" {
-			rootKeyStr = rec.rootPhys[i]
-		}
-		if i < len(rec.watchPhys) && rec.watchPhys[i] != "" {
-			watchKeyStr = rec.watchPhys[i]
-		} else if root.watchRoot() == root.Path && i < len(rec.rootPhys) && rec.rootPhys[i] != "" {
-			watchKeyStr = rec.rootPhys[i]
-		}
-		break
-	}
-	return rootKeyStr, watchKeyStr
+func (c *Catalog) recordPhysicalKeys(_ string, root Root) (string, string) {
+	return c.Trees.rootKey(root.Path), c.Trees.watchKey(root)
 }
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
