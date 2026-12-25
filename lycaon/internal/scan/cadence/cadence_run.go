@@ -145,15 +145,3 @@ func (d rootDispatcher) evaluateScheduled(ctx context.Context, active map[string
 	}
 	return startable, nextAt
 }
-
-func (d rootDispatcher) nextWake(ctx context.Context, recovery time.Duration) time.Duration {
-	_, nextAt := d.evaluateScheduled(ctx, nil)
-	if nextAt.IsZero() {
-		return recovery
-	}
-	remaining := nextAt.Sub(nowUTC(d.c))
-	if remaining <= 0 {
-		return min(recovery, time.Nanosecond)
-	}
-	return min(recovery, remaining)
-}

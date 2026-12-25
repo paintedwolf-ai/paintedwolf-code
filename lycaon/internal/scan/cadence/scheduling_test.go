@@ -46,6 +46,18 @@ func TestCadenceSleepsAfterBaseline(t *testing.T) {
 	scantest.AssertQuiet(t, database)
 }
 
+func testNextWake(ctx context.Context, cadence *Service, recovery time.Duration) time.Duration {
+	_, nextAt := (rootDispatcher{c: cadence}).evaluateScheduled(ctx, nil)
+	if nextAt.IsZero() {
+		return recovery
+	}
+	remaining := nextAt.Sub(nowUTC(cadence))
+	if remaining <= 0 {
+		return min(recovery, time.Nanosecond)
+	}
+	return min(recovery, remaining)
+}
+
 func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 	cadence, store := newTestCadence(t, newTestClock())
 	cadence.Now = nil
@@ -58,7 +70,7 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 		CanonicalPath: root, ScannerID: "lycaon-sast", DueAt: time.Now().Add(-time.Second),
 		DesiredTrigger: api.ScanTriggerWriteBurst, DesiredPaths: []string{"main.go"},
 	}))
-	if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay != time.Minute {
+	if delay := testNextWake(t.Context(), cadence, time.Minute); delay != time.Minute {
 		t.Fatalf("active scan kept dispatch hot: next wake %s", delay)
 	}
 	row, err := store.Series.GetSeries(t.Context(), root, "lycaon-sast")
@@ -66,7 +78,7 @@ func TestCadenceDeadlinesIgnoreWorkBlockedByActiveScan(t *testing.T) {
 	row.DispatchToken = "abandoned"
 	row.ClaimHeartbeatAt = time.Now().Add(-scanbase.DispatchClaimTTL + 2*time.Second)
 	testutil.FailErr(t, "record dispatch lease", store.Series.UpsertSeries(t.Context(), *row))
-	if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay <= 0 || delay > 2*time.Second {
+	if delay := testNextWake(t.Context(), cadence, time.Minute); delay <= 0 || delay > 2*time.Second {
 		t.Fatalf("dispatch recovery deadline = %s", delay)
 	}
 }
@@ -140,7 +152,7 @@ func TestCadenceDoesNotSpinWhenDueRowCannotStart(t *testing.T) {
 		if roots := (rootDispatcher{c: cadence}).dueRoots(t.Context()); len(roots) != 0 {
 			t.Fatalf("dueRoots with unreadable selection = %v, want empty", roots)
 		}
-		if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay <= 0 || delay > 50*time.Millisecond {
+		if delay := testNextWake(t.Context(), cadence, time.Minute); delay <= 0 || delay > 50*time.Millisecond {
 			t.Fatalf("nextWake with unreadable selection = %s, want within WriteBurstSettle (50ms)", delay)
 		}
 		reg.reads.Store(0)

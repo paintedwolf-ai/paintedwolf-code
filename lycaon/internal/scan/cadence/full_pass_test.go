@@ -100,7 +100,7 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 	if roots := (rootDispatcher{c: cadence}).dueRoots(t.Context()); len(roots) != 0 {
 		t.Fatalf("a waiting pass reads as startable for %v; the cadence would spin", roots)
 	}
-	if delay := (rootDispatcher{c: cadence}).nextWake(t.Context(), time.Minute); delay != time.Minute {
+	if delay := testNextWake(t.Context(), cadence, time.Minute); delay != time.Minute {
 		t.Fatalf("a waiting pass reads as due in %s; the cadence would spin", delay)
 	}
 	waiting, err := cadence.SecurityOverview(t.Context(), dir, nil)
