@@ -167,7 +167,7 @@ func (o documentOpener) OpenByID(ctx context.Context, projectID, documentID, dec
 	}
 	current.CheckoutUnavailable = true
 	current.WorkspaceID = unavailableBranchWorkspaceID(current.ProjectID, current.BranchID)
-	admitted, err := s.admitDocument(ctx, current, clientID, documentOpenOptions{join: true, retained: retained})
+	admitted, err := s.admitDocument(ctx, current, clientID, retained)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (o documentOpener) OpenByID(ctx context.Context, projectID, documentID, dec
 	return admitted, nil
 }
 
-func (o documentOpener) openAbsentDocument(ctx context.Context, p *project.Project, path, rootID, clientID string, options documentOpenOptions) (*Document, error) {
+func (o documentOpener) openAbsentDocument(ctx context.Context, p *project.Project, path, rootID, clientID string, retained *Retained) (*Document, error) {
 	s := o.s
 	rel, err := projectsource.ResolveAbsentSourcePath(p, rootID, path)
 	if err != nil {
@@ -210,10 +210,10 @@ func (o documentOpener) openAbsentDocument(ctx context.Context, p *project.Proje
 	if err := s.markAbsent(ctx, d); err != nil {
 		return nil, err
 	}
-	return s.admitDocument(ctx, d, clientID, options)
+	return s.admitDocument(ctx, d, clientID, retained)
 }
 
-func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, read *projectsource.SourceReadResult, decodeAs, clientID string, options documentOpenOptions) (*Document, error) {
+func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Project, observation *projectsource.SourceReadObservation, read *projectsource.SourceReadResult, decodeAs, clientID string, retained *Retained) (*Document, error) {
 	s := o.s
 	branch := p.BranchForRoot(read.RootID)
 	s.ops.RLock()
@@ -248,23 +248,19 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 			if err := s.markAbsent(ctx, d); err != nil {
 				return nil, err
 			}
-			return s.admitDocument(ctx, d, clientID, options)
+			return s.admitDocument(ctx, d, clientID, retained)
 		}
 		if err != nil {
 			return nil, err
 		}
-		latest, err := observation.Project()
-		if err != nil {
+		if read, err = observation.Project(); err != nil {
 			return nil, err
 		}
-		*read = *latest
 		if err := s.bindObservedParent(ctx, d, observation.OutsideParentIdentity); err != nil {
 			return nil, err
 		}
-		if !options.requireWritable {
-			if err := validateDocumentAdmission(read); err != nil {
-				return nil, err
-			}
+		if err := validateDocumentAdmission(read); err != nil {
+			return nil, err
 		}
 	}
 	tracked, err := s.ledger.TrackFile(ctx, trackInput(p, observation))
@@ -272,9 +268,6 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 		return nil, err
 	}
 	read.FileID, read.VersionID = tracked.FileID, tracked.VersionID
-	if options.requireWritable && (!read.Writable || read.Binary || read.OverLimit || read.Encoding == "") {
-		return nil, nil
-	}
 	if d == nil {
 		content, eol, mixed := normalizeEOL(read.Content)
 		now := time.Now().UTC()
@@ -300,7 +293,7 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 		return nil, err
 	}
 	s.noteEntry(ctx, p, d)
-	return s.admitDocument(ctx, d, clientID, options)
+	return s.admitDocument(ctx, d, clientID, retained)
 }
 
 func trackInput(p *project.Project, observation *projectsource.SourceReadObservation) sourceledger.TrackInput {
@@ -311,9 +304,9 @@ func trackInput(p *project.Project, observation *projectsource.SourceReadObserva
 	}
 }
 
-func (o documentOpener) admitDocument(ctx context.Context, d *Document, clientID string, options documentOpenOptions) (*Document, error) {
+func (o documentOpener) admitDocument(ctx context.Context, d *Document, clientID string, retained *Retained) (*Document, error) {
 	s := o.s
-	if err := s.projectReplica(ctx, d, options.projectionVector(d)); err != nil {
+	if err := s.projectReplica(ctx, d, retained.projectionVector(d)); err != nil {
 		return nil, err
 	}
 	viewer, err := s.personActor(ctx, actorUser, clientID)
@@ -328,9 +321,7 @@ func (o documentOpener) admitDocument(ctx context.Context, d *Document, clientID
 			return nil, err
 		}
 	}
-	if options.join {
-		s.joinParticipant(ctx, d.ID, clientID, "")
-	}
+	s.joinParticipant(ctx, d.ID, clientID, "")
 	return s.withParticipants(ctx, d), nil
 }
 
