@@ -529,7 +529,11 @@ WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
   AND r.settled_at IS NOT NULL
   AND (
       r.checkpoint_id != ''
-      OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
+      OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+          -- codegen:WorkerMergeStatus=aborted:start
+          'aborted'
+          -- codegen:WorkerMergeStatus=aborted:end
+      ))
   )
 ORDER BY r.ordinal DESC LIMIT 1;
 
@@ -551,8 +555,16 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
            WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL
              AND (
-                 (r.checkpoint_id != '' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') NOT IN ('orphaned', 'rejected'))
-                 OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') IN ('pending', 'applying', 'rebasing'))
+                 (r.checkpoint_id != '' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') NOT IN (
+                     -- codegen:WorkerMergeStatus.refused:start
+                     'orphaned', 'rejected'
+                     -- codegen:WorkerMergeStatus.refused:end
+                 ))
+                 OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') IN (
+                     -- codegen:WorkerMergeStatus.in_flight:start
+                     'pending', 'applying', 'rebasing'
+                     -- codegen:WorkerMergeStatus.in_flight:end
+                 ))
              )
        ) AS INTEGER) AS has_open_changes,
        CAST(EXISTS (
@@ -563,7 +575,11 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL
              AND (
                  r.checkpoint_id != ''
-                 OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
+                 OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                     -- codegen:WorkerMergeStatus=aborted:start
+                     'aborted'
+                     -- codegen:WorkerMergeStatus=aborted:end
+                 ))
              )
              AND d.change_state = 'shelved'
        ) AS INTEGER) AS has_shelved_changes

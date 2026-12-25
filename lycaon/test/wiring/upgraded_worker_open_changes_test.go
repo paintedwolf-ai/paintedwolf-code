@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -101,9 +102,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 
 	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, dbPath))
 
-	store, err := db.Open(dbPath)
-	testutil.FailErr(t, "open upgraded store", err)
-	defer store.Close()
+	store := testdbfixture.OpenPath(t, dbPath)
 
 	// Materialize the three legacy copied branches and their baselines on disk.
 	materializeLegacyBranch := func(jobID, editedFile, content string) string {
