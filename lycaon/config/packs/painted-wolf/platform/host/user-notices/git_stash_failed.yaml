@@ -5,6 +5,7 @@ context_schema:
     - action
     - step
     - put_back
+    - not_put_back
     - restore
 title: >-
   {% if put_back or restore %}Other stashes changed at the same moment{% else %}Git stash did not finish{% endif %}
@@ -17,9 +18,9 @@ message: >-
   The stash entry was dropped, but a later step failed.
   {%- elif step == "dropped" -%}
   The stash was applied and its entry dropped, but a later step failed.
-  {%- elif step == "drop_unknown" and restore and action == "drop" -%}
+  {%- elif step == "still_listed" and action == "drop" -%}
   The stash entry is still listed.
-  {%- elif step == "drop_unknown" and restore -%}
+  {%- elif step == "still_listed" -%}
   The stash was applied, and its entry is still listed.
   {%- elif step == "drop_unknown" and action == "drop" -%}
   It is not known whether the stash entry was dropped.
@@ -39,11 +40,11 @@ message: >-
   Git could not save the working changes in a stash.
   {%- endif %}
   {%- if put_back %} Another command changed the stashes at the same moment, and Git dropped the entry {{ put_back }} by mistake. It is listed again, at the top.
-  {%- elif restore and (step == "dropped" or step == "drop_unknown") %} Another command changed the stashes at the same moment. Other entries went then, and it is not known which command took them.
-  {%- elif restore %} Git dropped an entry of another command by mistake, and it could not be listed again.
+  {%- elif not_put_back %} Git dropped an entry of another command by mistake, and it could not be listed again.
+  {%- elif restore %} Another command changed the stashes at the same moment. Other entries went then, and it is not known which command took them.
   {%- endif %}
 suggested_action: >-
-  {% if restore %}If nobody dropped those entries on purpose, bring them back in a terminal with {{ restore }}. {% endif %}
+  {% if not_put_back %}Bring that entry back in a terminal with {{ restore }}. {% elif restore %}If nobody dropped those entries on purpose, bring them back in a terminal with {{ restore }}. {% endif %}
   {%- if step == "dropped" -%}
   Look at the files and continue from there.
   {%- elif step == "applied" and action == "apply" -%}
@@ -74,10 +75,16 @@ scenarios:
     vars: { action: pop, step: applied, put_back: 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a }
   - id: pop_dropped_put_back
     vars: { action: pop, step: dropped, put_back: 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a }
+  - id: pop_dropped_not_put_back
+    vars: { action: pop, step: dropped, not_put_back: true, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
+  - id: pop_still_listed
+    vars: { action: pop, step: still_listed }
+  - id: drop_still_listed
+    vars: { action: drop, step: still_listed }
   - id: drop_not_put_back
-    vars: { action: drop, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
+    vars: { action: drop, not_put_back: true, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
   - id: pop_lost
-    vars: { action: pop, step: drop_unknown, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
+    vars: { action: pop, step: still_listed, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
   - id: pop_drop_unknown
     vars: { action: pop, step: drop_unknown }
   - id: drop_refused
@@ -89,6 +96,6 @@ scenarios:
   - id: pop_done_lost
     vars: { action: pop, step: dropped, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
   - id: drop_lost
-    vars: { action: drop, step: drop_unknown, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
+    vars: { action: drop, step: still_listed, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
   - id: drop_unknown
     vars: { action: drop, step: drop_unknown }

@@ -1101,7 +1101,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_stash_drop_unknown
    type: bool
-   observation: The entry of the stash command is still listed after the drop, or the list could not be read.
+   observation: The list of stashes could not be read after the drop.
    diagnostic: true
  - name: paintedwolf.git_stash_dropped
    type: bool
@@ -1110,6 +1110,10 @@ host_facts:
  - name: paintedwolf.git_stash_in_part
    type: bool
    observation: A git stash apply or pop failed after it changed files.
+   diagnostic: true
+ - name: paintedwolf.git_stash_not_put_back
+   type: bool
+   observation: Git dropped the entry of another command, and it could not be listed again.
    diagnostic: true
  - name: paintedwolf.git_stash_pop
    type: bool
@@ -1122,6 +1126,10 @@ host_facts:
  - name: paintedwolf.git_stash_restore
    type: list<string>
    observation: Commands that list again the stash entries that a drop took or may have taken.
+   diagnostic: true
+ - name: paintedwolf.git_stash_still_listed
+   type: bool
+   observation: The entry of the stash command is still listed after the drop.
    diagnostic: true
  - name: paintedwolf.git_stash_unfinished
    type: bool

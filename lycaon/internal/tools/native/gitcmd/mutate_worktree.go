@@ -71,16 +71,17 @@ func stateStash(tc tools.ToolContext, action string, done git.StashResult) {
 		// The native stash command has no store action.
 		restore = append(restore, "external -- "+command)
 	}
-	dropped, unknown := done.Step == git.StashDropped, done.Step == git.StashDropUnknown
 	out.Facts = out.Facts.WithFeedback(policycode.GitStashUnfinished, map[string]any{
 		"git_stash_unfinished":   true,
 		"git_stash_pop":          action == "pop",
 		"git_stash_drop":         action == "drop",
 		"git_stash_in_part":      done.Step == git.StashPartlyApplied,
-		"git_stash_applied":      action != "drop" && (dropped || unknown || done.Step == git.StashApplied),
-		"git_stash_dropped":      dropped,
-		"git_stash_drop_unknown": unknown,
+		"git_stash_applied":      action != "drop" && done.Step != git.StashUntouched && done.Step != git.StashPartlyApplied,
+		"git_stash_dropped":      done.Step == git.StashDropped,
+		"git_stash_still_listed": done.Step == git.StashStillListed,
+		"git_stash_drop_unknown": done.Step == git.StashDropUnknown,
 		"git_stash_put_back":     done.PutBack,
+		"git_stash_not_put_back": done.NotPutBack,
 		"git_stash_restore":      restore,
 	}, nil)
 }

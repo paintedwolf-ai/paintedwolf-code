@@ -232,7 +232,13 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 			prepare: func(*testing.T, string, string) []gitStep {
 				return []gitStep{{before: "stash drop", act: func() error { return refused }}}
 			},
-			status: OperationFailed, step: StashDropUnknown, kept: true, text: "stashed\n",
+			status: OperationFailed, step: StashStillListed, kept: true, text: "stashed\n",
+		},
+		"the list cannot be read after the drop": {
+			prepare: func(*testing.T, string, string) []gitStep {
+				return []gitStep{{before: "stash drop"}, {before: "reflog show", act: func() error { return refused }}}
+			},
+			status: OperationFailed, step: StashDropUnknown, text: "stashed\n",
 		},
 		"a restored file is edited at once": {
 			prepare: func(t *testing.T, dir, _ string) []gitStep {
@@ -284,23 +290,38 @@ func TestStashResultStandsWhenHistoryCannotRecordIt(t *testing.T) {
 // more. The commands of the result bring the entry back.
 func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
 	t.Parallel()
-	dir := operationFixture(t)
-	stashPath(t, dir, "shared.txt", "stashed\n")
-	lock, other := filepath.Join(dir, ".git", "refs", "stash.lock"), ""
-	result, err := operateWithSteps(t.Context(), t, dir, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"},
-		gitStep{before: "stash drop", act: func() error {
-			other = stashPath(t, dir, "unrelated.txt", "other\n")
-			return nil
-		}},
-		gitStep{before: "stash store", act: func() error { return os.WriteFile(lock, nil, 0o644) }},
-	)
-	testutil.FailErr(t, "drop", err)
-	if result.Status != OperationFailed || result.Stash.Step != StashUntouched || !slices.Equal(stashObjects(result.Stash.Lost), []string{other}) {
-		t.Fatalf("result = %s %+v, want %s lost", result.Status, result.Stash, other)
+	cases := map[string]struct {
+		// outside is what another command does before the drop.
+		outside func(t *testing.T, dir string)
+		step    StashStep
+	}{
+		"ours is still listed": {outside: func(t *testing.T, dir string) { stashPath(t, dir, "unrelated.txt", "other\n") }, step: StashUntouched},
+		"ours is gone too":     {outside: func(t *testing.T, dir string) { gittest.Run(t, dir, "stash", "drop") }, step: StashDropped},
 	}
-	testutil.FailErr(t, "unlock the list", os.Remove(lock))
-	bringBack(t, dir, result.Stash)
-	if !slices.Contains(stashObjects(listStashes(t, dir)), other) {
-		t.Fatalf("%s is not listed after %q", other, result.Stash.StoreCommands())
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := operationFixture(t)
+			stashPath(t, dir, "unrelated.txt", "older\n")
+			stashPath(t, dir, "shared.txt", "stashed\n")
+			lock, other := filepath.Join(dir, ".git", "refs", "stash.lock"), ""
+			result, err := operateWithSteps(t.Context(), t, dir, OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"},
+				gitStep{before: "stash drop", act: func() error {
+					tc.outside(t, dir)
+					other = listStashes(t, dir)[0].OID
+					return nil
+				}},
+				gitStep{before: "stash store", act: func() error { return os.WriteFile(lock, nil, 0o644) }},
+			)
+			testutil.FailErr(t, "drop", err)
+			if result.Status != OperationFailed || result.Stash.Step != tc.step || !result.Stash.NotPutBack || !slices.Equal(stashObjects(result.Stash.Lost), []string{other}) {
+				t.Fatalf("result = %s %+v, want %q and %s lost", result.Status, result.Stash, tc.step, other)
+			}
+			testutil.FailErr(t, "unlock the list", os.Remove(lock))
+			bringBack(t, dir, result.Stash)
+			if !slices.Contains(stashObjects(listStashes(t, dir)), other) {
+				t.Fatalf("%s is not listed after %q", other, result.Stash.StoreCommands())
+			}
+		})
 	}
 }

@@ -64,8 +64,8 @@ func TestStashOperationNamesTheEntriesThatGoDuringItsDrop(t *testing.T) {
 		step       StashStep
 		status     OperationStatus
 	}{
-		"an older entry goes, and Git takes the newer one": {top: newer, taken: older, lost: []int{newer, older}, left: []int{own}, step: StashDropUnknown, status: OperationFailed},
-		"an older entry goes, and Git takes none":          {top: own, taken: older, lost: []int{older}, left: []int{own}, step: StashDropUnknown, status: OperationFailed},
+		"an older entry goes, and Git takes the newer one": {top: newer, taken: older, lost: []int{newer, older}, left: []int{own}, step: StashStillListed, status: OperationFailed},
+		"an older entry goes, and Git takes none":          {top: own, taken: older, lost: []int{older}, left: []int{own}, step: StashStillListed, status: OperationFailed},
 		"ours goes, and Git takes the newer one":           {top: newer, taken: own, lost: []int{newer}, left: []int{older}, step: StashDropped, status: OperationFailed},
 		"ours goes, and Git takes none":                    {top: own, taken: own, left: []int{older}, step: StashDropped, status: OperationCompleted},
 	}

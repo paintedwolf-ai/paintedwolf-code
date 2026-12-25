@@ -408,12 +408,16 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
 		},
 		{
-			name: "failed_after_dropping_another_entry", status: git.OperationFailed, stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeefcafe"}}}, exitCode: 2,
+			name: "failed_after_dropping_another_entry", status: git.OperationFailed, stash: git.StashResult{Lost: []git.StashEntry{{OID: "deadbeefcafe"}}, NotPutBack: true}, exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
 		},
 		{
 			name: "failed_after_putting_another_entry_back", status: git.OperationFailed, stash: git.StashResult{PutBack: "deadbeefcafe"}, exitCode: 2,
 			wantStatus: 2, wantEffect: toolcontract.EffectCompleted,
+		},
+		{
+			name: "failed_with_the_entry_still_listed", status: git.OperationFailed, stash: git.StashResult{Step: git.StashStillListed}, exitCode: 2,
+			wantStatus: 2, wantEffect: toolcontract.EffectUnknown,
 		},
 		{
 			name: "failed_with_unknown_drop", status: git.OperationFailed, stash: git.StashResult{Step: git.StashDropUnknown}, exitCode: 2,

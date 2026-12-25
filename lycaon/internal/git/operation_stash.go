@@ -70,7 +70,8 @@ const (
 	StashUntouched     StashStep = ""
 	StashPartlyApplied StashStep = "partly_applied" // some files may have changed; the entry was not dropped
 	StashApplied       StashStep = "applied"        // the entry was not dropped
-	StashDropUnknown   StashStep = "drop_unknown"   // the drop may have taken another entry, or none
+	StashStillListed   StashStep = "still_listed"   // the drop did not take the entry, and may have taken another
+	StashDropUnknown   StashStep = "drop_unknown"   // the list could not be read after the drop
 	StashDropped       StashStep = "dropped"        // the entry is not listed any more
 )
 
@@ -84,6 +85,9 @@ type StashResult struct {
 	// Lost are entries that this drop took, or may have taken, and that are not
 	// listed any more.
 	Lost []StashEntry
+	// NotPutBack says that this drop took the entry in Lost, which could not be
+	// listed again. Otherwise nobody knows which command took the lost entries.
+	NotPutBack bool
 }
 
 // StoreCommands list the lost entries again.
@@ -180,14 +184,15 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 		}
 		return out, 0, nil
 	case len(gone) == 1 && gone[0].OID == named:
-		// If the selected entry is gone too, it went before Git looked this one up.
+		// Git looked this entry up and it is gone, so this drop took it, whatever
+		// became of the selected entry.
 		err = errors.Join(err, p.putBackStash(ctx, dir, gone[0]))
 	default:
 		// Other commands drop entries too. Nothing says which one this drop took,
 		// and an owner may have dropped the rest.
 		p.stashResult.Lost = gone
 		if !own {
-			p.stashResult.Step = StashDropUnknown
+			p.stashResult.Step = StashStillListed
 		}
 		if len(gone) == 0 {
 			err = errors.Join(err, errors.New("the stash entry is still listed"))
@@ -215,7 +220,7 @@ func (p *operationPlan) putBackStash(ctx context.Context, dir string, entry Stas
 		args = append(args, "-m", entry.Subject)
 	}
 	if _, err := restoreGit(ctx, dir, p.opts, append(args, entry.OID)...); err != nil {
-		p.stashResult.Lost = []StashEntry{entry}
+		p.stashResult.Lost, p.stashResult.NotPutBack = []StashEntry{entry}, true
 		return fmt.Errorf("put back stash entry %s of another command: %w", entry.OID, err)
 	}
 	p.stashResult.PutBack = entry.OID

@@ -278,7 +278,7 @@ func (s *Handler) gitStashFailed(w http.ResponseWriter, r *http.Request, action 
 	}
 	s.responses.Logger.WarnContext(r.Context(), "git stash failed", "action", action, "result", done, "path", r.URL.Path, "err", err)
 	s.responses.FailDetails(w, wire.ApiErrorCodeGitStashFailed, map[string]any{
-		"action": action, "step": string(done.Step), "put_back": done.PutBack, "restore": strings.Join(done.StoreCommands(), "; "),
+		"action": action, "step": string(done.Step), "put_back": done.PutBack, "not_put_back": done.NotPutBack, "restore": strings.Join(done.StoreCommands(), "; "),
 	}, "Git could not finish the stash action.")
 }
 
