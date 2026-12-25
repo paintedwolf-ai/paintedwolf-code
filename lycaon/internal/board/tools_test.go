@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
@@ -55,6 +56,8 @@ func TestPackBoardToolReturnsSnapshot(t *testing.T) {
 
 // A board that could not read the held paths differs from one without any.
 func TestPackBoardToolTellsUnreadHoldsFromNone(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
 	boards := map[bool]string{}
 	for unread, err := range map[bool]error{true: errors.New("store unread"), false: nil} {
 		reg := tools.NewDefaultRegistry()
