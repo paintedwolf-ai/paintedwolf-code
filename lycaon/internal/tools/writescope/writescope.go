@@ -18,9 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// CoordinatorProfile is the tool profile of a chat's lead.
-const CoordinatorProfile = "coordinator"
-
 // Assert resolves the path a call names and checks it.
 func Assert(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, tool string) error {
 	if boundary == nil {
@@ -57,7 +54,7 @@ func Check(boundary *sandbox.Boundary, tool string) tools.WriteScopeCheck {
 // product files uses their scope and refuses copies of the progress board.
 func AssertAt(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, projectDir, scopeRel, path, tool string) error {
 	profile := tctx.ProfileID()
-	if profile != CoordinatorProfile || !surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
+	if profile != toolcontract.CoordinatorProfileID || !surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		return boundary.AssertWriteScope(ctx, projectDir, scopeRel, profile)
 	}
 	if progress.IsShadowBoardPath(path) {

@@ -43,6 +43,31 @@ var writeDoor = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	// Write-scope checks go through internal/tools/writescope so profile,
+	// coordinator product scope, and link refusals stay in one place.
+	Name:    "write-scope-checks-go-through-writescope",
+	Anchors: []invariants.Anchor{invariants.Package("internal/tools/writescope"), invariants.Package("internal/sandbox")},
+	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Name: "AssertWriteScope"},
+			{Pkg: "github.com/lycaon/lycaon/internal/sandbox", Name: "AssertNamedWriteScope"},
+		}
+		calls := 0
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if invariants.Under(f, "internal/sandbox") {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				calls++
+				if invariants.Under(f, "internal/tools/writescope") {
+					return
+				}
+				r.ReportAt(ref.Pos, "call internal/tools/writescope instead of %s", ref.Object)
+			}, targets...)
+		}
+		r.Expect(calls, "calls to sandbox write-scope checks")
+	},
 }}
 
 // openFileWrites reports OpenFile flags that permit a write.

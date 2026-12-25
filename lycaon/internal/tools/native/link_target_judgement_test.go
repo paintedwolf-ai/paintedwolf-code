@@ -23,7 +23,7 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
 		{ID: "everywhere"},
 		{ID: "docs", WriteGlobs: []string{"docs/**", "*.link"}},
-		{ID: writescope.CoordinatorProfile, WriteGlobs: []string{"notes/**", "*.link"}},
+		{ID: toolcontract.CoordinatorProfileID, WriteGlobs: []string{"notes/**", "*.link"}},
 	})
 	boundary.SetPathScopes(sandbox.PathScopeRegistry{toolcontract.CoordinatorProductWriteScope: {Write: []string{"**"}, Deny: []string{"notes/**"}}})
 	followers := map[string]func(tools.ToolContext, string) (string, error){
@@ -61,8 +61,8 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 	}
 	for _, caller := range []struct{ profile, surface string }{
 		{"everywhere", ""}, {"docs", ""},
-		{writescope.CoordinatorProfile, toolcontract.SurfaceImplementInvestigate},
-		{writescope.CoordinatorProfile, surface.SurfaceImplementOverlayReview},
+		{toolcontract.CoordinatorProfileID, toolcontract.SurfaceImplementInvestigate},
+		{toolcontract.CoordinatorProfileID, surface.SurfaceImplementOverlayReview},
 	} {
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{Agent: caller.profile},
@@ -80,7 +80,7 @@ func TestALinkIsJudgedAsTheFileItNames(t *testing.T) {
 					if linked != direct || rejectionCode(linkedErr) != rejectionCode(directErr) || (linkedErr == nil) != (directErr == nil) {
 						t.Errorf("through the link: %q, %v; the file itself: %q, %v", linked, linkedErr, direct, directErr)
 					}
-					if reject := toolrejection.AsToolReject(linkedErr); operation == "write" && reject != nil && reject.Data["link_path"] != filepath.Base(file)+".link" {
+					if reject := toolrejection.AsToolReject(linkedErr); reject != nil && reject.Data["link_path"] != filepath.Base(file)+".link" {
 						t.Errorf("the refusal names the link %v", reject.Data["link_path"])
 					}
 				})

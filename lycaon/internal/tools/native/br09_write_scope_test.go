@@ -26,14 +26,14 @@ func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) 
 
 	scopeErr := &sandbox.ScopeError{
 		Kind:    sandbox.ScopeWrite,
-		Profile: writescope.CoordinatorProfile,
+		Profile: toolcontract.CoordinatorProfileID,
 		Path:    "Books/chapter1.md",
 	}
 
 	for _, surf := range orchestrateSurfaces {
 		for _, dwr := range []bool{false, true} {
 			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
+				Identity: tools.InvocationIdentity{Agent: toolcontract.CoordinatorProfileID},
 				Turn: tools.InvocationTurn{
 					TurnSurfaceID:     surf,
 					WorkersInFlight:   2,
@@ -42,31 +42,31 @@ func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) 
 				},
 			}
 
-			// 1. Direct writeScopeReject (used by write, edit, restore_version, link, etc.).
-			err := writescope.Reject(t.Context(), nil, tctx, "Books/chapter1.md", writescope.CoordinatorProfile, "write", scopeErr)
-			assertBR09OrchestrateReject(t, "writeScopeReject/"+surf, err, surf, 2, 1, dwr)
+			// 1. Direct writescope.Reject (used by write, edit, restore_version, link, etc.).
+			err := writescope.Reject(t.Context(), nil, tctx, "Books/chapter1.md", toolcontract.CoordinatorProfileID, "write", scopeErr)
+			assertBR09OrchestrateReject(t, "writescope.Reject/"+surf, err, surf, 2, 1, dwr)
 
 			// 2. writePathReject (used by mkdir, delete, move — must NOT fall back to MKDIR_PATH_DENIED).
-			err = writePathReject(t.Context(), nil, tctx, "Books", writescope.CoordinatorProfile, "mkdir", scopeErr, func(path string) error {
+			err = writePathReject(t.Context(), nil, tctx, "Books", toolcontract.CoordinatorProfileID, "mkdir", scopeErr, func(path string) error {
 				t.Fatalf("%s: deny fallback (MKDIR_PATH_DENIED) must not be reached", surf)
 				return &toolrejection.ToolReject{Code: policycode.MkdirPathDenied, Data: map[string]any{"path": path}}
 			})
 			assertBR09OrchestrateReject(t, "writePathReject/mkdir/"+surf, err, surf, 2, 1, dwr)
 
 			// 3. RejectInProgram (used by native command children like mkdir/write inside command).
-			err = writescope.RejectInProgram(t.Context(), nil, tctx, "", writescope.CoordinatorProfile, "mkdir", "", scopeErr)
+			err = writescope.RejectInProgram(t.Context(), nil, tctx, "", toolcontract.CoordinatorProfileID, "mkdir", "", scopeErr)
 			assertBR09OrchestrateReject(t, "RejectInProgram/"+surf, err, surf, 2, 1, dwr)
 		}
 	}
 
-	// Non-orchestrate surface (implement_investigate) still leaves writeScopeReject raw for ScopeObservation.
+	// Non-orchestrate surface (implement_investigate) still leaves writescope.Reject raw for ScopeObservation.
 	invCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
+		Identity: tools.InvocationIdentity{Agent: toolcontract.CoordinatorProfileID},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate},
 	}
-	raw := writescope.Reject(t.Context(), nil, invCtx, ".git/config", writescope.CoordinatorProfile, "write", scopeErr)
+	raw := writescope.Reject(t.Context(), nil, invCtx, ".git/config", toolcontract.CoordinatorProfileID, "write", scopeErr)
 	if !errors.Is(raw, scopeErr) {
-		t.Fatalf("implement_investigate writeScopeReject = %v, want raw ScopeError", raw)
+		t.Fatalf("implement_investigate writescope.Reject = %v, want raw ScopeError", raw)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestBR09MkdirOnOrchestrateVsInvestigate(t *testing.T) {
 
 	// On implement_overlay_review, mkdir on a product path is refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED.
 	reviewCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
+		Identity: tools.InvocationIdentity{Agent: toolcontract.CoordinatorProfileID},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{root}},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:     surface.SurfaceImplementOverlayReview,
@@ -134,7 +134,7 @@ func TestBR09SurfaceAdmitsProductWritesMatchesActualWriteScopeForAllSurfaces(t *
 		}
 		checked++
 		tctx := tools.ToolContext{
-			Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
+			Identity: tools.InvocationIdentity{Agent: toolcontract.CoordinatorProfileID},
 			Turn:     tools.InvocationTurn{TurnSurfaceID: surfID},
 		}
 		admitted := writescope.AssertAt(t.Context(), boundary, tctx, dir, "src/app.go", "src/app.go", "write") == nil

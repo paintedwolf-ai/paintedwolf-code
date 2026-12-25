@@ -133,7 +133,7 @@ func resolveOutputTarget(ctx context.Context, boundary *sandbox.Boundary, tctx t
 	if err != nil {
 		return fseffect.Location{}, "", writescope.RejectInProgram(ctx, boundary, tctx, path, tctx.ProfileID(), toolName, "redirect", err)
 	}
-	if err := writescope.Assert(ctx, boundary, tctx, path, toolName); err != nil {
+	if err := writescope.AssertResolved(ctx, boundary, tctx, resolved, path, toolName); err != nil {
 		return fseffect.Location{}, "", writescope.RejectInProgram(ctx, boundary, tctx, resolved.DisplayPath, tctx.ProfileID(), toolName, "redirect", err)
 	}
 	return resolved.EffectLocation(), resolved.DisplayPath, nil

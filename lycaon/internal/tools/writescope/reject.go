@@ -18,7 +18,7 @@ import (
 // Orchestrating reports a lead's turn on a surface that leaves writing to
 // workers.
 func Orchestrating(profileID, turnSurfaceID string) bool {
-	return profileID == CoordinatorProfile && surfacecatalog.ExecutionMode(turnSurfaceID) == surfacecatalog.ExecutionModeOrchestrate
+	return profileID == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(turnSurfaceID) == surfacecatalog.ExecutionModeOrchestrate
 }
 
 // Reject states a scope failure of a tool call. A lead that is not
@@ -27,7 +27,7 @@ func Reject(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolCont
 	if errors.Is(err, sandbox.ErrPathEscape) {
 		return &toolrejection.ToolReject{Code: policycode.SurveyPathEscape, Data: map[string]any{"path": path, "reason": err.Error()}}
 	}
-	if profileID == CoordinatorProfile && !Orchestrating(profileID, tctx.Turn.TurnSurfaceID) {
+	if profileID == toolcontract.CoordinatorProfileID && !Orchestrating(profileID, tctx.Turn.TurnSurfaceID) {
 		return err
 	}
 	return RejectInProgram(ctx, boundary, tctx, path, profileID, tool, "", err)

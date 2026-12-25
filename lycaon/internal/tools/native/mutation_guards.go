@@ -192,9 +192,11 @@ func assertChmodTarget(
 		}
 		return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: %w", relPath, err)
 	}
+	linkPath := ""
 	if info.Mode()&os.ModeSymlink != 0 {
 		// The descriptor walk refuses symlinks, so the mutation targets the
 		// file the link names.
+		linkPath = relPath
 		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chmod", policycode.ChmodSymlinkEscape, resolveChmodPath)
 		if err != nil {
 			return mutationTarget{}, projectpaths.Resolved{}, 0, err
@@ -210,7 +212,9 @@ func assertChmodTarget(
 			return mutationTarget{}, projectpaths.Resolved{}, 0, fmt.Errorf("chmod %s: %w", relPath, err)
 		}
 	}
-	return resolvedMutationTarget(resolved), resolved, info.Mode(), nil
+	target = resolvedMutationTarget(resolved)
+	target.Link = linkPath
+	return target, resolved, info.Mode(), nil
 }
 
 func assertChownTarget(
@@ -233,7 +237,9 @@ func assertChownTarget(
 		}
 		return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: %w", relPath, err)
 	}
+	linkPath := ""
 	if info.Mode()&os.ModeSymlink != 0 {
+		linkPath = relPath
 		resolved, err = resolveLinkTarget(ctx, boundary, tctx, resolved, relPath, profileID, "chown", policycode.ChownSymlinkEscape, resolveChownPath)
 		if err != nil {
 			return mutationTarget{}, 0, 0, err
@@ -243,7 +249,9 @@ func assertChownTarget(
 	if err != nil {
 		return mutationTarget{}, 0, 0, fmt.Errorf("chown %s: %w", relPath, err)
 	}
-	return resolvedMutationTarget(resolved), uidBefore, gidBefore, nil
+	target = resolvedMutationTarget(resolved)
+	target.Link = linkPath
+	return target, uidBefore, gidBefore, nil
 }
 
 func resolveChownPath(

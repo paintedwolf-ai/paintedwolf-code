@@ -290,14 +290,14 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 	}
 	scopeErr := &sandbox.ScopeError{
 		Kind:    sandbox.ScopeWrite,
-		Profile: writescope.CoordinatorProfile,
+		Profile: toolcontract.CoordinatorProfileID,
 		Path:    "out.txt",
 	}
 
 	for _, surf := range orchestrateSurfaces {
 		for _, dwr := range []bool{false, true} {
 			tctx := tools.ToolContext{
-				Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
+				Identity: tools.InvocationIdentity{Agent: toolcontract.CoordinatorProfileID},
 				Turn: tools.InvocationTurn{
 					TurnSurfaceID:     surf,
 					WorkersInFlight:   1,
@@ -306,7 +306,7 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 				},
 			}
 
-			err := writescope.RejectInProgram(t.Context(), nil, tctx, "out.txt", writescope.CoordinatorProfile, "command", "redirect", scopeErr)
+			err := writescope.RejectInProgram(t.Context(), nil, tctx, "out.txt", toolcontract.CoordinatorProfileID, "command", "redirect", scopeErr)
 			var tr *toolrejection.ToolReject
 			if !errors.As(err, &tr) || tr.Code != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("RejectInProgram(%s) = %v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, err)
@@ -330,7 +330,7 @@ func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
 	}
 
 	obsCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: writescope.CoordinatorProfile},
+		Identity: tools.InvocationIdentity{Agent: toolcontract.CoordinatorProfileID},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: "observe_investigate"},
 	}
 	if mapped := mapOrchestrateCommandEffectReject(obsCtx, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed}); mapped != nil {
