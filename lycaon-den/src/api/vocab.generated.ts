@@ -571,7 +571,6 @@ export const API_ERROR_CODE = {
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
-  PROJECT_SETTINGS_UNREADABLE: "project_settings_unreadable",
   PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
   PROJECT_SPEND_LOOSER: "project_spend_looser",
   PROJECT_SPEND_CEILING_REQUIRED: "project_spend_ceiling_required",
