@@ -197,6 +197,26 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
 
+func (e *acceptanceEditorStub) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]int64{}
+	for _, d := range e.docs {
+		out[d.ID] = d.Revision
+	}
+	return out, nil
+}
+
+func (*acceptanceEditorStub) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
+
+func (*acceptanceEditorStub) RetainRevision(context.Context, string, string, int64) error { return nil }
+
+func (*acceptanceEditorStub) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+
 func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
 	return nil
 }
