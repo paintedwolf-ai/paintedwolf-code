@@ -61,8 +61,9 @@ func TestLoopRunPromptResumesStoredReceipt(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	inputRaw, err := json.Marshal(promptinput.Input{
-		TurnKind: turnkind.HostSignal,
-		Text:     "resume stored wake",
+		TurnKind:   turnkind.HostSignal,
+		Text:       "resume stored wake",
+		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostKick, ID: string(anchor.WaitTimerFired)},
 	})
 	testutil.FailErr(t, "marshal host receipt input", err)
 
