@@ -201,7 +201,14 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	if err != nil {
 		return fmt.Errorf("native helper readiness: %w", err)
 	}
-	if len(ready) != 1 || ready[0] != 1 {
+	if ready[0] == launchExecFailed {
+		rest, err := readLaunchRecord(ctx, state.readyRead, 16)
+		if err != nil {
+			return fmt.Errorf("native helper readiness: %w", err)
+		}
+		return launchExecFailure(append(ready, rest...))
+	}
+	if ready[0] != launchReady && ready[0] != launchStartFolderUnavailable {
 		return fmt.Errorf("native helper did not reach launch handoff")
 	}
 	if err := state.check(ctx); err != nil {
@@ -209,6 +216,9 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 	}
 	if err := state.inputs.revalidate(ctx); err != nil {
 		return err
+	}
+	if ready[0] == launchStartFolderUnavailable {
+		return &StartFolderError{}
 	}
 	var delivery ProcessDelivery
 	if prepare != nil {
@@ -234,19 +244,32 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 		}
 		return fmt.Errorf("native exec acknowledgment: %w", err)
 	}
-	if len(record) == 5 && record[0] == 2 {
-		return fmt.Errorf("native exec: %w", syscall.Errno(binary.LittleEndian.Uint32(record[1:])))
-	}
 	if len(record) != 0 {
-		if delivery != nil {
+		if delivery != nil && !launchExecRecord(record) {
 			delivery.Unconfirmed()
 		}
-		return fmt.Errorf("invalid native exec handoff record")
+		return launchExecFailure(record)
 	}
 	if delivery != nil {
 		delivery.Commit(ctx)
 	}
 	return nil // CLOEXEC only, never a claim of completed output or effects.
+}
+
+// The first byte of what a helper reports to the host over the ready pipe.
+const (
+	launchReady                  = 1
+	launchExecFailed             = 2 // an errno follows
+	launchStartFolderUnavailable = 3
+)
+
+func launchExecRecord(record []byte) bool { return len(record) == 5 && record[0] == launchExecFailed }
+
+func launchExecFailure(record []byte) error {
+	if !launchExecRecord(record) {
+		return fmt.Errorf("invalid native exec handoff record")
+	}
+	return fmt.Errorf("native exec: %w", syscall.Errno(binary.LittleEndian.Uint32(record[1:])))
 }
 
 func readLaunchRecord(ctx context.Context, file *os.File, maximum int) ([]byte, error) {
