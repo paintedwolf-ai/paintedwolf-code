@@ -669,7 +669,7 @@ func TestDeletesInBracesAreCheckedWhole(t *testing.T) {
 	}{
 		{name: "allowed", rule: func(string) []settings.ApprovalRule { return nil }, runs: true},
 		{name: "asked", rule: func(string) []settings.ApprovalRule {
-			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectAsk}}
+			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "rm", Effect: settings.ApprovalEffectAsk}}
 		}, cards: 1, runs: true},
 		{name: "second path denied", rule: func(kept string) []settings.ApprovalRule {
 			return []settings.ApprovalRule{{Category: settings.ApprovalCategoryPath, Pattern: kept, Effect: settings.ApprovalEffectDeny}}
