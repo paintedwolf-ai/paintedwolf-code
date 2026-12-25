@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -71,7 +70,7 @@ const (
 	StashUntouched     StashStep = ""
 	StashPartlyApplied StashStep = "partly_applied" // some files may have changed; the entry was not dropped
 	StashApplied       StashStep = "applied"        // the entry was not dropped
-	StashDropUnknown   StashStep = "drop_unknown"   // Git may have dropped an entry, and did not say which
+	StashDropUnknown   StashStep = "drop_unknown"   // the drop may have taken another entry, or none
 	StashDropped       StashStep = "dropped"        // the entry is not listed any more
 )
 
@@ -84,14 +83,18 @@ type StashResult struct {
 	PutBack string
 	// Lost are entries that this drop took, or may have taken, and that are not
 	// listed any more.
-	Lost []string
+	Lost []StashEntry
 }
 
 // StoreCommands list the lost entries again.
 func (r StashResult) StoreCommands() []string {
 	commands := make([]string, 0, len(r.Lost))
-	for _, oid := range r.Lost {
-		commands = append(commands, "git stash store "+oid)
+	for _, entry := range r.Lost {
+		command := "git stash store "
+		if entry.Subject != "" {
+			command += "-m " + QuoteWords([]string{entry.Subject}) + " "
+		}
+		commands = append(commands, command+entry.OID)
 	}
 	return commands
 }
@@ -134,9 +137,9 @@ func (p *operationPlan) dropStash(ctx context.Context, dir string) ([]byte, int,
 }
 
 // dropSelectedStash drops the entry that had the given selector in before. Git
-// drops by position, and Git commands outside this host take no lease, so an
-// entry stashed since then can be dropped instead. Only what Git says it dropped
-// is put back: an entry that is merely missing may be gone on purpose.
+// drops by position, looks the entry up before it locks the list, and names what
+// it looked up. Git commands outside this host take no lease, so another entry
+// can stand at the position by then. Only the list says what is gone.
 func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, before []StashEntry, selector string) ([]byte, int, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, -1, err
@@ -144,67 +147,83 @@ func (p *operationPlan) dropSelectedStash(ctx context.Context, dir string, befor
 	opts := p.opts
 	opts.EnglishMessages = true
 	out, code, err := gitexec.Run(ctx, dir, []string{"stash", "drop", gitargv.EndOfOptions, selector}, opts)
-	dropped := droppedStashObject(out)
-	if dropped == p.stashOID {
-		p.stashResult.Step = StashDropped
-		return out, code, err
-	}
+	named := droppedStashObject(out)
+	refused := named == "" && err == nil && code != 0
 	// Cancellation can stop Git after it dropped an entry.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	refused := dropped == "" && err == nil && code != 0
-	var failure error
-	switch {
-	case dropped != "":
-		out, failure = nil, p.putBackStash(ctx, dir, before, dropped)
-	case !refused:
-		p.stashResult.Step = StashDropUnknown
-		failure = errors.New("git did not name the stash entry it dropped")
-	}
 	after, readErr := readStashes(ctx, dir)
 	if readErr != nil {
-		return out, code, errors.Join(err, failure, readErr)
+		if !refused {
+			p.stashResult.Step = StashDropUnknown
+		}
+		return out, code, errors.Join(err, readErr)
 	}
-	if p.stashResult.Step == StashDropUnknown {
-		p.stashResult.Lost = missingStashes(before, after, p.stashOID)
-	}
-	if countStash(after, p.stashOID) == 0 {
+	own := countStash(after, p.stashOID) < countStash(before, p.stashOID)
+	if own {
 		p.stashResult.Step = StashDropped
-		if len(p.stashResult.Lost) == 0 {
+	}
+	if refused {
+		if own {
 			return nil, 0, nil
 		}
-	} else if p.stashResult.PutBack != "" {
-		failure = fmt.Errorf("git dropped stash entry %s of another command instead", dropped)
+		return out, code, nil
 	}
-	return out, code, errors.Join(err, failure)
-}
-
-func (p *operationPlan) putBackStash(ctx context.Context, dir string, before []StashEntry, oid string) error {
-	p.stashResult.Lost = []string{oid}
-	at := slices.IndexFunc(before, func(entry StashEntry) bool { return entry.OID == oid })
-	var message string
-	if at >= 0 {
-		message = before[at].Subject
-	} else {
-		subject, err := restoreGit(ctx, dir, p.opts, "log", "-1", "--format=%s", oid, "--")
-		if err != nil {
-			return fmt.Errorf("read stash entry %s of another command: %w", oid, err)
+	gone := missingStashes(before, after, p.stashOID)
+	if named != "" && named != p.stashOID && countStash(before, named) == 0 && countStash(after, named) == 0 {
+		gone = append(gone, p.describeStash(ctx, dir, named))
+	}
+	switch {
+	case own && len(gone) == 0:
+		if named != p.stashOID {
+			out = nil
 		}
-		message = strings.TrimSpace(string(subject))
+		return out, 0, nil
+	case !own && len(gone) == 1 && gone[0].OID == named:
+		err = errors.Join(err, p.putBackStash(ctx, dir, gone[0]))
+	default:
+		// Other commands drop entries too. With several gone, or none, nothing
+		// says which one this drop took, and an owner may have dropped the rest.
+		p.stashResult.Lost = gone
+		if !own {
+			p.stashResult.Step = StashDropUnknown
+		}
+		err = errors.Join(err, errors.New("the list of stashes does not show which entry was dropped"))
 	}
-	if _, err := restoreGit(ctx, dir, p.opts, "stash", "store", "-m", message, oid); err != nil {
-		return fmt.Errorf("put back stash entry %s of another command: %w", oid, err)
-	}
-	p.stashResult.PutBack, p.stashResult.Lost = oid, nil
-	return nil
+	return nil, code, err
 }
 
-// missingStashes lists the entries other than oid that are gone from after.
-func missingStashes(before, after []StashEntry, oid string) []string {
-	var missing []string
+// describeStash describes an entry that no list read here has shown.
+func (p *operationPlan) describeStash(ctx context.Context, dir, oid string) StashEntry {
+	entry := StashEntry{OID: oid}
+	// Without a text, Git stores the entry under a general one.
+	if subject, err := restoreGit(ctx, dir, p.opts, "log", "-1", "--format=%s", oid, "--"); err == nil {
+		entry.Subject = strings.TrimSpace(string(subject))
+	}
+	return entry
+}
+
+// putBackStash lists the entry again that Git dropped instead of the selected one.
+func (p *operationPlan) putBackStash(ctx context.Context, dir string, entry StashEntry) error {
+	args := []string{"stash", "store"}
+	if entry.Subject != "" {
+		args = append(args, "-m", entry.Subject)
+	}
+	if _, err := restoreGit(ctx, dir, p.opts, append(args, entry.OID)...); err != nil {
+		p.stashResult.Lost = []StashEntry{entry}
+		return fmt.Errorf("put back stash entry %s of another command: %w", entry.OID, err)
+	}
+	p.stashResult.PutBack = entry.OID
+	return fmt.Errorf("git dropped stash entry %s of another command instead", entry.OID)
+}
+
+// missingStashes returns the entries other than oid that after lists less often
+// than before.
+func missingStashes(before, after []StashEntry, oid string) []StashEntry {
+	var missing []StashEntry
 	for _, entry := range before {
-		if entry.OID != oid && !slices.Contains(missing, entry.OID) && countStash(after, entry.OID) < countStash(before, entry.OID) {
-			missing = append(missing, entry.OID)
+		if entry.OID != oid && countStash(missing, entry.OID) == 0 && countStash(after, entry.OID) < countStash(before, entry.OID) {
+			missing = append(missing, entry)
 		}
 	}
 	return missing
@@ -220,8 +239,9 @@ func countStash(entries []StashEntry, oid string) int {
 	return count
 }
 
-// droppedStashObject reads the object from "Dropped <entry> (<object>)", which
-// Git says once an entry is off the list.
+// droppedStashObject reads the object from "Dropped <entry> (<object>)". It is
+// the object that Git meant to drop, and the only trace of an entry that was
+// saved after the list was read.
 func droppedStashObject(out []byte) string {
 	for line := range strings.Lines(string(out)) {
 		named, ok := strings.CutPrefix(strings.TrimSpace(line), "Dropped ")

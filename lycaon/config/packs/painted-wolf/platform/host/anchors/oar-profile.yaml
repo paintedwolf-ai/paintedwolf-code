@@ -1101,7 +1101,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_stash_drop_unknown
    type: bool
-   observation: Git may have dropped a stash entry without naming it.
+   observation: The list of stashes does not show which entry Git dropped, if any.
    diagnostic: true
  - name: paintedwolf.git_stash_dropped
    type: bool

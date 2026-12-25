@@ -87,6 +87,17 @@ func stashObjects(entries []StashEntry) []string {
 	return oids
 }
 
+// bringBack runs the commands that a result names, as a person would.
+func bringBack(t *testing.T, dir string, result StashResult) {
+	t.Helper()
+	for _, command := range result.StoreCommands() {
+		shell := exec.Command("sh", "-c", command)
+		shell.Dir = dir
+		out, err := shell.CombinedOutput()
+		testutil.FailErr(t, command+": "+string(out), err)
+	}
+}
+
 func requireFile(t *testing.T, dir, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(filepath.Join(dir, path))
@@ -142,14 +153,17 @@ func TestStashOperationKeepsWhatAnotherCommandDoesToTheList(t *testing.T) {
 							want.Step = StashApplied
 						}
 					case last == drop && name == "drop":
-						want.PutBack = left[0].OID
+						// Two entries are gone, and nothing says which of them Git took.
+						want.Lost, status = left[:1], OperationFailed
 					}
-					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || len(result.Stash.Lost) != 0 {
+					if result.Status != status || result.Stash.Step != want.Step || result.Stash.PutBack != want.PutBack || !slices.Equal(stashObjects(result.Stash.Lost), stashObjects(want.Lost)) {
 						t.Fatalf("result = %s %+v, want %s %+v: %s", result.Status, result.Stash, status, want, result.Diagnostics)
 					}
+					gone := stashObjects(want.Lost)
 					if want.Step == StashDropped {
-						left = slices.DeleteFunc(left, func(entry StashEntry) bool { return entry.OID == own })
+						gone = append(gone, own)
 					}
+					left = slices.DeleteFunc(slices.Clone(left), func(entry StashEntry) bool { return slices.Contains(gone, entry.OID) })
 					after := listStashes(t, dir)
 					if !slices.Equal(stashObjects(after), stashObjects(left)) {
 						t.Fatalf("entries = %+v, want %+v", after, left)
@@ -284,13 +298,11 @@ func TestStashResultBringsBackAnEntryThatCouldNotBePutBack(t *testing.T) {
 		gitStep{before: "stash store", act: func() error { return os.WriteFile(lock, nil, 0o644) }},
 	)
 	testutil.FailErr(t, "drop", err)
-	if result.Status != OperationFailed || result.Stash.Step != StashUntouched || !slices.Equal(result.Stash.Lost, []string{other}) {
+	if result.Status != OperationFailed || result.Stash.Step != StashUntouched || !slices.Equal(stashObjects(result.Stash.Lost), []string{other}) {
 		t.Fatalf("result = %s %+v, want %s lost", result.Status, result.Stash, other)
 	}
 	testutil.FailErr(t, "unlock the list", os.Remove(lock))
-	for _, command := range result.Stash.StoreCommands() {
-		gittest.Run(t, dir, strings.Fields(command)[1:]...)
-	}
+	bringBack(t, dir, result.Stash)
 	if !slices.Contains(stashObjects(listStashes(t, dir)), other) {
 		t.Fatalf("%s is not listed after %q", other, result.Stash.StoreCommands())
 	}

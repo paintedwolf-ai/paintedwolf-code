@@ -8,14 +8,18 @@ context_schema:
     - restore
 title: Git stash did not finish
 message: >-
-  {% if step == "dropped" and action == "drop" -%}
+  {% if step == "dropped" and restore and action == "drop" -%}
+  The stash entry was dropped.
+  {%- elif step == "dropped" and restore -%}
+  The stash was applied and its entry dropped.
+  {%- elif step == "dropped" and action == "drop" -%}
   The stash entry was dropped, but a later step failed.
   {%- elif step == "dropped" -%}
   The stash was applied and its entry dropped, but a later step failed.
   {%- elif step == "drop_unknown" and action == "drop" -%}
-  Git did not say whether it dropped the stash entry.
+  It is not known which stash entry Git dropped, if any.
   {%- elif step == "drop_unknown" -%}
-  The stash was applied. Git did not say whether it dropped the entry.
+  The stash was applied. It is not known which stash entry Git dropped, if any.
   {%- elif step == "applied" and action == "pop" -%}
   The stash was applied, but its entry was not dropped.
   {%- elif step == "applied" -%}
@@ -29,7 +33,7 @@ message: >-
   {%- else -%}
   Git could not save the working changes in a stash.
   {%- endif %}
-  {%- if put_back %} Git dropped the entry {{ put_back }} of another command instead. It is listed again.
+  {%- if put_back %} Git dropped the entry {{ put_back }} of another command instead. It is listed again, at the top.
   {%- elif restore %} Entries of other commands are not listed any more.
   {%- endif %}
 suggested_action: >-
@@ -68,7 +72,11 @@ scenarios:
     vars: { action: drop }
   - id: drop_done
     vars: { action: drop, step: dropped }
+  - id: drop_done_lost
+    vars: { action: drop, step: dropped, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
+  - id: pop_done_lost
+    vars: { action: pop, step: dropped, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
   - id: drop_lost
-    vars: { action: drop, restore: git stash store 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a }
+    vars: { action: drop, step: drop_unknown, restore: "git stash store -m 'On main: draft' 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a" }
   - id: drop_unknown
     vars: { action: drop, step: drop_unknown }
