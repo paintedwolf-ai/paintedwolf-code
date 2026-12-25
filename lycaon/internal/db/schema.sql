@@ -6011,7 +6011,11 @@ CREATE TABLE invocation_program_publications (
     CHECK ((chat_session_id = '') = (shared_custody_start = 0)),
     CHECK (state = 'staged' OR (primary_custody_start = 0 AND shared_custody_start = 0)),
     CHECK (materialized = 0 OR state = 'committed'),
-    CHECK ((state IN ('preparing', 'abandoned') AND intent_json = '' AND intent_digest = '') OR
+    CHECK ((state IN (
+        -- codegen:ProgramPublicationState.unwritten:start
+        'preparing', 'abandoned'
+        -- codegen:ProgramPublicationState.unwritten:end
+    ) AND intent_json = '' AND intent_digest = '') OR
            (state = 'staged' AND json_valid(intent_json) AND length(CAST(intent_json AS BLOB)) <= 1048576 AND length(intent_digest) = 64) OR
            (state = 'committed' AND intent_json = '' AND length(intent_digest) = 64))
 ) STRICT;

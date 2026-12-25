@@ -5,12 +5,14 @@ go_const_prefix: ProgramPublicationState
 description: How far a program publication reached.
 groups:
   written: The publication wrote its staged output.
+  unwritten: The publication never wrote staged output.
   unfinished: The publication may still finish unless materialized.
 values:
   - id: preparing
-    groups: [unfinished]
+    groups: [unwritten, unfinished]
   - id: staged
     groups: [written, unfinished]
   - id: committed
     groups: [written, unfinished]
   - id: abandoned
+    groups: [unwritten]
