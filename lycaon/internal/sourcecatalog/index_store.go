@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -88,10 +89,12 @@ type indexStore struct {
 	checkpoint         structuralCheckpoint
 	invalidation       observationInvalidation
 	stores             *TreeStores
-	inventory          inventoryWork
-	navigation         navigationResources
-	pins               generationPins
-	collapse           collapseCache
+	// volumes are the mounts below the root as the last pass found them.
+	volumes    atomic.Pointer[fspath.Volumes]
+	inventory  inventoryWork
+	navigation navigationResources
+	pins       generationPins
+	collapse   collapseCache
 	storeCore
 	updatedPolicy        atomic.Pointer[walkPolicy]
 	observations         pagedview.Preparation[string, DirectoryObservation]
@@ -317,7 +320,7 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 	if err != nil {
 		return TreeStatus{}, err
 	}
-	return openStore(ctx, s, 0, c.broker)
+	return openStore(ctx, s, 0, c)
 }
 
 // RootFiles is what a root's index knows about its file population.
@@ -377,9 +380,7 @@ func (c *TreeStores) openReadyIndex(ctx context.Context, projectID string, root 
 	// The store key omits Within. Never borrow a different attachment's watcher.
 	sameWatch := s.root.watchRoot() == root.watchRoot()
 	retired := s.retired || s.pins.drained
-	status := s.status
-	status.Instance = s.instance
-	status.Refreshing = s.refreshingLocked()
+	status := s.coverageLocked().Status
 	s.mu.Unlock()
 	if !sameWatch || retired || status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
 		return nil, false
@@ -413,7 +414,7 @@ func (c *TreeStores) OpenIndex(ctx context.Context, projectID string, root Root,
 	if err != nil {
 		return nil, TreeStatus{}, err
 	}
-	status, err := openStore(ctx, s, wait, c.broker)
+	status, err := openStore(ctx, s, wait, c)
 	if err != nil || status.State != StateReady {
 		return nil, status, err
 	}

@@ -466,7 +466,7 @@ func (c *TreeStores) OpenSummary(ctx context.Context, projectID string, root Roo
 	if err != nil {
 		return nil, TreeStatus{}, err
 	}
-	status, err := openStore(ctx, s, wait, c.broker)
+	status, err := openStore(ctx, s, wait, c)
 	if err != nil || status.State != StateReady {
 		return nil, status, err
 	}

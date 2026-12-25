@@ -80,6 +80,8 @@ func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.R
 			}
 		}
 		batch, complete, readErr := reader.read(quantum)
+		// The nodes follow links, which may lead to another volume.
+		finish()
 		var nodes []indexNode
 		hidden := 0
 		if readErr == nil {
@@ -88,7 +90,6 @@ func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.R
 			nodes = slices.DeleteFunc(nodes, func(node indexNode) bool { return store.root.hidden(node.path) })
 			hidden = read - len(nodes)
 		}
-		finish()
 		if readErr != nil {
 			return observation, readErr
 		}

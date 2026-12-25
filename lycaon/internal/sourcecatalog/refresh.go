@@ -92,7 +92,7 @@ func (c *Catalog) buildRoot(
 		Lane:     root.Path,
 		Priority: backgroundwork.PriorityProactive, Interests: readers,
 		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
-	})
+	}, c.Trees.volumesBelow(root.Path), root.Path)
 	if err != nil {
 		return Snapshot{Roots: []Root{root}}, err
 	}
@@ -399,7 +399,7 @@ func reconcilePaths(ctx context.Context, root Root, base Snapshot, changed []str
 	}
 	reconciled := make(map[string]bool, len(paths))
 	for _, rel := range paths {
-		if err := nextMetadataEntry(ctx); err != nil {
+		if err := nextMetadataEntry(ctx, filepath.Join(root.Path, filepath.FromSlash(rel))); err != nil {
 			return Snapshot{}, err
 		}
 		if sandbox.ShouldSkipDir(rel, path.Base(rel)) || repochange.IsPrivatePath(filepath.Join(root.Path, filepath.FromSlash(rel))) {

@@ -5,11 +5,11 @@ package workerplacement
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func volumeOf(path string) (Volume, error) {
@@ -17,36 +17,15 @@ func volumeOf(path string) (Volume, error) {
 	if err := unix.Stat(path, &stat); err != nil {
 		return Volume{}, err
 	}
-	raw, err := os.ReadFile("/proc/self/mountinfo")
+	points, err := fspath.MountPoints()
 	if err != nil {
 		return Volume{}, err
 	}
-	root := mountPointOf(string(raw), path)
+	root := fspath.MountPointOf(points, path)
 	if root == "" {
 		return Volume{}, fmt.Errorf("no mount point for %s", path)
 	}
 	return Volume{ID: stat.Dev, Root: root}, nil
-}
-
-// mountPointOf returns the longest mount point containing path. A later entry
-// for the same point mounted over an earlier one.
-func mountPointOf(mountinfo, path string) string {
-	best := ""
-	for _, line := range strings.Split(mountinfo, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
-			continue
-		}
-		point := unescapeMountPoint(fields[4])
-		if atOrUnder(path, point) && len(point) >= len(best) {
-			best = point
-		}
-	}
-	return best
-}
-
-func unescapeMountPoint(field string) string {
-	return strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`).Replace(field)
 }
 
 func readOnlyFilesystem(err error) bool {

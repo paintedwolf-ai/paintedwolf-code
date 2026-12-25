@@ -214,8 +214,9 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 			return observation, err
 		}
 		batch, complete, readErr := reader.read(indexBatchSize)
+		// The nodes follow links, which may lead to another volume.
+		releaseQuantum()
 		if readErr != nil {
-			releaseQuantum()
 			return observation, readErr
 		}
 		nodes := readObservationNodes(root, directory, dir, batch)
@@ -225,7 +226,6 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 			nodes = slices.DeleteFunc(nodes, func(node indexNode) bool { return options.store.root.hidden(node.path) })
 			hidden = read - len(nodes)
 		}
-		releaseQuantum()
 		observation.Entries += len(batch) - hidden
 		observation.Complete = complete
 		children := make([]string, 0, len(nodes))

@@ -299,9 +299,9 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	delete(d.pending, key)
 	d.mu.Unlock()
 	defer func() {
+		d.bus.finish(ent.projectDir, key, ent.firstEpoch, ent.done)
 		d.mu.Lock()
 		delete(d.active, ent)
-		d.bus.epochs.finish(key, ent.firstEpoch, ent.done)
 		d.mu.Unlock()
 	}()
 	first := ent.firstEpoch.Value
@@ -476,10 +476,10 @@ func (d *debouncer) pendingChangesAfterByKey(key string, since Epoch, currentEpo
 	return live, out, true
 }
 
-// delivering reports whether a change of key that may touch the directory rel
-// is pending or running. Changes accepted without a burst name no paths here,
+// delivery returns the end of a pending or running change of key that may touch
+// the directory rel, or nil. Changes accepted without a burst name no paths here,
 // so they count for every directory.
-func (d *debouncer) delivering(key, rel string) bool {
+func (d *debouncer) delivery(key, rel string) <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var elsewhere []uint64
@@ -488,7 +488,7 @@ func (d *debouncer) delivering(key, rel string) bool {
 			elsewhere = append(elsewhere, ent.firstEpoch.Value)
 		}
 	}
-	return d.bus.epochs.delivering(key, elsewhere)
+	return d.bus.epochs.delivery(key, elsewhere)
 }
 
 // touches reports whether the burst may change the directory rel.
