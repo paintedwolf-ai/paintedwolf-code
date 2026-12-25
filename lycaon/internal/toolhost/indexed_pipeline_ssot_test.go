@@ -142,6 +142,7 @@ func assertSSOTPlanPruning(t *testing.T, tc ssotParityCase, gotPlans []commandpr
 }
 
 func TestIndexedPipelineSSOTCanonicalModeAndQueryParity(t *testing.T) {
+	t.Parallel()
 	fx := newSSOTParityFixture(t)
 	fx.runCases(t, []ssotParityCase{
 		{
@@ -227,6 +228,7 @@ func TestIndexedPipelineSSOTCanonicalModeAndQueryParity(t *testing.T) {
 }
 
 func TestIndexedPipelineSSOTOptionSourceParity(t *testing.T) {
+	t.Parallel()
 	fx := newSSOTParityFixture(t)
 	fx.runCases(t, []ssotParityCase{
 		{
@@ -260,6 +262,7 @@ func TestIndexedPipelineSSOTOptionSourceParity(t *testing.T) {
 }
 
 func TestIndexedPipelineSSOTWithNthTransformParity(t *testing.T) {
+	t.Parallel()
 	fx := newSSOTParityFixture(t)
 	fx.runCases(t, []ssotParityCase{
 		{

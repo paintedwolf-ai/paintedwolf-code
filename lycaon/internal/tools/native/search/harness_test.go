@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -214,9 +215,13 @@ func newHarness(t *testing.T, files map[string]string) *harness {
 	boundary := nativefixture.Boundary(t)
 	pins := &pinLog{}
 	removed := &removals{}
-	owners, err := NewOwners(native.ExecutionRevisions{Boundary: boundary}, pins, removed)
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 256 << 20, State: 256 << 20})
+	testutil.FailErr(t, "build program memory", err)
+	spills := &textutil.Spills{}
+	t.Cleanup(func() { testutil.FailErr(t, "close spills", spills.Close()) })
+	owners, err := NewOwners(native.ExecutionRevisions{Boundary: boundary, Memory: memory}, pins, removed)
 	testutil.FailErr(t, "build owners", err)
-	owners.Admission = &alignedSpillQuota{maximum: 512 << 20}
+	owners.Admission, owners.Spills = &alignedSpillQuota{maximum: 512 << 20}, spills
 	owners.Now = func() time.Time { return fixtureTime.Add(36 * time.Hour) }
 	h := &harness{t: t, boundary: boundary, root: resolved, tc: nativefixture.Context(resolved), owners: owners, pins: pins, removals: removed, cwd: "."}
 	h.dispatch = &childDispatch{h: h}

@@ -263,15 +263,13 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 		return cause
 	}
 	code := policycode.CommandOperandInvalid
-	data := map[string]any{"command": spec.Name, "expected_form": spec.Argv}
 	var argvErr *commandprogram.ArgvError
 	if reject := toolrejection.AsToolReject(cause); reject != nil && !errors.As(cause, &argvErr) {
 		return reject
 	}
+	data := map[string]any{"command": spec.Name, "expected_form": spec.Argv}
 	if errors.As(cause, &argvErr) {
-		code = argvErr.Code
-		data["word"], data["expected"] = argvErr.Word, argvErr.Expected
-		data["source_start_byte"], data["source_end_byte"], data["source_line"], data["source_column"] = argvErr.Span.StartByte, argvErr.Span.EndByte, argvErr.Span.Line, argvErr.Span.Column
+		code, data = argvErr.Code, argvErr.Facts(spec)
 	} else if owner := toolrejection.AsToolReject(cause); owner != nil {
 		// An owner's own operand rule keeps its code and facts.
 		code = owner.Code

@@ -21,20 +21,6 @@ from ..queries import S05_LANGUAGES, S06_TEXT_KINDS, generate_s04_lookup, genera
 from ..references import reference_file_lookup
 from ..seeds import BASE_SEED_PRIMARY, seed_rng
 from .cf06_types import FamilySummary, wait_for_catalog_ready
-from .is01_oracle_cases import build_scale_tree_spec
-
-
-def _seed_is01_s04_targets(cdir: Path, paths: list[str]) -> list[str]:
-    """Add deterministic IS01 target paths into S04's lookup corpus for Crossbar parity."""
-    spec = build_scale_tree_spec(dirs=4, files_per_dir=4, target_count=2, shared_prefix_decl=4)
-    added: list[str] = []
-    for rel in spec.target_paths:
-        p = cdir / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("package target\nfunc SearchSourceTarget() int { return 1 }\n", encoding="utf-8")
-        paths.append(rel)
-        added.append(rel)
-    return added
 
 
 def run_s04_sidecar(
@@ -57,7 +43,12 @@ def run_s04_sidecar(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x\n", encoding="utf-8")
         paths.append(rel)
-    is01_targets = _seed_is01_s04_targets(cdir, paths)
+    crossbar_targets = ["d0001/crossbar_target_00.go", "d0003/crossbar_target_01.go"]
+    for rel in crossbar_targets:
+        p = cdir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("package target\n", encoding="utf-8")
+        paths.append(rel)
     paths.sort()
 
     pid, roots = driver.attach_project([cdir])
@@ -112,10 +103,10 @@ def run_s04_sidecar(
     e3_paths = [str(m.get("path") or "") for m in (e3.get("matches") or []) if isinstance(m, dict)]
     summary.record_edge(bool(e3_paths) and e3_paths[0] == paths[0], {"edge": "s04_3_dir_relaxation", "top": e3_paths[:2]})
 
-    # Edge 5 (IS01): Deterministic seed-701 crossbar_target lookup resolves both seeded targets.
+    # Edge 5: A name shared by files of different folders returns every one of them.
     e5 = driver.file_lookup(pid, "crossbar_target", root_id=roots[0], limit=10)
     e5_paths = [str(m.get("path") or "") for m in (e5.get("matches") or []) if isinstance(m, dict)]
-    summary.record_edge(all(t in e5_paths for t in is01_targets), {"edge": "s04_5_is01_crossbar_targets", "got": e5_paths[:4], "want": is01_targets})
+    summary.record_edge(all(t in e5_paths for t in crossbar_targets), {"edge": "s04_5_crossbar_targets", "got": e5_paths[:4], "want": crossbar_targets})
 
     # Edge 4: Multi-root with a healthy root and a second root returns healthy root matches.
     cdir2 = work_root / "s04_second_root"

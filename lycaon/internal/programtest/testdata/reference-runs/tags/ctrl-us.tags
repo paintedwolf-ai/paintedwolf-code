@@ -1,0 +1,3 @@
+!_TAG_OUTPUT_MODE	u-ctags	//
+!_TAG_OUTPUT_FILESEP	slash	//
+Foo	a\x01b\\c\td	1

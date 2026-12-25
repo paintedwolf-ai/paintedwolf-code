@@ -3152,7 +3152,7 @@
           "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
         }
       },
-      "qualification": "normative contract definition; native runtime qualification in fzf_test.go and command_indexed_pipeline_test.go"
+      "qualification": "normative contract definition; native runtime qualification in fzf_test.go and indexed_pipeline_test.go"
     },
     {
       "id": "readtags-concrete-tags-prefix",
@@ -3177,7 +3177,7 @@
           "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
         }
       },
-      "qualification": "normative contract definition; native runtime qualification in readtags_test.go and readtags_project_test.go"
+      "qualification": "normative contract definition; native runtime qualification in readtags_test.go and readtags_program_test.go"
     }
   ]
 }

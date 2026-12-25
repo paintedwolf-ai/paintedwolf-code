@@ -124,15 +124,30 @@ func (p progressFacts) ProgramProgressStore() progress.Store { return p.store }
 
 func (p progressFacts) ProgramProgressReconciler() progress.TxReconciler { return nil }
 
+// hostEnvironment holds the process settings a fixture runs under.
+var hostEnvironment = map[string]string{"LYCAON_BYPASS_APPROVALS": "0", "LYCAON_SANDBOX": "on", "LYCAON_SANDBOX_NETWORK": "deny"}
+
+// SetHostEnvironment gives the whole test process the fixture's settings, so
+// that tests with a fixture can run beside each other. TestMain calls it.
+func SetHostEnvironment() {
+	for name, value := range hostEnvironment {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+}
+
 // New composes the entry. Structured tools exist only as owner identities.
 func New(t testing.TB, options Options) *Fixture {
 	t.Helper()
 	admissiontest.Enable(t)
 	// The host installs the guidance renderer at startup; output notices need it.
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	t.Setenv("LYCAON_BYPASS_APPROVALS", "0")
-	t.Setenv("LYCAON_SANDBOX", "on")
-	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	for name, value := range hostEnvironment {
+		if os.Getenv(name) != value {
+			t.Setenv(name, value)
+		}
+	}
 	dir := t.TempDir()
 	database := testdbfixture.Open(t, "programs.db")
 	session := options.Session

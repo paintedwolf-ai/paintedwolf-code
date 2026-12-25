@@ -16,8 +16,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 )
 
@@ -265,7 +267,7 @@ func fzfFilterParityFieldCases() []fzfFilterParityCase {
 }
 
 func TestFzfFilterParity(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	cases := fzfFilterParityCases()
 
 	h := newHarness(t, nil)
@@ -297,16 +299,10 @@ func TestFzfFilterParity(t *testing.T) {
 }
 
 func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	h := newHarness(t, nil)
 
-	inv := h.exec("", "fzf", "--not-a-real-fzf-flag")
-	if inv.result.Status != 2 {
-		t.Fatalf("invalid option status = %d, want 2", inv.result.Status)
-	}
-	if inv.stderr == "" {
-		t.Fatal("expected diagnostic on stderr for invalid option")
-	}
+	h.exec("", "fzf", "--not-a-real-fzf-flag").refused(t, "unknown option", "COMMAND_OPTION_UNSUPPORTED")
 
 	ver := h.exec("", "fzf", "--version")
 	if ver.err != nil || ver.result.Status != 0 || !strings.Contains(ver.stdout, "0.73.1") {
@@ -314,7 +310,7 @@ func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
 	}
 
 	oracleRuns := 0
-	for _, flag := range []string{"--help", "--man", "--bash", "--zsh", "--fish", "--nushell"} {
+	for _, flag := range []string{"--bash", "--zsh", "--fish", "--nushell"} {
 		t.Run(strings.TrimPrefix(flag, "--"), func(t *testing.T) {
 			got := h.exec("", "fzf", flag)
 			if got.err != nil || got.result.Status != 0 || len(got.stdout) == 0 {
@@ -332,6 +328,7 @@ func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
 }
 
 func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
+	t.Parallel()
 	const cap64K = 64 << 10
 	payloadAtCap := strings.Repeat("a", cap64K)
 	payloadOverCap := strings.Repeat("a", cap64K+1)
@@ -406,6 +403,7 @@ func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
 }
 
 func TestFzfSpillMergeSortingAndFailure(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	for i := range 120 {
 		fmt.Fprintf(&b, "item_%03d_foo\n", i)
@@ -467,6 +465,7 @@ func (f failingSpillStorage) Create(context.Context) (textutil.SpillRun, error) 
 }
 
 func TestFzfCancellationReturns130(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, nil)
 	req := requestFor(h, "fzf", "-f", "alpha")
 	paths := mustPaths(t, h)
@@ -490,6 +489,7 @@ func TestFzfCancellationReturns130(t *testing.T) {
 }
 
 func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
+	t.Parallel()
 	type job struct {
 		name       string
 		args       []string
@@ -598,6 +598,7 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 }
 
 func TestFzfClassifierAndPorts(t *testing.T) {
+	t.Parallel()
 	// 1. Pure filter with trusted empty env -> read-only.
 	c, err := commandmode.ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, map[string]string{}, nil, true)
 	testutil.FailErr(t, "classify pure filter", err)
@@ -685,7 +686,7 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 		})
 	}
 
-	// 6. Interactive mode & typed ports.
+	// 6. Interactive mode and the effect port.
 	inter, err := commandmode.ClassifyFzfInvocation([]string{"fzf"}, map[string]string{}, nil, true)
 	testutil.FailErr(t, "classify interactive", err)
 	if !inter.Known || inter.Mode != commandmode.FzfModeInteractive {
@@ -693,41 +694,24 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 	}
 
 	h := newHarness(t, nil)
-	// Without ports, interactive & effect refuse cleanly.
-	if r := h.exec("alpha\n", "fzf"); r.err == nil {
-		t.Fatal("expected refusal for interactive fzf without terminal port")
+	if r := h.exec("alpha\n", "fzf", "--print-query", "--header-lines", "1"); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != policycode.FzfTerminalRequired {
+		t.Fatalf("interactive fzf in a command: %v, want %s", r.err, policycode.FzfTerminalRequired)
 	}
 	if r := h.exec("alpha\n", "fzf", "--preview", "cat {}"); r.err == nil {
 		t.Fatal("expected refusal for effect fzf without effect port")
 	}
 
-	// With stub ports, invocations delegate cleanly.
-	var termCalled, effectCalled bool
-	h.owners.FzfTerminal = stubFzfTerminalPort(func(_ context.Context, req FzfTerminalRequest) (toolcontract.ProducerResult, error) {
-		termCalled = true
-		_, _ = io.WriteString(req.Streams.Output, "picked\n")
-		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
-	})
+	var effectCalled bool
 	h.owners.FzfEffect = stubFzfEffectPort(func(_ context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error) {
 		effectCalled = true
 		_, _ = io.WriteString(req.Streams.Output, "effect_ok\n")
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 	})
 
-	rTerm := h.exec("picked\n", "fzf")
-	if rTerm.err != nil || !termCalled || rTerm.stdout != "picked\n" {
-		t.Fatalf("terminal port run = (%v, called=%v, %q)", rTerm.err, termCalled, rTerm.stdout)
-	}
 	rEff := h.exec("picked\n", "fzf", "--preview", "cat {}")
 	if rEff.err != nil || !effectCalled || rEff.stdout != "effect_ok\n" {
 		t.Fatalf("effect port run = (%v, called=%v, %q)", rEff.err, effectCalled, rEff.stdout)
 	}
-}
-
-type stubFzfTerminalPort func(context.Context, FzfTerminalRequest) (toolcontract.ProducerResult, error)
-
-func (f stubFzfTerminalPort) RunInteractive(ctx context.Context, req FzfTerminalRequest) (toolcontract.ProducerResult, error) {
-	return f(ctx, req)
 }
 
 type stubFzfEffectPort func(context.Context, FzfEffectRequest) (toolcontract.ProducerResult, error)

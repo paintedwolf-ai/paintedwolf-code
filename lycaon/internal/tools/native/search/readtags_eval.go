@@ -2,21 +2,13 @@ package search
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/textsearch"
-	"github.com/lycaon/lycaon/internal/tools"
-)
-
-type rtEvalMode int
-
-const (
-	rtModeFilter rtEvalMode = iota
-	rtModeSorter
-	rtModeFormatter
 )
 
 type rtValKind int
@@ -30,139 +22,190 @@ const (
 )
 
 type rtVal struct {
-	Kind        rtValKind
-	Bool        bool
-	Int         int64
-	Str         string
-	List        []rtVal
-	CommaJoined bool
-	Regex       textsearch.PosixRegex
-	RegexPat    string
-	RegexFold   bool
+	Kind      rtValKind
+	Bool      bool
+	Int       int64
+	Str       string
+	List      []rtVal
+	Regex     textsearch.PosixRegex
+	RegexFold bool
 }
 
-func rtBool(b bool) rtVal     { return rtVal{Kind: rtValBool, Bool: b} }
-func rtInt(i int64) rtVal     { return rtVal{Kind: rtValInt, Int: i} }
-func rtString(s string) rtVal { return rtVal{Kind: rtValString, Str: s} }
-func rtList(items []rtVal, commaJoined bool) rtVal {
-	return rtVal{Kind: rtValList, List: items, CommaJoined: commaJoined}
-}
+func rtBool(b bool) rtVal        { return rtVal{Kind: rtValBool, Bool: b} }
+func rtInt(i int64) rtVal        { return rtVal{Kind: rtValInt, Int: i} }
+func rtString(s string) rtVal    { return rtVal{Kind: rtValString, Str: s} }
+func rtList(items []rtVal) rtVal { return rtVal{Kind: rtValList, List: items} }
 
-func (v rtVal) truthy() bool {
-	return !(v.Kind == rtValBool && !v.Bool)
-}
+func (v rtVal) truthy() bool { return v.Kind != rtValBool || v.Bool }
+
+func (v rtVal) emptyList() bool { return v.Kind == rtValList && len(v.List) == 0 }
 
 func (v rtVal) equal(other rtVal) bool {
-	if v.Kind != other.Kind {
+	if v.Kind != other.Kind || v.Bool != other.Bool || v.Int != other.Int || v.Str != other.Str ||
+		v.RegexFold != other.RegexFold || len(v.List) != len(other.List) {
 		return false
 	}
-	switch v.Kind {
-	case rtValBool:
-		return v.Bool == other.Bool
-	case rtValInt:
-		return v.Int == other.Int
-	case rtValString:
-		return v.Str == other.Str
-	case rtValList:
-		if len(v.List) != len(other.List) {
+	for i := range v.List {
+		if !v.List[i].equal(other.List[i]) {
 			return false
 		}
-		for i := range v.List {
-			if !v.List[i].equal(other.List[i]) {
-				return false
-			}
-		}
-		return true
-	case rtValRegex:
-		return v.RegexPat == other.RegexPat && v.RegexFold == other.RegexFold
-	default:
-		return false
 	}
+	return true
 }
 
-func (v rtVal) debugString() string {
+// String renders v as an expression would spell it.
+func (v rtVal) String() string {
 	switch v.Kind {
 	case rtValBool:
-		if v.Bool {
-			return "#t"
-		}
-		return "#f"
+		return spellRTBool(v.Bool)
 	case rtValInt:
 		return strconv.FormatInt(v.Int, 10)
 	case rtValString:
-		return strconv.Quote(v.Str)
-	case rtValList:
-		parts := make([]string, len(v.List))
-		for i, item := range v.List {
-			parts[i] = item.debugString()
-		}
-		return "(" + strings.Join(parts, " ") + ")"
+		return spellRTString(v.Str)
 	case rtValRegex:
-		if v.RegexFold {
-			return "#/" + v.RegexPat + "/i"
-		}
-		return "#/" + v.RegexPat + "/"
+		return spellRTRegex(v.Str, v.RegexFold)
 	default:
-		return ""
+		return "(" + joinRTValues(v.List) + ")"
 	}
 }
 
+func joinRTValues(values []rtVal) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = value.String()
+	}
+	return strings.Join(parts, " ")
+}
+
+// rtEvalError is a failure of the expression itself, not of the host.
 type rtEvalError struct {
-	Mode   rtEvalMode
-	Detail string
+	kind   string
+	detail string
 }
 
 func (e *rtEvalError) Error() string {
-	var stage string
-	switch e.Mode {
-	case rtModeFilter:
-		stage = "QUALIFYING"
-	case rtModeSorter:
-		stage = "SORTING"
-	case rtModeFormatter:
-		stage = "FORMATTING"
-	default:
-		stage = "EVAL"
+	stage := map[string]string{"filter": "QUALIFYING", "sorter": "SORTING", "formatter": "FORMATTING"}[e.kind]
+	return "GOT ERROR in " + stage + ": " + e.detail
+}
+
+// rtProgram is one checked expression and the terms its kind may use.
+type rtProgram struct {
+	kind  string
+	root  *rtExpr
+	terms map[string]rtOperator
+}
+
+// compileRTProgram reads source and rejects calls to terms the kind does not
+// have, before any tag is read.
+func compileRTProgram(inv *invocation, kind, source string, limits readtagsExprLimits, ledger *rtMemoryLedger) (*rtProgram, error) {
+	root, err := parseReadtagsExpr(source, limits, ledger)
+	if err != nil {
+		return nil, err
 	}
-	return fmt.Sprintf("GOT ERROR in %s: %s", stage, e.Detail)
+	program := &rtProgram{kind: kind, root: root, terms: map[string]rtOperator{}}
+	for _, term := range inv.spec.Expressions.Terms {
+		for _, name := range term.Names {
+			if term.In(kind) {
+				program.terms[name] = rtOperators[name]
+			}
+		}
+	}
+	if root.Kind == rtExprList && len(root.List) == 0 {
+		return nil, &rtExprParseError{Offset: root.Start, Detail: "empty call"}
+	}
+	engine := textsearch.POSIXEngine{Limits: inv.owners.regex}
+	if err := program.check(inv.ctx, root, engine, inv.stderr); err != nil {
+		return nil, err
+	}
+	return program, nil
+}
+
+// operator resolves a term. The & form of a $ term reads the second tag, so it
+// exists wherever & itself does.
+func (p *rtProgram) operator(name string) (op rtOperator, second, ok bool) {
+	op, ok = p.terms[name]
+	if field, second := strings.CutPrefix(name, "&"); second {
+		if _, hasSecond := p.terms["&"]; !hasSecond {
+			return rtOperator{}, false, false
+		}
+		op, ok = p.terms["$"+field]
+		return op, true, ok
+	}
+	return op, false, ok
+}
+
+func (p *rtProgram) check(ctx context.Context, expr *rtExpr, engine textsearch.POSIXEngine, stderr io.Writer) error {
+	if expr.Kind == rtExprRegex {
+		_, err := compileRTRegex(ctx, engine, expr.Str, expr.RegexFold)
+		return err
+	}
+	if expr.Kind != rtExprList || len(expr.List) == 0 {
+		return nil
+	}
+	head := expr.List[0]
+	if head.Kind == rtExprSymbol {
+		if _, _, ok := p.operator(head.Str); !ok {
+			return &rtExprParseError{Offset: head.Start, Detail: "unbound-variable: " + head.Str}
+		}
+	}
+	for _, item := range expr.List {
+		if err := p.check(ctx, item, engine, stderr); err != nil {
+			return err
+		}
+	}
+	if head.Kind == rtExprSymbol && head.Str == "printX" && len(expr.List) > 1 {
+		_, err := fmt.Fprintln(stderr, formatRTExpr(expr.List[1]))
+		return err
+	}
+	return nil
+}
+
+func compileRTRegex(ctx context.Context, engine textsearch.POSIXEngine, pattern string, fold bool) (textsearch.PosixRegex, error) {
+	if fold {
+		return engine.CompileFolded(ctx, pattern, true)
+	}
+	return engine.Compile(ctx, pattern, true)
+}
+
+type rtRegexKey struct {
+	pattern string
+	fold    bool
 }
 
 type rtEvaluator struct {
 	ctx             context.Context
-	mode            rtEvalMode
-	limits          readtagsExprLimits
+	program         *rtProgram
 	engine          textsearch.POSIXEngine
 	stderr          io.Writer
 	ledger          *rtMemoryLedger
 	scratchReleases []func()
-	steps           int64
-	rxCache         map[string]textsearch.PosixRegex
+	regexes         map[rtRegexKey]textsearch.PosixRegex
+	first, second   *tagEntry
 }
 
-func newRTEvaluator(ctx context.Context, mode rtEvalMode, limits readtagsExprLimits, engine textsearch.POSIXEngine, stderr io.Writer, ledger *rtMemoryLedger) *rtEvaluator {
-	if stderr == nil {
-		stderr = io.Discard
-	}
+func newRTEvaluator(inv *invocation, program *rtProgram, ledger *rtMemoryLedger) *rtEvaluator {
 	return &rtEvaluator{
-		ctx:     ctx,
-		mode:    mode,
-		limits:  limits,
-		engine:  engine,
-		stderr:  stderr,
-		ledger:  ledger,
-		rxCache: make(map[string]textsearch.PosixRegex),
+		ctx: inv.ctx, program: program, engine: textsearch.POSIXEngine{Limits: inv.owners.regex},
+		stderr: inv.stderr, ledger: ledger, regexes: map[rtRegexKey]textsearch.PosixRegex{},
 	}
+}
+
+// run evaluates the program for one tag, or for two in a sorter. The value may
+// share scratch memory until releaseScratch.
+func (ev *rtEvaluator) run(first, second *tagEntry) (rtVal, error) {
+	if err := ev.ctx.Err(); err != nil {
+		return rtVal{}, err
+	}
+	ev.first, ev.second = first, second
+	return ev.eval(ev.program.root)
 }
 
 func (ev *rtEvaluator) reserveScratch(n int64) error {
-	if ev.ledger == nil || n <= 0 {
-		return nil
-	}
-	rel, err := ev.ledger.reserve(n)
+	release, err := ev.ledger.reserve(n)
 	if err != nil {
 		return err
 	}
-	ev.scratchReleases = append(ev.scratchReleases, rel)
+	ev.scratchReleases = append(ev.scratchReleases, release)
 	return nil
 }
 
@@ -174,53 +217,23 @@ func (ev *rtEvaluator) releaseScratch() {
 }
 
 func (ev *rtEvaluator) errf(format string, args ...any) error {
-	return &rtEvalError{Mode: ev.mode, Detail: fmt.Sprintf(format, args...)}
+	return &rtEvalError{kind: ev.program.kind, detail: fmt.Sprintf(format, args...)}
 }
 
-func (ev *rtEvaluator) chargeStep() error {
-	ev.steps++
-	if ev.limits.MaxEvalSteps > 0 && ev.steps > ev.limits.MaxEvalSteps {
-		return tools.CommandLimitExceeded("readtags_expr_work", ev.limits.MaxEvalSteps, ev.steps)
-	}
-	if ev.steps&255 == 0 {
-		if err := ev.ctx.Err(); err != nil {
-			return err
+func (ev *rtEvaluator) regex(pattern string, fold bool) (rtVal, error) {
+	key := rtRegexKey{pattern, fold}
+	rx, ok := ev.regexes[key]
+	if !ok {
+		var err error
+		if rx, err = compileRTRegex(ev.ctx, ev.engine, pattern, fold); err != nil {
+			return rtVal{}, err
 		}
+		ev.regexes[key] = rx
 	}
-	return nil
+	return rtVal{Kind: rtValRegex, Str: pattern, Regex: rx, RegexFold: fold}, nil
 }
 
-func (ev *rtEvaluator) compileRegex(pattern string, fold bool) (textsearch.PosixRegex, error) {
-	key := "0:" + pattern
-	if fold {
-		key = "1:" + pattern
-	}
-	if cached, ok := ev.rxCache[key]; ok {
-		return cached, nil
-	}
-	var (
-		rx  textsearch.PosixRegex
-		err error
-	)
-	if fold {
-		rx, err = ev.engine.CompileFolded(ev.ctx, pattern, true)
-	} else {
-		rx, err = ev.engine.Compile(ev.ctx, pattern, true)
-	}
-	if err != nil {
-		return nil, err
-	}
-	ev.rxCache[key] = rx
-	return rx, nil
-}
-
-func (ev *rtEvaluator) eval(expr *rtExpr, left *tagEntry, right *tagEntry) (rtVal, error) {
-	if err := ev.chargeStep(); err != nil {
-		return rtVal{}, err
-	}
-	if expr == nil {
-		return rtList(nil, false), nil
-	}
+func (ev *rtEvaluator) eval(expr *rtExpr) (rtVal, error) {
 	switch expr.Kind {
 	case rtExprBool:
 		return rtBool(expr.Bool), nil
@@ -229,647 +242,138 @@ func (ev *rtEvaluator) eval(expr *rtExpr, left *tagEntry, right *tagEntry) (rtVa
 	case rtExprString:
 		return rtString(expr.Str), nil
 	case rtExprRegex:
-		rx, err := ev.compileRegex(expr.Str, expr.RegexFold)
-		if err != nil {
-			return rtVal{}, err
-		}
-		return rtVal{Kind: rtValRegex, Regex: rx, RegexPat: expr.Str, RegexFold: expr.RegexFold}, nil
+		return ev.regex(expr.Str, expr.RegexFold)
 	case rtExprSymbol:
-		return ev.evalSymbol(expr.Str, left, right)
-	case rtExprList:
+		return ev.call(expr.Str, nil)
+	default:
 		if len(expr.List) == 0 {
-			return rtList(nil, false), nil
+			return rtList(nil), nil
 		}
-		return ev.evalCall(expr.List, left, right)
+		head, args := expr.List[0], expr.List[1:]
+		if head.Kind == rtExprSymbol {
+			return ev.call(head.Str, args)
+		}
+		callee, err := ev.eval(head)
+		if err != nil {
+			return rtVal{}, err
+		}
+		if callee.Kind != rtValRegex {
+			return rtVal{}, ev.errf("callable-required: %s", callee)
+		}
+		return ev.matchRegex(callee, args)
+	}
+}
+
+// evalArgs evaluates arguments last to first, as readtags does, which shows in
+// the order print writes.
+func (ev *rtEvaluator) evalArgs(args []*rtExpr) ([]rtVal, error) {
+	values := make([]rtVal, len(args))
+	for i := len(args) - 1; i >= 0; i-- {
+		var err error
+		if values[i], err = ev.eval(args[i]); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+func (ev *rtEvaluator) call(name string, args []*rtExpr) (rtVal, error) {
+	op, second, ok := ev.program.operator(name)
+	if !ok {
+		return rtVal{}, ev.errf("unbound-variable: %s", name)
+	}
+	if len(args) < op.min {
+		return rtVal{}, ev.errf("too-few-arguments: %s", name)
+	}
+	if op.form != nil {
+		return op.form(ev, args)
+	}
+	values, err := ev.evalArgs(args)
+	if err != nil {
+		return rtVal{}, err
+	}
+	var value rtVal
+	if op.tag != nil {
+		entry := ev.first
+		if second {
+			entry = ev.second
+		}
+		value, err = op.tag(entry, values)
+	} else {
+		value, err = op.apply(ev, values)
+	}
+	var refusal rtRefusal
+	if errors.As(err, &refusal) {
+		return rtVal{}, ev.errf("%s: %s", string(refusal), name)
+	}
+	return value, err
+}
+
+// matchRegex applies a pattern. Without a group the value is whether it
+// matches; with one it is that group's text, or the third argument when the
+// pattern does not match.
+func (ev *rtEvaluator) matchRegex(rx rtVal, args []*rtExpr) (rtVal, error) {
+	if len(args) == 0 {
+		return rtVal{}, ev.errf("too-few-arguments: %s", rx)
+	}
+	if len(args) > 3 {
+		return rtVal{}, ev.errf("too-many-arguments: %s", rx)
+	}
+	values, err := ev.evalArgs(args)
+	if err != nil {
+		return rtVal{}, err
+	}
+	refuse := func(reason string) (rtVal, error) {
+		return rtVal{}, ev.errf("%s: (%s %s)", reason, rx, joinRTValues(values))
+	}
+	if values[0].Kind != rtValString || (len(values) > 1 && values[1].Kind != rtValInt) {
+		return refuse(string(rtWrongType))
+	}
+	if len(values) > 1 && values[1].Int < 1 {
+		return refuse("wrong-regex-group")
+	}
+	match, err := rx.Regex.Find(ev.ctx, []byte(values[0].Str), 0)
+	if err != nil {
+		return rtVal{}, err
+	}
+	switch {
+	case len(values) == 1:
+		return rtBool(match != nil), nil
+	case match == nil && len(values) == 3:
+		return values[2], nil
+	case match == nil:
+		return rtBool(false), nil
+	}
+	group := values[1].Int
+	if group > int64(rx.Regex.Groups()) || match[2*group] < 0 {
+		return refuse("wrong-regex-group")
+	}
+	return rtString(values[0].Str[match[2*group]:match[2*group+1]]), nil
+}
+
+// writeFormatted writes a formatter's value: text and numbers as they are, #t
+// as a line end and #f as nothing. A list ends at its first empty list.
+func (ev *rtEvaluator) writeFormatted(v rtVal, write func(...string) error) error {
+	switch {
+	case v.Kind == rtValBool && v.Bool:
+		return write("\n")
+	case v.Kind == rtValBool:
+		return nil
+	case v.Kind == rtValInt:
+		return write(strconv.FormatInt(v.Int, 10))
+	case v.Kind == rtValString:
+		return write(v.Str)
+	case v.Kind == rtValList && len(v.List) > 0:
+		for _, item := range v.List {
+			if item.emptyList() {
+				return nil
+			}
+			if err := ev.writeFormatted(item, write); err != nil {
+				return err
+			}
+		}
+		return nil
 	default:
-		return rtVal{}, ev.errf("unknown expression node")
-	}
-}
-
-func (ev *rtEvaluator) evalSymbol(name string, left *tagEntry, right *tagEntry) (rtVal, error) {
-	switch name {
-	case "true":
-		return rtBool(true), nil
-	case "false":
-		return rtBool(false), nil
-	case "nil":
-		return rtList(nil, false), nil
-	}
-	if strings.HasPrefix(name, "$") && len(name) > 1 {
-		if left == nil {
-			return rtBool(false), nil
-		}
-		return evalTagAccessor(name[1:], *left)
-	}
-	if strings.HasPrefix(name, "&") && len(name) > 1 {
-		if ev.mode != rtModeSorter {
-			return rtVal{}, ev.errf("unbound symbol: %s", name)
-		}
-		if right == nil {
-			return rtBool(false), nil
-		}
-		return evalTagAccessor(name[1:], *right)
-	}
-	return rtVal{}, ev.errf("unbound symbol: %s", name)
-}
-
-func evalTagAccessor(field string, e tagEntry) (rtVal, error) {
-	switch field {
-	case "name":
-		return rtString(e.Name), nil
-	case "input":
-		return rtString(e.File), nil
-	case "pattern":
-		if e.AddressPattern != "" {
-			return rtString(e.AddressPattern), nil
-		}
-		return rtBool(false), nil
-	case "line":
-		if e.AddressLine > 0 {
-			return rtInt(e.AddressLine), nil
-		}
-		return rtBool(false), nil
-	case "kind":
-		if e.Kind != "" {
-			return rtString(e.Kind), nil
-		}
-		return rtBool(false), nil
-	case "file":
-		return rtBool(e.FileScope), nil
-	case "end", "nth":
-		if v, ok := tagEntryField(e, field); ok {
-			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-				return rtInt(n), nil
-			}
-		}
-		return rtBool(false), nil
-	case "access", "extras", "implementation", "language", "signature", "xpath":
-		if v, ok := tagEntryField(e, field); ok {
-			return rtString(v), nil
-		}
-		return rtBool(false), nil
-	case "scope":
-		if k, n, ok := tagEntryScope(e); ok {
-			if k != "" {
-				return rtString(k + ":" + n), nil
-			}
-			return rtString(n), nil
-		}
-		return rtBool(false), nil
-	case "scope-kind":
-		if k, _, ok := tagEntryScope(e); ok && k != "" {
-			return rtString(k), nil
-		}
-		return rtBool(false), nil
-	case "scope-name":
-		if _, n, ok := tagEntryScope(e); ok && n != "" {
-			return rtString(n), nil
-		}
-		return rtBool(false), nil
-	case "typeref":
-		if v, ok := tagEntryField(e, "typeref"); ok {
-			return rtString(v), nil
-		}
-		return rtBool(false), nil
-	case "typeref-kind":
-		if k, _, ok := tagEntryTyperef(e); ok && k != "" {
-			return rtString(k), nil
-		}
-		return rtBool(false), nil
-	case "typeref-name":
-		if _, n, ok := tagEntryTyperef(e); ok && n != "" {
-			return rtString(n), nil
-		}
-		return rtBool(false), nil
-	case "inherits", "roles":
-		v, ok := tagEntryField(e, field)
-		if !ok || v == "" {
-			return rtBool(false), nil
-		}
-		parts := strings.Split(v, ",")
-		items := make([]rtVal, len(parts))
-		for i, p := range parts {
-			items[i] = rtString(p)
-		}
-		return rtList(items, true), nil
-	default:
-		if v, ok := tagEntryField(e, field); ok {
-			return rtString(v), nil
-		}
-		return rtBool(false), nil
-	}
-}
-
-func (ev *rtEvaluator) evalCall(list []*rtExpr, left *tagEntry, right *tagEntry) (rtVal, error) {
-	head := list[0]
-	args := list[1:]
-
-	// Regex literal or dynamic (string->regexp ...) in operator position.
-	if head.Kind == rtExprRegex {
-		rxVal, err := ev.eval(head, left, right)
-		if err != nil {
-			return rtVal{}, err
-		}
-		return ev.applyRegex(rxVal, args, left, right)
-	}
-	if head.Kind == rtExprList {
-		fnVal, err := ev.eval(head, left, right)
-		if err != nil {
-			return rtVal{}, err
-		}
-		if fnVal.Kind == rtValRegex {
-			return ev.applyRegex(fnVal, args, left, right)
-		}
-		return rtVal{}, ev.errf("callable required")
-	}
-	if head.Kind != rtExprSymbol {
-		return rtVal{}, ev.errf("operator symbol required")
-	}
-
-	op := head.Str
-	switch op {
-	case "and":
-		res := rtBool(true)
-		for _, a := range args {
-			v, err := ev.eval(a, left, right)
-			if err != nil {
-				return rtVal{}, err
-			}
-			if !v.truthy() {
-				return rtBool(false), nil
-			}
-			res = v
-		}
-		return res, nil
-
-	case "or":
-		for _, a := range args {
-			v, err := ev.eval(a, left, right)
-			if err != nil {
-				return rtVal{}, err
-			}
-			if v.truthy() {
-				return v, nil
-			}
-		}
-		return rtBool(false), nil
-
-	case "if":
-		if len(args) < 2 || len(args) > 3 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: if")
-		}
-		cond, err := ev.eval(args[0], left, right)
-		if err != nil {
-			return rtVal{}, err
-		}
-		if cond.truthy() {
-			return ev.eval(args[1], left, right)
-		}
-		if len(args) == 3 {
-			return ev.eval(args[2], left, right)
-		}
-		return rtBool(false), nil
-
-	case "cond":
-		for _, clause := range args {
-			if clause.Kind != rtExprList || len(clause.List) == 0 {
-				return rtVal{}, ev.errf("malformed cond clause")
-			}
-			test, err := ev.eval(clause.List[0], left, right)
-			if err != nil {
-				return rtVal{}, err
-			}
-			if test.truthy() {
-				res := test
-				for _, body := range clause.List[1:] {
-					res, err = ev.eval(body, left, right)
-					if err != nil {
-						return rtVal{}, err
-					}
-				}
-				return res, nil
-			}
-		}
-		return rtBool(false), nil
-
-	case "begin":
-		res := rtBool(false)
-		for _, a := range args {
-			var err error
-			res, err = ev.eval(a, left, right)
-			if err != nil {
-				return rtVal{}, err
-			}
-		}
-		return res, nil
-
-	case "begin0":
-		if len(args) == 0 {
-			return rtBool(false), nil
-		}
-		first, err := ev.eval(args[0], left, right)
-		if err != nil {
-			return rtVal{}, err
-		}
-		for _, a := range args[1:] {
-			if _, err := ev.eval(a, left, right); err != nil {
-				return rtVal{}, err
-			}
-		}
-		return first, nil
-
-	case "printX":
-		if len(args) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: printX")
-		}
-		return ev.eval(args[0], left, right)
-
-	case "<or>":
-		if ev.mode != rtModeSorter {
-			return rtVal{}, ev.errf("unbound operator: <or>")
-		}
-		for _, a := range args {
-			v, err := ev.eval(a, left, right)
-			if err != nil {
-				return rtVal{}, err
-			}
-			if v.Kind != rtValInt {
-				return rtVal{}, ev.errf("integer-required: <or>")
-			}
-			if v.Int != 0 {
-				return v, nil
-			}
-		}
-		return rtInt(0), nil
-	}
-
-	// Eagerly evaluate arguments for all remaining operators.
-	vals := make([]rtVal, len(args))
-	for i, a := range args {
-		v, err := ev.eval(a, left, right)
-		if err != nil {
-			return rtVal{}, err
-		}
-		vals[i] = v
-	}
-
-	return ev.evalBuiltin(op, vals, left, right)
-}
-
-func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, right *tagEntry) (rtVal, error) {
-	switch op {
-	case "true":
-		return rtBool(true), nil
-
-	case "false":
-		return rtBool(false), nil
-
-	case "nil":
-		return rtList(nil, false), nil
-
-	case "not":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: not")
-		}
-		return rtBool(!vals[0].truthy()), nil
-
-	case "null?":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: null?")
-		}
-		return rtBool(vals[0].Kind == rtValList && len(vals[0].List) == 0), nil
-
-	case "eq?":
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: eq?")
-		}
-		return rtBool(vals[0].equal(vals[1])), nil
-
-	case "<", ">", "<=", ">=":
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		if vals[0].Kind != rtValInt || vals[1].Kind != rtValInt {
-			return rtVal{}, ev.errf("integer-required: %s", op)
-		}
-		a, b := vals[0].Int, vals[1].Int
-		switch op {
-		case "<":
-			return rtBool(a < b), nil
-		case ">":
-			return rtBool(a > b), nil
-		case "<=":
-			return rtBool(a <= b), nil
-		case ">=":
-			return rtBool(a >= b), nil
-		}
-
-	case "+":
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: +")
-		}
-		if vals[0].Kind != rtValInt || vals[1].Kind != rtValInt {
-			return rtVal{}, ev.errf("integer-required: +")
-		}
-		return rtInt(vals[0].Int + vals[1].Int), nil
-
-	case "-":
-		if len(vals) == 1 {
-			if vals[0].Kind != rtValInt {
-				return rtVal{}, ev.errf("integer-required: -")
-			}
-			return rtInt(-vals[0].Int), nil
-		}
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: -")
-		}
-		if vals[0].Kind != rtValInt || vals[1].Kind != rtValInt {
-			return rtVal{}, ev.errf("integer-required: -")
-		}
-		return rtInt(vals[0].Int - vals[1].Int), nil
-
-	case "member":
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: member")
-		}
-		if vals[1].Kind != rtValList {
-			return rtVal{}, ev.errf("wrong-type-argument: member")
-		}
-		for i, item := range vals[1].List {
-			if vals[0].equal(item) {
-				return rtList(vals[1].List[i:], vals[1].CommaJoined), nil
-			}
-		}
-		return rtBool(false), nil
-
-	case "print", "println":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		_, _ = fmt.Fprintln(ev.stderr, vals[0].debugString())
-		return vals[0], nil
-
-	case "list":
-		for _, v := range vals {
-			if v.Kind == rtValList && len(v.List) == 0 {
-				return rtList(nil, false), nil
-			}
-		}
-		if err := ev.reserveScratch(int64(len(vals)) * 32); err != nil {
-			return rtVal{}, err
-		}
-		return rtList(vals, false), nil
-
-	case "$", "&":
-		return ev.evalFieldLookup(op, vals, left, right)
-
-	case "<>":
-		if ev.mode != rtModeSorter {
-			return rtVal{}, ev.errf("unbound operator: <>")
-		}
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: <>")
-		}
-		return ev.compareValues(vals[0], vals[1])
-
-	case "*-":
-		if ev.mode != rtModeSorter {
-			return rtVal{}, ev.errf("unbound operator: *-")
-		}
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: *-")
-		}
-		if vals[0].Kind != rtValInt {
-			return rtVal{}, ev.errf("integer-required: *-")
-		}
-		return rtInt(-vals[0].Int), nil
-
-	default:
-		if v, ok, err := ev.evalStringBuiltin(op, vals); ok {
-			return v, err
-		}
-		return rtVal{}, ev.errf("unbound operator: %s", op)
-	}
-	return rtVal{}, ev.errf("unbound operator: %s", op)
-}
-
-func (ev *rtEvaluator) evalFieldLookup(op string, vals []rtVal, left *tagEntry, right *tagEntry) (rtVal, error) {
-	if op == "&" && ev.mode != rtModeSorter {
-		return rtVal{}, ev.errf("unbound operator: &")
-	}
-	if len(vals) < 1 || len(vals) > 2 {
-		return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
-	}
-	if vals[0].Kind != rtValString {
-		return rtVal{}, ev.errf("string-required: %s", op)
-	}
-	entry := left
-	if op == "&" {
-		entry = right
-	}
-	if entry != nil {
-		if v, ok := tagEntryField(*entry, vals[0].Str); ok {
-			return rtString(v), nil
-		}
-	}
-	if len(vals) == 2 {
-		return vals[1], nil
-	}
-	return rtBool(false), nil
-}
-
-func (ev *rtEvaluator) evalStringBuiltin(op string, vals []rtVal) (rtVal, bool, error) {
-	switch op {
-	case "prefix?", "suffix?", "substr?":
-		if len(vals) != 2 {
-			return rtVal{}, true, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		if vals[0].Kind == rtValBool && !vals[0].Bool {
-			return rtBool(false), true, nil
-		}
-		if vals[0].Kind != rtValString || vals[1].Kind != rtValString {
-			return rtVal{}, true, ev.errf("string-required: %s", op)
-		}
-		switch op {
-		case "prefix?":
-			return rtBool(strings.HasPrefix(vals[0].Str, vals[1].Str)), true, nil
-		case "suffix?":
-			return rtBool(strings.HasSuffix(vals[0].Str, vals[1].Str)), true, nil
-		case "substr?":
-			return rtBool(strings.Contains(vals[0].Str, vals[1].Str)), true, nil
-		}
-
-	case "downcase", "upcase":
-		if len(vals) != 1 {
-			return rtVal{}, true, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		fn := strings.ToLower
-		if op == "upcase" {
-			fn = strings.ToUpper
-		}
-		if vals[0].Kind == rtValString {
-			if err := ev.reserveScratch(int64(len(vals[0].Str))); err != nil {
-				return rtVal{}, true, err
-			}
-			return rtString(fn(vals[0].Str)), true, nil
-		}
-		if vals[0].Kind == rtValList {
-			total := int64(len(vals[0].List)) * 32
-			for _, item := range vals[0].List {
-				if item.Kind != rtValString {
-					return rtVal{}, true, ev.errf("string-required: %s", op)
-				}
-				total += int64(len(item.Str))
-			}
-			if err := ev.reserveScratch(total); err != nil {
-				return rtVal{}, true, err
-			}
-			out := make([]rtVal, len(vals[0].List))
-			for i, item := range vals[0].List {
-				out[i] = rtString(fn(item.Str))
-			}
-			return rtList(out, false), true, nil
-		}
-		return rtVal{}, true, ev.errf("wrong-type-argument: %s", op)
-
-	case "tr":
-		if len(vals) != 2 {
-			return rtVal{}, true, ev.errf("unexpected-string-length: tr")
-		}
-		if vals[0].Kind != rtValString || vals[1].Kind != rtValString {
-			return rtVal{}, true, ev.errf("string-required: tr")
-		}
-		runes := []rune(vals[1].Str)
-		if len(runes) != 2 {
-			return rtVal{}, true, ev.errf("unexpected-string-length: tr")
-		}
-		fromStr, toStr := string(runes[0]), string(runes[1])
-		need := int64(len(vals[0].Str))
-		if len(toStr) > len(fromStr) {
-			count := int64(strings.Count(vals[0].Str, fromStr))
-			need += count * int64(len(toStr)-len(fromStr))
-		}
-		if err := ev.reserveScratch(need); err != nil {
-			return rtVal{}, true, err
-		}
-		return rtString(strings.ReplaceAll(vals[0].Str, fromStr, toStr)), true, nil
-
-	case "length":
-		if len(vals) != 1 {
-			return rtVal{}, true, ev.errf("wrong-number-of-arguments: length")
-		}
-		switch vals[0].Kind {
-		case rtValString:
-			return rtInt(int64(len(vals[0].Str))), true, nil
-		case rtValList:
-			return rtInt(int64(len(vals[0].List))), true, nil
-		default:
-			return rtVal{}, true, ev.errf("string-required: length")
-		}
-
-	case "string-append", "concat":
-		var total int64
-		for _, v := range vals {
-			if v.Kind != rtValString {
-				return rtVal{}, true, ev.errf("string-required: %s", op)
-			}
-			total += int64(len(v.Str))
-		}
-		if err := ev.reserveScratch(total); err != nil {
-			return rtVal{}, true, err
-		}
-		var b strings.Builder
-		if total > 0 {
-			b.Grow(int(total))
-		}
-		for _, v := range vals {
-			b.WriteString(v.Str)
-		}
-		return rtString(b.String()), true, nil
-
-	case "string->regexp":
-		if len(vals) < 1 || len(vals) > 2 {
-			return rtVal{}, true, ev.errf("wrong-number-of-arguments: string->regexp")
-		}
-		if vals[0].Kind != rtValString {
-			return rtVal{}, true, ev.errf("string-required: string->regexp")
-		}
-		fold := false
-		if len(vals) == 2 {
-			fold = vals[1].truthy()
-		}
-		rx, err := ev.compileRegex(vals[0].Str, fold)
-		if err != nil {
-			return rtVal{}, true, err
-		}
-		return rtVal{Kind: rtValRegex, Regex: rx, RegexPat: vals[0].Str, RegexFold: fold}, true, nil
-
-	case "regexp-quote":
-		if len(vals) != 1 {
-			return rtVal{}, true, ev.errf("wrong-number-of-arguments: regexp-quote")
-		}
-		if vals[0].Kind != rtValString {
-			return rtVal{}, true, ev.errf("string-required: regexp-quote")
-		}
-		if err := ev.reserveScratch(int64(len(vals[0].Str))*2 + 8); err != nil {
-			return rtVal{}, true, err
-		}
-		return rtString(quotePOSIXERE(vals[0].Str)), true, nil
-	}
-	return rtVal{}, false, nil
-}
-
-func (ev *rtEvaluator) compareValues(a, b rtVal) (rtVal, error) {
-	if a.Kind != b.Kind {
-		if a.Kind == rtValString || b.Kind == rtValString {
-			return rtVal{}, ev.errf("string-required: <>")
-		}
-		if a.Kind == rtValInt || b.Kind == rtValInt {
-			return rtVal{}, ev.errf("integer-required: <>")
-		}
-		return rtVal{}, ev.errf("wrong-type-argument: <>")
-	}
-	switch a.Kind {
-	case rtValInt:
-		switch {
-		case a.Int < b.Int:
-			return rtInt(-1), nil
-		case a.Int > b.Int:
-			return rtInt(1), nil
-		default:
-			return rtInt(0), nil
-		}
-	case rtValString:
-		return rtInt(int64(strings.Compare(a.Str, b.Str))), nil
-	case rtValBool:
-		switch {
-		case !a.Bool && b.Bool:
-			return rtInt(-1), nil
-		case a.Bool && !b.Bool:
-			return rtInt(1), nil
-		default:
-			return rtInt(0), nil
-		}
-	case rtValList:
-		n := min(len(a.List), len(b.List))
-		for i := 0; i < n; i++ {
-			c, err := ev.compareValues(a.List[i], b.List[i])
-			if err != nil {
-				return rtVal{}, err
-			}
-			if c.Int != 0 {
-				return c, nil
-			}
-		}
-		switch {
-		case len(a.List) < len(b.List):
-			return rtInt(-1), nil
-		case len(a.List) > len(b.List):
-			return rtInt(1), nil
-		default:
-			return rtInt(0), nil
-		}
-	default:
-		return rtVal{}, ev.errf("wrong-type-argument: <>")
+		return ev.errf("unexpected-value: %s", v)
 	}
 }

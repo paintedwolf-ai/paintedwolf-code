@@ -87,7 +87,7 @@ func startNativeFzfPTY(
 	hostAuth := fzfhost.NewHostAuthority(authCfg)
 
 	// Bind FZF_DEFAULT_OPTS_FILE revision at prepare time through the held-path
-	// owner, matching IS04's option-file revision binding contract.
+	// owner; the file must still have it when the program starts.
 	var expectedOptRev string
 	if optPath := env["FZF_DEFAULT_OPTS_FILE"]; optPath != "" {
 		_, rev, optErr := hostAuth.ReadOptionFile(ctx, optPath)

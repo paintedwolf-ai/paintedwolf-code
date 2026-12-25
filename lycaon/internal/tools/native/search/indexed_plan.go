@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/textsearch"
 )
 
 // errRetryOrdinary signals that coverage was invalidated before any output or
@@ -506,13 +507,13 @@ func displayPathNecessaryLiteral(pat, dispPrefix, catPrefix string, filenames, c
 	if strings.HasSuffix(catPrefix, dispPrefix) {
 		return analyzeGlob(pat, filenames).longestLiteral
 	}
-	if !caseSensitive && !isASCIIPlanString(dispPrefix) {
+	if !caseSensitive && !textsearch.IsASCII(dispPrefix) {
 		return ""
 	}
 	if dispPrefix != "" && !strings.ContainsAny(dispPrefix, "*?[\\") && len(pat) >= len(dispPrefix) {
 		head := pat[:len(dispPrefix)]
 		matched := head == dispPrefix
-		if !matched && !caseSensitive && isASCIIPlanString(head) {
+		if !matched && !caseSensitive && textsearch.IsASCII(head) {
 			matched = strings.EqualFold(head, dispPrefix)
 		}
 		if matched {
@@ -536,7 +537,7 @@ func trimDisplayPrefixOverlap(lit, dispPrefix string, caseSensitive bool) string
 	}
 	cmpLit, cmpDisp := lit, dispPrefix
 	if !caseSensitive {
-		if !isASCIIPlanString(lit) || !isASCIIPlanString(dispPrefix) {
+		if !textsearch.IsASCII(lit) || !textsearch.IsASCII(dispPrefix) {
 			return ""
 		}
 		cmpLit = strings.ToLower(lit)
@@ -552,15 +553,6 @@ func trimDisplayPrefixOverlap(lit, dispPrefix string, caseSensitive bool) string
 		}
 	}
 	return lit
-}
-
-func isASCIIPlanString(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 func syntheticEntry(root entry, scopeRel, display, name string, mode fs.FileMode, link bool) entry {

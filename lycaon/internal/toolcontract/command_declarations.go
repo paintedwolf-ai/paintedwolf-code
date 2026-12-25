@@ -391,8 +391,11 @@ func (c CommandSpecification) validateDeclarations() error {
 		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter, OptionGrammarDashTerminated, OptionGrammarFzf}, c.OptionGrammar) {
 		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
 	}
+	if err := c.Expressions.validate(keys); err != nil {
+		return fmt.Errorf("command %q: %w", c.Name, err)
+	}
 	for _, group := range c.CapabilityGroups {
-		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect, CapabilityIndexedSearch}, group) {
+		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect, CapabilityFileSearch, CapabilityProjectTags}, group) {
 			return fmt.Errorf("command %q declares unknown capability group %q", c.Name, group)
 		}
 	}
@@ -402,10 +405,11 @@ func (c CommandSpecification) validateDeclarations() error {
 // Capability groups whose every command form must be reachable for the
 // capability to be offered.
 const (
-	CapabilityGitRead       = "git-read"
-	CapabilityGitCommit     = "git-commit"
-	CapabilityGitBisect     = "git-bisect"
-	CapabilityIndexedSearch = "indexed-search"
+	CapabilityGitRead     = "git-read"
+	CapabilityGitCommit   = "git-commit"
+	CapabilityGitBisect   = "git-bisect"
+	CapabilityFileSearch  = "file-search"
+	CapabilityProjectTags = "project-tags"
 )
 
 // CapabilityGroupCommands returns the commands the catalog declares in group,

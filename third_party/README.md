@@ -419,34 +419,49 @@ Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
 The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
 directory. `fzf/UPSTREAM-MANIFEST.json` records every file in the pinned
 upstream commit, its SHA-256 digest, and whether it is included.
-Resolved module dependencies pinned in `lycaon/go.mod` for this runtime include
-`github.com/rivo/uniseg` v0.4.7 (MIT, Unicode grapheme/width data),
-`github.com/charlievieth/fastwalk` v1.0.14 (MIT), and Windows terminal packages
-`github.com/gdamore/tcell/v2` v2.9.0 and `github.com/gdamore/encoding` v1.0.1
-(Apache-2.0).
+Module dependencies pinned in `lycaon/go.mod` for this runtime are
+`github.com/junegunn/go-shellwords` (MIT, splits option files and
+`FZF_DEFAULT_OPTS`), `github.com/rivo/uniseg` v0.4.7 (MIT, Unicode
+grapheme/width data), `github.com/charlievieth/fastwalk` v1.0.14 (MIT), and
+the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
+`github.com/gdamore/encoding` v1.0.1 (Apache-2.0).
 
-[fzf.patch](fzf/fzf.patch) records the host isolation changes:
+[fzf.patch](fzf/fzf.patch) holds every change to the copied files:
 
 - `src/algo/algo.go` replaces mutable package-global scoring tables with
   immutable `*Scheme` values initialized once per scheme (`default`, `path`,
-  `history`) from pristine defaults. `algo.SchemeByName` returns the selected
-  immutable scheme without mutating package state.
+  `history`) from pristine defaults. `algo.SchemeByName` returns one of them
+  without mutating package state. `algo.Init` only selects the one that the
+  package-level functions and upstream's own `Run` use.
 - `src/result.go` and `src/pattern.go` pass per-invocation sort criteria and
   `*algo.Scheme` through pattern compilation and scoring instead of reading
   package-global `sortCriteria` or package-level `algo` functions.
 - `src/options.go` adds `defaultOptionsWithEnv` and `parseOptionsWithHost` so
   host option parsing never consults ambient `os.Getenv`, `os.Stdin`,
-  `os.ReadFile`, `os.Stat`, or history file I/O.
+  `os.ReadFile`, `os.Stat`, or history file I/O. It records each option the
+  parser reads, with its place in argv.
 - `src/hostadapter.go` exports `ParseHostOptions` and `HostMatcher` for
   isolated option parsing, extended query matching, delimiter/field transforms
   (`--delimiter`, `--nth`, `--with-nth`, `--accept-nth`), ANSI handling,
-  tiebreak criteria, and per-worker `HostSlab` scratch.
+  tiebreak criteria, and per-worker `HostSlab` scratch. A refused argv names
+  the option it is refused for.
+- `src/hostsession.go` draws and answers an interactive session over streams,
+  commands and files that the host supplies.
+- `hostassets.go` embeds the shell integration scripts.
+
+The manifest and the patch together account for every file:
+
+```
+python3 scripts/third_party_copy.py check third_party/fzf
+```
 
 To update this copy, verify the release commit and module checksum above,
-extract the same runtime subset into a clean directory, and apply `fzf.patch`
-with `patch -p1`. Regenerate `fzf.patch` and `UPSTREAM-MANIFEST.json` whenever
-owned module files change, and run `./task test:digest -- -race
-./internal/tools/native/search/... ./internal/commandmode/...`.
+extract the same runtime subset, and apply `fzf.patch` with `git apply`. After a
+change to a copied file, record it from the unpacked upstream module
+(`go mod download -json github.com/junegunn/fzf@v0.73.1` names its directory)
+with `python3 scripts/third_party_copy.py write third_party/fzf <directory>`,
+and run `./task test:digest -- -race ./internal/tools/native/search/...
+./internal/commandmode/... ./internal/commandprogram/...`.
 
 ## SQLite driver
 

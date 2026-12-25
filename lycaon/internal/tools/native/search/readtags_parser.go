@@ -27,16 +27,15 @@ type tagExtField struct {
 }
 
 type tagEntry struct {
-	Name              string
-	File              string
-	AddressPattern    string
-	AddressLine       int64
-	HasNumericAddress bool
-	Kind              string
-	FileScope         bool
-	Fields            []tagExtField
-	IsPseudo          bool
-	RawPseudo         string
+	Name string
+	File string
+	// Address is the search pattern or line number as the file has it.
+	Address string
+	// Line comes from the line field, or else from a numeric address.
+	Line      int64
+	Kind      string
+	FileScope bool
+	Fields    []tagExtField
 }
 
 type parsedTagFile struct {
@@ -45,7 +44,7 @@ type parsedTagFile struct {
 	ProcCwd    string
 	OutputMode string
 	FileSep    string
-	PseudoTags []tagEntry
+	PseudoTags []string
 	Tags       []tagEntry
 }
 
@@ -100,14 +99,15 @@ func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64, reserve f
 			continue
 		}
 		if strings.HasPrefix(trimmed, "!_TAG_") {
-			pt := parsePseudoTagLine(trimmed)
-			switch pt.Name {
+			name, rest, _ := strings.Cut(trimmed, "\t")
+			value, _, _ := strings.Cut(rest, "\t")
+			switch name {
 			case "!_TAG_FILE_FORMAT":
-				if n, convErr := strconv.Atoi(strings.TrimSpace(pt.File)); convErr == nil && (n == 1 || n == 2) {
+				if n, convErr := strconv.Atoi(strings.TrimSpace(value)); convErr == nil && (n == 1 || n == 2) {
 					pf.Format = n
 				}
 			case "!_TAG_FILE_SORTED":
-				if n, convErr := strconv.Atoi(strings.TrimSpace(pt.File)); convErr == nil {
+				if n, convErr := strconv.Atoi(strings.TrimSpace(value)); convErr == nil {
 					switch n {
 					case 0:
 						pf.Sort = tagUnsorted
@@ -118,18 +118,18 @@ func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64, reserve f
 					}
 				}
 			case "!_TAG_PROC_CWD":
-				pf.ProcCwd = pt.File
+				pf.ProcCwd = value
 			case "!_TAG_OUTPUT_MODE":
-				pf.OutputMode = strings.TrimSpace(pt.File)
+				pf.OutputMode = strings.TrimSpace(value)
 			case "!_TAG_OUTPUT_FILESEP":
-				pf.FileSep = strings.TrimSpace(pt.File)
+				pf.FileSep = strings.TrimSpace(value)
 			}
 			if reserve != nil {
-				if err := reserve(tagEntryBytes(pt)); err != nil {
+				if err := reserve(int64(len(trimmed))); err != nil {
 					return nil, err
 				}
 			}
-			pf.PseudoTags = append(pf.PseudoTags, pt)
+			pf.PseudoTags = append(pf.PseudoTags, trimmed)
 		} else {
 			entry, ok := parseTagLine(trimmed, pf.fileEscaped())
 			if !ok {
@@ -181,28 +181,6 @@ func trimLineEnding(line string) string {
 	return line
 }
 
-func parsePseudoTagLine(line string) tagEntry {
-	entry := tagEntry{
-		IsPseudo:  true,
-		RawPseudo: line,
-	}
-	t1 := strings.IndexByte(line, '\t')
-	if t1 < 0 {
-		entry.Name = line
-		return entry
-	}
-	entry.Name = line[:t1]
-	rest := line[t1+1:]
-	t2 := strings.IndexByte(rest, '\t')
-	if t2 < 0 {
-		entry.File = rest
-		return entry
-	}
-	entry.File = rest[:t2]
-	entry.AddressPattern = rest[t2+1:]
-	return entry
-}
-
 func parseTagLine(line string, fileEscaped bool) (tagEntry, bool) {
 	t1 := strings.IndexByte(line, '\t')
 	if t1 <= 0 {
@@ -223,18 +201,16 @@ func parseTagLine(line string, fileEscaped bool) (tagEntry, bool) {
 	exPart, extPart, hasExt := splitExAndExtension(exAndExt)
 
 	entry := tagEntry{
-		Name: unescapeTagValue(rawName),
-		File: rawFile,
+		Name:    unescapeTagValue(rawName),
+		File:    rawFile,
+		Address: exPart,
 	}
 	if fileEscaped {
 		entry.File = unescapeTagValue(rawFile)
 	}
 
 	if n, err := strconv.ParseInt(exPart, 10, 64); err == nil && n > 0 {
-		entry.AddressLine = n
-		entry.HasNumericAddress = true
-	} else {
-		entry.AddressPattern = exPart
+		entry.Line = n
 	}
 
 	if hasExt && extPart != "" {
@@ -263,7 +239,7 @@ func parseTagLine(line string, fileEscaped bool) (tagEntry, bool) {
 				}
 			case "line":
 				if n, err := strconv.ParseInt(val, 10, 64); err == nil && n > 0 {
-					entry.AddressLine = n
+					entry.Line = n
 				}
 			default:
 				entry.Fields = append(entry.Fields, tagExtField{Key: key, Value: val})
@@ -411,86 +387,62 @@ func canonicalizeTagInput(input, procCwd string, absolute bool) string {
 	return cleaned
 }
 
-// estimateTagLineBytes returns a conservative upper bound on the formatted line
-// length so ProgramMemory is charged before allocating the strings.Builder.
-func estimateTagLineBytes(e tagEntry, extFields, lineNumber, escape bool) int64 {
-	scale := int64(1)
-	if escape {
-		scale = 2
-	}
-	n := int64(len(e.Name)+len(e.File))*scale + 24
-	if !e.HasNumericAddress {
-		n += int64(len(e.AddressPattern))
-	}
-	if extFields {
-		n += 4
-		if e.Kind != "" {
-			n += 6 + int64(len(e.Kind))*scale
-		}
-		if e.FileScope {
-			n += 6
-		}
-		if lineNumber && e.AddressLine > 0 {
-			n += 28
-		}
-		for _, f := range e.Fields {
-			n += 2 + int64(len(f.Key)) + int64(len(f.Value))*scale
-		}
-	}
-	return n
+// tagLineStyle is how -e, -n and -E print a tag.
+type tagLineStyle struct {
+	fields, line, escape bool
+	// escapeFile follows the source file: only some modes escape file names.
+	escapeFile bool
 }
 
-// formatTagLine formats one regular tag entry according to -e, -n, -E.
-// File escaping applies under -E only when the source file uses u-ctags slash escaping.
-func formatTagLine(e tagEntry, extFields, lineNumber, escape, escapeFile bool) string {
-	var b strings.Builder
-	name := e.Name
-	file := e.File
-	if escape {
-		name = escapeTagValue(name)
-		if escapeFile {
-			file = escapeTagValue(file)
+// writeTagLine writes the pieces of one printed tag, its line end included.
+func writeTagLine(e tagEntry, style tagLineStyle, write func(string)) {
+	value := func(text string, escape bool) {
+		if escape {
+			text = escapeTagValue(text)
 		}
+		write(text)
 	}
-	b.WriteString(name)
-	b.WriteByte('\t')
-	b.WriteString(file)
-	b.WriteByte('\t')
-	if e.HasNumericAddress {
-		b.WriteString(strconv.FormatInt(e.AddressLine, 10))
-	} else {
-		b.WriteString(e.AddressPattern)
-	}
-	if extFields {
-		b.WriteString(";\"")
+	value(e.Name, style.escape)
+	write("\t")
+	value(e.File, style.escape && style.escapeFile)
+	write("\t")
+	write(e.Address)
+	if style.fields {
+		separator := ";\"\t"
+		field := func(key, text string, escape bool) {
+			write(separator)
+			write(key)
+			write(":")
+			value(text, escape)
+			separator = "\t"
+		}
 		if e.Kind != "" {
-			b.WriteString("\tkind:")
-			if escape {
-				b.WriteString(escapeTagValue(e.Kind))
-			} else {
-				b.WriteString(e.Kind)
-			}
+			field("kind", e.Kind, style.escape)
 		}
 		if e.FileScope {
-			b.WriteString("\tfile:")
+			field("file", "", false)
 		}
-		if lineNumber && e.AddressLine > 0 {
-			b.WriteString("\tline:")
-			b.WriteString(strconv.FormatInt(e.AddressLine, 10))
+		if style.line && e.Line > 0 {
+			field("line", strconv.FormatInt(e.Line, 10), false)
 		}
 		for _, f := range e.Fields {
-			b.WriteByte('\t')
-			b.WriteString(f.Key)
-			b.WriteByte(':')
-			if escape {
-				b.WriteString(escapeTagValue(f.Value))
-			} else {
-				b.WriteString(f.Value)
-			}
+			field(f.Key, f.Value, style.escape)
 		}
 	}
-	b.WriteByte('\n')
-	return b.String()
+	write("\n")
+}
+
+func tagLineLen(e tagEntry, style tagLineStyle) int64 {
+	var size int64
+	writeTagLine(e, style, func(part string) { size += int64(len(part)) })
+	return size
+}
+
+func formatTagLine(e tagEntry, style tagLineStyle) string {
+	var line strings.Builder
+	line.Grow(int(tagLineLen(e, style)))
+	writeTagLine(e, style, func(part string) { line.WriteString(part) })
+	return line.String()
 }
 
 // foldASCIIUpper converts ASCII a-z to A-Z, matching tags(5) foldcase order.
@@ -605,38 +557,4 @@ func tagEntryField(e tagEntry, key string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// knownScopeKeys lists standard extension field keys that are NOT scope shorthands.
-var nonScopeFieldKeys = map[string]bool{
-	"kind": true, "line": true, "file": true, "access": true, "end": true,
-	"extras": true, "inherits": true, "implementation": true, "language": true,
-	"nth": true, "roles": true, "signature": true, "typeref": true, "xpath": true,
-	"scope": true,
-}
-
-func tagEntryScope(e tagEntry) (kind, name string, ok bool) {
-	if v, found := tagEntryField(e, "scope"); found {
-		if k, n, has := strings.Cut(v, ":"); has {
-			return k, n, true
-		}
-		return "", v, true
-	}
-	for _, f := range e.Fields {
-		if !nonScopeFieldKeys[f.Key] {
-			return f.Key, f.Value, true
-		}
-	}
-	return "", "", false
-}
-
-func tagEntryTyperef(e tagEntry) (kind, name string, ok bool) {
-	v, found := tagEntryField(e, "typeref")
-	if !found {
-		return "", "", false
-	}
-	if k, n, has := strings.Cut(v, ":"); has {
-		return k, n, true
-	}
-	return "", v, true
 }

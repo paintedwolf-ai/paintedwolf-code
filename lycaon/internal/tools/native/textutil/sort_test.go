@@ -3,6 +3,7 @@
 package textutil
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -200,7 +201,11 @@ func TestSortMergePreservesEndpointAndIndependentCloseFailure(t *testing.T) {
 				reader.failure = errors.New("spill reader close failed")
 			}
 			before := inv.ports.Memory.InUse()
-			err = (&sorter{inv: inv}).mergeRuns([]SpillRun{mergeCloseRun{reader: reader}}, func(record []byte) error { _, failure := output.Write(record); return failure })
+			merge := NewExternalSort(t.Context(), SortResources{Memory: inv.ports.Memory, Limit: inv.limit}, SortValues[[]byte]{
+				Compare: func(a, b []byte) (int, error) { return bytes.Compare(a, b), nil },
+				Decode:  func(record []byte) ([]byte, error) { return record, nil },
+			})
+			err = merge.mergeRuns([]SpillRun{mergeCloseRun{reader: reader}}, func(record, _ []byte) error { _, failure := output.Write(record); return failure })
 			if !errors.Is(err, commandprogram.ErrConsumerClosed) || (failedClose && !errors.Is(err, reader.failure)) || reader.closes != 1 || inv.ports.Memory.InUse() != before {
 				t.Fatalf("cause=%v closes=%d memory=%+v", err, reader.closes, inv.ports.Memory.InUse())
 			}

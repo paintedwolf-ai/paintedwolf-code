@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -16,7 +16,7 @@ import (
 // preserving no-terminal refusal for interactive-only effect modes.
 // All file and permission checks delegate to fzfhost.HostAuthority backed by
 // the invocation's real ToolContext and ProgramPaths (no default booleans),
-// and filter execution delegates to IS04's single runFzfFilter implementation.
+// and filter execution delegates to runFzfFilter.
 type HostFzfEffectPort struct {
 	Cwd string
 }
@@ -24,7 +24,7 @@ type HostFzfEffectPort struct {
 // RunEffect enforces host effect authorization through the real host permission
 // and held-path owners, performs authorized history setup matching pinned fzf
 // v0.73.1 (creating an empty file if missing, leaving existing content unchanged),
-// and routes filtering through IS04's metered runFzfFilter implementation.
+// and routes filtering through the metered runFzfFilter.
 func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error) {
 	if req.Options == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("fzf options required")
@@ -44,14 +44,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 			Terminal:        toolcontract.ProducerFailed,
 			EffectCertainty: toolcontract.EffectNone,
 		}
-		rej := &toolrejection.ToolReject{
-			Code: policycode.FzfTerminalRequired,
-			Data: map[string]any{
-				"reason":  "interactive_effect_requires_terminal",
-				"reasons": req.Classification.Reasons,
-			},
-		}
-		return res, rej
+		return res, fzfTerminalRequired(req.Classification.Reasons)
 	}
 
 	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
@@ -63,7 +56,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 	})
 
 	effectCertainty := toolcontract.EffectNone
-	if req.Options.HistoryPath != "" {
+	if commandmode.FzfKeepsHistory(req.Options) {
 		created, err := hostAuth.EnsureHistoryFile(ctx, req.Options.HistoryPath)
 		if err != nil {
 			var ref *fzfhost.RefusalError

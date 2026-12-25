@@ -3,7 +3,6 @@ package fzf
 import (
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/junegunn/fzf/src/algo"
 	"github.com/junegunn/fzf/src/util"
@@ -32,7 +31,6 @@ type HostOptions struct {
 	Query               string
 	Help                bool
 	Version             bool
-	Man                 bool
 	Bash                bool
 	Zsh                 bool
 	Fish                bool
@@ -45,7 +43,23 @@ type HostOptions struct {
 	Tail                int
 	HeaderLines         int
 	Ansi                bool
+	// Words are the options of argv in order, and Defaults the ones the option
+	// file and FZF_DEFAULT_OPTS put before them.
+	Words, Defaults []HostOptionWord
 }
+
+// HostOptionError is a refused argv. Word is the index of the option it names,
+// or -1 when the options are refused together. Unknown marks a word that is no
+// option of fzf.
+type HostOptionError struct {
+	Word    int
+	Unknown bool
+	Err     error
+}
+
+func (e *HostOptionError) Error() string { return e.Err.Error() }
+
+func (e *HostOptionError) Unwrap() error { return e.Err }
 
 // ParseHostOptions parses fzf options using only the supplied argv, invocation
 // env, option-file snapshot bytes, and stdinIsTTY fact. It never reads ambient
@@ -94,8 +108,14 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 	}
 
 	// 3. Explicit command-line arguments.
+	defaults := state.words
+	state.words, state.wordsDone = nil, false
 	if err := parseOptionsWithHost(&index, opts, argv, state); err != nil {
-		return nil, err
+		word := -1
+		if !state.wordsDone && len(state.words) > 0 {
+			word = state.words[len(state.words)-1].Index
+		}
+		return nil, &HostOptionError{Word: word, Unknown: state.unknown, Err: err}
 	}
 
 	// 4. Default scheme and criteria selection using explicit stdinIsTTY.
@@ -163,7 +183,6 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 		Query:               opts.Query,
 		Help:                opts.Help,
 		Version:             opts.Version,
-		Man:                 opts.Man,
 		Bash:                opts.Bash,
 		Zsh:                 opts.Zsh,
 		Fish:                opts.Fish,
@@ -176,6 +195,8 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 		Tail:                opts.Tail,
 		HeaderLines:         opts.HeaderLines,
 		Ansi:                opts.Ansi,
+		Words:               state.words,
+		Defaults:            defaults,
 	}, nil
 }
 
@@ -222,11 +243,6 @@ func isEffectActionType(t actionType) bool {
 	default:
 		return false
 	}
-}
-
-// HostUsageText returns the upstream fzf --help text.
-func HostUsageText() string {
-	return strings.TrimLeft(Usage, "\n")
 }
 
 // HostVersion returns the pinned upstream fzf version string.

@@ -1,6 +1,9 @@
+diff --git b/hostassets.go b/hostassets.go
+new file mode 100644
+index 0000000..663a023
 --- /dev/null
 +++ b/hostassets.go
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,54 @@
 +package fzfassets
 +
 +import (
@@ -32,9 +35,6 @@
 +//go:embed shell/completion.nu
 +var nushellCompletion []byte
 +
-+//go:embed man/man1/fzf.1
-+var manPage []byte
-+
 +func formatScript(label string, content []byte) string {
 +	return "### " + label + " ###\n" + strings.TrimSpace(string(content)) + "\n### end: " + label + " ###\n"
 +}
@@ -58,14 +58,11 @@
 +func NushellScript() string {
 +	return formatScript("key-bindings.nu", nushellKeyBindings) + formatScript("completion.nu", nushellCompletion)
 +}
-+
-+// ManPage returns the exact pinned upstream fzf(1) manual source bytes.
-+func ManPage() []byte {
-+	return manPage
-+}
+diff --git a/src/algo/algo.go b/src/algo/algo.go
+index 7748a07..86059ab 100644
 --- a/src/algo/algo.go
 +++ b/src/algo/algo.go
-@@ -90,8 +90,6 @@
+@@ -90,8 +90,6 @@ import (
  
  var DEBUG bool
  
@@ -74,7 +71,7 @@
  const whiteChars = " \t\n\v\f\r\x85\xA0"
  
  func indexAt(index int, max int, forward bool) int {
-@@ -145,21 +143,14 @@
+@@ -145,21 +143,14 @@ const (
  	bonusFirstCharMultiplier = 2
  )
  
@@ -104,7 +101,7 @@
  
  type charClass int
  
-@@ -173,25 +164,26 @@
+@@ -173,25 +164,26 @@ const (
  	charNumber
  )
  
@@ -142,7 +139,7 @@
  	}
  	for i := 0; i <= unicode.MaxASCII; i++ {
  		char := rune(i)
-@@ -204,17 +196,83 @@
+@@ -204,19 +196,95 @@ func Init(scheme string) bool {
  			c = charNumber
  		} else if strings.ContainsRune(whiteChars, char) {
  			c = charWhite
@@ -159,7 +156,6 @@
 +			sc.bonusMatrix[i][j] = sc.bonusFor(charClass(i), charClass(j))
  		}
  	}
--	return true
 +	return sc
 +}
 +
@@ -184,53 +180,65 @@
 +	}
 +}
 +
-+// Init validates the scheme name without mutating any package-global scoring tables.
++// selected is the scheme of the package-level functions: the choice of a
++// program that runs one search. A host that runs several takes each scheme
++// from SchemeByName.
++var selected = defaultScheme
++
++// Init selects the scheme of the package-level functions.
 +func Init(scheme string) bool {
-+	switch scheme {
-+	case "default", "path", "history":
-+		return true
-+	default:
++	chosen := SchemeByName(scheme)
++	if chosen == nil || scheme == "" {
 +		return false
 +	}
-+}
-+
-+// FuzzyMatchV2 performs fuzzy-match v2 using the immutable default scheme.
-+func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.FuzzyMatchV2(caseSensitive, normalize, forward, input, pattern, withPos, slab)
-+}
-+
-+// FuzzyMatchV1 performs fuzzy-match v1 using the immutable default scheme.
-+func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.FuzzyMatchV1(caseSensitive, normalize, forward, text, pattern, withPos, slab)
-+}
-+
-+// ExactMatchNaive performs exact-match using the immutable default scheme.
-+func ExactMatchNaive(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.ExactMatchNaive(caseSensitive, normalize, forward, text, pattern, withPos, slab)
-+}
-+
-+// ExactMatchBoundary performs boundary exact-match using the immutable default scheme.
-+func ExactMatchBoundary(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.ExactMatchBoundary(caseSensitive, normalize, forward, text, pattern, withPos, slab)
-+}
-+
-+// PrefixMatch performs prefix-match using the immutable default scheme.
-+func PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.PrefixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
-+}
-+
-+// SuffixMatch performs suffix-match using the immutable default scheme.
-+func SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.SuffixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
-+}
-+
-+// EqualMatch performs equal-match using the immutable default scheme.
-+func EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
-+	return defaultScheme.EqualMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++	selected = chosen
+ 	return true
  }
  
++// Selected returns the scheme of the package-level functions.
++func Selected() *Scheme {
++	return selected
++}
++
++// FuzzyMatchV2 performs fuzzy-match v2 using the selected scheme.
++func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.FuzzyMatchV2(caseSensitive, normalize, forward, input, pattern, withPos, slab)
++}
++
++// FuzzyMatchV1 performs fuzzy-match v1 using the selected scheme.
++func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.FuzzyMatchV1(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// ExactMatchNaive performs exact-match using the selected scheme.
++func ExactMatchNaive(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.ExactMatchNaive(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// ExactMatchBoundary performs boundary exact-match using the selected scheme.
++func ExactMatchBoundary(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.ExactMatchBoundary(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// PrefixMatch performs prefix-match using the selected scheme.
++func PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.PrefixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// SuffixMatch performs suffix-match using the selected scheme.
++func SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.SuffixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// EqualMatch performs equal-match using the selected scheme.
++func EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return selected.EqualMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
  func posArray(withPos bool, len int) *[]int {
-@@ -241,7 +299,7 @@
+ 	if withPos {
+ 		pos := make([]int, 0, len)
+@@ -241,7 +309,7 @@ func alloc32(offset int, slab *util.Slab, size int) (int, []int32) {
  	return offset, make([]int32, size)
  }
  
@@ -239,7 +247,7 @@
  	if unicode.IsLower(char) {
  		return charLower
  	} else if unicode.IsUpper(char) {
-@@ -252,28 +310,28 @@
+@@ -252,28 +320,28 @@ func charClassOfNonAscii(char rune) charClass {
  		return charLetter
  	} else if unicode.IsSpace(char) {
  		return charWhite
@@ -275,7 +283,7 @@
  		case charNonWord:
  			// Word boundary
  			return bonusBoundary
-@@ -290,16 +348,16 @@
+@@ -290,16 +358,16 @@ func bonusFor(prevClass charClass, class charClass) int16 {
  	case charNonWord, charDelimiter:
  		return bonusNonWord
  	case charWhite:
@@ -296,7 +304,7 @@
  }
  
  func normalizeRune(r rune) rune {
-@@ -425,7 +483,7 @@
+@@ -425,7 +493,7 @@ func debugV2(T []rune, pattern []rune, F []int32, lastIdx int, H []int16, C []in
  	}
  }
  
@@ -305,7 +313,7 @@
  	// Assume that pattern is given in lowercase if case-insensitive.
  	// First check if there's a match and calculate bonus for each position.
  	// If the input string is too long, consider finding the matching chars in
-@@ -444,7 +502,7 @@
+@@ -444,7 +512,7 @@ func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.
  	// Also, we should not allow a very long pattern to avoid 16-bit integer
  	// overflow in the score matrix. 1000 is a safe limit.
  	if slab != nil && int64(N)*int64(M) > int64(cap(slab.I16)) || M > 1000 {
@@ -314,7 +322,7 @@
  	}
  
  	// Phase 1. Optimized search for ASCII string
-@@ -471,17 +529,17 @@
+@@ -471,17 +539,17 @@ func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.
  	// Phase 2. Calculate bonus for each point
  	maxScore, maxScorePos := int16(0), 0
  	pidx, lastIdx := 0, 0
@@ -335,7 +343,7 @@
  			if !caseSensitive && class == charUpper {
  				char = unicode.To(unicode.LowerCase, char)
  			}
-@@ -491,7 +549,7 @@
+@@ -491,7 +559,7 @@ func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.
  			T[off] = char
  		}
  
@@ -344,7 +352,7 @@
  		B[off] = bonus
  		prevClass = class
  
-@@ -648,16 +706,16 @@
+@@ -648,16 +716,16 @@ func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.
  }
  
  // Implement the same sorting criteria as V2
@@ -365,7 +373,7 @@
  		if !caseSensitive {
  			if char >= 'A' && char <= 'Z' {
  				char += 32
-@@ -674,7 +732,7 @@
+@@ -674,7 +742,7 @@ func calculateScore(caseSensitive bool, normalize bool, text *util.Chars, patter
  				*pos = append(*pos, idx)
  			}
  			score += scoreMatch
@@ -374,7 +382,7 @@
  			if consecutive == 0 {
  				firstBonus = bonus
  			} else {
-@@ -708,7 +766,7 @@
+@@ -708,7 +776,7 @@ func calculateScore(caseSensitive bool, normalize bool, text *util.Chars, patter
  }
  
  // FuzzyMatchV1 performs fuzzy-match
@@ -383,7 +391,7 @@
  	if len(pattern) == 0 {
  		return Result{0, 0, 0}, nil
  	}
-@@ -783,7 +841,7 @@
+@@ -783,7 +851,7 @@ func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.C
  			sidx, eidx = lenRunes-eidx, lenRunes-sidx
  		}
  
@@ -392,7 +400,7 @@
  		return Result{sidx, eidx, score}, pos
  	}
  	return Result{-1, -1, 0}, nil
-@@ -798,15 +856,15 @@
+@@ -798,15 +866,15 @@ func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.C
  // bonus point, instead of stopping immediately after finding the first match.
  // The solution is much cheaper since there is only one possible alignment of
  // the pattern.
@@ -413,7 +421,7 @@
  	if len(pattern) == 0 {
  		return Result{0, 0, 0}, nil
  	}
-@@ -844,24 +902,24 @@
+@@ -844,24 +912,24 @@ func exactMatchNaive(caseSensitive bool, normalize bool, forward bool, boundaryC
  		ok := pchar == char
  		if ok {
  			if pidx_ == 0 {
@@ -443,7 +451,7 @@
  				}
  			}
  		}
-@@ -904,9 +962,9 @@
+@@ -904,9 +972,9 @@ func exactMatchNaive(caseSensitive bool, normalize bool, forward bool, boundaryC
  				score -= deduct
  			}
  			// Add base score so that this can compete with other match types e.g. 'foo' | bar
@@ -455,7 +463,7 @@
  		}
  		return Result{sidx, eidx, score}, nil
  	}
-@@ -914,7 +972,7 @@
+@@ -914,7 +982,7 @@ func exactMatchNaive(caseSensitive bool, normalize bool, forward bool, boundaryC
  }
  
  // PrefixMatch performs prefix-match
@@ -464,7 +472,7 @@
  	if len(pattern) == 0 {
  		return Result{0, 0, 0}, nil
  	}
-@@ -941,12 +999,12 @@
+@@ -941,12 +1009,12 @@ func PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Ch
  		}
  	}
  	lenPattern := len(pattern)
@@ -479,7 +487,7 @@
  	lenRunes := text.Length()
  	trimmedLen := lenRunes
  	if len(pattern) == 0 || !unicode.IsSpace(pattern[len(pattern)-1]) {
-@@ -975,12 +1033,12 @@
+@@ -975,12 +1043,12 @@ func SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Ch
  	lenPattern := len(pattern)
  	sidx := trimmedLen - lenPattern
  	eidx := trimmedLen
@@ -494,7 +502,7 @@
  	lenPattern := len(pattern)
  	if lenPattern == 0 {
  		return Result{-1, -1, 0}, nil
-@@ -1023,8 +1081,8 @@
+@@ -1023,8 +1091,8 @@ func EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Cha
  		match = runesStr == string(pattern)
  	}
  	if match {
@@ -505,271 +513,70 @@
  	}
  	return Result{-1, -1, 0}, nil
  }
---- a/src/options.go
-+++ b/src/options.go
-@@ -723,8 +723,12 @@
- }
- 
- func defaultOptions() *Options {
-+	return defaultOptionsWithEnv(os.Getenv)
-+}
+diff --git b/src/algo/scheme_test.go b/src/algo/scheme_test.go
+new file mode 100644
+index 0000000..8ba947a
+--- /dev/null
++++ b/src/algo/scheme_test.go
+@@ -0,0 +1,47 @@
++package algo
 +
-+func defaultOptionsWithEnv(getenv func(string) string) *Options {
- 	var theme, baseTheme *tui.ColorTheme
--	if os.Getenv("NO_COLOR") != "" {
-+	if getenv("NO_COLOR") != "" {
- 		theme = tui.NoColorTheme
- 		baseTheme = tui.NoColorTheme
- 	} else {
-@@ -803,7 +807,7 @@
- 		Margin:       defaultMargin(),
- 		Padding:      defaultMargin(),
- 		Unicode:      true,
--		Ambidouble:   os.Getenv("RUNEWIDTH_EASTASIAN") == "1",
-+		Ambidouble:   getenv("RUNEWIDTH_EASTASIAN") == "1",
- 		Tabstop:      8,
- 		BorderLabel:  labelOpts{},
- 		PreviewLabel: labelOpts{},
-@@ -2524,7 +2528,17 @@
- 	return false, ""
- }
- 
-+type hostParseState struct {
-+	algoV1        bool
-+	historyPath   string
-+	hasWalkerFlag bool
-+}
++import (
++	"testing"
 +
- func parseOptions(index *int, opts *Options, allArgs []string) error {
-+	return parseOptionsWithHost(index, opts, allArgs, nil)
-+}
++	"github.com/junegunn/fzf/src/util"
++)
 +
-+func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hostParseState) error {
- 	var err error
- 	var historyMax int
- 	if opts.History == nil {
-@@ -2533,6 +2547,11 @@
- 		historyMax = opts.History.maxSize
- 	}
- 	setHistory := func(path string) error {
-+		if host != nil {
-+			host.historyPath = path
-+			opts.History = &History{maxSize: historyMax}
-+			return nil
++// The upstream tests read these scores of the default scheme.
++var (
++	bonusBoundaryWhite     = defaultScheme.bonusBoundaryWhite
++	bonusBoundaryDelimiter = defaultScheme.bonusBoundaryDelimiter
++)
++
++// Init decides what the package-level functions score with and leaves every
++// scheme a host already holds as it was.
++func TestInitSelectsTheSchemeOfThePackageFunctions(t *testing.T) {
++	defer Init("default")
++	text := util.ToChars([]byte("a b/b"))
++	score := func(match Algo) Result {
++		result, _ := match(false, false, false, &text, []rune("b"), false, nil)
++		return result
++	}
++	held := map[string]Result{}
++	for _, name := range []string{"default", "path", "history"} {
++		held[name] = score(SchemeByName(name).FuzzyMatchV2)
++	}
++	if held["default"] == held["history"] {
++		t.Fatalf("the text does not tell the schemes apart: %v", held)
++	}
++	for _, name := range []string{"path", "history", "default"} {
++		if !Init(name) {
++			t.Fatalf("Init(%q) refused", name)
 +		}
- 		h, e := NewHistory(path, historyMax)
- 		if e != nil {
- 			return e
-@@ -2599,6 +2618,14 @@
- 		}
- 		for i < len(allArgs)-1 {
- 			arg := allArgs[i+1]
-+			if host != nil {
-+				if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
-+					dirs = append(dirs, arg)
-+					i++
-+					continue
-+				}
-+				break
++		if got := score(FuzzyMatchV2); got != held[name] {
++			t.Errorf("after Init(%q): %v, want %v", name, got, held[name])
++		}
++		for other, want := range held {
++			if got := score(SchemeByName(other).FuzzyMatchV2); got != want {
++				t.Errorf("Init(%q) changed %s: %v, want %v", name, other, got, want)
 +			}
- 			if isDir(arg) {
- 				dirs = append(dirs, arg)
- 				i++
-@@ -2741,6 +2768,9 @@
- 			if opts.FuzzyAlgo, err = parseAlgo(str); err != nil {
- 				return err
- 			}
-+			if host != nil {
-+				host.algoV1 = str == "v1"
-+			}
- 		case "--scheme":
- 			str, err := nextString("scoring scheme required (default|path|history)")
- 			if err != nil {
-@@ -3103,6 +3133,9 @@
- 			opts.Sync = false
- 		case "--no-history":
- 			opts.History = nil
-+			if host != nil {
-+				host.historyPath = ""
-+			}
- 		case "--history":
- 			str, err := nextString("history file path required")
- 			if err != nil {
-@@ -3430,16 +3463,25 @@
- 			if opts.WalkerOpts, err = parseWalkerOpts(str); err != nil {
- 				return err
- 			}
-+			if host != nil {
-+				host.hasWalkerFlag = true
-+			}
- 		case "--walker-root":
- 			if opts.WalkerRoot, err = nextDirs(); err != nil {
- 				return err
- 			}
-+			if host != nil {
-+				host.hasWalkerFlag = true
-+			}
- 		case "--walker-skip":
- 			str, err := nextString("directory names to ignore required")
- 			if err != nil {
- 				return err
- 			}
- 			opts.WalkerSkip = filterNonEmpty(strings.Split(str, ","))
-+			if host != nil {
-+				host.hasWalkerFlag = true
-+			}
- 		case "--threads":
- 			if opts.Threads, err = nextInt("number of threads required"); err != nil {
- 				return err
---- a/src/pattern.go
-+++ b/src/pattern.go
-@@ -67,6 +67,7 @@
- 	startIndex    int32
- 	directAlgo    algo.Algo
- 	directTerm    *term
-+	criteria      []criterion
- }
- 
- var _splitRegex *regexp.Regexp
-@@ -75,9 +76,25 @@
- 	_splitRegex = regexp.MustCompile(" +")
- }
- 
-+func (p *Pattern) effectiveCriteria() []criterion {
-+	if len(p.criteria) > 0 {
-+		return p.criteria
++		}
 +	}
-+	return sortCriteria
-+}
-+
- // BuildPattern builds Pattern object from the given arguments
- func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
- 	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
-+	return buildPatternWithScheme(cache, patternCache, algo.SchemeByName("default"), nil, fuzzy, fuzzyAlgo, extended, caseMode, normalize, forward,
-+		withPos, cacheable, nth, delimiter, revision, runes, denylist, startIndex)
-+}
-+
-+func buildPatternWithScheme(cache *ChunkCache, patternCache map[string]*Pattern, scheme *algo.Scheme, criteria []criterion, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
-+	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
-+	if scheme == nil {
-+		scheme = algo.SchemeByName("default")
++	if Init("unknown") || Selected() != defaultScheme {
++		t.Error("an unknown scheme was selected")
 +	}
- 
- 	var asString string
- 	if extended {
-@@ -150,18 +167,21 @@
- 		cache:         cache,
- 		denylist:      denylist,
- 		startIndex:    startIndex,
-+		criteria:      criteria,
- 	}
- 
- 	ptr.cacheKey = ptr.buildCacheKey()
- 	ptr.directAlgo, ptr.directTerm = ptr.buildDirectAlgo(fuzzyAlgo)
- 	ptr.procFun[termFuzzy] = fuzzyAlgo
--	ptr.procFun[termEqual] = algo.EqualMatch
--	ptr.procFun[termExact] = algo.ExactMatchNaive
--	ptr.procFun[termExactBoundary] = algo.ExactMatchBoundary
--	ptr.procFun[termPrefix] = algo.PrefixMatch
--	ptr.procFun[termSuffix] = algo.SuffixMatch
-+	ptr.procFun[termEqual] = scheme.EqualMatch
-+	ptr.procFun[termExact] = scheme.ExactMatchNaive
-+	ptr.procFun[termExactBoundary] = scheme.ExactMatchBoundary
-+	ptr.procFun[termPrefix] = scheme.PrefixMatch
-+	ptr.procFun[termSuffix] = scheme.SuffixMatch
- 
--	patternCache[asString] = ptr
-+	if patternCache != nil {
-+		patternCache[asString] = ptr
-+	}
- 	return ptr
- }
- 
-@@ -347,9 +367,9 @@
- 				&chunk.items[idx].text, t.text, p.withPos, slab)
- 			if res.Start >= 0 {
- 				bitmap[idx/64] |= uint64(1) << (idx % 64)
--				matches = append(matches, buildResultFromBounds(
-+				matches = append(matches, buildResultFromBoundsWithCriteria(
- 					&chunk.items[idx], res.Score,
--					int(res.Start), int(res.End), int(res.End), true))
-+					int(res.Start), int(res.End), int(res.End), true, p.effectiveCriteria()))
- 			}
- 		}
- 		return matches, bitmap
-@@ -386,16 +406,17 @@
- // MatchItem returns the match result if the Item is a match.
- // A zero-value Result (with item == nil) indicates no match.
- func (p *Pattern) MatchItem(item *Item, withPos bool, slab *util.Slab) (Result, []Offset, *[]int) {
-+	criteria := p.effectiveCriteria()
- 	if p.extended {
- 		if offsets, bonus, pos := p.extendedMatch(item, withPos, slab); len(offsets) == len(p.termSets) {
--			return buildResult(item, offsets, bonus), offsets, pos
-+			return buildResultWithCriteria(item, offsets, bonus, criteria), offsets, pos
- 		}
- 		return Result{}, nil, nil
- 	}
- 	offset, bonus, pos := p.basicMatch(item, withPos, slab)
- 	if sidx := offset[0]; sidx >= 0 {
- 		offsets := []Offset{offset}
--		return buildResult(item, offsets, bonus), offsets, pos
-+		return buildResultWithCriteria(item, offsets, bonus, criteria), offsets, pos
- 	}
- 	return Result{}, nil, nil
- }
-@@ -410,7 +431,7 @@
- 	if p.fuzzy {
- 		return p.iter(p.fuzzyAlgo, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
- 	}
--	return p.iter(algo.ExactMatchNaive, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
-+	return p.iter(p.procFun[termExact], input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
- }
- 
- func (p *Pattern) extendedMatch(item *Item, withPos bool, slab *util.Slab) ([]Offset, int, *[]int) {
---- a/src/result.go
-+++ b/src/result.go
-@@ -30,6 +30,10 @@
- }
- 
- func buildResult(item *Item, offsets []Offset, score int) Result {
-+	return buildResultWithCriteria(item, offsets, score, sortCriteria)
 +}
-+
-+func buildResultWithCriteria(item *Item, offsets []Offset, score int, criteria []criterion) Result {
- 	if len(offsets) > 1 {
- 		slices.SortFunc(offsets, compareOffsets)
- 	}
-@@ -48,15 +52,19 @@
- 		}
- 	}
- 
--	return buildResultFromBounds(item, score, minBegin, minEnd, maxEnd, validOffsetFound)
-+	return buildResultFromBoundsWithCriteria(item, score, minBegin, minEnd, maxEnd, validOffsetFound, criteria)
- }
- 
- // buildResultFromBounds builds a Result from pre-computed offset bounds.
- func buildResultFromBounds(item *Item, score int, minBegin, minEnd, maxEnd int, validOffsetFound bool) Result {
-+	return buildResultFromBoundsWithCriteria(item, score, minBegin, minEnd, maxEnd, validOffsetFound, sortCriteria)
-+}
-+
-+func buildResultFromBoundsWithCriteria(item *Item, score int, minBegin, minEnd, maxEnd int, validOffsetFound bool, criteria []criterion) Result {
- 	result := Result{item: item}
- 	numChars := item.text.Length()
- 
--	for idx, criterion := range sortCriteria {
-+	for idx, criterion := range criteria {
- 		val := uint16(math.MaxUint16)
- 		switch criterion {
- 		case byScore:
+diff --git b/src/hostadapter.go b/src/hostadapter.go
+new file mode 100644
+index 0000000..f9d14b0
 --- /dev/null
 +++ b/src/hostadapter.go
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,576 @@
 +package fzf
 +
 +import (
 +	"errors"
 +	"slices"
-+	"strings"
 +
 +	"github.com/junegunn/fzf/src/algo"
 +	"github.com/junegunn/fzf/src/util"
@@ -783,6 +590,7 @@
 +	Scheme              string
 +	AlgoVersion         int
 +	HistoryPath         string
++	HistoryMax          int
 +	HasWalkerFlag       bool
 +	HasListen           bool
 +	ListenAddr          string
@@ -797,7 +605,6 @@
 +	Query               string
 +	Help                bool
 +	Version             bool
-+	Man                 bool
 +	Bash                bool
 +	Zsh                 bool
 +	Fish                bool
@@ -810,7 +617,23 @@
 +	Tail                int
 +	HeaderLines         int
 +	Ansi                bool
++	// Words are the options of argv in order, and Defaults the ones the option
++	// file and FZF_DEFAULT_OPTS put before them.
++	Words, Defaults []HostOptionWord
 +}
++
++// HostOptionError is a refused argv. Word is the index of the option it names,
++// or -1 when the options are refused together. Unknown marks a word that is no
++// option of fzf.
++type HostOptionError struct {
++	Word    int
++	Unknown bool
++	Err     error
++}
++
++func (e *HostOptionError) Error() string { return e.Err.Error() }
++
++func (e *HostOptionError) Unwrap() error { return e.Err }
 +
 +// ParseHostOptions parses fzf options using only the supplied argv, invocation
 +// env, option-file snapshot bytes, and stdinIsTTY fact. It never reads ambient
@@ -859,8 +682,14 @@
 +	}
 +
 +	// 3. Explicit command-line arguments.
++	defaults := state.words
++	state.words, state.wordsDone = nil, false
 +	if err := parseOptionsWithHost(&index, opts, argv, state); err != nil {
-+		return nil, err
++		word := -1
++		if !state.wordsDone && len(state.words) > 0 {
++			word = state.words[len(state.words)-1].Index
++		}
++		return nil, &HostOptionError{Word: word, Unknown: state.unknown, Err: err}
 +	}
 +
 +	// 4. Default scheme and criteria selection using explicit stdinIsTTY.
@@ -903,11 +732,17 @@
 +		}
 +	}
 +
++	historyMax := defaultHistoryMax
++	if opts.History != nil && opts.History.maxSize > 0 {
++		historyMax = opts.History.maxSize
++	}
++
 +	return &HostOptions{
 +		Options:             opts,
 +		Scheme:              opts.Scheme,
 +		AlgoVersion:         algoVersion,
 +		HistoryPath:         state.historyPath,
++		HistoryMax:          historyMax,
 +		HasWalkerFlag:       state.hasWalkerFlag,
 +		HasListen:           opts.ListenAddr != nil,
 +		ListenAddr:          listenAddr,
@@ -922,7 +757,6 @@
 +		Query:               opts.Query,
 +		Help:                opts.Help,
 +		Version:             opts.Version,
-+		Man:                 opts.Man,
 +		Bash:                opts.Bash,
 +		Zsh:                 opts.Zsh,
 +		Fish:                opts.Fish,
@@ -935,6 +769,8 @@
 +		Tail:                opts.Tail,
 +		HeaderLines:         opts.HeaderLines,
 +		Ansi:                opts.Ansi,
++		Words:               state.words,
++		Defaults:            defaults,
 +	}, nil
 +}
 +
@@ -981,11 +817,6 @@
 +	default:
 +		return false
 +	}
-+}
-+
-+// HostUsageText returns the upstream fzf --help text.
-+func HostUsageText() string {
-+	return strings.TrimLeft(Usage, "\n")
 +}
 +
 +// HostVersion returns the pinned upstream fzf version string.
@@ -1122,6 +953,104 @@
 +// IsEmptyQuery reports whether the compiled pattern matches every non-header item.
 +func (m *HostMatcher) IsEmptyQuery() bool { return m.pattern.IsEmpty() }
 +
++// HostTermKind classifies the match shape of a canonical parsed pattern term.
++type HostTermKind int
++
++const (
++	HostTermFuzzy HostTermKind = iota
++	HostTermExact
++	HostTermExactBoundary
++	HostTermPrefix
++	HostTermSuffix
++	HostTermEqual
++)
++
++// HostNecessaryTerm describes one positive, non-OR term from the compiled
++// pattern that every matching record must satisfy.
++type HostNecessaryTerm struct {
++	Kind          HostTermKind
++	Text          string
++	CaseSensitive bool
++}
++
++// NecessaryTerms returns every single-branch, non-inverted term from the
++// compiled pattern. A record that fails any returned term cannot match m.
++func (m *HostMatcher) NecessaryTerms() []HostNecessaryTerm {
++	if m == nil || m.pattern == nil || m.pattern.IsEmpty() {
++		return nil
++	}
++	p := m.pattern
++	if !p.extended {
++		if len(p.text) == 0 {
++			return nil
++		}
++		kind := HostTermFuzzy
++		if !p.fuzzy {
++			kind = HostTermExact
++		}
++		return []HostNecessaryTerm{{
++			Kind:          kind,
++			Text:          string(p.text),
++			CaseSensitive: p.caseSensitive,
++		}}
++	}
++	var out []HostNecessaryTerm
++	for _, ts := range p.termSets {
++		if len(ts) != 1 {
++			continue
++		}
++		t := ts[0]
++		if t.inv || len(t.text) == 0 {
++			continue
++		}
++		var kind HostTermKind
++		switch t.typ {
++		case termFuzzy:
++			kind = HostTermFuzzy
++		case termExact:
++			kind = HostTermExact
++		case termExactBoundary:
++			kind = HostTermExactBoundary
++		case termPrefix:
++			kind = HostTermPrefix
++		case termSuffix:
++			kind = HostTermSuffix
++		case termEqual:
++			kind = HostTermEqual
++		default:
++			continue
++		}
++		out = append(out, HostNecessaryTerm{
++			Kind:          kind,
++			Text:          string(t.text),
++			CaseSensitive: t.caseSensitive,
++		})
++	}
++	return out
++}
++
++// IsFirstFieldOnlyWithDefaultOrTabDelimiter reports whether the resolved fzf
++// options (across argv, FZF_DEFAULT_OPTS, and FZF_DEFAULT_OPTS_FILE) restrict
++// matching exclusively to field 1 with no --with-nth transformation and either
++// the default AWK whitespace delimiter or a literal tab delimiter.
++func (m *HostMatcher) IsFirstFieldOnlyWithDefaultOrTabDelimiter() bool {
++	if m == nil || m.opts == nil || m.opts.WithNth != nil {
++		return false
++	}
++	if len(m.opts.Nth) != 1 {
++		return false
++	}
++	r := m.opts.Nth[0]
++	if r.begin != 1 || r.end != 1 {
++		return false
++	}
++	d := m.opts.Delimiter
++	if d.IsAwk() {
++		return true
++	}
++	return d.regex == nil && d.str != nil && *d.str == "\t"
++}
++
 +// Match evaluates one input record at ordinal index using worker-owned slab
 +// and optional ansiState (used when --ansi is set).
 +func (m *HostMatcher) Match(raw []byte, index int32, slab *HostSlab, ansiState *HostANSIState) HostMatchResult {
@@ -1219,3 +1148,2376 @@
 +	}
 +	return item.AsString(m.opts.Ansi)
 +}
+diff --git b/src/hostsession.go b/src/hostsession.go
+new file mode 100644
+index 0000000..0b5a708
+--- /dev/null
++++ b/src/hostsession.go
+@@ -0,0 +1,2063 @@
++package fzf
++
++import (
++	"bufio"
++	"bytes"
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"slices"
++	"strconv"
++	"strings"
++	"sync"
++	"unicode/utf8"
++
++	"github.com/junegunn/fzf/src/tui"
++	"github.com/junegunn/fzf/src/util"
++	"github.com/rivo/uniseg"
++)
++
++// HostListenAddr describes a parsed --listen / --listen-unsafe endpoint.
++type HostListenAddr struct {
++	Host string
++	Port int
++	Sock string
++}
++
++// IsLocal reports whether the listener binds only to loopback or a Unix socket.
++func (a HostListenAddr) IsLocal() bool {
++	return a.Host == "localhost" || a.Host == "127.0.0.1" || a.Host == "::1" || len(a.Sock) > 0
++}
++
++// ListenAddress returns the parsed listener address when --listen is enabled.
++func (h *HostOptions) ListenAddress() (HostListenAddr, bool) {
++	if h == nil || h.Options == nil || h.Options.ListenAddr == nil {
++		return HostListenAddr{}, false
++	}
++	la := h.Options.ListenAddr
++	return HostListenAddr{
++		Host: la.host,
++		Port: la.port,
++		Sock: la.sock,
++	}, true
++}
++
++// HostWalkerOpts carries --walker configuration for host-owned file discovery.
++type HostWalkerOpts struct {
++	File   bool
++	Dir    bool
++	Hidden bool
++	Follow bool
++}
++
++// WalkerConfig returns the parsed walker roots, skip list, and flags.
++func (h *HostOptions) WalkerConfig() ([]string, []string, HostWalkerOpts) {
++	if h == nil || h.Options == nil {
++		return nil, nil, HostWalkerOpts{File: true}
++	}
++	opts := h.Options
++	return slices.Clone(opts.WalkerRoot), slices.Clone(opts.WalkerSkip), HostWalkerOpts{
++		File:   opts.WalkerOpts.file,
++		Dir:    opts.WalkerOpts.dir,
++		Hidden: opts.WalkerOpts.hidden,
++		Follow: opts.WalkerOpts.follow,
++	}
++}
++
++// HostAction is an exported view of one parsed fzf bind/listener action.
++type HostAction struct {
++	Type   string
++	Arg    string
++	Effect bool
++}
++
++// ParseHostActions parses an fzf action list (used by --bind and --listen POST).
++func ParseHostActions(spec string) ([]HostAction, error) {
++	actions, err := parseSingleActionList(spec)
++	if err != nil {
++		return nil, err
++	}
++	out := make([]HostAction, 0, len(actions))
++	for _, a := range actions {
++		out = append(out, HostAction{
++			Type:   a.t.String(),
++			Arg:    a.a,
++			Effect: isEffectActionType(a.t),
++		})
++	}
++	return out, nil
++}
++
++// HostCallbacks isolates every side effect of an interactive fzf session behind
++// host-owned adapters. Nil callbacks refuse the corresponding effect.
++type HostCallbacks struct {
++	ExecCommand    func(ctx context.Context, kind string, command string, env map[string]string) (stdout []byte, stderr []byte, exitCode int, err error)
++	WalkFiles      func(ctx context.Context, roots []string, skip []string, opts HostWalkerOpts) ([]string, error)
++	ReadHistory    func(ctx context.Context, path string) ([]string, error)
++	AppendHistory  func(ctx context.Context, path string, entry string, maxSize int) error
++	WriteClipboard func(ctx context.Context, text string) error
++	OpenPopup      func(ctx context.Context, tmuxSpec string, args []string) ([]byte, int, error)
++	StartListener  func(ctx context.Context, addr HostListenAddr, unsafe bool, apiKey string, onActions func(spec string) error, onState func() map[string]any) (io.Closer, string, error)
++	CreateTempFile func(data []byte) (string, error)
++	RemoveTempFile func(path string) error
++	OnRefusal      func(kind string, reason string, err error)
++}
++
++type hostOutputPipe struct {
++	mu     sync.Mutex
++	cond   *sync.Cond
++	buf    bytes.Buffer
++	closed bool
++}
++
++func newHostOutputPipe() *hostOutputPipe {
++	p := &hostOutputPipe{}
++	p.cond = sync.NewCond(&p.mu)
++	return p
++}
++
++func (p *hostOutputPipe) Write(data []byte) (int, error) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if p.closed {
++		return 0, io.ErrClosedPipe
++	}
++	n, err := p.buf.Write(data)
++	p.cond.Broadcast()
++	return n, err
++}
++
++func (p *hostOutputPipe) WriteString(s string) (int, error) {
++	return p.Write([]byte(s))
++}
++
++func (p *hostOutputPipe) Read(dst []byte) (int, error) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	for p.buf.Len() == 0 && !p.closed {
++		p.cond.Wait()
++	}
++	if p.buf.Len() == 0 && p.closed {
++		return 0, io.EOF
++	}
++	return p.buf.Read(dst)
++}
++
++func (p *hostOutputPipe) Close() error {
++	p.mu.Lock()
++	if !p.closed {
++		p.closed = true
++		p.cond.Broadcast()
++	}
++	p.mu.Unlock()
++	return nil
++}
++
++// HostSession runs one isolated interactive fzf terminal session with zero
++// package-global state and zero ambient OS I/O.
++type HostSession struct {
++	ctx       context.Context
++	cancel    context.CancelFunc
++	opts      *HostOptions
++	callbacks HostCallbacks
++
++	out *hostOutputPipe
++
++	mu           sync.Mutex
++	cols         int
++	rows         int
++	query        string
++	cursorPos    int
++	prompt       string
++	pointer      string
++	marker       string
++	ellipsis     string
++	tabstop      int
++	header       string
++	headerLines  int
++	previewCmd   string
++	previewShown bool
++	previewText  string
++	previewLabel string
++	borderLabel  string
++	ghost        string
++
++	allRecords [][]byte
++	matched    []hostMatchedItem
++	cursorIdx  int
++	scrollOff  int
++	selected   map[int32]int // record index -> selection order
++	selectSeq  int
++
++	keymap   map[tui.Event][]*action
++	disabled map[tui.Event]bool
++
++	historyLines []string
++	historyIdx   int
++
++	listenCloser io.Closer
++	listenAddr   string
++	tempFiles    []string
++	refusals     []string
++
++	env map[string]string
++
++	settled  bool
++	exitCode int
++	exitErr  error
++	done     chan struct{}
++	closeMu  sync.Mutex
++	closed   bool
++	bgWG     sync.WaitGroup
++}
++
++type hostMatchedItem struct {
++	raw     []byte
++	display string
++	output  string
++	index   int32
++	sortKey uint64
++}
++
++// NewHostSession starts a host-isolated interactive fzf session.
++// Startup effects (--tmux, --history, --listen, FZF_DEFAULT_COMMAND, start binds)
++// are evaluated through callbacks before returning.
++func NewHostSession(ctx context.Context, opts *HostOptions, cols, rows int, input io.Reader, env map[string]string, callbacks HostCallbacks) (*HostSession, error) {
++	if opts == nil || opts.Options == nil {
++		return nil, errors.New("fzf host options required")
++	}
++	if cols <= 0 {
++		cols = 80
++	}
++	if rows <= 0 {
++		rows = 24
++	}
++
++	// Popup helper (--tmux) runs through the host popup callback before any TUI.
++	if opts.HasTmux {
++		if callbacks.OpenPopup == nil {
++			err := errors.New("fzf --tmux popup helper refused: no popup capability granted")
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("popup", "no_capability", err)
++			}
++			return nil, err
++		}
++		popupOut, code, err := callbacks.OpenPopup(ctx, formatTmuxSpec(opts.Options.Tmux), nil)
++		if err != nil {
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("popup", "popup_failed", err)
++			}
++			return nil, err
++		}
++		// Popup completed synchronously; emit captured output and return an already-settled session.
++		out := newHostOutputPipe()
++		if len(popupOut) > 0 {
++			_, _ = out.Write(popupOut)
++		}
++		_ = out.Close()
++		s := &HostSession{
++			opts:     opts,
++			out:      out,
++			settled:  true,
++			exitCode: code,
++			done:     make(chan struct{}),
++		}
++		close(s.done)
++		return s, nil
++	}
++
++	sessCtx, cancel := context.WithCancel(ctx)
++	outPipe := newHostOutputPipe()
++
++	o := opts.Options
++	prompt := o.Prompt
++	if prompt == "" {
++		prompt = "> "
++	}
++	pointer := ">"
++	if o.Pointer != nil && *o.Pointer != "" {
++		pointer = *o.Pointer
++	}
++	marker := ">"
++	if o.Marker != nil && *o.Marker != "" {
++		marker = *o.Marker
++	}
++
++	envCopy := make(map[string]string, len(env))
++	for k, v := range env {
++		envCopy[k] = v
++	}
++
++	keymap := make(map[tui.Event][]*action, len(o.Keymap))
++	for k, v := range o.Keymap {
++		keymap[k] = slices.Clone(v)
++	}
++
++	s := &HostSession{
++		ctx:          sessCtx,
++		cancel:       cancel,
++		opts:         opts,
++		callbacks:    callbacks,
++		out:          outPipe,
++		cols:         cols,
++		rows:         rows,
++		query:        opts.Query,
++		cursorPos:    len([]rune(opts.Query)),
++		prompt:       prompt,
++		pointer:      pointer,
++		marker:       marker,
++		ellipsis:     hostEllipsis(o),
++		tabstop:      max(o.Tabstop, 1),
++		header:       strings.Join(o.Header, "\n"),
++		headerLines:  o.HeaderLines,
++		previewCmd:   opts.PreviewCommand,
++		previewShown: opts.HasPreview && !o.Preview.hidden,
++		previewLabel: o.PreviewLabel.label,
++		borderLabel:  o.BorderLabel.label,
++		ghost:        o.Ghost,
++		selected:     make(map[int32]int),
++		keymap:       keymap,
++		disabled:     make(map[tui.Event]bool),
++		env:          envCopy,
++		done:         make(chan struct{}),
++	}
++
++	// 1. History admission & initial load.
++	if opts.HistoryPath != "" {
++		if callbacks.ReadHistory == nil {
++			cancel()
++			_ = outPipe.Close()
++			err := fmt.Errorf("fzf --history %q refused: no history capability granted", opts.HistoryPath)
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("history", "no_capability", err)
++			}
++			return nil, err
++		}
++		lines, err := callbacks.ReadHistory(sessCtx, opts.HistoryPath)
++		if err != nil {
++			cancel()
++			_ = outPipe.Close()
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("history", "read_denied", err)
++			}
++			return nil, err
++		}
++		s.historyLines = append(slices.Clone(lines), "")
++		s.historyIdx = len(s.historyLines) - 1
++	}
++
++	// 2. Listener admission & startup.
++	if addr, ok := opts.ListenAddress(); ok {
++		apiKey := envCopy["FZF_API_KEY"]
++		if !addr.IsLocal() && apiKey == "" {
++			cancel()
++			_ = outPipe.Close()
++			err := errors.New("FZF_API_KEY is required to allow remote access")
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("listen", "missing_api_key", err)
++			}
++			return nil, err
++		}
++		if callbacks.StartListener == nil {
++			cancel()
++			_ = outPipe.Close()
++			err := errors.New("fzf --listen refused: no listener capability granted")
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("listen", "no_capability", err)
++			}
++			return nil, err
++		}
++		closer, boundAddr, err := callbacks.StartListener(
++			sessCtx,
++			addr,
++			opts.ListenUnsafe,
++			apiKey,
++			func(spec string) error {
++				return s.ApplyListenerActions(spec)
++			},
++			func() map[string]any {
++				return s.State()
++			},
++		)
++		if err != nil {
++			cancel()
++			_ = outPipe.Close()
++			if callbacks.OnRefusal != nil {
++				callbacks.OnRefusal("listen", "listen_denied", err)
++			}
++			return nil, err
++		}
++		s.listenCloser = closer
++		s.listenAddr = boundAddr
++	}
++
++	// 3. Load initial items from input stream, FZF_DEFAULT_COMMAND, or walker.
++	if err := s.loadInitialItems(input); err != nil {
++		s.cleanupResources()
++		cancel()
++		_ = outPipe.Close()
++		return nil, err
++	}
++
++	// 4. Filter initial items and run start/load bindings.
++	s.mu.Lock()
++	s.refilterLocked()
++	s.mu.Unlock()
++
++	if actions, ok := s.keymap[tui.Start.AsEvent()]; ok && len(actions) > 0 {
++		s.runActions(actions, false)
++	}
++	if actions, ok := s.keymap[tui.Load.AsEvent()]; ok && len(actions) > 0 {
++		s.runActions(actions, false)
++	}
++
++	// Check --exit-0 / --select-1 after initial load.
++	s.mu.Lock()
++	if !s.settled {
++		if o.Exit0 && len(s.matched) == 0 {
++			s.settleLocked(ExitNoMatch, nil, "")
++		} else if o.Select1 && len(s.matched) == 1 {
++			out := s.buildAcceptOutputLocked("")
++			s.settleLocked(ExitOk, nil, out)
++		}
++	}
++	settled := s.settled
++	s.mu.Unlock()
++
++	if !settled {
++		// Refresh initial preview if enabled.
++		if s.previewShown && s.previewCmd != "" {
++			s.refreshPreview()
++		}
++		s.render()
++	}
++
++	// Watch context cancellation for clean Stop settlement.
++	go func() {
++		select {
++		case <-sessCtx.Done():
++			s.abort(ExitInterrupt)
++		case <-s.done:
++		}
++	}()
++
++	return s, nil
++}
++
++func formatTmuxSpec(t *tmuxOptions) string {
++	if t == nil {
++		return ""
++	}
++	return fmt.Sprintf("width=%v,height=%v", t.width, t.height)
++}
++
++func (s *HostSession) loadInitialItems(input io.Reader) error {
++	delim := byte('\n')
++	if s.opts.ReadZero {
++		delim = 0
++	}
++	if input != nil {
++		records, err := readAllRecords(input, delim, s.opts.Tail)
++		if err != nil {
++			return err
++		}
++		s.mu.Lock()
++		s.allRecords = records
++		s.mu.Unlock()
++		return nil
++	}
++
++	if s.opts.DefaultCommand != "" {
++		if s.callbacks.ExecCommand == nil {
++			err := errors.New("FZF_DEFAULT_COMMAND refused: no command execution capability granted")
++			if s.callbacks.OnRefusal != nil {
++				s.callbacks.OnRefusal("default-command", "no_capability", err)
++			}
++			return err
++		}
++		stdout, _, _, err := s.callbacks.ExecCommand(s.ctx, "default-command", s.opts.DefaultCommand, s.sessionEnvLocked())
++		if err != nil {
++			if s.callbacks.OnRefusal != nil {
++				s.callbacks.OnRefusal("default-command", "exec_denied", err)
++			}
++			return err
++		}
++		records, err := readAllRecords(bytes.NewReader(stdout), delim, s.opts.Tail)
++		if err != nil {
++			return err
++		}
++		s.mu.Lock()
++		s.allRecords = records
++		s.mu.Unlock()
++		return nil
++	}
++
++	if s.callbacks.WalkFiles != nil {
++		roots, skip, wopts := s.opts.WalkerConfig()
++		files, err := s.callbacks.WalkFiles(s.ctx, roots, skip, wopts)
++		if err != nil {
++			return err
++		}
++		records := make([][]byte, 0, len(files))
++		for _, f := range files {
++			records = append(records, []byte(f))
++		}
++		s.mu.Lock()
++		s.allRecords = records
++		s.mu.Unlock()
++	}
++	return nil
++}
++
++func readAllRecords(r io.Reader, delim byte, tail int) ([][]byte, error) {
++	br := bufio.NewReaderSize(r, 64<<10)
++	var records [][]byte
++	for {
++		line, err := br.ReadBytes(delim)
++		if len(line) > 0 {
++			if line[len(line)-1] == delim {
++				line = line[:len(line)-1]
++			}
++			if delim == '\n' && len(line) > 0 && line[len(line)-1] == '\r' {
++				line = line[:len(line)-1]
++			}
++			records = append(records, line)
++		}
++		if errors.Is(err, io.EOF) {
++			break
++		}
++		if err != nil {
++			return nil, err
++		}
++	}
++	if tail > 0 && len(records) > tail {
++		records = records[len(records)-tail:]
++	}
++	return records, nil
++}
++
++// Read implements io.Reader for the PTY output stream.
++func (s *HostSession) Read(p []byte) (int, error) {
++	return s.out.Read(p)
++}
++
++// Write implements io.Writer for the PTY input stream (keystrokes and control sequences).
++func (s *HostSession) Write(p []byte) (int, error) {
++	s.mu.Lock()
++	if s.settled {
++		s.mu.Unlock()
++		return 0, io.ErrClosedPipe
++	}
++	s.mu.Unlock()
++
++	events := parseTerminalInputEvents(p)
++	for _, ev := range events {
++		s.mu.Lock()
++		done := s.settled
++		s.mu.Unlock()
++		if done {
++			break
++		}
++		s.handleEvent(ev)
++	}
++	return len(p), nil
++}
++
++// Resize updates the terminal dimensions and redraws the screen.
++func (s *HostSession) Resize(cols, rows int) error {
++	if cols <= 0 || rows <= 0 {
++		return nil
++	}
++	s.mu.Lock()
++	if s.settled {
++		s.mu.Unlock()
++		return nil
++	}
++	s.cols = cols
++	s.rows = rows
++	s.mu.Unlock()
++	s.render()
++	return nil
++}
++
++// Wait blocks until the session terminates and returns its exit code and error.
++func (s *HostSession) Wait() (int, error) {
++	<-s.done
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.exitCode, s.exitErr
++}
++
++// Kill aborts the session with exit code 130 and cleans up all resources.
++func (s *HostSession) Kill() {
++	s.abort(ExitInterrupt)
++}
++
++// Close aborts the session (if still running) and releases all resources.
++func (s *HostSession) Close() error {
++	s.closeMu.Lock()
++	if s.closed {
++		s.closeMu.Unlock()
++		return nil
++	}
++	s.closed = true
++	s.closeMu.Unlock()
++
++	s.abort(ExitInterrupt)
++	s.bgWG.Wait()
++	s.cleanupResources()
++	_ = s.out.Close()
++	return nil
++}
++
++// ListenAddr returns the bound listener address, if --listen is active.
++func (s *HostSession) ListenAddr() string {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.listenAddr
++}
++
++// Refusals returns recorded effect refusal diagnostics for this session.
++func (s *HostSession) Refusals() []string {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return slices.Clone(s.refusals)
++}
++
++// State returns a snapshot of the session state (also served by HTTP GET /).
++func (s *HostSession) State() map[string]any {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	var currentText string
++	if s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++		currentText = s.matched[s.cursorIdx].output
++	}
++	selectedItems := s.selectedItemsLocked()
++	selectedTexts := make([]string, 0, len(selectedItems))
++	for _, it := range selectedItems {
++		selectedTexts = append(selectedTexts, it.output)
++	}
++	return map[string]any{
++		"query":       s.query,
++		"position":    s.cursorIdx,
++		"current":     currentText,
++		"matched":     len(s.matched),
++		"total":       len(s.allRecords),
++		"selected":    selectedTexts,
++		"prompt":      s.prompt,
++		"header":      s.header,
++		"preview":     s.previewText,
++		"listen_addr": s.listenAddr,
++	}
++}
++
++// ApplyListenerActions parses and executes an action list received from --listen.
++// Without --listen-unsafe, command-bearing actions are rejected before dispatch.
++func (s *HostSession) ApplyListenerActions(spec string) error {
++	actions, err := parseSingleActionList(spec)
++	if err != nil {
++		return err
++	}
++	if !s.opts.ListenUnsafe {
++		for _, a := range actions {
++			if isEffectActionType(a.t) {
++				refErr := fmt.Errorf("listener action %s requires --listen-unsafe", a.t.String())
++				s.recordRefusal("listen-action", "unsafe_required", refErr)
++				return refErr
++			}
++		}
++	}
++	return s.runActions(actions, true)
++}
++
++func (s *HostSession) recordRefusal(kind, reason string, err error) {
++	s.mu.Lock()
++	s.refusals = append(s.refusals, fmt.Sprintf("%s:%s:%v", kind, reason, err))
++	s.mu.Unlock()
++	if s.callbacks.OnRefusal != nil {
++		s.callbacks.OnRefusal(kind, reason, err)
++	}
++}
++
++func (s *HostSession) abort(code int) {
++	s.mu.Lock()
++	if !s.settled {
++		s.settleLocked(code, nil, "")
++	}
++	s.mu.Unlock()
++}
++
++func (s *HostSession) settleLocked(code int, err error, finalOutput string) {
++	if s.settled {
++		return
++	}
++	s.settled = true
++	s.exitCode = code
++	s.exitErr = err
++
++	// Clear screen and emit final accepted output (if any) before closing pipe.
++	if finalOutput != "" {
++		_, _ = s.out.WriteString("\x1b[2J\x1b[H" + finalOutput)
++	}
++	_ = s.out.Close()
++	if s.cancel != nil {
++		s.cancel()
++	}
++	close(s.done)
++
++	// Clean up listeners and temp files promptly on settlement.
++	go s.cleanupResources()
++}
++
++func (s *HostSession) cleanupResources() {
++	s.mu.Lock()
++	closer := s.listenCloser
++	s.listenCloser = nil
++	temps := s.tempFiles
++	s.tempFiles = nil
++	s.mu.Unlock()
++
++	if closer != nil {
++		_ = closer.Close()
++	}
++	for _, path := range temps {
++		if s.callbacks.RemoveTempFile != nil {
++			_ = s.callbacks.RemoveTempFile(path)
++		}
++	}
++}
++
++func (s *HostSession) handleEvent(ev tui.Event) {
++	s.mu.Lock()
++	if s.settled {
++		s.mu.Unlock()
++		return
++	}
++	// Check --expect keys first.
++	if len(s.opts.Options.Expect) > 0 {
++		if expectName, ok := s.opts.Options.Expect[ev]; ok {
++			out := s.buildAcceptOutputLocked(expectName)
++			s.settleLocked(ExitOk, nil, out)
++			s.mu.Unlock()
++			return
++		}
++	}
++
++	disabled := s.disabled[ev]
++	actions, hasBind := s.keymap[ev]
++	s.mu.Unlock()
++
++	if disabled {
++		return
++	}
++	if hasBind && len(actions) > 0 {
++		_ = s.runActions(actions, false)
++		return
++	}
++
++	// Default key handling when not overridden by keymap.
++	switch ev.Type {
++	case tui.Rune:
++		s.insertRune(ev.Char)
++	case tui.Enter:
++		s.runActions([]*action{{t: actAccept}}, false)
++	case tui.Esc, tui.CtrlC, tui.CtrlG, tui.CtrlQ:
++		s.runActions([]*action{{t: actAbort}}, false)
++	case tui.Up, tui.CtrlK, tui.CtrlP:
++		s.runActions([]*action{{t: actUp}}, false)
++	case tui.Down, tui.CtrlJ, tui.CtrlN:
++		s.runActions([]*action{{t: actDown}}, false)
++	case tui.Tab:
++		s.runActions([]*action{{t: actToggleDown}}, false)
++	case tui.ShiftTab:
++		s.runActions([]*action{{t: actToggleUp}}, false)
++	case tui.Backspace, tui.CtrlH:
++		s.runActions([]*action{{t: actBackwardDeleteChar}}, false)
++	case tui.Delete, tui.CtrlD:
++		s.runActions([]*action{{t: actDeleteChar}}, false)
++	case tui.Left, tui.CtrlB:
++		s.runActions([]*action{{t: actBackwardChar}}, false)
++	case tui.Right, tui.CtrlF:
++		s.runActions([]*action{{t: actForwardChar}}, false)
++	case tui.Home, tui.CtrlA:
++		s.runActions([]*action{{t: actBeginningOfLine}}, false)
++	case tui.End, tui.CtrlE:
++		s.runActions([]*action{{t: actEndOfLine}}, false)
++	case tui.CtrlU:
++		s.runActions([]*action{{t: actUnixLineDiscard}}, false)
++	case tui.CtrlW:
++		s.runActions([]*action{{t: actUnixWordRubout}}, false)
++	case tui.PageUp:
++		s.runActions([]*action{{t: actPageUp}}, false)
++	case tui.PageDown:
++		s.runActions([]*action{{t: actPageDown}}, false)
++	}
++}
++
++func (s *HostSession) insertRune(r rune) {
++	s.mu.Lock()
++	runes := []rune(s.query)
++	pos := min(max(s.cursorPos, 0), len(runes))
++	next := make([]rune, 0, len(runes)+1)
++	next = append(next, runes[:pos]...)
++	next = append(next, r)
++	next = append(next, runes[pos:]...)
++	s.query = string(next)
++	s.cursorPos = pos + 1
++	s.refilterLocked()
++	changeActions := s.keymap[tui.Change.AsEvent()]
++	s.mu.Unlock()
++
++	if len(changeActions) > 0 {
++		_ = s.runActions(changeActions, false)
++	}
++	if s.previewShown && s.previewCmd != "" {
++		s.refreshPreview()
++	}
++	s.render()
++}
++
++func (s *HostSession) runActions(actions []*action, fromListener bool) error {
++	var firstErr error
++	changedQuery := false
++	changedFocus := false
++	needsRender := false
++
++	for _, a := range actions {
++		s.mu.Lock()
++		if s.settled {
++			s.mu.Unlock()
++			return firstErr
++		}
++		s.mu.Unlock()
++
++		switch a.t {
++		case actIgnore:
++		case actAbort:
++			s.abort(ExitInterrupt)
++			return firstErr
++		case actCancel:
++			s.mu.Lock()
++			if s.query != "" {
++				s.query = ""
++				s.cursorPos = 0
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++				s.mu.Unlock()
++			} else {
++				s.settleLocked(ExitInterrupt, nil, "")
++				s.mu.Unlock()
++				return firstErr
++			}
++		case actAccept, actAcceptNonEmpty, actAcceptOrPrintQuery:
++			s.mu.Lock()
++			if a.t == actAcceptNonEmpty && len(s.matched) == 0 && len(s.selected) == 0 {
++				s.mu.Unlock()
++				continue
++			}
++			queryCopy := s.query
++			historyPath := s.opts.HistoryPath
++			historyMax := s.opts.HistoryMax
++			var out string
++			code := ExitOk
++			if len(s.matched) == 0 && len(s.selected) == 0 {
++				if a.t == actAcceptOrPrintQuery {
++					sep := s.printSepLocked()
++					out = s.query + sep
++				} else {
++					code = ExitNoMatch
++				}
++			} else {
++				out = s.buildAcceptOutputLocked("")
++			}
++			s.mu.Unlock()
++
++			if historyPath != "" && queryCopy != "" && s.callbacks.AppendHistory != nil {
++				if err := s.callbacks.AppendHistory(s.ctx, historyPath, queryCopy, historyMax); err != nil {
++					s.recordRefusal("history", "write_denied", err)
++					if firstErr == nil {
++						firstErr = err
++					}
++				}
++			}
++
++			s.mu.Lock()
++			s.settleLocked(code, nil, out)
++			s.mu.Unlock()
++			return firstErr
++
++		case actUp:
++			s.mu.Lock()
++			if s.cursorIdx > 0 {
++				s.cursorIdx--
++				changedFocus = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actDown:
++			s.mu.Lock()
++			if s.cursorIdx+1 < len(s.matched) {
++				s.cursorIdx++
++				changedFocus = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actFirst:
++			s.mu.Lock()
++			if len(s.matched) > 0 {
++				s.cursorIdx = 0
++				changedFocus = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actLast:
++			s.mu.Lock()
++			if len(s.matched) > 0 {
++				s.cursorIdx = len(s.matched) - 1
++				changedFocus = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actPageUp:
++			s.mu.Lock()
++			step := max(1, s.listHeightLocked())
++			s.cursorIdx = max(0, s.cursorIdx-step)
++			changedFocus = true
++			needsRender = true
++			s.mu.Unlock()
++		case actPageDown:
++			s.mu.Lock()
++			step := max(1, s.listHeightLocked())
++			if len(s.matched) > 0 {
++				s.cursorIdx = min(len(s.matched)-1, s.cursorIdx+step)
++			}
++			changedFocus = true
++			needsRender = true
++			s.mu.Unlock()
++		case actPosition:
++			s.mu.Lock()
++			if pos, err := strconv.Atoi(strings.TrimSpace(a.a)); err == nil && len(s.matched) > 0 {
++				if pos > 0 {
++					s.cursorIdx = min(pos-1, len(s.matched)-1)
++				} else if pos < 0 {
++					s.cursorIdx = max(0, len(s.matched)+pos)
++				}
++				changedFocus = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++
++		case actToggle, actToggleDown, actToggleUp, actToggleIn, actToggleOut:
++			s.mu.Lock()
++			if s.opts.Options.Multi > 0 && s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++				idx := s.matched[s.cursorIdx].index
++				if _, ok := s.selected[idx]; ok {
++					delete(s.selected, idx)
++				} else if len(s.selected) < s.opts.Options.Multi {
++					s.selectSeq++
++					s.selected[idx] = s.selectSeq
++				}
++				if (a.t == actToggleDown || a.t == actToggleIn) && s.cursorIdx+1 < len(s.matched) {
++					s.cursorIdx++
++					changedFocus = true
++				} else if (a.t == actToggleUp || a.t == actToggleOut) && s.cursorIdx > 0 {
++					s.cursorIdx--
++					changedFocus = true
++				}
++				needsRender = true
++			}
++			s.mu.Unlock()
++
++		case actSelect:
++			s.mu.Lock()
++			if s.opts.Options.Multi > 0 && s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++				idx := s.matched[s.cursorIdx].index
++				if _, ok := s.selected[idx]; !ok && len(s.selected) < s.opts.Options.Multi {
++					s.selectSeq++
++					s.selected[idx] = s.selectSeq
++					needsRender = true
++				}
++			}
++			s.mu.Unlock()
++		case actDeselect:
++			s.mu.Lock()
++			if s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++				delete(s.selected, s.matched[s.cursorIdx].index)
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actSelectAll:
++			s.mu.Lock()
++			if s.opts.Options.Multi > 0 {
++				for _, m := range s.matched {
++					if _, ok := s.selected[m.index]; !ok && len(s.selected) < s.opts.Options.Multi {
++						s.selectSeq++
++						s.selected[m.index] = s.selectSeq
++					}
++				}
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actDeselectAll, actClearSelection:
++			s.mu.Lock()
++			clear(s.selected)
++			needsRender = true
++			s.mu.Unlock()
++		case actToggleAll:
++			s.mu.Lock()
++			if s.opts.Options.Multi > 0 {
++				for _, m := range s.matched {
++					if _, ok := s.selected[m.index]; ok {
++						delete(s.selected, m.index)
++					} else if len(s.selected) < s.opts.Options.Multi {
++						s.selectSeq++
++						s.selected[m.index] = s.selectSeq
++					}
++				}
++				needsRender = true
++			}
++			s.mu.Unlock()
++
++		case actClearQuery:
++			s.mu.Lock()
++			s.query = ""
++			s.cursorPos = 0
++			s.refilterLocked()
++			changedQuery = true
++			needsRender = true
++			s.mu.Unlock()
++		case actChangeQuery:
++			s.mu.Lock()
++			s.query = a.a
++			s.cursorPos = len([]rune(a.a))
++			s.refilterLocked()
++			changedQuery = true
++			needsRender = true
++			s.mu.Unlock()
++		case actPut:
++			s.mu.Lock()
++			runes := []rune(s.query)
++			pos := min(max(s.cursorPos, 0), len(runes))
++			ins := []rune(a.a)
++			next := make([]rune, 0, len(runes)+len(ins))
++			next = append(next, runes[:pos]...)
++			next = append(next, ins...)
++			next = append(next, runes[pos:]...)
++			s.query = string(next)
++			s.cursorPos = pos + len(ins)
++			s.refilterLocked()
++			changedQuery = true
++			needsRender = true
++			s.mu.Unlock()
++		case actReplaceQuery:
++			s.mu.Lock()
++			if s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++				s.query = s.matched[s.cursorIdx].output
++				s.cursorPos = len([]rune(s.query))
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actBackwardChar:
++			s.mu.Lock()
++			if s.cursorPos > 0 {
++				s.cursorPos--
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actForwardChar:
++			s.mu.Lock()
++			if s.cursorPos < len([]rune(s.query)) {
++				s.cursorPos++
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actBeginningOfLine:
++			s.mu.Lock()
++			s.cursorPos = 0
++			needsRender = true
++			s.mu.Unlock()
++		case actEndOfLine:
++			s.mu.Lock()
++			s.cursorPos = len([]rune(s.query))
++			needsRender = true
++			s.mu.Unlock()
++		case actBackwardDeleteChar, actBackwardDeleteCharEof:
++			s.mu.Lock()
++			runes := []rune(s.query)
++			if s.cursorPos > 0 && s.cursorPos <= len(runes) {
++				s.query = string(append(runes[:s.cursorPos-1], runes[s.cursorPos:]...))
++				s.cursorPos--
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actDeleteChar, actDeleteCharEof:
++			s.mu.Lock()
++			runes := []rune(s.query)
++			if s.cursorPos >= 0 && s.cursorPos < len(runes) {
++				s.query = string(append(runes[:s.cursorPos], runes[s.cursorPos+1:]...))
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actUnixLineDiscard:
++			s.mu.Lock()
++			runes := []rune(s.query)
++			if s.cursorPos > 0 && s.cursorPos <= len(runes) {
++				s.query = string(runes[s.cursorPos:])
++				s.cursorPos = 0
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actUnixWordRubout:
++			s.mu.Lock()
++			runes := []rune(s.query)
++			pos := min(max(s.cursorPos, 0), len(runes))
++			i := pos
++			for i > 0 && runes[i-1] == ' ' {
++				i--
++			}
++			for i > 0 && runes[i-1] != ' ' {
++				i--
++			}
++			if i != pos {
++				s.query = string(append(runes[:i], runes[pos:]...))
++				s.cursorPos = i
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++
++		case actChangePrompt:
++			s.mu.Lock()
++			s.prompt = a.a
++			needsRender = true
++			s.mu.Unlock()
++		case actChangeHeader:
++			s.mu.Lock()
++			s.header = a.a
++			needsRender = true
++			s.mu.Unlock()
++		case actChangePreviewLabel:
++			s.mu.Lock()
++			s.previewLabel = a.a
++			needsRender = true
++			s.mu.Unlock()
++		case actChangeBorderLabel:
++			s.mu.Lock()
++			s.borderLabel = a.a
++			needsRender = true
++			s.mu.Unlock()
++		case actChangeGhost:
++			s.mu.Lock()
++			s.ghost = a.a
++			needsRender = true
++			s.mu.Unlock()
++		case actTogglePreview:
++			s.mu.Lock()
++			s.previewShown = !s.previewShown
++			needsRender = true
++			s.mu.Unlock()
++		case actShowPreview:
++			s.mu.Lock()
++			s.previewShown = true
++			needsRender = true
++			s.mu.Unlock()
++		case actHidePreview:
++			s.mu.Lock()
++			s.previewShown = false
++			needsRender = true
++			s.mu.Unlock()
++
++		case actPrevHistory:
++			s.mu.Lock()
++			if len(s.historyLines) > 0 && s.historyIdx > 0 {
++				s.historyIdx--
++				s.query = s.historyLines[s.historyIdx]
++				s.cursorPos = len([]rune(s.query))
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++		case actNextHistory:
++			s.mu.Lock()
++			if len(s.historyLines) > 0 && s.historyIdx+1 < len(s.historyLines) {
++				s.historyIdx++
++				s.query = s.historyLines[s.historyIdx]
++				s.cursorPos = len([]rune(s.query))
++				s.refilterLocked()
++				changedQuery = true
++				needsRender = true
++			}
++			s.mu.Unlock()
++
++		case actTrigger:
++			for _, keyName := range strings.Split(a.a, "+") {
++				keyName = strings.TrimSpace(keyName)
++				if keyName == "" {
++					continue
++				}
++				parsed, _, err := parseKeyChords(keyName, "trigger")
++				if err != nil {
++					continue
++				}
++				for ev := range parsed {
++					s.mu.Lock()
++					subActions := slices.Clone(s.keymap[ev])
++					s.mu.Unlock()
++					if len(subActions) > 0 {
++						if err := s.runActions(subActions, fromListener); err != nil && firstErr == nil {
++							firstErr = err
++						}
++					}
++				}
++			}
++
++		case actUnbind:
++			if parsed, _, err := parseKeyChords(a.a, "unbind"); err == nil {
++				s.mu.Lock()
++				for ev := range parsed {
++					s.disabled[ev] = true
++				}
++				s.mu.Unlock()
++			}
++		case actRebind:
++			if parsed, _, err := parseKeyChords(a.a, "rebind"); err == nil {
++				s.mu.Lock()
++				for ev := range parsed {
++					delete(s.disabled, ev)
++				}
++				s.mu.Unlock()
++			}
++
++		case actPrintQuery:
++			s.mu.Lock()
++			sep := s.printSepLocked()
++			s.settleLocked(ExitOk, nil, s.query+sep)
++			s.mu.Unlock()
++			return firstErr
++
++		// --- Effect-bearing actions (all reauthorized via HostCallbacks) ---
++		case actPreview, actChangePreview:
++			if a.t == actChangePreview {
++				s.mu.Lock()
++				s.previewCmd = a.a
++				s.previewShown = a.a != ""
++				s.mu.Unlock()
++			}
++			if err := s.runPreviewCommand(a.a); err != nil && firstErr == nil {
++				firstErr = err
++			}
++			needsRender = true
++
++		case actRefreshPreview:
++			if err := s.refreshPreview(); err != nil && firstErr == nil {
++				firstErr = err
++			}
++			needsRender = true
++
++		case actReload, actReloadSync:
++			if err := s.runReload(a.t.String(), a.a); err != nil && firstErr == nil {
++				firstErr = err
++			}
++			needsRender = true
++
++		case actExecute, actExecuteSilent, actExecuteMulti:
++			if err := s.runExecute(a.t.String(), a.a, a.t == actExecuteMulti); err != nil && firstErr == nil {
++				firstErr = err
++			}
++			needsRender = true
++
++		case actBecome:
++			if err := s.runBecome(a.a); err != nil {
++				if firstErr == nil {
++					firstErr = err
++				}
++				needsRender = true
++			} else {
++				return firstErr
++			}
++
++		case actTransform, actTransformQuery, actTransformPrompt, actTransformHeader,
++			actTransformPreviewLabel, actTransformBorderLabel, actTransformGhost,
++			actBgTransform, actBgTransformQuery, actBgTransformPrompt, actBgTransformHeader:
++			if err := s.runTransform(a.t, a.a, fromListener); err != nil && firstErr == nil {
++				firstErr = err
++			}
++			needsRender = true
++		}
++	}
++
++	if changedQuery {
++		s.mu.Lock()
++		changeActions := slices.Clone(s.keymap[tui.Change.AsEvent()])
++		s.mu.Unlock()
++		if len(changeActions) > 0 {
++			_ = s.runActions(changeActions, fromListener)
++		}
++	}
++	if changedFocus {
++		s.mu.Lock()
++		focusActions := slices.Clone(s.keymap[tui.Focus.AsEvent()])
++		s.mu.Unlock()
++		if len(focusActions) > 0 {
++			_ = s.runActions(focusActions, fromListener)
++		}
++	}
++	if (changedQuery || changedFocus) && s.previewShown && s.previewCmd != "" {
++		_ = s.refreshPreview()
++	}
++	if needsRender {
++		s.render()
++	}
++	return firstErr
++}
++
++func (s *HostSession) refreshPreview() error {
++	s.mu.Lock()
++	cmd := s.previewCmd
++	s.mu.Unlock()
++	if cmd == "" {
++		return nil
++	}
++	return s.runPreviewCommand(cmd)
++}
++
++func (s *HostSession) runPreviewCommand(template string) error {
++	if template == "" {
++		return nil
++	}
++	expanded, temps, err := s.expandPlaceholders(template, false)
++	defer s.cleanupTempFiles(temps)
++	if err != nil {
++		return err
++	}
++	if s.callbacks.ExecCommand == nil {
++		refErr := errors.New("preview refused: no command execution capability granted")
++		s.recordRefusal("preview", "no_capability", refErr)
++		s.mu.Lock()
++		s.previewText = "[preview refused]"
++		s.mu.Unlock()
++		return refErr
++	}
++	stdout, stderr, _, err := s.callbacks.ExecCommand(s.ctx, "preview", expanded, s.sessionEnv())
++	if err != nil {
++		s.recordRefusal("preview", "exec_denied", err)
++		s.mu.Lock()
++		s.previewText = "[preview refused: " + err.Error() + "]"
++		s.mu.Unlock()
++		return err
++	}
++	text := string(stdout)
++	if text == "" && len(stderr) > 0 {
++		text = string(stderr)
++	}
++	s.mu.Lock()
++	s.previewText = strings.TrimRight(text, "\r\n")
++	s.mu.Unlock()
++	return nil
++}
++
++func (s *HostSession) runReload(kind, template string) error {
++	expanded, temps, err := s.expandPlaceholders(template, false)
++	defer s.cleanupTempFiles(temps)
++	if err != nil {
++		return err
++	}
++	if s.callbacks.ExecCommand == nil {
++		refErr := fmt.Errorf("%s refused: no command execution capability granted", kind)
++		s.recordRefusal("reload", "no_capability", refErr)
++		return refErr
++	}
++	stdout, _, _, err := s.callbacks.ExecCommand(s.ctx, kind, expanded, s.sessionEnv())
++	if err != nil {
++		s.recordRefusal("reload", "exec_denied", err)
++		return err
++	}
++	delim := byte('\n')
++	if s.opts.ReadZero {
++		delim = 0
++	}
++	records, err := readAllRecords(bytes.NewReader(stdout), delim, s.opts.Tail)
++	if err != nil {
++		return err
++	}
++	s.mu.Lock()
++	s.allRecords = records
++	clear(s.selected)
++	s.cursorIdx = 0
++	s.refilterLocked()
++	s.mu.Unlock()
++	return nil
++}
++
++func (s *HostSession) runExecute(kind, template string, forcePlus bool) error {
++	expanded, temps, err := s.expandPlaceholders(template, forcePlus)
++	defer s.cleanupTempFiles(temps)
++	if err != nil {
++		return err
++	}
++	if s.callbacks.ExecCommand == nil {
++		refErr := fmt.Errorf("%s refused: no command execution capability granted", kind)
++		s.recordRefusal("execute", "no_capability", refErr)
++		return refErr
++	}
++	_, _, _, err = s.callbacks.ExecCommand(s.ctx, kind, expanded, s.sessionEnv())
++	if err != nil {
++		s.recordRefusal("execute", "exec_denied", err)
++		return err
++	}
++	return nil
++}
++
++func (s *HostSession) runBecome(template string) error {
++	expanded, temps, err := s.expandPlaceholders(template, false)
++	defer s.cleanupTempFiles(temps)
++	if err != nil {
++		return err
++	}
++	if s.callbacks.ExecCommand == nil {
++		refErr := errors.New("become refused: no command execution capability granted")
++		s.recordRefusal("become", "no_capability", refErr)
++		return refErr
++	}
++	stdout, _, code, err := s.callbacks.ExecCommand(s.ctx, "become", expanded, s.sessionEnv())
++	if err != nil {
++		s.recordRefusal("become", "exec_denied", err)
++		return err
++	}
++	s.mu.Lock()
++	s.settleLocked(code, nil, string(stdout))
++	s.mu.Unlock()
++	return nil
++}
++
++func (s *HostSession) runTransform(t actionType, template string, fromListener bool) error {
++	expanded, temps, err := s.expandPlaceholders(template, false)
++	defer s.cleanupTempFiles(temps)
++	if err != nil {
++		return err
++	}
++	if s.callbacks.ExecCommand == nil {
++		refErr := fmt.Errorf("%s refused: no command execution capability granted", t.String())
++		s.recordRefusal("transform", "no_capability", refErr)
++		return refErr
++	}
++	stdout, _, _, err := s.callbacks.ExecCommand(s.ctx, t.String(), expanded, s.sessionEnv())
++	if err != nil {
++		s.recordRefusal("transform", "exec_denied", err)
++		return err
++	}
++	out := strings.TrimRight(string(stdout), "\r\n")
++	switch t {
++	case actTransform, actBgTransform:
++		if out == "" {
++			return nil
++		}
++		subActions, parseErr := parseSingleActionList(out)
++		if parseErr != nil {
++			return parseErr
++		}
++		return s.runActions(subActions, fromListener)
++	case actTransformQuery, actBgTransformQuery:
++		s.mu.Lock()
++		s.query = out
++		s.cursorPos = len([]rune(out))
++		s.refilterLocked()
++		s.mu.Unlock()
++	case actTransformPrompt, actBgTransformPrompt:
++		s.mu.Lock()
++		s.prompt = out
++		s.mu.Unlock()
++	case actTransformHeader, actBgTransformHeader:
++		s.mu.Lock()
++		s.header = out
++		s.mu.Unlock()
++	case actTransformPreviewLabel:
++		s.mu.Lock()
++		s.previewLabel = out
++		s.mu.Unlock()
++	case actTransformBorderLabel:
++		s.mu.Lock()
++		s.borderLabel = out
++		s.mu.Unlock()
++	case actTransformGhost:
++		s.mu.Lock()
++		s.ghost = out
++		s.mu.Unlock()
++	}
++	return nil
++}
++
++func (s *HostSession) expandPlaceholders(template string, forcePlus bool) (string, []string, error) {
++	s.mu.Lock()
++	query := s.query
++	var cur *hostMatchedItem
++	if s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++		item := s.matched[s.cursorIdx]
++		cur = &item
++	}
++	sel := s.selectedItemsLocked()
++	if len(sel) == 0 && cur != nil {
++		sel = []hostMatchedItem{*cur}
++	}
++	delim := s.opts.Options.Delimiter
++	sep := s.printSepLocked()
++	s.mu.Unlock()
++
++	var createdTemps []string
++	var expandErr error
++	replaced := placeholder.ReplaceAllStringFunc(template, func(match string) string {
++		if expandErr != nil {
++			return match
++		}
++		escaped, inner, flags := parsePlaceholder(match)
++		if escaped {
++			return inner
++		}
++		if inner == "{q}" || inner == "{fzf:query}" {
++			return quoteHostArg(query)
++		}
++		items := make([]hostMatchedItem, 0, 1)
++		if flags.plus || forcePlus {
++			items = sel
++		} else if cur != nil {
++			items = append(items, *cur)
++		}
++		vals := make([]string, 0, len(items))
++		for _, it := range items {
++			var val string
++			switch {
++			case flags.number:
++				val = strconv.Itoa(int(it.index))
++			case inner == "{}" || inner == "{+}" || inner == "{f}" || inner == "{+f}":
++				val = it.output
++			default:
++				// Field extraction (e.g. {1}, {2..3}, {-1}).
++				expr := strings.TrimPrefix(strings.TrimSuffix(inner, "}"), "{")
++				expr = strings.TrimLeft(expr, "+fnrs*")
++				if nth, err := splitNth(expr); err == nil {
++					tokens := Tokenize(it.output, delim)
++					val = strings.TrimSpace(JoinTokens(Transform(tokens, nth)))
++				} else {
++					val = it.output
++				}
++			}
++			if !flags.file && !flags.raw {
++				val = quoteHostArg(val)
++			}
++			vals = append(vals, val)
++		}
++		if flags.file {
++			if s.callbacks.CreateTempFile == nil {
++				expandErr = errors.New("placeholder temp file refused: no temp storage callback configured")
++				return ""
++			}
++			var buf bytes.Buffer
++			for _, v := range vals {
++				buf.WriteString(v)
++				buf.WriteString(sep)
++			}
++			path, err := s.callbacks.CreateTempFile(buf.Bytes())
++			if err != nil {
++				expandErr = err
++				return ""
++			}
++			createdTemps = append(createdTemps, path)
++			s.mu.Lock()
++			s.tempFiles = append(s.tempFiles, path)
++			s.mu.Unlock()
++			return quoteHostArg(path)
++		}
++		return strings.Join(vals, " ")
++	})
++	return replaced, createdTemps, expandErr
++}
++
++func (s *HostSession) cleanupTempFiles(paths []string) {
++	if len(paths) == 0 || s.callbacks.RemoveTempFile == nil {
++		return
++	}
++	removeSet := make(map[string]struct{}, len(paths))
++	for _, p := range paths {
++		removeSet[p] = struct{}{}
++		_ = s.callbacks.RemoveTempFile(p)
++	}
++	s.mu.Lock()
++	kept := s.tempFiles[:0]
++	for _, p := range s.tempFiles {
++		if _, gone := removeSet[p]; !gone {
++			kept = append(kept, p)
++		}
++	}
++	s.tempFiles = kept
++	s.mu.Unlock()
++}
++
++func quoteHostArg(val string) string {
++	return "'" + strings.ReplaceAll(val, "'", `'\''`) + "'"
++}
++
++func (s *HostSession) sessionEnv() map[string]string {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.sessionEnvLocked()
++}
++
++func (s *HostSession) sessionEnvLocked() map[string]string {
++	out := make(map[string]string, len(s.env)+6)
++	for k, v := range s.env {
++		out[k] = v
++	}
++	out["FZF_QUERY"] = s.query
++	out["FZF_MATCH_COUNT"] = strconv.Itoa(len(s.matched))
++	out["FZF_TOTAL_COUNT"] = strconv.Itoa(len(s.allRecords))
++	out["FZF_SELECT_COUNT"] = strconv.Itoa(len(s.selected))
++	out["FZF_PROMPT"] = s.prompt
++	if s.listenAddr != "" {
++		out["FZF_PORT"] = s.listenAddr
++	}
++	return out
++}
++
++func (s *HostSession) refilterLocked() {
++	matcher, err := NewHostMatcher(s.opts, s.query)
++	if err != nil {
++		return
++	}
++	slab := NewHostSlab()
++	var ansiState *HostANSIState
++	if s.opts.Ansi {
++		ansiState = &HostANSIState{}
++	}
++	matched := make([]hostMatchedItem, 0, len(s.allRecords))
++	for i, raw := range s.allRecords {
++		res := matcher.Match(raw, int32(i), slab, ansiState)
++		if !res.Matched {
++			continue
++		}
++		matched = append(matched, hostMatchedItem{
++			raw:     raw,
++			display: res.Output,
++			output:  res.Output,
++			index:   res.Index,
++			sortKey: res.SortKey,
++		})
++	}
++	if matcher.ShouldSort() {
++		tac := matcher.Tac()
++		slices.SortStableFunc(matched, func(a, b hostMatchedItem) int {
++			if a.sortKey != b.sortKey {
++				if a.sortKey < b.sortKey {
++					return -1
++				}
++				return 1
++			}
++			if tac {
++				if a.index > b.index {
++					return -1
++				}
++				if a.index < b.index {
++					return 1
++				}
++				return 0
++			}
++			if a.index < b.index {
++				return -1
++			}
++			if a.index > b.index {
++				return 1
++			}
++			return 0
++		})
++	} else if matcher.Tac() {
++		slices.Reverse(matched)
++	}
++	s.matched = matched
++	if len(s.matched) == 0 {
++		s.cursorIdx = 0
++	} else if s.cursorIdx >= len(s.matched) {
++		s.cursorIdx = len(s.matched) - 1
++	}
++}
++
++func (s *HostSession) selectedItemsLocked() []hostMatchedItem {
++	if len(s.selected) == 0 {
++		return nil
++	}
++	type ordered struct {
++		order int
++		item  hostMatchedItem
++	}
++	byIdx := make(map[int32]hostMatchedItem, len(s.matched))
++	for _, m := range s.matched {
++		byIdx[m.index] = m
++	}
++	var list []ordered
++	for idx, ord := range s.selected {
++		if m, ok := byIdx[idx]; ok {
++			list = append(list, ordered{order: ord, item: m})
++		} else if int(idx) >= 0 && int(idx) < len(s.allRecords) {
++			list = append(list, ordered{
++				order: ord,
++				item:  hostMatchedItem{raw: s.allRecords[idx], output: string(s.allRecords[idx]), index: idx},
++			})
++		}
++	}
++	slices.SortFunc(list, func(a, b ordered) int {
++		if a.order < b.order {
++			return -1
++		}
++		if a.order > b.order {
++			return 1
++		}
++		return 0
++	})
++	out := make([]hostMatchedItem, 0, len(list))
++	for _, e := range list {
++		out = append(out, e.item)
++	}
++	return out
++}
++
++func (s *HostSession) printSepLocked() string {
++	if s.opts.PrintZero {
++		return "\x00"
++	}
++	return "\n"
++}
++
++func (s *HostSession) buildAcceptOutputLocked(expectKey string) string {
++	sep := s.printSepLocked()
++	var b strings.Builder
++	if s.opts.PrintQuery {
++		b.WriteString(s.query)
++		b.WriteString(sep)
++	}
++	if len(s.opts.Options.Expect) > 0 {
++		b.WriteString(expectKey)
++		b.WriteString(sep)
++	}
++	items := s.selectedItemsLocked()
++	if len(items) == 0 && s.cursorIdx >= 0 && s.cursorIdx < len(s.matched) {
++		items = []hostMatchedItem{s.matched[s.cursorIdx]}
++	}
++	for _, it := range items {
++		b.WriteString(it.output)
++		b.WriteString(sep)
++	}
++	return b.String()
++}
++
++func (s *HostSession) listHeightLocked() int {
++	h := s.rows - 2 // prompt + info line
++	if s.header != "" {
++		h -= strings.Count(s.header, "\n") + 1
++	}
++	if s.previewShown && s.previewText != "" {
++		h = max(1, h/2)
++	}
++	return max(1, h)
++}
++
++func (s *HostSession) render() {
++	s.mu.Lock()
++	if s.settled {
++		s.mu.Unlock()
++		return
++	}
++	cols := s.cols
++	rows := s.rows
++	prompt := s.prompt
++	query := s.query
++	pointer := s.pointer
++	marker := s.marker
++	ellipsis, tabstop := s.ellipsis, s.tabstop
++	header := s.header
++	matched := slices.Clone(s.matched)
++	total := len(s.allRecords)
++	cursorIdx := s.cursorIdx
++	selected := make(map[int32]int, len(s.selected))
++	for k, v := range s.selected {
++		selected[k] = v
++	}
++	previewShown := s.previewShown
++	previewText := s.previewText
++	listH := s.listHeightLocked()
++	s.mu.Unlock()
++
++	var buf strings.Builder
++	// Clear screen and move cursor home.
++	buf.WriteString("\x1b[2J\x1b[H")
++
++	lines := make([]string, 0, rows)
++	// Prompt line.
++	lines = append(lines, truncateCols(prompt+query, cols))
++	// Info line.
++	info := fmt.Sprintf("  %d/%d", len(matched), total)
++	if len(selected) > 0 {
++		info += fmt.Sprintf(" (%d)", len(selected))
++	}
++	lines = append(lines, truncateCols(info, cols))
++	// Optional header.
++	if header != "" {
++		for _, hl := range strings.Split(header, "\n") {
++			lines = append(lines, truncateCols("  "+hl, cols))
++		}
++	}
++
++	// Visible candidate window.
++	start := 0
++	if cursorIdx >= listH {
++		start = cursorIdx - listH + 1
++	}
++	end := min(len(matched), start+listH)
++	blankPointer := strings.Repeat(" ", util.StringWidth(pointer))
++	blankMarker := strings.Repeat(" ", util.StringWidth(marker))
++	for i := start; i < end && len(lines) < rows; i++ {
++		item := matched[i]
++		ptr := blankPointer
++		if i == cursorIdx {
++			ptr = pointer
++		}
++		mk := blankMarker
++		if _, ok := selected[item.index]; ok {
++			mk = marker
++		}
++		lines = append(lines, hostCandidateLine(ptr+mk+" ", item.display, cols, ellipsis, tabstop))
++	}
++
++	// Optional preview pane below list.
++	if previewShown && previewText != "" && len(lines) < rows {
++		lines = append(lines, truncateCols(strings.Repeat("-", min(cols, 40)), cols))
++		for _, pl := range strings.Split(previewText, "\n") {
++			if len(lines) >= rows {
++				break
++			}
++			lines = append(lines, truncateCols(pl, cols))
++		}
++	}
++
++	for i, line := range lines {
++		if i > 0 {
++			buf.WriteString("\r\n")
++		}
++		buf.WriteString(line)
++	}
++	// Position cursor at end of query on row 1.
++	cursorCol := min(cols, len([]rune(prompt))+len([]rune(query))+1)
++	buf.WriteString(fmt.Sprintf("\x1b[1;%dH", cursorCol))
++
++	_, _ = s.out.WriteString(buf.String())
++}
++
++// hostCandidateLine clips only the displayed item. The gutter and the record
++// used for selection are independent of the available display width.
++func hostCandidateLine(gutter, display string, cols int, ellipsis string, tabstop int) string {
++	room := cols - util.StringWidth(gutter)
++	if room <= 0 {
++		return truncateCols(gutter, cols)
++	}
++	// fzf measures tab stops from the start of the item, not the gutter.
++	suffix, reserved := util.Truncate(ellipsis, room)
++	var item strings.Builder
++	clusters := uniseg.NewGraphemes(display)
++	used, clipped := 0, 0
++	for clusters.Next() {
++		text := clusters.Str()
++		width := clusters.Width()
++		if text == "\t" {
++			width = tabstop - used%tabstop
++		}
++		if width > room-used {
++			return gutter + item.String()[:clipped] + string(suffix)
++		}
++		if text == "\t" {
++			text = strings.Repeat(" ", width)
++		}
++		item.WriteString(text)
++		used += width
++		if used <= room-reserved {
++			clipped = item.Len()
++		}
++	}
++	return gutter + item.String()
++}
++
++func hostEllipsis(opts *Options) string {
++	ellipsis := "··"
++	if opts.Ellipsis != nil {
++		ellipsis = *opts.Ellipsis
++	} else if !opts.Unicode {
++		ellipsis = ".."
++	}
++	return ellipsis
++}
++
++func truncateCols(line string, cols int) string {
++	if cols <= 0 {
++		return ""
++	}
++	clipped, _ := util.Truncate(line, cols)
++	return string(clipped)
++}
++
++func parseTerminalInputEvents(data []byte) []tui.Event {
++	var events []tui.Event
++	for i := 0; i < len(data); {
++		b := data[i]
++		if b == 0x1b {
++			if i+2 < len(data) && data[i+1] == '[' {
++				switch data[i+2] {
++				case 'A':
++					events = append(events, tui.Up.AsEvent())
++					i += 3
++					continue
++				case 'B':
++					events = append(events, tui.Down.AsEvent())
++					i += 3
++					continue
++				case 'C':
++					events = append(events, tui.Right.AsEvent())
++					i += 3
++					continue
++				case 'D':
++					events = append(events, tui.Left.AsEvent())
++					i += 3
++					continue
++				case 'H':
++					events = append(events, tui.Home.AsEvent())
++					i += 3
++					continue
++				case 'F':
++					events = append(events, tui.End.AsEvent())
++					i += 3
++					continue
++				case 'Z':
++					events = append(events, tui.ShiftTab.AsEvent())
++					i += 3
++					continue
++				case '3', '5', '6':
++					if i+3 < len(data) && data[i+3] == '~' {
++						switch data[i+2] {
++						case '3':
++							events = append(events, tui.Delete.AsEvent())
++						case '5':
++							events = append(events, tui.PageUp.AsEvent())
++						case '6':
++							events = append(events, tui.PageDown.AsEvent())
++						}
++						i += 4
++						continue
++					}
++				}
++			}
++			events = append(events, tui.Esc.AsEvent())
++			i++
++			continue
++		}
++		switch b {
++		case '\r':
++			events = append(events, tui.Enter.AsEvent())
++			i++
++		case '\n':
++			events = append(events, tui.CtrlJ.AsEvent())
++			i++
++		case '\t':
++			events = append(events, tui.Tab.AsEvent())
++			i++
++		case 0x7f:
++			events = append(events, tui.Backspace.AsEvent())
++			i++
++		case 0x01:
++			events = append(events, tui.CtrlA.AsEvent())
++			i++
++		case 0x02:
++			events = append(events, tui.CtrlB.AsEvent())
++			i++
++		case 0x03:
++			events = append(events, tui.CtrlC.AsEvent())
++			i++
++		case 0x04:
++			events = append(events, tui.CtrlD.AsEvent())
++			i++
++		case 0x05:
++			events = append(events, tui.CtrlE.AsEvent())
++			i++
++		case 0x06:
++			events = append(events, tui.CtrlF.AsEvent())
++			i++
++		case 0x07:
++			events = append(events, tui.CtrlG.AsEvent())
++			i++
++		case 0x08:
++			events = append(events, tui.CtrlH.AsEvent())
++			i++
++		case 0x0b:
++			events = append(events, tui.CtrlK.AsEvent())
++			i++
++		case 0x0c:
++			events = append(events, tui.CtrlL.AsEvent())
++			i++
++		case 0x0e:
++			events = append(events, tui.CtrlN.AsEvent())
++			i++
++		case 0x0f:
++			events = append(events, tui.CtrlO.AsEvent())
++			i++
++		case 0x10:
++			events = append(events, tui.CtrlP.AsEvent())
++			i++
++		case 0x11:
++			events = append(events, tui.CtrlQ.AsEvent())
++			i++
++		case 0x12:
++			events = append(events, tui.CtrlR.AsEvent())
++			i++
++		case 0x13:
++			events = append(events, tui.CtrlS.AsEvent())
++			i++
++		case 0x14:
++			events = append(events, tui.CtrlT.AsEvent())
++			i++
++		case 0x15:
++			events = append(events, tui.CtrlU.AsEvent())
++			i++
++		case 0x16:
++			events = append(events, tui.CtrlV.AsEvent())
++			i++
++		case 0x17:
++			events = append(events, tui.CtrlW.AsEvent())
++			i++
++		case 0x18:
++			events = append(events, tui.CtrlX.AsEvent())
++			i++
++		case 0x19:
++			events = append(events, tui.CtrlY.AsEvent())
++			i++
++		case 0x1a:
++			events = append(events, tui.CtrlZ.AsEvent())
++			i++
++		default:
++			r, size := utf8.DecodeRune(data[i:])
++			if r != utf8.RuneError || size > 0 {
++				events = append(events, tui.Key(r))
++				i += max(1, size)
++			} else {
++				i++
++			}
++		}
++	}
++	return events
++}
+diff --git a/src/options.go b/src/options.go
+index cfbc857..93ca6c0 100644
+--- a/src/options.go
++++ b/src/options.go
+@@ -723,8 +723,12 @@ func defaultPreviewOpts(command string) previewOpts {
+ }
+ 
+ func defaultOptions() *Options {
++	return defaultOptionsWithEnv(os.Getenv)
++}
++
++func defaultOptionsWithEnv(getenv func(string) string) *Options {
+ 	var theme, baseTheme *tui.ColorTheme
+-	if os.Getenv("NO_COLOR") != "" {
++	if getenv("NO_COLOR") != "" {
+ 		theme = tui.NoColorTheme
+ 		baseTheme = tui.NoColorTheme
+ 	} else {
+@@ -803,7 +807,7 @@ func defaultOptions() *Options {
+ 		Margin:       defaultMargin(),
+ 		Padding:      defaultMargin(),
+ 		Unicode:      true,
+-		Ambidouble:   os.Getenv("RUNEWIDTH_EASTASIAN") == "1",
++		Ambidouble:   getenv("RUNEWIDTH_EASTASIAN") == "1",
+ 		Tabstop:      8,
+ 		BorderLabel:  labelOpts{},
+ 		PreviewLabel: labelOpts{},
+@@ -2524,7 +2528,28 @@ func optString(arg string, prefix string) (bool, string) {
+ 	return false, ""
+ }
+ 
++type hostParseState struct {
++	algoV1        bool
++	historyPath   string
++	hasWalkerFlag bool
++	words         []HostOptionWord
++	wordsDone     bool
++	unknown       bool
++}
++
++// HostOptionWord is one option as the parser read it. Its separate values are
++// the words up to the next option.
++type HostOptionWord struct {
++	Index    int
++	Name     string
++	Attached *string
++}
++
+ func parseOptions(index *int, opts *Options, allArgs []string) error {
++	return parseOptionsWithHost(index, opts, allArgs, nil)
++}
++
++func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hostParseState) error {
+ 	var err error
+ 	var historyMax int
+ 	if opts.History == nil {
+@@ -2533,6 +2558,11 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 		historyMax = opts.History.maxSize
+ 	}
+ 	setHistory := func(path string) error {
++		if host != nil {
++			host.historyPath = path
++			opts.History = &History{maxSize: historyMax}
++			return nil
++		}
+ 		h, e := NewHistory(path, historyMax)
+ 		if e != nil {
+ 			return e
+@@ -2599,6 +2629,14 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 		}
+ 		for i < len(allArgs)-1 {
+ 			arg := allArgs[i+1]
++			if host != nil {
++				if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
++					dirs = append(dirs, arg)
++					i++
++					continue
++				}
++				break
++			}
+ 			if isDir(arg) {
+ 				dirs = append(dirs, arg)
+ 				i++
+@@ -2656,6 +2694,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 			arg = tokens[0]
+ 			val = &tokens[1]
+ 		}
++		if host != nil {
++			host.words = append(host.words, HostOptionWord{Index: i, Name: arg, Attached: val})
++		}
+ 		switch arg {
+ 		case "--man":
+ 			clearExitingOpts()
+@@ -2741,6 +2782,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 			if opts.FuzzyAlgo, err = parseAlgo(str); err != nil {
+ 				return err
+ 			}
++			if host != nil {
++				host.algoV1 = str == "v1"
++			}
+ 		case "--scheme":
+ 			str, err := nextString("scoring scheme required (default|path|history)")
+ 			if err != nil {
+@@ -3103,6 +3147,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 			opts.Sync = false
+ 		case "--no-history":
+ 			opts.History = nil
++			if host != nil {
++				host.historyPath = ""
++			}
+ 		case "--history":
+ 			str, err := nextString("history file path required")
+ 			if err != nil {
+@@ -3430,16 +3477,25 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 			if opts.WalkerOpts, err = parseWalkerOpts(str); err != nil {
+ 				return err
+ 			}
++			if host != nil {
++				host.hasWalkerFlag = true
++			}
+ 		case "--walker-root":
+ 			if opts.WalkerRoot, err = nextDirs(); err != nil {
+ 				return err
+ 			}
++			if host != nil {
++				host.hasWalkerFlag = true
++			}
+ 		case "--walker-skip":
+ 			str, err := nextString("directory names to ignore required")
+ 			if err != nil {
+ 				return err
+ 			}
+ 			opts.WalkerSkip = filterNonEmpty(strings.Split(str, ","))
++			if host != nil {
++				host.hasWalkerFlag = true
++			}
+ 		case "--threads":
+ 			if opts.Threads, err = nextInt("number of threads required"); err != nil {
+ 				return err
+@@ -3493,6 +3549,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 					return err
+ 				}
+ 			} else {
++				if host != nil {
++					host.unknown = true
++				}
+ 				return errors.New("unknown option: " + arg)
+ 			}
+ 		}
+@@ -3502,6 +3561,9 @@ func parseOptions(index *int, opts *Options, allArgs []string) error {
+ 		}
+ 	}
+ 	*index += len(allArgs)
++	if host != nil {
++		host.wordsDone = true
++	}
+ 
+ 	if opts.HeaderLines < 0 {
+ 		return errors.New("header lines must be a non-negative integer")
+diff --git a/src/pattern.go b/src/pattern.go
+index 8215c41..6943407 100644
+--- a/src/pattern.go
++++ b/src/pattern.go
+@@ -67,6 +67,7 @@ type Pattern struct {
+ 	startIndex    int32
+ 	directAlgo    algo.Algo
+ 	directTerm    *term
++	criteria      []criterion
+ }
+ 
+ var _splitRegex *regexp.Regexp
+@@ -75,9 +76,25 @@ func init() {
+ 	_splitRegex = regexp.MustCompile(" +")
+ }
+ 
++func (p *Pattern) effectiveCriteria() []criterion {
++	if len(p.criteria) > 0 {
++		return p.criteria
++	}
++	return sortCriteria
++}
++
+ // BuildPattern builds Pattern object from the given arguments
+ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
+ 	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
++	return buildPatternWithScheme(cache, patternCache, algo.Selected(), nil, fuzzy, fuzzyAlgo, extended, caseMode, normalize, forward,
++		withPos, cacheable, nth, delimiter, revision, runes, denylist, startIndex)
++}
++
++func buildPatternWithScheme(cache *ChunkCache, patternCache map[string]*Pattern, scheme *algo.Scheme, criteria []criterion, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
++	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
++	if scheme == nil {
++		scheme = algo.SchemeByName("default")
++	}
+ 
+ 	var asString string
+ 	if extended {
+@@ -150,18 +167,21 @@ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy boo
+ 		cache:         cache,
+ 		denylist:      denylist,
+ 		startIndex:    startIndex,
++		criteria:      criteria,
+ 	}
+ 
+ 	ptr.cacheKey = ptr.buildCacheKey()
+ 	ptr.directAlgo, ptr.directTerm = ptr.buildDirectAlgo(fuzzyAlgo)
+ 	ptr.procFun[termFuzzy] = fuzzyAlgo
+-	ptr.procFun[termEqual] = algo.EqualMatch
+-	ptr.procFun[termExact] = algo.ExactMatchNaive
+-	ptr.procFun[termExactBoundary] = algo.ExactMatchBoundary
+-	ptr.procFun[termPrefix] = algo.PrefixMatch
+-	ptr.procFun[termSuffix] = algo.SuffixMatch
+-
+-	patternCache[asString] = ptr
++	ptr.procFun[termEqual] = scheme.EqualMatch
++	ptr.procFun[termExact] = scheme.ExactMatchNaive
++	ptr.procFun[termExactBoundary] = scheme.ExactMatchBoundary
++	ptr.procFun[termPrefix] = scheme.PrefixMatch
++	ptr.procFun[termSuffix] = scheme.SuffixMatch
++
++	if patternCache != nil {
++		patternCache[asString] = ptr
++	}
+ 	return ptr
+ }
+ 
+@@ -347,9 +367,9 @@ func (p *Pattern) matchChunk(chunk *Chunk, cachedBitmap *ChunkBitmap, slab *util
+ 				&chunk.items[idx].text, t.text, p.withPos, slab)
+ 			if res.Start >= 0 {
+ 				bitmap[idx/64] |= uint64(1) << (idx % 64)
+-				matches = append(matches, buildResultFromBounds(
++				matches = append(matches, buildResultFromBoundsWithCriteria(
+ 					&chunk.items[idx], res.Score,
+-					int(res.Start), int(res.End), int(res.End), true))
++					int(res.Start), int(res.End), int(res.End), true, p.effectiveCriteria()))
+ 			}
+ 		}
+ 		return matches, bitmap
+@@ -386,16 +406,17 @@ func (p *Pattern) matchChunk(chunk *Chunk, cachedBitmap *ChunkBitmap, slab *util
+ // MatchItem returns the match result if the Item is a match.
+ // A zero-value Result (with item == nil) indicates no match.
+ func (p *Pattern) MatchItem(item *Item, withPos bool, slab *util.Slab) (Result, []Offset, *[]int) {
++	criteria := p.effectiveCriteria()
+ 	if p.extended {
+ 		if offsets, bonus, pos := p.extendedMatch(item, withPos, slab); len(offsets) == len(p.termSets) {
+-			return buildResult(item, offsets, bonus), offsets, pos
++			return buildResultWithCriteria(item, offsets, bonus, criteria), offsets, pos
+ 		}
+ 		return Result{}, nil, nil
+ 	}
+ 	offset, bonus, pos := p.basicMatch(item, withPos, slab)
+ 	if sidx := offset[0]; sidx >= 0 {
+ 		offsets := []Offset{offset}
+-		return buildResult(item, offsets, bonus), offsets, pos
++		return buildResultWithCriteria(item, offsets, bonus, criteria), offsets, pos
+ 	}
+ 	return Result{}, nil, nil
+ }
+@@ -410,7 +431,7 @@ func (p *Pattern) basicMatch(item *Item, withPos bool, slab *util.Slab) (Offset,
+ 	if p.fuzzy {
+ 		return p.iter(p.fuzzyAlgo, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+ 	}
+-	return p.iter(algo.ExactMatchNaive, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
++	return p.iter(p.procFun[termExact], input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+ }
+ 
+ func (p *Pattern) extendedMatch(item *Item, withPos bool, slab *util.Slab) ([]Offset, int, *[]int) {
+diff --git a/src/result.go b/src/result.go
+index 433f575..bc91787 100644
+--- a/src/result.go
++++ b/src/result.go
+@@ -30,6 +30,10 @@ type Result struct {
+ }
+ 
+ func buildResult(item *Item, offsets []Offset, score int) Result {
++	return buildResultWithCriteria(item, offsets, score, sortCriteria)
++}
++
++func buildResultWithCriteria(item *Item, offsets []Offset, score int, criteria []criterion) Result {
+ 	if len(offsets) > 1 {
+ 		slices.SortFunc(offsets, compareOffsets)
+ 	}
+@@ -48,15 +52,19 @@ func buildResult(item *Item, offsets []Offset, score int) Result {
+ 		}
+ 	}
+ 
+-	return buildResultFromBounds(item, score, minBegin, minEnd, maxEnd, validOffsetFound)
++	return buildResultFromBoundsWithCriteria(item, score, minBegin, minEnd, maxEnd, validOffsetFound, criteria)
+ }
+ 
+ // buildResultFromBounds builds a Result from pre-computed offset bounds.
+ func buildResultFromBounds(item *Item, score int, minBegin, minEnd, maxEnd int, validOffsetFound bool) Result {
++	return buildResultFromBoundsWithCriteria(item, score, minBegin, minEnd, maxEnd, validOffsetFound, sortCriteria)
++}
++
++func buildResultFromBoundsWithCriteria(item *Item, score int, minBegin, minEnd, maxEnd int, validOffsetFound bool, criteria []criterion) Result {
+ 	result := Result{item: item}
+ 	numChars := item.text.Length()
+ 
+-	for idx, criterion := range sortCriteria {
++	for idx, criterion := range criteria {
+ 		val := uint16(math.MaxUint16)
+ 		switch criterion {
+ 		case byScore:

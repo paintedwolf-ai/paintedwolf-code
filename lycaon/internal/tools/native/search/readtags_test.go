@@ -3,12 +3,9 @@ package search
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,284 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func oracleReadtagsPath() string {
-	bin := strings.TrimSpace(os.Getenv("PW_READTAGS_ORACLE"))
-	if bin == "" {
-		return ""
-	}
-	if fi, err := os.Stat(bin); err == nil && !fi.IsDir() {
-		return bin
-	}
-	return ""
-}
-
-func oracleReadtagsSHA256(bin string) string {
-	if bin == "" {
-		return ""
-	}
-	data, err := os.ReadFile(bin) // #nosec G304 -- explicit opt-in test oracle path
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-func requireReadtagsOracleIfEnabled(t *testing.T) string {
-	t.Helper()
-	bin := oracleReadtagsPath()
-	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && bin == "" {
-		t.Fatalf("PW_REQUIRE_READTAGS_ORACLE=1 but PW_READTAGS_ORACLE (%q) is missing or unreadable", os.Getenv("PW_READTAGS_ORACLE"))
-	}
-	return bin
-}
-
-func runOracleReadtags(t *testing.T, dir, stdin string, args ...string) (string, string, int) {
-	t.Helper()
-	bin := oracleReadtagsPath()
-	if bin == "" {
-		return "", "", -1
-	}
-	cmd := exec.Command(bin, args...)
-	cmd.Dir = dir
-	cmd.Env = []string{"LC_ALL=C", "LANG=C", "PATH=/usr/bin:/bin"}
-	if stdin != "" {
-		cmd.Stdin = strings.NewReader(stdin)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	code := 0
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			code = ee.ExitCode()
-		} else {
-			t.Fatalf("oracle readtags exec failed: %v", err)
-		}
-	}
-	return stdout.String(), stderr.String(), code
-}
-
-const sampleRichTags = `!_TAG_FILE_FORMAT	2	/extended format/
-!_TAG_FILE_SORTED	1	/0=unsorted, 1=sorted, 2=foldcase/
-!_TAG_PROC_CWD	/tmp/proj/	//
--dash	sub/d.go	5;"	kind:variable	line:5
-Alpha	src/../src/a.go	/^func Alpha() {$/;"	f	line:10	scope:class:MyClass	typeref:typename:int	inherits:Base,Mixin	roles:def,export	file:	end:25	nth:1
-Alpha	src/a2.go	42;"	kind:function	line:42	access:public
-Beta	./b.go	20;"	kind:variable	access:public
-Gamma	c.go	/^func Gamma() {$/;"	kind:function	line:30
-a\tb	dir\\sub\tc.go	/^line\twith\\slash$/;"	kind:function	line:5	class:Outer	signature:(int x)
-`
-
-func TestReadtagsDifferentialConcreteAndDSL(t *testing.T) {
-	h := newHarness(t, map[string]string{
-		"tags": sampleRichTags,
-		"unsorted.tags": strings.Join([]string{
-			"!_TAG_FILE_FORMAT\t2\t/extended/",
-			"!_TAG_FILE_SORTED\t0\t/unsorted/",
-			"Zeta\tz.go\t10;\"\tkind:function\tline:10",
-			"Alpha\ta.go\t2;\"\tkind:function\tline:2",
-		}, "\n") + "\n",
-		"fold.tags": strings.Join([]string{
-			"!_TAG_FILE_FORMAT\t2\t/extended/",
-			"!_TAG_FILE_SORTED\t2\t/foldcase/",
-			"alpha\ta.go\t1;\"\tkind:function\tline:1",
-			"Beta\tb.go\t2;\"\tkind:function\tline:2",
-		}, "\n") + "\n",
-	})
-	runReadtagsDifferentialSuite(t, h)
-}
-
-type readtagsDiffCase struct {
-	name     string
-	stdin    string
-	args     []string
-	wantOut  string
-	wantCode int
-	skipOrcl bool
-}
-
-func readtagsDifferentialCases() []readtagsDiffCase {
-	return []readtagsDiffCase{
-		{
-			name:     "default implicit tags list",
-			args:     []string{"-l"},
-			wantOut:  "-dash\tsub/d.go\t5\nAlpha\tsrc/../src/a.go\t/^func Alpha() {$/\nAlpha\tsrc/a2.go\t42\nBeta\t./b.go\t20\nGamma\tc.go\t/^func Gamma() {$/\na\tb\tdir\\\\sub\\tc.go\t/^line\\twith\\\\slash$/\n",
-			wantCode: 0,
-		},
-		{
-			name:     "extension fields without line number",
-			args:     []string{"-e", "Alpha"},
-			wantOut:  "Alpha\tsrc/../src/a.go\t/^func Alpha() {$/;\"\tkind:f\tfile:\tscope:class:MyClass\ttyperef:typename:int\tinherits:Base,Mixin\troles:def,export\tend:25\tnth:1\nAlpha\tsrc/a2.go\t42;\"\tkind:function\taccess:public\n",
-			wantCode: 0,
-		},
-		{
-			name:     "extension fields with line number",
-			args:     []string{"-ne", "Alpha"},
-			wantOut:  "Alpha\tsrc/../src/a.go\t/^func Alpha() {$/;\"\tkind:f\tfile:\tline:10\tscope:class:MyClass\ttyperef:typename:int\tinherits:Base,Mixin\troles:def,export\tend:25\tnth:1\nAlpha\tsrc/a2.go\t42;\"\tkind:function\tline:42\taccess:public\n",
-			wantCode: 0,
-		},
-		{
-			name:     "line number without -e has no effect",
-			args:     []string{"-n", "Beta"},
-			wantOut:  "Beta\t./b.go\t20\n",
-			wantCode: 0,
-		},
-		{
-			name:     "escape output -E",
-			args:     []string{"-E", "-e", "-l"},
-			wantOut:  "-dash\tsub/d.go\t5;\"\tkind:variable\nAlpha\tsrc/../src/a.go\t/^func Alpha() {$/;\"\tkind:f\tfile:\tscope:class:MyClass\ttyperef:typename:int\tinherits:Base,Mixin\troles:def,export\tend:25\tnth:1\nAlpha\tsrc/a2.go\t42;\"\tkind:function\taccess:public\nBeta\t./b.go\t20;\"\tkind:variable\taccess:public\nGamma\tc.go\t/^func Gamma() {$/;\"\tkind:function\na\\tb\tdir\\\\sub\\tc.go\t/^line\\twith\\\\slash$/;\"\tkind:function\tclass:Outer\tsignature:(int x)\n",
-			wantCode: 0,
-		},
-		{
-			name:     "dash-leading name via - separator",
-			args:     []string{"-", "-dash"},
-			wantOut:  "-dash\tsub/d.go\t5\n",
-			wantCode: 0,
-		},
-		{
-			name:     "prefix match -p",
-			args:     []string{"-p", "Al"},
-			wantOut:  "Alpha\tsrc/../src/a.go\t/^func Alpha() {$/\nAlpha\tsrc/a2.go\t42\n",
-			wantCode: 0,
-		},
-		{
-			name:     "icase match -i",
-			args:     []string{"-i", "beta"},
-			wantOut:  "Beta\t./b.go\t20\n",
-			wantCode: 0,
-		},
-		{
-			name:     "complete name miss returns status 0 and empty stdout",
-			args:     []string{"DoesNotExist"},
-			wantOut:  "",
-			wantCode: 0,
-		},
-		{
-			name:     "pseudo tags -D",
-			args:     []string{"-D"},
-			wantOut:  "!_TAG_FILE_FORMAT\t2\t/extended format/\n!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted, 2=foldcase/\n!_TAG_PROC_CWD\t/tmp/proj/\t//\n",
-			wantCode: 0,
-		},
-		{
-			name:     "with pseudo tags -P",
-			args:     []string{"-P", "Gamma"},
-			wantOut:  "!_TAG_FILE_FORMAT\t2\t/extended format/\n!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted, 2=foldcase/\n!_TAG_PROC_CWD\t/tmp/proj/\t//\nGamma\tc.go\t/^func Gamma() {$/\n",
-			wantCode: 0,
-		},
-		{
-			name:     "canonicalize input -C",
-			args:     []string{"-C", "Alpha"},
-			wantOut:  "Alpha\tsrc/a.go\t/^func Alpha() {$/\nAlpha\tsrc/a2.go\t42\n",
-			wantCode: 0,
-		},
-		{
-			name:     "absolute input -A",
-			args:     []string{"-A", "Alpha"},
-			wantOut:  "Alpha\t/tmp/proj/src/a.go\t/^func Alpha() {$/\nAlpha\t/tmp/proj/src/a2.go\t42\n",
-			wantCode: 0,
-		},
-		{
-			name:     "stdin -t -",
-			stdin:    "Foo\tfoo.go\t7;\"\tkind:function\tline:7\nBar\tbar.go\t9;\"\tkind:variable\tline:9\n",
-			args:     []string{"-t", "-", "-ne", "Foo"},
-			wantOut:  "Foo\tfoo.go\t7;\"\tkind:function\tline:7\n",
-			wantCode: 0,
-		},
-		{
-			name:     "unsorted file with -s0",
-			args:     []string{"-t", "unsorted.tags", "-s0", "Alpha"},
-			wantOut:  "Alpha\ta.go\t2\n",
-			wantCode: 0,
-		},
-		{
-			name:     "foldcase file with --override-sort-detection foldcase",
-			args:     []string{"-t", "fold.tags", "--override-sort-detection", "foldcase", "-i", "ALPHA"},
-			wantOut:  "alpha\ta.go\t1\n",
-			wantCode: 0,
-		},
-		{
-			name:     "filter -Q with boolean, numeric, string, and regex",
-			args:     []string{"-Q", `(and (or (eq? $kind "f") (eq? $kind "function")) (not (eq? $file #f)) (#/^Al/ $name))`, "-l"},
-			wantOut:  "Alpha\tsrc/../src/a.go\t/^func Alpha() {$/\n",
-			wantCode: 0,
-		},
-		{
-			name:     "filter -Q with prefix?, suffix?, substr?, <, >=, +, -",
-			args:     []string{"-Q", `(and (prefix? $name "G") (suffix? $name "a") (substr? $input ".go") (>= $line (+ 20 10)) (< (- $line 5) 30))`, "-l"},
-			wantOut:  "Gamma\tc.go\t/^func Gamma() {$/\n",
-			wantCode: 0,
-		},
-		{
-			name:     "sorter -S reverse name then line ascending with <or>",
-			args:     []string{"-S", `(<or> (*- (<> $name &name)) (<> $line &line))`, "-Q", `(or (eq? $name "Alpha") (eq? $name "Beta") (eq? $name "Gamma"))`, "-l"},
-			wantOut:  "Gamma\tc.go\t/^func Gamma() {$/\nBeta\t./b.go\t20\nAlpha\tsrc/../src/a.go\t/^func Alpha() {$/\nAlpha\tsrc/a2.go\t42\n",
-			wantCode: 0,
-		},
-		{
-			name:     "formatter -F with list, fields, regex captures, default, tr, downcase, upcase, cond",
-			args:     []string{"-F", `(list $name "|" $line "|" (#/^([A-Z])(.*)$/ $name 1 "X") ":" (#/zzz/ $name 1 "NONE") "|" (tr (downcase $name) "aA") "|" (upcase (cond ((eq? $kind "variable") "var") (#t "other"))) "|" ($ "access" "none") #t)`, "-Q", `(or (eq? $name "Beta") (eq? $name "Gamma"))`, "-l"},
-			wantOut:  "Beta|20|B:NONE|betA|VAR|public\nGamma|30|G:NONE|gAmmA|OTHER|none\n",
-			wantCode: 0,
-		},
-		{
-			name:     "formatter -F with scope, typeref, member, regexp-quote, string->regexp, string-append",
-			args:     []string{"-F", `(list (if $scope (string-append $scope-kind ":" $scope-name) "no-scope") "|" $typeref-kind ":" $typeref-name "|" (if (and $inherits (member "Mixin" $inherits)) "INH" "NO") "|" (regexp-quote "a.b") "|" (if ((string->regexp "^Alpha$") $name) "MATCH" "NO") #t)`, "Alpha"},
-			wantOut:  "class:MyClass|typename:int|INH|a\\.b|MATCH\nno-scope|:|NO|a\\.b|MATCH\n",
-			wantCode: 0,
-		},
-		{
-			name:     "version -v",
-			args:     []string{"-v"},
-			wantOut:  "6.2.0\n",
-			wantCode: 0,
-		},
-		{
-			name:     "help-expression filter",
-			args:     []string{"-H", "filter"},
-			wantOut:  "", // verified by oracle + substring check below
-			wantCode: 0,
-			skipOrcl: false,
-		},
-	}
-}
-
-func runReadtagsDifferentialSuite(t *testing.T, h *harness) {
-	t.Helper()
-	for _, tc := range readtagsDifferentialCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			argv := append([]string{"readtags"}, tc.args...)
-			r := h.exec(tc.stdin, argv...)
-			if r.err != nil {
-				t.Fatalf("unexpected err: %v (stderr=%q)", r.err, r.stderr)
-			}
-			if r.result.Status != tc.wantCode {
-				t.Fatalf("status=%d want=%d stderr=%q", r.result.Status, tc.wantCode, r.stderr)
-			}
-			if tc.wantOut != "" || tc.name == "complete name miss returns status 0 and empty stdout" {
-				if r.stdout != tc.wantOut {
-					t.Fatalf("stdout mismatch:\ngot:  %q\nwant: %q", r.stdout, tc.wantOut)
-				}
-			} else if tc.name == "help-expression filter" {
-				if !strings.Contains(r.stdout, "Filter expression:") || !strings.Contains(r.stdout, "$scope-name") {
-					t.Fatalf("unexpected -H filter output: %q", r.stdout)
-				}
-			}
-
-			if !tc.skipOrcl && oracleReadtagsPath() != "" {
-				oOut, oErr, oCode := runOracleReadtags(t, h.root, tc.stdin, tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout {
-					t.Fatalf("differential mismatch vs oracle readtags 6.2.0:\nargs: %v\nnative status=%d out=%q err=%q\noracle status=%d out=%q err=%q",
-						tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
-				}
-			}
-		})
-	}
-}
-
 func TestReadtagsErrorPathsAndInputSelection(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"main.go": "package main\nfunc Hello() {}\n",
 	})
@@ -334,23 +55,15 @@ func TestReadtagsErrorPathsAndInputSelection(t *testing.T) {
 	if r.result.Status != 1 || !strings.Contains(r.stderr, "no action specified") {
 		t.Fatalf("no action: status=%d stderr=%q", r.result.Status, r.stderr)
 	}
-
-	// Help text documents --project-tags and generated schema.
-	r = h.exec("", "readtags", "-h")
-	if r.result.Status != 0 || !strings.Contains(r.stdout, "--project-tags") || !strings.Contains(r.stdout, "Painted Wolf Code") {
-		t.Fatalf("help output missing --project-tags docs: status=%d stdout=%q", r.result.Status, r.stdout)
-	}
 }
 
-func TestReadtagsProjectTagsAndMaterializedOracle(t *testing.T) {
+func TestReadtagsProjectTagsAnswerLikeTheirWrittenFile(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"pkg/alpha.go": "package pkg\n\ntype SearchSource struct{}\n\nfunc BuildIndex() {}\n",
 		"pkg/beta.go":  "package pkg\n\nfunc BuildIndex() {}\n\nfunc Helper() {}\n",
 	})
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	h.owners.Catalog = cat
 
@@ -377,7 +90,7 @@ func TestReadtagsProjectTagsAndMaterializedOracle(t *testing.T) {
 	}
 
 	// Materialize full generated tags (-P -ne -l) into a real tags file and verify
-	// that generated queries match the materialized tags oracle byte-for-byte!
+	// that generated queries match the materialized tags byte for byte.
 	rAll := h.exec("", "readtags", "--project-tags", "-P", "-ne", "-l")
 	if rAll.err != nil || rAll.result.Status != 0 {
 		t.Fatalf("--project-tags -P -ne -l failed: status=%d err=%v stderr=%q", rAll.result.Status, rAll.err, rAll.stderr)
@@ -403,12 +116,6 @@ func TestReadtagsProjectTagsAndMaterializedOracle(t *testing.T) {
 		if genRun.stdout != matRun.stdout || genRun.result.Status != matRun.result.Status {
 			t.Fatalf("generated vs materialized mismatch for %v:\ngen: %q\nmat: %q", q, genRun.stdout, matRun.stdout)
 		}
-		if oracleReadtagsPath() != "" {
-			oOut, oErr, oCode := runOracleReadtags(t, h.root, "", append([]string{"-t", "materialized.tags"}, q...)...)
-			if oCode != genRun.result.Status || oOut != genRun.stdout {
-				t.Fatalf("generated vs oracle readtags mismatch for %v:\ngen:    %q (rc=%d)\noracle: %q (rc=%d err=%q)", q, genRun.stdout, genRun.result.Status, oOut, oCode, oErr)
-			}
-		}
 	}
 
 	// Subdirectory cwd emits paths relative to cwd.
@@ -424,6 +131,7 @@ func TestReadtagsProjectTagsAndMaterializedOracle(t *testing.T) {
 }
 
 func TestReadtagsProjectTagsOutsideAttachedCheckout(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"main.go": "package main\nfunc Main() {}\n",
 	})
@@ -448,7 +156,35 @@ func TestReadtagsProjectTagsOutsideAttachedCheckout(t *testing.T) {
 	}
 }
 
+// A term that only one side has is either taught and refused, or never taught.
+func TestEveryDeclaredReadtagsTermIsImplemented(t *testing.T) {
+	t.Parallel()
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "language catalog", err)
+	declared := map[string]bool{}
+	for _, command := range catalog.Commands {
+		if command.Name != "readtags" {
+			continue
+		}
+		for _, term := range command.Expressions.Terms {
+			for _, name := range term.Names {
+				declared[name] = true
+				// The evaluator reads & as the $ term of the second tag.
+				if _, ok := rtOperators[name]; !ok && name != "&" {
+					t.Errorf("%s has no implementation", name)
+				}
+			}
+		}
+	}
+	for name := range rtOperators {
+		if !declared[name] {
+			t.Errorf("%s is implemented but not declared", name)
+		}
+	}
+}
+
 func TestReadtagsExprBoundsAndCancellation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[string]string{
 		"tags": "Alpha\ta.go\t10;\"\tkind:function\tline:10\nBeta\tb.go\t20;\"\tkind:variable\tline:20\n",
 	})
@@ -480,22 +216,12 @@ func TestReadtagsExprBoundsAndCancellation(t *testing.T) {
 	overNodes := h.exec("", "readtags", "-Q", `(and (eq? $name "Alpha"))`, "-l")
 	overNodes.refused(t, "over-limit nodes", "COMMAND_LIMIT_EXCEEDED")
 
-	// 4. Evaluation work steps: at limit succeeds, over limit refuses.
-	h.owners.overrides = map[string]int64{"readtags_expr_work": 10}
-	atWork := h.exec("", "readtags", "-Q", `(eq? $name "Alpha")`, "-l")
-	if atWork.err != nil || atWork.result.Status != 0 {
-		t.Fatalf("at-limit work failed: status=%d err=%v", atWork.result.Status, atWork.err)
-	}
-	h.owners.overrides = map[string]int64{"readtags_expr_work": 3}
-	overWork := h.exec("", "readtags", "-Q", `(eq? $name "Alpha")`, "-l")
-	overWork.refused(t, "over-limit work", "COMMAND_LIMIT_EXCEEDED")
-
-	// 5. Input bytes cap: over limit refuses.
+	// 4. Input bytes cap: over limit refuses.
 	h.owners.overrides = map[string]int64{"readtags_input_bytes": 16}
 	overInput := h.exec("", "readtags", "-l")
 	overInput.refused(t, "over-limit input bytes", "COMMAND_LIMIT_EXCEEDED")
 
-	// 6. Cancellation returns ProducerInterrupted (status 130).
+	// 5. Cancellation returns ProducerInterrupted (status 130).
 	h.owners.overrides = nil
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -508,123 +234,6 @@ func TestReadtagsExprBoundsAndCancellation(t *testing.T) {
 	if err == nil || res.Terminal != toolcontract.ProducerInterrupted || res.Status != 130 {
 		t.Fatalf("cancelled run: res=%+v err=%v", res, err)
 	}
-}
-
-func TestReadtagsSortDetectionAndBinarySearch(t *testing.T) {
-	// Build a 1000-line descending tag file (sym0999 down to sym0000) to verify
-	// real upstream sort-order detection and binary-search vs linear-scan behavior.
-	var descBuf strings.Builder
-	for i := 999; i >= 0; i-- {
-		fmt.Fprintf(&descBuf, "sym%04d\ta.c\t1;\"\tf\n", i)
-	}
-
-	sortedWithDups := strings.Join([]string{
-		"!_TAG_FILE_FORMAT\t2\t/extended/",
-		"!_TAG_FILE_SORTED\t1\t/sorted/",
-		"Alpha\ta.go\t1;\"\tkind:function\tline:1",
-		"Beta\tb1.go\t2;\"\tkind:function\tline:2",
-		"Beta\tb2.go\t3;\"\tkind:variable\tline:3",
-		"BetaExtra\tb3.go\t4;\"\tkind:function\tline:4",
-		"Gamma\tg.go\t5;\"\tkind:function\tline:5",
-	}, "\n") + "\n"
-
-	foldSorted := strings.Join([]string{
-		"!_TAG_FILE_FORMAT\t2\t/extended/",
-		"!_TAG_FILE_SORTED\t2\t/foldcase/",
-		"alpha\ta1.go\t1;\"\tkind:function\tline:1",
-		"Alpha\ta2.go\t2;\"\tkind:function\tline:2",
-		"beta\tb1.go\t3;\"\tkind:function\tline:3",
-		"BetaExtra\tb2.go\t4;\"\tkind:function\tline:4",
-		"GAMMA\tg.go\t5;\"\tkind:function\tline:5",
-	}, "\n") + "\n"
-
-	h := newHarness(t, map[string]string{
-		"desc.tags":   descBuf.String(),
-		"sorted.tags": sortedWithDups,
-		"fold.tags":   foldSorted,
-	})
-
-	cases := []struct {
-		name    string
-		args    []string
-		wantOut string
-	}{
-		{
-			name:    "descending 1000-line -s0 linear scan finds sym0000",
-			args:    []string{"-t", "desc.tags", "-s0", "-", "sym0000"},
-			wantOut: "sym0000\ta.c\t1\n",
-		},
-		{
-			name:    "descending 1000-line -s1 binary search misses sym0000",
-			args:    []string{"-t", "desc.tags", "-s1", "-", "sym0000"},
-			wantOut: "",
-		},
-		{
-			name:    "descending 1000-line -s1 -i falls back to linear scan",
-			args:    []string{"-t", "desc.tags", "-s1", "-i", "-", "sym0000"},
-			wantOut: "sym0000\ta.c\t1\n",
-		},
-		{
-			name:    "descending 1000-line -s2 -i foldcase binary search misses sym0000",
-			args:    []string{"-t", "desc.tags", "-s2", "-i", "-", "sym0000"},
-			wantOut: "",
-		},
-		{
-			name:    "descending 1000-line -s2 case-sensitive falls back to linear scan",
-			args:    []string{"-t", "desc.tags", "-s2", "-", "sym0000"},
-			wantOut: "sym0000\ta.c\t1\n",
-		},
-		{
-			name:    "sorted header binary search collects adjacent duplicates",
-			args:    []string{"-t", "sorted.tags", "-", "Beta"},
-			wantOut: "Beta\tb1.go\t2\nBeta\tb2.go\t3\n",
-		},
-		{
-			name:    "sorted header binary search prefix collects contiguous range",
-			args:    []string{"-t", "sorted.tags", "-p", "-", "Beta"},
-			wantOut: "Beta\tb1.go\t2\nBeta\tb2.go\t3\nBetaExtra\tb3.go\t4\n",
-		},
-		{
-			name:    "foldcase header -i binary search collects case-folded duplicates",
-			args:    []string{"-t", "fold.tags", "-i", "-", "ALPHA"},
-			wantOut: "alpha\ta1.go\t1\nAlpha\ta2.go\t2\n",
-		},
-		{
-			name:    "foldcase header -i -p binary search prefix",
-			args:    []string{"-t", "fold.tags", "-i", "-p", "-", "BETA"},
-			wantOut: "beta\tb1.go\t3\nBetaExtra\tb2.go\t4\n",
-		},
-	}
-
-	oracleBin := requireReadtagsOracleIfEnabled(t)
-	oracleCount := 0
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := h.exec("", append([]string{"readtags"}, tc.args...)...)
-			if r.err != nil || r.result.Status != 0 {
-				t.Fatalf("status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
-			}
-			if r.stdout != tc.wantOut {
-				t.Fatalf("stdout mismatch:\ngot:  %q\nwant: %q", r.stdout, tc.wantOut)
-			}
-			if oracleBin != "" {
-				oracleCount++
-				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout || (oErr != "") != (r.stderr != "") {
-					t.Fatalf("oracle mismatch for %v:\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
-						tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
-				}
-			}
-		})
-	}
-	if oracleBin != "" && oracleCount != len(cases) {
-		t.Fatalf("expected %d sort-detection oracle comparisons, executed %d", len(cases), oracleCount)
-	}
-	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && oracleCount == 0 {
-		t.Fatal("PW_REQUIRE_READTAGS_ORACLE=1 but 0 sort-detection oracle comparisons executed")
-	}
-	t.Logf("sort-detection differential oracle comparisons executed: %d / %d (bin=%s sha256=%s)",
-		oracleCount, len(cases), oracleBin, oracleReadtagsSHA256(oracleBin))
 }
 
 type recordingSpillStorage struct {
@@ -668,7 +277,7 @@ func (r *recordingSpillRun) WriteRecord(payload []byte) error {
 	}
 	r.parent.mu.Lock()
 	defer r.parent.mu.Unlock()
-	r.parent.framedBytes += int64(len(payload)) + 8
+	r.parent.framedBytes += textutil.SpilledRecordBytes(payload)
 	if bytes.Contains(payload, []byte("<&>")) {
 		r.parent.literalRecords++
 	}
@@ -686,6 +295,7 @@ func (r *recordingSpillRun) Remove() error {
 }
 
 func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
+	t.Parallel()
 	// Build 60 tags with duplicate keys to verify stable tie-preserving k-way spill merge.
 	var buf strings.Builder
 	buf.WriteString("!_TAG_FILE_FORMAT\t2\t/extended/\n!_TAG_FILE_SORTED\t0\t/unsorted/\n")
@@ -781,142 +391,8 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 	}
 }
 
-func TestReadtagsPinnedOracleCorpus(t *testing.T) {
-	// Exercises every documented option and DSL operator across filter (-Q),
-	// sorter (-S), and formatter (-F) against the pinned readtags v6.2.0 binary.
-	corpusTags := strings.Join([]string{
-		"!_TAG_FILE_FORMAT\t2\t/extended format/",
-		"!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted, 2=foldcase/",
-		"!_TAG_PROC_CWD\t/workspace/repo/\t//",
-		"BuildIndex\tsrc/../src/index.go\t/^func BuildIndex() {$/;\t\"\tkind:function\tline:12\taccess:public\tsignature:()\tlanguage:Go\textras:exported\tfile:\tend:28\tnth:2",
-		"SearchSource\tsrc/search.go\t42;\"\tkind:struct\tline:42\tscope:package:search\ttyperef:typename:struct\tinherits:Base,Reader\troles:def,export\timplementation:concrete\txpath:/pkg/search",
-		"Zeta\t./z.go\t7;\"\tkind:variable\tline:7",
-	}, "\n") + "\n"
-	// Fix the BuildIndex line to valid tags format (no stray tab before ;").
-	corpusTags = strings.Replace(corpusTags, ";\t\"", ";\"", 1)
-
-	h := newHarness(t, map[string]string{"tags": corpusTags})
-
-	cases := []struct {
-		id   string
-		args []string
-	}{
-		{"opt-list", []string{"--list"}},
-		{"opt-list-pseudo", []string{"--list-pseudo-tags"}},
-		{"opt-with-pseudo", []string{"--with-pseudo-tags", "-l"}},
-		{"opt-ext-fields", []string{"--extension-fields", "-", "SearchSource"}},
-		{"opt-line-num", []string{"--line-number", "-e", "-", "SearchSource"}},
-		{"opt-escape", []string{"--escape-output", "-l"}},
-		{"opt-prefix", []string{"--prefix-match", "-", "Search"}},
-		{"opt-icase", []string{"--icase-match", "-", "searchsource"}},
-		{"opt-canon", []string{"--canonicalize-input", "-l"}},
-		{"opt-abs", []string{"--absolute-input", "-l"}},
-		{"opt-version", []string{"--version"}},
-		{"opt-help-filter", []string{"--help-expression", "filter"}},
-		{"opt-help-sorter", []string{"--help-expression", "sorter"}},
-		{"opt-help-formatter", []string{"--help-expression", "formatter"}},
-		{"dsl-Q-regex", []string{"-Q", `(#/Search.*/ $name)`, "-ne", "-l"}},
-		{"dsl-Q-regex-i", []string{"-Q", `(#/search.*/i $name)`, "-ne", "-l"}},
-		{"dsl-Q-and-or-not", []string{"-Q", `(and (or #f (not #f)) (eq? $name "Zeta"))`, "-l"}},
-		{"dsl-Q-begin-begin0", []string{"-Q", `(and (begin #f #t) (begin0 #t #f))`, "-l"}},
-		{"dsl-Q-if-cond", []string{"-Q", `(cond ((eq? $kind "variable") (if (< $line 10) #t #f)) (#t #f))`, "-l"}},
-		{"dsl-Q-arith-cmp", []string{"-Q", `(and (<= 7 $line) (>= (+ $line 1) 8) (> (- $line 1) 5))`, "-l"}},
-		{"dsl-Q-str-ops", []string{"-Q", `(and (prefix? $name "Build") (suffix? $name "Index") (substr? $input "index") (eq? (length $name) 10))`, "-l"}},
-		{"dsl-Q-true-false-nil", []string{"-Q", `(and (true $name) (not (false $name)) (null? (nil $name)))`, "-l"}},
-		{"dsl-Q-string-regexp", []string{"-Q", `((string->regexp (regexp-quote "Search")) $name)`, "-l"}},
-		{"dsl-Q-dollar-fn", []string{"-Q", `(eq? ($ "language" "none") "Go")`, "-l"}},
-		{"dsl-S-line-asc", []string{"-S", `(<> $line &line)`, "-ne", "-l"}},
-		{"dsl-S-name-desc", []string{"-S", `(*- (<> $name &name))`, "-ne", "-l"}},
-		{"dsl-S-or-chain", []string{"-S", `(<or> (<> $kind &kind) (<> $line &line))`, "-ne", "-l"}},
-		{"dsl-F-fields", []string{"-F", `(list $name "|" $input "|" $line "|" $kind "|" $access "|" $end "|" $nth "|" $language "|" $extras "|" $signature "|" $implementation "|" $xpath #t)`, "-l"}},
-		{"dsl-F-scope-typeref", []string{"-F", `(list $scope "|" $scope-kind "|" $scope-name "|" $typeref "|" $typeref-kind "|" $typeref-name "|" $inherits "|" $roles #t)`, "-", "SearchSource"}},
-		{"dsl-F-transforms", []string{"-F", `(list (downcase $name) "|" (upcase $name) "|" (tr $name "Zz") "|" (concat "tag:" $name) "|" (string-append "[" $kind "]") #t)`, "-", "Zeta"}},
-		{"dsl-F-regex-capture", []string{"-F", `(list (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 1 "no") "+" (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 2 "no") #t)`, "-", "SearchSource"}},
-	}
-
-	oracleBin := requireReadtagsOracleIfEnabled(t)
-	oracleExecuted := 0
-	for _, tc := range cases {
-		t.Run(tc.id, func(t *testing.T) {
-			r := h.exec("", append([]string{"readtags"}, tc.args...)...)
-			if r.err != nil {
-				t.Fatalf("unexpected error: %v (stderr=%q)", r.err, r.stderr)
-			}
-			if r.result.Status != 0 {
-				t.Fatalf("status=%d stderr=%q", r.result.Status, r.stderr)
-			}
-			if oracleBin != "" {
-				oracleExecuted++
-				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout || oErr != r.stderr {
-					t.Fatalf("oracle mismatch for %s (%v):\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
-						tc.id, tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
-				}
-			}
-			if r.stderr != "" {
-				t.Fatalf("unexpected non-empty stderr on successful %s: %q", tc.id, r.stderr)
-			}
-		})
-	}
-	// Verify exact exit status and diagnostic stderr parity on error cases
-	// (missing tags file, malformed -Q expression), normalizing only the
-	// oracle executable path prefix.
-	for _, errCase := range []struct {
-		id         string
-		args       []string
-		wantStatus int
-		wantStderr string
-	}{
-		{
-			id:         "diag-missing-tags",
-			args:       []string{"-t", "nonexistent.tags", "-l"},
-			wantStatus: 1,
-			wantStderr: "readtags: cannot open tag file: No such file or directory: nonexistent.tags\n",
-		},
-		{
-			id:         "diag-bad-filter-expr",
-			args:       []string{"-Q", "(eq? $name", "-l"},
-			wantStatus: 1,
-			wantStderr: "Failed to read the expression for filter: (eq? $name\nReason: READ-ERROR\n",
-		},
-	} {
-		t.Run(errCase.id, func(t *testing.T) {
-			r := h.exec("", append([]string{"readtags"}, errCase.args...)...)
-			if r.err != nil {
-				t.Fatalf("expected ordinary error status (nil host err) for %s, got %v", errCase.id, r.err)
-			}
-			if r.result.Status != errCase.wantStatus {
-				t.Fatalf("%s status = %d, want %d (stderr=%q)", errCase.id, r.result.Status, errCase.wantStatus, r.stderr)
-			}
-			if r.stdout != "" {
-				t.Fatalf("%s stdout = %q, want empty", errCase.id, r.stdout)
-			}
-			if r.stderr != errCase.wantStderr {
-				t.Fatalf("%s stderr:\ngot:  %q\nwant: %q", errCase.id, r.stderr, errCase.wantStderr)
-			}
-			if oracleBin != "" {
-				oracleExecuted++
-				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", errCase.args...)
-				normOracleErr := strings.ReplaceAll(oErr, oracleBin+":", "readtags:")
-				if oCode != r.result.Status || oOut != r.stdout || normOracleErr != r.stderr {
-					t.Fatalf("oracle diagnostic mismatch for %s:\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q (norm=%q)",
-						errCase.id, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr, normOracleErr)
-				}
-			}
-		})
-	}
-	wantOracle := len(cases) + 2
-	if oracleBin != "" && oracleExecuted != wantOracle {
-		t.Fatalf("expected %d oracle comparisons, executed %d", wantOracle, oracleExecuted)
-	}
-	if os.Getenv("PW_REQUIRE_READTAGS_ORACLE") == "1" && oracleExecuted == 0 {
-		t.Fatal("PW_REQUIRE_READTAGS_ORACLE=1 but 0 oracle comparisons executed")
-	}
-	t.Logf("pinned readtags oracle corpus executed: %d / %d (bin=%s sha256=%s)",
-		oracleExecuted, wantOracle, oracleBin, oracleReadtagsSHA256(oracleBin))
-}
-
 func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
+	t.Parallel()
 	// 55 files x 12 declarations = 660 declarations, exceeding symbolsearch.OutlineFileCap (48),
 	// symbolsearch.MaxLimit (200), and projectsource.DefinitionSearchHitCap (200).
 	const (
@@ -935,10 +411,7 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 	}
 
 	h := newHarness(t, files)
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	t.Setenv("HOME", cfgDir)
-	cat := sourcecatalog.New()
+	cat := sourcecatalog.NewIn(t.TempDir())
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	h.owners.Catalog = cat
 
@@ -957,7 +430,7 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 		t.Fatalf("unexpected last line: %q", lines[len(lines)-1])
 	}
 
-	// Materialize generated project-tags and verify differential parity with concrete tags + pinned oracle.
+	// Materialize generated project-tags and query both.
 	matPath := filepath.Join(h.root, "materialized.tags")
 	matHeader := "!_TAG_FILE_FORMAT\t2\t//\n!_TAG_FILE_SORTED\t1\t//\n"
 	testutil.FailErr(t, "write materialized.tags", os.WriteFile(matPath, []byte(matHeader+r.stdout), 0o600))
@@ -966,13 +439,6 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 	if rPrefixProj.err != nil || rPrefixMat.err != nil || rPrefixProj.stdout != rPrefixMat.stdout {
 		t.Fatalf("materialized parity mismatch: proj=(%v, %q) mat=(%v, %q)",
 			rPrefixProj.err, rPrefixProj.stdout, rPrefixMat.err, rPrefixMat.stdout)
-	}
-	if oracleBin := requireReadtagsOracleIfEnabled(t); oracleBin != "" {
-		oOut, oErr, oCode := runOracleReadtags(t, h.root, "", "-t", "materialized.tags", "-ne", "-p", "Decl_10_")
-		if oCode != 0 || oErr != "" || oOut != rPrefixProj.stdout {
-			t.Fatalf("materialized oracle mismatch: native=%q oracle=(rc=%d out=%q err=%q)",
-				rPrefixProj.stdout, oCode, oOut, oErr)
-		}
 	}
 
 	// Verify tight ProgramMemory refuses during declaration collection (RowBudget)
@@ -992,6 +458,7 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 }
 
 func TestReadtagsProgramMemoryFormatterExpansionAtAndOverLimit(t *testing.T) {
+	t.Parallel()
 	// A 4096-byte tag name expanded 8x via nested string-append produces 32 KiB
 	// plus live intermediates (16 KiB + 16 KiB) and final rendered output (32 KiB),
 	// well above the ~38 KiB file-load footprint.

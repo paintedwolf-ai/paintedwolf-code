@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	fzf "github.com/junegunn/fzf/src"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/textsearch"
 )
 
 // extractFzfPushdownSpec derives conservative, provably necessary ASCII
@@ -56,7 +58,7 @@ func extractFzfPushdownSpec(opts *fzf.HostOptions, matcher *fzf.HostMatcher, rec
 	bestExactSubstrCI := true
 
 	for _, term := range terms {
-		if term.Text == "" || !isASCIIString(term.Text) {
+		if term.Text == "" || !textsearch.IsASCII(term.Text) {
 			continue
 		}
 		ci := !term.CaseSensitive
@@ -112,15 +114,6 @@ func extractFzfPushdownSpec(opts *fzf.HostOptions, matcher *fzf.HostMatcher, rec
 		spec.SubstrCaseInsensitive = bestExactSubstrCI
 	}
 	return spec
-}
-
-func isASCIIString(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 func containsASCIIWhitespace(s string) bool {
@@ -484,18 +477,18 @@ func tryReadtagsPreloadTypedPipeline(
 			continue
 		}
 		entry := tagEntry{
-			Name:              row.Name,
-			File:              row.Path,
-			AddressLine:       int64(row.Line),
-			HasNumericAddress: true,
-			Kind:              row.Kind,
+			Name:    row.Name,
+			File:    row.Path,
+			Address: strconv.Itoa(row.Line),
+			Line:    int64(row.Line),
+			Kind:    row.Kind,
 		}
-		recLen := exactTagLineLen(entry, opts.extFields, opts.lineNumber, opts.escape)
+		recLen := tagLineLen(entry, opts.lineStyle(false))
 		if memErr := specLedger.reserveHeld(recLen + 32); memErr != nil {
 			sender.Decline("memory_limit_crossing")
 			return nil, false, nil
 		}
-		line := formatTagLine(entry, opts.extFields, opts.lineNumber, opts.escape, false)
+		line := formatTagLine(entry, opts.lineStyle(false))
 		raw := strings.TrimSuffix(line, "\n")
 		candidates = append(candidates, commandprogram.TypedPipeRecord{
 			Raw:   []byte(raw),
@@ -587,7 +580,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 			return false, nil
 		}
 		if field1Only {
-			recLen := exactTagLineLen(e, opts.extFields, opts.lineNumber, opts.escape)
+			recLen := tagLineLen(e, opts.lineStyle(false))
 			logicalBytes += recLen
 			if streamLimit > 0 && logicalBytes > streamLimit {
 				sender.Decline("stream_bytes_crossing")
@@ -604,7 +597,7 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 				sender.Decline("memory_limit_crossing")
 				return false, nil
 			}
-			line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, false)
+			line := formatTagLine(e, opts.lineStyle(false))
 			raw := strings.TrimSuffix(line, "\n")
 			candidates = append(candidates, commandprogram.TypedPipeRecord{
 				Raw:   []byte(raw),
@@ -614,12 +607,12 @@ func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []
 			continue
 		}
 
-		relLine, memErr := ledger.reserve(estimateTagLineBytes(e, opts.extFields, opts.lineNumber, opts.escape))
+		relLine, memErr := ledger.reserve(tagLineLen(e, opts.lineStyle(false)))
 		if memErr != nil {
 			sender.Decline("memory_limit_crossing")
 			return false, nil
 		}
-		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape, false)
+		line := formatTagLine(e, opts.lineStyle(false))
 		relLine()
 
 		recLen := int64(len(line))
@@ -745,72 +738,4 @@ func containsASCIISubstr(s, substr string, caseInsensitive bool) bool {
 		}
 	}
 	return false
-}
-
-func exactTagLineLen(e tagEntry, extFields, lineNumber, escape bool) int64 {
-	var n int64
-	if escape {
-		n += int64(escapedTagValueLen(e.Name))
-		n += int64(len(e.File))
-	} else {
-		n += int64(len(e.Name)) + int64(len(e.File))
-	}
-	n += 2 // two '\t'
-	if e.HasNumericAddress {
-		n += int64(decimalIntLen(e.AddressLine))
-	} else {
-		n += int64(len(e.AddressPattern))
-	}
-	if extFields {
-		n += 2 // ;"
-		if e.Kind != "" {
-			n += 6 // \tkind:
-			if escape {
-				n += int64(escapedTagValueLen(e.Kind))
-			} else {
-				n += int64(len(e.Kind))
-			}
-		}
-		if e.FileScope {
-			n += 6 // \tfile:
-		}
-		if lineNumber && e.AddressLine > 0 {
-			n += 6 + int64(decimalIntLen(e.AddressLine)) // \tline:<digits>
-		}
-		for _, f := range e.Fields {
-			n += 2 + int64(len(f.Key)) // \t<key>:
-			if escape {
-				n += int64(escapedTagValueLen(f.Value))
-			} else {
-				n += int64(len(f.Value))
-			}
-		}
-	}
-	n++ // '\n'
-	return n
-}
-
-func escapedTagValueLen(s string) int {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c == '\\' || c < 0x20 || c == 0x7f {
-			return len(escapeTagValue(s))
-		}
-	}
-	return len(s)
-}
-
-func decimalIntLen(v int64) int {
-	if v == 0 {
-		return 1
-	}
-	n := 0
-	if v < 0 {
-		n = 1
-		v = -v
-	}
-	for v > 0 {
-		n++
-		v /= 10
-	}
-	return n
 }

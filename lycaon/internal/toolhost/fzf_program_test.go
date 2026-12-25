@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,7 +30,7 @@ import (
 )
 
 func TestToolhostFzfFilterAndRedirectedNoMatch(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	out, err := env.Call(t, t.Context(), `printf 'alpha\nbeta\ngamma\n' | fzf -f beta`)
@@ -53,8 +54,98 @@ func TestToolhostFzfFilterAndRedirectedNoMatch(t *testing.T) {
 	}
 }
 
+// A command reads fzf's own option grammar, and another fzf on PATH never
+// answers for a form the command cannot run.
+func TestToolhostFzfFormsNeverRunAnInstalledFzf(t *testing.T) {
+	bin := t.TempDir()
+	testutil.FailErr(t, "write installed fzf", os.WriteFile(filepath.Join(bin, "fzf"), []byte("#!/bin/sh\necho installed\n"), 0o700)) //nolint:gosec // The fixture must be executable.
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env := newPipeSemanticsEnv(t)
+
+	for _, tc := range []struct {
+		name, program, stdout, refusal, word string
+		status                               int
+	}{
+		{name: "query line", program: `printf 'alpha\nbeta\n' | fzf --print-query -f al`, stdout: "al\nalpha\n"},
+		{name: "option with a value", program: `printf 'head\nalpha\n' | fzf --header-lines 1 -f a`, stdout: "alpha\n"},
+		{name: "option before no match", program: `printf 'alpha\n' | fzf --cycle --filter=zzz`, status: 1},
+		{name: "selection", program: `printf 'alpha\n' | fzf --select-1`, refusal: policycode.FzfTerminalRequired.String()},
+		{name: "unknown option", program: `printf 'alpha\n' | fzf -f a --colour`, refusal: policycode.CommandOptionUnsupported.String(), word: "--colour"},
+		{name: "option not carried out", program: `printf 'alpha\n' | fzf -f a --profile-cpu cpu.out`, refusal: policycode.CommandOptionUnsupported.String(), word: "--profile-cpu"},
+		{name: "default not carried out", program: `printf 'alpha\n' | FZF_DEFAULT_OPTS='--bench 1s' fzf -f a`, refusal: policycode.CommandOptionUnsupported.String(), word: "--bench"},
+		{name: "manual", program: `fzf --man`, refusal: policycode.CommandOptionUnsupported.String(), word: "--man"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := env.Call(t, t.Context(), tc.program)
+			if tc.refusal == "" {
+				testutil.FailErr(t, tc.program, err)
+			}
+			res := decodePipeOutcome(t, out)
+			if tc.refusal != "" {
+				if res.Refusal == nil || res.Refusal.Code != tc.refusal || !strings.Contains(out, tc.word) || res.Stdout != "" {
+					t.Fatalf("%s = %s (%v), want refusal %s naming %q", tc.program, out, err, tc.refusal, tc.word)
+				}
+				return
+			}
+			if res.Refusal != nil || res.Status != tc.status || res.Stdout != tc.stdout {
+				t.Fatalf("%s = %+v, want status %d and %q", tc.program, res, tc.status, tc.stdout)
+			}
+		})
+	}
+	for _, static := range []string{"--bash", "--zsh", "--fish", "--nushell"} {
+		out, err := env.Call(t, t.Context(), "fzf "+static+" | wc -l")
+		testutil.FailErr(t, "fzf "+static, err)
+		if res := decodePipeOutcome(t, out); res.Refusal != nil || res.Status != 0 || strings.TrimSpace(res.Stdout) == "1" {
+			t.Fatalf("fzf %s = %+v", static, res)
+		}
+	}
+}
+
+// The shell option names a program for bindings, previews and reloads, all of
+// which need a screen; a command has none, so nothing starts.
+func TestToolhostFzfShellOptionStartsNothingWithoutAScreen(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	shell := filepath.Join(env.Dir, "shell.sh")
+	testutil.FailErr(t, "write the shell", os.WriteFile(shell, []byte("#!/bin/sh\ntouch started\n"), 0o700)) //nolint:gosec // The fixture must be executable.
+	for _, options := range []string{
+		"", "--preview 'echo {}'", "--bind 'start:execute(echo)'", "--bind 'load:become(echo)'", "--select-1 --bind 'start:reload(echo)'",
+	} {
+		program := fmt.Sprintf("printf 'alpha\\n' | fzf --with-shell '%s -c' %s", shell, options)
+		out, err := env.Call(t, t.Context(), program)
+		res := decodePipeOutcome(t, out)
+		if res.Refusal == nil || res.Refusal.Code != policycode.FzfTerminalRequired.String() || res.Stdout != "" {
+			t.Fatalf("%s = %s (%v), want refusal %s", program, out, err, policycode.FzfTerminalRequired)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(env.Dir, "started")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the shell of --with-shell ran: %v", err)
+	}
+}
+
+// A history kept in the null device keeps nothing, as a redirect to it writes
+// nothing: a read-only call may use both.
+func TestToolhostFzfNullHistoryIsNoWrite(t *testing.T) {
+	env := newPipeSemanticsEnv(t)
+	env.Configure = func(tc *tools.ToolContext) { tc.Source.AskMode, tc.Source.ReadOnly = true, true }
+	for _, program := range []string{
+		`printf 'alpha\nbeta\n' | fzf -f al 2>/dev/null`,
+		`printf 'alpha\nbeta\n' | fzf --history /dev/null -f al`,
+	} {
+		out, err := env.Call(t, t.Context(), program)
+		testutil.FailErr(t, program, err)
+		if res := decodePipeOutcome(t, out); res.Refusal != nil || res.Status != 0 || res.Stdout != "alpha\n" || res.CompletedEffects != 0 {
+			t.Fatalf("%s = %+v", program, res)
+		}
+	}
+	program := `printf 'alpha\n' | fzf --history kept.txt -f al`
+	out, err := env.Call(t, t.Context(), program)
+	if res := decodePipeOutcome(t, out); res.Refusal == nil {
+		t.Fatalf("%s = %s (%v), want a refused write", program, out, err)
+	}
+}
+
 func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	optA := filepath.Join(env.Dir, "opts-a.txt")
@@ -133,7 +224,7 @@ func TestToolhostFzfPerInvocationDefaultsAndConcurrentIsolation(t *testing.T) {
 }
 
 func TestToolhostFzfOptionFileRevisionMismatchRefuses(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	optFile := filepath.Join(env.Dir, "mutable.opts")
@@ -229,8 +320,7 @@ func isOptionFileChangedRefusal(out string, err error) bool {
 }
 
 func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
-	t.Setenv("PATH", "")
-
+	t.Parallel()
 	// 1. Cancel a running invocation from inside fzf's stdin Read after real work
 	// has begun (never before origInvoke starts), and ensure the cancel goroutine
 	// cannot leak if preparation fails.
@@ -403,7 +493,7 @@ func (f *fzfFailingSpills) Create(context.Context) (textutil.SpillRun, error) {
 }
 
 func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	// 1. Empty option file (0 bytes) is valid and distinct from missing/unreadable.
@@ -517,7 +607,7 @@ func TestToolhostFzfOptionFileMissingUnreadableEmptyAndAuthorityRefusal(t *testi
 }
 
 func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
-	t.Setenv("PATH", "")
+	t.Parallel()
 	env := newPipeSemanticsEnv(t)
 
 	cases := []struct {
@@ -612,23 +702,16 @@ func TestToolhostFzfFilterModeCatalogFlags(t *testing.T) {
 		})
 	}
 
-	// --with-shell configures an external execution shell and stays refused at
-	// the filter-mode option catalog boundary.
+	// A filter starts no program, so the shell it would use is only read.
 	out, err := env.Call(t, t.Context(), `printf 'crossbar.ts\n' | fzf --with-shell 'sh -c' -f crsbr`)
-	if err != nil {
-		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != policycode.CommandOptionUnsupported {
-			t.Fatalf("--with-shell err = %v, want COMMAND_OPTION_UNSUPPORTED", err)
-		}
-		return
-	}
-	res := decodePipeOutcome(t, out)
-	if res.Refusal == nil || res.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED" {
-		t.Fatalf("--with-shell outcome = %+v, want COMMAND_OPTION_UNSUPPORTED refusal", res)
+	testutil.FailErr(t, "filter with a shell option", err)
+	if res := decodePipeOutcome(t, out); res.Refusal != nil || res.Status != 0 || res.Stdout != "crossbar.ts\n" {
+		t.Fatalf("filter with a shell option = %+v", res)
 	}
 }
 
 func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
+	t.Parallel()
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load language catalog", err)
 	var fzfSpec toolcontract.CommandSpecification
@@ -698,8 +781,7 @@ func TestToolhostFzfSortOptionalNumericBindingAndClassification(t *testing.T) {
 }
 
 func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
-	t.Setenv("PATH", "")
-
+	t.Parallel()
 	cases := []struct {
 		name               string
 		stage1             string
@@ -708,8 +790,8 @@ func TestToolhostFzfPipelineRefusalPreservedAcrossStageOrderings(t *testing.T) {
 		wantZeroFzfPrepare bool
 	}{
 		{
-			name:               "with_shell_option_unsupported",
-			stage1:             "fzf --with-shell 'sh -c' -f crsbr",
+			name:               "option_not_carried_out",
+			stage1:             "fzf --bench 1s -f crsbr",
 			wantCode:           "COMMAND_OPTION_UNSUPPORTED",
 			wantZeroFzfPrepare: true,
 		},

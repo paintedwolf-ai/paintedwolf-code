@@ -86,7 +86,7 @@ func (p *Pattern) effectiveCriteria() []criterion {
 // BuildPattern builds Pattern object from the given arguments
 func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
 	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
-	return buildPatternWithScheme(cache, patternCache, algo.SchemeByName("default"), nil, fuzzy, fuzzyAlgo, extended, caseMode, normalize, forward,
+	return buildPatternWithScheme(cache, patternCache, algo.Selected(), nil, fuzzy, fuzzyAlgo, extended, caseMode, normalize, forward,
 		withPos, cacheable, nth, delimiter, revision, runes, denylist, startIndex)
 }
 

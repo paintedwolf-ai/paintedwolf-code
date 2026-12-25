@@ -2532,6 +2532,17 @@ type hostParseState struct {
 	algoV1        bool
 	historyPath   string
 	hasWalkerFlag bool
+	words         []HostOptionWord
+	wordsDone     bool
+	unknown       bool
+}
+
+// HostOptionWord is one option as the parser read it. Its separate values are
+// the words up to the next option.
+type HostOptionWord struct {
+	Index    int
+	Name     string
+	Attached *string
 }
 
 func parseOptions(index *int, opts *Options, allArgs []string) error {
@@ -2682,6 +2693,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 			tokens := strings.SplitN(arg, "=", 2)
 			arg = tokens[0]
 			val = &tokens[1]
+		}
+		if host != nil {
+			host.words = append(host.words, HostOptionWord{Index: i, Name: arg, Attached: val})
 		}
 		switch arg {
 		case "--man":
@@ -3535,6 +3549,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 					return err
 				}
 			} else {
+				if host != nil {
+					host.unknown = true
+				}
 				return errors.New("unknown option: " + arg)
 			}
 		}
@@ -3544,6 +3561,9 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 		}
 	}
 	*index += len(allArgs)
+	if host != nil {
+		host.wordsDone = true
+	}
 
 	if opts.HeaderLines < 0 {
 		return errors.New("header lines must be a non-negative integer")

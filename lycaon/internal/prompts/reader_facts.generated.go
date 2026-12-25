@@ -9,11 +9,12 @@ var declaredReaderFactScalarNames = []string{
 	"can_any_git_read",
 	"can_ask_user_secret",
 	"can_command_external_selector",
+	"can_command_file_search",
+	"can_command_project_tags",
 	"can_command_verify",
 	"can_git_bisect",
 	"can_git_commit",
 	"can_git_read",
-	"can_indexed_command_search",
 	"can_name_secret_variable",
 	"can_orient",
 	"can_request_command_verify",
@@ -110,11 +111,12 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_any_git_read":                   {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
 	"can_ask_user_secret":                {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":      {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
+	"can_command_file_search":            {Name: "can_command_file_search", Type: "bool", States: "Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f."},
+	"can_command_project_tags":           {Name: "can_command_project_tags", Type: "bool", States: "Attached workspace roots exist and command admits readtags --project-tags, but not sqlite3, whose definitions table is the taught way to find a declaration."},
 	"can_command_verify":                 {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
 	"can_git_read":                       {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
-	"can_indexed_command_search":         {Name: "can_indexed_command_search", Type: "bool", States: "Attached workspace roots exist and portable command admits both indexed search examples (rg --files -0 | fzf --read0 -f and readtags --project-tags -p -ne -)."},
 	"can_name_secret_variable":           {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
 	"can_orient":                         {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
 	"can_request_command_verify":         {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
@@ -240,11 +242,12 @@ var (
 	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
 	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
+	ReaderFactCanCommandFileSearch           = ReaderScalarKey[bool]{Name: "can_command_file_search", Type: "bool"}
+	ReaderFactCanCommandProjectTags          = ReaderScalarKey[bool]{Name: "can_command_project_tags", Type: "bool"}
 	ReaderFactCanCommandVerify               = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
 	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
 	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
 	ReaderFactCanGitRead                     = ReaderScalarKey[bool]{Name: "can_git_read", Type: "bool"}
-	ReaderFactCanIndexedCommandSearch        = ReaderScalarKey[bool]{Name: "can_indexed_command_search", Type: "bool"}
 	ReaderFactCanNameSecretVariable          = ReaderScalarKey[bool]{Name: "can_name_secret_variable", Type: "bool"}
 	ReaderFactCanOrient                      = ReaderScalarKey[bool]{Name: "can_orient", Type: "bool"}
 	ReaderFactCanRequestCommandVerify        = ReaderScalarKey[bool]{Name: "can_request_command_verify", Type: "bool"}

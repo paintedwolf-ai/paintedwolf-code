@@ -1,0 +1,7 @@
+!_TAG_FILE_FORMAT	2	/extended/
+!_TAG_FILE_SORTED	1	/sorted/
+Alpha	a.go	1;"	kind:function	line:1
+Beta	b1.go	2;"	kind:function	line:2
+Beta	b2.go	3;"	kind:variable	line:3
+BetaExtra	b3.go	4;"	kind:function	line:4
+Gamma	g.go	5;"	kind:function	line:5

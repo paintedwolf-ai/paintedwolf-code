@@ -98,6 +98,9 @@ type CommandSpecification struct {
 	// ExplicitEnvironment marks an owner that receives only the environment
 	// entries a request names beyond the base environment.
 	ExplicitEnvironment bool `json:"explicit_environment,omitempty"`
+	// Expressions declares the expression language some option values are
+	// written in.
+	Expressions *ExpressionLanguage `json:"expressions,omitempty"`
 	// CapabilityGroups names the capabilities this command is one of the
 	// required forms of.
 	CapabilityGroups []string `json:"capability_groups,omitempty"`
@@ -209,8 +212,13 @@ func (c CommandSpecification) Help() string {
 	out.WriteString(c.Name + "\n" + c.Argv + "\n")
 	for _, form := range c.Forms {
 		out.WriteString(strings.Join(form.Spellings, " | "))
-		if form.Arity != 0 {
+		switch {
+		case form.Arity > 0:
 			out.WriteString(" " + form.ValueRole)
+		case form.Arity == -1:
+			out.WriteString(" [" + form.ValueRole + "]")
+		case form.Arity == -2:
+			out.WriteString(" " + form.ValueRole + "...")
 		}
 		out.WriteByte('\n')
 	}
@@ -348,6 +356,7 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
 	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)
+	c.Expressions = c.Expressions.clone()
 	if c.Activity != nil {
 		c.Activity = append([]nativemanifest.ActivityEntry(nil), c.Activity...)
 	}

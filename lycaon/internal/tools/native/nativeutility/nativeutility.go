@@ -46,11 +46,9 @@ func ArgvRejection(err error, spec toolcontract.CommandSpecification) error {
 	if !errors.As(err, &argvErr) {
 		return err
 	}
-	return errors.Join(err, toolrejection.RejectInvalidArguments(argvErr.Code, map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"supported_options": toolcontract.CommandSpellings(spec),
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}))
+	facts := argvErr.Facts(spec)
+	facts["supported_options"] = toolcontract.CommandSpellings(spec)
+	return errors.Join(err, toolrejection.RejectInvalidArguments(argvErr.Code, facts))
 }
 
 // Usage refuses a form the catalog admits syntactically but whose word is invalid.

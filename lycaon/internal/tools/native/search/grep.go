@@ -83,9 +83,6 @@ func runGrep(inv *invocation) error {
 }
 
 func runRg(inv *invocation) error {
-	if inv.flag("-h") {
-		return inv.out.text(rgHelp(inv.spec))
-	}
 	r := &grepRun{inv: inv, rg: true, scan: textsearch.ScanOptions{MaxSelected: -1}, recursive: true}
 	dialect := textsearch.RE2
 	for _, item := range inv.argv.Items {

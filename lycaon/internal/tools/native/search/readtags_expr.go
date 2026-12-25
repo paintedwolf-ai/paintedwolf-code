@@ -22,7 +22,6 @@ const (
 type rtExpr struct {
 	Kind      rtExprKind
 	Start     int
-	End       int
 	Str       string
 	Int       int64
 	Bool      bool
@@ -30,7 +29,8 @@ type rtExpr struct {
 	List      []*rtExpr
 }
 
-// readtagsExprLimits bounds S-expression parsing and evaluation before growth.
+// readtagsExprLimits bounds one expression before growth. Nothing in the
+// language repeats, so its size also bounds the work for a tag.
 type readtagsExprLimits struct {
 	MaxInputBytes  int
 	MaxDepth       int
@@ -38,7 +38,6 @@ type readtagsExprLimits struct {
 	MaxTokenBytes  int
 	MaxStringBytes int
 	MaxRegexBytes  int
-	MaxEvalSteps   int64
 }
 
 func defaultReadtagsExprLimits() readtagsExprLimits {
@@ -49,7 +48,6 @@ func defaultReadtagsExprLimits() readtagsExprLimits {
 		MaxTokenBytes:  4096,
 		MaxStringBytes: 4096,
 		MaxRegexBytes:  4096,
-		MaxEvalSteps:   250_000,
 	}
 }
 
@@ -59,7 +57,7 @@ type rtExprParseError struct {
 }
 
 func (e *rtExprParseError) Error() string {
-	return fmt.Sprintf("expression syntax error at byte %d: %s", e.Offset, e.Detail)
+	return fmt.Sprintf("%s (byte %d)", e.Detail, e.Offset)
 }
 
 type rtListFrame struct {
@@ -67,81 +65,33 @@ type rtListFrame struct {
 	items []*rtExpr
 }
 
-// parseReadtagsExpr parses one S-expression using an explicit list stack and
-// enforces all token, string, regex, node, nesting, and ProgramMemory caps before growth.
+// parseReadtagsExpr reads the first expression in src; what follows it is not
+// read. It keeps an explicit list stack and enforces every size limit before
+// growth.
 func parseReadtagsExpr(src string, lim readtagsExprLimits, ledger *rtMemoryLedger) (*rtExpr, error) {
 	if lim.MaxInputBytes > 0 && len(src) > lim.MaxInputBytes {
 		return nil, tools.CommandLimitExceeded("readtags_expr_input_bytes", int64(lim.MaxInputBytes), int64(len(src)))
 	}
-	if ledger != nil && len(src) > 0 {
-		if err := ledger.reserveHeld(int64(len(src))); err != nil {
-			return nil, err
-		}
+	if err := ledger.reserveHeld(int64(len(src))); err != nil {
+		return nil, err
 	}
 
-	var (
-		stack []*rtListFrame
-		root  *rtExpr
-		nodes int
-		pos   = 0
-		n     = len(src)
-	)
-
-	addNode := func(node *rtExpr) error {
-		nodes++
-		if lim.MaxNodes > 0 && nodes > lim.MaxNodes {
-			return tools.CommandLimitExceeded("readtags_expr_nodes", int64(lim.MaxNodes), int64(nodes))
-		}
-		if ledger != nil {
-			if err := ledger.reserveHeld(64 + int64(len(node.Str))); err != nil {
-				return err
-			}
-		}
-		if len(stack) > 0 {
-			top := stack[len(stack)-1]
-			top.items = append(top.items, node)
-			return nil
-		}
-		if root != nil {
-			return &rtExprParseError{Offset: node.Start, Detail: "unexpected trailing expression"}
-		}
-		root = node
-		return nil
-	}
-
-	for pos < n {
-		// Skip whitespace and ; line comments.
-		for pos < n {
-			c := src[pos]
-			if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v' {
-				pos++
-				continue
-			}
-			if c == ';' {
-				for pos < n && src[pos] != '\n' {
-					pos++
-				}
-				continue
-			}
-			break
-		}
-		if pos >= n {
-			break
-		}
-
-		c := src[pos]
-		switch c {
+	var stack []*rtListFrame
+	nodes := 0
+	for pos := skipRTBlank(src, 0); pos < len(src); pos = skipRTBlank(src, pos) {
+		var (
+			node *rtExpr
+			err  error
+		)
+		switch src[pos] {
 		case '(':
-			nextDepth := len(stack) + 1
-			if lim.MaxDepth > 0 && nextDepth > lim.MaxDepth {
-				return nil, tools.CommandLimitExceeded("readtags_expr_depth", int64(lim.MaxDepth), int64(nextDepth))
-			}
-			if root != nil && len(stack) == 0 {
-				return nil, &rtExprParseError{Offset: pos, Detail: "unexpected trailing expression"}
+			depth := len(stack) + 1
+			if lim.MaxDepth > 0 && depth > lim.MaxDepth {
+				return nil, tools.CommandLimitExceeded("readtags_expr_depth", int64(lim.MaxDepth), int64(depth))
 			}
 			stack = append(stack, &rtListFrame{start: pos})
 			pos++
-
+			continue
 		case ')':
 			if len(stack) == 0 {
 				return nil, &rtExprParseError{Offset: pos, Detail: "unexpected closing parenthesis"}
@@ -149,55 +99,55 @@ func parseReadtagsExpr(src string, lim readtagsExprLimits, ledger *rtMemoryLedge
 			frame := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			pos++
-			node := &rtExpr{
-				Kind:  rtExprList,
-				Start: frame.start,
-				End:   pos,
-				List:  frame.items,
-			}
-			if err := addNode(node); err != nil {
-				return nil, err
-			}
-
+			node = &rtExpr{Kind: rtExprList, Start: frame.start, List: frame.items}
 		case '"':
-			node, nextPos, err := scanRTString(src, pos, lim)
-			if err != nil {
-				return nil, err
-			}
-			pos = nextPos
-			if err := addNode(node); err != nil {
-				return nil, err
-			}
-
-		case '#':
-			node, nextPos, err := scanRTHash(src, pos, lim)
-			if err != nil {
-				return nil, err
-			}
-			pos = nextPos
-			if err := addNode(node); err != nil {
-				return nil, err
-			}
-
+			node, pos, err = scanRTString(src, pos, lim)
 		default:
-			node, nextPos, err := scanRTAtom(src, pos, lim)
-			if err != nil {
-				return nil, err
-			}
-			pos = nextPos
-			if err := addNode(node); err != nil {
-				return nil, err
+			if strings.HasPrefix(src[pos:], "#/") {
+				node, pos, err = scanRTRegex(src, pos, lim)
+			} else {
+				node, pos, err = scanRTAtom(src, pos, lim)
 			}
 		}
+		if err != nil {
+			return nil, err
+		}
+		nodes++
+		if lim.MaxNodes > 0 && nodes > lim.MaxNodes {
+			return nil, tools.CommandLimitExceeded("readtags_expr_nodes", int64(lim.MaxNodes), int64(nodes))
+		}
+		if err := ledger.reserveHeld(64 + int64(len(node.Str))); err != nil {
+			return nil, err
+		}
+		if len(stack) == 0 {
+			return node, nil
+		}
+		top := stack[len(stack)-1]
+		top.items = append(top.items, node)
 	}
-
 	if len(stack) > 0 {
 		return nil, &rtExprParseError{Offset: stack[len(stack)-1].start, Detail: "unterminated list"}
 	}
-	if root == nil {
-		return nil, &rtExprParseError{Offset: 0, Detail: "empty expression"}
+	return nil, &rtExprParseError{Detail: "empty expression"}
+}
+
+// skipRTBlank returns the offset of the next token at or after pos.
+func skipRTBlank(src string, pos int) int {
+	for pos < len(src) {
+		switch src[pos] {
+		case ' ', '\t', '\r', '\n', '\f', '\v':
+			pos++
+		case ';':
+			end := strings.IndexByte(src[pos:], '\n')
+			if end < 0 {
+				return len(src)
+			}
+			pos += end
+		default:
+			return pos
+		}
 	}
-	return root, nil
+	return pos
 }
 
 func scanRTString(src string, start int, lim readtagsExprLimits) (*rtExpr, int, error) {
@@ -208,7 +158,7 @@ func scanRTString(src string, start int, lim readtagsExprLimits) (*rtExpr, int, 
 		c := src[pos]
 		if c == '"' {
 			pos++
-			return &rtExpr{Kind: rtExprString, Start: start, End: pos, Str: b.String()}, pos, nil
+			return &rtExpr{Kind: rtExprString, Start: start, Str: b.String()}, pos, nil
 		}
 		if c == '\\' {
 			pos++
@@ -223,10 +173,8 @@ func scanRTString(src string, start int, lim readtagsExprLimits) (*rtExpr, int, 
 				out = '\t'
 			case 'r':
 				out = '\r'
-			case '\\':
-				out = '\\'
-			case '"':
-				out = '"'
+			case 'f':
+				out = '\f'
 			default:
 				out = src[pos]
 			}
@@ -246,73 +194,31 @@ func scanRTString(src string, start int, lim readtagsExprLimits) (*rtExpr, int, 
 	return nil, pos, &rtExprParseError{Offset: start, Detail: "unterminated string literal"}
 }
 
-func scanRTHash(src string, start int, lim readtagsExprLimits) (*rtExpr, int, error) {
-	if start+1 >= len(src) {
-		return nil, start + 1, &rtExprParseError{Offset: start, Detail: "incomplete # token"}
-	}
-	switch src[start+1] {
-	case 't', 'f':
-		val := src[start+1] == 't'
-		end := start + 2
-		if end < len(src) && !isRTDelimiter(src[end]) {
-			return nil, end, &rtExprParseError{Offset: start, Detail: "invalid boolean literal"}
-		}
-		return &rtExpr{Kind: rtExprBool, Start: start, End: end, Bool: val}, end, nil
-
-	case '/':
-		pos := start + 2
-		n := len(src)
-		var b strings.Builder
-		for pos < n {
-			c := src[pos]
-			if c == '/' {
+// scanRTRegex reads #/ERE/ or #/ERE/i. Only an escaped slash loses its
+// backslash; every other escape belongs to the pattern.
+func scanRTRegex(src string, start int, lim readtagsExprLimits) (*rtExpr, int, error) {
+	var b strings.Builder
+	for pos := start + 2; pos < len(src); pos++ {
+		if src[pos] == '/' {
+			pos++
+			fold := pos < len(src) && src[pos] == 'i'
+			if fold {
 				pos++
-				fold := false
-				if pos < n && !isRTDelimiter(src[pos]) {
-					if src[pos] == 'i' && (pos+1 >= n || isRTDelimiter(src[pos+1])) {
-						fold = true
-						pos++
-					} else {
-						return nil, pos, &rtExprParseError{Offset: pos, Detail: "invalid regex flag"}
-					}
-				}
-				return &rtExpr{
-					Kind:      rtExprRegex,
-					Start:     start,
-					End:       pos,
-					Str:       b.String(),
-					RegexFold: fold,
-				}, pos, nil
 			}
-			if c == '\\' && pos+1 < n {
-				next := src[pos+1]
-				if next == '/' {
-					if lim.MaxRegexBytes > 0 && b.Len()+1 > lim.MaxRegexBytes {
-						return nil, pos, tools.CommandLimitExceeded("readtags_expr_regex_bytes", int64(lim.MaxRegexBytes), int64(b.Len()+1))
-					}
-					b.WriteByte('/')
-					pos += 2
-					continue
-				}
-				if lim.MaxRegexBytes > 0 && b.Len()+2 > lim.MaxRegexBytes {
-					return nil, pos, tools.CommandLimitExceeded("readtags_expr_regex_bytes", int64(lim.MaxRegexBytes), int64(b.Len()+2))
-				}
+			return &rtExpr{Kind: rtExprRegex, Start: start, Str: b.String(), RegexFold: fold}, pos, nil
+		}
+		if src[pos] == '\\' && pos+1 < len(src) {
+			if src[pos+1] != '/' {
 				b.WriteByte('\\')
-				b.WriteByte(next)
-				pos += 2
-				continue
 			}
-			if lim.MaxRegexBytes > 0 && b.Len()+1 > lim.MaxRegexBytes {
-				return nil, pos, tools.CommandLimitExceeded("readtags_expr_regex_bytes", int64(lim.MaxRegexBytes), int64(b.Len()+1))
-			}
-			b.WriteByte(c)
 			pos++
 		}
-		return nil, pos, &rtExprParseError{Offset: start, Detail: "unterminated regex literal"}
-
-	default:
-		return nil, start + 1, &rtExprParseError{Offset: start, Detail: fmt.Sprintf("unsupported #%c literal", src[start+1])}
+		b.WriteByte(src[pos])
+		if lim.MaxRegexBytes > 0 && b.Len() > lim.MaxRegexBytes {
+			return nil, pos, tools.CommandLimitExceeded("readtags_expr_regex_bytes", int64(lim.MaxRegexBytes), int64(b.Len()))
+		}
 	}
+	return nil, len(src), &rtExprParseError{Offset: start, Detail: "unterminated pattern"}
 }
 
 func scanRTAtom(src string, start int, lim readtagsExprLimits) (*rtExpr, int, error) {
@@ -325,14 +231,18 @@ func scanRTAtom(src string, start int, lim readtagsExprLimits) (*rtExpr, int, er
 		}
 	}
 	raw := src[start:pos]
-	if isRTIntLiteral(raw) {
-		v, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return nil, pos, &rtExprParseError{Offset: start, Detail: "integer overflow"}
-		}
-		return &rtExpr{Kind: rtExprInt, Start: start, End: pos, Int: v}, pos, nil
+	if raw == "#t" || raw == "#f" {
+		return &rtExpr{Kind: rtExprBool, Start: start, Bool: raw == "#t"}, pos, nil
 	}
-	return &rtExpr{Kind: rtExprSymbol, Start: start, End: pos, Str: raw}, pos, nil
+	if digits := strings.TrimLeft(raw, "+-"); digits != "" && digits[0] >= '0' && digits[0] <= '9' {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return &rtExpr{Kind: rtExprInt, Start: start, Int: v}, pos, nil
+		}
+		if _, err := strconv.ParseFloat(raw, 64); err == nil {
+			return nil, pos, &rtExprParseError{Offset: start, Detail: "not a whole number in range: " + raw}
+		}
+	}
+	return &rtExpr{Kind: rtExprSymbol, Start: start, Str: raw}, pos, nil
 }
 
 func isRTDelimiter(c byte) bool {
@@ -344,53 +254,42 @@ func isRTDelimiter(c byte) bool {
 	}
 }
 
-func isRTIntLiteral(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	i := 0
-	if s[0] == '-' || s[0] == '+' {
-		if len(s) == 1 {
-			return false
-		}
-		i = 1
-	}
-	for ; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 func formatRTExpr(e *rtExpr) string {
-	if e == nil {
-		return "()"
-	}
 	switch e.Kind {
 	case rtExprSymbol:
 		return e.Str
 	case rtExprString:
-		return strconv.Quote(e.Str)
+		return spellRTString(e.Str)
 	case rtExprInt:
 		return strconv.FormatInt(e.Int, 10)
 	case rtExprBool:
-		if e.Bool {
-			return "#t"
-		}
-		return "#f"
+		return spellRTBool(e.Bool)
 	case rtExprRegex:
-		if e.RegexFold {
-			return "#/" + e.Str + "/i"
-		}
-		return "#/" + e.Str + "/"
-	case rtExprList:
+		return spellRTRegex(e.Str, e.RegexFold)
+	default:
 		parts := make([]string, len(e.List))
 		for i, item := range e.List {
 			parts[i] = formatRTExpr(item)
 		}
 		return "(" + strings.Join(parts, " ") + ")"
-	default:
-		return ""
 	}
+}
+
+func spellRTBool(value bool) string {
+	if value {
+		return "#t"
+	}
+	return "#f"
+}
+
+var rtStringEscapes = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\r", `\r`, "\f", `\f`)
+
+func spellRTString(text string) string { return `"` + rtStringEscapes.Replace(text) + `"` }
+
+func spellRTRegex(pattern string, fold bool) string {
+	text := "#/" + strings.ReplaceAll(pattern, "/", `\/`) + "/"
+	if fold {
+		text += "i"
+	}
+	return text
 }

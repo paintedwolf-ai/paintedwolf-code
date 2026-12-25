@@ -370,6 +370,14 @@ func (e *ArgvError) Error() string {
 	return fmt.Sprintf("%s: %s %q: %s", e.Code, e.Command, e.Word, e.Expected)
 }
 
+// Facts are the refusal facts of the error; the reason is the parser's words.
+func (e *ArgvError) Facts(spec toolcontract.CommandSpecification) map[string]any {
+	return map[string]any{
+		"command": spec.Name, "word": e.Word, "expected": e.Expected, "reason": e.Expected, "expected_form": spec.Argv,
+		"source_start_byte": e.Span.StartByte, "source_end_byte": e.Span.EndByte, "source_line": e.Span.Line, "source_column": e.Span.Column,
+	}
+}
+
 // CatalogBinder implements the language option grammar over catalog forms:
 // exact spellings, --long[=value], clustered short flags with an attached or
 // following value, declared -N shorthand, "--" and GNU-style permutation
@@ -465,6 +473,8 @@ func (b *argvBinding) options(scope string) error {
 		return b.interpreterOptions(scope)
 	case toolcontract.OptionGrammarDashTerminated:
 		return b.dashTerminatedOptions(scope)
+	case toolcontract.OptionGrammarFzf:
+		return b.fzfOptions()
 	}
 	operandsOnly := false
 	for b.index < len(b.argv) {
@@ -660,13 +670,9 @@ func (b *argvBinding) option(word Field, scope string) error {
 	b.words = WordSpan{First: b.index}
 	b.index++
 	if form, ok := b.exact(word.Value, scope); ok {
-		if word.Value == "--help" && !b.spec.ProgramSelector {
-			b.bound.Help = true
-		}
 		return b.consume(form, word.Value, word, Field{}, false)
 	}
 	if word.Value == "--help" && !b.spec.ProgramSelector {
-		b.bound.Help = true
 		b.record(toolcontract.OptionForm{Spellings: []string{"--help"}, Scope: scope, ValueRole: "boolean"}, "--help", word, nil, "")
 		return nil
 	}
@@ -865,6 +871,9 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 }
 
 func (b *argvBinding) record(form toolcontract.OptionForm, spelling string, word Field, values Fields, terminator string) {
+	if !b.spec.ProgramSelector && slices.Contains(form.Spellings, "--help") {
+		b.bound.Help = true
+	}
 	words := b.words
 	words.End = b.index
 	b.bound.Items = append(b.bound.Items, BoundItem{Words: words, Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})

@@ -1226,7 +1226,7 @@
         }
       ],
       "capability_groups": [
-        "indexed-search"
+        "file-search"
       ]
     },
     {
@@ -2241,16 +2241,206 @@
       "forms": [
         {
           "spellings": [
-            "-f",
-            "--filter"
+            "--bash"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-bash",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--zsh"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-zsh",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--fish"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-fish",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--nushell"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-nushell",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-h",
+            "--help"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-help",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--version"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-version",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-winpty"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-winpty",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--tmux",
+            "--popup"
+          ],
+          "arity": -1,
+          "value_role": "popup-layout",
+          "fixture_id": "fzf-option-tmux",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "center"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-tmux",
+            "--no-popup"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-tmux",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--tty-default"
           ],
           "arity": 1,
-          "value_role": "query",
-          "fixture_id": "fzf-option-f-filter",
+          "value_role": "device",
+          "fixture_id": "fzf-option-tty-default",
           "consumption": "fixed",
           "sample_values": [
-            "alpha"
+            "/dev/tty"
           ]
+        },
+        {
+          "spellings": [
+            "--no-tty-default"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-tty-default",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--force-tty-in"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-force-tty-in",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-force-tty-in"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-force-tty-in",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--proxy-script"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "fzf-option-proxy-script",
+          "consumption": "fixed",
+          "sample_values": [
+            "script"
+          ]
+        },
+        {
+          "spellings": [
+            "-x",
+            "--extended"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-x-extended",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-e",
+            "--exact"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-e-exact",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--extended-exact"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-extended-exact",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+x",
+            "--no-extended"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-extended",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+e",
+            "--no-exact"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-exact",
+          "consumption": "fixed",
+          "sample_values": []
         },
         {
           "spellings": [
@@ -2267,54 +2457,91 @@
         },
         {
           "spellings": [
-            "-e",
-            "--exact"
+            "-f",
+            "--filter"
+          ],
+          "arity": 1,
+          "value_role": "query",
+          "fixture_id": "fzf-option-f-filter",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "--literal"
           ],
           "arity": 0,
           "value_role": "boolean",
-          "fixture_id": "fzf-option-e-exact",
+          "fixture_id": "fzf-option-literal",
           "consumption": "fixed",
           "sample_values": []
         },
         {
           "spellings": [
-            "-x",
-            "--extended"
+            "--no-literal"
           ],
           "arity": 0,
           "value_role": "boolean",
-          "fixture_id": "fzf-option-x-extended",
+          "fixture_id": "fzf-option-no-literal",
           "consumption": "fixed",
           "sample_values": []
         },
         {
           "spellings": [
-            "--no-extended"
+            "--algo"
+          ],
+          "arity": 1,
+          "value_role": "algorithm",
+          "fixture_id": "fzf-option-algo",
+          "consumption": "fixed",
+          "sample_values": [
+            "v2"
+          ]
+        },
+        {
+          "spellings": [
+            "--scheme"
+          ],
+          "arity": 1,
+          "value_role": "scheme",
+          "fixture_id": "fzf-option-scheme",
+          "consumption": "fixed",
+          "sample_values": [
+            "path"
+          ]
+        },
+        {
+          "spellings": [
+            "--expect"
+          ],
+          "arity": 1,
+          "value_role": "keys",
+          "fixture_id": "fzf-option-expect",
+          "consumption": "fixed",
+          "sample_values": [
+            "ctrl-v"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-expect"
           ],
           "arity": 0,
           "value_role": "boolean",
-          "fixture_id": "fzf-option-no-extended",
+          "fixture_id": "fzf-option-no-expect",
           "consumption": "fixed",
           "sample_values": []
         },
         {
           "spellings": [
-            "-i",
-            "--ignore-case"
+            "--enabled",
+            "--no-phony"
           ],
           "arity": 0,
           "value_role": "boolean",
-          "fixture_id": "fzf-option-i-ignorecase",
-          "consumption": "fixed",
-          "sample_values": []
-        },
-        {
-          "spellings": [
-            "--smart-case"
-          ],
-          "arity": 0,
-          "value_role": "boolean",
-          "fixture_id": "fzf-option-smart-case",
+          "fixture_id": "fzf-option-enabled",
           "consumption": "fixed",
           "sample_values": []
         },
@@ -2331,24 +2558,60 @@
         },
         {
           "spellings": [
-            "--literal"
+            "--no-input"
           ],
           "arity": 0,
           "value_role": "boolean",
-          "fixture_id": "fzf-option-literal",
+          "fixture_id": "fzf-option-no-input",
           "consumption": "fixed",
           "sample_values": []
         },
         {
           "spellings": [
-            "--algo"
+            "--tiebreak"
           ],
           "arity": 1,
-          "value_role": "algorithm",
-          "fixture_id": "fzf-option-algo",
+          "value_role": "tiebreak",
+          "fixture_id": "fzf-option-tiebreak",
           "consumption": "fixed",
           "sample_values": [
-            "v2"
+            "length"
+          ]
+        },
+        {
+          "spellings": [
+            "--bind"
+          ],
+          "arity": 1,
+          "value_role": "binding",
+          "fixture_id": "fzf-option-bind",
+          "consumption": "fixed",
+          "sample_values": [
+            "ctrl-j:accept"
+          ]
+        },
+        {
+          "spellings": [
+            "--color"
+          ],
+          "arity": -1,
+          "value_role": "color-spec",
+          "fixture_id": "fzf-option-color",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "dark"
+          ]
+        },
+        {
+          "spellings": [
+            "--toggle-sort"
+          ],
+          "arity": 1,
+          "value_role": "key",
+          "fixture_id": "fzf-option-toggle-sort",
+          "consumption": "fixed",
+          "sample_values": [
+            "ctrl-r"
           ]
         },
         {
@@ -2379,6 +2642,30 @@
         },
         {
           "spellings": [
+            "--freeze-left"
+          ],
+          "arity": 1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-freeze-left",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--freeze-right"
+          ],
+          "arity": 1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-freeze-right",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
             "--with-nth"
           ],
           "arity": 1,
@@ -2398,7 +2685,7 @@
           "fixture_id": "fzf-option-accept-nth",
           "consumption": "fixed",
           "sample_values": [
-            "2"
+            "1"
           ]
         },
         {
@@ -2416,6 +2703,7 @@
         },
         {
           "spellings": [
+            "+s",
             "--no-sort"
           ],
           "arity": 0,
@@ -2426,27 +2714,65 @@
         },
         {
           "spellings": [
-            "--tiebreak"
+            "--raw"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-raw",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-raw"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-raw",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--track"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-track",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-track"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-track",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--id-nth"
           ],
           "arity": 1,
-          "value_role": "tiebreak",
-          "fixture_id": "fzf-option-tiebreak",
+          "value_role": "field-spec",
+          "fixture_id": "fzf-option-id-nth",
           "consumption": "fixed",
           "sample_values": [
-            "length"
+            "1"
           ]
         },
         {
           "spellings": [
-            "--scheme"
+            "--no-id-nth"
           ],
-          "arity": 1,
-          "value_role": "scheme",
-          "fixture_id": "fzf-option-scheme",
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-id-nth",
           "consumption": "fixed",
-          "sample_values": [
-            "path"
-          ]
+          "sample_values": []
         },
         {
           "spellings": [
@@ -2465,6 +2791,84 @@
           "arity": 0,
           "value_role": "boolean",
           "fixture_id": "fzf-option-no-tac",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--tail"
+          ],
+          "arity": 1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-tail",
+          "consumption": "fixed",
+          "sample_values": [
+            "10"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-tail"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-tail",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--smart-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-smart-case",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-i",
+            "--ignore-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-i-ignorecase",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+i",
+            "--no-ignore-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-ignore-case",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-m",
+            "--multi"
+          ],
+          "arity": -1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-multi",
+          "consumption": "optional-attached-or-numeric",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "+m",
+            "--no-multi"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-multi",
           "consumption": "fixed",
           "sample_values": []
         },
@@ -2490,6 +2894,224 @@
         },
         {
           "spellings": [
+            "--no-mouse"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-mouse",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+c",
+            "--no-color"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-color",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+2",
+            "--no-256"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-256",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--black"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-black",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-black"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-black",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--bold"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-bold",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-bold"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-bold",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--layout"
+          ],
+          "arity": 1,
+          "value_role": "layout",
+          "fixture_id": "fzf-option-layout",
+          "consumption": "fixed",
+          "sample_values": [
+            "reverse"
+          ]
+        },
+        {
+          "spellings": [
+            "--reverse"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-reverse",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-reverse"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-reverse",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--cycle"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-cycle",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--highlight-line"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-highlight-line",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-highlight-line"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-highlight-line",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-cycle"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-cycle",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--wrap"
+          ],
+          "arity": -1,
+          "value_role": "wrap-mode",
+          "fixture_id": "fzf-option-wrap",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "word"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-wrap"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-wrap",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--wrap-word"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-wrap-word",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-wrap-word"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-wrap-word",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--wrap-sign"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-wrap-sign",
+          "consumption": "fixed",
+          "sample_values": [
+            ">"
+          ]
+        },
+        {
+          "spellings": [
+            "--multi-line"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-multi-line",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-multi-line"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-multi-line",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
             "--keep-right"
           ],
           "arity": 0,
@@ -2510,15 +3132,243 @@
         },
         {
           "spellings": [
-            "--tail"
+            "--hscroll"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-hscroll",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-hscroll"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-hscroll",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--hscroll-off"
           ],
           "arity": 1,
-          "value_role": "count",
-          "fixture_id": "fzf-option-tail",
+          "value_role": "columns",
+          "fixture_id": "fzf-option-hscroll-off",
           "consumption": "fixed",
           "sample_values": [
             "10"
           ]
+        },
+        {
+          "spellings": [
+            "--scroll-off"
+          ],
+          "arity": 1,
+          "value_role": "lines",
+          "fixture_id": "fzf-option-scroll-off",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--filepath-word"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-filepath-word",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-filepath-word"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-filepath-word",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--info"
+          ],
+          "arity": 1,
+          "value_role": "info-style",
+          "fixture_id": "fzf-option-info",
+          "consumption": "fixed",
+          "sample_values": [
+            "inline"
+          ]
+        },
+        {
+          "spellings": [
+            "--info-command"
+          ],
+          "arity": 1,
+          "value_role": "command",
+          "fixture_id": "fzf-option-info-command",
+          "consumption": "fixed",
+          "sample_values": [
+            "echo"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-info-command"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-info-command",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-info"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-info",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--inline-info"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-inline-info",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-inline-info"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-inline-info",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--separator"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-separator",
+          "consumption": "fixed",
+          "sample_values": [
+            "-"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-separator"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-separator",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--ghost"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-ghost",
+          "consumption": "fixed",
+          "sample_values": [
+            "filter"
+          ]
+        },
+        {
+          "spellings": [
+            "--scrollbar"
+          ],
+          "arity": -1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-scrollbar",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "|"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-scrollbar"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-scrollbar",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--jump-labels"
+          ],
+          "arity": 1,
+          "value_role": "characters",
+          "fixture_id": "fzf-option-jump-labels",
+          "consumption": "fixed",
+          "sample_values": [
+            "abc"
+          ]
+        },
+        {
+          "spellings": [
+            "-1",
+            "--select-1"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-select-1",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+1",
+            "--no-select-1"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-select-1",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-0",
+            "--exit-0"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-exit-0",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "+0",
+            "--no-exit-0"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-exit-0",
+          "consumption": "fixed",
+          "sample_values": []
         },
         {
           "spellings": [
@@ -2527,6 +3377,16 @@
           "arity": 0,
           "value_role": "boolean",
           "fixture_id": "fzf-option-read0",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-read0"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-read0",
           "consumption": "fixed",
           "sample_values": []
         },
@@ -2542,37 +3402,136 @@
         },
         {
           "spellings": [
-            "--version"
+            "--no-print0"
           ],
           "arity": 0,
           "value_role": "boolean",
-          "fixture_id": "fzf-option-version",
+          "fixture_id": "fzf-option-no-print0",
           "consumption": "fixed",
           "sample_values": []
         },
         {
           "spellings": [
-            "--preview"
+            "--print-query"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-print-query",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-print-query"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-print-query",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--prompt"
           ],
           "arity": 1,
-          "value_role": "command",
-          "fixture_id": "fzf-option-preview",
+          "value_role": "text",
+          "fixture_id": "fzf-option-prompt",
           "consumption": "fixed",
           "sample_values": [
-            "cat {}"
+            "> "
           ]
         },
         {
           "spellings": [
-            "--bind"
+            "--gutter"
           ],
           "arity": 1,
-          "value_role": "binding",
-          "fixture_id": "fzf-option-bind",
+          "value_role": "character",
+          "fixture_id": "fzf-option-gutter",
           "consumption": "fixed",
           "sample_values": [
-            "enter:accept"
+            "|"
           ]
+        },
+        {
+          "spellings": [
+            "--gutter-raw"
+          ],
+          "arity": 1,
+          "value_role": "character",
+          "fixture_id": "fzf-option-gutter-raw",
+          "consumption": "fixed",
+          "sample_values": [
+            "|"
+          ]
+        },
+        {
+          "spellings": [
+            "--pointer"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-pointer",
+          "consumption": "fixed",
+          "sample_values": [
+            ">"
+          ]
+        },
+        {
+          "spellings": [
+            "--marker"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-marker",
+          "consumption": "fixed",
+          "sample_values": [
+            ">"
+          ]
+        },
+        {
+          "spellings": [
+            "--marker-multi-line"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-marker-multi-line",
+          "consumption": "fixed",
+          "sample_values": [
+            "123"
+          ]
+        },
+        {
+          "spellings": [
+            "--sync"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-sync",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-sync",
+            "--async"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-sync",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-history"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-history",
+          "consumption": "fixed",
+          "sample_values": []
         },
         {
           "spellings": [
@@ -2588,14 +3547,817 @@
         },
         {
           "spellings": [
-            "--listen"
+            "--history-size"
           ],
           "arity": 1,
-          "value_role": "listen-addr",
-          "fixture_id": "fzf-option-listen",
+          "value_role": "count",
+          "fixture_id": "fzf-option-history-size",
           "consumption": "fixed",
           "sample_values": [
+            "10"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-header"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-header",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-header-lines"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-header-lines",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--header"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-header",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--header-lines"
+          ],
+          "arity": 1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-header-lines",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-footer"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-footer",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--footer"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-footer",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--header-first"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-header-first",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-header-first"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-header-first",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--gap"
+          ],
+          "arity": -1,
+          "value_role": "lines",
+          "fixture_id": "fzf-option-gap",
+          "consumption": "optional-attached-or-numeric",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-gap"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-gap",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--gap-line"
+          ],
+          "arity": -1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-gap-line",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "-"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-gap-line"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-gap-line",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--ellipsis"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-ellipsis",
+          "consumption": "fixed",
+          "sample_values": [
+            ".."
+          ]
+        },
+        {
+          "spellings": [
+            "--preview"
+          ],
+          "arity": 1,
+          "value_role": "command",
+          "fixture_id": "fzf-option-preview",
+          "consumption": "fixed",
+          "sample_values": [
+            "cat {}"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-preview"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-preview",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--preview-window"
+          ],
+          "arity": 1,
+          "value_role": "window-layout",
+          "fixture_id": "fzf-option-preview-window",
+          "consumption": "fixed",
+          "sample_values": [
+            "right:50%"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-preview-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-preview-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--preview-border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-preview-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--preview-wrap-sign"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-preview-wrap-sign",
+          "consumption": "fixed",
+          "sample_values": [
+            ">"
+          ]
+        },
+        {
+          "spellings": [
+            "--height"
+          ],
+          "arity": 1,
+          "value_role": "height",
+          "fixture_id": "fzf-option-height",
+          "consumption": "fixed",
+          "sample_values": [
+            "40%"
+          ]
+        },
+        {
+          "spellings": [
+            "--min-height"
+          ],
+          "arity": 1,
+          "value_role": "lines",
+          "fixture_id": "fzf-option-min-height",
+          "consumption": "fixed",
+          "sample_values": [
+            "10"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-height"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-height",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-margin"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-margin",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-padding"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-padding",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--list-border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-list-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-list-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-list-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-list-label"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-list-label",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--list-label"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-list-label",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--list-label-pos"
+          ],
+          "arity": 1,
+          "value_role": "label-position",
+          "fixture_id": "fzf-option-list-label-pos",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-header-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-header-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--header-border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-header-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-header-lines-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-header-lines-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--header-lines-border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-header-lines-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-header-label"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-header-label",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--header-label"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-header-label",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--header-label-pos"
+          ],
+          "arity": 1,
+          "value_role": "label-position",
+          "fixture_id": "fzf-option-header-label-pos",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-footer-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-footer-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--footer-border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-footer-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-footer-label"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-footer-label",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--footer-label"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-footer-label",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--footer-label-pos"
+          ],
+          "arity": 1,
+          "value_role": "label-position",
+          "fixture_id": "fzf-option-footer-label-pos",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-input-border"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-input-border",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--input-border"
+          ],
+          "arity": -1,
+          "value_role": "border-style",
+          "fixture_id": "fzf-option-input-border",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "rounded"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-input-label"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-input-label",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--input-label"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-input-label",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--input-label-pos"
+          ],
+          "arity": 1,
+          "value_role": "label-position",
+          "fixture_id": "fzf-option-input-label-pos",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-border-label"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-border-label",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--border-label"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-border-label",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--border-label-pos"
+          ],
+          "arity": 1,
+          "value_role": "label-position",
+          "fixture_id": "fzf-option-border-label-pos",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-preview-label"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-preview-label",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--preview-label"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "fzf-option-preview-label",
+          "consumption": "fixed",
+          "sample_values": [
+            "files"
+          ]
+        },
+        {
+          "spellings": [
+            "--preview-label-pos"
+          ],
+          "arity": 1,
+          "value_role": "label-position",
+          "fixture_id": "fzf-option-preview-label-pos",
+          "consumption": "fixed",
+          "sample_values": [
+            "3"
+          ]
+        },
+        {
+          "spellings": [
+            "--style"
+          ],
+          "arity": 1,
+          "value_role": "style",
+          "fixture_id": "fzf-option-style",
+          "consumption": "fixed",
+          "sample_values": [
+            "full"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-unicode"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-unicode",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--unicode"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-unicode",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--ambidouble"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-ambidouble",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-ambidouble"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-ambidouble",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--margin"
+          ],
+          "arity": 1,
+          "value_role": "spacing",
+          "fixture_id": "fzf-option-margin",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--padding"
+          ],
+          "arity": 1,
+          "value_role": "spacing",
+          "fixture_id": "fzf-option-padding",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--tabstop"
+          ],
+          "arity": 1,
+          "value_role": "columns",
+          "fixture_id": "fzf-option-tabstop",
+          "consumption": "fixed",
+          "sample_values": [
+            "4"
+          ]
+        },
+        {
+          "spellings": [
+            "--with-shell"
+          ],
+          "arity": 1,
+          "value_role": "command",
+          "fixture_id": "fzf-option-with-shell",
+          "consumption": "fixed",
+          "sample_values": [
+            "sh -c"
+          ]
+        },
+        {
+          "spellings": [
+            "--listen"
+          ],
+          "arity": -1,
+          "value_role": "listen-addr",
+          "fixture_id": "fzf-option-listen",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
             "6266"
+          ]
+        },
+        {
+          "spellings": [
+            "--listen-unsafe"
+          ],
+          "arity": -1,
+          "value_role": "listen-addr",
+          "fixture_id": "fzf-option-listen-unsafe",
+          "consumption": "optional-attached-or-next",
+          "sample_values": [
+            "6266"
+          ]
+        },
+        {
+          "spellings": [
+            "--no-listen",
+            "--no-listen-unsafe"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-listen",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--clear"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-clear",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-clear"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "fzf-option-no-clear",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--walker"
+          ],
+          "arity": 1,
+          "value_role": "walker-options",
+          "fixture_id": "fzf-option-walker",
+          "consumption": "fixed",
+          "sample_values": [
+            "file,follow"
+          ]
+        },
+        {
+          "spellings": [
+            "--walker-root"
+          ],
+          "arity": -2,
+          "value_role": "directory",
+          "fixture_id": "fzf-option-walker-root",
+          "consumption": "through-next-option",
+          "sample_values": [
+            "src"
+          ]
+        },
+        {
+          "spellings": [
+            "--walker-skip"
+          ],
+          "arity": 1,
+          "value_role": "names",
+          "fixture_id": "fzf-option-walker-skip",
+          "consumption": "fixed",
+          "sample_values": [
+            ".git"
+          ]
+        },
+        {
+          "spellings": [
+            "--threads"
+          ],
+          "arity": 1,
+          "value_role": "count",
+          "fixture_id": "fzf-option-threads",
+          "consumption": "fixed",
+          "sample_values": [
+            "2"
           ]
         }
       ],
@@ -2651,7 +4413,7 @@
         "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
         "setup": {}
       },
-      "notes": "Native fzf 0.73.1 filter runtime with isolated per-invocation scoring schemes, tiebreak criteria, field transforms (--delimiter, --nth, --with-nth, --accept-nth), ANSI parsing, NUL framing, metered spill-merge sorting, and typed terminal/effect ports for interactive and effect-capable modes. Example: rg --files -0 | fzf --read0 -f 'fragment' preserves LF-containing filenames while filtering and prints results for display; scripts passing those paths onward also use --print0 and a NUL-aware consumer (such as xargs -0).",
+      "notes": "fzf 0.73.1. With -f it filters standard input and needs no screen; without -f the choice is made on a screen, which needs a terminal. Example: rg --files -0 | fzf --read0 -f 'fragment' preserves LF-containing filenames while filtering and prints results for display; scripts passing those paths onward also use --print0 and a NUL-aware consumer (such as xargs -0).",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/search/fzf.go",
         "tests": [
@@ -2671,42 +4433,203 @@
       "fixture_ids": [
         "fzf-operands-valid",
         "fzf-rejection",
-        "fzf-option-f-filter",
-        "fzf-option-q-query",
-        "fzf-option-e-exact",
+        "fzf-option-bash",
+        "fzf-option-zsh",
+        "fzf-option-fish",
+        "fzf-option-nushell",
+        "fzf-option-help",
+        "fzf-option-version",
+        "fzf-option-no-winpty",
+        "fzf-option-tmux",
+        "fzf-option-no-tmux",
+        "fzf-option-tty-default",
+        "fzf-option-no-tty-default",
+        "fzf-option-force-tty-in",
+        "fzf-option-no-force-tty-in",
+        "fzf-option-proxy-script",
         "fzf-option-x-extended",
+        "fzf-option-e-exact",
+        "fzf-option-extended-exact",
         "fzf-option-no-extended",
-        "fzf-option-i-ignorecase",
-        "fzf-option-smart-case",
-        "fzf-option-phony",
+        "fzf-option-no-exact",
+        "fzf-option-q-query",
+        "fzf-option-f-filter",
         "fzf-option-literal",
+        "fzf-option-no-literal",
         "fzf-option-algo",
+        "fzf-option-scheme",
+        "fzf-option-expect",
+        "fzf-option-no-expect",
+        "fzf-option-enabled",
+        "fzf-option-phony",
+        "fzf-option-no-input",
+        "fzf-option-tiebreak",
+        "fzf-option-bind",
+        "fzf-option-color",
+        "fzf-option-toggle-sort",
         "fzf-option-d-delimiter",
         "fzf-option-n-nth",
+        "fzf-option-freeze-left",
+        "fzf-option-freeze-right",
         "fzf-option-with-nth",
         "fzf-option-accept-nth",
         "fzf-option-sort",
         "fzf-option-no-sort",
-        "fzf-option-tiebreak",
-        "fzf-option-scheme",
+        "fzf-option-raw",
+        "fzf-option-no-raw",
+        "fzf-option-track",
+        "fzf-option-no-track",
+        "fzf-option-id-nth",
+        "fzf-option-no-id-nth",
         "fzf-option-tac",
         "fzf-option-no-tac",
+        "fzf-option-tail",
+        "fzf-option-no-tail",
+        "fzf-option-smart-case",
+        "fzf-option-i-ignorecase",
+        "fzf-option-no-ignore-case",
+        "fzf-option-multi",
+        "fzf-option-no-multi",
         "fzf-option-ansi",
         "fzf-option-no-ansi",
+        "fzf-option-no-mouse",
+        "fzf-option-no-color",
+        "fzf-option-no-256",
+        "fzf-option-black",
+        "fzf-option-no-black",
+        "fzf-option-bold",
+        "fzf-option-no-bold",
+        "fzf-option-layout",
+        "fzf-option-reverse",
+        "fzf-option-no-reverse",
+        "fzf-option-cycle",
+        "fzf-option-highlight-line",
+        "fzf-option-no-highlight-line",
+        "fzf-option-no-cycle",
+        "fzf-option-wrap",
+        "fzf-option-no-wrap",
+        "fzf-option-wrap-word",
+        "fzf-option-no-wrap-word",
+        "fzf-option-wrap-sign",
+        "fzf-option-multi-line",
+        "fzf-option-no-multi-line",
         "fzf-option-keep-right",
         "fzf-option-no-keep-right",
-        "fzf-option-tail",
+        "fzf-option-hscroll",
+        "fzf-option-no-hscroll",
+        "fzf-option-hscroll-off",
+        "fzf-option-scroll-off",
+        "fzf-option-filepath-word",
+        "fzf-option-no-filepath-word",
+        "fzf-option-info",
+        "fzf-option-info-command",
+        "fzf-option-no-info-command",
+        "fzf-option-no-info",
+        "fzf-option-inline-info",
+        "fzf-option-no-inline-info",
+        "fzf-option-separator",
+        "fzf-option-no-separator",
+        "fzf-option-ghost",
+        "fzf-option-scrollbar",
+        "fzf-option-no-scrollbar",
+        "fzf-option-jump-labels",
+        "fzf-option-select-1",
+        "fzf-option-no-select-1",
+        "fzf-option-exit-0",
+        "fzf-option-no-exit-0",
         "fzf-option-read0",
+        "fzf-option-no-read0",
         "fzf-option-print0",
-        "fzf-option-version",
-        "fzf-option-preview",
-        "fzf-option-bind",
+        "fzf-option-no-print0",
+        "fzf-option-print-query",
+        "fzf-option-no-print-query",
+        "fzf-option-prompt",
+        "fzf-option-gutter",
+        "fzf-option-gutter-raw",
+        "fzf-option-pointer",
+        "fzf-option-marker",
+        "fzf-option-marker-multi-line",
+        "fzf-option-sync",
+        "fzf-option-no-sync",
+        "fzf-option-no-history",
         "fzf-option-history",
-        "fzf-option-listen"
+        "fzf-option-history-size",
+        "fzf-option-no-header",
+        "fzf-option-no-header-lines",
+        "fzf-option-header",
+        "fzf-option-header-lines",
+        "fzf-option-no-footer",
+        "fzf-option-footer",
+        "fzf-option-header-first",
+        "fzf-option-no-header-first",
+        "fzf-option-gap",
+        "fzf-option-no-gap",
+        "fzf-option-gap-line",
+        "fzf-option-no-gap-line",
+        "fzf-option-ellipsis",
+        "fzf-option-preview",
+        "fzf-option-no-preview",
+        "fzf-option-preview-window",
+        "fzf-option-no-preview-border",
+        "fzf-option-preview-border",
+        "fzf-option-preview-wrap-sign",
+        "fzf-option-height",
+        "fzf-option-min-height",
+        "fzf-option-no-height",
+        "fzf-option-no-margin",
+        "fzf-option-no-padding",
+        "fzf-option-no-border",
+        "fzf-option-border",
+        "fzf-option-list-border",
+        "fzf-option-no-list-border",
+        "fzf-option-no-list-label",
+        "fzf-option-list-label",
+        "fzf-option-list-label-pos",
+        "fzf-option-no-header-border",
+        "fzf-option-header-border",
+        "fzf-option-no-header-lines-border",
+        "fzf-option-header-lines-border",
+        "fzf-option-no-header-label",
+        "fzf-option-header-label",
+        "fzf-option-header-label-pos",
+        "fzf-option-no-footer-border",
+        "fzf-option-footer-border",
+        "fzf-option-no-footer-label",
+        "fzf-option-footer-label",
+        "fzf-option-footer-label-pos",
+        "fzf-option-no-input-border",
+        "fzf-option-input-border",
+        "fzf-option-no-input-label",
+        "fzf-option-input-label",
+        "fzf-option-input-label-pos",
+        "fzf-option-no-border-label",
+        "fzf-option-border-label",
+        "fzf-option-border-label-pos",
+        "fzf-option-no-preview-label",
+        "fzf-option-preview-label",
+        "fzf-option-preview-label-pos",
+        "fzf-option-style",
+        "fzf-option-no-unicode",
+        "fzf-option-unicode",
+        "fzf-option-ambidouble",
+        "fzf-option-no-ambidouble",
+        "fzf-option-margin",
+        "fzf-option-padding",
+        "fzf-option-tabstop",
+        "fzf-option-with-shell",
+        "fzf-option-listen",
+        "fzf-option-listen-unsafe",
+        "fzf-option-no-listen",
+        "fzf-option-clear",
+        "fzf-option-no-clear",
+        "fzf-option-walker",
+        "fzf-option-walker-root",
+        "fzf-option-walker-skip",
+        "fzf-option-threads"
       ],
       "unresolved_mode": "effect",
       "capability_groups": [
-        "indexed-search"
+        "file-search"
       ],
       "mode_selector": "fzf-invocation",
       "option_grammar": "fzf",
@@ -3003,7 +4926,7 @@
           "tags": "main\tmain.go\t3;\"\tkind:function\tline:3\n"
         }
       },
-      "notes": "Universal Ctags 6.2.0 compatible readtags over concrete tag files, stdin (-t -), and --project-tags generated declarations from the bound checkout inventory. Supports -l, -D, -P, -p, -i, -e, -n, -E, -d, -t, -s, -C, -A, -Q, -S, -F, -H filter|sorter|formatter, -v, -h, and '-' before dash-leading names. --project-tags cannot be combined with -t.",
+      "notes": "Looks up definitions in a tags file: ./tags, the file named by -t, or standard input for -t -. NAME finds one name, -l lists every tag and -D prints the file's own !_TAG_ header lines. -P prints the header first and then carries on. A single - before NAME allows a name that starts with a dash. -p matches the beginning of names and -i ignores case. -e adds the extension fields and, together with it, -n the line number. -E escapes tabs and similar characters the way the file format does. -C resolves . and .. in file names, and -A also makes them absolute. -s and --override-sort-detection say how the file is sorted, whatever its header claims: 0 or unsorted, 1 or sorted, 2 or foldcase. -Q keeps, -S orders and -F prints tags by an expression. -H filter, -H sorter and -H formatter list what each can contain. -d reports the lookup on standard error. --project-tags reads the declarations of the current checkout in place of a file, so it does not combine with -t. Its tags are sorted by name, path and line, use the line number as address and carry the fields kind and line; its header names Painted Wolf Code as the program. Examples: readtags --project-tags -p -ne - Name; readtags -F '(list $input \":\" $line #t)' - SearchSource; readtags -ne -l | fzf -d '\\t' -n 1 --accept-nth 2 -f 'srchsrc'.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/search/readtags.go",
         "tests": [
@@ -3046,9 +4969,464 @@
         "readtags-option-F-formatter"
       ],
       "capability_groups": [
-        "indexed-search"
+        "project-tags"
       ],
       "option_grammar": "dash-terminated",
+      "expressions": {
+        "syntax": [
+          "A call is written (NAME VALUE ...). Values are \"text\", whole numbers, #t, #f, the empty list () and calls.",
+          "Everything except #f counts as true. A semicolon starts a comment that ends with the line.",
+          "A pattern, #/ERE/ or #/ERE/i to ignore case, is called too: (#/ERE/ TEXT) is #t if it matches in TEXT, and (#/ERE/ TEXT N OTHER) is the text of group N, or OTHER if there is no match."
+        ],
+        "kinds": [
+          {
+            "name": "filter",
+            "option": "-Q",
+            "result": "Evaluated for each tag found. The tag is printed unless the value is #f."
+          },
+          {
+            "name": "sorter",
+            "option": "-S",
+            "result": "Evaluated for two tags at a time. A negative value puts the first one first, a positive value the second, and 0 keeps their order. $ terms read the first tag and & terms the second."
+          },
+          {
+            "name": "formatter",
+            "option": "-F",
+            "result": "Evaluated for each tag to print, instead of its usual line. Text and numbers print as they are, #t starts a new line, #f prints nothing and a list prints its items without spaces."
+          }
+        ],
+        "terms": [
+          {
+            "names": [
+              "and"
+            ],
+            "form": "(and EXP ...)",
+            "meaning": "The last value, or #f as soon as one is #f."
+          },
+          {
+            "names": [
+              "or"
+            ],
+            "form": "(or EXP ...)",
+            "meaning": "The first value that is not #f, or #f."
+          },
+          {
+            "names": [
+              "not"
+            ],
+            "form": "(not EXP)",
+            "meaning": "#t if EXP is #f, otherwise #f."
+          },
+          {
+            "names": [
+              "if"
+            ],
+            "form": "(if TEST THEN ELSE)",
+            "meaning": "THEN or ELSE, whichever TEST picks. The other is not evaluated."
+          },
+          {
+            "names": [
+              "cond"
+            ],
+            "form": "(cond (TEST EXP ...) ...)",
+            "meaning": "The last EXP of the first group whose TEST is true, or #f."
+          },
+          {
+            "names": [
+              "begin"
+            ],
+            "form": "(begin EXP ...)",
+            "meaning": "Evaluates each EXP in order and gives the last value."
+          },
+          {
+            "names": [
+              "begin0"
+            ],
+            "form": "(begin0 EXP ...)",
+            "meaning": "Evaluates each EXP in order and gives the first value."
+          },
+          {
+            "names": [
+              "eq?"
+            ],
+            "form": "(eq? A B)",
+            "meaning": "#t if both have the same type and value."
+          },
+          {
+            "names": [
+              "<"
+            ],
+            "form": "(< N M)",
+            "meaning": "#t if N is less than M."
+          },
+          {
+            "names": [
+              ">"
+            ],
+            "form": "(> N M)",
+            "meaning": "#t if N is more than M."
+          },
+          {
+            "names": [
+              "<="
+            ],
+            "form": "(<= N M)",
+            "meaning": "#t if N is at most M."
+          },
+          {
+            "names": [
+              ">="
+            ],
+            "form": "(>= N M)",
+            "meaning": "#t if N is at least M."
+          },
+          {
+            "names": [
+              "+"
+            ],
+            "form": "(+ N M)",
+            "meaning": "The sum of two whole numbers."
+          },
+          {
+            "names": [
+              "-"
+            ],
+            "form": "(- N M)",
+            "meaning": "N less M, for whole numbers."
+          },
+          {
+            "names": [
+              "prefix?"
+            ],
+            "form": "(prefix? TEXT PART)",
+            "meaning": "#t if TEXT starts with PART."
+          },
+          {
+            "names": [
+              "suffix?"
+            ],
+            "form": "(suffix? TEXT PART)",
+            "meaning": "#t if TEXT ends with PART."
+          },
+          {
+            "names": [
+              "substr?"
+            ],
+            "form": "(substr? TEXT PART)",
+            "meaning": "#t if PART occurs anywhere in TEXT."
+          },
+          {
+            "names": [
+              "string->regexp"
+            ],
+            "form": "(string->regexp TEXT)",
+            "meaning": "A pattern built from TEXT, for the place where #/ERE/ would stand. With :case-fold #t after TEXT it ignores case."
+          },
+          {
+            "names": [
+              "regexp-quote"
+            ],
+            "form": "(regexp-quote TEXT)",
+            "meaning": "TEXT with its pattern characters escaped, so that it matches itself."
+          },
+          {
+            "names": [
+              "string-append",
+              "concat"
+            ],
+            "form": "(string-append TEXT ...)",
+            "meaning": "All texts joined together."
+          },
+          {
+            "names": [
+              "downcase"
+            ],
+            "form": "(downcase VALUE)",
+            "meaning": "VALUE in lower case, ASCII letters only. In a list this applies to each text."
+          },
+          {
+            "names": [
+              "upcase"
+            ],
+            "form": "(upcase VALUE)",
+            "meaning": "VALUE in upper case, ASCII letters only. In a list this applies to each text."
+          },
+          {
+            "names": [
+              "tr"
+            ],
+            "form": "(tr TEXT \"XY\")",
+            "meaning": "TEXT with every X replaced by Y, both one byte."
+          },
+          {
+            "names": [
+              "length"
+            ],
+            "form": "(length TEXT)",
+            "meaning": "The number of bytes in TEXT."
+          },
+          {
+            "names": [
+              "null?"
+            ],
+            "form": "(null? VALUE)",
+            "meaning": "#t if VALUE is the empty list."
+          },
+          {
+            "names": [
+              "member"
+            ],
+            "form": "(member VALUE LIST)",
+            "meaning": "LIST from the first item equal to VALUE onwards, or #f without one."
+          },
+          {
+            "names": [
+              "list"
+            ],
+            "kinds": [
+              "formatter"
+            ],
+            "form": "(list EXP ...)",
+            "meaning": "A list of the values."
+          },
+          {
+            "names": [
+              "print"
+            ],
+            "form": "(print EXP)",
+            "meaning": "Writes the value to standard error and passes it on."
+          },
+          {
+            "names": [
+              "printX"
+            ],
+            "form": "(printX EXP)",
+            "meaning": "Writes EXP as it was typed to standard error, once, before any tag is read."
+          },
+          {
+            "names": [
+              "true"
+            ],
+            "form": "true",
+            "meaning": "Same as #t."
+          },
+          {
+            "names": [
+              "false"
+            ],
+            "form": "false",
+            "meaning": "Same as #f."
+          },
+          {
+            "names": [
+              "nil"
+            ],
+            "form": "nil",
+            "meaning": "Same as ()."
+          },
+          {
+            "names": [
+              "<>"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(<> A B)",
+            "meaning": "-1, 0 or 1, as A sorts before, level with or after B. Both must be text or both numbers; #t and #f are always level."
+          },
+          {
+            "names": [
+              "*-"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(*- N)",
+            "meaning": "The opposite order: 1 for a negative N, -1 for a positive one."
+          },
+          {
+            "names": [
+              "<or>"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(<or> N ...)",
+            "meaning": "The first value that is -1 or 1, or else the last one. Give it one <> for each sort key."
+          },
+          {
+            "names": [
+              "$"
+            ],
+            "form": "($ \"FIELD\" OTHER)",
+            "meaning": "Any extension field by name, as text. OTHER, or #f if left out, stands in for a missing one."
+          },
+          {
+            "names": [
+              "&"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(& \"FIELD\" OTHER)",
+            "meaning": "The same for the second tag. Every $ term below has this form too, such as &name."
+          },
+          {
+            "names": [
+              "$name"
+            ],
+            "form": "$name",
+            "meaning": "The tag's name."
+          },
+          {
+            "names": [
+              "$input"
+            ],
+            "form": "$input",
+            "meaning": "The file that contains it."
+          },
+          {
+            "names": [
+              "$line"
+            ],
+            "form": "$line",
+            "meaning": "Its line number."
+          },
+          {
+            "names": [
+              "$end"
+            ],
+            "form": "$end",
+            "meaning": "The line where the definition ends."
+          },
+          {
+            "names": [
+              "$pattern"
+            ],
+            "form": "$pattern",
+            "meaning": "The address stored for it, usually a search pattern."
+          },
+          {
+            "names": [
+              "$kind"
+            ],
+            "form": "$kind",
+            "meaning": "What it is, such as function or struct."
+          },
+          {
+            "names": [
+              "$file"
+            ],
+            "form": "$file",
+            "meaning": "#t if it is visible only within its own file."
+          },
+          {
+            "names": [
+              "$access"
+            ],
+            "form": "$access",
+            "meaning": "Its access, such as public."
+          },
+          {
+            "names": [
+              "$signature"
+            ],
+            "form": "$signature",
+            "meaning": "The parameter list."
+          },
+          {
+            "names": [
+              "$scope"
+            ],
+            "form": "$scope",
+            "meaning": "What encloses it, as KIND:NAME."
+          },
+          {
+            "names": [
+              "$scope-kind"
+            ],
+            "form": "$scope-kind",
+            "meaning": "The KIND in $scope."
+          },
+          {
+            "names": [
+              "$scope-name"
+            ],
+            "form": "$scope-name",
+            "meaning": "The NAME in $scope."
+          },
+          {
+            "names": [
+              "$typeref"
+            ],
+            "form": "$typeref",
+            "meaning": "Its type, as KIND:NAME."
+          },
+          {
+            "names": [
+              "$typeref-kind"
+            ],
+            "form": "$typeref-kind",
+            "meaning": "The KIND in $typeref."
+          },
+          {
+            "names": [
+              "$typeref-name"
+            ],
+            "form": "$typeref-name",
+            "meaning": "The NAME in $typeref."
+          },
+          {
+            "names": [
+              "$inherits"
+            ],
+            "form": "$inherits",
+            "meaning": "Its parent types, with commas between them."
+          },
+          {
+            "names": [
+              "$implementation"
+            ],
+            "form": "$implementation",
+            "meaning": "How it is implemented, such as virtual or abstract."
+          },
+          {
+            "names": [
+              "$language"
+            ],
+            "form": "$language",
+            "meaning": "The language of its file."
+          },
+          {
+            "names": [
+              "$nth"
+            ],
+            "form": "$nth",
+            "meaning": "Its position among its siblings."
+          },
+          {
+            "names": [
+              "$roles"
+            ],
+            "form": "$roles",
+            "meaning": "How the name is used there, with commas between roles."
+          },
+          {
+            "names": [
+              "$extras"
+            ],
+            "form": "$extras",
+            "meaning": "Which optional tag types it belongs to, with commas between them."
+          },
+          {
+            "names": [
+              "$xpath"
+            ],
+            "form": "$xpath",
+            "meaning": "The XPath that led to it."
+          }
+        ]
+      },
       "activity": [
         {
           "when": "otherwise",

@@ -183,6 +183,11 @@ func TestCatalogBinderOptionGrammar(t *testing.T) {
 		{name: "list needs a value", command: "unzip", argv: []string{"unzip", "a.zip", "-x", "-o"}, code: policycode.CommandOperandInvalid.String()},
 		{name: "date adjustments attach", command: "date", argv: []string{"date", "-v-1d", "-v", "+1m", "-Iseconds", "+%F"}, want: []string{"-v[-1d]", "-v[+1m]", "-I[seconds]", "=+%F"}},
 		{name: "find newer date", command: "find", argv: []string{"find", ".", "-newermt", "2026-10-01"}, want: []string{"=.", "-newermt[2026-10-01]"}},
+		{name: "fzf options before and after a filter", command: "fzf", argv: []string{"fzf", "--print-query", "--filter=a b", "--header-lines", "2", "+i"}, want: []string{"--print-query[]", "-f[a b]", "--header-lines[2]", "+i[]"}},
+		{name: "fzf option this host does not carry out", command: "fzf", argv: []string{"fzf", "-f", "a", "--profile-cpu", "cpu.out"}, code: policycode.CommandOptionUnsupported.String()},
+		{name: "fzf attached and dash-led values", command: "fzf", argv: []string{"fzf", "-qone", "-d", "-", "-f", ""}, want: []string{"-q[one]", "-d[-]", "-f[]"}},
+		{name: "fzf optional value takes only what upstream takes", command: "fzf", argv: []string{"fzf", "--multi", "3", "--multi", "--listen", "--no-sort"}, want: []string{"--multi[3]", "--multi[]", "--listen[]", "--no-sort[]"}},
+		{name: "fzf takes no operand", command: "fzf", argv: []string{"fzf", "-f", "a", "file"}, code: policycode.CommandOperandInvalid.String()},
 		{name: "dual dialect spellings", command: "base64", argv: []string{"base64", "-D", "-b", "76"}, want: []string{"-d[]", "-b[76]"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -210,6 +215,11 @@ func TestCatalogBinderReportsWordSpanAndCommandIdentity(t *testing.T) {
 	var argvErr *ArgvError
 	if !errors.As(err, &argvErr) || argvErr.Word != "-lZ" || argvErr.Span != argv[2].Span || !strings.Contains(argvErr.Error(), "COMMAND_OPTION_UNSUPPORTED") {
 		t.Fatalf("diagnostic %+v", err)
+	}
+	argv = argvFields("fzf", "--preview", "cat {}", "--tail=x", "-e")
+	_, err = CatalogBinder{}.Bind(catalogCommand(t, "fzf"), argv)
+	if !errors.As(err, &argvErr) || argvErr.Word != "--tail=x" || argvErr.Span != argv[3].Span {
+		t.Fatalf("fzf names the wrong word: %+v", err)
 	}
 	if _, err := (CatalogBinder{}).Bind(catalogCommand(t, "ls"), argvFields("cat", "-l")); err == nil || errors.As(err, &argvErr) && argvErr.Word == "cat" {
 		t.Fatalf("other command word bound: %v", err)

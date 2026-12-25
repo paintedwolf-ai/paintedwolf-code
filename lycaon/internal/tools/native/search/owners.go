@@ -15,9 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -84,10 +84,8 @@ type Owners struct {
 	// OnPipelinePlan observes which typed or generic pipeline plan ran.
 	OnPipelinePlan        func(commandprogram.TypedPipePlan)
 	OnBeforePreloadAccept func()
-	// FzfTerminal and FzfEffect are typed ports for interactive and
-	// effect-capable fzf execution (IS09).
-	FzfTerminal FzfTerminalPort
-	FzfEffect   FzfEffectPort
+	// FzfEffect runs fzf invocations that carry host effects.
+	FzfEffect FzfEffectPort
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
@@ -134,11 +132,7 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Re
 			return nil, fmt.Errorf("search utility %s is not in the language catalog", name)
 		}
 		if o.ops[name] == "" {
-			if name == "fzf" {
-				o.ops[name] = name
-			} else {
-				return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
-			}
+			return nil, fmt.Errorf("search utility %s has no catalog operation identity", name)
 		}
 	}
 	return o, nil
@@ -232,7 +226,7 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	var bindErr *commandprogram.ArgvError
 	if err != nil {
 		if !errors.As(err, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
-			return Prepared{}, argvRejection(err, spec)
+			return Prepared{}, nativeutility.ArgvRejection(err, spec)
 		}
 	}
 	review := bound.Review(o.ops[spec.Name])
@@ -247,11 +241,8 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	if spec.ModeSelector == toolcontract.ModeSelectorFzfInvocation && bindErr == nil {
 		plan, planMode, planErr := o.prepareFzf(ctx, paths, request, &review)
 		if planErr != nil {
-			var argvErr *commandprogram.ArgvError
-			if errors.As(planErr, &argvErr) && argvErr.Code == policycode.CommandOperandInvalid {
-				bindErr = argvErr
-			} else {
-				return Prepared{}, planErr
+			if !errors.As(planErr, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
+				return Prepared{}, nativeutility.ArgvRejection(planErr, spec)
 			}
 		} else {
 			fzfPlan = plan
@@ -265,6 +256,10 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 // expressions and find primaries are data, not filesystem authority.
 func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
+	if bound.Command == "fzf" {
+		// prepareFzf names fzf's files: its defaults can name them as well.
+		return targets
+	}
 	add := func(path commandprogram.Field, write bool) {
 		projectpaths.AddFileTarget(&targets, path, write)
 	}
@@ -275,7 +270,7 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			}
 		}
 	}
-	if bound.Command == "fzf" || bound.Command == "readtags" {
+	if bound.Command == "readtags" {
 		return targets
 	}
 	if bound.Command == "find" {
@@ -323,7 +318,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "fzf" && p.spec.Name != "readtags" {
+	if p.Argv.Help {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}
@@ -389,16 +384,4 @@ func (o *Owners) catalogLimit(id string) (toolcontract.ResourceLimit, bool) {
 		}
 	}
 	return toolcontract.ResourceLimit{}, false
-}
-
-// argvRejection maps a binder error to its catalog rejection.
-func argvRejection(err error, spec toolcontract.CommandSpecification) error {
-	var argvErr *commandprogram.ArgvError
-	if !errors.As(err, &argvErr) {
-		return err
-	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}})
 }

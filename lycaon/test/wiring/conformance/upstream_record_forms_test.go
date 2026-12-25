@@ -25,7 +25,7 @@ func coverUpstreamRecordForms(t *testing.T, commands []toolcontract.CommandSpeci
 		if i < 0 {
 			t.Fatalf("recorded command %q is absent", record.Command)
 		}
-		if record.ExerciseKind == "pty_interactive" {
+		if record.Interactive() {
 			continue
 		}
 		fields := commandprogram.Fields{{Value: record.Command}}
