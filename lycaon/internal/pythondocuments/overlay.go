@@ -26,7 +26,7 @@ type overlayNode struct {
 	kind               nodeKind
 	target             pythonruntime.CanonicalTarget
 	data               []byte
-	dataShared         bool
+	text               *Text // instead of data until the first change
 	mode               fs.FileMode
 	accessTime         time.Time
 	modTime            time.Time
@@ -47,6 +47,26 @@ type overlayNode struct {
 	parentOpID         string
 	writeOriginFrame   *pythonruntime.DeclaredFrame
 	flushCloseFrame    *pythonruntime.DeclaredFrame
+}
+
+func (n *overlayNode) size() int64 {
+	if n.text != nil {
+		return n.text.Size()
+	}
+	return int64(len(n.data))
+}
+
+// load brings the text into memory, where it can change.
+func (n *overlayNode) load() pythonruntime.Errno {
+	if n.text == nil {
+		return pythonruntime.ErrnoSuccess
+	}
+	data, err := n.text.Bytes()
+	if err != nil {
+		return pythonruntime.ErrnoEIO
+	}
+	n.data, n.text = data, nil
+	return pythonruntime.ErrnoSuccess
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.
@@ -94,6 +114,7 @@ type OverlayAdapter struct {
 	readObjects map[CanonicalKey]*overlayNode
 	scratch     map[CanonicalKey]*overlayNode
 	dirModTime  map[CanonicalKey]time.Time
+	texts       map[*Text]struct{} // may be open files
 	nextSeq     uint64
 	nextOpID    uint64
 	nextInode   uint64
@@ -151,6 +172,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		readObjects:    make(map[CanonicalKey]*overlayNode),
 		scratch:        make(map[CanonicalKey]*overlayNode),
 		dirModTime:     make(map[CanonicalKey]time.Time),
+		texts:          make(map[*Text]struct{}),
 		nextInode:      100_000,
 	}
 	a.pins = NewRevisionPinTableWithKeyFn(now, a.canonicalKey)
@@ -170,6 +192,28 @@ func (a *OverlayAdapter) canonicalKey(target pythonruntime.CanonicalTarget) Cano
 // Pins returns the adapter's canonical earliest-base revision pin table.
 func (a *OverlayAdapter) Pins() *RevisionPinTable {
 	return a.pins
+}
+
+// keepTextLocked makes Close responsible for a text that a node uses.
+func (a *OverlayAdapter) keepTextLocked(text *Text) *Text {
+	if text != nil {
+		a.texts[text] = struct{}{}
+	}
+	return text
+}
+
+func (a *OverlayAdapter) closeTextLocked(text *Text) {
+	delete(a.texts, text)
+	_ = text.Close()
+}
+
+// Close gives up the files that the program still reads.
+func (a *OverlayAdapter) Close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for text := range a.texts {
+		a.closeTextLocked(text)
+	}
 }
 
 func (a *OverlayAdapter) allocSeqLocked() uint64 {

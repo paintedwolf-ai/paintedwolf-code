@@ -242,6 +242,13 @@ type TimestampGuestFile interface {
 	Utimens(atim, mtim int64) Errno
 }
 
+// UnloadedGuestFile is optionally implemented by GuestFile handles whose text
+// stays outside memory until the program changes it.
+type UnloadedGuestFile interface {
+	// Unloaded is how many bytes the next write brings into memory.
+	Unloaded() int64
+}
+
 // WorkspaceAdapter mediates all guest filesystem operations.
 type WorkspaceAdapter interface {
 	Open(ctx context.Context, req OpenRequest) (GuestFile, Errno)

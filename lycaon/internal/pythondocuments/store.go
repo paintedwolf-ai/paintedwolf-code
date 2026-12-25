@@ -178,7 +178,8 @@ type RootSpec struct {
 type DocumentSnapshot struct {
 	Target     pythonruntime.CanonicalTarget
 	Revision   DocumentRevision
-	Bytes      []byte
+	Size       int64
+	Text       *Text // only of a file, from ReadDocument; its reader closes it
 	Mode       fs.FileMode
 	AccessTime time.Time
 	ModTime    time.Time
@@ -642,7 +643,8 @@ func (s *MemoryDocumentStore) ReadDocument(_ context.Context, target pythonrunti
 	return DocumentSnapshot{
 		Target:     resolvedTarget,
 		Revision:   rev,
-		Bytes:      payload,
+		Size:       int64(len(payload)),
+		Text:       memoryText(payload),
 		Mode:       e.mode,
 		ModTime:    e.modTime,
 		IsDir:      e.isDir,

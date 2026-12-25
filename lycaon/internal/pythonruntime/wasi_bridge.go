@@ -676,12 +676,19 @@ func (f *workspaceSysFile) Pread(buf []byte, offset int64) (int, experimentalsys
 	return n, ErrnoToSys(readErr)
 }
 
+func (f *workspaceSysFile) unloaded() int64 {
+	if file, ok := f.file.(UnloadedGuestFile); ok {
+		return file.Unloaded()
+	}
+	return 0
+}
+
 func (f *workspaceSysFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
 		return 0, experimentalsys.EACCES
 	}
 	if f.fs.meter != nil && len(buf) > 0 {
-		if !f.fs.meter.ReserveStagedBytes(int64(len(buf)), "") {
+		if !f.fs.meter.ReserveStagedBytes(int64(len(buf))+f.unloaded(), "") {
 			return 0, experimentalsys.EACCES
 		}
 		if !f.fs.meter.ReserveHostWork(1, "") {
@@ -700,7 +707,7 @@ func (f *workspaceSysFile) Pwrite(buf []byte, offset int64) (int, experimentalsy
 		return 0, experimentalsys.EACCES
 	}
 	if f.fs.meter != nil && len(buf) > 0 {
-		if !f.fs.meter.ReserveStagedBytes(int64(len(buf)), "") {
+		if !f.fs.meter.ReserveStagedBytes(int64(len(buf))+f.unloaded(), "") {
 			return 0, experimentalsys.EACCES
 		}
 		if !f.fs.meter.ReserveHostWork(1, "") {
@@ -736,6 +743,9 @@ func (f *workspaceSysFile) Seek(offset int64, whence int) (int64, experimentalsy
 
 func (f *workspaceSysFile) Truncate(size int64) experimentalsys.Errno {
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
+		return experimentalsys.EACCES
+	}
+	if f.fs.meter != nil && !f.fs.meter.ReserveStagedBytes(f.unloaded(), "") {
 		return experimentalsys.EACCES
 	}
 	return ErrnoToSys(f.file.Truncate(size))

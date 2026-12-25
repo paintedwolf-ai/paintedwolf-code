@@ -385,7 +385,7 @@ func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	return pythonruntime.StatInfo{
 		Target:     n.target,
 		Name:       name,
-		Size:       int64(len(n.data)),
+		Size:       n.size(),
 		Mode:       n.mode,
 		AccessTime: at,
 		ModTime:    n.modTime,
@@ -408,7 +408,7 @@ func snapshotStatInfo(snap DocumentSnapshot) pythonruntime.StatInfo {
 	return pythonruntime.StatInfo{
 		Target:     snap.Target,
 		Name:       name,
-		Size:       int64(len(snap.Bytes)),
+		Size:       snap.Size,
 		Mode:       snap.Mode,
 		AccessTime: at,
 		ModTime:    snap.ModTime,

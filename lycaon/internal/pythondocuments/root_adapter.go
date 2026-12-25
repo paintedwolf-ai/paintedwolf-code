@@ -150,13 +150,14 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		}
 		if ro, hasRO := a.readObjects[k]; hasRO && !ro.unlinked {
 			delete(a.readObjects, k)
+			_ = snap.Text.Close()
 			node = ro
 		} else {
 			ino := snap.Inode
 			if ino == 0 {
 				ino = a.allocInodeLocked()
 			}
-			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino, append([]byte(nil), snap.Bytes...))
+			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino, a.keepTextLocked(snap.Text))
 		}
 		a.overlay[k] = node
 	}

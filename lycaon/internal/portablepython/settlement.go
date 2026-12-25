@@ -447,14 +447,21 @@ func stagedFileEffects(changes []pythondocuments.StagedFileMutation) []shell.Sta
 		// and one approval must still cover it.
 		effect := shell.StagedFileEffect{
 			Op: m.Operation, RootID: m.Target.RootID, Path: m.Target.RelPath, Content: m.Data,
-			ExpectedRevision: fmt.Sprintf("%t:%s:%d", m.BaseRevision.Absent, m.BaseRevision.DiskSHA256, m.BaseRevision.Version),
+			ExpectedRevision: expectedRevision(m.BaseRevision),
 		}
 		if m.Source != nil {
 			effect.OldPath = m.Source.RelPath
+			if m.SourceBaseRevision != nil {
+				effect.ExpectedRevision += "<" + expectedRevision(*m.SourceBaseRevision)
+			}
 		}
 		out = append(out, effect)
 	}
 	return out
+}
+
+func expectedRevision(r pythondocuments.DocumentRevision) string {
+	return fmt.Sprintf("%t:%s:%d", r.Absent, r.DiskSHA256, r.Version)
 }
 
 func reviewFileChanges(changes []api.ApprovalFileChange) []shell.ReviewFileChange {

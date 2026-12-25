@@ -1,0 +1,129 @@
+package pythondocuments
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"sync"
+)
+
+// textBlockBytes is how much of a file is in memory at a time.
+const textBlockBytes = 1 << 20
+
+// ErrTextChanged reports that the file no longer holds the text that was read.
+var ErrTextChanged = errors.New("file changed while it was read")
+
+// Text is the content of a document as it was when it was read. A file longer
+// than one block stays on disk, and each block is compared with what was read
+// before it is given out.
+type Text struct {
+	size   int64
+	blocks [][sha256.Size]byte // nil when block is the whole text
+
+	mu    sync.Mutex
+	file  *os.File
+	at    int64 // which block is loaded
+	block []byte
+}
+
+// memoryText returns a text that is not in a file. It keeps data.
+func memoryText(data []byte) *Text { return &Text{size: int64(len(data)), block: data} }
+
+// readFileText reads f once and returns its text and SHA-256. It takes f over.
+func readFileText(f *os.File) (*Text, string, error) {
+	t := &Text{file: f}
+	whole, block := sha256.New(), make([]byte, 0, textBlockBytes)
+	for {
+		n, err := io.ReadFull(f, block[:textBlockBytes])
+		if n > 0 {
+			t.block, t.at = block[:n], int64(len(t.blocks))
+			t.blocks = append(t.blocks, sha256.Sum256(t.block))
+			_, _ = whole.Write(t.block)
+			t.size += int64(n)
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			break
+		}
+		if err != nil {
+			return nil, "", errors.Join(err, f.Close())
+		}
+	}
+	if len(t.blocks) <= 1 {
+		t.block, t.blocks, t.file = bytes.Clone(t.block), nil, nil
+		if err := f.Close(); err != nil {
+			return nil, "", err
+		}
+	}
+	return t, hex.EncodeToString(whole.Sum(nil)), nil
+}
+
+// Size is the length of the text.
+func (t *Text) Size() int64 { return t.size }
+
+// ReadAt reads the text, not what the file holds by now.
+func (t *Text) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, os.ErrInvalid
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	read := 0
+	for read < len(p) && off < t.size {
+		if t.blocks != nil {
+			if err := t.load(off / textBlockBytes); err != nil {
+				return read, err
+			}
+		}
+		n := copy(p[read:], t.block[off-t.at*textBlockBytes:])
+		read, off = read+n, off+int64(n)
+	}
+	if read < len(p) {
+		return read, io.EOF
+	}
+	return read, nil
+}
+
+func (t *Text) load(at int64) error {
+	if at == t.at {
+		return nil
+	}
+	start := at * textBlockBytes
+	block := make([]byte, min(textBlockBytes, t.size-start))
+	if _, err := t.file.ReadAt(block, start); errors.Is(err, io.EOF) || err == nil && sha256.Sum256(block) != t.blocks[at] {
+		return ErrTextChanged
+	} else if err != nil {
+		return err
+	}
+	t.block, t.at = block, at
+	return nil
+}
+
+// Bytes returns a copy of the whole text.
+func (t *Text) Bytes() ([]byte, error) {
+	if t == nil {
+		return nil, nil
+	}
+	data := make([]byte, t.size)
+	if _, err := t.ReadAt(data, 0); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// Close gives up the file.
+func (t *Text) Close() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.file == nil {
+		return nil
+	}
+	err := t.file.Close()
+	t.file = nil
+	return err
+}

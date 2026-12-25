@@ -108,7 +108,10 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		n.mu.Lock()
 		kind := n.kind
 		target := n.target
-		data := append([]byte(nil), n.data...)
+		var data []byte
+		if n.contentModified || n.createdInOverlay {
+			data = append([]byte(nil), n.data...)
+		}
 		mode := n.mode
 		origin := n.originTarget
 		modified := n.contentModified

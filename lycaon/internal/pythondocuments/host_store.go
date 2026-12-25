@@ -1,10 +1,10 @@
 package pythondocuments
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -136,6 +136,12 @@ func (s *HostDocumentStore) rootFor(target pythonruntime.CanonicalTarget) (HostR
 }
 
 func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	return s.lookAt(ctx, target, true)
+}
+
+// lookAt describes a document. Only with read does it open a file on disk, to
+// return its text and identify it by content.
+func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.CanonicalTarget, read bool) (DocumentSnapshot, pythonruntime.Errno) {
 	root, errno := s.rootFor(target)
 	if errno != pythonruntime.ErrnoSuccess {
 		return DocumentSnapshot{Target: target}, errno
@@ -217,20 +223,10 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(lstatErr)
 	}
 
-	f, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
-	if err != nil {
-		return DocumentSnapshot{Target: target}, mapOSErrno(err)
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return DocumentSnapshot{Target: target}, mapOSErrno(err)
-	}
-	sha := SHA256Hex(data)
 	dev, ino, backingID, atime := statBackingMeta(linfo)
-	return DocumentSnapshot{
+	snap := DocumentSnapshot{
 		Target:     target,
-		Bytes:      data,
+		Size:       linfo.Size(),
 		Mode:       linfo.Mode(),
 		AccessTime: atime,
 		ModTime:    linfo.ModTime().UTC(),
@@ -240,12 +236,24 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			RootID:          target.RootID,
 			Branch:          target.Branch,
 			DocumentID:      target.DocumentID,
-			DiskSHA256:      sha,
 			BackingIdentity: backingID,
 			ModTimeUnixNano: linfo.ModTime().UnixNano(),
 			HasModTime:      true,
 		},
-	}, pythonruntime.ErrnoSuccess
+	}
+	if !read {
+		return snap, pythonruntime.ErrnoSuccess
+	}
+	f, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(rel)})
+	if err != nil {
+		return DocumentSnapshot{Target: target}, mapOSErrno(err)
+	}
+	snap.Text, snap.Revision.DiskSHA256, err = readFileText(f)
+	if err != nil {
+		return DocumentSnapshot{Target: target}, mapOSErrno(err)
+	}
+	snap.Size = snap.Text.Size()
+	return snap, pythonruntime.ErrnoSuccess
 }
 
 func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime time.Time) {
@@ -292,7 +300,8 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 	return DocumentSnapshot{
 		Target:     resolved,
 		Revision:   rev,
-		Bytes:      append([]byte(nil), draft.Bytes...),
+		Size:       int64(len(draft.Bytes)),
+		Text:       memoryText(bytes.Clone(draft.Bytes)),
 		Mode:       mode,
 		AccessTime: atime,
 		ModTime:    mtime,
@@ -330,7 +339,7 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 			Inode:      ino,
 		}, pythonruntime.ErrnoSuccess
 	}
-	return s.ReadDocument(ctx, target)
+	return s.lookAt(ctx, target, false)
 }
 
 func (s *HostDocumentStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {

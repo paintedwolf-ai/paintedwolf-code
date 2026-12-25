@@ -675,6 +675,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:       memDoc,
 		Now:            s.clock.Now,
 	})
+	defer overlay.Close()
 	settlements := s.settlements()
 	// The program must see what an earlier one of its chat decided.
 	if err := settlements.Resume(ctx, req.SessionID); err != nil {

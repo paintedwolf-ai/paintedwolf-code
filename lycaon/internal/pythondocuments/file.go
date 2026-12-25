@@ -1,6 +1,7 @@
 package pythondocuments
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"math"
@@ -20,8 +21,7 @@ type overlayFile struct {
 	readOpID         string
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
-	readSnapshot     []byte
-	hasReadSnapshot  bool
+	readText         *Text // what the file held when it was opened only for reading
 
 	mu     sync.Mutex
 	offset int64
@@ -42,11 +42,28 @@ func (f *overlayFile) canWrite() bool {
 	return f.flags&(pythonruntime.OpenWrite|pythonruntime.OpenAppend) != 0
 }
 
-func (f *overlayFile) readableDataLocked() []byte {
-	if f.hasReadSnapshot {
-		return f.readSnapshot
+func (f *overlayFile) textLocked() *Text {
+	if f.readText != nil {
+		return f.readText
 	}
-	return f.node.data
+	return f.node.text
+}
+
+func (f *overlayFile) sizeLocked() int64 {
+	if text := f.textLocked(); text != nil {
+		return text.Size()
+	}
+	return int64(len(f.node.data))
+}
+
+// Unloaded is how much text the next write brings into memory.
+func (f *overlayFile) Unloaded() int64 {
+	f.node.mu.Lock()
+	defer f.node.mu.Unlock()
+	if f.node.text == nil || !f.canWrite() {
+		return 0
+	}
+	return f.node.text.Size()
 }
 
 func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
@@ -60,13 +77,20 @@ func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoEISDIR
 	}
-	data := f.readableDataLocked()
-	if f.offset >= int64(len(data)) {
+	if f.offset >= f.sizeLocked() {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoSuccess
 	}
-	start := f.offset
-	n := copy(p, data[f.offset:])
+	start, n := f.offset, 0
+	if text := f.textLocked(); text != nil {
+		var err error
+		if n, err = text.ReadAt(p, start); err != nil && !errors.Is(err, io.EOF) {
+			f.node.mu.Unlock()
+			return 0, pythonruntime.ErrnoEIO
+		}
+	} else {
+		n = copy(p, f.node.data[start:])
+	}
 	f.offset += int64(n)
 	f.node.mu.Unlock()
 
@@ -90,6 +114,10 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoEISDIR
 	}
+	if errno := f.node.load(); errno != pythonruntime.ErrnoSuccess {
+		f.node.mu.Unlock()
+		return 0, errno
+	}
 	if f.flags&pythonruntime.OpenAppend != 0 {
 		f.offset = int64(len(f.node.data))
 	}
@@ -98,12 +126,6 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 		grown := make([]byte, end)
 		copy(grown, f.node.data)
 		f.node.data = grown
-		f.node.dataShared = false
-	} else if f.node.dataShared {
-		detached := make([]byte, len(f.node.data))
-		copy(detached, f.node.data)
-		f.node.data = detached
-		f.node.dataShared = false
 	}
 	n := copy(f.node.data[f.offset:], p)
 	f.offset += int64(n)
@@ -142,7 +164,7 @@ func (f *overlayFile) SeekGuest(offset int64, whence int) (int64, pythonruntime.
 		base = f.offset
 	case io.SeekEnd:
 		f.node.mu.Lock()
-		base = int64(len(f.readableDataLocked()))
+		base = f.sizeLocked()
 		f.node.mu.Unlock()
 	default:
 		return 0, pythonruntime.ErrnoEINVAL
@@ -172,15 +194,17 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 		f.node.mu.Unlock()
 		return pythonruntime.ErrnoEISDIR
 	}
+	if errno := f.node.load(); errno != pythonruntime.ErrnoSuccess {
+		f.node.mu.Unlock()
+		return errno
+	}
 	curLen := int64(len(f.node.data))
 	if size < curLen {
 		f.node.data = append([]byte(nil), f.node.data[:size]...)
-		f.node.dataShared = false
 	} else if size > curLen {
 		grown := make([]byte, size)
 		copy(grown, f.node.data)
 		f.node.data = grown
-		f.node.dataShared = false
 	}
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()
@@ -210,7 +234,7 @@ func (f *overlayFile) Sync() pythonruntime.Errno {
 	}
 	f.node.mu.Lock()
 	target := f.node.target
-	size := int64(len(f.node.data))
+	size := f.node.size()
 	f.node.mu.Unlock()
 
 	if target.Namespace == pythonruntime.NamespaceWorkspace {
@@ -241,7 +265,7 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 
 	f.node.mu.Lock()
 	target := f.node.target
-	size := int64(len(f.node.data))
+	size := f.node.size()
 	f.node.mu.Unlock()
 
 	if target.Namespace == pythonruntime.NamespaceWorkspace {
@@ -254,6 +278,7 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 				ro.openReadHandles--
 				if ro.openReadHandles <= 0 {
 					delete(f.adapter.readObjects, k)
+					f.adapter.closeTextLocked(ro.text)
 				}
 			}
 		}

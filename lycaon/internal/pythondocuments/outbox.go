@@ -409,7 +409,8 @@ func PublishStagedMutation(ctx context.Context, store DocumentStore, overlay *Ov
 }
 
 func checkTargetRevision(ctx context.Context, store DocumentStore, target pythonruntime.CanonicalTarget, base DocumentRevision, heldMetadata bool) error {
-	snap, errno := store.StatDocument(ctx, target)
+	snap, errno := store.ReadDocument(ctx, target)
+	_ = snap.Text.Close()
 	var actual DocumentRevision
 	switch errno {
 	case 0:
@@ -417,7 +418,7 @@ func checkTargetRevision(ctx context.Context, store DocumentStore, target python
 	case pythonruntime.ErrnoENOENT:
 		actual = absentDocumentRevision(target)
 	default:
-		return errors.New("preflight stat failed")
+		return errors.New("preflight read failed")
 	}
 	expected, found := base.Identity(), actual.Identity()
 	matches := base.Matches(actual)
