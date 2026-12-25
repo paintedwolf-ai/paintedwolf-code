@@ -347,7 +347,6 @@ func placementPreparation(decision workerplacement.Decision) Preparation {
 	return out
 }
 
-
 // BranchName is the name a branch's recovery records, view and retention go by: its folder's name.
 // That is the job's id, or the lane's name when the folder outlives the jobs that ran in it.
 func BranchName(branchRoot string) string {

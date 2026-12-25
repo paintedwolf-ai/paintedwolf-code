@@ -355,9 +355,12 @@ func (m *Manager) BranchUsable(root string) (bool, error) {
 // caller's other rebuild source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
 	name := BranchName(root)
-	if complete, err := branchTreeComplete(root); err != nil {
+	complete, completeErr := branchTreeComplete(root)
+	present, err := BranchTreePresent(root)
+	if err := errors.Join(completeErr, err); err != nil {
 		return false, err
-	} else if complete {
+	}
+	if complete && !present {
 		// Startup could not settle a view whose volume was absent.
 		if err := m.SettleBranchRuntime(ctx, root); err != nil {
 			return false, err
