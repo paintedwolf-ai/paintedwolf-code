@@ -106,10 +106,10 @@ func (q *sweepQueue) raiseBase(root string, base uint64) uint64 {
 	return base
 }
 
-// SweepSessionTree re-screens transcript rows and their search index.
-// Other durable surfaces retain their write-time screening.
+// SweepSessionTree re-screens a tree's messages, its recorded results and the
+// search index of both. Other stored copies keep their write-time screening.
 func (m *Service) SweepSessionTree(ctx context.Context, rootSessionID string, evidenceRevision uint64) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || m.redactMessageForStorage == nil || rootSessionID == "" {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.results == nil || m.turnStore == nil || m.people == nil) || m.redactMessageForStorage == nil || rootSessionID == "" {
 		return
 	}
 	if !m.secretSweeps.claim(rootSessionID, evidenceRevision) {
@@ -174,13 +174,9 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 	}
 }
 
-// sweepSession rescreens one session's stale rows, returning the rewrite count.
+// sweepSession rescreens one session's results and stale messages, returning
+// the rewrite count.
 func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID string, generation uint64) (int, error) {
-
-	stale, err := m.transcriptStore.MessageIDsBelowScreenGeneration(ctx, sessionID, generation)
-	if err != nil || len(stale) == 0 {
-		return 0, err
-	}
 	ctx = m.SecretContext(ctx, sessionID)
 	if m.sweepEvidence != nil {
 		projectID := secretmatch.AskAttributionFrom(ctx).ProjectID
@@ -191,6 +187,18 @@ func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID str
 		} else {
 			ctx = secretmatch.WithScreeningValues(ctx, values)
 		}
+	}
+	// Results carry no stamp: every pass screens them all, so a stamped message
+	// never hides an unscreened result.
+	results, resultErr := m.results.RescreenEvidence(ctx, sessionID)
+	messages, messageErr := m.sweepMessages(ctx, sessionID, generation)
+	return results + messages, errors.Join(resultErr, messageErr)
+}
+
+func (m *Service) sweepMessages(ctx context.Context, sessionID string, generation uint64) (int, error) {
+	stale, err := m.transcriptStore.MessageIDsBelowScreenGeneration(ctx, sessionID, generation)
+	if err != nil || len(stale) == 0 {
+		return 0, err
 	}
 	staleIDs := make(map[string]struct{}, len(stale))
 	for _, id := range stale {
