@@ -119,7 +119,8 @@ func (m *Service) EvaluateTransition(ctx context.Context, run *api.WorkflowRun, 
 	}
 	way := resolveWay(manifest, run, request)
 	evaluation.manifest, evaluation.vars, evaluation.way = manifest, vars, way
-	checks := append(evaluation.Checks, metCheck(CheckManifest, manifestSubject))
+	checks := evaluation.Checks
+	checks = append(checks, metCheck(CheckManifest, manifestSubject))
 	checks = append(checks, way.checks(request)...)
 	if way.found {
 		checks = append(checks, m.askPhaseCheck(ctx, run, manifest, way, request.AskRound))

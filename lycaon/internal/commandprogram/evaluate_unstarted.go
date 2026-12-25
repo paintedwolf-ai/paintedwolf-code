@@ -87,7 +87,8 @@ func (f *frame) arrive(ctx context.Context, s commandsurface.Statement) (*statem
 	if !f.io.settled() {
 		return start, nil
 	}
-	return start, start.begin(ctx)
+	err := start.begin(ctx)
+	return start, err
 }
 
 // begin records the statement and those around it, once for their run however

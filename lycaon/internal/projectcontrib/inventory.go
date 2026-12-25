@@ -203,7 +203,7 @@ func (i *Inventory) join(ctx context.Context, root string, maxAge time.Duration)
 		if entry.flight == nil {
 			entry.flight = &inventoryFlight{done: make(chan struct{})}
 			flight := entry.flight
-			i.refreshes.Go(func() { i.refresh(root, entry, flight) }) //nolint:contextcheck // Independently cancelable readers share it; inventory shutdown cancels it.
+			i.refreshes.Go(func() { i.refresh(root, entry, flight) }) // Independently cancelable readers share it; inventory shutdown cancels it.
 		}
 		return entry.flight, nil, nil
 	}
