@@ -20,7 +20,7 @@ import (
 // SQLite rolls the copy back with the user's effects, including savepoints.
 func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 	generation := w.Generation + 1
-	if _, err := s.c.ExecContext(ctx, "SAVEPOINT howl_capture"); err != nil {
+	if err := sqlconn.Change(ctx, s.c, "SAVEPOINT howl_capture"); err != nil {
 		return err
 	}
 	if err := s.clearCheckpoints(ctx, generation); err != nil {
@@ -49,12 +49,11 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 	}
 	if copies == 0 {
 		// Nothing saved is lost, so the previous undo stays.
-		if _, err := s.c.ExecContext(ctx, "ROLLBACK TO howl_capture"); err != nil {
+		if err := sqlconn.Change(ctx, s.c, "ROLLBACK TO howl_capture"); err != nil {
 			return err
 		}
 	}
-	_, err := s.c.ExecContext(ctx, "RELEASE howl_capture")
-	return err
+	return sqlconn.Change(ctx, s.c, "RELEASE howl_capture")
 }
 
 // Restore is host-only. The approval binds both the current destination
