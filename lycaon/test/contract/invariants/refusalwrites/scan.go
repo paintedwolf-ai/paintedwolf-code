@@ -142,7 +142,9 @@ func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []ssa.V
 		callees, given := t.callees(common)
 		for _, callee := range callees {
 			for index := range written[callee] {
-				out = append(out, given[index])
+				if index >= 0 && index < len(given) {
+					out = append(out, given[index])
+				}
 			}
 		}
 		return out
@@ -170,13 +172,13 @@ func (t *tracer) parameterWriters(functions []*ssa.Function) writers {
 				for _, instr := range block.Instrs {
 					for _, target := range t.containerWrites(instr, out) {
 						for o := range t.ask(target, container, instr) {
-							if o.kind != param || o.aspect != container || o.shallow || out[fn][o.index] {
+							if o.kind != param || o.aspect != container || o.shallow || o.owner == nil || o.index < 0 || o.index >= len(o.owner.Params) || out[o.owner][o.index] {
 								continue
 							}
-							if out[fn] == nil {
-								out[fn] = map[int]bool{}
+							if out[o.owner] == nil {
+								out[o.owner] = map[int]bool{}
 							}
-							out[fn][o.index], changed = true, true
+							out[o.owner][o.index], changed = true, true
 						}
 					}
 				}

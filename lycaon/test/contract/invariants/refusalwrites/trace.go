@@ -38,6 +38,7 @@ const (
 type origin struct {
 	kind   kind
 	aspect aspect
+	owner  *ssa.Function
 	index  int
 	why    string
 	// shallow reports that the outer container was copied here (such as with
@@ -266,7 +267,7 @@ func (t *tracer) initial(v ssa.Value, a aspect, at ssa.Instruction, seen map[vis
 	case *ssa.Const, *ssa.Function, *ssa.MakeClosure, *ssa.Builtin:
 		return origins{}
 	case *ssa.Parameter:
-		return one(origin{kind: param, aspect: a, index: slices.Index(v.Parent().Params, v)})
+		return one(origin{kind: param, aspect: a, owner: v.Parent(), index: slices.Index(v.Parent().Params, v)})
 	case *ssa.Alloc:
 		return t.allocated(v, a, seen)
 	case *ssa.FieldAddr:
@@ -596,7 +597,7 @@ func (t *tracer) result(call *ssa.Call, index int, a aspect, seen map[visit]bool
 	}
 	out := origins{}
 	for o := range t.summary(question{fn, index, a}) {
-		if o.kind == param {
+		if o.kind == param && o.owner == fn && o.index >= 0 && o.index < len(common.Args) {
 			for sub := range t.trace(common.Args[o.index], o.aspect, call, seen) {
 				if o.shallow {
 					switch {
@@ -632,7 +633,7 @@ func (t *tracer) standard(call *ssa.Call, a aspect, seen map[visit]bool) origins
 			for o := range t.trace(common.Args[0], container, call, seen) {
 				switch {
 				case o.kind == param && o.aspect == container:
-					out[origin{kind: param, aspect: container, index: o.index, shallow: true}] = true
+					out[origin{kind: param, aspect: container, owner: o.owner, index: o.index, shallow: true}] = true
 				case o.isViolation() || (o.kind == made && o.shallow):
 					out[origin{kind: made, shallow: true}] = true
 				default:
