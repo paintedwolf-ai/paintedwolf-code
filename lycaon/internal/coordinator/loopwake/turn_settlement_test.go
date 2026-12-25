@@ -604,7 +604,15 @@ func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 // with zero sessions.worker_generation and no armed wait lease.
 func TestRestartRecoveryFromUnaccountedResult(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-restart-owed")
-	h.settledWorker("job-7")
+	_, err := h.db.ExecContext(t.Context(), `
+		INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES('job-7', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+		h.projectID, h.sessionID)
+	testutil.FailErr(t, "seed worker_jobs", err)
+	_, err = h.db.ExecContext(t.Context(), `
+		INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+		VALUES('res-7', 'job-7', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+	testutil.FailErr(t, "seed worker_results", err)
 
 	fresh := NewLoopEngine()
 	fresh.Subscriptions.SetWaitStore(h.awaitDB)
@@ -645,7 +653,15 @@ func TestRestartRecoveryFromUnaccountedResult(t *testing.T) {
 func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 	t.Run("transient read failure retries and wakes on recovery", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-restart-retry")
-		h.settledWorker("job-r1")
+		_, err := h.db.ExecContext(t.Context(), `
+			INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES('job-r1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+			h.projectID, h.sessionID)
+		testutil.FailErr(t, "seed worker_jobs", err)
+		_, err = h.db.ExecContext(t.Context(), `
+			INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+			VALUES('res-r1', 'job-r1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+		testutil.FailErr(t, "seed worker_results", err)
 
 		fresh := NewLoopEngine()
 		fresh.Subscriptions.SetWaitStore(h.awaitDB)
@@ -690,7 +706,15 @@ func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 	for _, mode := range []string{"durably_stopped", "superseded_closed_batch"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newWholeSetHarness(t, "sess-restart-"+mode)
-			h.settledWorker("job-s1")
+			_, err := h.db.ExecContext(t.Context(), `
+				INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+				VALUES('job-s1', ?, ?, 'repo-researcher', 'complete', 'p', 'b', '2026-12-12T20:48:00Z')`,
+				h.projectID, h.sessionID)
+			testutil.FailErr(t, "seed worker_jobs", err)
+			_, err = h.db.ExecContext(t.Context(), `
+				INSERT INTO worker_results(id, worker_job_id, status, result_json, created_at)
+				VALUES('res-s1', 'job-s1', 'complete', '{}', '2026-12-12T20:48:01Z')`)
+			testutil.FailErr(t, "seed worker_results", err)
 
 			fresh := NewLoopEngine()
 			fresh.Subscriptions.SetWaitStore(h.awaitDB)

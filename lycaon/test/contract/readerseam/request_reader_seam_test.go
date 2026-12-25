@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -265,7 +264,8 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 	contractcheck.FailErr(t, "worker defaults", worker.ApplyEnqueueDefaults(
 		&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig(),
 	))
-	workerseed.Send(t, h.DB, h.Workers.Queue, task)
+	_, err = h.Workers.Queue.Enqueue(ctx, task)
+	contractcheck.FailErr(t, "enqueue worker", err)
 	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 		ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "reader-seam",
 	})

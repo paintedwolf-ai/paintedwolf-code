@@ -41,17 +41,17 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", project)
-	testdbseed.InsertSession(t, sqlDB, "parent", testdbseed.DefaultProjectID)
 	dataDir := testbaseline.DataDir(t, sqlDB)
 	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	qServices := NewSQLServices(sqlDB, 4)
 	q := qServices.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(mgr)
-	id := sendWorker(t, q, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
+	id, err := q.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "edit", Brief: "edit",
 	})
+	testutil.FailErr(t, "enqueue", err)
 	claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim", err)
 	claimed, err = q.Branches.ClaimWorkerBranch(ctx, claimed.ID)
@@ -72,7 +72,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 		t.Fatalf("changes = %v", changed)
 	}
 	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
-	out, err := svc.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{})
+	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if out.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %q conflicts=%+v", out.Status, out.Conflicts)

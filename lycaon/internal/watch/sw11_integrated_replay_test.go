@@ -23,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir string) (trunk Authority, decisions *sessiondecisions.SQL, chatID string) {
+func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir string) (Authority, *sessiondecisions.SQL) {
 	t.Helper()
 	testutil.FailErr(t, "seed trunk generated.js", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("v0\n"), 0o644))
 	testutil.FailErr(t, "seed overlay generated.js", os.WriteFile(filepath.Join(overlayDir, "generated.js"), []byte("v0\n"), 0o644))
@@ -42,7 +42,12 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 		After:          []byte("v0\n"),
 	}))
 
-	workerChat := runWorker(t, store.db, "session-1", "job-sw11")
+	testdbseed.InsertSession(t, store.db, "worker-child-sw11", testdbseed.DefaultProjectID)
+	_, err := store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-sw11', ?, 'session-1', 'worker-child-sw11', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed worker job", err)
 
 	decStore := sessiondecisions.NewSQL(store.db)
 	decStore.SetWatchHooks(
@@ -57,14 +62,14 @@ func seedSW11WorkspaceAndWorker(t *testing.T, store *Store, trunkDir, overlayDir
 		ProjectDir: trunkDir,
 		Roots:      []WatchRootGrant{{Label: "app", RootID: rootID, Path: trunkDir}},
 	}
-	return trunkAuth, decStore, workerChat
+	return trunkAuth, decStore
 }
 
 func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	store, clock, database, owner := openTestWatchStore(t)
 	trunkDir := t.TempDir()
 	overlayDir := t.TempDir()
-	trunkAuth, decStore, workerChat := seedSW11WorkspaceAndWorker(t, store, trunkDir, overlayDir)
+	trunkAuth, decStore := seedSW11WorkspaceAndWorker(t, store, trunkDir, overlayDir)
 
 	buildWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:                owner,
@@ -99,7 +104,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	testutil.FailErr(t, "write trunk v1", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("bundle-v1\n"), 0o644))
 	testutil.FailErr(t, "notify trunk v1", store.NotifyWorkspaceChange(t.Context(), testdbseed.DefaultProjectID, trunkDir))
 	testutil.FailErr(t, "open worker decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: workerChat,
+		ChildSessionID: "worker-child-sw11",
 		WorkerID:       "job-sw11",
 		Question:       "Approve schema v2?",
 		Options:        []string{"yes", "no"},

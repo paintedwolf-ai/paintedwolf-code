@@ -15,7 +15,7 @@ import (
 // delivered on its own.
 func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	f := newFixture(t)
-	w, child := f.send(t, "fixer", "job-1")
+	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
 	total := workerrecords.MaxPageMessages + 6
 	for i := range total {
 		_, err := f.store.AppendMessage(t.Context(), f.coord, op("in-"+strconv.Itoa(i)), w.WorkerID, workerrecords.MessageSpec{Body: "instruction " + strconv.Itoa(i)})
@@ -61,7 +61,7 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 
 	coordPage, err := f.store.OpenPageBounded(t.Context(), f.coord, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "coordinator page", err)
-	if len(coordPage.Messages) != 1 || !coordPage.Messages[0].NeedsReply || coordPage.Messages[0].RoundOrdinal != 1 || coordPage.Messages[0].SenderID != child.SessionID {
+	if len(coordPage.Messages) != 1 || !coordPage.Messages[0].NeedsReply || coordPage.Messages[0].RoundOrdinal != 1 || coordPage.Messages[0].SenderID != "child-1" {
 		t.Fatalf("coordinator page = %+v", coordPage.Messages)
 	}
 	// A coordinator's compaction does not replay what it was already shown.
@@ -89,55 +89,54 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 
 func TestDispositionsSeparateAccountingFromChanges(t *testing.T) {
 	f := newFixture(t)
-	w, _ := f.send(t, "fixer", "job-1")
-	result := f.finish(t, "job-1")
-	f.send(t, "other", "job-other")
-	f.finish(t, "job-other")
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.insertResult(t, "result-1", "job-1")
+	f.insertJob(t, "job-other", coordSession, "", "complete")
 	f.insertLanded(t, "landed-other", "job-other")
 	f.insertLanded(t, "landed-1", "job-1")
 
-	ref, err := f.store.Result(t.Context(), f.coord, result)
+	ref, err := f.store.Result(t.Context(), f.coord, "result-1")
 	testutil.FailErr(t, "resolve result", err)
 	if ref.WorkerID != w.WorkerID || ref.JobID != "job-1" || ref.LandedChangeID != "landed-1" {
 		t.Fatalf("result ref = %+v", ref)
 	}
-	_, err = f.store.Result(t.Context(), f.other, result)
+	_, err = f.store.Result(t.Context(), f.other, "result-1")
 	wantErr(t, "another session's result", err, workerrecords.ErrResultNotFound)
 
-	d, err := f.store.AccountResult(t.Context(), f.coord, op("account"), result)
+	d, err := f.store.AccountResult(t.Context(), f.coord, op("account"), "result-1")
 	testutil.FailErr(t, "account", err)
 	if d.AccountedAt == "" || d.ChangeState != "" || d.WorkerID != w.WorkerID {
 		t.Fatalf("accounting landed something: %+v", d)
 	}
-	_, err = f.store.AccountResult(t.Context(), f.coord, op("account-2"), result)
+	_, err = f.store.AccountResult(t.Context(), f.coord, op("account-2"), "result-1")
 	wantErr(t, "second accounting", err, workerrecords.ErrAlreadyAccounted)
 
-	d, err = f.store.SetChange(t.Context(), f.coord, op("shelve"), result, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "waiting on a deploy"})
+	d, err = f.store.SetChange(t.Context(), f.coord, op("shelve"), "result-1", workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "waiting on a deploy"})
 	testutil.FailErr(t, "shelve", err)
 	if d.AccountedAt == "" || d.ChangeState != workerrecords.ChangeShelved {
 		t.Fatalf("shelving changed accounting: %+v", d)
 	}
-	_, err = f.store.SetChange(t.Context(), f.coord, op("land-wrong"), result, workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-other"})
+	_, err = f.store.SetChange(t.Context(), f.coord, op("land-wrong"), "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-other"})
 	wantErr(t, "another job's receipt", err, workerrecords.ErrInvalidDisposition)
-	d, err = f.store.SetChange(t.Context(), f.coord, op("land"), result, workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-1"})
+	d, err = f.store.SetChange(t.Context(), f.coord, op("land"), "result-1", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-1"})
 	testutil.FailErr(t, "land shelved changes", err)
 	if d.ChangeState != workerrecords.ChangeLanded || d.LandedChangeID != "landed-1" || d.ShelveReason != "" {
 		t.Fatalf("landed = %+v", d)
 	}
 	listed, err := f.store.Dispositions(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "list dispositions", err)
-	if len(listed) != 1 || listed[0].ResultID != result || listed[0].ChangeState != workerrecords.ChangeLanded || listed[0].LandedChangeID != "landed-1" {
+	if len(listed) != 1 || listed[0].ResultID != "result-1" || listed[0].ChangeState != workerrecords.ChangeLanded || listed[0].LandedChangeID != "landed-1" {
 		t.Fatalf("dispositions = %+v", listed)
 	}
 	_, err = f.store.Dispositions(t.Context(), f.other, w.WorkerID)
 	wantErr(t, "another session's dispositions", err, workerrecords.ErrWorkerNotFound)
-	_, err = f.store.SetChange(t.Context(), f.coord, op("reject"), result, workerrecords.Change{State: workerrecords.ChangeRejected})
+	_, err = f.store.SetChange(t.Context(), f.coord, op("reject"), "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	wantErr(t, "reject after landing", err, workerrecords.ErrDispositionFinal)
-	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_result_dispositions SET change_state = 'rejected', landed_change_id = NULL WHERE result_id = ?`, result)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_result_dispositions SET change_state = 'rejected', landed_change_id = NULL WHERE result_id = 'result-1'`)
 	if err == nil {
 		t.Fatal("landed disposition rewritten")
 	}
-	_, err = f.store.SetChange(t.Context(), f.coord, op("bad"), result, workerrecords.Change{State: workerrecords.ChangeShelved})
+	_, err = f.store.SetChange(t.Context(), f.coord, op("bad"), "result-1", workerrecords.Change{State: workerrecords.ChangeShelved})
 	wantErr(t, "shelving without a reason", err, workerrecords.ErrInvalidDisposition)
 }
 
@@ -145,7 +144,7 @@ func TestDispositionsSeparateAccountingFromChanges(t *testing.T) {
 // itself, a missing name and a cycle are refused.
 func TestPlannedPrerequisitesResolveAndRefuse(t *testing.T) {
 	f := newFixture(t)
-	producer, _ := f.send(t, "producer", "job-p")
+	producer, _ := f.workerWithRound(t, "producer", "child-p", "job-p")
 	consumer := f.createWorker(t, "create-consumer", workerrecords.WorkerSpec{Name: "consumer"})
 	third := f.createWorker(t, "create-third", workerrecords.WorkerSpec{Name: "third"})
 	spec := func(name string) workerrecords.WorkerSpec {
@@ -173,9 +172,9 @@ func TestPlannedPrerequisitesResolveAndRefuse(t *testing.T) {
 
 func TestPreparationsAppendInOrder(t *testing.T) {
 	f := newFixture(t)
-	w, _ := f.send(t, "fixer", "job-1")
-	result := f.finish(t, "job-1")
-	p1, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-1"), w.WorkerID, workerrecords.Preparation{SourceResultID: result, PreparationRef: "prep-1", BindingGeneration: 2})
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.insertResult(t, "result-1", "job-1")
+	p1, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-1"), w.WorkerID, workerrecords.Preparation{SourceResultID: "result-1", PreparationRef: "prep-1", BindingGeneration: 2})
 	testutil.FailErr(t, "record", err)
 	p2, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-2"), w.WorkerID, workerrecords.Preparation{PreparationRef: "prep-2", BindingGeneration: 3})
 	testutil.FailErr(t, "record second", err)
@@ -232,9 +231,9 @@ func TestWorkersListInCreationOrder(t *testing.T) {
 // and closed workers' lanes are not listed.
 func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	f := newFixture(t)
-	open, _ := f.send(t, "open", "job-1")
-	closed, _ := f.send(t, "closed", "job-2")
-	f.finish(t, "job-2")
+	open, _ := f.workerWithRound(t, "open", "child-1", "job-1")
+	closed, _ := f.workerWithRound(t, "closed", "child-2", "job-2")
+	f.settle(t, "job-2", "")
 	for i, ref := range []string{"/lanes/open.1", "/lanes/open.2"} {
 		_, err := f.store.RecordPreparation(t.Context(), f.coord, op("prep-open-"+strconv.Itoa(i)), open.WorkerID, workerrecords.Preparation{PreparationRef: ref, BindingGeneration: int64(i + 1)})
 		testutil.FailErr(t, "record open lane", err)
@@ -261,7 +260,7 @@ func TestDiscardRemovesOnlyARoundlessWorker(t *testing.T) {
 	if again.WorkerID == created.WorkerID {
 		t.Fatal("the create receipt survived the discard")
 	}
-	ran, _ := f.send(t, "fixer", "job-1")
+	ran, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
 	err := f.store.Discard(t.Context(), f.coord, op("create-fixer"), ran.WorkerID)
 	wantErr(t, "discard a worker that ran", err, workerrecords.ErrRoundUnsettled)
 }

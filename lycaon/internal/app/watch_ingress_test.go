@@ -22,8 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -167,17 +165,13 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchIngressProbe) {
 	t.Helper()
 	ctx := t.Context()
-	const job, failing = "watch-ingress-job", "watch-ingress-failing-job"
-	workers := worker.NewSQLServices(built.DB, 0).Queue
-	start := func(id string) *api.WorkerTask {
-		workerseed.Send(t, built.DB, workers, api.WorkerTask{
-			ID: id, ParentSessionID: probe.owner.SessionID, AgentType: "implementer", Prompt: "work", Brief: "work",
-			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
-		})
-		return workerseed.Claim(t, workers, id)
-	}
-	running := start(job)
-	child := workerseed.OpenChat(t, built.DB, workers, job).ID
+	const child, job = "watch-ingress-child", "watch-ingress-job"
+	testdbseed.InsertChildSession(t, built.DB, child, probe.owner.SessionID)
+	_, err := built.DB.ExecContext(ctx, `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
+		job, probe.owner.ProjectID, probe.owner.SessionID, child)
+	testutil.FailErr(t, "seed running worker", err)
 	receipt := probe.register(t, awaitstore.Condition{Kind: "worker_decision_needed"}, watch.Authority{})
 	testutil.FailErr(t, "publish worker decision", built.Sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
@@ -224,18 +218,20 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 
 	idle := probe.register(t, awaitstore.Condition{Kind: "all_workers_idle"}, watch.Authority{})
 	overlay := probe.register(t, awaitstore.Condition{Kind: "overlay_promote_pending"}, watch.Authority{})
-	_, err = built.DB.ExecContext(ctx, "UPDATE worker_jobs SET workspace_relpath = ? WHERE id = ?", enginepaths.WorkerBranchesDirName+"/"+job, job)
-	testutil.FailErr(t, "bind worker branch", err)
-	workerseed.FinishWithChanges(t, built.DB, running, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, "watch-ingress-checkpoint")
+	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs
+		SET status = 'complete', merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
+		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
+	testutil.FailErr(t, "publish worker outcome state", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
 	built.Sessions.Manager.Coordinator.Workers.Terminal(ctx, probe.owner.SessionID, job)
 	probe.expectMatch(t, idle, "all_workers_idle")
 	probe.expectMatch(t, overlay, "overlay_promote_pending")
 
-	workerseed.Reach(t, built.DB, workers, start(failing), api.WorkerStatusFailed)
+	_, err = built.DB.ExecContext(ctx, "UPDATE worker_jobs SET status = 'failed', merge_status = NULL WHERE id = ?", job)
+	testutil.FailErr(t, "seed retained worker failure", err)
 	failure, err := probe.store.Register(ctx, watch.RegisterRequest{
 		Owner: probe.owner, InvocationID: "ingress-retained-worker-failure",
-		Conditions: []awaitstore.Condition{{Kind: "worker_failed", Handles: []string{failing}}},
+		Conditions: []awaitstore.Condition{{Kind: "worker_failed", Handles: []string{job}}},
 	})
 	testutil.FailErr(t, "register against retained failure", err)
 	probe.expectMatch(t, failure, "worker_failed")

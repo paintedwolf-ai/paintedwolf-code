@@ -28,8 +28,12 @@ import (
 
 func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) {
 	store, clock, database, owner := openTestWatchStore(t)
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	child := runWorker(t, database, "session-1", "job-1")
+	testdbseed.InsertSession(t, database, "worker-child-1", testdbseed.DefaultProjectID)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-1', ?, 'session-1', 'worker-child-1', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed worker job", err)
 
 	decStore := sessiondecisions.NewSQL(database)
 	decStore.SetWatchHooks(
@@ -43,7 +47,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	store.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error) {
 		var snap WorkerWatchStateSnapshot
 		if sessionID == "session-1" {
-			if dec, ok, dErr := decStore.Get(ctx, child); dErr == nil && ok {
+			if dec, ok, dErr := decStore.Get(ctx, "worker-child-1"); dErr == nil && ok {
 				snap.OpenDecisions = append(snap.OpenDecisions, OpenWorkerDecisionFact{
 					WorkerHandle: "fixer",
 					JobID:        "job-1",
@@ -56,7 +60,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 
 	// 1. Open a decision before watch registration: initial registration qualifies without clearing the decision.
 	openReq := api.WorkerDecisionRequest{
-		ChildSessionID: child,
+		ChildSessionID: "worker-child-1",
 		WorkerID:       "job-1",
 		Question:       "Use strict or lenient parser?",
 		Options:        []string{"strict", "lenient"},
@@ -72,7 +76,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	if decWatch.PendingMatches != 1 {
 		t.Fatalf("expected initial open decision to qualify, got %+v", decWatch)
 	}
-	if _, stillOpen, gErr := decStore.Get(t.Context(), child); gErr != nil || !stillOpen {
+	if _, stillOpen, gErr := decStore.Get(t.Context(), "worker-child-1"); gErr != nil || !stillOpen {
 		t.Fatalf("observing decision cleared or answered it: open=%v err=%v", stillOpen, gErr)
 	}
 
@@ -90,7 +94,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 	testutil.FailErr(t, "commit decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch1.DeliveryID))
 
-	testutil.FailErr(t, "clear decision", decStore.Clear(t.Context(), child))
+	testutil.FailErr(t, "clear decision", decStore.Clear(t.Context(), "worker-child-1"))
 	view, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect decision watch", err)
 	if view.DecisionStatus["fixer"] != "closed" {
@@ -99,7 +103,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 
 	// Second decision followed by closure surfaces closed status in the next collected batch.
 	testutil.FailErr(t, "put second decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: child,
+		ChildSessionID: "worker-child-1",
 		WorkerID:       "job-1",
 		Question:       "Retry with fallback?",
 		Options:        []string{"yes", "no"},
@@ -468,9 +472,13 @@ func TestSW06SamplerFairRoundRobinAndOwnerTeardown(t *testing.T) {
 	store, clock, database, _ := openTestWatchStore(t)
 
 	// Worker-owned port_ready watch + RetireOwner teardown + fair round-robin contention across 6 TCP targets.
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	child := runWorker(t, database, "session-1", "job-retire")
-	jobOwner := JobOwner(child, "job-retire")
+	testdbseed.InsertSession(t, database, "worker-sess-2", testdbseed.DefaultProjectID)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-retire', ?, 'session-1', 'worker-sess-2', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed job-retire", err)
+	jobOwner := JobOwner("worker-sess-2", "job-retire")
 	jobOwner.ProjectID = testdbseed.DefaultProjectID
 
 	var listeners []net.Listener

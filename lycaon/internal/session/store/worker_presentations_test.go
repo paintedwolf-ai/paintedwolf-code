@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerseed/workerport"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,10 +38,18 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			}
 			session := parent()
 			result := func(owner string) api.WorkerResultRef {
-				workers, ref := workerport.Workers(t), api.WorkerResultRef{JobID: uuid.NewString(), Attempt: 2}
-				workers.Send(t, st.core.db, api.WorkerTask{ID: ref.JobID, ParentSessionID: owner, AgentType: "researcher", Prompt: "read", Brief: "inspect"})
-				workers.Reach(t, st.core.db, workers.Claim(t, st.core.db, ref.JobID), api.WorkerStatusWaiting)
-				ref.ResultID = workers.Finish(t, st.core.db, workers.Resume(t, st.core.db, ref.JobID), api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+				ref := api.WorkerResultRef{JobID: uuid.NewString(), ResultID: uuid.NewString(), Attempt: 2}
+				exec(`INSERT INTO worker_jobs(id,project_id,parent_session_id,agent_type,status,prompt,brief,created_at)
+ VALUES(?,?,?,'researcher','complete','read','inspect',CURRENT_TIMESTAMP)`, ref.JobID, testdbseed.DefaultProjectID, owner)
+				for i, status := range []string{"suspended", "succeeded"} {
+					id := uuid.NewString()
+					exec(`INSERT INTO worker_attempts(id,worker_job_id,attempt,claim_token,status,started_at)
+ VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)`, id, ref.JobID, i+1, uuid.NewString(), status)
+					if i+1 == ref.Attempt {
+						exec(`INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at)
+ VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, ref.ResultID, ref.JobID, id)
+					}
+				}
 				return ref
 			}
 			own, omitted, foreign := result(session), result(session), result(parent())

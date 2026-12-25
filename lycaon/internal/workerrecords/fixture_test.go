@@ -11,19 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerseed"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type fixture struct {
-	db      *db.Store
-	store   *workerrecords.Store
-	queue   *worker.SQLQueue
-	started map[string]*api.WorkerTask
-	coord   workerrecords.Actor
-	other   workerrecords.Actor
+	db    *db.Store
+	store *workerrecords.Store
+	coord workerrecords.Actor
+	other workerrecords.Actor
 }
 
 const (
@@ -34,37 +29,15 @@ const (
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "workers.db")
-	testdbseed.InsertSessionWithRoot(t, sqlDB, coordSession, testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertSession(t, sqlDB, coordSession, testdbseed.DefaultProjectID)
 	insertSession(t, sqlDB, otherSession, "")
 	return &fixture{
-		db:      sqlDB,
-		store:   workerrecords.New(sqlDB),
-		queue:   worker.NewSQLServices(sqlDB, 100).Queue,
-		started: map[string]*api.WorkerTask{},
-		coord:   workerrecords.Actor{SessionID: coordSession, Role: workerrecords.RoleCoordinator, PrincipalID: coordSession},
-		other:   workerrecords.Actor{SessionID: otherSession, Role: workerrecords.RoleCoordinator, PrincipalID: otherSession},
+		db:    sqlDB,
+		store: workerrecords.New(sqlDB),
+		coord: workerrecords.Actor{SessionID: coordSession, Role: workerrecords.RoleCoordinator, PrincipalID: coordSession},
+		other: workerrecords.Actor{SessionID: otherSession, Role: workerrecords.RoleCoordinator, PrincipalID: otherSession},
 	}
 }
-
-// send records a worker, sends it its first round and starts it in its chat.
-func (f *fixture) send(t *testing.T, name, jobID string) (workerseed.Sent, workerrecords.Actor) {
-	t.Helper()
-	sent := workerseed.Send(t, f.db, f.queue, api.WorkerTask{
-		ID: jobID, WorkerName: name, ParentSessionID: coordSession, AgentType: "implementer", Prompt: "prompt", Brief: "brief",
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
-	})
-	f.started[jobID] = workerseed.Claim(t, f.queue, jobID)
-	child := workerseed.OpenChat(t, f.db, f.queue, jobID).ID
-	return sent, workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child}
-}
-
-// finish completes a started job and returns its result.
-func (f *fixture) finish(t *testing.T, jobID string) string {
-	t.Helper()
-	return workerseed.Finish(t, f.db, f.queue, f.started[jobID], completeResult).ResultID
-}
-
-var completeResult = api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}
 
 func stamp() string { return timelayout.Format(time.Now().UTC()) }
 
@@ -129,7 +102,7 @@ func (f *fixture) createWorker(t *testing.T, opID string, spec workerrecords.Wor
 	return receipt
 }
 
-// workerWithRound admits a round directly, for tests about admission.
+// workerWithRound creates a worker on child and admits a round on a fresh job.
 func (f *fixture) workerWithRound(t *testing.T, name, child, jobID string) (workerrecords.WorkerReceipt, workerrecords.Actor) {
 	t.Helper()
 	childActor := f.childActor(t, child)

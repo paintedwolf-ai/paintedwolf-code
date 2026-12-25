@@ -131,8 +131,8 @@ func TestHookCommitsWithStateOrNothing(t *testing.T) {
 
 func TestCrossSessionDenial(t *testing.T) {
 	f := newFixture(t)
-	w, child := f.send(t, "fixer", "job-1")
-	result := f.finish(t, "job-1")
+	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.insertResult(t, "result-1", "job-1")
 
 	_, err := f.store.Worker(t.Context(), f.other, w.WorkerID)
 	wantErr(t, "read", err, workerrecords.ErrWorkerNotFound)
@@ -140,7 +140,7 @@ func TestCrossSessionDenial(t *testing.T) {
 	wantErr(t, "resolve", err, workerrecords.ErrWorkerNotFound)
 	_, err = f.store.AppendMessage(t.Context(), f.other, op("x-msg"), w.WorkerID, workerrecords.MessageSpec{Body: "hi"})
 	wantErr(t, "message", err, workerrecords.ErrWorkerNotFound)
-	_, err = f.store.AccountResult(t.Context(), f.other, op("x-account"), result)
+	_, err = f.store.AccountResult(t.Context(), f.other, op("x-account"), "result-1")
 	wantErr(t, "account", err, workerrecords.ErrResultNotFound)
 	_, err = f.store.History(t.Context(), f.other, w.WorkerID, 0, 10)
 	wantErr(t, "history", err, workerrecords.ErrWorkerNotFound)
@@ -156,9 +156,9 @@ func TestCrossSessionDenial(t *testing.T) {
 	// The worker's own session may message its coordinator but not act for it.
 	_, err = f.store.AppendMessage(t.Context(), child, op("c-msg"), w.WorkerID, workerrecords.MessageSpec{Body: "note"})
 	testutil.FailErr(t, "worker message", err)
-	_, err = f.store.AccountResult(t.Context(), child, op("c-account"), result)
+	_, err = f.store.AccountResult(t.Context(), child, op("c-account"), "result-1")
 	wantErr(t, "worker accounting", err, workerrecords.ErrCoordinatorOnly)
-	_, err = f.store.SetChange(t.Context(), child, op("c-land"), result, workerrecords.Change{State: workerrecords.ChangeRejected})
+	_, err = f.store.SetChange(t.Context(), child, op("c-land"), "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	wantErr(t, "worker discarding", err, workerrecords.ErrCoordinatorOnly)
 	_, err = f.store.Close(t.Context(), child, op("c-close"), w.WorkerID, "done")
 	wantErr(t, "worker closing", err, workerrecords.ErrCoordinatorOnly)

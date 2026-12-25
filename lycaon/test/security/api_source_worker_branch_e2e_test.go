@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerseed"
 
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -30,7 +29,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 	project := CreateAPIProjectAtPath(t, base, projectDir)
 	session := CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 
-	sent := workerseed.Send(t, h.DB, h.Workers.Queue, wire.WorkerTask{
+	workerID, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
 		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
@@ -39,8 +38,8 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 		WorkspacePath:   projectDir,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
-	workerID := sent.JobID
-	workspaceKey := workeridentity.WorkspaceKey(project.ID, sent.WorkerID, workerID)
+	testutil.FailErr(t, "enqueue write worker", err)
+	workspaceKey := workeridentity.WorkspaceKey(project.ID, "", workerID)
 
 	// The first isolating operation provisions the private branch.
 	claimed, err := h.Workers.Queue.ClaimNext(t.Context(), worker.ClaimRequest{

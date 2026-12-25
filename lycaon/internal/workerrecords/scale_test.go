@@ -7,29 +7,30 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	f := newFixture(t)
+	child := f.childActor(t, "child-long")
 	w := f.createWorker(t, "create-long", workerrecords.WorkerSpec{
 		Name:           "long-runner",
+		ChildSessionID: "child-long",
 		Charter:        api.WorkerTaskCharter{Goal: "Maintain parser invariants"},
 		BlueprintPath:  "plans/parser.md",
 		WorkflowWorkID: "work-parser",
 	})
 
 	const settledRounds = 120
-	child, results := f.runRounds(t, w.WorkerID, settledRounds)
+	seedSettledRounds(t, f, w.WorkerID, "child-long", settledRounds)
 
 	f.insertLanded(t, "landed-120", "job-120")
-	_, err := f.store.SetChange(t.Context(), f.coord, op("land-120"), results[119], workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-120"})
+	_, err := f.store.SetChange(t.Context(), f.coord, op("land-120"), "result-120", workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-120"})
 	testutil.FailErr(t, "land 120", err)
 
 	latestRes, latestDisp, hasLatest, err := f.store.LatestSettledResult(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "latest settled result", err)
-	if !hasLatest || latestRes.Ordinal != settledRounds || latestRes.ResultID != results[119] || latestDisp.ChangeState != workerrecords.ChangeLanded {
+	if !hasLatest || latestRes.Ordinal != settledRounds || latestRes.ResultID != "result-120" || latestDisp.ChangeState != workerrecords.ChangeLanded {
 		t.Fatalf("latest settled = %+v disp=%+v has=%v", latestRes, latestDisp, hasLatest)
 	}
 
@@ -40,7 +41,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	}
 
 	// Start round 121 and append 80 instructions including multi-kilobyte bodies.
-	f.insertJob(t, "job-121", coordSession, child.SessionID, "pending")
+	f.insertJob(t, "job-121", coordSession, "child-long", "pending")
 	_, err = f.store.StartRound(t.Context(), f.coord, op("start-121"), w.WorkerID, workerrecords.RoundStart{
 		JobID: "job-121", ExecutionTarget: "local", Instruction: "round 121 anchor instruction",
 	})
@@ -115,7 +116,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	if !ok || frame1.Ordinal != 121 || frame1.Workspace != workerrecords.WorkspaceRefreshed || frame1.PriorChange != workerrecords.ChangeLanded {
 		t.Fatalf("frame1 = %+v ok=%v", frame1, ok)
 	}
-	if len(frame1.EarlierResults) != workerrecords.MaxFrameEarlierResults || frame1.EarlierResults[0] != results[56] || frame1.EarlierResults[63] != results[119] {
+	if len(frame1.EarlierResults) != workerrecords.MaxFrameEarlierResults || frame1.EarlierResults[0] != "result-057" || frame1.EarlierResults[63] != "result-120" {
 		t.Fatalf("earlier results len=%d first=%q last=%q", len(frame1.EarlierResults), frame1.EarlierResults[0], frame1.EarlierResults[len(frame1.EarlierResults)-1])
 	}
 	if len(frame1.Instructions) == 0 || len(frame1.Instructions) > workerrecords.MaxFrameInstructions || frame1.Instructions[0].Body != "round 121 anchor instruction" {
@@ -158,38 +159,43 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 	}
 }
 
-// runRounds has a worker run and finish count rounds in one chat. The last one
-// publishes changes and is the only one left unaccounted.
-func (f *fixture) runRounds(t *testing.T, workerID string, count int) (workerrecords.Actor, []string) {
+func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settledRounds int) {
 	t.Helper()
-	var child string
-	var results []string
-	for i := 1; i <= count; i++ {
+	for i := 1; i <= settledRounds; i++ {
 		jobID := fmt.Sprintf("job-%03d", i)
-		workerseed.SendNext(t, f.db, f.queue, workerID, api.WorkerTask{
-			ID: jobID, ParentSessionID: coordSession, ChildSessionID: child, AgentType: "implementer", Prompt: "prompt", Brief: "brief",
-		})
-		claimed := workerseed.Claim(t, f.queue, jobID)
-		if child == "" {
-			child = workerseed.OpenChat(t, f.db, f.queue, jobID).ID
+		resID := fmt.Sprintf("result-%03d", i)
+		f.insertJob(t, jobID, coordSession, childID, "pending")
+		if i == 1 {
+			_, err := f.store.AdmitRound(t.Context(), f.coord, op(fmt.Sprintf("admit-%03d", i)), workerID, workerrecords.RoundSpec{
+				JobID: jobID, ExecutionTarget: "local",
+			})
+			testutil.FailErr(t, "admit round 1", err)
+		} else {
+			_, err := f.store.StartRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundStart{
+				JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
+			})
+			testutil.FailErr(t, "start round", err)
 		}
-		if i == count {
-			results = append(results, workerseed.FinishWithChanges(t, f.db, claimed, completeResult, "cp-last").ResultID)
-			break
+		f.insertResult(t, resID, jobID)
+		cp := ""
+		if i == settledRounds {
+			cp = "cp-120"
 		}
-		results = append(results, workerseed.Finish(t, f.db, f.queue, claimed, completeResult).ResultID)
-		_, err := f.store.AccountResult(t.Context(), f.coord, op("account-"+jobID), results[i-1])
-		testutil.FailErr(t, "account result", err)
+		f.settle(t, jobID, cp)
+		if i < settledRounds {
+			_, err := f.store.AccountResult(t.Context(), f.coord, op(fmt.Sprintf("acct-%03d", i)), resID)
+			testutil.FailErr(t, "account result", err)
+		}
 	}
-	return workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child}, results
 }
 
 func TestRoundFrameCacheResidentEntriesStayBounded(t *testing.T) {
 	f := newFixture(t)
 	for i := range 80 {
 		name := fmt.Sprintf("w-%02d", i)
+		childID := fmt.Sprintf("child-%02d", i)
 		jobID := fmt.Sprintf("job-%02d", i)
-		_, child := f.send(t, name, jobID)
+		_, child := f.workerWithRound(t, name, childID, jobID)
 		_, ok, err := f.store.RoundFrame(t.Context(), child)
 		testutil.FailErr(t, "round frame", err)
 		if !ok {
@@ -203,8 +209,8 @@ func TestRoundFrameCacheResidentEntriesStayBounded(t *testing.T) {
 
 func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *testing.T) {
 	f := newFixture(t)
-	wA, childA := f.send(t, "alpha", "job-a")
-	wB, childB := f.send(t, "beta", "job-b")
+	wA, childA := f.workerWithRound(t, "alpha", "child-a", "job-a")
+	wB, childB := f.workerWithRound(t, "beta", "child-b", "job-b")
 
 	_, err := f.store.AppendMessage(t.Context(), childB, op("b-1"), wB.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("b", 9000)})
 	testutil.FailErr(t, "b-1", err)

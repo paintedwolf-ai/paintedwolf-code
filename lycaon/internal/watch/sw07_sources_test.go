@@ -373,10 +373,14 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	testutil.FailErr(t, "mkdir trunk dist", os.MkdirAll(filepath.Join(trunkDir, "dist"), 0o755))
 	testutil.FailErr(t, "mkdir worker dist", os.MkdirAll(filepath.Join(workerOverlayDir, "dist"), 0o755))
 
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	workerChat := runWorker(t, database, "session-1", "job-walk")
+	testdbseed.InsertSession(t, database, "worker-walk", testdbseed.DefaultProjectID)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+		(id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES ('job-walk', ?, 'session-1', 'worker-walk', 'implementer', 'build', 'build', 'running', '2026-11-23T12:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed job-walk", err)
 
-	workerOwner := JobOwner(workerChat, "job-walk")
+	workerOwner := JobOwner("worker-walk", "job-walk")
 	workerOwner.ProjectID = testdbseed.DefaultProjectID
 	workerAuth := Authority{
 		ProjectDir: workerOverlayDir,
@@ -416,7 +420,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	// 1. External build writes dist/bundle.js in worker's private overlay while coordinator gets a worker decision.
 	testutil.FailErr(t, "write worker bundle", os.WriteFile(filepath.Join(workerOverlayDir, "dist", "bundle.js"), []byte("console.log(1);\n"), 0o644))
 	_, err = store.RecordWorkerDecisionOpened(t.Context(), coordOwner.SessionID, "builder", "job-walk", api.WorkerDecisionRequest{
-		ChildSessionID: workerChat,
+		ChildSessionID: "worker-walk",
 		WorkerID:       "job-walk",
 		Question:       "Minify output?",
 		Options:        []string{"yes", "no"},

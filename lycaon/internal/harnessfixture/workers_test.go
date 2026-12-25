@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerseed"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,7 +66,7 @@ type scriptedHarness struct {
 	manager   *workspace.Manager
 	ledger    *sourceledger.Store
 	decisions sessiondecisions.Store
-	database  *db.Store
+	database  db.Handle
 	fallback  *countingFallback
 	verified  []string
 	reads     []string
@@ -122,14 +121,15 @@ func (h *scriptedHarness) workers() *Workers {
 
 func (h *scriptedHarness) dispatch(childID string, scope api.TaskScope, files []string) *api.WorkerTask {
 	h.t.Helper()
-	task := api.WorkerTask{ProjectID: h.attached.ID, ParentSessionID: h.parent.ID, ChildSessionID: childID,
-		WorkspaceRootID: h.attached.Roots[0].ID, WorkspacePath: h.root, AgentType: "implementer", Prompt: "Do the work", Brief: "Do the work", Scope: &scope, Files: files}
-	if childID == "" {
-		return workerseed.Claim(h.t, h.queue, workerseed.Send(h.t, h.database, h.queue, task).JobID)
+	id, err := h.queue.Enqueue(h.t.Context(), api.WorkerTask{ID: uuid.NewString(), ProjectID: h.attached.ID, ParentSessionID: h.parent.ID, ChildSessionID: childID,
+		WorkspaceRootID: h.attached.Roots[0].ID, WorkspacePath: h.root, AgentType: "implementer", Prompt: "Do the work", Brief: "Do the work", Scope: &scope, Files: files})
+	testutil.FailErr(h.t, "enqueue", err)
+	claimed, err := h.queue.ClaimNext(h.t.Context(), worker.ClaimRequest{ProjectID: h.attached.ID, ClaimedBy: "local", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(h.t, "claim", err)
+	if claimed.ID != id {
+		h.t.Fatal("claimed a different job")
 	}
-	resumed, err := workerrecords.New(h.database).ResolveHistoryIdentity(h.t.Context(), workerrecords.Actor{SessionID: h.parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent.ID}, childID)
-	testutil.FailErr(h.t, "find the chat's worker", err)
-	return workerseed.Claim(h.t, h.queue, workerseed.SendNext(h.t, h.database, h.queue, resumed.ID, task).JobID)
+	return claimed
 }
 
 func (h *scriptedHarness) outcome(jobID string) Outcome {

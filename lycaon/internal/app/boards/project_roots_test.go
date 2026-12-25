@@ -9,14 +9,15 @@ import (
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerseed"
-	"github.com/lycaon/lycaon/pkg/api"
+	"time"
 )
 
 func TestResearchAndCatalogResolveAttachedRootsToTheirProject(t *testing.T) {
@@ -69,7 +70,11 @@ func TestResearchAndCatalogResolveAttachedRootsToTheirProject(t *testing.T) {
 
 func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	database := testdbfixture.Open(t, "reader.db")
-	testdbseed.InsertSessionWithRoot(t, database, "coord", testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
+	now := timelayout.Format(time.Now().UTC())
+	_, err := database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert child", err)
 	records := workerrecords.New(database)
 	services := worker.NewSQLServices(database, 1)
 	rt := &Runtime{
@@ -82,7 +87,7 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	reader := rt.WorkerReader()
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
-		Name: "fixer", AgentType: "implementer", ScopeMode: "write",
+		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
 	})
 	testutil.FailErr(t, "create worker", err)
 	_, err = records.RecordPreparation(t.Context(), coord, workerrecords.Op{ID: "prep"}, w.WorkerID, workerrecords.Preparation{
@@ -94,13 +99,15 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	if ready {
 		t.Fatal("expected false before any settled round")
 	}
-	workerseed.SendNext(t, database, services.Queue, w.WorkerID, api.WorkerTask{
-		ID: "job-1", ParentSessionID: "coord", AgentType: "implementer", Prompt: "p", Brief: "b",
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
-	})
-	workerseed.OpenChat(t, database, services.Queue, "job-1")
-	workerseed.FinishWithChanges(t, database, workerseed.Claim(t, services.Queue, "job-1"), api.WorkerResult{Status: "complete"}, "cp-1")
-	testutil.FailErr(t, "start rebasing", services.Promotions.SetMergeStatus(t.Context(), "job-1", api.WorkerMergeStatusRebasing))
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, merge_status, prompt, brief, created_at)
+		VALUES ('job-1', ?, 'coord', 'child', 'implementer', 'complete', 'rebasing', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
+	testutil.FailErr(t, "insert job", err)
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-1', 'job-1', 'complete', ?)`, now)
+	testutil.FailErr(t, "insert result", err)
+	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: "cp-1", JobID: "job-1"})
+	testutil.FailErr(t, "settle", err)
 
 	ready, err = reader.Readiness(t.Context(), coord, w.WorkerID)
 	testutil.FailErr(t, "readiness with rebasing promotion", err)

@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerseed"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,13 +28,29 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 		AgentType:       "implementer",
 		Prompt:          "Wire the parser",
 		Brief:           "fixture",
-		WorkerName:      "parser",
+		Status:          wire.WorkerStatusPending,
 		SpawnReason:     wire.SpawnReasonHumanRequest,
 	}
 	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))
-	jobID := workerseed.Send(t, h.DB, h.Workers.Queue, task).JobID
-	child := workerseed.OpenChat(t, h.DB, h.Workers.Queue, jobID)
-	claimed := workerseed.Claim(t, h.Workers.Queue, jobID)
+	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
+	testutil.FailErr(t, "enqueue", err)
+	child, err := h.Store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Wire the parser"})
+	testutil.FailErr(t, "create child", err)
+	testutil.FailErr(t, "set child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
+	records := workerrecords.New(h.DB)
+	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-parser"}, workerrecords.WorkerSpec{
+		Name: "parser", AgentType: "implementer", ScopeMode: "write", Charter: wire.WorkerTaskCharter{Goal: "fixture"}, ChildSessionID: child.ID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-parser"}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+	testutil.FailErr(t, "admit round", err)
+	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
+		ProjectID:       sess.ProjectID,
+		ExecutionTarget: wire.ExecutionTargetLocal,
+		ClaimedBy:       "needs-decision-test",
+	})
+	testutil.FailErr(t, "claim worker", err)
 
 	if _, err := h.ToolRegistry.Run(ctx, "request_decision", map[string]any{
 		"question": "Use the existing parser or write a new one?",
