@@ -500,12 +500,15 @@ func (f stagingRecoveryFixture) testInterruptAfterStagingUnchanged(t *testing.T)
 }
 
 func postReopenCanonicalRows() []api.Message {
-	rows := []api.Message{{
-		ID:      "post-reopen-oversized",
-		Role:    api.MessageRoleAssistant,
-		Content: "Post-reopen analysis: " + strings.Repeat("new canonical evidence ", 420),
-	}}
-	for i := range 18 {
+	rows := make([]api.Message, 0, 60)
+	for i := range 52 {
+		rows = append(rows, api.Message{
+			ID:      fmt.Sprintf("post-reopen-pressure-%02d", i),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("Post-reopen analysis %02d: %s", i, strings.Repeat("new canonical evidence ", 210)),
+		})
+	}
+	for i := range 8 {
 		rows = append(rows, api.Message{
 			ID:      fmt.Sprintf("post-reopen-tail-%02d", i),
 			Role:    api.MessageRoleAssistant,
