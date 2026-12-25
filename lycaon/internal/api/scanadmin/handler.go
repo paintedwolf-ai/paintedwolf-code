@@ -14,7 +14,7 @@ import (
 // Deps are the scan routes' dependencies, fixed at construction.
 type Deps struct {
 	// DetectionPacksDir holds device detection packs; PublishDetections installs
-	// each reloaded matcher.
+	// each reloaded catalog.
 	DetectionPacksDir string
 	PublishDetections func(*detectionpack.Catalog)
 	GateRepeatLedger  *approvalstate.GateRepeatLedger
