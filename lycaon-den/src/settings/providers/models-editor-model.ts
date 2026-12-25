@@ -487,7 +487,7 @@ export function setWorkerModel(policy: ModelPolicy, ref: ModelRef): ModelPolicy 
   }
   return {
     ...policy,
-    agent_pool: { ...policy.agent_pool, models: [ref] },
+    agent_pool: { ...policy.agent_pool, models: isAssigned(ref) ? [ref] : [] },
   };
 }
 
@@ -507,11 +507,12 @@ export function setWorkerPoolEnabled(
       },
     });
   }
+  const worker = workerModelRef(policy);
   return {
     ...policy,
     agent_pool: {
       ...policy.agent_pool,
-      models: [workerModelRef(policy)],
+      models: isAssigned(worker) ? [worker] : [],
     },
   };
 }
@@ -519,7 +520,7 @@ export function setWorkerPoolEnabled(
 const EMPTY_MODEL_REF: ModelRef = { provider_id: "", model: "" };
 
 function isAssigned(ref: ModelRef | undefined): ref is ModelRef {
-  return Boolean(ref?.provider_id && ref.model);
+  return Boolean(ref?.provider_id.trim() && ref.model.trim());
 }
 
 /** A slot the host omits or an empty picker value both mean unassigned. */

@@ -70,7 +70,9 @@ function panelHost() {
   const client = stubClient({
     getModelPolicySettings: vi.fn(async () => held.policy),
     updateReviewSettings: vi.fn((request: UpdateReviewSettingsRequest) => hold(() => {
-      held.review_paths = (request.review_paths ?? held.review_paths).filter((rule) => rule.path.trim() !== "");
+      held.review_paths = (request.review_paths ?? held.review_paths)
+        .filter((rule) => rule.path.trim() !== "")
+        .map((rule) => (rule.tool?.trim() ? { path: rule.path.trim(), tool: rule.tool.trim() } : { path: rule.path.trim() }));
       return review();
     })),
     updateLimitsSettings: vi.fn((patch: SettingsLimitsPatch) => hold(() => {
@@ -78,7 +80,12 @@ function panelHost() {
       return held.limits;
     })),
     updateModelPolicySettings: vi.fn((patch: ModelPolicyPatch) => hold(() => {
-      held.policy = { ...held.policy, ...patch } as ModelPolicy;
+      held.policy = {
+        ...held.policy,
+        ...patch,
+        coordinator: patch.coordinator === undefined ? held.policy.coordinator : patch.coordinator ?? undefined,
+        lite: patch.lite === undefined ? held.policy.lite : patch.lite ?? undefined,
+      } as ModelPolicy;
       return held.policy;
     })),
   });
@@ -141,5 +148,39 @@ describe("a settings panel", () => {
     expect(screen.getByTestId("pool-model-1")).toBeTruthy();
     await wait();
     expect(host.client.updateModelPolicySettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows host updates after saving a review rule with a blank tool", async () => {
+    const host = panelHost();
+    render(() => PANELS["edit review"]!.view(host.client, host.store));
+    flush(() => fireEvent.click(screen.getByTestId("edit-review-add-rule")));
+    type("edit-review-path-1", "second");
+    await wait();
+    await host.answer();
+    expect(host.held.review_paths).toEqual([{ path: "original" }, { path: "second" }]);
+    flush(() => host.store.actions.setReview({ scope: "project", review_paths: [{ path: "from-host" }], merged_from: [] }));
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("from-host");
+  });
+
+  it("follows host updates after unsetting coordinator and single worker slots", async () => {
+    const host = panelHost();
+    render(() => PANELS.models!.view(host.client, host.store));
+    await vi.advanceTimersByTimeAsync(0);
+    flush();
+    flush(() => fireEvent.click(screen.getByTestId("coordinator-model-picker")));
+    flush(() => fireEvent.click(screen.getByTestId("coordinator-model-picker-unset")));
+    flush(() => fireEvent.click(screen.getByTestId("worker-model-picker")));
+    flush(() => fireEvent.click(screen.getByTestId("worker-model-picker-unset")));
+    await wait();
+    await host.answer();
+    expect(host.held.policy.coordinator).toBeUndefined();
+    expect(host.held.policy.agent_pool.models).toEqual([]);
+    const nextWorker = { provider_id: "local", model: "two" };
+    flush(() => host.store.actions.setModelPolicy({
+      coordinator: nextWorker,
+      agent_pool: { selection: "round_robin", models: [nextWorker] },
+    }));
+    expect(screen.getByTestId("coordinator-model-picker").textContent).toContain("two");
+    expect(screen.getByTestId("worker-model-picker").textContent).toContain("two");
   });
 });

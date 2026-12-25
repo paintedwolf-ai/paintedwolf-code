@@ -17,11 +17,22 @@ type Props = {
   settingsStore: SettingsStore;
 };
 
+function normalizeRule(rule: ContentReviewRule): ContentReviewRule {
+  const next: ContentReviewRule = { ...rule };
+  if (!next.tool) delete next.tool;
+  return next;
+}
+
 /** The host trims each rule and keeps only those that name a path. */
 function finishedRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
   return rules.flatMap((rule) => {
     const path = rule.path.trim();
-    return path ? [{ ...rule, path, tool: rule.tool?.trim() ?? "" }] : [];
+    if (!path) return [];
+    const tool = rule.tool?.trim() ?? "";
+    const next: ContentReviewRule = { ...rule, path };
+    if (tool) next.tool = tool;
+    else delete next.tool;
+    return [next];
   });
 }
 
@@ -42,11 +53,11 @@ export function EditReviewSettingsPanel(props: Props) {
   const indices = createMemo(() => Array.from({ length: rules().length }, (_, index) => index));
 
   const addRule = () => {
-    setRules([...rules(), { tool: "", path: "" }]);
+    setRules([...rules(), { path: "" }]);
   };
 
   const updateRule = (index: number, patch: Partial<ContentReviewRule>) => {
-    setRules(rules().map((row, i) => (i === index ? { ...row, ...patch } : row)));
+    setRules(rules().map((row, i) => (i === index ? normalizeRule({ ...row, ...patch }) : row)));
   };
 
   const removeRule = (index: number) => {
