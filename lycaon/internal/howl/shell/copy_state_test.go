@@ -20,7 +20,9 @@ import (
 type copyStaticSource struct{}
 
 func (copyStaticSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
+	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{
+		"coverage": {{"", "files", int64(1), int64(1), int64(0)}},
+	}}, nil
 }
 func (copyStaticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
 func (copyStaticSource) Preview(context.Context, relation.Intent) (relation.Preview, error) {

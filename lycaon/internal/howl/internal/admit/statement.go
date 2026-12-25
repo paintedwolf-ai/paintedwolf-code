@@ -218,7 +218,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 			resolved := action
 			switch code {
 			case sqlite.AuthRead:
-				if db == "" && origin == "" {
+				// SQLite may read a condition of the statement inside a view,
+				// and a view never reads its own name.
+				if db == "" && (origin == "" || Fold(origin) == Fold(x)) {
 					if named.own(Fold(x)) {
 						p.actions[action] = true
 						return sqlite.AuthorizerOK

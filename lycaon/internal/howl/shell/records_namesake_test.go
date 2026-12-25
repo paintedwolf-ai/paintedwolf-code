@@ -217,7 +217,7 @@ func TestAViewOrWithTableNamedLikeARecordRelationIsTheUsersOwn(t *testing.T) {
 		{"WITH messages AS (SELECT DISTINCT n FROM peer.notes) SELECT count(*) FROM messages", "2\n"},
 		{"WITH RECURSIVE a(n) AS (SELECT 1), messages(n) AS MATERIALIZED (SELECT n FROM peer.notes) SELECT count(*) FROM messages", "3\n"},
 	} {
-		if _, out, err := runSQL(t, b, nil, "own", "root.db", attach+c.sql); err != nil || out != c.want {
+		if _, out, err := runSQL(t, b, nil, "own "+c.sql, "root.db", attach+c.sql); err != nil || out != c.want {
 			t.Errorf("%s: out=%q err=%v, want %q", c.sql, out, err, c.want)
 		}
 	}
