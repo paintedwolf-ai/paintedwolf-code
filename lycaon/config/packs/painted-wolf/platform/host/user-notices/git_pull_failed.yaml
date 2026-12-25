@@ -15,7 +15,7 @@ message: >-
   {%- elif reason == "pull_without_upstream" -%}
   {{ git_pull_branch }} has no upstream branch to pull from.
   {%- elif reason == "pull_upstream_missing" -%}
-  {{ git_pull_upstream }} no longer exists{% if git_pull_remote != "." %} on {{ git_pull_remote }}{% endif %}, so {{ git_pull_branch }} stayed as it was.
+  {{ git_pull_upstream }} no longer exists{% if git_pull_remote %} on {{ git_pull_remote }}{% endif %}, so {{ git_pull_branch }} stayed as it was.
   {%- elif reason == "pull_remote_without_branch" -%}
   {{ git_pull_named_remote }} was fetched, but no branch was named to pull from it.
   {%- elif reason == "pull_several_branches" -%}
@@ -31,9 +31,9 @@ suggested_action: >-
   {% if reason == "pull_detached_head" -%}
   Check out a branch, then pull again.
   {%- elif reason == "pull_without_upstream" -%}
-  Push {{ git_pull_branch }} to create its upstream branch.
+  Check out a branch that has an upstream branch, then pull again.
   {%- elif reason == "pull_upstream_missing" -%}
-  Check out another branch, or push {{ git_pull_branch }} to create the remote branch again.
+  Check out another branch.
   {%- elif reason == "pull_remote_without_branch" -%}
   Name the branch, then pull again.
   {%- elif reason == "pull_several_branches" -%}
@@ -59,6 +59,11 @@ scenarios:
       git_pull_branch: topic
       git_pull_remote: origin
       git_pull_upstream: topic
+  - id: local_upstream_missing
+    vars:
+      reason: pull_upstream_missing
+      git_pull_branch: topic
+      git_pull_upstream: base
   - id: remote_without_branch
     vars:
       reason: pull_remote_without_branch

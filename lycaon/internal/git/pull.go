@@ -46,8 +46,13 @@ func (e *PullRefusal) Code() policycode.Code { return policycode.GitPullNothingT
 // Data are the facts the refusal's copy is written from.
 func (e *PullRefusal) Data() map[string]any {
 	command := "git pull" + e.Mode.flag()
+	remote := e.Remote
+	if remote == "." {
+		// Git's name for this repository, when the upstream is a local branch.
+		remote = ""
+	}
 	data := map[string]any{
-		"reason": e.Reason, "git_pull_command": command, "git_pull_branch": e.Branch, "git_pull_remote": e.Remote, "git_pull_named_remote": e.NamedRemote,
+		"reason": e.Reason, "git_pull_command": command, "git_pull_branch": e.Branch, "git_pull_remote": remote, "git_pull_named_remote": e.NamedRemote,
 	}
 	switch {
 	case e.Reason == PullUpstreamMissing:
