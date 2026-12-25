@@ -16,8 +16,9 @@ import (
 
 // LeftOutRecord collects what the walks of one call left out.
 type LeftOutRecord struct {
-	mu    sync.Mutex
-	paths map[string]hitl.HeldRead
+	mu      sync.Mutex
+	paths   map[string]hitl.HeldRead
+	commits int
 }
 
 func (r *LeftOutRecord) add(path string, held hitl.HeldRead) {
@@ -30,6 +31,15 @@ func (r *LeftOutRecord) add(path string, held hitl.HeldRead) {
 		r.paths = map[string]hitl.HeldRead{}
 	}
 	r.paths[path] = held
+}
+
+func (r *LeftOutRecord) addCommits(count int) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.commits += count
 }
 
 // State puts the count and the kinds of file on the call's result. It says
@@ -54,7 +64,7 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 	}
 	slices.Sort(locations)
 	slices.Sort(rules)
-	out.Facts = out.Facts.WithFeedback(policycode.FilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_locations": locations, "left_out_rules": rules}, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.FilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_locations": locations, "left_out_rules": rules, "left_out_commits": r.commits}, nil)
 }
 
 // leftOutFiles answers for one call what its walks pass over.
@@ -90,6 +100,12 @@ func NewLeftOutFiles(tc ToolContext, changes []string, places func(entry string)
 }
 
 func (l *leftOutFiles) NamesOnly() bool { return l.names }
+
+func (l *leftOutFiles) LeaveCommits(count int) { l.record.addCommits(count) }
+
+func (l *leftOutFiles) ForNames() sandbox.LeftOutFiles {
+	return &leftOutFiles{holds: l.holds, places: l.places, branch: l.branch, names: true, changes: l.changes, record: l.record, dirs: map[string]string{}}
+}
 
 func (l *leftOutFiles) Key() string {
 	holds := l.holds()

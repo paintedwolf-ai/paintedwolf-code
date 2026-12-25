@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -311,7 +310,7 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 	if err := p.reviewUnplaced(ctx, tc, repo.Root, read.unplaced); err != nil {
 		return 0, err
 	}
-	diagnostics, status, err := (git.CommandReader{}).ReadCommand(ctx, dir, read.args, p.command.config, out)
+	diagnostics, status, err := p.read(ctx, dir, repo.Root, read.args, out)
 	if out.err != nil {
 		return 0, out.err
 	}

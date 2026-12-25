@@ -47,6 +47,8 @@ type grepSource struct {
 	label  string
 	tree   string
 	prefix bool
+	// base is the folder that holds the searched files.
+	base string
 }
 
 type grepFile struct {
@@ -183,16 +185,20 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	}()
 	for _, word := range before {
 		if len(paths) == 0 {
-			object, tree, err := resolveTree(g.ctx, g.root, word)
+			object, tree, err := resolveTree(g.ctx, dir, word)
 			if err != nil {
 				return nil, nil, 0, err
 			}
 			if tree != "" {
-				if _, named := revisionPath(word); object == tree && !named {
+				named, inRevision := revisionPath(word)
+				base := g.root
+				if inRevision {
+					base = revisionFile(dir, g.root, named)
+				} else if object == tree {
 					// A tree on its own does not say where its files lie.
 					unplaced = append(unplaced, tree)
 				}
-				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !strings.Contains(word, ":")})
+				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !inRevision, base: base})
 				continue
 			}
 		}
@@ -233,7 +239,7 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		if has(g.p.Argv, "--cached") {
 			label = "index"
 		}
-		sources = []grepSource{{tree: label, prefix: true}}
+		sources = []grepSource{{tree: label, prefix: true, base: g.root}}
 	}
 	return sources, patterns, 0, nil
 }
@@ -288,6 +294,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 	if source.prefix {
 		args = append(args, g.pathspec...)
 	}
+	leftOut := leavesOut(g.ctx)
 	var files []grepFile
 	err := gitexec.RunRecords(g.ctx, g.root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(raw []byte) error {
 		meta, name, ok := strings.Cut(string(raw), "\t")
@@ -305,7 +312,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 		} else {
 			oid = fields[2]
 		}
-		if mode == "160000" {
+		if mode == "160000" || leftOut != nil && leftOut.Leave(filepath.Join(source.base, filepath.FromSlash(name))) {
 			return nil
 		}
 		files = append(files, grepFile{path: name, oid: oid})
@@ -423,12 +430,12 @@ func (g *gitGrep) display(source grepSource, rel string) string {
 }
 
 // resolveTree returns the object a word names and the tree it peels to.
-func resolveTree(ctx context.Context, root, word string) (object, tree string, err error) {
-	object, err = git.ResolveOptionalObject(ctx, root, word)
+func resolveTree(ctx context.Context, dir, word string) (object, tree string, err error) {
+	object, err = git.ResolveOptionalObject(ctx, dir, word)
 	if err != nil || object == "" {
 		return "", "", err
 	}
-	tree, err = git.ResolveOptionalObject(ctx, root, object+"^{tree}")
+	tree, err = git.ResolveOptionalObject(ctx, dir, object+"^{tree}")
 	return object, tree, err
 }
 

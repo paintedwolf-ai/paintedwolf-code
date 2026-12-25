@@ -1,0 +1,467 @@
+package gitcmd
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/sandbox"
+)
+
+// nameListing is how a read form lists the files its output shows, one record
+// each, relative to the repository.
+type nameListing struct {
+	// add asks for the names, and drop are the output options that would
+	// contradict it.
+	add, drop []string
+}
+
+var nameListings = map[string]nameListing{
+	"status":   {add: []string{"--porcelain=v1", "-z", "--no-renames"}, drop: []string{"-s", "--short", "--porcelain", "-b", "--branch"}},
+	"ls-files": {add: []string{"-z", "--full-name"}, drop: []string{"-s", "--stage"}},
+	"ls-tree":  {add: []string{"--name-only", "-z", "--full-name"}, drop: []string{"-l", "--long", "--name-status", "--abbrev"}},
+	"diff":     {add: []string{"--name-only", "-z", "--no-renames"}, drop: []string{"--name-status", "--quiet", "--exit-code"}},
+	"log":      {add: []string{"--name-only", "-z", "--no-renames", "--format="}, drop: []string{"--name-status", "--graph", "--oneline", "--format", "--pretty"}},
+	"show":     {add: []string{"--name-only", "-z", "--no-renames", "--format="}, drop: []string{"--name-status", "--oneline", "--format", "--pretty"}},
+}
+
+// leavingRead runs one read form without the files its call leaves out.
+type leavingRead struct {
+	p         Prepared
+	dir, root string
+	args      []string
+	files     sandbox.LeftOutFiles
+}
+
+// leavesOut returns what a read under ctx leaves out, or nil when that is
+// nothing.
+func leavesOut(ctx context.Context) sandbox.LeftOutFiles {
+	return holding(sandbox.LeftOutFilesFrom(ctx))
+}
+
+func holding(files sandbox.LeftOutFiles) sandbox.LeftOutFiles {
+	if files == nil || files.Key() == "" {
+		return nil
+	}
+	return files
+}
+
+// read streams the output of a read form, whose revisions args pins, and
+// returns Git's diagnostics and status.
+func (p Prepared) read(ctx context.Context, dir, root string, args []string, out io.Writer) ([]byte, int, error) {
+	r := leavingRead{p: p, dir: dir, root: root, args: args, files: leavesOut(ctx)}
+	if r.files == nil {
+		return r.run(ctx, args, nil, out)
+	}
+	switch p.command.spec.Name {
+	case "git ls-tree":
+		return r.listTree(ctx, out)
+	case "git cat-file":
+		return r.catFile(ctx, out)
+	case "git show":
+		return r.show(ctx, out)
+	case "git stash":
+		return r.showStash(ctx, out)
+	case "git log":
+		if !has(p.Argv, "-p") && !has(p.Argv, "--stat") && !has(p.Argv, "--name-only") && !has(p.Argv, "--name-status") {
+			return r.run(ctx, args, nil, out)
+		}
+	}
+	return r.readListed(ctx, args, out)
+}
+
+func (r leavingRead) run(ctx context.Context, args, excluded []string, out io.Writer) ([]byte, int, error) {
+	return git.CommandReader{Excluded: excluded}.ReadCommand(ctx, r.dir, args, r.p.command.config, out)
+}
+
+func (r leavingRead) list(ctx context.Context, args []string, out io.Writer) ([]byte, int, error) {
+	return gitexec.RunTo(ctx, r.dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: git.ReadCommandTimeout, ExtraConfig: r.p.command.config}, out)
+}
+
+// readListed runs a form that takes pathspecs without the held files it lists.
+func (r leavingRead) readListed(ctx context.Context, args []string, out io.Writer) ([]byte, int, error) {
+	listing, ok := nameListings[args[0]]
+	if !ok {
+		return r.run(ctx, args, nil, out)
+	}
+	excluded, diagnostics, status, err := r.excluded(ctx, listing.of(args))
+	if err != nil || status != 0 {
+		return diagnostics, status, err
+	}
+	if args[0] == "log" && len(excluded) > 0 {
+		if err := r.leaveCommits(ctx, excluded); err != nil {
+			return nil, 0, err
+		}
+	}
+	return r.run(ctx, args, excluded, out)
+}
+
+// of is a read form with the output that the listing asks for.
+func (l nameListing) of(args []string) []string {
+	out := append([]string{args[0]}, l.add...)
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == "--" {
+			return append(out, rest[i:]...)
+		}
+		option, _, attached := strings.Cut(rest[i], "=")
+		if !slices.Contains(l.drop, option) {
+			out = append(out, rest[i])
+		} else if !attached && (option == "--format" || option == "--pretty") {
+			i++
+		}
+	}
+	return out
+}
+
+// excluded returns the pathspecs that keep held files out of a read whose files
+// args lists. A form that stops after a number of commits reaches further once
+// some are excluded, so it lists again until no further file is held.
+func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []byte, int, error) {
+	var excluded []string
+	for {
+		var names bytes.Buffer
+		diagnostics, status, err := r.list(ctx, git.WithExcluded(args, excluded), &names)
+		if err != nil || status != 0 {
+			return nil, diagnostics, status, err
+		}
+		before := len(excluded)
+		for name := range strings.SplitSeq(names.String(), "\x00") {
+			// Git may put an empty line between a commit and its files.
+			name = strings.TrimPrefix(name, "\n")
+			if args[0] == "status" && len(name) > 3 {
+				name = name[3:]
+			}
+			if held := r.held(name); held != "" {
+				if spec := ":(top,exclude,literal)" + held; !slices.Contains(excluded, spec) {
+					excluded = append(excluded, spec)
+				}
+			}
+		}
+		if len(excluded) == before {
+			return excluded, nil, 0, nil
+		}
+	}
+}
+
+// held returns the topmost held folder over the repository's file name, the file
+// itself, or nothing, and records it as left out.
+func (r leavingRead) held(name string) string {
+	name = strings.TrimSuffix(name, "/")
+	at := func(rel string) string { return filepath.Join(r.root, filepath.FromSlash(rel)) }
+	if name == "" || !r.files.Holds(at(name)) {
+		return ""
+	}
+	for parent := path.Dir(name); parent != "." && r.files.Holds(at(parent)); parent = path.Dir(parent) {
+		name = parent
+	}
+	r.files.Leave(at(name))
+	return name
+}
+
+// leaveCommits records the commits that a history no longer lists because they
+// change nothing but excluded files.
+func (r leavingRead) leaveCommits(ctx context.Context, excluded []string) error {
+	listing := nameListing{add: []string{"--format=%H"}, drop: append([]string{"-p", "--patch", "--stat", "--name-only"}, nameListings["log"].drop...)}
+	list := func(excluded []string) ([]string, error) {
+		var commits bytes.Buffer
+		diagnostics, status, err := r.list(ctx, git.WithExcluded(listing.of(r.args), excluded), &commits)
+		if err == nil && status != 0 {
+			err = fmt.Errorf("list the commits of git log: status %d: %s", status, diagnostics)
+		}
+		return strings.Fields(commits.String()), err
+	}
+	all, err := list(nil)
+	if err != nil {
+		return err
+	}
+	listed, err := list(excluded)
+	if err != nil {
+		return err
+	}
+	kept := map[string]bool{}
+	for _, commit := range listed {
+		kept[commit] = true
+	}
+	left := 0
+	for _, commit := range all {
+		if !kept[commit] {
+			left++
+		}
+	}
+	r.files.LeaveCommits(left)
+	return nil
+}
+
+// commitExclusions are the pathspecs that keep held names out of the summary
+// of one commit.
+func commitExclusions(ctx context.Context, root, commit string) ([]string, error) {
+	files := leavesOut(ctx)
+	if files != nil {
+		files = holding(files.ForNames())
+	}
+	if files == nil {
+		return nil, nil
+	}
+	r := leavingRead{p: Prepared{command: &command{}}, dir: root, root: root, files: files}
+	excluded, diagnostics, status, err := r.excluded(ctx, append(append([]string{"show"}, nameListings["show"].add...), "--diff-merges=first-parent", commit))
+	if err == nil && status != 0 {
+		err = fmt.Errorf("list the files of commit %s: status %d: %s", commit, status, diagnostics)
+	}
+	return excluded, err
+}
+
+// showStash prints the summary of a stash as the difference it is, which takes
+// pathspecs.
+func (r leavingRead) showStash(ctx context.Context, out io.Writer) ([]byte, int, error) {
+	if r.files = holding(r.files.ForNames()); r.files == nil {
+		return r.run(ctx, r.args, nil, out)
+	}
+	stash := "stash@{0}"
+	if operands := r.p.command.beforeDash; len(operands) > 1 {
+		if stash = operands[1]; strings.Trim(stash, "0123456789") == "" {
+			stash = "stash@{" + stash + "}"
+		}
+	}
+	commit, err := git.ResolveOptionalObject(ctx, r.dir, stash+"^{commit}")
+	if err != nil {
+		return nil, 0, err
+	}
+	base, err := git.ResolveOptionalObject(ctx, r.dir, stash+"^1")
+	if err != nil {
+		return nil, 0, err
+	}
+	if commit == "" || base == "" {
+		return r.run(ctx, r.args, nil, out)
+	}
+	return r.readListed(ctx, []string{"diff", "--stat", base, commit, "--"}, out)
+}
+
+func (r leavingRead) listTree(ctx context.Context, out io.Writer) ([]byte, int, error) {
+	base := r.root
+	if named, ok := revisionPath(r.p.command.beforeDash[0]); ok {
+		base = revisionFile(r.dir, r.root, named)
+	}
+	lines, err := r.treeLines(ctx, nameListings["ls-tree"].of(r.args), base, r.files, out)
+	if err != nil {
+		return nil, 0, err
+	}
+	if has(r.p.Argv, "-z") {
+		lines.end = 0
+	}
+	return r.run(ctx, r.args, nil, lines)
+}
+
+func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, error) {
+	if has(r.p.Argv, "-p") {
+		shown, err := r.shownObject(ctx, r.args[len(r.args)-1])
+		if err != nil {
+			return nil, 0, err
+		}
+		if files := holding(r.files.ForNames()); shown.tree != "" && files != nil {
+			lines, err := r.treeLines(ctx, shown.listing(), shown.base, files, out)
+			if err != nil {
+				return nil, 0, err
+			}
+			out = lines
+		}
+	}
+	return r.run(ctx, r.args, nil, out)
+}
+
+// shownObject is what one operand of git show or git cat-file selects.
+type shownObject struct {
+	word string
+	// tree is set for a tree, whose entries lie in base.
+	tree, base string
+	// blob is contents alone.
+	blob bool
+	// known says that the word selects an object.
+	known bool
+}
+
+func (o shownObject) listing() []string {
+	return []string{"ls-tree", "--name-only", "-z", "--full-tree", o.tree}
+}
+
+func (r leavingRead) shownObject(ctx context.Context, word string) (shownObject, error) {
+	shown := shownObject{word: word, base: r.root}
+	object, err := git.ResolveOptionalObject(ctx, r.dir, word)
+	if err != nil || object == "" {
+		return shown, err
+	}
+	shown.known = true
+	blob, err := git.ResolveOptionalObject(ctx, r.dir, object+"^{blob}")
+	if err != nil || blob == object {
+		shown.blob = blob == object
+		return shown, err
+	}
+	tree, err := git.ResolveOptionalObject(ctx, r.dir, object+"^{tree}")
+	if err != nil || tree != object {
+		return shown, err
+	}
+	shown.tree = tree
+	if named, ok := revisionPath(word); ok {
+		shown.base = revisionFile(r.dir, r.root, named)
+	}
+	return shown, nil
+}
+
+// show prints the objects a git show names. Pathspecs keep held files out of a
+// commit's changes, but not out of a tree, so each tree is printed on its own.
+func (r leavingRead) show(ctx context.Context, out io.Writer) ([]byte, int, error) {
+	options, objects, paths, err := r.shownObjects(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(objects) == 0 {
+		return r.run(ctx, r.args, nil, out)
+	}
+	var diagnostics []byte
+	printed := false
+	for len(objects) > 0 {
+		count := slices.IndexFunc(objects, func(o shownObject) bool { return o.tree != "" })
+		if count < 0 {
+			count = len(objects)
+		}
+		count = max(count, 1)
+		section := objects[:count]
+		objects = objects[count:]
+		if printed && !section[0].blob && !has(r.p.Argv, "--oneline") {
+			if _, err := io.WriteString(out, "\n"); err != nil {
+				return nil, 0, err
+			}
+		}
+		printed = printed || slices.ContainsFunc(section, func(o shownObject) bool { return !o.blob })
+		said, status, err := r.showSection(ctx, options, section, paths, out)
+		diagnostics = append(diagnostics, said...)
+		if err != nil || status != 0 {
+			return diagnostics, status, err
+		}
+	}
+	return diagnostics, 0, nil
+}
+
+// showSection prints one tree, or objects among which there is none.
+func (r leavingRead) showSection(ctx context.Context, options []string, section []shownObject, paths []string, out io.Writer) ([]byte, int, error) {
+	form := func(objects []shownObject) []string {
+		args := append([]string{"show"}, options...)
+		for _, object := range objects {
+			args = append(args, object.word)
+		}
+		return append(args, paths...)
+	}
+	if section[0].tree != "" {
+		if files := holding(r.files.ForNames()); files != nil {
+			lines, err := r.treeLines(ctx, section[0].listing(), section[0].base, files, out)
+			if err != nil {
+				return nil, 0, err
+			}
+			// Git heads the entries with the tree's name and an empty line.
+			lines.header = 2
+			out = lines
+		}
+		return r.run(ctx, form(section), nil, out)
+	}
+	changes := slices.DeleteFunc(slices.Clone(section), func(o shownObject) bool { return o.blob })
+	if len(changes) == 0 || has(r.p.Argv, "-s") {
+		return r.run(ctx, form(section), nil, out)
+	}
+	listed := nameListings["show"].of(form(changes))
+	if has(r.p.Argv, "--stat") {
+		// The summary of a merge compares with its first parent.
+		listed = slices.Insert(listed, 1, "--diff-merges=first-parent")
+	}
+	excluded, diagnostics, status, err := r.excluded(ctx, listed)
+	if err != nil || status != 0 {
+		return diagnostics, status, err
+	}
+	return r.run(ctx, form(section), excluded, out)
+}
+
+// shownObjects splits a pinned git show into its options, the objects it names
+// and its paths with their separator.
+func (r leavingRead) shownObjects(ctx context.Context) (options []string, objects []shownObject, paths []string, err error) {
+	values := valueOptions(r.p.command.spec)
+	rest := r.args[1:]
+	for i := 0; i < len(rest); i++ {
+		word := rest[i]
+		switch {
+		case word == "--":
+			return options, objects, append(paths, rest[i:]...), nil
+		case strings.HasPrefix(word, "-"):
+			options = append(options, word)
+			if values[word] && i+1 < len(rest) {
+				i++
+				options = append(options, rest[i])
+			}
+		case len(paths) > 0:
+			paths = append(paths, word)
+		default:
+			object, err := r.shownObject(ctx, word)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if !object.known && !strings.HasPrefix(word, "^") && !strings.Contains(word, "..") {
+				paths = append(paths, word)
+				continue
+			}
+			objects = append(objects, object)
+		}
+	}
+	return options, objects, paths, nil
+}
+
+// treeLines filters the printed entries of a tree in base by the names that args
+// lists in the same order.
+func (r leavingRead) treeLines(ctx context.Context, args []string, base string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
+	lines := &keptLines{out: out, end: '\n'}
+	var names bytes.Buffer
+	if _, status, err := r.list(ctx, args, &names); err != nil || status != 0 {
+		// Git reports its own error for the form as written.
+		return lines, err
+	}
+	for name := range strings.SplitSeq(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
+		lines.keep = append(lines.keep, !files.Leave(filepath.Join(base, filepath.FromSlash(name))))
+	}
+	return lines, nil
+}
+
+// keptLines passes on a header and those of the following records it keeps.
+type keptLines struct {
+	out     io.Writer
+	header  int
+	keep    []bool
+	end     byte
+	pending []byte
+}
+
+func (k *keptLines) Write(raw []byte) (int, error) {
+	k.pending = append(k.pending, raw...)
+	for {
+		at := bytes.IndexByte(k.pending, k.end)
+		if at < 0 {
+			return len(raw), nil
+		}
+		record := k.pending[:at+1]
+		k.pending = k.pending[at+1:]
+		if k.header > 0 {
+			k.header--
+		} else if len(k.keep) > 0 {
+			kept := k.keep[0]
+			if k.keep = k.keep[1:]; !kept {
+				continue
+			}
+		}
+		if _, err := k.out.Write(record); err != nil {
+			return 0, err
+		}
+	}
+}
