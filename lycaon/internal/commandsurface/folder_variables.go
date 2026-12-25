@@ -118,7 +118,7 @@ func (vset *folderVariableWrites) arithmetic(n ArithmeticNode) {
 	}
 }
 
-func (vset *folderVariableWrites) part(node WordNode, _ bool) {
+func (vset *folderVariableWrites) part(node WordNode, _ Place) {
 	if v, ok := node.(ParameterPart); ok && (v.Operator == "=" || v.Operator == ":=") {
 		vset.markName(v.Name)
 	}
@@ -250,29 +250,44 @@ func staticWordText(w DeferredWord) (string, bool) {
 	return b.String(), true
 }
 
+// collectFolderVarEdits replaces a reference only where the value expands to
+// the same fields as the reference. Anywhere else the reference stays, and a
+// reader has to treat it as not known.
 func collectFolderVarEdits(stmts []Statement, source string, vars map[string]string, written map[string]bool, ifsWritten bool) []varSpanEdit {
 	var edits []varSpanEdit
-	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, quoted bool) {
+	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, place Place) {
 		v, ok := node.(ParameterPart)
 		if !ok || !isSimpleFolderParam(v) || written[v.Name] {
 			return
 		}
-		// Text the program holds only escaped is left to its reader.
-		if spelled := source[v.Span.StartByte:v.Span.EndByte]; spelled != "$"+v.Name && spelled != "${"+v.Name+"}" {
-			return
-		}
 		value, ok := vars[v.Name]
-		switch {
-		case !ok:
-			return
-		case quoted:
-			value = escapeForDoubleQuotes(value)
-		case ifsWritten || !safeUnquotedFolderValue(value):
+		if !ok || !place.takes(value) || !place.Quoted && ifsWritten {
 			return
 		}
-		edits = append(edits, varSpanEdit{start: v.Span.StartByte, end: v.Span.EndByte, replacement: value})
+		start, end := v.Span.StartByte, v.Span.EndByte
+		if spelled := source[start:end]; spelled != "$"+v.Name && spelled != "${"+v.Name+"}" {
+			return
+		}
+		if !place.Quoted && start > 0 && source[start-1] == '~' {
+			return
+		}
+		if place.Quoted {
+			value = escapeForDoubleQuotes(value)
+		}
+		edits = append(edits, varSpanEdit{start: start, end: end, replacement: value})
 	}})
 	return edits
+}
+
+// takes reports whether text put in the place expands to exactly that text.
+func (p Place) takes(value string) bool {
+	switch {
+	case p.Embedded:
+		return false
+	case p.Requoted && strings.ContainsAny(value, "'\"\\$`"):
+		return false
+	}
+	return p.Quoted || safeUnquotedFolderValue(value)
 }
 
 func isSimpleFolderParam(p ParameterPart) bool {
@@ -294,7 +309,7 @@ func escapeForDoubleQuotes(value string) string {
 
 // safeUnquotedFolderValue reports whether substituting value into an unquoted
 // word preserves exact Bash expansion (no IFS whitespace, globbing, quoting,
-// or shell operator characters).
+// brace or shell operator characters).
 func safeUnquotedFolderValue(value string) bool {
 	if value == "" {
 		return false
@@ -302,7 +317,7 @@ func safeUnquotedFolderValue(value string) bool {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
 		switch c {
-		case ' ', '\t', '\n', '\r', '*', '?', '[', ']', '\\', '\'', '"', '$', '`', ';', '&', '|', '(', ')', '<', '>', '{', '}', '#', '~', '!':
+		case ' ', '\t', '\n', '\r', '*', '?', '[', ']', '\\', '\'', '"', '$', '`', ';', '&', '|', '(', ')', '<', '>', '{', '}', ',', '#', '~', '!':
 			return false
 		}
 	}
@@ -346,7 +361,7 @@ func FindExpandedRetiredVariable(ctx context.Context, source string, retired map
 }
 
 func findRetiredInStatements(stmts []Statement, source string, retired map[string]struct{}) (name, reference string, found bool) {
-	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, _ bool) {
+	WalkPlan(stmts, PlanVisitor{Part: func(node WordNode, _ Place) {
 		v, ok := node.(ParameterPart)
 		if !ok || found {
 			return
