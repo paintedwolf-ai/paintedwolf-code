@@ -17,23 +17,23 @@ type WorkerRoundsReader func(ctx context.Context, sessionID string) ([]WorkerRou
 // from worker records (workers, worker_rounds, worker_jobs, worker_results,
 // worker_result_dispositions).
 type WorkerRoundFact struct {
-	WorkerRecordID    string
-	WorkerHandle      string
-	WorkerClosed      bool
-	JobID             string
-	AgentType         string
-	Round             int
-	Settled           bool
-	JobStatus         api.WorkerStatus
-	ResultID          string
-	CheckpointID      string
-	Result            *api.WorkerResult
-	NextRound         int
-	NextRefused       api.WorkerRoundNextRefused
-	Accounted         bool
-	ChangeState string
-	WriteScope  bool
-	MergeStatus api.WorkerMergeStatus
+	WorkerRecordID string
+	WorkerHandle   string
+	WorkerClosed   bool
+	JobID          string
+	AgentType      string
+	Round          int
+	Settled        bool
+	JobStatus      api.WorkerStatus
+	ResultID       string
+	CheckpointID   string
+	Result         *api.WorkerResult
+	NextRound      int
+	NextRefused    api.WorkerRoundNextRefused
+	Accounted      bool
+	ChangeState    string
+	WriteScope     bool
+	MergeStatus    api.WorkerMergeStatus
 }
 
 // WorkerCoordinatorNeed is the per-worker derivation from worker records of
