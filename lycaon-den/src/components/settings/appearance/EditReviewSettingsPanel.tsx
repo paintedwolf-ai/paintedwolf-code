@@ -97,7 +97,8 @@ export function EditReviewSettingsPanel(props: Props) {
     if (!projectId) return;
     props.settingsStore.actions.setError(undefined);
     try {
-      props.settingsStore.actions.setReview(await props.client.deleteReviewSkip(id, projectId));
+      await props.client.deleteReviewSkip(id, projectId);
+      props.settingsStore.actions.setReview(await props.client.getReviewSettings(projectId));
     } catch (err) {
       props.settingsStore.actions.setError(err instanceof Error ? err.message : String(err));
     }

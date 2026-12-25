@@ -81,7 +81,7 @@ export interface SettingsClient {
   updateLimitsSettings(limits: SettingsLimitsPatch, projectId?: string): Promise<SettingsLimitsResponse>;
   getReviewSettings(projectId?: string): Promise<ReviewSettingsResponse>;
   updateReviewSettings(req: UpdateReviewSettingsRequest, projectId?: string): Promise<ReviewSettingsResponse>;
-  deleteReviewSkip(skipId: string, projectId: string): Promise<ReviewSettingsResponse>;
+  deleteReviewSkip(skipId: string, projectId: string): Promise<void>;
   getVerifySettings(projectId?: string): Promise<VerifySettingsResponse>;
   updateVerifySettings(req: UpdateVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
   dismissVerifySettings(req: DismissVerifySettingsRequest, projectId?: string): Promise<VerifySettingsResponse>;
