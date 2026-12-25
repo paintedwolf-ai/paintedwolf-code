@@ -111,24 +111,6 @@ func (m *Manager) Store() *RetainedObjectStore {
 	return m.store
 }
 
-// MountedClaim binds a mounted layeredfs.Core view without scanning for or initializing
-// any repositories during workspace claim. A mounted worktree directory must be
-// bound via MountedClaimWithWorktree or BindMountedWorktree before running Git operations.
-func (m *Manager) MountedClaim(
-	viewID, workerID, rootID, trunkDir string,
-	core *layeredfs.Core,
-	authorizedGitDirs ...string,
-) error {
-	if viewID == "" || trunkDir == "" || core == nil {
-		return fmt.Errorf("privategit: viewID, trunkDir, and core are required")
-	}
-	absTrunk, err := filepath.Abs(trunkDir)
-	if err != nil {
-		return err
-	}
-	return registerMountedClaim(m, viewID, workerID, rootID, absTrunk, "", core, authorizedGitDirs...)
-}
-
 func registerManagedView(m *Manager, view *managedView) {
 	if !view.kernelMounted && view.worktreeDir != "" && view.canonWorktreeDir == "" {
 		view.canonWorktreeDir = canonicalCleanPath(view.worktreeDir)

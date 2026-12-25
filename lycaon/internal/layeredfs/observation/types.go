@@ -93,9 +93,7 @@ func (fn InvalidationFunc) Invalidate(ev InvalidationEvent) {
 type ObservationProvenance string
 
 const (
-	ProvenanceExactNativeRead   ObservationProvenance = "exact_native_read"
 	ProvenanceServerFSRequest   ObservationProvenance = "server_fs_request"
-	ProvenanceIndexDerived      ObservationProvenance = "index_derived"
 	ProvenanceUncertainOverflow ObservationProvenance = "uncertain_overflow"
 )
 
@@ -138,7 +136,6 @@ const (
 	TrunkCreate        TrunkChangeKind = "create"
 	TrunkDelete        TrunkChangeKind = "delete"
 	TrunkRename        TrunkChangeKind = "rename"
-	TrunkChmodOrAttr   TrunkChangeKind = "attr_change"
 )
 
 // TrunkChangeEvent describes a change to a path in the live trunk.
@@ -202,19 +199,4 @@ type ReceiptFreshnessResult struct {
 	ObservationRefs     []string                  `json:"observation_refs,omitempty"`
 	UncertainOverflow   bool                      `json:"uncertain_overflow"`
 	EvaluatedGeneration uint64                    `json:"evaluated_generation"`
-}
-
-// StaleObservationHint provides structured stale-read review hints for promotion preview.
-// It never substitutes for exact-base conflict checks or target revalidation.
-type StaleObservationHint struct {
-	Path                      layeredfs.QualifiedPath `json:"path"`
-	ObservationID             string                  `json:"observation_id"`
-	ObservedSHA256            string                  `json:"observed_sha256,omitempty"`
-	CurrentSHA256             string                  `json:"current_sha256,omitempty"`
-	ObservedGeneration        uint64                  `json:"observed_generation"`
-	CurrentGeneration         uint64                  `json:"current_generation"`
-	Provenance                ObservationProvenance   `json:"provenance"`
-	Uncertain                 bool                    `json:"uncertain"`
-	Reason                    string                  `json:"reason"`
-	SubstitutesExactBaseCheck bool                    `json:"substitutes_exact_base_check"`
 }

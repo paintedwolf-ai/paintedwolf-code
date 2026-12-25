@@ -26,8 +26,8 @@ func confinementVerified(context.Context, adapter.ProbeConfig) error { return ni
 
 func TestAdapterFactsAndFailureClassifications(t *testing.T) {
 	adp := fuselinux.New(fuselinux.Config{HostOS: "darwin"})
-	if adp.ID() != adapter.AdapterFUSELinux || adp.Name() != adapter.AdapterFUSELinux {
-		t.Fatalf("expected ID=%q, got ID=%q Name=%q", adapter.AdapterFUSELinux, adp.ID(), adp.Name())
+	if adp.ID() != adapter.AdapterFUSELinux {
+		t.Fatalf("expected ID=%q, got %q", adapter.AdapterFUSELinux, adp.ID())
 	}
 	facts := adp.Facts()
 	if facts.PreparationKind != adapter.PreparationMounted || facts.UntouchedSourceVisibility != adapter.VisibilityLive ||
@@ -313,7 +313,7 @@ func TestBarrierFailsOnDeadServerAndReleaseRefusesUnownedPath(t *testing.T) {
 	const viewID = "view-dead-fuse"
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: backingDir, RuntimeDir: runtimeDir,
-		QuiesceHook: fuselinux.NoopQuiesceHook, FlushClientHook: fuselinux.NoWritableMappingsFlushHook,
+		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -331,9 +331,7 @@ func TestBarrierFailsOnDeadServerAndReleaseRefusesUnownedPath(t *testing.T) {
 	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		Core: prep.Core, Store: cpStore, WorkerID: "w1", TaskID: "t1", ProjectID: "p1", SourceGeneration: "g1",
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks: checkpoint.BarrierCallbacks{
-			FlushClientDirtyData: func(ctx context.Context) error { return adp.FlushClientData(ctx, viewID) },
-		},
+		Callbacks:     adaptertest.BarrierCallbacks(adp, viewID),
 	})
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)

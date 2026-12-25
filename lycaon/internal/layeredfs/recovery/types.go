@@ -17,18 +17,15 @@ import (
 const FormatVersion = 1
 
 var (
-	ErrUnsupportedFormatVersion  = errors.New("recovery: unsupported metadata format version")
-	ErrCorruptRecoveryMetadata   = errors.New("recovery: corrupt or inconsistent recovery metadata")
-	ErrWorkerIdentityMismatch    = errors.New("recovery: worker identity or ownership mismatch")
-	ErrIncompleteCheckpoint      = errors.New("recovery: checkpoint is incomplete or missing required objects")
-	ErrMissingRetainedObject     = errors.New("recovery: required blob or git object is missing from retention")
-	ErrUnresolvedSettlement      = errors.New("recovery: worker processes or mounts did not settle within bounds")
-	ErrEvictUnsealedWorkRefused  = errors.New("recovery: cannot evict working material with unsealed mutations")
-	ErrEvictReferencedCheckpoint = errors.New("recovery: cannot evict checkpoint referenced by active claims or stacked children")
-	ErrParentCheckpointNotFound  = errors.New("recovery: parent checkpoint not found or not reconstructible")
-	ErrParentMutationForbidden   = errors.New("recovery: immutable parent checkpoint cannot be mutated")
-	ErrNoValidCheckpoint         = errors.New("recovery: no valid published checkpoint available for recovery")
-	ErrActiveUnsealedWork        = errors.New("recovery: view has unsealed working mutations that cannot be discarded")
+	ErrUnsupportedFormatVersion = errors.New("recovery: unsupported metadata format version")
+	ErrCorruptRecoveryMetadata  = errors.New("recovery: corrupt or inconsistent recovery metadata")
+	ErrWorkerIdentityMismatch   = errors.New("recovery: worker identity or ownership mismatch")
+	ErrIncompleteCheckpoint     = errors.New("recovery: checkpoint is incomplete or missing required objects")
+	ErrMissingRetainedObject    = errors.New("recovery: required blob or git object is missing from retention")
+	ErrUnresolvedSettlement     = errors.New("recovery: worker processes or mounts did not settle within bounds")
+	ErrEvictUnsealedWorkRefused = errors.New("recovery: cannot evict working material with unsealed mutations")
+	ErrParentCheckpointNotFound = errors.New("recovery: parent checkpoint not found or not reconstructible")
+	ErrNoValidCheckpoint        = errors.New("recovery: no valid published checkpoint available for recovery")
 )
 
 // UnresolvedSettlementError reports a bounded cleanup or settlement failure while preserving custody.
@@ -64,7 +61,6 @@ type TransitionPhase string
 const (
 	PhasePreparation    TransitionPhase = "preparation"
 	PhaseActiveMutation TransitionPhase = "active_mutation"
-	PhaseBarrierFlush   TransitionPhase = "barrier_flush"
 	PhasePublication    TransitionPhase = "publication"
 	PhaseRefImport      TransitionPhase = "ref_import"
 	PhaseFilePromotion  TransitionPhase = "file_promotion"

@@ -23,7 +23,6 @@ const (
 	EffectCompleted                EffectStatus    = "completed"
 	EffectSkipped                  EffectStatus    = "skipped"
 	PromotionStateApplied          PromotionState  = "applied"
-	PromotionStateRejected         PromotionState  = "rejected"
 	ApplyFaultMidFileApply         ApplyFaultStage = "mid_file_apply"
 	ApplyFaultAfterFilesBeforeRefs ApplyFaultStage = "after_files_before_refs"
 )
@@ -150,22 +149,6 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		if err != nil {
 			return nil, err
 		}
-	}
-	if err := pr.savePromotionRecord(rec); err != nil {
-		return nil, err
-	}
-	return &rec, nil
-}
-
-// Reject records a rejected checkpoint outcome while preserving the checkpoint and its blobs in the store.
-func (pr *Promoter) Reject(_ context.Context, checkpointID, reason string) (*PromotionJournalRecord, error) {
-	if _, err := pr.cfg.Store.LoadManifest(checkpointID); err != nil {
-		return nil, err
-	}
-	rec := PromotionJournalRecord{
-		TransactionID: "tx-" + checkpointID, CheckpointID: checkpointID, State: PromotionStateRejected,
-		RejectionReason: reason, FilePromotionStatus: EffectSkipped, RefImportStatus: EffectSkipped,
-		UpdatedAt: time.Now().UTC(),
 	}
 	if err := pr.savePromotionRecord(rec); err != nil {
 		return nil, err

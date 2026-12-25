@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,20 +39,26 @@ func promotionOps(t *testing.T, changed, others int) (preview, apply map[string]
 	testutil.FailErr(t, "promoter", err)
 	reviewed, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-ops"})
 	testutil.FailErr(t, "preview", err)
-	preview = promoter.SourceOps().Counts()
+	preview = operationCounts(promoter.targets.ops)
 	txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "ops"})
 	testutil.FailErr(t, "begin", err)
 	_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: reviewed})
 	testutil.FailErr(t, "apply", err)
 	testutil.FailErr(t, "commit", txn.Commit())
-	apply = txn.SourceOps().Counts()
-	for kind, n := range promoter.SourceOps().Counts() {
+	apply = operationCounts(txn.targets.ops)
+	for kind, n := range operationCounts(promoter.targets.ops) {
 		apply[kind] += n - preview[kind]
 	}
 	if got, err := os.ReadFile(filepath.Join(primary, "edit-000.txt")); err != nil || string(got) != "after\n" {
 		t.Fatalf("promotion did not land: %q %v", got, err)
 	}
 	return preview, apply
+}
+
+func operationCounts(ops *SourceOps) map[string]int64 {
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	return maps.Clone(ops.counts)
 }
 
 // A promotion's operations on its target depend on the files it changes, not on how many others the

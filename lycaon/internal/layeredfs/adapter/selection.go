@@ -159,7 +159,6 @@ type Selector struct {
 	LinuxAdapter        Adapter
 	DarwinAdapter       Adapter
 	MaterializedAdapter Adapter
-	Registry            *ActiveViewRegistry
 	// BudgetFor reads the recorded budgets. Fixtures replace it to force a side of the rule; no
 	// setting or request reaches it.
 	BudgetFor func(BudgetClass) BudgetFact
@@ -168,7 +167,7 @@ type Selector struct {
 	Confinement        ConfinementEnforcer
 }
 
-// NewSelector constructs a capability-based Selector with an ActiveViewRegistry.
+// NewSelector constructs a capability-based Selector.
 func NewSelector(targetOS string, linuxAdp, darwinAdp, materializedAdp Adapter) *Selector {
 	if targetOS == "" {
 		targetOS = runtime.GOOS
@@ -181,7 +180,6 @@ func NewSelector(targetOS string, linuxAdp, darwinAdp, materializedAdp Adapter) 
 		LinuxAdapter:        linuxAdp,
 		DarwinAdapter:       darwinAdp,
 		MaterializedAdapter: materializedAdp,
-		Registry:            NewActiveViewRegistry(),
 		BudgetFor:           RecordedBudget,
 	}
 }

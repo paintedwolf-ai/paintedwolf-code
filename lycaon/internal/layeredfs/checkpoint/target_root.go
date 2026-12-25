@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"sort"
 	"sync"
 	"syscall"
 )
@@ -29,37 +28,6 @@ func (o *SourceOps) add(kind string) {
 	}
 	o.counts[kind]++
 	o.mu.Unlock()
-}
-
-// Counts returns the operations so far by kind.
-func (o *SourceOps) Counts() map[string]int64 {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	out := make(map[string]int64, len(o.counts))
-	for kind, n := range o.counts {
-		out[kind] = n
-	}
-	return out
-}
-
-// Total is every operation so far.
-func (o *SourceOps) Total() int64 {
-	var total int64
-	for _, n := range o.Counts() {
-		total += n
-	}
-	return total
-}
-
-// Kinds lists the kinds counted so far, for reporting.
-func (o *SourceOps) Kinds() []string {
-	counts := o.Counts()
-	kinds := make([]string, 0, len(counts))
-	for kind := range counts {
-		kinds = append(kinds, kind)
-	}
-	sort.Strings(kinds)
-	return kinds
 }
 
 // targetRoot is an open target root whose operations are counted. A held root stays open for the

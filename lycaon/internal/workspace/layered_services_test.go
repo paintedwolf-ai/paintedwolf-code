@@ -22,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-func fixtureMountedManager(t *testing.T, unmount func(context.Context, string, string) error) (*workspace.Manager, *adapter.ActiveViewRegistry) {
+func fixtureMountedManager(t *testing.T, unmount func(context.Context, string, string) error) (*workspace.Manager, *adapter.Selector) {
 	t.Helper()
 	mounted := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterFUSELinux,
@@ -37,7 +37,7 @@ func fixtureMountedManager(t *testing.T, unmount func(context.Context, string, s
 	branches := t.TempDir()
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
-	return workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit), selector.Registry
+	return workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit), selector
 }
 
 func singleRoot(t *testing.T) []projectroot.RootRef {
@@ -50,7 +50,7 @@ func singleRoot(t *testing.T) []projectroot.RootRef {
 // Fixture evidence: settlement fails in the fixture adapter's unmount step, not a kernel unmount.
 func TestFailedSettlementKeepsTheBranchAndItsMetadataInCustody(t *testing.T) {
 	failing := true
-	manager, views := fixtureMountedManager(t, func(context.Context, string, string) error {
+	manager, selector := fixtureMountedManager(t, func(context.Context, string, string) error {
 		if failing {
 			return errors.New("still mounted")
 		}
@@ -73,8 +73,14 @@ func TestFailedSettlementKeepsTheBranchAndItsMetadataInCustody(t *testing.T) {
 	if _, live := consumer.LookupBranchEngine(binding.Root); !live {
 		t.Fatal("a view still in custody lost its engine")
 	}
-	if _, _, live := views.AdapterForView(binding.View.ViewID); !live {
+	if _, live := adaptertest.LiveView(selector, binding.View.ViewID); !live {
 		t.Fatal("a view still in custody lost its registered view")
+	}
+
+	relabeled := append([]projectroot.RootRef(nil), roots...)
+	relabeled[0].Label = "renamed"
+	if _, _, err := manager.CreateWorkerBranch(t.Context(), relabeled, "primary", "job-custody"); !errors.Is(err, claim.ErrSettlementUnresolved) {
+		t.Fatalf("rebuild over a view in custody = %v, want unresolved settlement", err)
 	}
 
 	failing = false
@@ -88,7 +94,7 @@ func TestFailedSettlementKeepsTheBranchAndItsMetadataInCustody(t *testing.T) {
 }
 
 func TestRebuildRefusesABranchHoldingALiveView(t *testing.T) {
-	manager, views := fixtureMountedManager(t, nil)
+	manager, selector := fixtureMountedManager(t, nil)
 	roots := singleRoot(t)
 	binding, _, err := manager.CreateWorkerBranch(t.Context(), roots, "primary", "job-live")
 	testutil.FailErr(t, "create workspace", err)
@@ -101,7 +107,7 @@ func TestRebuildRefusesABranchHoldingALiveView(t *testing.T) {
 	if !errors.Is(err, workspace.ErrBranchInUse) {
 		t.Fatalf("rebuild over a live view = %v, want ErrBranchInUse", err)
 	}
-	if _, _, live := views.AdapterForView(binding.View.ViewID); !live {
+	if _, live := adaptertest.LiveView(selector, binding.View.ViewID); !live {
 		t.Fatal("rebuild disturbed the live view")
 	}
 }
@@ -121,7 +127,7 @@ func TestMaterializedRootsAreManagedGitViewsForThePrimaryWorker(t *testing.T) {
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit)
-	binding, _, err := manager.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "p", "job-roots")
+	binding, _, err := manager.CreateWorkerBranch(t.Context(), roots, "p", "job-roots")
 	testutil.FailErr(t, "create workspace", err)
 	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(t.Context(), binding) })
 
