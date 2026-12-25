@@ -4,6 +4,7 @@ package refusalwrites
 
 import (
 	"go/types"
+	"runtime/debug"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -20,7 +21,10 @@ var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.I
 		prog, _ := invariants.BuildSSA(r.Types(), func(pkg *invariants.TypedPackage) bool {
 			return pkg != nil && pkg.Types != nil && pkg.Info != nil
 		})
-		for _, write := range Scan(prog, reject) {
+		writes := Scan(prog, reject)
+		prog = nil
+		debug.FreeOSMemory()
+		for _, write := range writes {
 			r.ReportAt(write.Pos, write.Func, "%s changes a refusal %s", write.Func, write.Origin)
 		}
 	},
