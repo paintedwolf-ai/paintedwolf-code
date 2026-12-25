@@ -80,9 +80,10 @@ func TestStrippedSetuidAndSetgidSurviveResumeAndEmptyTruncate(t *testing.T) {
 	t.Run("write handle then resume", func(t *testing.T) {
 		f := newLogFixture(t, map[string]string{"run.sh": "old content"})
 		c := f.open(t)
-		_, err := c.SetAttr(rp("run.sh"), SetAttrRequest{Mode: &mode})
+		p := QualifiedPath{RootID: "primary", Rel: "run.sh"}
+		_, err := c.SetAttr(p, SetAttrRequest{Mode: &mode})
 		testutil.FailErr(t, "set mode", err)
-		handle, _, err := c.Open(rp("run.sh"), OpenReadWrite, 0)
+		handle, _, err := c.Open(p, OpenReadWrite, 0)
 		testutil.FailErr(t, "open", err)
 		_, err = c.WriteHandle(handle, []byte("new content"), 0)
 		testutil.FailErr(t, "write", err)
@@ -90,7 +91,7 @@ func TestStrippedSetuidAndSetgidSurviveResumeAndEmptyTruncate(t *testing.T) {
 
 		resumed, _, err := Resume(f.config())
 		testutil.FailErr(t, "resume", err)
-		attr, err := resumed.Lstat(rp("run.sh"))
+		attr, err := resumed.Lstat(p)
 		testutil.FailErr(t, "lstat after resume", err)
 		if attr.Mode != want {
 			t.Fatalf("mode after resume = %v, want %v", attr.Mode, want)
