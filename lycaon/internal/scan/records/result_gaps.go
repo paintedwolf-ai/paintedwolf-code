@@ -147,13 +147,15 @@ func (p *Provider) runPasses(ctx context.Context, scope RootScope, cache *statem
 // by when a pass last confirmed them, and what the passes owe it and never
 // began. A scanner that is no longer selected owes nothing.
 func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanbase.PassRecord, scans []api.CodeScan) ([]api.CodeScan, error) {
-	confirmed := slices.Clone(scans)
+	confirmed, err := p.withReplacements(ctx, scope, scans)
+	if err != nil {
+		return nil, err
+	}
 	for i, s := range confirmed {
 		at := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.PassID == s.AssessmentID })
 		if at < 0 {
 			continue
 		}
-		var err error
 		if confirmed[i], err = passes[at].Confirm(s); err != nil {
 			return nil, err
 		}
@@ -175,6 +177,12 @@ func (p *Provider) owedWork(ctx context.Context, scope RootScope, passes []scanb
 		underway := running(s) && !neverBegan(s)
 		return s.Status != api.CodeScanStatusComplete && !underway && !slices.Contains(selected, s.ScannerID)
 	}), nil
+}
+
+// withReplacements adds the scans that answer for replaced ones and that a cut
+// listing or a single scan's lacks. One outside the reader's reach stays out.
+func (p *Provider) withReplacements(ctx context.Context, scope RootScope, scans []api.CodeScan) ([]api.CodeScan, error) {
+	return scanbase.WithReplacements(scans, func(id string) (*api.CodeScan, error) { return p.loadScopedScanByID(ctx, scope, nil, id) })
 }
 
 // coversFolder reports that some of the work covers more than single paths, or

@@ -310,7 +310,11 @@ func (p *Provider) completeScans(ctx context.Context, scope RootScope, cache *st
 			return nil, nil, &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)}}
 		}
 		scans = []api.CodeScan{*rec}
-		incomplete = resultGaps(scope.RootID, scans)
+		work, err := p.withReplacements(ctx, scope, scans)
+		if err != nil {
+			return nil, nil, err
+		}
+		incomplete = resultGaps(scope.RootID, work)
 	} else {
 		var err error
 		if scans, incomplete, err = p.listRootScans(ctx, scope, true); err != nil {
