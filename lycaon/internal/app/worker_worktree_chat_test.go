@@ -847,10 +847,16 @@ func testWorktreeChatRound2AfterSwitchToWorktreeB(t *testing.T) {
 		BaseBranch:   base,
 	}))
 
-	_, eff2, err := f.runTool(t, "instruct_worker", "call-switch-r2", map[string]any{
+	tctxR2, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
+	testutil.FailErr(t, "ToolContext.Build r2", err)
+	eff2 := &tools.ToolInvocationOut{}
+	tctxR2.Identity.ToolCallID = "call-switch-r2"
+	tctxR2.Effects.Out = eff2
+	tctxR2.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"switch-worker": 1}}
+	_, err = f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
 		"worker":       "switch-worker",
 		"instructions": "write r2.txt in worktree B",
-	})
+	}, tctxR2)
 	testutil.FailErr(t, "instruct r2 in B", err)
 	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
 	if !fileExists(filepath.Join(c2.WorkspaceRoot, "wt-b-only.txt")) {
@@ -903,10 +909,15 @@ func testWorktreeChatRound2WithUnlandedWorkAfterSwitchRefuses(t *testing.T) {
 		BaseBranch:   base,
 	}))
 
-	_, _, instrErr := f.runTool(t, "instruct_worker", "call-unlanded-r2", map[string]any{
+	tctxR2, err := f.app.Sessions.Manager.ToolContext.Build(t.Context(), f.sess, toolprofiles.DefaultToolProfileID, inject.Machine{})
+	testutil.FailErr(t, "ToolContext.Build unlanded r2", err)
+	tctxR2.Identity.ToolCallID = "call-unlanded-r2"
+	tctxR2.Effects.Out = &tools.ToolInvocationOut{}
+	tctxR2.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"unlanded-worker": 1}}
+	_, instrErr := f.app.ToolRegistry.Run(t.Context(), "instruct_worker", map[string]any{
 		"worker":       "unlanded-worker",
 		"instructions": "try round 2 in worktree B",
-	})
+	}, tctxR2)
 	rej := requireWorktreeRejectCode(t, instrErr, policycode.WorkerLaneWorkspaceMismatch)
 	if rej.Data["path"] != filepath.Clean(f.wtPath) {
 		t.Errorf("reject path = %v, want %q", rej.Data["path"], f.wtPath)
