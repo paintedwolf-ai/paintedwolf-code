@@ -234,6 +234,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		b.sessions.Manager.Workers.Summaries.SetProgramsLeft(func(task *wire.WorkerTask) bool {
 			return b.workerRuntime.Workspace.ProgramsLeft(task.WorkspaceRoot)
 		})
+		b.sessions.Manager.Workers.Summaries.SetHoldBranch(b.workerRuntime.Workspace.HoldBranch)
 		if err := b.registerRecovery(bootrecovery.Entry{
 			Name: "worker-views", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 			Run: b.workerRuntime.RecoverWorkerViews,

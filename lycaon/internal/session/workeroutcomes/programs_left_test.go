@@ -51,7 +51,7 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 					SessionStore: data.Sessions, TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript}, EvidenceStore: data.Evidence,
 					Limits: stubSummaryLimits{}, Verification: stubSummaryVerification{}, Resources: stoppedResources{err: tc.stop},
 					Delivery: stubSummaryDelivery{}, Cards: cards, Digests: NewDigests(),
-					Tasks: stubTaskLookup{task: &api.WorkerTask{ID: "job-1", Attempt: 1}},
+					Tasks: stubTaskLookup{task: &api.WorkerTask{ID: "job-1", Attempt: 1, WorkspaceRoot: "/fixture/worker-branch"}},
 					OverlayStatus: func(_ context.Context, status api.WorkerSummaryStatus, _ *api.WorkerTask) api.WorkerSummaryStatus {
 						return status
 					},
@@ -64,6 +64,8 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 				}
 				summaries.SetEvaluation(nil, hints, nil)
 				summaries.SetProgramsLeft(func(*api.WorkerTask) bool { return tc.recorded })
+				heldRoot := ""
+				summaries.SetHoldBranch(func(root string) { heldRoot = root })
 				_, err = summaries.Append(ctx, parent.ID, SummaryInput{
 					JobID: "job-1", Attempt: 1, ChildSessionID: child.ID, AgentType: "implementer", Status: string(status), Summary: "Done.", ReportEvaluated: true,
 				})
@@ -71,9 +73,15 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 					if !errors.Is(err, tc.stop) || len(cards.projected) > 0 {
 						t.Fatalf("append returned %v and projected %d records", err, len(cards.projected))
 					}
+					if heldRoot != "" {
+						t.Errorf("failed stop held branch %q", heldRoot)
+					}
 					return
 				}
 				testutil.FailErr(t, "append", err)
+				if (heldRoot != "") != tc.named {
+					t.Errorf("held branch = %q, want held: %t", heldRoot, tc.named)
+				}
 				if len(cards.projected) != 1 {
 					t.Fatalf("projected %d records, want 1", len(cards.projected))
 				}

@@ -51,6 +51,7 @@ type Summaries struct {
 	overlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	overlayPending  func(context.Context, *api.WorkerTask) bool
 	programsLeft    func(*api.WorkerTask) bool
+	holdBranch      func(string)
 	names           workercompletion.WorkerNames
 	scratch         *scratch.Folders
 }
@@ -85,6 +86,9 @@ func NewSummaries(p SummaryPorts) *Summaries {
 
 // SetProgramsLeft supplies the durable record of the programs in a worker's folder.
 func (m *Summaries) SetProgramsLeft(left func(task *api.WorkerTask) bool) { m.programsLeft = left }
+
+// SetHoldBranch holds a worker's folder when a round ends with programs still running.
+func (m *Summaries) SetHoldBranch(hold func(branchRoot string)) { m.holdBranch = hold }
 
 func (m *Summaries) SetTasks(p TaskReader)           { m.tasks = p }
 func (m *Summaries) SetDecisions(p SummaryDecisions) { m.decisions = p }

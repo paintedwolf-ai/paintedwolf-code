@@ -174,6 +174,9 @@ func (m *Summaries) completeWorkerSummary(
 		if err != nil {
 			return "", err
 		}
+		if draft.task != nil && m.holdBranch != nil && strings.TrimSpace(draft.task.WorkspaceRoot) != "" {
+			m.holdBranch(draft.task.WorkspaceRoot)
+		}
 		// First, since a long list of risks is shown cut.
 		draft.report.RemainingRisk = slices.Insert(slices.Clone(draft.report.RemainingRisk), 0, risk)
 	}

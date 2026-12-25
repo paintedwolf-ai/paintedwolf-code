@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -28,12 +29,16 @@ func holdFor(err error) Hold {
 	return Hold{Commands: int(running), RecordUnreadable: errors.Is(err, recovery.ErrRecordUnreadable)}
 }
 
-// heldBranch is a folder that engine start could not settle: a program of an earlier
-// engine may still use it, or a record of it cannot be read. It is held for every job
-// that would run in it, not only for the one that was running.
+// heldBranch is a folder that cannot be given out yet: a program of an earlier
+// engine or of an ended round may still use it, or a record of it cannot be read.
+// It is held for every job that would run in it, not only for the one that was running.
 type heldBranch struct {
 	mu      sync.Mutex
 	recover func(context.Context) error
+	// stopTried reports whether a stop has been carried out for the folder's
+	// recorded programs. When false, maintenance runs the stop once the record
+	// can be read instead of waiting for programs nobody asked to exit.
+	stopTried bool
 	// hold is what the last look found.
 	hold atomic.Pointer[Hold]
 	// failure is what the last recovery failed with, reported once and not every round.
@@ -99,7 +104,7 @@ func RecoverHeldBranches(ctx context.Context) (freed bool, err error) {
 
 // holdUnrecovered holds the branches that engine start could not recover. recoverHeld
 // finishes one of them later.
-func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, coord *recovery.Coordinator, recoverHeld func(context.Context, string) error) {
+func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, coord *recovery.Coordinator, recoverHeld func(context.Context, string, *heldBranch) error) {
 	roots := make(map[enginepaths.BranchName]string, len(trees))
 	for _, tree := range trees {
 		roots[tree.Name] = filepath.Clean(tree.Root)
@@ -109,9 +114,35 @@ func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, co
 		if report.Deletable() || !ok {
 			continue
 		}
-		held := &heldBranch{recover: func(ctx context.Context) error { return recoverHeld(ctx, root) }}
-		held.waitsFor(errors.Join(report.Err, refuseRunning(coord, root)))
+		err := errors.Join(report.Err, refuseRunning(coord, root))
+		held := &heldBranch{stopTried: !errors.Is(err, recovery.ErrRecordUnreadable)}
+		held.recover = func(ctx context.Context) error { return recoverHeld(ctx, root, held) }
+		held.waitsFor(err)
 		heldBranches.Store(root, held)
+	}
+}
+
+// HoldBranch holds a worker's folder while programs left by an ended round may
+// still write there, so admission, state and maintenance read the same fact as
+// for a folder held at engine start.
+func (m *Manager) HoldBranch(branchRoot string) {
+	if m == nil || strings.TrimSpace(branchRoot) == "" {
+		return
+	}
+	root := filepath.Clean(branchRoot)
+	err := refuseRunning(m.recoveryCoordinator(), root)
+	if err == nil {
+		return
+	}
+	if existing, loaded := heldBranches.Load(root); loaded {
+		existing.(*heldBranch).waitsFor(err)
+		return
+	}
+	held := &heldBranch{stopTried: !errors.Is(err, recovery.ErrRecordUnreadable)}
+	held.recover = func(ctx context.Context) error { return m.releaseInUseBranch(ctx, root, held) }
+	held.waitsFor(err)
+	if actual, loaded := heldBranches.LoadOrStore(root, held); loaded {
+		actual.(*heldBranch).waitsFor(err)
 	}
 }
 
@@ -124,8 +155,47 @@ func refuseRunning(coord *recovery.Coordinator, root string) error {
 	return err
 }
 
+// settleHeldWriters runs a stop for a held branch whose stop was never tried once
+// its record can be read; otherwise it only checks whether recorded programs still
+// run and clears the record once they have ended.
+func (m *Manager) settleHeldWriters(ctx context.Context, coord *recovery.Coordinator, root string, held *heldBranch) error {
+	if !held.stopTried {
+		var stopErr error
+		if coord != nil {
+			stopErr = errors.Join(stopErr, coord.EndWorkerPrograms(ctx, string(enginepaths.BranchNameOf(root))))
+		}
+		stopErr = errors.Join(stopErr, endBranchWriters(ctx, root))
+		if errors.Is(stopErr, recovery.ErrRecordUnreadable) {
+			return stopErr
+		}
+		held.stopTried = true
+		if stopErr != nil {
+			return errors.Join(stopErr, refuseRunning(coord, root))
+		}
+		return nil
+	}
+	if err := refuseRunning(coord, root); err != nil {
+		return err
+	}
+	// Whoever is still recorded has ended, so this only clears the record.
+	return endBranchWriters(ctx, root)
+}
+
+// releaseInUseBranch frees a folder held at the end of a round once every program
+// recorded in it has ended.
+func (m *Manager) releaseInUseBranch(ctx context.Context, root string, held *heldBranch) error {
+	if err := branchVolumeAvailable(root); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return m.settleHeldWriters(ctx, coord, root, held)
+}
+
 // recoverHeldBranch finishes for one branch what engine start could not.
-func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
+func (m *Manager) recoverHeldBranch(ctx context.Context, root string, held *heldBranch) error {
 	if err := branchVolumeAvailable(root); err != nil {
 		return err // whether the folder is there shows once its volume is back
 	}
@@ -133,11 +203,7 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 		return nil // it has gone with its job
 	}
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if err := refuseRunning(coord, root); err != nil {
-		return err
-	}
-	// Whoever is still recorded has ended, so this only clears the record.
-	if err := endBranchWriters(ctx, root); err != nil {
+	if err := m.settleHeldWriters(ctx, coord, root, held); err != nil {
 		return err
 	}
 	view, mounted, err := recordedViewForBranch(m.branchRoot, root)

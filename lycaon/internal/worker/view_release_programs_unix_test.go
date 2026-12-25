@@ -507,3 +507,75 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 		}
 	}
 }
+
+// A round that ends with a program still writing into its folder holds that folder
+// in the same running engine: the next round waits until the program ends, and
+// maintenance frees the folder so the next round starts.
+func TestARoundWithProgramsLeftHoldsItsFolderUntilTheyEnd(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
+		t.Run(kind, func(t *testing.T) {
+			selector := func() *adapter.Selector { return nil }
+			if kind == "mounted" {
+				selector = fixtureMountedSelector
+			}
+			fixture := newLayeredWorkerFixture(t, selector())
+			fixture.manager.WithRecovery(openFixtureRecovery(t, fixture.branches))
+			worker := fixture.newRoundWorker(t)
+			round1 := fixture.claimEnqueued(t, worker.enqueue(t))
+			cmd, writer := startWriter(t, round1.WorkspaceRoot, "exit 0")
+			testutil.FailErr(t, "record command", workspace.BranchProcessRecorder(round1.WorkspaceRoot)(startedAs(t, cmd)))
+			_ = cmd.Wait()
+			if won, err := fixture.queue.Fail(t.Context(), round1, os.ErrDeadlineExceeded); err != nil || !won {
+				t.Fatalf("end round 1: won=%t err=%v", won, err)
+			}
+			fixture.manager.HoldBranch(round1.WorkspaceRoot)
+			if hold, held := workspace.BranchHeld(round1.WorkspaceRoot); !held || hold.Commands != 1 {
+				t.Fatalf("folder held = %t (%+v), want held with 1 command", held, hold)
+			}
+			if state, _, ok := workspace.BranchWorkspaceState(round1.WorkspaceRoot); !ok || state.Readiness != claim.StateRecoveryRequired {
+				t.Fatalf("held folder reads as %q, want %q", state.Readiness, claim.StateRecoveryRequired)
+			}
+			round2 := worker.enqueue(t)
+			h := &heldFolder{fixture: fixture, job: round1, writer: writer, waiting: round2}
+			executor := h.poll(t)
+			other := fixture.enqueue(t, "")
+			testutil.WaitFor(t, "a job of another worker runs", func() bool { return executor.ran(other) })
+			if job, ok := fixture.queue.Get(round2); !ok || job.Status != api.WorkerStatusPending || executor.ran(round2) {
+				t.Fatalf("round 2 is %q and ran %t while a program still writes into its folder", job.Status, executor.ran(round2))
+			}
+			h.endWriter(t)
+			testutil.WaitFor(t, "round 2 runs once the program ends", func() bool { return executor.ran(round2) })
+			if _, held := workspace.BranchHeld(round1.WorkspaceRoot); held {
+				t.Error("round 2 ran in a folder that is still held")
+			}
+		})
+	}
+}
+
+// When a record of writers was unreadable at engine start, nobody stopped its
+// programs. Once the record can be read again, maintenance carries out the stop
+// itself and frees the folder without waiting for the program to exit on its own.
+func TestAnUnreadableRecordEndsItsProgramsOnceReadable(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
+		t.Run(kind, func(t *testing.T) {
+			h := holdFolder(t, kind, "the next round")
+			if hold, held := workspace.BranchHeld(h.job.WorkspaceRoot); !held || !hold.RecordUnreadable {
+				t.Fatalf("folder held = %t (%+v), want unreadable record", held, hold)
+			}
+			executor := h.poll(t)
+			other := h.fixture.enqueue(t, "")
+			testutil.WaitFor(t, "a job of another worker runs", func() bool { return executor.ran(other) })
+			if executor.ran(h.waiting) || !h.writer.Phase().MayRun() {
+				t.Fatalf("waiting job ran %t, writer running %t before record became readable", executor.ran(h.waiting), h.writer.Phase().MayRun())
+			}
+			testutil.FailErr(t, "mend the record", os.WriteFile(h.record, h.raw, 0o600))
+			testutil.WaitFor(t, "maintenance ends the program and starts the waiting round", func() bool { return executor.ran(h.waiting) })
+			if h.writer.Phase().MayRun() {
+				t.Error("the writer is still running after maintenance freed the folder")
+			}
+			if _, held := workspace.BranchHeld(h.job.WorkspaceRoot); held {
+				t.Error("the folder is still held after maintenance stopped its writer")
+			}
+		})
+	}
+}
