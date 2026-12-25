@@ -345,12 +345,14 @@ func TestReenteringTopologyBoundPhaseClearsPriorStageMark(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:                 "build",
+				Next:               "review",
 				BindTopologyStage:  "implement",
 				CompleteWhen:       "var_truthy:ready",
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			},
 			{
 				ID:                 "review",
+				Next:               "done",
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 				Transitions: []workflowdef.PhaseTransitionDef{
 					{ID: "rework", To: "build", Actors: []string{workflowdef.TransitionActorHuman}},
@@ -439,9 +441,11 @@ func TestChoicePresentationMatchesFireTransitionMatrix(t *testing.T) {
 			name: "pending_user_input",
 			setup: func(t *testing.T, h *transitionHarness, run *api.WorkflowRun) *api.WorkflowRun {
 				_, err := h.mgr.Phases.Vars.Stamp(t.Context(), run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-					return runstate.SetHostVar(vars, "pending_user_input", map[string]any{"question": "waiting"}), true, nil
+					vars = runstate.CloneVars(vars)
+					vars["user_feedback"] = map[string]any{"work": map[string]any{"pending": true}}
+					return vars, true, nil
 				})
-				testutil.FailErr(t, "stamp pending_user_input", err)
+				testutil.FailErr(t, "stamp pending user_feedback", err)
 				updated, _ := h.stored(t, run.ID)
 				return updated
 			},
