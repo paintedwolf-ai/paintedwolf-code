@@ -23,10 +23,10 @@ type gitInPlace struct {
 }
 
 func (g gitInPlace) ResolveMutableGitTarget(rel string) (string, bool, bool, error) {
-	if rel != ".git" && !strings.HasPrefix(rel, ".git/") {
-		return "", false, false, nil
+	if rel == ".git" || strings.HasPrefix(rel, ".git/") || rel == "nested/.git" || strings.HasPrefix(rel, "nested/.git/") {
+		return filepath.Join(g.trunk, filepath.FromSlash(rel)), rel == ".git" || rel == "nested/.git", true, nil
 	}
-	return filepath.Join(g.trunk, filepath.FromSlash(rel)), rel == ".git", true, nil
+	return "", false, false, nil
 }
 
 func (f logFixture) withGitInPlace(c *Core) *Core {
@@ -164,6 +164,30 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 			}
 		}
 	}
+	t.Run("rename folder with a nested repository", func(t *testing.T) {
+		f := newLogFixture(t, map[string]string{"nested/src.txt": "src", "nested/.git/HEAD": "ref: refs/heads/main\n"})
+		c := f.withGitInPlace(f.open(t))
+		for file, content := range map[string]string{"first": "one", "other": "two"} {
+			_, err := c.WriteFile(primary("nested/.git/"+file), []byte(content), 0o644)
+			testutil.FailErr(t, "write", err)
+		}
+		before := tree(t, c)
+		log := filepath.Join(f.backing, "journal", workingLogName)
+		recorded, err := os.Stat(log)
+		testutil.FailErr(t, "stat log", err)
+		kept := keepWorkingFiles(t, f.backing)
+		testutil.FailErr(t, "rename folder with a nested repository", c.Rename(primary("nested"), primary("renamed")))
+		after := tree(t, c)
+		exit(c)
+		kept()
+		testutil.FailErr(t, "drop the step's record", os.Truncate(log, recorded.Size()))
+
+		c, _ = f.resume(t)
+		f.withGitInPlace(c)
+		if got := tree(t, c); !reflect.DeepEqual(got, before) && !reflect.DeepEqual(got, after) {
+			t.Fatalf("resumed as %v, neither %v nor %v", got, before, after)
+		}
+	})
 }
 
 // keepWorkingFiles returns what puts back the working files a step removed. The view removes such a
