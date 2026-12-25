@@ -127,7 +127,7 @@ An agent reads its session's work as tables of `records.db`: `tasks` for what ru
 | `blocked` | cannot become true without somebody's decision |
 | `unknown` | the host cannot tell, for example while a worker needs recovery |
 
-`workers_idle` applies the rule that wakes the [coordinator](coordination.md). A promotion stays `open` while the changes are being applied (`promoting`), because that can still fail. With the reason `conflict`, the changes overlap with others that landed first, and the host does nothing more: the coordinator has the worker rework them or rejects them. When a job ends in any way, its open question becomes `void` in the same transaction.
+`workers_idle` applies the rule that wakes the [coordinator](coordination.md). A promotion stays `open` while the changes are being applied (`promoting`), because that can still fail. With the reason `conflict`, the changes overlap with others that landed first, and the host does nothing more until the coordinator has the worker rework them in another round. When a job ends in any way, its open question becomes `void` in the same transaction.
 
 Rows about workers and rows about scans need different permissions. The person is asked about each kind the table can hold before anything is read. If one kind is denied, the other rows are returned and `coverage` names the missing kind with the reason `withheld_kind`. A stored record the host cannot decode is named there as `unreadable_record`, and the other rows stay complete.
 

@@ -60,7 +60,8 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 // RoundNotice records a notice about a worker's running round and tells its
 // coordinator. The event is the notice's only record, so one that cannot be
 // written is not told either, and the caller raises it again. One that is
-// recorded already was told by an earlier run of the round.
+// recorded already is not told again, also when the host stopped before it
+// told it.
 func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error {
 	parentID = strings.TrimSpace(parentID)
 	if m == nil || parentID == "" || strings.TrimSpace(facts.JobID) == "" {
@@ -70,7 +71,13 @@ func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.W
 	if err != nil {
 		return err
 	}
-	if fresh, err := m.recordNoticeEvent(ctx, facts); err != nil || !fresh {
+	fresh, err := m.recordEvent(ctx, questionledgers.EventInput{
+		Kind:           "notice",
+		TaskID:         strings.TrimSpace(facts.JobID),
+		Round:          facts.RoundOrdinal,
+		SourceRecordID: noticeSource(facts),
+	})
+	if err != nil || !fresh {
 		return err
 	}
 	if m.OnWatchRunning != nil {
@@ -81,19 +88,14 @@ func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.W
 	return nil
 }
 
-// recordNoticeEvent records a consumption notice once per threshold of the
-// round and a quiet notice once per measurement, and reports whether it is new.
-func (m *Workers) recordNoticeEvent(ctx context.Context, facts kick.WorkerRoundNoticeFacts) (bool, error) {
-	due := fmt.Sprintf("%d:%d", facts.ModelCalls, int64(facts.QuietFor/time.Second))
-	if facts.Kind == kick.RoundNoticeConsumption {
-		due = strconv.FormatInt(facts.Threshold, 10)
+// noticeSource identifies a notice by what made it due, so that each threshold
+// of a round, and of each silence in it, is one notice.
+func noticeSource(facts kick.WorkerRoundNoticeFacts) string {
+	due := strconv.FormatInt(facts.Threshold, 10)
+	if facts.Kind == kick.RoundNoticeQuiet {
+		due = fmt.Sprintf("%d:%s", facts.QuietSince.UnixNano(), due)
 	}
-	return m.recordEvent(ctx, questionledgers.EventInput{
-		Kind:           "notice",
-		TaskID:         strings.TrimSpace(facts.JobID),
-		Round:          facts.RoundOrdinal,
-		SourceRecordID: fmt.Sprintf("notice:%s:%s:%s", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), due),
-	})
+	return fmt.Sprintf("notice:%s:%s:%s", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), due)
 }
 
 // recordEvent stores event and reports whether it was not recorded before.
