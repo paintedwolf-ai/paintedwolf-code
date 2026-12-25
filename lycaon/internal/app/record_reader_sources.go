@@ -240,12 +240,10 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		// Result so denied peers never load manifests and only affect completeness
 		// when queried by exact id.
 		if s.isWorker && !authorizedHandles[overlayID] {
-			if owner := peerOwners[overlayID]; owner != "" {
-				out = append(out, coordinationrecords.OverlayPathEntry{
-					OverlayID: overlayID,
-					WorkerID:  owner,
-				})
-			}
+			out = append(out, coordinationrecords.OverlayPathEntry{
+				OverlayID: overlayID,
+				WorkerID:  peerOwners[overlayID],
+			})
 			continue
 		}
 		resRef, err := s.records.Result(ctx, actor, overlayID)

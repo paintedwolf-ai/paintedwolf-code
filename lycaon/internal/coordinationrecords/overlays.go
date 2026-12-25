@@ -32,7 +32,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
 		rootID := strings.TrimSpace(e.RootID)
-		if overlayID == "" || workerID == "" {
+		if overlayID == "" {
 			continue
 		}
 		if filterOverlay != "" && overlayID != filterOverlay {
@@ -45,6 +45,9 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 			if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.OverlayPaths, req, overlayID, workerID) {
 				excludedByID = true
 			}
+			continue
+		}
+		if workerID == "" {
 			continue
 		}
 		p := cleanOverlayPath(e.Path)
