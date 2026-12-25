@@ -1132,7 +1132,7 @@ values:
   - id: no_scanner_available
     status: 409
     comment: >-
-      no selected scanner can run a full pass for the project
+      no selected scanner can run a full pass for the project, or the selection can't be read
   - id: invalid_entry
     status: 400
     comment: >-

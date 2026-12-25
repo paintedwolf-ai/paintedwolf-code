@@ -142,12 +142,12 @@ func TestRegistrationGapAndRecoveryUseSameProducerFacts(t *testing.T) {
 			}
 			return ProcessCompletionFact{OccurrenceID: "process_done:" + handle, Handle: handle, Outcome: "satisfied"}, true, nil
 		})
-		store.SetProcessOutputLookup(func(_ context.Context, _, handle string, since int64) (bgprocess.ProcessOutputState, error) {
+		store.SetProcessOutputLookup(func(context.Context, string, string) (bgprocess.ProcessOutputState, error) {
 			if output {
 				output = false
 				return bgprocess.ProcessOutputState{Running: true, NextCursor: 3}, nil
 			}
-			return bgprocess.ProcessOutputState{Running: true, NextCursor: 7, ProcessEndCursor: 7, HasProcessBytes: since < 7}, nil
+			return bgprocess.ProcessOutputState{Running: true, NextCursor: 7, ProcessEndCursor: 7}, nil
 		})
 		store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
 			snap := WorkerWatchStateSnapshot{SettledWorkers: []SettledWorkerFact{{JobID: "old", Status: "complete"}}}
@@ -175,6 +175,35 @@ func TestRegistrationGapAndRecoveryUseSameProducerFacts(t *testing.T) {
 	testutil.FailErr(t, "collect recovered sources", err)
 	if !has || len(batch.Matches) != 4 {
 		t.Fatalf("history leaked or fact replayed: %+v", batch)
+	}
+}
+
+// The last output of a command and its exit reach a watch through two readers.
+// The reader of the exit looked at the watch before the other one's output was
+// recorded, and it is the only one that is told about the exit.
+func TestAnExitEndsTheWatchWhoeverRecordsTheLastOutput(t *testing.T) {
+	ctx := t.Context()
+	store, _, _, owner := openTestWatchStore(t)
+	state := bgprocess.ProcessOutputState{Running: true}
+	store.SetProcessOutputLookup(func(context.Context, string, string) (bgprocess.ProcessOutputState, error) { return state, nil })
+	receipt, err := store.Register(ctx, RegisterRequest{Owner: owner, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "process_output", Handle: "build"}}})
+	testutil.FailErr(t, "watch a command", err)
+
+	written := bgprocess.ProcessOutputState{Running: true, NextCursor: 7, ProcessEndCursor: 7}
+	exited := bgprocess.ProcessOutputState{HasExit: true, NextCursor: 7, ProcessEndCursor: 7}
+	reads := 0
+	store.SetProcessOutputLookup(func(context.Context, string, string) (bgprocess.ProcessOutputState, error) {
+		reads++
+		if reads == 1 {
+			return exited, store.NotifyProcessOutput(ctx, owner.SessionID, "build")
+		}
+		return written, nil
+	})
+	testutil.FailErr(t, "report the exit", store.NotifyProcessOutput(ctx, owner.SessionID, "build"))
+	view, err := store.Inspect(ctx, owner, receipt.Handle)
+	testutil.FailErr(t, "inspect the watch", err)
+	if view.State != StateTerminal || view.PendingMatches != 1 {
+		t.Fatalf("watch of an exited command is %s with %d matches", view.State, view.PendingMatches)
 	}
 }
 

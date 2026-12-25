@@ -172,7 +172,7 @@ func TestFullPassOwedForSessionCountsOnlyThePassesTheSessionRequested(t *testing
 	series := scanbase.SeriesRow{
 		CanonicalPath: canonical, ScannerID: "lycaon-sast", DesiredPassID: passID, DesiredTrigger: api.ScanTriggerManual,
 	}
-	testutil.FailErr(t, "owe the pass", store.Series.UpsertSeries(t.Context(), series))
+	testutil.FailErr(t, "owe the pass", scantest.SetSeries(t.Context(), store.Series, series))
 
 	for session, want := range map[string]bool{"session-requester": true, "session-bystander": false} {
 		owed, err := store.FullPasses.FullPassOwedForSession(t.Context(), session)
@@ -186,7 +186,7 @@ func TestFullPassOwedForSessionCountsOnlyThePassesTheSessionRequested(t *testing
 	}
 
 	series.DesiredPassID, series.DesiredTrigger = "", ""
-	testutil.FailErr(t, "settle the pass", store.Series.UpsertSeries(t.Context(), series))
+	testutil.FailErr(t, "settle the pass", scantest.SetSeries(t.Context(), store.Series, series))
 	if owed, err := store.FullPasses.FullPassOwedForSession(t.Context(), "session-requester"); err != nil || owed {
 		t.Fatalf("a settled pass is still owed to its requester: %t, %v", owed, err)
 	}

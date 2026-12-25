@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,5 +116,74 @@ func TestBlueprintRelocationRollsBackWhenEventCannotCommit(t *testing.T) {
 	testutil.FailErr(t, "count rolled-back events", db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM event_outbox").Scan(&count))
 	if count != 0 {
 		t.Fatalf("failed relocation retained events: %d", count)
+	}
+}
+
+func TestBlueprintRelocationMovesRunAndWaitingLaunchTogether(t *testing.T) {
+	const from, to = "blueprints/old.md", "blueprints/new.md"
+	db := testdbfixture.Open(t, "relocation-waiting.db")
+	testdbseed.InsertSessionWithRoot(t, db, "session", testdbseed.DefaultProjectID, t.TempDir())
+	store, scaffold := persistence.New(db), persistence.NewSessionScaffoldSQLStore(db)
+	run := &api.WorkflowRun{SessionID: "session", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: from}
+	testutil.FailErr(t, "create run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "store waiting path", scaffold.ChangeVars(t.Context(), "session", func(vars map[string]any) map[string]any {
+		return runstate.SetPendingBlueprintLaunchPath(vars, from)
+	}))
+	requirePaths := func(want string) {
+		t.Helper()
+		current, err := store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "read run", err)
+		vars, err := scaffold.GetVars(t.Context(), "session")
+		testutil.FailErr(t, "read start record", err)
+		if waiting := runstate.PendingBlueprintLaunchPath(vars); current.BlueprintPath != want || waiting != want {
+			t.Fatalf("run path = %q, waiting path = %q, want both %q", current.BlueprintPath, waiting, want)
+		}
+	}
+	for _, reading := range []bool{true, false} {
+		restore := testdbfixture.RejectScaffoldChange(t, db, reading)
+		_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to)
+		restore()
+		if err == nil {
+			t.Fatalf("relocation hid a failure (reading = %t)", reading)
+		}
+		requirePaths(from)
+	}
+	_, err := store.Blueprints.RelocateBlueprintPath(t.Context(), run.ProjectID, from, to)
+	testutil.FailErr(t, "relocate", err)
+	requirePaths(to)
+}
+
+func TestBlueprintRelocationFindsWaitingChatsByProjectAndPath(t *testing.T) {
+	const from, to, other = "blueprints/old.md", "blueprints/new.md", "blueprints/other.md"
+	db := testdbfixture.Open(t, "relocation-chats.db")
+	testdbseed.InsertProjectRoot(t, db, "elsewhere", t.TempDir())
+	store, scaffold := persistence.New(db), persistence.NewSessionScaffoldSQLStore(db)
+	want := map[string]string{}
+	for _, chat := range []struct{ id, project, waiting, want string }{
+		{"waiting", testdbseed.DefaultProjectID, from, to},
+		{"waiting-too", testdbseed.DefaultProjectID, from, to},
+		{"other-plan", testdbseed.DefaultProjectID, other, other},
+		{"other-project", "elsewhere", from, from},
+	} {
+		testdbseed.InsertSession(t, db, chat.id, chat.project)
+		testutil.FailErr(t, "store waiting path", scaffold.ChangeVars(t.Context(), chat.id, func(vars map[string]any) map[string]any {
+			return runstate.SetPendingBlueprintLaunchPath(vars, chat.waiting)
+		}))
+		want[chat.id] = chat.want
+	}
+	testdbseed.InsertSession(t, db, "nothing-waiting", testdbseed.DefaultProjectID)
+	want["nothing-waiting"] = ""
+
+	moved, err := store.Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, from, to)
+	testutil.FailErr(t, "relocate", err)
+	if !slices.Equal(moved, []string{"waiting", "waiting-too"}) {
+		t.Fatalf("moved chats = %v", moved)
+	}
+	for id, path := range want {
+		vars, err := scaffold.GetVars(t.Context(), id)
+		testutil.FailErr(t, "read start record", err)
+		if got := runstate.PendingBlueprintLaunchPath(vars); got != path {
+			t.Errorf("%s waits for %q, want %q", id, got, path)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,7 +47,7 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 			loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{
 				SettleModelOutput: messages.Turns.SettleModelOutput,
 				UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-					_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+					_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, msg)
 					return err
 				},
 				Streams: &testMessageStreams{cachereplay: func(_ string, content string, _ []string) { replay = content }},
@@ -94,7 +95,7 @@ func TestIncompleteStreamReloadsAsWithdrawnWithObservedStop(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{
 		UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-			_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+			_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, msg)
 			return err
 		},
 	}})

@@ -73,8 +73,8 @@ func TestWW05_C14_ProcessOutputCursorBurstWrapAndHostTrailer(t *testing.T) {
 	reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
 
-	store.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string, since int64) (bgprocess.ProcessOutputState, error) {
-		return reg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
+	store.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string) (bgprocess.ProcessOutputState, error) {
+		return reg.Output.InspectProcessOutput(ctx, sessionID, handle)
 	})
 	reg.Output.SetWatchOutputHook(t.Context(), func(ctx context.Context, sessionID, handle string) {
 		_ = store.NotifyProcessOutput(ctx, sessionID, handle)
@@ -176,7 +176,7 @@ func TestWW05_C14_ProcessOutputCursorBurstWrapAndHostTrailer(t *testing.T) {
 
 	// 4. Retention wrap (> 64-byte ring buffer) -> explicit truncated gap verified against independent reader.
 	writeProc([]byte(strings.Repeat("W", 128)))
-	indepState, err := reg.Output.InspectProcessOutput(t.Context(), owner.SessionID, h1, 0)
+	indepState, err := reg.Output.InspectProcessOutput(t.Context(), owner.SessionID, h1)
 	testutil.FailErr(t, "independent inspect after wrap", err)
 	if !indepState.Truncated {
 		t.Fatalf("expected independent reader truncated=true after ring wrap, got %+v", indepState)
@@ -1029,9 +1029,9 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 
 	// 4. Process output watch withdrawal -> zero ProcessOutputLookup reads after cancel.
 	var outputReads atomic.Int64
-	store.SetProcessOutputLookup(func(_ context.Context, _ string, _ string, since int64) (bgprocess.ProcessOutputState, error) {
+	store.SetProcessOutputLookup(func(_ context.Context, _ string, _ string) (bgprocess.ProcessOutputState, error) {
 		outputReads.Add(1)
-		return bgprocess.ProcessOutputState{NextCursor: since, Running: true}, nil
+		return bgprocess.ProcessOutputState{Running: true}, nil
 	})
 	wOut, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,

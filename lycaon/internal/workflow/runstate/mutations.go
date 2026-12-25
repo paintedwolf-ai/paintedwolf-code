@@ -13,6 +13,17 @@ type CommandMutation struct {
 	Workers     WorkerMutation
 	Teardown    *TeardownIntent
 	Rejection   *PhaseGateUnmetError
+	// ClearsStartState removes the chat's proposal and waiting plan.
+	ClearsStartState bool
+}
+
+// TreeExit ends every active run of a chat.
+type TreeExit struct {
+	Reason    string
+	Posture   api.SessionPosture
+	Teardowns map[string]*TeardownIntent
+	// ClearsStartState removes the chat's proposal and waiting plan.
+	ClearsStartState bool
 }
 
 type WorkerMutation struct {
@@ -42,6 +53,8 @@ type StartMutation struct {
 	AllowReplacementRebase    bool
 	ReplacementTeardowns      map[string]*TeardownIntent
 	ReplacementRebaseAttempts int
+	// ClearsStartState removes the chat's proposal and waiting plan.
+	ClearsStartState bool
 }
 
 type ChildStartMutation struct {

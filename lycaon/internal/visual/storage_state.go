@@ -119,7 +119,7 @@ func (r *artifactRepairRegistry) trim() {
 	}
 }
 
-func (b durableBlobs) newArtifactRecord(ctx context.Context, projectID, rootSessionID, holder string, entry Entry, wire api.VisualArtifact, raw []byte, prior ArtifactRecord, hadPrior bool) ArtifactRecord {
+func (b durableBlobs) newArtifactRecord(ctx context.Context, projectID, rootSessionID, holder string, entry Entry, wire api.VisualArtifact, raw []byte) ArtifactRecord {
 	rec := ArtifactRecord{
 		ArtifactScope: ArtifactScope{
 			ID:              wire.ID,
@@ -151,9 +151,6 @@ func (b durableBlobs) newArtifactRecord(ctx context.Context, projectID, rootSess
 	}
 	if entry.AutomaticRecording {
 		rec.RetentionClass = "recording"
-	}
-	if hadPrior {
-		rec.CreatedAt = prior.CreatedAt
 	}
 	if wire.RecordedAt != nil {
 		rec.RecordedAt = wire.RecordedAt.UTC().Format(time.RFC3339Nano)

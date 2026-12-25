@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -81,7 +82,7 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project, path string) (
 	key := enginepaths.ProjectKey(path)
 	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
 	folder, now := fspath.CanonicalPath(path), time.Now().UTC()
-	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
+	testutil.FailErr(t, "save scan demand", scantest.SetSeries(t.Context(), f.scans.Series, scan.SeriesRow{
 		CanonicalPath: folder, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
 		DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now,
 	}))

@@ -643,6 +643,7 @@ var (
 	KeyScanNewStatus                            = NewFactKey[string]("paintedwolf.scan_new_status", oarcore.TypeString)
 	KeyScanNoEngines                            = NewFactKey[bool]("paintedwolf.scan_no_engines", oarcore.TypeBool)
 	KeyScanOldStatus                            = NewFactKey[string]("paintedwolf.scan_old_status", oarcore.TypeString)
+	KeyScanSelectionFault                       = NewFactKey[string]("paintedwolf.scan_selection_fault", oarcore.TypeString)
 	KeyScopeMode                                = NewFactKey[string]("paintedwolf.scope_mode", oarcore.TypeString)
 	KeyScoutSurveyEvidencePresent               = NewFactKey[bool]("paintedwolf.scout_survey_evidence_present", oarcore.TypeBool)
 	KeyScratchAvailable                         = NewFactKey[bool]("paintedwolf.scratch_available", oarcore.TypeBool)

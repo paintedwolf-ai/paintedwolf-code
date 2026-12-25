@@ -91,10 +91,6 @@ func ignoreVerdict(subject db.ListScanFindingLedgerSubjectsRow, catalog *scanign
 
 // Clearing cached verdicts restores findings whose declarations were removed.
 func (s *IgnoreStore) applyIgnores(ctx context.Context, canonicalPath string, catalog *scanignore.IgnoreCatalog, secretDecisions map[string]projectignore.SecretEntry) error {
-	subjects, err := s.tx.queries.ListScanFindingLedgerSubjects(ctx, canonicalPath)
-	if err != nil {
-		return fmt.Errorf("read ledger subjects: %w", err)
-	}
 	tx, err := s.tx.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("apply ignores: %w", err)
@@ -102,6 +98,10 @@ func (s *IgnoreStore) applyIgnores(ctx context.Context, canonicalPath string, ca
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.tx.queries.WithTx(tx)
 
+	subjects, err := qtx.ListScanFindingLedgerSubjects(ctx, canonicalPath)
+	if err != nil {
+		return fmt.Errorf("read ledger subjects: %w", err)
+	}
 	if err := qtx.ClearScanFindingLedgerIgnores(ctx, canonicalPath); err != nil {
 		return fmt.Errorf("clear ledger ignores: %w", err)
 	}

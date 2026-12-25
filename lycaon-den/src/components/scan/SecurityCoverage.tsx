@@ -116,6 +116,14 @@ export function SecurityCoverage(props: Props) {
           />
         </DenButton>
       </div>
+      <Show when={props.overview?.selection_unread_reason}>
+        <p class="den-scans-coverage__note" data-testid="scans-selection-unread" role="status">
+          {props.overview?.scanners.length
+            ? "This project's scanner settings can't be read. The scanners selected before go on."
+            : "This project's scanner settings can't be read, so nothing is scanned."}{" "}
+          {props.overview?.selection_unread_reason}
+        </p>
+      </Show>
       <Show when={props.passSuperseded}>
         <p class="den-scans-coverage__note" data-testid="scans-pass-stale" role="status">
           A scanner's rules or engine changed since its last full pass, so what that pass

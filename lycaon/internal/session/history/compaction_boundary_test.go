@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -543,7 +544,7 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	}
 	edited := canonical[3]
 	edited.Content += " edited"
-	edited, err = sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
+	edited, err = storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit summarized row before checkpoint", err)
 	view := store.CompactionView{
 		Generation: 1, CoveredThroughOrd: coveredRow.Ord, CoveredThroughID: coveredRow.ID, SourceSeq: edited.Seq,

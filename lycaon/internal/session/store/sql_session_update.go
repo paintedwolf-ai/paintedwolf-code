@@ -24,7 +24,8 @@ func (s *sqlSessions) SetPostureTx(ctx context.Context, tx *sql.Tx, sessionID st
 	return err
 }
 
-// UpdateSession mutates session fields.
+// UpdateSession changes the stored session fields. fn runs inside the write
+// transaction, so it must not use the database.
 func (s *sqlSessions) UpdateSession(ctx context.Context, id string, fn func(*api.Session)) error {
 	return updateSession(ctx, s.core, id, fn, nil, nil)
 }
@@ -57,9 +58,22 @@ func updateSession(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	unlock := s.lockMutation(id)
-	defer unlock()
-	sess, err := getSessionSQL(ctx, s, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.queries.WithTx(tx)
+	// The whole row is written back, and other transactions write single columns
+	// of it, so the read must hold the write lock.
+	row, err := qtx.GetSession(ctx, id)
+	if db.IsNoRows(err) {
+		return ErrSessionNotFound
+	}
+	if err != nil {
+		return err
+	}
+	sess, err := sessionFromRow(row)
 	if err != nil {
 		return err
 	}
@@ -69,12 +83,6 @@ func updateSession(
 		return &SessionStatusTransitionError{From: previousStatus, To: sess.Status}
 	}
 	sess.UpdatedAt = time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := s.queries.WithTx(tx)
 	if err := qtx.UpdateSession(ctx, db.UpdateSessionParams{
 		ProjectID:            sess.ProjectID,
 		Posture:              string(sess.Posture),
@@ -115,8 +123,6 @@ func (s *sqlSessions) UpdateTitleIfUnset(ctx context.Context, id, title string) 
 		return false, err
 	}
 	core := s.core
-	unlock := core.lockMutation(id)
-	defer unlock()
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

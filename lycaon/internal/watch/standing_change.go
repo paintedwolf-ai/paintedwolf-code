@@ -13,7 +13,9 @@ import (
 	"github.com/google/uuid"
 )
 
-func recordStandingSourceTrigger(ctx context.Context, e *StandingEngine, reg Registration, match MatchInput, cursors map[string]string) (bool, error) {
+// recordStanding keeps a sample's match for the next run of a standing watch.
+func (sample *sourceSample) recordStanding(ctx context.Context, s *Store, match MatchInput, updates map[string]string) (bool, error) {
+	e, reg := s.Standing(), sample.reg
 	sw, err := e.Get(ctx, reg.Owner.ProjectID, reg.WatchID)
 	if err != nil || sw.State != StateEnabled {
 		return false, err
@@ -21,9 +23,20 @@ func recordStandingSourceTrigger(ctx context.Context, e *StandingEngine, reg Reg
 	if sw.Revision != reg.Lifecycle.Revision {
 		return false, &RevisionConflictError{WatchID: sw.WatchID, CurrentRevision: sw.Revision}
 	}
-	now := e.store.clock.Now()
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
+		return false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := s.clock.Now()
+	if claimed, err := sample.claimTx(ctx, tx, now); err != nil || !claimed {
+		return false, err
+	}
 	change := coalescedStandingChange{Alternative: match.Alternative, OccurrenceID: match.OccurrenceID, SourceKind: match.SourceKind, Evidence: match.Evidence, ObservedAt: now.UTC().Format(time.RFC3339Nano)}
-	return commitStandingChange(ctx, e, sw, &change, cursors, now)
+	return true, commitStandingChange(ctx, e, tx, sw, &change, updates, now)
 }
 
 func flushPendingStandingChange(ctx context.Context, e *StandingEngine, watchID string, now time.Time) error {
@@ -35,42 +48,38 @@ func flushPendingStandingChange(ctx context.Context, e *StandingEngine, watchID 
 	if err != nil {
 		return err
 	}
-	_, err = commitStandingChange(ctx, e, sw, nil, nil, now)
-	return err
-}
-
-// A nil observation flushes the current payload under the same lock as its removal.
-func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWatch, observation *coalescedStandingChange, cursors map[string]string, now time.Time) (bool, error) {
 	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
-		return false, err
+		return err
 	}
 	tx, err := e.store.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	return commitStandingChange(ctx, e, tx, sw, nil, nil, now)
+}
+
+// A nil observation flushes the current payload under the same lock as its removal.
+func commitStandingChange(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, observation *coalescedStandingChange, cursors map[string]string, now time.Time) error {
 	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, scheduleWatch); err != nil {
-		return false, err
+		return err
 	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, sw.WatchID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if reg.Lifecycle.State != StateEnabled || reg.Lifecycle.Revision != sw.Revision {
-		return false, &RevisionConflictError{WatchID: sw.WatchID, CurrentRevision: reg.Lifecycle.Revision}
-	}
-	if !acceptsObservation(reg, cursors) {
-		return false, nil
+		return &RevisionConflictError{WatchID: sw.WatchID, CurrentRevision: reg.Lifecycle.Revision}
 	}
 	var started string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(last_started_at,'') FROM standing_watch_settings WHERE watch_id=?`, sw.WatchID).Scan(&started); err != nil {
-		return false, err
+		return err
 	}
 	var gapEnd time.Time
 	if started != "" {
 		last, err := time.Parse(time.RFC3339Nano, started)
 		if err != nil {
-			return false, err
+			return err
 		}
 		gapEnd = last.Add(time.Duration(sw.MinGapMinutes) * time.Minute)
 	}
@@ -83,7 +92,7 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 	var pending []coalescedStandingChange
 	if raw := reg.Cursors[standingPendingChangeKey]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &pending); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if observation != nil {
@@ -95,38 +104,38 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 		if now.Before(gapEnd) {
 			raw, err := json.Marshal(pending)
 			if err != nil {
-				return false, err
+				return err
 			}
 			reg.Cursors[standingPendingChangeKey] = string(raw)
 		} else {
 			for _, change := range pending {
 				if err := enqueueStandingChangeTx(ctx, e, tx, sw, change, now); err != nil {
-					return false, err
+					return err
 				}
 			}
 			delete(reg.Cursors, standingPendingChangeKey)
 		}
 		raw, err := json.Marshal(reg.Cursors)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET cursors_json=?, updated_at=? WHERE watch_id=?`, string(raw), now.UTC().Format(time.RFC3339Nano), sw.WatchID); err != nil {
-			return false, err
+			return err
 		}
 		if now.Before(gapEnd) {
 			if err := publishWatchEventTx(ctx, e, tx, "watch.updated", sw.ProjectID, "", sw.WatchID, "", sw.Revision); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
-		return false, err
+		return err
 	}
 	if now.Before(gapEnd) {
 		e.store.heap.Upsert(KindStandingGap, sw.WatchID, gapEnd)
-		return true, nil
+		return nil
 	}
-	return true, dispatchStandingOrRetry(ctx, e, sw.ProjectID)
+	return dispatchStandingOrRetry(ctx, e, sw.ProjectID)
 }
 
 func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, change coalescedStandingChange, now time.Time) error {

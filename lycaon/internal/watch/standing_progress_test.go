@@ -155,7 +155,8 @@ func TestStandingCoalescedRetryPreservesPayload(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "Coalesce", nil, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"})
 	for i := 1; i <= 2; i++ {
-		_, err := recordStandingSourceTrigger(ctx, h.engine, progressRegistration(t, h, sw), MatchInput{SourceKind: "file_change", OccurrenceID: fmt.Sprint(i), Evidence: map[string]any{"sequence": i}}, map[string]string{"test": fmt.Sprint(i)})
+		sample := beginSample(progressRegistration(t, h, sw), 0)
+		_, err := sample.commit(ctx, h.store, &MatchInput{SourceKind: "file_change", OccurrenceID: fmt.Sprint(i), Evidence: map[string]any{"sequence": i}}, map[string]string{"test": fmt.Sprint(i)})
 		testutil.FailErr(t, "observe", err)
 	}
 	reg := progressRegistration(t, h, sw)

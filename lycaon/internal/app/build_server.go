@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
+	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -159,7 +160,10 @@ func (b *serveBuilder) wireServer() error {
 	if err != nil {
 		return fmt.Errorf("extension subsystem owner: %w", err)
 	}
-	deps.Extensions.ExtensionScanners = scan.RequirementChecker{ModuleRoot: b.catalog.ModuleRoot, HomeDir: homeDir}
+	deps.Extensions.ExtensionScanners = scan.RequirementChecker{
+		ModuleRoot: b.catalog.ModuleRoot, HomeDir: homeDir,
+		ProjectApplies: b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects).PathApplies,
+	}
 	b.server.HistoryStorage = historyretention.New(b.storage.Database, b.storage.Path, b.boards.Visual)
 	deps.External.HistoryStorage = b.server.HistoryStorage
 	// HTTP and SSE share one attention source.

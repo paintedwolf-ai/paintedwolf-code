@@ -61,7 +61,6 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 	}
 	for _, sessionID := range sessions {
 		_ = m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to)
-		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
 	}
 	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {
 		stamped, _ := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
@@ -87,13 +86,13 @@ func (m *Service) retargetBlueprintTranscriptPath(ctx context.Context, sessionID
 	if !ok || existing.Blueprint == nil {
 		return nil
 	}
-	patch := existing
-	meta := *existing.Blueprint
-	meta.BlueprintPath = to
-	patch.Blueprint = &meta
-	if _, err := m.TranscriptStore.UpdateMessage(ctx, sessionID, existing.ID, patch); err != nil {
-		return err
-	}
-	m.Transcript.PublishPatch(ctx, sessionID, patch)
-	return nil
+	return m.changeProposal(ctx, sessionID, existing.ID, func(msg *api.Message) (bool, error) {
+		if msg.Blueprint == nil || strings.TrimSpace(msg.Blueprint.BlueprintPath) != strings.TrimSpace(from) {
+			return false, nil
+		}
+		meta := *msg.Blueprint
+		meta.BlueprintPath = to
+		msg.Blueprint = &meta
+		return true, nil
+	})
 }

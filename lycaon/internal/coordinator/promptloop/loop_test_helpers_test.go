@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -69,7 +70,7 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 		Projection: ProjectionDeps{
 			AppendMessages: st.Transcript.AppendMessages,
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-				_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, err := storetest.ReplaceMessage(ctx, st.Transcript, sessionID, messageID, msg)
 				return err
 			},
 			Streams: &testMessageStreams{
