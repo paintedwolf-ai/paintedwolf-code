@@ -117,7 +117,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
 		return keptChanges{}, err
 	}
-	checkpointID, err := publishRound(ctx, task)
+	checkpointID, err = publishRound(ctx, task)
 	if err != nil {
 		workerWorkspaceLog.Warn("ended round's changes stay in its workspace: they could not be published", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
 	}
