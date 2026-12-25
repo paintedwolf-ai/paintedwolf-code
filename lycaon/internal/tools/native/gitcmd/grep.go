@@ -174,7 +174,7 @@ func grepWords(argv commandprogram.BoundArgv, parsed *command) (patterns, before
 func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	patterns, before, after := grepWords(g.p.Argv, g.p.command)
 	var sources []grepSource
-	var paths []string
+	var paths, unplaced []string
 	var repoRoot *os.Root
 	defer func() {
 		if repoRoot != nil {
@@ -183,11 +183,15 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	}()
 	for _, word := range before {
 		if len(paths) == 0 {
-			tree, err := resolveTree(g.ctx, g.root, word)
+			object, tree, err := resolveTree(g.ctx, g.root, word)
 			if err != nil {
 				return nil, nil, 0, err
 			}
 			if tree != "" {
+				if _, named := revisionPath(word); object == tree && !named {
+					// A tree on its own does not say where its files lie.
+					unplaced = append(unplaced, tree)
+				}
 				sources = append(sources, grepSource{label: word + ":", tree: tree, prefix: !strings.Contains(word, ":")})
 				continue
 			}
@@ -211,6 +215,9 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 			}
 		}
 		paths = append(paths, word)
+	}
+	if err := g.p.reviewUnplaced(g.ctx, g.tc, g.root, unplaced); err != nil {
+		return nil, nil, 0, err
 	}
 	paths = append(paths, after...)
 	rels, err := repoRelPaths(g.ctx, g.p, dir, g.root, paths)
@@ -415,16 +422,14 @@ func (g *gitGrep) display(source grepSource, rel string) string {
 	return up + strings.TrimPrefix(rel, base+"/")
 }
 
-// resolveTree peels a revision to its tree; REV:PATH already names one.
-func resolveTree(ctx context.Context, root, word string) (string, error) {
-	if !strings.Contains(word, ":") {
-		return git.ResolveOptionalObject(ctx, root, word+"^{tree}")
+// resolveTree returns the object a word names and the tree it peels to.
+func resolveTree(ctx context.Context, root, word string) (object, tree string, err error) {
+	object, err = git.ResolveOptionalObject(ctx, root, word)
+	if err != nil || object == "" {
+		return "", "", err
 	}
-	oid, err := git.ResolveOptionalObject(ctx, root, word)
-	if err != nil || oid == "" {
-		return "", err
-	}
-	return git.ResolveOptionalObject(ctx, root, oid+"^{tree}")
+	tree, err = git.ResolveOptionalObject(ctx, root, object+"^{tree}")
+	return object, tree, err
 }
 
 func grepBudget(err error) error {

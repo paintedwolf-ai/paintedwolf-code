@@ -36,8 +36,8 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 	approvals := g.readApprovals(action)
 	return &hitl.ReadHolds{
 		Key: digestJSON(approvalRuleMatches(held, ""), folders, action.Scope.Folders, policy.config.Posture, approvals),
-		Of: func(path string, places []projectroot.Place) (hitl.ApprovalRuleMatch, bool) {
-			covering := slices.IndexFunc(rules, func(rule PathRule) bool { return slices.ContainsFunc(places, rule.Covers) })
+		Of: func(path string, places projectroot.FilePlaces) (hitl.ApprovalRuleMatch, bool) {
+			covering := slices.IndexFunc(rules, func(rule PathRule) bool { _, covered := places.Find(rule.Covers); return covered })
 			if covering < 0 {
 				return hitl.ApprovalRuleMatch{}, false
 			}
@@ -48,7 +48,7 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 			read := action
 			read.Invocation.Files, read.Invocation.ResolvedFiles = []string{path}, []string{path}
 			read.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path}}
-			read.Invocation.Places = []projectroot.FilePlaces{{Own: places}}
+			read.Invocation.Places = []projectroot.FilePlaces{places}
 			result := g.evaluate(ctx, read, policy)
 			if !result.Denied && !result.Required() {
 				return hitl.ApprovalRuleMatch{}, false

@@ -37,18 +37,15 @@ func approvalPlaces(ctx context.Context, tool string, args map[string]any, tc to
 	placer := tools.NewFilePlacer(tc)
 	out := make([]projectroot.FilePlaces, 0, len(files)+len(policyWrites))
 	for i, path := range files {
-		if _, stored := gitrepo.StoredObject(path); stored && (i >= len(targets) || !targets[i].Write) {
-			// The host cannot tell which file's contents these are.
-			unknown := func(yield func([]projectroot.Place) bool) { yield(nil) }
-			out = append(out, projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(path)}, Within: unknown})
-			continue
-		}
 		abs, err := tools.ApprovalFilePath(tc, path)
 		if err != nil {
 			out = append(out, projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(path)}})
 			continue
 		}
 		places := projectroot.FilePlaces{Own: placer.Of(abs)}
+		if i >= len(targets) || !targets[i].Write {
+			places = placesOfRead(placer, abs)
+		}
 		if writes && i < len(targets) && !targets[i].Write {
 			if info, err := os.Stat(abs); err == nil && info.IsDir() {
 				places.Within = placer.Contents(ctx, abs, abs)
@@ -60,4 +57,14 @@ func approvalPlaces(ctx context.Context, tool string, args map[string]any, tc to
 		out = append(out, projectroot.FilePlaces{Own: placer.Of(path)})
 	}
 	return out
+}
+
+// placesOfRead tells where the contents read from the file at abs belong. The
+// host cannot tell it for an object in a repository's storage, so that counts
+// as covered by every rule.
+func placesOfRead(placer tools.FilePlacer, abs string) projectroot.FilePlaces {
+	if _, stored := gitrepo.StoredObject(abs); stored {
+		return projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(abs)}, Within: func(yield func([]projectroot.Place) bool) { yield(nil) }}
+	}
+	return projectroot.FilePlaces{Own: placer.Of(abs)}
 }

@@ -304,7 +304,14 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	diagnostics, status, err := (git.CommandReader{}).ReadCommand(ctx, dir, p.command.args, p.command.config, out)
+	read, err := p.pin(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	if err := p.reviewUnplaced(ctx, tc, repo.Root, read.unplaced); err != nil {
+		return 0, err
+	}
+	diagnostics, status, err := (git.CommandReader{}).ReadCommand(ctx, dir, read.args, p.command.config, out)
 	if out.err != nil {
 		return 0, out.err
 	}

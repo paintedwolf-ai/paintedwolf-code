@@ -70,7 +70,7 @@ func (d *DeferredGate) Evaluate(ctx context.Context, action hitl.ProposedAction)
 func (d *DeferredGate) ReadHolds(ctx context.Context, action hitl.ProposedAction) *hitl.ReadHolds {
 	inner := d.inner()
 	if inner == nil {
-		return &hitl.ReadHolds{Key: "unsealed", Of: func(string, []projectroot.Place) (hitl.ApprovalRuleMatch, bool) {
+		return &hitl.ReadHolds{Key: "unsealed", Of: func(string, projectroot.FilePlaces) (hitl.ApprovalRuleMatch, bool) {
 			return hitl.ApprovalRuleMatch{}, true
 		}}
 	}

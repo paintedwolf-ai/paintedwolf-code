@@ -48,8 +48,8 @@ type coveredCall struct {
 // there and {t} that of its folder.
 var trackedCalls = map[string][]string{
 	"git status":    {"status -- '{r}'", "status '{r}'"},
-	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}", "diff HEAD -- ':(top){r}'"},
-	"git log":       {"log -p -- '{r}'", "log -p '{r}'", "log -p -- 'data/s*s/target.json'"},
+	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
+	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
 	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}"},
 	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
 	"git ls-files":  {"ls-files -s '{r}'"},

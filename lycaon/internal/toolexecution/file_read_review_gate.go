@@ -39,9 +39,9 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		var files []string
 		var places []projectroot.FilePlaces
 		for _, path := range paths {
-			own := placer().Of(path)
+			own := placesOfRead(placer(), path)
 			if _, held := holds.Of(path, own); held && !slices.Contains(files, path) {
-				files, places = append(files, path), append(places, projectroot.FilePlaces{Own: own})
+				files, places = append(files, path), append(places, own)
 			}
 		}
 		if len(files) == 0 {

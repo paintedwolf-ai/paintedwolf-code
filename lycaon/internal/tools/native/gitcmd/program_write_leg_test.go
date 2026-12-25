@@ -42,7 +42,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 
 	f.Fixture = programtest.New(t, programtest.Options{Natives: func(string) map[string]command.NativeOperation {
 		return map[string]command.NativeOperation{"git": {Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			prepared, err := owners.PrepareGit(t.Context(), frame, nil, nestedCommand(dispatch), request)
+			prepared, err := owners.PrepareGit(frame, nil, nestedCommand(dispatch), request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
