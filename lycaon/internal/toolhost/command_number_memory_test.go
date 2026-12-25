@@ -61,6 +61,44 @@ var numberPrograms = []string{
 	"stat -f '%NUMBERz' .",
 	"stat -f '%.NUMBERz' .",
 	"printf 'a b\\n' | join -o 1.NUMBER - /dev/null",
+	"for v in a; do break NUMBER; done",
+	"for v in a; do continue NUMBER; done",
+	"f() { return NUMBER; }; f",
+	"exit NUMBER",
+	"test NUMBER -gt 1",
+	"[ NUMBER -gt 1 ]",
+	"[[ NUMBER -gt 1 ]]",
+}
+
+// commandsWithoutNumber are the commands with no number to run here, by the
+// reason. A command of the catalog has a row or stands here.
+var commandsWithoutNumber = map[string][]string{
+	"its operands are paths, and its output follows what they hold": {
+		"unzip", "zip", "gzip", "gunzip", "zcat", "cat", "file", "sha256sum", "sha1sum", "sha512sum", "md5sum", "summarize", "outline",
+		"ls", "wc", "df", "cp", "mv", "ln", "rm", "rmdir", "mktemp", "tee", "cd", "basename", "dirname", "realpath", "readlink",
+		"native_path", "source", "tac", "rev", "paste", "comm",
+	},
+	"its operands are names or text it uses as they are": {
+		"set", "which", "command", "type", "env", "printenv", "export", "unset", "envsubst", "yes", "edit", "code-rewrite", "pgrep", "pkill",
+	},
+	"it runs a command, which has its own row":                  {"eval", "nohup", "external"},
+	"it takes no operand":                                       {"true", "false", ":", "pwd", "uname", "whoami", "id", "hostname", "jobs"},
+	"its number is a mode, an identity or a limit, kept as one": {"chmod", "chown", "ulimit", "kill", "wait"},
+	"its number is a time to wait":                              {"sleep"},
+	"its number stands in a jq program":                         {"jq-edit"},
+}
+
+// refusedWithAnyNumber are the rows that run no command even with a small
+// number, by the reason. They only show that the refusal is cheap.
+var refusedWithAnyNumber = map[string]string{
+	"cut -b NUMBER":                         "the example selects fields; one parser reads both lists, and cut -c has a row",
+	"cut -c NUMBER":                         "the example selects fields; cut -c has a row",
+	"join -o NUMBER":                        "a field names its file; join -o 1.NUMBER has a row",
+	"stat -f %NUMBERz":                      "the example has a format already; stat -f has a row",
+	"stat -f %.NUMBERz":                     "the example has a format already; stat -f has a row",
+	"date -f %NUMBERY-%NUMBERm-%NUMBERd":    "an input format takes no width",
+	"date -f %.NUMBERY-%.NUMBERm-%.NUMBERd": "an input format takes no precision",
+	"repo-map --depth NUMBER":               "this fixture does not offer the survey tool; the depth is only compared",
 }
 
 var (
@@ -149,14 +187,15 @@ func TestCommandsReserveWhatANumberAsksFor(t *testing.T) {
 		}
 		return int64(after.TotalAlloc - before.TotalAlloc), reserved, out
 	}
-	check := func(t *testing.T, example catalogNumberExample, program, small string) {
+	check := func(t *testing.T, example catalogNumberExample, row, program, small string) {
 		t.Helper()
 		base, _, outcome := measure(t, example, strings.ReplaceAll(program, numberMark, small))
 		if outcome == "" {
 			t.Fatalf("%s with %s did not start", program, small)
 		}
-		if refused := decodeProgramOutcome(t, outcome).Refusal; refused != nil {
-			t.Logf("%s with %s is refused: %s", program, small, refused.Code)
+		refusal := decodeProgramOutcome(t, outcome).Refusal
+		if reason, known := refusedWithAnyNumber[row]; known != (refusal != nil) {
+			t.Fatalf("%s with %s: refusal %+v, expected because %q", program, small, refusal, reason)
 		}
 		// A buffer that grows by doubling allocates a few times what it
 		// holds; the rest is the entry's own work for one command.
@@ -172,8 +211,12 @@ func TestCommandsReserveWhatANumberAsksFor(t *testing.T) {
 		}
 	}
 
+	hasRow := map[string]bool{}
 	for _, program := range numberPrograms {
-		t.Run(program, func(t *testing.T) { check(t, catalogNumberExample{}, program, "2") })
+		for _, word := range strings.Fields(program) {
+			hasRow[word] = true
+		}
+		t.Run(program, func(t *testing.T) { check(t, catalogNumberExample{}, program, program, "2") })
 	}
 	for _, spec := range catalog.Commands {
 		if spec.Owner == "git" || spec.Family == "python" {
@@ -188,7 +231,9 @@ func TestCommandsReserveWhatANumberAsksFor(t *testing.T) {
 			for _, sample := range form.SampleValues {
 				for _, value := range numberForms(form.ValueRole, sample) {
 					option := form.Spellings[0]
-					t.Run(spec.Name+" "+option+" "+value, func(t *testing.T) {
+					row := spec.Name + " " + option + " " + value
+					hasRow[spec.Name] = true
+					t.Run(row, func(t *testing.T) {
 						at := strings.LastIndex(example.Program+" ", spec.Name+" ")
 						if at < 0 {
 							t.Fatalf("the example %q does not run %s", example.Program, spec.Name)
@@ -198,10 +243,25 @@ func TestCommandsReserveWhatANumberAsksFor(t *testing.T) {
 						if strings.HasSuffix(option, "=") {
 							words = " " + option + "'" + value + "'"
 						}
-						check(t, example, example.Program[:at]+words+example.Program[at:], "1")
+						check(t, example, row, example.Program[:at]+words+example.Program[at:], "1")
 					})
 				}
 			}
+		}
+	}
+
+	reasons := map[string]string{}
+	for reason, commands := range commandsWithoutNumber {
+		for _, command := range commands {
+			reasons[command] = reason
+		}
+	}
+	for _, spec := range catalog.Commands {
+		if spec.Owner == "git" || spec.Family == "python" {
+			continue
+		}
+		if reason := reasons[spec.Name]; hasRow[spec.Name] == (reason != "") {
+			t.Errorf("%s needs a row with a number or a reason to have none: row %t, reason %q", spec.Name, hasRow[spec.Name], reason)
 		}
 	}
 }
