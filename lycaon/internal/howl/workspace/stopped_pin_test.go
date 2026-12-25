@@ -142,6 +142,23 @@ func TestFailedCreationDoesNotOutlastItsCause(t *testing.T) {
 	}
 }
 
+// A chat that loses the permission to its folder says so and works again once
+// it has it back.
+func TestSaveNamesALostPermission(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	d := NewDirectory(dir, func() error { return os.Mkdir(dir, 0o700) })
+	t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
+	testutil.FailErr(t, "capture", openChat(t, d))
+	testutil.FailErr(t, "first save", saveIn(t.Context(), d))
+	testutil.FailErr(t, "take the permission", os.Chmod(dir, 0o000))
+	err := saveIn(t.Context(), d)
+	testutil.FailErr(t, "give it back", os.Chmod(dir, 0o700))
+	if !errors.Is(err, ErrUnavailable) || !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), ledgerName) {
+		t.Fatalf("save without permission = %v, want one that names the file and the missing permission", err)
+	}
+	testutil.FailErr(t, "next save", saveIn(t.Context(), d))
+}
+
 // A process can end at any moment while a chat's first file is created. What is
 // then on disk is no file, or the unfinished copy of one. The chat starts anew
 // from each. A ledger that is unreadable, or lost beside saved work, is refused,
@@ -176,7 +193,11 @@ func TestRestartAfterUnfinishedCreation(t *testing.T) {
 			}
 			d := NewDirectory(dir, nil)
 			t.Cleanup(func() { testutil.FailErr(t, "close", d.Close()) })
-			err := openChat(t, d)
+			// A start reads the chat's reserved name before it opens the chat.
+			_, err := RestoreDirectory(t.Context(), dir, "project", "chat")
+			if err == nil {
+				err = openChat(t, d)
+			}
 			if tc.refused {
 				if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), ledgerName) {
 					t.Fatalf("refusal = %v, want one that names the file", err)

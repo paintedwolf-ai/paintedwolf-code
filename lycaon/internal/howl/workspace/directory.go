@@ -72,7 +72,10 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return name, err
+	if err != nil {
+		return "", refusedLedger(filepath.Join(dir, ledgerName), err)
+	}
+	return name, nil
 }
 
 // Directory owns one session's name map and lease count. The map starts in
@@ -215,20 +218,25 @@ func (d *Directory) copyNames(ctx context.Context, db *sql.DB, load bool) (resul
 	return tx.Commit()
 }
 
-func (d *Directory) validLocked() bool {
+// unchangedLocked fails unless the folder and the ledger are the ones this chat
+// opened.
+func (d *Directory) unchangedLocked() error {
 	if d.closed {
-		return false
+		return errors.New("the chat's databases are closed")
 	}
 	for path, expected := range map[string]os.FileInfo{d.dir: d.info, filepath.Join(d.dir, ledgerName): d.stored} {
 		current, err := os.Lstat(path)
 		if expected == nil && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
-			return false
+		if err != nil {
+			return err
+		}
+		if expected == nil || !os.SameFile(expected, current) || path != d.dir && !privateFile(path, current) {
+			return fmt.Errorf("%s was replaced", path)
 		}
 	}
-	return true
+	return nil
 }
 func (d *Directory) persisted() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.stored != nil }
 
@@ -236,8 +244,8 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	path := filepath.Join(d.dir, ledgerName)
-	if !d.validLocked() {
-		return nil, refusedLedger(path, nil)
+	if err := d.unchangedLocked(); err != nil {
+		return nil, refusedLedger(path, err)
 	}
 	if write {
 		if d.info == nil {
