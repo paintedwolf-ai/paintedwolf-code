@@ -77,6 +77,9 @@ type RoundSpec struct {
 	ScopeMode           string                   `json:"scope_mode,omitempty"`
 	// Observed is the round the sender last saw, as on MessageSpec.
 	Observed *int64 `json:"-"`
+	// Copied means that the assignment holds text that its coordinator copied.
+	// The worker keeps that for its later rounds.
+	Copied bool `json:"copied,omitempty"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -209,6 +212,11 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
+	}
+	if spec.Copied {
+		if _, err := q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+			return RoundReceipt{}, err
+		}
 	}
 	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
 	var seq int64
@@ -373,29 +381,12 @@ func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, erro
 	return roundFromRow(r), true, nil
 }
 
-// AdmittedBySettlement reports whether jobID's round was admitted by an earlier
-// round's settlement (that earlier round's next_round names this round).
-func (s *Store) AdmittedBySettlement(ctx context.Context, jobID string) (bool, error) {
-	if s == nil {
-		return false, nil
-	}
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" {
-		return false, nil
-	}
-	n, err := s.q.IsSettlementAdmittedRoundJob(ctx, jobID)
-	if err != nil {
-		return false, err
-	}
-	return n != 0, nil
-}
-
 // SettlementRoundStartedBy reports whether jobID's round was admitted by an
-// earlier round's settlement and, if so, what started it (continuation or
-// instruction).
+// earlier round's settlement (that earlier round's next_round names this round)
+// and, if so, what started it (continuation or instruction).
 func (s *Store) SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
-	admitted, err := s.AdmittedBySettlement(ctx, jobID)
-	if err != nil || !admitted {
+	admitted, err := s.q.IsSettlementAdmittedRoundJob(ctx, strings.TrimSpace(jobID))
+	if err != nil || admitted == 0 {
 		return "", false, err
 	}
 	round, ok, err := s.RoundByJob(ctx, jobID)
