@@ -248,6 +248,16 @@ func TestOpenCoordinationReadsWithoutApproval(t *testing.T) {
 		prompts++
 		return errors.New("must not prompt")
 	}
+	// Approval is asked for before a statement runs and required again while it reads.
+	requireOpenCoordination := func(who string, reach *recordrelations.Reach, rel recordrelations.Name) {
+		t.Helper()
+		if err := reach.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.CoordinationKind}, []recordrelations.Name{rel}); err != nil {
+			t.Fatalf("%s asking ahead for %s = %v, want nil", who, rel, err)
+		}
+		if err := reach.RequireApproval(recordrelations.CoordinationKind, rel, recordrelations.ApprovalRequired); err != nil {
+			t.Fatalf("%s reading %s = %v, want nil", who, rel, err)
+		}
+	}
 
 	// A coordinator whose workers have finished respects withheld coordination.
 	solo := recordrelations.Reach{
@@ -264,6 +274,9 @@ func TestOpenCoordinationReadsWithoutApproval(t *testing.T) {
 	}
 	if ok, _ := solo.CanReadObject("workers", false); ok {
 		t.Fatal("finished coordination with withheld coordination must not read workers")
+	}
+	if err := solo.RequireApproval(recordrelations.CoordinationKind, recordrelations.Workers, recordrelations.ApprovalRequired); err == nil {
+		t.Fatal("finished coordination must not read workers before anyone approved")
 	}
 
 	// A worker whose round runs always reads coordination with no approval.
@@ -282,9 +295,7 @@ func TestOpenCoordinationReadsWithoutApproval(t *testing.T) {
 	if ok, err := worker.CanReadObject("worker_rounds", false); !ok || err != nil {
 		t.Fatalf("worker CanReadObject(worker_rounds) = (%t, %v), want (true, nil)", ok, err)
 	}
-	if err := worker.CheckAsk(context.Background(), recordrelations.CoordinationKind, recordrelations.WorkerRounds); err != nil {
-		t.Fatalf("worker CheckAsk(coordination) = %v, want nil", err)
-	}
+	requireOpenCoordination("worker", &worker, recordrelations.WorkerRounds)
 
 	// Coordinator with open workers always reads coordination with no approval.
 	coord := recordrelations.Reach{
@@ -303,9 +314,7 @@ func TestOpenCoordinationReadsWithoutApproval(t *testing.T) {
 	if ok, err := coord.CanReadObject("workers", false); !ok || err != nil {
 		t.Fatalf("coordinator CanReadObject(workers) = (%t, %v), want (true, nil)", ok, err)
 	}
-	if err := coord.CheckAsk(context.Background(), recordrelations.CoordinationKind, recordrelations.Workers); err != nil {
-		t.Fatalf("coordinator CheckAsk(coordination) = %v, want nil", err)
-	}
+	requireOpenCoordination("coordinator", &coord, recordrelations.Workers)
 	if prompts != 0 {
 		t.Fatalf("open coordination triggered %d approval prompts, want 0", prompts)
 	}
