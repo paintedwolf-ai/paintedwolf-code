@@ -38,7 +38,7 @@ func NewService() rt.Runtime { return rt.NewVerifiedRuntime() }
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
-				"lycaon/internal/pythonruntime/backend.go":  runtimeConstructionFixture + tc.runtimeExtra,
+				"lycaon/internal/pythonruntime/manifest.go": runtimeConstructionFixture + tc.runtimeExtra,
 				"lycaon/internal/portablepython/service.go": consumer + tc.consumerExtra,
 			}
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, tc.rule))

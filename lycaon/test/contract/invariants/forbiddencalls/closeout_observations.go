@@ -9,10 +9,8 @@ import (
 )
 
 var closeoutObservations = []invariants.Invariant{{
-	// Closeout observations exposed on /harness/llm/pending must originate from
-	// the single closeoutassembly snapshot rendered into the synthesis-evidence
-	// inject, with no second derivation elsewhere in production code.
-	Name: "closeout-observations-use-single-assembly-source",
+	Name:  "closeout-observations-use-single-assembly-source",
+	Claim: "Closeout observations are assembled once, so the pending response and the prompt report the same facts.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/llm/modelcall", "CloseoutObservations"),
 		invariants.Func("internal/session/closeoutassembly", "executionObservationPayload"),
@@ -35,7 +33,7 @@ var closeoutObservations = []invariants.Invariant{{
 							named.Obj().Name() == "CloseoutObservations" {
 							constructions++
 							if !inOwner {
-								r.ReportAt(node.Pos(), "modelcall.CloseoutObservations constructed outside internal/session/closeoutassembly; propagate the single assembly snapshot instead")
+								r.ReportAt(node.Pos(), pkg.Files[i].Site(node.Pos()), "modelcall.CloseoutObservations constructed outside internal/session/closeoutassembly; propagate the single assembly snapshot instead")
 							}
 						}
 					case *ast.CallExpr:
@@ -43,7 +41,7 @@ var closeoutObservations = []invariants.Invariant{{
 						if res.IsResolved() && res.Object.Name == "AssemblyVerificationSummary" {
 							summaryCalls++
 							if !inOwner && !strings.HasPrefix(pkgPath, "github.com/lycaon/lycaon/internal/session/verification") {
-								r.ReportAt(node.Pos(), "AssemblyVerificationSummary called outside internal/session/closeoutassembly; do not derive a second closeout observation snapshot")
+								r.ReportAt(node.Pos(), pkg.Files[i].Site(node.Pos()), "AssemblyVerificationSummary called outside internal/session/closeoutassembly; do not derive a second closeout observation snapshot")
 							}
 						}
 					}

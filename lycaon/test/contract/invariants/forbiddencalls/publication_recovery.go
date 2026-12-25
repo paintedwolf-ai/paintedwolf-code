@@ -40,9 +40,8 @@ var forbiddenCommandEntrypoints = map[string]bool{
 }
 
 var publicationRecovery = []invariants.Invariant{{
-	// Publication recovery replays sealed output publication only; it must not
-	// reach ordinary program execution or process-launch entry points.
-	Name: "publication-recovery-never-reexecutes-or-launches",
+	Name:  "publication-recovery-never-reexecutes-or-launches",
+	Claim: "Publication recovery replays sealed output publication only; it must not reach ordinary program execution or process-launch entry points.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.RecoverProgramPublications"),
 		invariants.Func(nativeCommandDir, "ProgramRuntime.recoverProgramPublication"),
@@ -50,10 +49,8 @@ var publicationRecovery = []invariants.Invariant{{
 	},
 	Check: checkPublicationRecoveryIsolation,
 }, {
-	// Every $output file is a retained program output: its bytes were
-	// screened before retention and recovery replays it after a restart.
-	// Materialization is therefore the only writer of the session's view.
-	Name: "command-outputs-publish-through-materialization",
+	Name:  "command-outputs-publish-through-materialization",
+	Claim: "Command outputs are published only after they are retained and screened.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(scratchDir, "PublishCommandOutput"),
 		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
@@ -70,7 +67,7 @@ func checkCommandOutputPublisher(r *invariants.Run) {
 				refs++
 				return
 			}
-			r.ReportAt(ref.Pos, "scratch.PublishCommandOutput must be reached through %s, which publishes only retained, screened program outputs", door)
+			r.ReportAt(ref.Pos, f.Site(ref.Pos), "scratch.PublishCommandOutput must be reached through %s, which publishes only retained, screened program outputs", door)
 		}, invariants.Identity{Pkg: scratchPkg, Name: "PublishCommandOutput"})
 	}
 	r.Expect(refs, "scratch.PublishCommandOutput references inside "+door)
@@ -125,10 +122,10 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 		curKey := identityKey(cur.id)
 		report := func(call *ast.CallExpr, reason string) {
 			if curKey == cur.root {
-				r.ReportAt(call.Pos(), "%s reaches %s", cur.root, reason)
+				r.ReportAt(call.Pos(), curKey, "%s reaches %s", cur.root, reason)
 				return
 			}
-			r.ReportAt(call.Pos(), "%s reaches %s via %s", cur.root, reason, curKey)
+			r.ReportAt(call.Pos(), curKey, "%s reaches %s via %s", cur.root, reason, curKey)
 		}
 		ast.Inspect(decl.fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
