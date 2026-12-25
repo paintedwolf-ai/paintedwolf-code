@@ -78,7 +78,7 @@ func (m *Manager) chooseWorkspaceAdapter(
 			return adapter.DiskSpace{Path: filepath.Dir(metaDir), Available: available, Known: known}, err
 		},
 		Overrun:     overrun,
-		HiddenPaths: m.hiddenEnginePaths(),
+		HiddenPaths: hiddenEnginePaths(m.stateRoot),
 		KeepMounted: keepMounted,
 	})
 	if err != nil {

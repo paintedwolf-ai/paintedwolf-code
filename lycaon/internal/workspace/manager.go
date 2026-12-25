@@ -192,10 +192,8 @@ type Manager struct {
 	selector     *adapter.Selector
 	recovery     *recovery.Coordinator
 	incarnations *branchgen.Registry
-	viewsMu      sync.Mutex
-	views        map[string]branchViewState
-	claimsMu     sync.RWMutex
-	claims       map[string]branchClaimRecord
+	views        branchViews
+	claims       branchClaims
 	privateGit   *privategit.Manager
 
 	layeredOnce sync.Once
@@ -222,8 +220,8 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 		selector:     selector,
 		filesystem:   filesystem,
 		incarnations: branchgen.New(),
-		views:        make(map[string]branchViewState),
-		claims:       make(map[string]branchClaimRecord),
+		views:        branchViews{byRoot: make(map[string]branchViewState)},
+		claims:       branchClaims{byRoot: make(map[string]branchClaimRecord)},
 	}
 	m.takeBranchRoot()
 	return m
@@ -241,11 +239,6 @@ func (m *Manager) WithIncarnations(reg *branchgen.Registry) *Manager {
 	return m
 }
 
-// Incarnations returns the incarnation registry bound to this manager.
-func (m *Manager) Incarnations() *branchgen.Registry {
-	return m.incarnations
-}
-
 func (m *Manager) advanceIncarnation(branchRoot string) {
 	if m != nil && m.incarnations != nil {
 		m.incarnations.Advance(branchRoot)
@@ -259,12 +252,6 @@ func (m *Manager) WithRecovery(coord *recovery.Coordinator) *Manager {
 }
 
 func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySelection, views ...*adapter.PreparedView) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	if m.views == nil {
-		m.views = make(map[string]branchViewState)
-	}
-	clean := filepath.Clean(branchRoot)
 	st := branchViewState{
 		selection: sel,
 		views:     append([]*adapter.PreparedView(nil), views...),
@@ -275,34 +262,21 @@ func (m *Manager) recordBranchViews(branchRoot string, sel WorkspaceStrategySele
 			st.writers = m.services.recovery
 		}
 	}
-	m.views[clean] = st
+	m.views.record(branchRoot, st)
 }
 
 func (m *Manager) lookupBranchViews(branchRoot string) (WorkspaceStrategySelection, *adapter.PreparedView, bool) {
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
-	st, ok := m.views[filepath.Clean(branchRoot)]
+	st, ok := m.views.of(branchRoot)
 	if !ok || len(st.views) == 0 {
 		return WorkspaceStrategySelection{}, nil, false
 	}
 	return st.selection, st.views[0], true
 }
 
-// forgetBranchViews drops the record of views a claim settlement already released.
-func (m *Manager) forgetBranchViews(branchRoot string) {
-	key := filepath.Clean(branchRoot)
-	m.viewsMu.Lock()
-	delete(m.views, key)
-	m.viewsMu.Unlock()
-}
-
 // releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
 // A view that fails stays recorded with its data in custody, and the caller keeps the branch.
 func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error) {
-	key := filepath.Clean(branchRoot)
-	m.viewsMu.Lock()
-	st, ok := m.views[key]
-	m.viewsMu.Unlock()
+	st, ok := m.views.of(branchRoot)
 	settled := make(map[string]bool, len(st.views))
 	if !ok || st.selection.Adapter == nil {
 		return settled, nil
@@ -325,14 +299,12 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 			}
 		}
 	}
-	m.viewsMu.Lock()
-	defer m.viewsMu.Unlock()
 	if len(remaining) > 0 {
 		st.views = remaining
-		m.views[key] = st
+		m.views.record(branchRoot, st)
 		return settled, errors.Join(errs...)
 	}
-	delete(m.views, key)
+	m.views.forget(branchRoot)
 	return settled, errors.Join(errs...)
 }
 

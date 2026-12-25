@@ -121,7 +121,7 @@ func TestMaterializedRootsAreManagedGitViewsForThePrimaryWorker(t *testing.T) {
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privateGit)
-	binding, _, err := manager.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "p", "job-roots")
+	binding, _, err := manager.CreateWorkerBranch(t.Context(), roots, "p", "job-roots")
 	testutil.FailErr(t, "create workspace", err)
 	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 

@@ -74,7 +74,7 @@ func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string
 		return workerplacement.Decision{}, err
 	}
 	for _, source := range sources {
-		sample, err := firstRegularFile(ctx, source.Path, m.sourceAdmit(source.Path))
+		sample, err := firstRegularFile(ctx, source.Path, admitOutsideEngine(m.stateRoot, source.Path))
 		if err != nil {
 			return workerplacement.Decision{}, err
 		}
@@ -105,7 +105,7 @@ func (m *Manager) decidePlacement(ctx context.Context, roots, sources []projectr
 		Probe: func(ctx context.Context, dir string) (bool, error) {
 			var sample string
 			for _, source := range sources {
-				found, err := firstRegularFile(ctx, source.Path, m.sourceAdmit(source.Path))
+				found, err := firstRegularFile(ctx, source.Path, admitOutsideEngine(m.stateRoot, source.Path))
 				if err != nil {
 					return false, err
 				}
@@ -269,25 +269,14 @@ func placedBranchAbsent(stateRoot, logicalRoot string) bool {
 // state folder holds the store, credentials and earlier branches.
 type sourceAdmit = func(rel, abs string, isDir bool) bool
 
-func (m *Manager) sourceAdmit(sourceRoot string) sourceAdmit {
-	excluded := map[string]struct{}{}
-	source := fspath.CanonicalPath(sourceRoot)
-	for _, path := range []string{m.stateRoot} {
-		if strings.TrimSpace(path) == "" {
-			continue
-		}
-		rel, err := filepath.Rel(source, fspath.CanonicalPath(path))
-		if err == nil && rel != "." && filepath.IsLocal(rel) {
-			excluded[filepath.ToSlash(rel)] = struct{}{}
-		}
+func admitOutsideEngine(stateRoot, sourceRoot string) sourceAdmit {
+	if strings.TrimSpace(stateRoot) == "" {
+		return nil
 	}
-	return func(rel, _ string, isDir bool) bool {
-		if !isDir || len(excluded) == 0 {
-			return true
-		}
-		_, skip := excluded[rel]
-		return !skip
-	}
+	state, err := filepath.Rel(fspath.CanonicalPath(sourceRoot), fspath.CanonicalPath(stateRoot))
+	inside := err == nil && state != "." && filepath.IsLocal(state)
+	state = filepath.ToSlash(state)
+	return func(rel, _ string, isDir bool) bool { return !inside || !isDir || rel != state }
 }
 
 // sourceUnreadable reports a file this user cannot open.
@@ -314,23 +303,23 @@ func firstRegularFile(ctx context.Context, root string, admit sourceAdmit) (stri
 	return sample, err
 }
 
-// hiddenEnginePaths is engine storage a broad root can contain: the state folder and every
-// reachable placement folder. A view never shows it and a materialization never copies it.
 // hiddenEngineNames names engine storage a view hides wherever it appears: this engine's placement
 // folder, which can be made on a volume after a view of it started.
-func (m *Manager) hiddenEngineNames() []string {
-	if strings.TrimSpace(m.stateRoot) == "" {
+func hiddenEngineNames(stateRoot string) []string {
+	if strings.TrimSpace(stateRoot) == "" {
 		return nil
 	}
-	return []string{enginepaths.WorkerPlacementDirName(os.Getuid(), m.stateRoot)}
+	return []string{enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot)}
 }
 
-func (m *Manager) hiddenEnginePaths() []string {
-	if strings.TrimSpace(m.stateRoot) == "" {
+// hiddenEnginePaths is engine storage a broad root can contain: the state folder and every
+// reachable placement folder. A view never shows it and a materialization never copies it.
+func hiddenEnginePaths(stateRoot string) []string {
+	if strings.TrimSpace(stateRoot) == "" {
 		return nil
 	}
-	paths := []string{m.stateRoot}
-	folders, err := workerplacement.AvailableFolders(m.stateRoot)
+	paths := []string{stateRoot}
+	folders, err := workerplacement.AvailableFolders(stateRoot)
 	if err != nil {
 		return paths
 	}

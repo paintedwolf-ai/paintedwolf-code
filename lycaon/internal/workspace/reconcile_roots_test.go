@@ -186,12 +186,9 @@ func TestResolveDispatchWorkspaceSelectionNarrowsRoots(t *testing.T) {
 		RootIDs:  []string{"primary"},
 		Subroots: map[string]string{"primary": "services/api"},
 	}
-	binding, layout, err := mgr.CreateWorkerWorkspaceSelected(
-		t.Context(), attached, narrowSel,
-		[]string{"docs/README.md", "primary/services/billing/invoice.go"},
-		"primary", "selected-job",
-	)
-	testutil.FailErr(t, "CreateWorkerWorkspaceSelected", err)
+	selected := workspace.WithWorkspaceSelection(t.Context(), narrowSel, "docs/README.md", "primary/services/billing/invoice.go")
+	binding, layout, err := mgr.CreateWorkerBranch(selected, attached, "primary", "selected-job")
+	testutil.FailErr(t, "create narrowed branch", err)
 	defer func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) }()
 
 	if len(layout.Roots) != 1 || layout.Roots[0].ID != "primary" {

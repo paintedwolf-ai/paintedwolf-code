@@ -332,10 +332,7 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 		}
 		return &recovery.RuntimeBlockedError{Report: recovery.RefusedReport(jobID, "", err)}
 	}
-	key := filepath.Clean(root)
-	m.viewsMu.Lock()
-	state, live := m.views[key]
-	m.viewsMu.Unlock()
+	state, live := m.views.of(root)
 	if !live || state.selection.Adapter == nil {
 		return nil
 	}
@@ -349,8 +346,8 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 			return err
 		}
 	}
-	m.forgetBranchViews(key)
-	m.forgetSettledBranchClaim(key)
+	m.views.forget(root)
+	m.claims.forgetSettled(root)
 	return nil
 }
 
@@ -422,8 +419,8 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
 			QuiesceHook: viewWritersHeldByBarrier, FlushClientHook: viewWritersHeldByBarrier,
-			HiddenPaths: m.hiddenEnginePaths(),
-			HiddenNames: m.hiddenEngineNames(),
+			HiddenPaths: hiddenEnginePaths(m.stateRoot),
+			HiddenNames: hiddenEngineNames(m.stateRoot),
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
 			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
@@ -439,7 +436,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 			return true, nil
 		}
 		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := m.markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
+		if err := markSnapshotCompleteWithClaim(&m.claims, root, choice, result.PreparedView, nil, nil); err != nil {
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {
