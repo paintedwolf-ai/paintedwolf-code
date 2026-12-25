@@ -58,12 +58,15 @@ type journey struct {
 	elapsed  time.Duration
 	timeOnly bool
 
-	step    int
-	names   []string
-	rows    int   // durable rows of the source, numbered from 1
-	counter int64 // revision of the source
-	boots   int
-	clock   *manualClock
+	step  int
+	names []string
+	// withheld counts how often in a row the reader was refused a fire of another
+	// view.
+	withheld int
+	rows     int   // durable rows of the source, numbered from 1
+	counter  int64 // revision of the source
+	boots    int
+	clock    *manualClock
 
 	engine  *Engine
 	arbiter *SQLDeliveryArbiter
@@ -363,10 +366,16 @@ func (j *journey) take() bool {
 	j.at("take a fire")
 	fire, ok, err := j.arbiter.Reserve(j.t.Context(), "w_journey", j.route())
 	if errors.Is(err, ErrVisibilityChanged) {
+		if j.withheld++; j.withheld > 10 {
+			next, more := j.engine.NextStep()
+			j.t.Fatalf("a fire of another view was neither shown nor replaced for the view %q; more work: %t at %s; last steps %v",
+				j.visibility, more, next, j.names[max(0, len(j.names)-20):])
+		}
 		testutil.FailErr(j.t, "reconsider", j.engine.ReconsiderFires(j.t.Context(), j.route(), "w_journey"))
 		return true
 	}
 	testutil.FailErr(j.t, "reserve", err)
+	j.withheld = 0
 	if !ok {
 		return false
 	}

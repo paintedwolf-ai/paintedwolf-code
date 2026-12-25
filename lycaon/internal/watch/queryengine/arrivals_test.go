@@ -44,7 +44,7 @@ func (j *journey) runDue() {
 		j.engine.StepDueDeadlines(j.t.Context())
 		j.engine.StepScheduler(j.t.Context())
 	}
-	j.t.Fatal("the engine always has more work")
+	j.t.Fatalf("the engine always has more work; last steps %v", j.names[max(0, len(j.names)-20):])
 }
 
 // interrupted runs part and starts the host again if it stops there.
