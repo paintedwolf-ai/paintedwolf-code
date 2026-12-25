@@ -30,7 +30,7 @@ func OnUnrecorded(ctx context.Context, report func(error)) context.Context {
 // under a request by mistake.
 type Effect struct{ lifetime }
 
-type lifetime = context.Context
+type lifetime interface{ context.Context }
 
 // Rehearse permits changes to a private copy or index, which nobody misses when
 // the request ends halfway.

@@ -32,11 +32,6 @@ const (
 	ActionSemantics DeviceList = "detection-action-semantics.yaml"
 )
 
-// DeviceLists returns every list DeviceFiles reads.
-func DeviceLists() []DeviceList {
-	return []DeviceList{SensitiveLocations, HighRiskDestinations, ActionSemantics}
-}
-
 // EntryError is a refused entry and where it stands in its file.
 type EntryError struct {
 	// At is the way to the entry: mapping keys and sequence indexes.

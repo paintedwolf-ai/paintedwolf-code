@@ -74,7 +74,11 @@ mappings:
 // line to fix. Only deleting the file ends them.
 func TestDeviceProtectionsOutliveAnUnusableFile(t *testing.T) {
 	fixtures := deviceProtections()
-	for _, list := range securityoverlay.DeviceLists() {
+	for _, list := range []securityoverlay.DeviceList{
+		securityoverlay.SensitiveLocations,
+		securityoverlay.HighRiskDestinations,
+		securityoverlay.ActionSemantics,
+	} {
 		fixture, ok := fixtures[list]
 		if !ok {
 			t.Errorf("%s: no fixture says how its protections apply", list)

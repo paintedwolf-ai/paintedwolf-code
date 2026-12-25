@@ -42,11 +42,11 @@ func (p *operationPlan) runStash(effect gitstate.Effect, dir string) ([]byte, in
 	var code int
 	var runErr error
 	if p.request.Action == "save" {
-		out, runErr = p.saveStash(effect, dir, opts, headIndex, before)
+		runErr = p.saveStash(effect, dir, opts, headIndex, before)
 		if runErr != nil {
 			// Preparing snapshots changes only the temporary index. A failed
 			// save never publishes those staging changes into the live index.
-			return out, -1, runErr
+			return nil, -1, runErr
 		}
 	} else {
 		out, code, runErr = gitexec.Change(effect, dir, p.args, opts)
