@@ -135,6 +135,15 @@ type Promotion struct {
 	UpdatedAt           time.Time
 }
 
+// WaitingFor returns what the promotion waits for, derived from the row first:
+// once cancel is requested, no wait to save exists.
+func (p *Promotion) WaitingFor() PromotionWait {
+	if p == nil || p.CancelRequested {
+		return PromotionWaitNone
+	}
+	return p.Outcome.WaitingFor
+}
+
 // Project is a materialized chat workspace.
 type Project struct {
 	SourceBranch sourcebranch.ID

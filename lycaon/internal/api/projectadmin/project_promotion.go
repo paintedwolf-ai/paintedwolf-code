@@ -19,17 +19,14 @@ func (s *Promotion) HandleCancelProjectPromotion(w http.ResponseWriter, r *http.
 	if _, ok := s.Projects.requireProject(w, r, id); !ok {
 		return
 	}
-	// Work that a waiting save waits for goes on beside its cancellation, which
-	// touches only the chosen folder.
-	release, _ := s.Projects.beginDrainingProjectMutation(w, r, id)
-	if release == nil {
-		return
-	}
-	defer release()
 	// A cancellation belongs to the project and outlives the window that asked for it.
 	ctx := context.WithoutCancel(r.Context())
-	p, err := s.PromotionEngine().Cancel(ctx, id)
+	p, err := s.cancelPromotion(ctx, id)
 	if err != nil {
+		if errors.Is(err, project.ErrMutationInProgress) || errors.Is(err, project.ErrProjectBusy) {
+			s.Projects.writeMutationGateError(w, r, err)
+			return
+		}
 		s.responses.ProjectRegistryError(w, r, err)
 		return
 	}
@@ -97,7 +94,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if before.Promotion.CancelRequested {
-		return s.executeCancelPromote(ctx, id)
+		return s.cancelPromotion(ctx, id)
 	}
 	inUse, waitErr := s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if waitErr != nil || inUse == project.PromotionWaitNone {
@@ -126,8 +123,7 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		return nil, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if before.Promotion.CancelRequested {
-		s.Registry.SetPromotionOutcome(id, outcome)
-		return s.PromotionEngine().Cancel(ctx, id)
+		return s.cancelPromotionLocked(ctx, id)
 	}
 	outcome.WaitingFor, err = s.Sessions.ProjectControl.PromotionWaitsFor(ctx, id)
 	if err != nil {
@@ -154,11 +150,19 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	return p, nil
 }
 
-func (s *Promotion) executeCancelPromote(ctx context.Context, id string) (_ *project.Project, err error) {
-	if _, gateErr := s.MutationGate.BeginDrainingMutation(id); gateErr != nil {
-		return nil, gateErr
+// cancelPromotion acquires a draining mutation lock (so active work does not
+// block cancellation) and runs cancelPromotionLocked.
+func (s *Promotion) cancelPromotion(ctx context.Context, id string) (*project.Project, error) {
+	if _, err := s.MutationGate.BeginDrainingMutation(id); err != nil {
+		return nil, err
 	}
 	defer s.MutationGate.EndMutation(id)
+	return s.cancelPromotionLocked(ctx, id)
+}
+
+// cancelPromotionLocked runs the stored cancellation while the caller holds the
+// project's mutation lock, recording store failures and never a wait.
+func (s *Promotion) cancelPromotionLocked(ctx context.Context, id string) (_ *project.Project, err error) {
 	var outcome project.PromotionOutcome
 	defer func() {
 		_, confined := project.ClassifyPromotionRecoveryError(err)

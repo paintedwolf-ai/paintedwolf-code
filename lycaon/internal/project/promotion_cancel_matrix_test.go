@@ -85,11 +85,21 @@ func promotionMatrixInterruptions() []promotionInterruption {
 		},
 		{
 			name: "queued/half_finished_copy",
-			setup: func(t *testing.T, f *promotionCrashFixture, _ *SQLRegistry) string {
-				stage := stagePathOf(f)
-				testutil.FailErr(t, "create partial stage dir", os.MkdirAll(stage, 0o700))
-				testutil.FailErr(t, "copy one draft file", os.WriteFile(filepath.Join(stage, "idea.txt"), []byte("idea"), 0o600))
-				return stage
+			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
+				// Stop the real copy writer while writing the second file so a genuine
+				// partial copy (completed idea.txt + in-progress notes/a.md) and host
+				// stage record remain on disk.
+				engine := NewPromotionEngine(reg, nil)
+				engine.copyAfterChunk = func(rel string, _ int64) error {
+					if rel == "notes/a.md" {
+						return errPromotionCrash
+					}
+					return nil
+				}
+				if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("partial copy run error = %v want crash", err)
+				}
+				return stagePathOf(f)
 			},
 		},
 		{

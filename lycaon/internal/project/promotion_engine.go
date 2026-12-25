@@ -22,9 +22,10 @@ var (
 
 // PromotionEngine rolls durable promotion intents forward to completion.
 type PromotionEngine struct {
-	registry Registry
-	initGit  func(context.Context, string) error
-	files    promotionFiles
+	registry       Registry
+	initGit        func(context.Context, string) error
+	files          promotionFiles
+	copyAfterChunk func(rel string, written int64) error
 }
 
 // promotionFiles are the steps that decide whether the copy survives a power
@@ -295,6 +296,7 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	if err != nil {
 		return nil, wrapPromotionStoreError("cancel promotion", err)
 	}
+	clearStageRecord(promotion)
 	return p, nil
 }
 
@@ -305,7 +307,8 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err := removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath); err != nil {
+	state, recorder := newStageRecorder(promotion, e.copyAfterChunk)
+	if err := workspace.CopyTreeExactRecorded(ctx, promotion.SourcePath, promotion.StagePath, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
 	}
 	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
@@ -323,8 +326,16 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 		if e.initGit == nil {
 			return fmt.Errorf("git is not configured")
 		}
-		if err := e.initGit(ctx, promotion.StagePath); err != nil {
-			return fmt.Errorf("initialize staged repository: %w", err)
+		if err := recordStageGitInitStart(promotion, state); err != nil {
+			return fmt.Errorf("record staged repository start: %w", err)
+		}
+		initErr := e.initGit(ctx, promotion.StagePath)
+		recErr := recordStageGitInitDone(context.WithoutCancel(ctx), promotion, state)
+		if initErr != nil {
+			return fmt.Errorf("initialize staged repository: %w", initErr)
+		}
+		if recErr != nil {
+			return fmt.Errorf("record staged repository: %w", recErr)
 		}
 	}
 	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
@@ -340,6 +351,9 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, PromotionRecoveryNone,
 	)
+	if err == nil {
+		clearStageRecord(promotion)
+	}
 	return wrapPromotionStoreError("advance promotion to staged", err)
 }
 

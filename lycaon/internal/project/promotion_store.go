@@ -143,9 +143,9 @@ func (r *SQLRegistry) promotionOutcomeFor(promotion *Promotion) PromotionOutcome
 		return PromotionOutcome{}
 	}
 	outcome := r.promotionOutcome(promotion.ProjectID)
-	if promotion.CancelRequested {
-		outcome.WaitingFor = PromotionWaitNone
-	}
+	copied := *promotion
+	copied.Outcome = outcome
+	outcome.WaitingFor = copied.WaitingFor()
 	return outcome
 }
 
