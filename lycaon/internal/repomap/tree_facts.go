@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,22 +14,21 @@ import (
 
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
-// For a file with a parse error it holds the declarations that were recognized;
-// FaultLine says whether there can be more.
+// For a file with a parse error it holds the declarations that were recognized.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag
 	Definitions []DefinitionSpan
+	// FaultLine is the line of the first text that the parser skipped, the first
+	// part that it missed or a declaration without a name. Where it is not 0,
+	// there can be more declarations than these.
+	FaultLine int
 }
 
-// FaultLine is the line of the first text that the parser skipped or the first
-// part that it missed, and 0 for a tree without either. Declarations read from
-// a tree with one can be too few.
-func FaultLine(ctx context.Context, tree *gotreesitter.Tree) int {
-	if tree == nil || !tree.RootNode().HasErrorOrMissing() {
+func faultLine(w *treeWalk, tree *gotreesitter.Tree) int {
+	if !tree.RootNode().HasErrorOrMissing() {
 		return 0
 	}
-	w := newTreeWalk(ctx, "", tree)
 	pending, lineEnds := []*gotreesitter.Node{tree.RootNode()}, 0
 	for len(pending) > 0 {
 		node := pending[len(pending)-1]
@@ -97,7 +97,9 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 }
 
 func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree) (TreeFacts, *tsparse.Failure) {
-	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(newTreeWalk(ctx, name, tree), s.query, tree)}
+	w := newTreeWalk(ctx, name, tree)
+	tags, unnamed := tagTreeWithQuery(w, s.query, tree)
+	facts := TreeFacts{HasTagger: true, Tags: tags, FaultLine: cmp.Or(faultLine(w, tree), unnamed)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	return facts, tsparse.CancellationFailure(ctx, name, len(tree.Source()))
 }

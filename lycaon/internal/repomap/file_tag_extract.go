@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -16,6 +17,8 @@ type FileTagOutcome struct {
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
+	// FaultLine is that of TreeFacts.
+	FaultLine int
 }
 
 func definitionTags(rel, langName string, raw []gotreesitter.Tag, src []byte) []Tag {
@@ -117,14 +120,19 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+// tagTreeWithQuery also returns the line of the first declaration whose name the
+// parser made up, since the text has none, and 0 without one.
+func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tree) (tags []gotreesitter.Tag, unnamed int) {
 	if q == nil || tree == nil || tree.RootNode() == nil {
-		return nil
+		return nil, 0
 	}
 	recovered := tree.RootNode().HasErrorOrMissing()
-	var tags []gotreesitter.Tag
 	add := func(m gotreesitter.QueryMatch) {
-		if tag := extractTagFromMatch(m, w.src); tag.Kind != "" {
+		switch tag := extractTagFromMatch(m, w.src); {
+		case tag.Kind == "":
+		case tag.Name == "":
+			unnamed = cmp.Or(unnamed, int(tag.Range.StartPoint.Row)+1)
+		default:
 			tags = append(tags, tag)
 		}
 	}
@@ -148,7 +156,7 @@ func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tre
 			add(m)
 		}
 	}
-	return tags
+	return tags, unnamed
 }
 
 func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
@@ -164,10 +172,6 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 			tag.Kind = c.Name
 			tag.Range = c.Node.Range()
 		}
-	}
-	if named && tag.Name == "" {
-		// The parser made up a name that the text does not have.
-		return gotreesitter.Tag{}
 	}
 	if tag.Kind != "" && !named {
 		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
@@ -210,6 +214,7 @@ func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
 		Tags:        definitionTags(rel, language, f.Tags, src),
 		Definitions: f.Definitions,
 		Language:    language,
+		FaultLine:   f.FaultLine,
 	}
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1

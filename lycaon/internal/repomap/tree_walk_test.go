@@ -47,8 +47,8 @@ func TestOneStatementIsReadOnce(t *testing.T) {
 		{"a.tsx", "const ", "a%d = 1", ", ", ";\nfunction (\n"},
 		{"a.go", "package p\n\nvar ", "a%d", ", ", " int\n\nfunc (\n"},
 		{"a.go", "package p\n\nconst ", "a%d", ", ", " = f()\n\nfunc (\n"},
-		{"a.c", "typedef int ", "a%d", ", ", ";\nint f(\n"},
-		{"Makefile", "", "a%d", " ", ":\n\techo\n\nifeq (\n"},
+		{"a.c", "typedef int ", "a%d", ", ", ";\nint f(int {\n}\n"},
+		{"Makefile", "", "a%d", " ", ":\n\techo\n\n)))) ((((\n"},
 	} {
 		t.Run(tc.file+"/"+strings.TrimSpace(tc.head), func(t *testing.T) {
 			read := func(count int) (visits, names int) {
