@@ -28,6 +28,9 @@ type WorktreeLandError struct {
 	Output string
 }
 
+// GitLine is the last line of what Git said.
+func (e *WorktreeLandError) GitLine() string { return strings.TrimSpace(tailLines(e.Output, 1)) }
+
 func (e *WorktreeLandError) Error() string {
 	if e.Output != "" {
 		return "worktree land blocked: " + e.Reason + ": " + e.Output

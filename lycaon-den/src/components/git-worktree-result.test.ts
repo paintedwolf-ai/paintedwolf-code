@@ -63,10 +63,11 @@ describe("worktree merge outcomes", () => {
           commits: 0,
           reason: "merge_failed",
           conflicts: [],
+          git_line: "fatal: unable to write tree",
         },
         branch,
       ).sentence,
-    ).toMatch(/nothing was merged/);
+    ).toContain("fatal: unable to write tree");
     expect(
       formatWorktreeLandResult(
         {

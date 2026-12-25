@@ -210,7 +210,7 @@ func TestGitWorktreeBindRollsBack(t *testing.T) {
 	testutil.FailErr(t, "open", err)
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionStore, Projects: reg, Sessions: mgr, UserNotices: contractfixture.TestUserNotices(t)}, Storage: hostapi.StorageDependencies{DataDir: t.TempDir()}, Workflow: hostapi.WorkflowDependencies{
-		Board: contractfixture.NewGitBoard(), RepoSetCache: git.NewRepoSetCache(git.DefaultStatusCacheTTL)}}), nil, hostapi.TestAPIToken)
+		Board: contractfixture.NewGitBoard(t), RepoSetCache: git.NewRepoSetCache(git.DefaultStatusCacheTTL)}}), nil, hostapi.TestAPIToken)
 	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	body := `{"project_id":"` + p.ID + `","posture":"build"}`

@@ -1,11 +1,16 @@
 package git
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -59,7 +64,7 @@ func TestEveryCopyOfAnIndexKeepsItsTime(t *testing.T) {
 			return dest
 		},
 		"to replace the index": func(t *testing.T, repo, index string) string {
-			lock, err := lockIndex(repo)
+			lock, err := lockIndex(t.TempDir(), repo)
 			testutil.FailErr(t, "lock", err)
 			defer lock.release()
 			prepared := filepath.Join(t.TempDir(), "index")
@@ -77,6 +82,96 @@ func TestEveryCopyOfAnIndexKeepsItsTime(t *testing.T) {
 			testutil.FailErr(t, "read copy", err)
 			if !info.ModTime().Equal(old) {
 				t.Errorf("the copy is from %v, its source from %v", info.ModTime(), old)
+			}
+		})
+	}
+}
+
+// An edit of the same length, made in the second the commit wrote its index
+// and before that index becomes the checkout's, is still shown as a change.
+func TestAnEditWhileEverythingIsCommittedStaysVisible(t *testing.T) {
+	t.Parallel()
+	s := newChangeScene(t)
+	gittest.Run(t, s.repo, "config", "core.trustctime", "false")
+	second := time.Now().Add(-time.Hour).Truncate(time.Second)
+	at := func(path string) { testutil.FailErr(t, "set time", os.Chtimes(path, second, second)) }
+	file := filepath.Join(s.repo, "kept.txt")
+	s.write(t, "kept.txt", "first\n")
+	at(file)
+
+	effect, finish, err := gitstate.BeginMutation(t.Context(), s.repo, nil)
+	testutil.FailErr(t, "begin", err)
+	defer finish()
+	_, err = commitAll(effect, s.repo, t.TempDir(), func(run gitexec.Opts) (string, error) {
+		hash, err := createCommit(effect, s.repo, []string{"commit", "-m", "First"}, run, GitCommitOpts{})
+		s.write(t, "kept.txt", "later\n")
+		at(file)
+		at(run.IndexFile)
+		return hash, err
+	})
+	testutil.FailErr(t, "commit", err)
+	if got := strings.TrimSpace(gittest.Run(t, s.repo, "show", "HEAD:kept.txt")); got != "first" {
+		t.Errorf("the commit holds %q, want what was there when it began", got)
+	}
+	if got := strings.TrimSpace(gittest.Run(t, s.repo, "diff", "--name-only")); got != "kept.txt" {
+		t.Errorf("Git shows %q as changed, want kept.txt", got)
+	}
+}
+
+// Wherever the program was ended, its next start leaves nothing of its own
+// behind, and leaves alone what is not its own.
+func TestOnlyALockWhoseProcessEndedIsGivenBack(t *testing.T) {
+	t.Parallel()
+	self, ok := osprocess.IncarnationOf(os.Getpid())
+	if !ok {
+		t.Fatal("this process has no identity")
+	}
+	// The same process ID, given to a process that started earlier.
+	ended := osprocess.Incarnation{PID: self.PID, Start: self.Start - 1}
+	const token = "TOKEN"
+	for name, tc := range map[string]struct {
+		holder       osprocess.Incarnation
+		lock, staged string
+		kept         bool
+	}{
+		"before it took the lock":       {holder: ended, staged: token},
+		"while it held the lock":        {holder: ended, lock: token},
+		"while it replaced the index":   {holder: ended, lock: token, staged: "half an index"},
+		"with Git's empty lock there":   {holder: ended, lock: "\x00", kept: true},
+		"with another program's lock":   {holder: ended, lock: "DIRC", staged: token, kept: true},
+		"but it still runs":             {holder: self, lock: token, kept: true},
+		"but nobody can say it is gone": {lock: token, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newChangeScene(t)
+			claim := indexClaim{Index: filepath.Join(s.repo, ".git", "index"), Token: token, Holder: tc.holder}
+			records := t.TempDir()
+			record := filepath.Join(records, claim.recordName())
+			raw, err := json.Marshal(claim)
+			testutil.FailErr(t, "encode", err)
+			lock := strings.Trim(tc.lock, "\x00")
+			testutil.FailErr(t, "record", os.WriteFile(record, raw, 0o600))
+			if tc.lock != "" {
+				testutil.FailErr(t, "lock", os.WriteFile(claim.lockPath(), []byte(lock), 0o600))
+			}
+			if tc.staged != "" {
+				testutil.FailErr(t, "stage", os.WriteFile(claim.stagedPath(), []byte(tc.staged), 0o600))
+			}
+
+			NewManagerAt(records).GiveBackIndexLocks(t.Context())
+
+			got, err := os.ReadFile(claim.lockPath())
+			if tc.kept && (err != nil || string(got) != lock) {
+				t.Errorf("the lock holds %q (%v), want %q", got, err, lock)
+			}
+			if !tc.kept && !os.IsNotExist(err) {
+				t.Errorf("the lock is still there: %q (%v)", got, err)
+			}
+			for _, path := range []string{record, claim.stagedPath()} {
+				if _, err := os.Lstat(path); tc.holder == ended && !os.IsNotExist(err) {
+					t.Errorf("%s is still there (%v)", filepath.Base(path), err)
+				}
 			}
 		})
 	}

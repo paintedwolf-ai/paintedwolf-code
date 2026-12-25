@@ -17,6 +17,7 @@ context_schema:
     - base_branch
     - current
     - conflicts
+    - git_line
     - landed
     - commits
 title: Cannot land
@@ -36,7 +37,7 @@ message: >-
   {%- elif reason == "ignored_files_in_the_way" -%}
   The merge would replace files in your project folder that Git ignores. Nothing changed.
   {%- elif reason == "merge_failed" -%}
-  Git could not complete the merge, so nothing was merged.
+  Git refused the merge{% if git_line %}: {{ git_line }}{% else %} and gave no reason.{% endif %}
   {%- else -%}
   Landing this worktree is blocked.
   {%- endif %}
@@ -48,7 +49,7 @@ suggested_action: >-
   {%- elif reason == "ignored_files_in_the_way" -%}
   Move the listed files to a place that Git ignores as well, then land again.
   {%- elif reason == "merge_failed" -%}
-  Check that the project folder can be written to and its disk has free space, then land again.
+  {% if git_line %}Settle what Git reports, then land again.{% else %}Check the project folder in the Git tab, then land again.{% endif %}
   {%- else -%}
   Fix the project folder state, then land again.
   {%- endif %}
@@ -86,6 +87,12 @@ scenarios:
       base_branch: main
       conflicts: ["README.md"]
   - id: merge_failed
+    resolution: merge_failed
+    vars:
+      reason: merge_failed
+      base_branch: main
+      git_line: "fatal: refusing to merge unrelated histories"
+  - id: merge_failed_without_reason
     resolution: merge_failed
     vars:
       reason: merge_failed

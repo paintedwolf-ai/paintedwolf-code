@@ -61,7 +61,9 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 	case opts.Amend || opts.StagedOnly:
 		hash, err = createCommit(effect, dir, commitArgs(opts), hermeticOpts(0), opts)
 	default:
-		hash, err = commitAll(effect, dir, opts)
+		hash, err = commitAll(effect, dir, m.lockRecords, func(run gitexec.Opts) (string, error) {
+			return createCommit(effect, dir, commitArgs(opts), run, opts)
+		})
 	}
 	if hash != "" {
 		notifyRepoChange(effect, dir, repochange.HeadMoved)
@@ -70,14 +72,15 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 }
 
 // commitAll commits every change in the checkout. It stages in a private index,
-// so a commit that fails keeps what the person had selected.
-func commitAll(effect gitstate.Effect, dir string, opts GitCommitOpts) (string, error) {
+// so a commit that fails keeps what the person had selected. The given commit
+// runs on that index.
+func commitAll(effect gitstate.Effect, dir, lockRecords string, commit func(gitexec.Opts) (string, error)) (string, error) {
 	scratch, err := gitexec.MakeScratch(effect, "git-commit-index-*")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	lock, err := lockIndex(dir)
+	lock, err := lockIndex(lockRecords, dir)
 	if err != nil {
 		return "", err
 	}
@@ -94,7 +97,7 @@ func commitAll(effect gitstate.Effect, dir string, opts GitCommitOpts) (string, 
 	if code != 0 {
 		return "", fmt.Errorf("git add failed: %s", strings.TrimSpace(string(out)))
 	}
-	hash, err := createCommit(effect, dir, commitArgs(opts), private, opts)
+	hash, err := commit(private)
 	if err != nil {
 		return hash, err
 	}

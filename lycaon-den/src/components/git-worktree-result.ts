@@ -45,8 +45,9 @@ export function formatWorktreeLandResult(
       };
     case "merge_failed":
       return {
-        sentence:
-          "Git could not complete the merge, so nothing was merged. Check that the project folder can be written to and its disk has free space, then merge again.",
+        sentence: result.git_line
+          ? `Git refused the merge: ${result.git_line}`
+          : "Git refused the merge and gave no reason.",
         conflicts: [],
       };
     case "base_missing":

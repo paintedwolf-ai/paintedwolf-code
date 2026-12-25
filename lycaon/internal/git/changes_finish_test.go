@@ -52,7 +52,7 @@ func newChangeScene(t *testing.T) changeScene {
 		s.write(t, "shared.txt", "ours\n")
 		gittest.CommitAll(t, repo, "Ours")
 	}))
-	return changeScene{mgr: NewManager(), root: root, repo: filepath.Join(root, "repo")}
+	return changeScene{mgr: NewManagerAt(filepath.Join(t.TempDir(), "locks")), root: root, repo: filepath.Join(root, "repo")}
 }
 
 func (s changeScene) write(t *testing.T, path, content string) {
