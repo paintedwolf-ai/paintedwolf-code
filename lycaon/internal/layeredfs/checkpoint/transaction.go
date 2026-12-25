@@ -42,7 +42,7 @@ const (
 var errAppliedTwice = errors.New("checkpoint: promotion transaction has its changes already")
 
 // ErrTransactionUnfinished refuses to start over a promotion recovery has not settled.
-var ErrTransactionUnfinished = errors.New("checkpoint: unfinished promotion transaction requires recovery")
+const ErrTransactionUnfinished Error = "checkpoint: unfinished promotion transaction requires recovery"
 
 // AuthorizedGitDir binds one root's exact verified Git metadata directories
 // (gitdir and common dir), preventing cross-root authorization and prefix widening.

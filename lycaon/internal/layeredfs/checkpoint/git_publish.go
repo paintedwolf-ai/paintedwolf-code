@@ -24,7 +24,7 @@ import (
 // any ref moves. Damage elsewhere in the destination's history is outside this claim.
 
 // ErrCheckpointGitBoundary is a publication the destination's established history cannot support.
-var ErrCheckpointGitBoundary = errors.New("checkpoint: destination history does not support the worker's commits")
+const ErrCheckpointGitBoundary Error = "checkpoint: destination history does not support the worker's commits"
 
 // gitPublication is one root's transfer: the worker's tips and where their objects may come from.
 type gitPublication struct {
