@@ -103,6 +103,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	records := workerrecords.New(sqlDB)
 	services := worker.NewSQLServices(sqlDB, 10)
 	queue, tasks := services.Queue, services.Tasks
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
 
 	rec := &recordingTopologyWorkers{
