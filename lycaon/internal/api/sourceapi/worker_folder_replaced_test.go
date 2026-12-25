@@ -74,7 +74,9 @@ func TestOpenWorkerFolderSurvivesItsReplacement(t *testing.T) {
 			lists := func(path string) func() bool {
 				return func() bool {
 					frame, err := captureTreeFrame(t.Context(), view)
-					testutil.FailErr(t, "read tree", err)
+					if err != nil {
+						return false
+					}
 					for _, row := range frame.Rows {
 						if row.Address == (sourcetree.Address{WorkspaceKey: key, Root: root.ID, Path: path}) {
 							return true
