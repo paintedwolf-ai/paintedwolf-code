@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/fzfprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -201,15 +202,16 @@ func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 			drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
 			return hostcmd.SourceIdentity{}, err
 		}
-		var handle string
 		if stages[0].Name == "fzf" {
-			handle, err = startNativeFzfPTY(ctx, bg, cfg, tctx, cwd, req, hostRunner, in.WinSize, facts)
-		} else {
-			handle, err = bg.Terminal.StartPTY(
-				ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
-				req, hostRunner, in.WinSize, facts,
-			)
+			if req.Stages[0].Name, req.Stages[0].Args, err = fzfprogram.Command(stages[0].Args); err != nil {
+				egressLease.Close(ctx)
+				return "", err
+			}
 		}
+		handle, err := bg.Terminal.StartPTY(
+			ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
+			req, hostRunner, in.WinSize, facts,
+		)
 		if err != nil {
 			egressLease.Close(ctx)
 			var fzfRef *fzfhost.RefusalError

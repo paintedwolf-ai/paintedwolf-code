@@ -574,3 +574,13 @@ func (m *HostMatcher) formatOutput(item *Item) string {
 	}
 	return item.AsString(m.opts.Ansi)
 }
+
+// schemeAlgo returns the chosen matching algorithm over the tables of the
+// chosen scoring scheme.
+func (opts *Options) schemeAlgo() algo.Algo {
+	scheme := algo.SchemeByName(opts.Scheme)
+	if opts.algoV1 {
+		return scheme.FuzzyMatchV1
+	}
+	return scheme.FuzzyMatchV2
+}

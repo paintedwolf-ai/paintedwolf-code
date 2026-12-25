@@ -602,6 +602,7 @@ type Options struct {
 	FreezeRight       int
 	WithNth           func(Delimiter) func([]Token, int32) string
 	WithNthExpr       string
+	algoV1            bool
 	AcceptNth         func(Delimiter) func([]Token, int32) string
 	Delimiter         Delimiter
 	Sort              int
@@ -2785,6 +2786,7 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 			if host != nil {
 				host.algoV1 = str == "v1"
 			}
+			opts.algoV1 = str == "v1"
 		case "--scheme":
 			str, err := nextString("scoring scheme required (default|path|history)")
 			if err != nil {
