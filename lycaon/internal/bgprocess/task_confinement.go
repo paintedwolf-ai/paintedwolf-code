@@ -16,7 +16,11 @@ import (
 type TaskConfinement struct {
 	TaskID  string
 	Network []confine.EgressHost
-	Report  confine.Report
+	// NetworkOmitted counts connections that Network does not name.
+	NetworkOmitted int
+	Report         confine.Report
+	// RefusalsLost means reports of refusals broke off or could not be read.
+	RefusalsLost bool
 	// SettledProcesses counts processes the host ended with the job.
 	SettledProcesses int
 }
@@ -27,20 +31,24 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		proc := job.proc
 		r.jobs.mu.Lock()
-		confinement, running := proc.confinementLocked(), !proc.ended
+		confinement, running := proc.confinementLocked(), !proc.hasExit
 		reason, settled := proc.reason, proc.settledProcesses
+		network, omitted := proc.destinationsLocked()
 		projector := r.projector
 		r.jobs.mu.Unlock()
 		if running {
 			reason, settled = "", 0
 		}
 		screen := taskScreen{projector: projector, scope: processCaptureScope(proc)}
-		refusal := confine.AttributeRefusal(confinement.Boundary, confinement.RefusalContext(running, reason, settled))
+		observed := confinement.RefusalContext(running, reason, settled)
+		observed.MediatedNetwork = network
+		refusal := confine.AttributeRefusal(confinement.Boundary, observed)
 		if confinement.Boundary.Applied && !running {
 			settled = confinement.MergedObservation(refusal.Observation).SettledProcesses
 		}
-		task := TaskConfinement{TaskID: job.ID, Network: confinement.Network(), SettledProcesses: settled}
-		task.Report = confinement.Report.WithSandboxRefusals(confinement.Refusals())
+		task := TaskConfinement{TaskID: job.ID, Network: network, NetworkOmitted: omitted, SettledProcesses: settled}
+		refusals := confinement.Refusals()
+		task.Report, task.RefusalsLost = confinement.Report.WithSandboxRefusals(refusals), refusals.Lost
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
 		if err := screen.confinement(ctx, &task); err != nil {
 			return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)
@@ -53,7 +61,7 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 }
 
 // foldNetwork joins what several stages of one program observed of the same
-// destination. The latest attempt's reply stands.
+// destination. The latest attempt's reply stands, whichever stage ended last.
 func foldNetwork(hosts []confine.EgressHost) []confine.EgressHost {
 	var out []confine.EgressHost
 	for _, host := range hosts {
@@ -62,9 +70,13 @@ func foldNetwork(hosts []confine.EgressHost) []confine.EgressHost {
 			out = append(out, host)
 			continue
 		}
-		host.Attempts += out[i].Attempts
-		host.Detection = cmp.Or(host.Detection, out[i].Detection)
-		out[i] = host
+		latest, earlier := host, out[i]
+		if earlier.Reply > latest.Reply {
+			latest, earlier = earlier, latest
+		}
+		latest.Attempts += earlier.Attempts
+		latest.Detection = cmp.Or(latest.Detection, earlier.Detection)
+		out[i] = latest
 	}
 	return out
 }

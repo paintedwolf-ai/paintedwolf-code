@@ -7,16 +7,6 @@ import (
 	"time"
 )
 
-// Phase is how far an attempt has come. A started process is running only once
-// its start is committed, so starting never proves that nothing ran.
-type Phase string
-
-const (
-	PhaseStarting Phase = "starting"
-	PhaseRunning  Phase = "running"
-	PhaseEnded    Phase = "ended"
-)
-
 // SubState is how an attempt ended.
 type SubState string
 
@@ -48,17 +38,20 @@ const (
 	ReasonRootDetached   Reason = "root_detached"
 	ReasonAppQuit        Reason = "app_quit"
 	ReasonSessionEnded   Reason = "session_ended"
-	ReasonHostRestarted  Reason = "host_restarted"
+	// ReasonEndUnknown is a run whose end no boot recorded.
+	ReasonEndUnknown Reason = "end_unknown"
 	// Runs that ended by themselves with an error beside their exit status.
 	ReasonRedirectCommit Reason = "redirect_commit"
 	ReasonStageLaunch    Reason = "stage_launch"
 	ReasonRunFailed      Reason = "run_failed"
 	// Start failures.
-	ReasonHostStopping  Reason = "host_stopping"
-	ReasonTeardown      Reason = "workspace_teardown"
-	ReasonCapacity      Reason = "capacity"
-	ReasonStartCanceled Reason = "start_canceled"
-	ReasonLaunchFailed  Reason = "launch_failed"
+	ReasonHostStopping Reason = "host_stopping"
+	ReasonTeardown     Reason = "workspace_teardown"
+	ReasonCapacity     Reason = "capacity"
+	// ReasonAlreadyRunning refuses a start for a command that is still running.
+	ReasonAlreadyRunning Reason = "already_running"
+	ReasonStartCanceled  Reason = "start_canceled"
+	ReasonLaunchFailed   Reason = "launch_failed"
 )
 
 // Start describes one attempt before its handle leaves the host.
@@ -69,14 +62,13 @@ type Start struct {
 	// Command is screened by the recorder before it is stored.
 	Command   string
 	StartedAt time.Time
-	// Running records work that is already under way when its handle is made.
-	Running bool
 }
 
 // Run names one attempt of a handle.
 type Run struct {
-	Handle  string
-	Attempt int
+	Handle    string
+	Attempt   int
+	SessionID string
 }
 
 // End is an attempt's terminal record. Exited, Stopped and Unavailable build it.
@@ -89,8 +81,9 @@ type End struct {
 	// ExitCode is nil without an exit status.
 	ExitCode *int
 	// Signal names the signal that ended the process.
-	Signal   string
-	Refusals int
+	Signal string
+	// Refusals is nil when reports of them were lost.
+	Refusals *int
 	At       time.Time
 }
 
@@ -110,17 +103,22 @@ func Stopped(reason Reason) End {
 
 // Unavailable ends a run whose start failed.
 func Unavailable(reason Reason) End {
-	return End{SubState: SubStateUnavailable, Outcome: OutcomeFailed, Reason: reason}
+	return End{SubState: SubStateUnavailable, Outcome: OutcomeFailed, Reason: reason, Refusals: new(0)}
 }
 
 // Recorder commits each record before it returns.
 type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
-	// Running records that the attempt's process started.
-	Running(ctx context.Context, run Run) error
 	// End writes the attempt's first terminal record and reports whether this
 	// call wrote it. Later reports, and reports from another boot, write nothing.
+	// An end that could not be written stays owed.
 	End(ctx context.Context, run Run, end End) (bool, error)
+	// Unrecorded returns, by handle, the ends of the session's runs that are
+	// still owed.
+	Unrecorded(sessionID string) map[string]End
+	// WriteOwed writes the ends that are still owed. One that is refused again
+	// stays owed and keeps no other from its record.
+	WriteOwed(ctx context.Context) error
 }
 
 // Discard keeps no records, for a registry without a store.
@@ -129,7 +127,8 @@ var Discard Recorder = discard{}
 type discard struct{}
 
 func (discard) Start(_ context.Context, start Start) (Run, error) {
-	return Run{Handle: start.Handle, Attempt: 1}, nil
+	return Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}, nil
 }
-func (discard) Running(context.Context, Run) error          { return nil }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
+func (discard) Unrecorded(string) map[string]End            { return nil }
+func (discard) WriteOwed(context.Context) error             { return nil }

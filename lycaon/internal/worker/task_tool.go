@@ -155,9 +155,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			WorkspaceRootID: projScope.WorkspaceRootID,
 			WorkspacePath:   projScope.WorkspacePath,
 			SpawnReason:     api.SpawnReasonHumanRequest,
-			// Held until its round is recorded, so no executor claims it
-			// as work without a round.
-			Status:          api.WorkerStatusHeld,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 		}
 		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
@@ -184,9 +181,18 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		enqueuedID, err := deps.Queue.Enqueue(ctx, task)
+		admission, err := taskRoundAdmission(tctx, task, created.WorkerID, subject)
 		if err != nil {
-			if discardOnFail {
+			return "", err
+		}
+		sent, err := SendRound(ctx, deps.Queue, deps.WorkerRecords, task, admission, func(ctx context.Context, _ string) error {
+			if subject == nil {
+				return nil
+			}
+			return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject)
+		})
+		if err != nil {
+			if discardOnFail && sent.JobID == "" {
 				if discardErr := deps.WorkerRecords.Discard(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID); discardErr != nil {
 					return "", errors.Join(err, discardErr)
 				}
@@ -197,20 +203,8 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			}
 			return "", err
 		}
-		task.ID = enqueuedID
-		workerName, err := startWorkerRound(ctx, deps, tctx, task, &created, subject)
-		if err != nil {
-			return "", err
-		}
-		if subject != nil {
-			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
-				return "", err
-			}
-		}
-		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
-			return "", err
-		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName)
+		task.ID = sent.JobID
+		return taskEnqueueOutput(tctx, projScope, task, created.Name)
 	})
 }
 

@@ -46,11 +46,12 @@ func TestStartedJobsHaveScreenedRunRecords(t *testing.T) {
 				},
 			})
 			testutil.FailErr(t, "start program", err)
-			var stored, phase string
+			var stored string
+			var ended bool
 			testutil.FailErr(t, "read run", service.database.QueryRowContext(t.Context(),
-				"SELECT command, phase FROM process_runs WHERE handle = ?", job).Scan(&stored, &phase))
-			if phase != "running" || strings.Contains(stored, secret) || !strings.Contains(stored, tc.shown) || stored == "" {
-				t.Fatalf("run %s: phase=%q command=%q", job, phase, stored)
+				"SELECT command, outcome IS NOT NULL FROM process_runs WHERE handle = ?", job).Scan(&stored, &ended))
+			if ended || strings.Contains(stored, secret) || !strings.Contains(stored, tc.shown) || stored == "" {
+				t.Fatalf("run %s: ended=%t command=%q", job, ended, stored)
 			}
 		})
 	}

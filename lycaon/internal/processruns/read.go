@@ -27,7 +27,8 @@ type Task struct {
 
 // Live is what only the running host knows about a job.
 type Live struct {
-	Refusals int
+	// Refusals is nil when reports of them were lost.
+	Refusals *int
 	// LastWrite is on the host's monotonic clock, and nil before the program
 	// writes.
 	LastWrite *time.Duration
@@ -43,12 +44,16 @@ type Details struct {
 	Command     string
 	ExitCode    *int
 	Signal      string
-	// Refusals is nil for a running job whose host no longer tracks it.
+	// Refusals is nil when nobody counted them to the end: for a running job
+	// that no host tracks, for a lost one and when reports were lost.
 	Refusals  *int
 	Reason    Reason
 	Failure   string
 	StartedAt time.Time
-	EndedAt   *time.Time
+	// EndedAt is nil also for a lost job, whose end nobody saw.
+	EndedAt *time.Time
+	// Unrecorded means the database does not hold the end yet.
+	Unrecorded bool
 	// Quiet is nil before the program first writes and when no host knows.
 	Quiet *time.Duration
 }
@@ -65,7 +70,7 @@ const currentAttempts = `
 // running the jobs knows.
 func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live) ([]Task, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT handle, attempt, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
+		SELECT handle, attempt, outcome IS NOT NULL, COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
 		currentAttempts, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read process tasks: %w", err)
@@ -105,7 +110,7 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		var (
 			d         Details
 			exitCode  sql.NullInt64
-			recorded  int
+			recorded  sql.NullInt64
 			startedAt string
 			endedAt   sql.NullString
 			subState  SubState
@@ -130,14 +135,17 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		}
 		run, tracked := live[d.ID]
 		switch {
+		case subState == SubStateLost:
 		case endedAt.Valid:
-			d.Refusals = &recorded
+			if recorded.Valid {
+				d.Refusals = new(int(recorded.Int64))
+			}
 		case run.End != nil:
 			end := *run.End
 			d.ExitCode, d.Signal, d.Reason, d.Failure = end.ExitCode, end.Signal, end.Reason, end.Failure
-			d.Refusals, d.EndedAt = &end.Refusals, &end.At
+			d.Refusals, d.EndedAt, d.Unrecorded = end.Refusals, &end.At, true
 		case tracked:
-			d.Refusals = &run.Refusals
+			d.Refusals = run.Refusals
 		}
 		if tracked && run.LastWrite != nil && subState != SubStateLost {
 			quiet := max(0, now-*run.LastWrite)

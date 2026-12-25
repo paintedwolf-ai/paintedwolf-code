@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
-
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +32,7 @@ func (rec Record) RecordedLines() (lines []RecordedLine, complete bool) {
 	partial := rec.SourceTool == "summarize" && rec.Origin.Handle == ""
 	complete = len(rec.Body) > 0 && !rec.Truncated && !partial
 	if len(rec.Body) != 1 || !isProgramObservationTool(rec.SourceTool) || !strings.HasPrefix(rec.Body[0], programIDMarker) {
-		return numberLines(physicalLines(strings.Join(rec.Body, "\n"))), complete
+		return numberLines(bodyLines(rec.Body)), complete
 	}
 	content, result, ok := decodeProgramObservation(rec.Body[0])
 	switch {
@@ -40,27 +40,44 @@ func (rec Record) RecordedLines() (lines []RecordedLine, complete bool) {
 		lines, whole := streamLines(*result)
 		return lines, complete && whole
 	case ok && !toolpresentation.CommandResultProjectsStreams(rec.SourceTool):
-		return numberLines(physicalLines(content)), complete
+		return numberLines(textfile.SplitLines(content)), complete
 	default:
 		return nil, false
 	}
 }
 
+// bodyLines returns the lines of a body kept in parts. A part starts a line, so
+// an empty one is a blank line.
+func bodyLines(body []string) []string {
+	var lines []string
+	for _, part := range body {
+		if part == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, textfile.SplitLines(part)...)
+	}
+	return lines
+}
+
 func streamLines(result toolpresentation.CommandResult) (lines []RecordedLine, complete bool) {
 	complete = true
-	stdout, stderr := result.Streams()
+	stdout, stderr := result.StreamLines()
 	first := int64(1)
-	for _, stream := range []struct{ name, text string }{{StreamStdout, stdout}, {StreamStderr, stderr}} {
+	for _, stream := range []struct {
+		name  string
+		lines []string
+	}{{StreamStdout, stdout}, {StreamStderr, stderr}} {
+		kept := numberLines(stream.lines)
 		i := slices.IndexFunc(result.Windows, func(w api.CommandProgramOutputWindow) bool { return w.Stream == stream.name })
 		if i < 0 {
-			kept := numberLines(physicalLines(stream.text))
 			complete = complete && len(kept) == 0
 			lines = appendStream(lines, stream.name, first, kept)
 			first += int64(len(kept))
 			continue
 		}
 		window := result.Windows[i]
-		lines = appendStream(lines, stream.name, first, windowLines(window, stream.text))
+		lines = appendStream(lines, stream.name, first, windowLines(window, kept))
 		first += int64(window.TotalLines)
 		complete = complete && window.Complete && !window.Truncated
 	}
@@ -74,10 +91,9 @@ func appendStream(lines []RecordedLine, stream string, first int64, kept []Recor
 	return lines
 }
 
-// windowLines numbers the lines of a stream and leaves out the notice that
-// stands for what the window omits.
-func windowLines(window api.CommandProgramOutputWindow, text string) []RecordedLine {
-	kept := numberLines(physicalLines(text))
+// windowLines gives the lines of a stream the numbers they had and leaves out
+// the notice that stands for what the window omits.
+func windowLines(window api.CommandProgramOutputWindow, kept []RecordedLine) []RecordedLine {
 	if !window.Truncated {
 		return kept
 	}
@@ -101,14 +117,4 @@ func numberLines(text []string) []RecordedLine {
 		lines[i] = RecordedLine{Number: int64(i + 1), Text: line}
 	}
 	return lines
-}
-
-// physicalLines splits a text at its line breaks. A final break ends a line and
-// starts none.
-func physicalLines(text string) []string {
-	text = strings.TrimSuffix(text, "\n")
-	if text == "" {
-		return nil
-	}
-	return strings.Split(text, "\n")
 }

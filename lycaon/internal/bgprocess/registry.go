@@ -115,8 +115,6 @@ type Output struct {
 	mono            func() time.Duration
 	// epoch identifies this store. Its sequences and offsets end with it.
 	epoch string
-	// unrecorded holds, by session and handle, the ends the database refused.
-	unrecorded map[string]map[string]processruns.End
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.
@@ -177,7 +175,6 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		sweeper:         sweeper,
 		ringBufferBytes: cfg.RingBufferBytes,
 		runs:            hooks.Runs,
-		unrecorded:      map[string]map[string]processruns.End{},
 		publish:         hooks.Publish,
 		publishProject:  hooks.PublishProject,
 		complete:        hooks.Complete,

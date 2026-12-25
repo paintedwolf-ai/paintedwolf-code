@@ -6650,10 +6650,6 @@ CREATE TABLE IF NOT EXISTS process_runs (
     )),
     command TEXT NOT NULL,
     started_at TEXT NOT NULL,
-    phase TEXT NOT NULL CHECK (phase IN (
-        -- values:internal/processruns.Phase
-        'starting', 'running', 'ended'
-    )),
     ended_at TEXT,
     outcome TEXT CHECK (outcome IN (
         -- values:internal/processruns.Outcome
@@ -6667,12 +6663,13 @@ CREATE TABLE IF NOT EXISTS process_runs (
     failure TEXT CHECK (failure != ''),
     exit_code INTEGER,
     signal TEXT CHECK (signal != ''),
-    refusals INTEGER NOT NULL DEFAULT 0 CHECK (refusals >= 0),
+    refusals INTEGER CHECK (refusals >= 0),
     PRIMARY KEY (handle, attempt),
-    CHECK ((phase = 'ended') = (ended_at IS NOT NULL)),
-    CHECK ((phase = 'ended') = (outcome IS NOT NULL)),
-    CHECK ((phase = 'ended') = (sub_state IS NOT NULL)),
-    CHECK (phase = 'ended' OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL))
+    CHECK ((outcome IS NULL) = (sub_state IS NULL)),
+    CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
+    -- Nobody saw a lost run end.
+    CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
+    CHECK (refusals IS NULL OR ended_at IS NOT NULL)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
-CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE phase != 'ended';
+CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;

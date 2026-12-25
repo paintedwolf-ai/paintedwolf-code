@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -14,7 +15,7 @@ import (
 
 // admit records a job's start and then places it in the table, so no reader can
 // see a handle that has no record. A refusal before the record leaves none.
-func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, underway bool, capacity func() error) error {
+func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, capacity func() error) error {
 	r.jobs.mu.Lock()
 	err := r.jobs.refusalLocked(proc, workDir, capacity)
 	r.jobs.mu.Unlock()
@@ -24,7 +25,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, und
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
-		StartedAt: proc.startedAt, Running: underway,
+		StartedAt: proc.startedAt,
 	})
 	if err != nil {
 		return err
@@ -88,46 +89,79 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 		return processruns.ReasonTimedOut
 	case errors.Is(cause, context.Canceled):
 		return processruns.ReasonStartCanceled
-	case errors.Is(cause, ErrBackgroundCapReached), errors.Is(cause, ErrAwaitedCapReached),
-		errors.Is(cause, ErrDuplicateRunning), errors.Is(cause, ErrCommandInFlight):
+	case errors.Is(cause, ErrBackgroundCapReached), errors.Is(cause, ErrAwaitedCapReached):
 		return processruns.ReasonCapacity
+	case errors.Is(cause, ErrDuplicateRunning), errors.Is(cause, ErrCommandInFlight):
+		return processruns.ReasonAlreadyRunning
 	default:
 		return processruns.ReasonLaunchFailed
 	}
 }
 
-// recordSettled writes a finished job's terminal record once. The caller holds
-// endMu and has published the final output, and publishes the completion after
-// it: a reader that finds the job ended has all of it, and a woken reader finds
-// it ended.
-func (r *Output) recordSettled(ctx context.Context, proc *Process) {
+// jobExit is what the host saw when a job ended.
+type jobExit struct {
+	code     int
+	signal   string
+	timedOut bool
+	stopCode string
+	failure  *hostcmd.ExecFailure
+	at       time.Time
+	// observation is what a program's own stages say about its boundary.
+	observation *confine.Observation
+	// publish sets the facts that only this kind of job has.
+	publish func()
+}
+
+// settle takes over once a job's writers have ended. It releases the last
+// output, records the end and then, in one step, lets every reader find the job
+// ended. The caller announces the end after.
+func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	r.jobs.mu.Lock()
-	if proc.kind == processKindPTY || !proc.hasExit || proc.ended {
+	if proc.settling {
 		r.jobs.mu.Unlock()
 		return
 	}
-	end := processruns.Exited(proc.exitCode == 0 && proc.failure == nil)
-	failure := ""
-	if proc.reason != TerminationExited {
-		end = processruns.Stopped(proc.reason.RunReason())
-	} else {
-		end.Reason, failure = exitReason(proc.programStopCode, proc.failure)
+	// A stop from here on finds nothing to stop, so the recorded reason stands.
+	proc.settling, proc.onStop = true, nil
+	if exit.observation != nil {
+		observation := *exit.observation
+		proc.settledObservation = &observation
+		proc.boundary.Applied = proc.boundary.Applied || observation.Applied
 	}
-	if code := proc.exitCode; code >= 0 {
-		end.ExitCode = &code
+	reason := proc.reason
+	if exit.timedOut {
+		reason = TerminationTimedOut
+	} else if !proc.stopped || reason == "" {
+		reason = TerminationExited
 	}
-	end.Signal, end.At = proc.exitSignal, proc.finishedAt
 	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
-	refusals := confinement.SettledRefusals(ctx)
-	end.Refusals = len(refusals.Refusals) + refusals.Omitted
+	r.finishOutput(ctx, proc)
+
+	end := processruns.Exited(exit.code == 0 && exit.failure == nil)
+	failure := ""
+	if reason != TerminationExited {
+		end = processruns.Stopped(reason.RunReason())
+	} else {
+		end.Reason, failure = exitReason(exit.stopCode, exit.failure)
+	}
+	if exit.code >= 0 {
+		end.ExitCode = &exit.code
+	}
+	end.Signal, end.At = exit.signal, exit.at
+	end.Refusals = confinement.SettledRefusals(ctx).Counted()
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}
-	r.jobs.mu.Lock()
-	proc.ended = true
-	r.jobs.mu.Unlock()
 	r.recordEnd(ctx, proc, end)
+
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc.running, proc.hasExit = false, true
+	proc.exitCode, proc.reason = exit.code, reason
+	proc.failure, proc.programStopCode, proc.finishedAt = exit.failure, exit.stopCode, exit.at
+	exit.publish()
+	r.jobs.pruneCompletedLocked(proc.SessionID)
 }
 
 // exitReason is what an exit status does not say about a run that ended by
@@ -152,12 +186,6 @@ func (r *Output) recordEnd(ctx context.Context, proc *Process, end processruns.E
 		end.At = time.Now().UTC()
 	}
 	if _, err := r.runs.End(ctx, proc.run, end); err != nil {
-		r.jobs.mu.Lock()
-		if r.unrecorded[proc.SessionID] == nil {
-			r.unrecorded[proc.SessionID] = map[string]processruns.End{}
-		}
-		r.unrecorded[proc.SessionID][proc.Handle] = end
-		r.jobs.mu.Unlock()
 		slog.ErrorContext(ctx, "record process end", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 }

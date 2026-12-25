@@ -48,43 +48,74 @@ type OutputRow struct {
 	Text              string
 }
 
-// OutputTask bounds one job's rows. Bytes before Head are no longer retained.
+// OutputTask bounds one job's rows. Bytes before Head are no longer retained,
+// the last of them in chunk Evicted. Bytes from Held to End are written but
+// kept back, the first of them in chunk HeldSeq.
 type OutputTask struct {
-	ID   string
-	Head int64
-	// Ended means no row will follow.
+	ID               string
+	Head, Held, End  int64
+	Evicted, HeldSeq uint64
+	// Unfinished counts the bytes after End that begin a character. They get
+	// their number with the rest of it.
+	Unfinished int64
+	// Ended means the job writes nothing more.
 	Ended bool
 }
 
-// OutputRows is one read of a session's output. Every row up to Through is
-// either in Rows or lost before its task's Head.
+// OutputRows is one read of a session's output. Every written byte of a task
+// is in Rows or outside its bounds.
 type OutputRows struct {
 	Epoch string
-	// Through never moves back.
+	// Through is the last number before the first chunk kept back. It never
+	// moves back.
 	Through uint64
 	Tasks   []OutputTask
 	Rows    []OutputRow
 }
 
+// ByNumber keeps back also the rows of other jobs after Through, for a reader
+// that continues from the last number it saw and would otherwise pass over
+// what is held now.
+func (o OutputRows) ByNumber() OutputRows {
+	out := o
+	out.Tasks, out.Rows = slices.Clone(o.Tasks), nil
+	for _, row := range o.Rows {
+		if row.Seq <= o.Through {
+			out.Rows = append(out.Rows, row)
+			continue
+		}
+		task := &out.Tasks[slices.IndexFunc(out.Tasks, func(task OutputTask) bool { return task.ID == row.TaskID })]
+		if row.Offset < task.Held {
+			task.Held, task.HeldSeq = row.Offset, row.Seq
+		}
+	}
+	return out
+}
+
+// LastNumber is the number of the last chunk the session's jobs have written.
+func (r *Output) LastNumber(sessionID string) uint64 {
+	return r.jobs.sessionSequence(sessionID).current()
+}
+
 // Rows reads the retained output of the session's jobs in sequence order. With
-// no handles it reads every job. A chunk ending in the start of a protected
-// value stays back, with everything after it, until the value is complete or
-// the job ends, because a delivered row cannot be screened again.
-func (r *Output) Rows(ctx context.Context, sessionID string, handles ...string) (OutputRows, error) {
-	jobs := r.jobs.outputJobs(sessionID, handles)
-	out := OutputRows{Epoch: r.epoch, Through: r.jobs.sessionSequence(sessionID).current()}
-	for _, job := range jobs {
-		rows, held, err := r.jobRows(ctx, job.proc, &job.OutputTask)
+// no handles it reads every job. What a job writes after number last belongs to
+// a later read, so all tasks end at the same number. A chunk ending in the start
+// of a protected value stays back, with everything after it from its job, until
+// the value is complete or the output ends, because a delivered row cannot be
+// screened again.
+func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
+	out := OutputRows{Epoch: r.epoch, Through: last}
+	for _, job := range r.jobs.outputJobs(sessionID, handles) {
+		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
 		}
-		if held > 0 {
-			out.Through = min(out.Through, held-1)
+		if job.HeldSeq > 0 {
+			out.Through = min(out.Through, job.HeldSeq-1)
 		}
 		out.Tasks = append(out.Tasks, job.OutputTask)
 		out.Rows = append(out.Rows, rows...)
 	}
-	out.Rows = slices.DeleteFunc(out.Rows, func(row OutputRow) bool { return row.Seq > out.Through })
 	slices.SortFunc(out.Rows, func(a, b OutputRow) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out, nil
 }
@@ -102,33 +133,37 @@ func (r *processTable) outputJobs(sessionID string, handles []string) []outputJo
 		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
-		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.ended}, proc: proc})
+		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.buffer.isClosed()}, proc: proc})
 	}
 	slices.SortFunc(jobs, func(a, b outputJob) int { return cmp.Compare(a.ID, b.ID) })
 	return jobs
 }
 
-// jobRows returns the job's rows and the sequence of the first one held back.
-func (r *Output) jobRows(ctx context.Context, proc *Process, task *OutputTask) (rows []OutputRow, held uint64, err error) {
+// jobRows returns the job's rows up to number last and sets the bounds of its
+// task.
+func (r *Output) jobRows(ctx context.Context, proc *Process, last uint64, task *OutputTask) ([]OutputRow, error) {
 	proc.publishMu.Lock()
 	projection := r.projectWindow(ctx, proc, 0)
 	proc.publishMu.Unlock()
 	if projection.Limit != nil {
-		return nil, 0, projection.Limit
+		return nil, projection.Limit
 	}
 	if !projection.Screened {
-		return nil, 0, captureprojection.ErrUnavailable
+		return nil, captureprojection.ErrUnavailable
 	}
+	task.Head, task.Held, task.End = projection.Next, projection.Next, projection.Next
+	task.Evicted, task.Unfinished = proc.buffer.lastEvicted(), proc.buffer.unfinished(projection.Next)
 	if projection.Empty {
-		task.Head = projection.Next
-		return nil, 0, nil
+		return nil, nil
 	}
-	task.Head = projection.retained[0].Cursor
+	first := projection.retained[0]
+	// The buffer may have dropped more since this window was taken.
+	task.Head, task.Evicted = first.Cursor, min(task.Evicted, first.Seq-1)
 	pending := projection.Next
 	if !task.Ended {
 		begun, err := r.begunValue(ctx, proc, joinOutputChunks(projection.retained))
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		pending -= int64(begun)
 	}
@@ -136,14 +171,23 @@ func (r *Output) jobRows(ctx context.Context, proc *Process, task *OutputTask) (
 	for _, chunk := range projection.Chunks {
 		screened[chunk.Seq] = chunk.Text
 	}
+	var rows []OutputRow
 	for _, chunk := range projection.retained {
+		if chunk.Seq > last {
+			task.End, task.Unfinished = chunk.Cursor, 0
+			break
+		}
 		end := chunk.Cursor + int64(len(chunk.Text))
-		if end > pending {
-			return rows, chunk.Seq, nil
+		if end > pending && task.HeldSeq == 0 {
+			task.Held, task.HeldSeq = chunk.Cursor, chunk.Seq
+		}
+		if task.HeldSeq > 0 {
+			continue
 		}
 		rows = append(rows, OutputRow{Seq: chunk.Seq, TaskID: task.ID, Offset: chunk.Cursor, EndOffset: end, Text: screened[chunk.Seq]})
 	}
-	return rows, 0, nil
+	task.Held = min(task.Held, task.End)
+	return rows, nil
 }
 
 func (r *Output) begunValue(ctx context.Context, proc *Process, text string) (int, error) {
@@ -157,9 +201,9 @@ func (r *Output) begunValue(ctx context.Context, proc *Process, text string) (in
 	return projector.BegunValue(ctx, processCaptureScope(proc), text, memory)
 }
 
-// finishOutput releases held characters once a job's writers have ended.
+// finishOutput releases what is held back once a job's writers have ended.
 func (r *Output) finishOutput(ctx context.Context, proc *Process) {
-	if proc.buffer.Flush() {
+	if proc.buffer.Close() {
 		r.publishStream(ctx, proc, "stdout", proc.buffer.Head())
 	}
 }

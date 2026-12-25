@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"cmp"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -33,6 +34,8 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
+	// evicted is the number of the last chunk dropped.
+	evicted uint64
 	// screened is the end of the last window screening saw. The buffer keeps
 	// everything until screening has seen it.
 	screened int64
@@ -43,6 +46,8 @@ type RingBuffer struct {
 	lastWrite *time.Duration
 	// partial holds the incomplete last character of each writer.
 	partial map[outputWriter]string
+	// closed means the writers have ended.
+	closed bool
 }
 
 type outputWriter struct {
@@ -60,7 +65,8 @@ func (b *RingBuffer) Append(stream string, p []byte) int64 {
 }
 
 // AppendWithOrigin records output tagged with whether the host generated it. A
-// character the write leaves incomplete is held for the writer's next write.
+// character the write leaves incomplete is held for the writer's next write. A
+// closed buffer takes nothing more.
 func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) int64 {
 	if len(p) == 0 {
 		return b.NextCursor()
@@ -68,6 +74,14 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	writer := outputWriter{stream: stream, hostOrigin: hostOrigin}
 	b.sequence.mu.Lock()
 	b.mu.Lock()
+	if b.closed {
+		// Rows already read as the whole output cannot grow.
+		end := b.nextCursor
+		b.mu.Unlock()
+		b.sequence.mu.Unlock()
+		slog.Error("process output after its writers ended", "stream", stream, "bytes", len(p))
+		return end
+	}
 	text := b.partial[writer] + string(p)
 	whole := len(text) - incompleteRune(text)
 	b.partial[writer] = text[whole:]
@@ -81,9 +95,9 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	return start
 }
 
-// Flush records the characters still held when their writers have ended, and
-// reports whether there were any.
-func (b *RingBuffer) Flush() bool {
+// Close records the characters still held once the writers have ended, and
+// reports whether there were any. The buffer takes nothing after it.
+func (b *RingBuffer) Close() bool {
 	b.sequence.mu.Lock()
 	defer b.sequence.mu.Unlock()
 	b.mu.Lock()
@@ -95,6 +109,7 @@ func (b *RingBuffer) Flush() bool {
 		b.appendLocked(writer, b.partial[writer])
 	}
 	clear(b.partial)
+	b.closed = true
 	return b.nextCursor > before
 }
 
@@ -147,6 +162,33 @@ func (b *RingBuffer) Head() int64 {
 	return b.chunks[0].Cursor
 }
 
+func (b *RingBuffer) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func (b *RingBuffer) lastEvicted() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.evicted
+}
+
+// unfinished counts the bytes held of incomplete characters, or none when more
+// was recorded after next.
+func (b *RingBuffer) unfinished(next int64) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.nextCursor != next {
+		return 0
+	}
+	held := 0
+	for _, text := range b.partial {
+		held += len(text)
+	}
+	return int64(held)
+}
+
 // Overflowing reports whether the next append will evict retained bytes.
 func (b *RingBuffer) Overflowing() bool {
 	b.mu.Lock()
@@ -165,7 +207,7 @@ func (b *RingBuffer) evictLocked() {
 		drop := b.chunks[0]
 		b.chunks = b.chunks[1:]
 		b.totalBytes -= len(drop.Text)
-		b.truncated = true
+		b.truncated, b.evicted = true, drop.Seq
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -226,13 +225,13 @@ func recordsStops() ([]databaseStopCase, error) {
 			required = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), command: rel.Example(), required: rel.Requires[0].Column}
 		}
 		for _, arg := range rel.Arguments {
-			if argument == nil && !slices.ContainsFunc(rel.Requires, func(q recordrelations.Require) bool { return q.Column == arg }) {
+			if argument == nil && rel.Example() == "" {
 				argument = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), required: arg}
 			}
 		}
 	}
 	if required == nil || argument == nil {
-		return nil, errors.New("record catalog lacks a required value or an argument without one")
+		return nil, errors.New("record catalog lacks a required value or an argument of a relation without an example")
 	}
 	revoked := *required
 	revoked.revoked = true

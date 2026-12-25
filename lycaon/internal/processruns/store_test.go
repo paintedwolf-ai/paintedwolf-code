@@ -11,12 +11,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 type terminal struct {
-	phase, endedAt, outcome, subState, reason string
-	exitCode                                  sql.NullInt64
-	refusals                                  int
+	endedAt, outcome, subState, reason string
+	exitCode, refusals                 sql.NullInt64
 }
 
 func plainCommand(_ context.Context, start processruns.Start) string { return start.Command }
@@ -27,9 +27,9 @@ func readTerminal(t *testing.T, database interface {
 	t.Helper()
 	var row terminal
 	testutil.FailErr(t, "read run", database.QueryRowContext(t.Context(), `
-		SELECT phase, COALESCE(ended_at, ''), COALESCE(outcome, ''), COALESCE(sub_state, ''), COALESCE(reason, ''), exit_code, refusals
+		SELECT COALESCE(ended_at, ''), COALESCE(outcome, ''), COALESCE(sub_state, ''), COALESCE(reason, ''), exit_code, refusals
 		FROM process_runs WHERE handle = ?`, handle).
-		Scan(&row.phase, &row.endedAt, &row.outcome, &row.subState, &row.reason, &row.exitCode, &row.refusals))
+		Scan(&row.endedAt, &row.outcome, &row.subState, &row.reason, &row.exitCode, &row.refusals))
 	return row
 }
 
@@ -44,7 +44,7 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 	zero := 0
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	exited, stopped := processruns.Exited(true), processruns.Stopped(processruns.ReasonStoppedByAgent)
-	exited.ExitCode, exited.At, exited.Refusals = &zero, at, 2
+	exited.ExitCode, exited.At, exited.Refusals = &zero, at, new(2)
 	stopped.At = at.Add(time.Second)
 
 	events := []struct {
@@ -62,35 +62,34 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 	number := 0
 	var walk func(order []int)
 	walk = func(order []int) {
-		for _, phase := range []processruns.Phase{processruns.PhaseStarting, processruns.PhaseRunning} {
-			number++
-			handle, label := fmt.Sprintf("run-%d", number), string(phase)
-			run, err := first.Start(t.Context(), processruns.Start{
-				Handle: handle, SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
-			})
-			testutil.FailErr(t, "record start", err)
-			if phase == processruns.PhaseRunning {
-				testutil.FailErr(t, "record running", first.Running(t.Context(), run))
+		number++
+		handle, label := fmt.Sprintf("run-%d", number), "start"
+		run, err := first.Start(t.Context(), processruns.Start{
+			Handle: handle, SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
+		})
+		testutil.FailErr(t, "record start", err)
+		var settled *terminal
+		for _, i := range order {
+			label += " > " + events[i].name
+			testutil.FailErr(t, label, events[i].apply(run))
+			got := readTerminal(t, database, handle)
+			if settled != nil {
+				if got != *settled {
+					t.Fatalf("%s: terminal record changed from %+v to %+v", label, *settled, got)
+				}
+				continue
 			}
-			var settled *terminal
-			for _, i := range order {
-				label += " > " + events[i].name
-				testutil.FailErr(t, label, events[i].apply(run))
-				got := readTerminal(t, database, handle)
-				if settled != nil {
-					if got != *settled {
-						t.Fatalf("%s: terminal record changed from %+v to %+v", label, *settled, got)
-					}
-					continue
-				}
-				if got.subState != string(events[i].subState) {
-					t.Fatalf("%s: sub_state = %q, want %q", label, got.subState, events[i].subState)
-				}
-				if got.subState != "" {
-					settled = &got
-				} else if got.phase != string(phase) {
-					t.Fatalf("%s: phase = %q, want %q", label, got.phase, phase)
-				}
+			if got.subState != string(events[i].subState) {
+				t.Fatalf("%s: sub_state = %q, want %q", label, got.subState, events[i].subState)
+			}
+			if got.subState != "" {
+				settled = &got
+			}
+			// What nobody saw is unknown: a run is open, seen to end, or lost.
+			observed := got.subState != "" && got.subState != string(processruns.SubStateLost)
+			counted := got.subState == string(processruns.SubStateExited)
+			if (got.endedAt != "") != observed || got.refusals.Valid != counted {
+				t.Fatalf("%s: %+v, want its end known: %t, its refusals: %t", label, got, observed, counted)
 			}
 		}
 		if len(order) == 3 {
@@ -101,4 +100,69 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 		}
 	}
 	walk(nil)
+}
+
+// An end that the database refused is written before the next write of any
+// command and at close, as it was when the command ended, and never keeps
+// another command from being recorded.
+func TestARefusedEndIsStillOwed(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	exitCode := 3
+	end := processruns.Exited(false)
+	end.ExitCode, end.At = &exitCode, at.Add(time.Second)
+	start := func(store *processruns.Store, handle string) (processruns.Run, error) {
+		return store.Start(t.Context(), processruns.Start{
+			Handle: handle, SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
+		})
+	}
+	writes := map[string]func(*testing.T, *processruns.Store, processruns.Run){
+		"start": func(t *testing.T, store *processruns.Store, _ processruns.Run) {
+			_, err := start(store, "third")
+			testutil.FailErr(t, "record another start", err)
+		},
+		"end": func(t *testing.T, store *processruns.Store, other processruns.Run) {
+			_, err := store.End(t.Context(), other, processruns.Exited(true))
+			testutil.FailErr(t, "record another end", err)
+		},
+		"close": func(t *testing.T, store *processruns.Store, _ processruns.Run) {
+			testutil.FailErr(t, "close", store.WriteOwed(t.Context()))
+		},
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			database := testdbfixture.Open(t, "process-runs.db")
+			testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+			store := processruns.New(database, "boot-1", plainCommand)
+			run, err := start(store, "first")
+			testutil.FailErr(t, "record start", err)
+			other, err := start(store, "second")
+			testutil.FailErr(t, "record start", err)
+			_, err = database.ExecContext(t.Context(), `
+				CREATE TRIGGER refuse_end BEFORE UPDATE ON process_runs WHEN OLD.handle = 'first'
+				BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+			testutil.FailErr(t, "refuse the end", err)
+			if _, err := store.End(t.Context(), run, end); err == nil {
+				t.Fatal("the end was recorded although the database refused it")
+			}
+			if owed := store.Unrecorded("session"); len(owed) != 1 || !owed["first"].At.Equal(end.At) {
+				t.Fatalf("unrecorded ends = %+v", owed)
+			}
+			another, err := start(store, "fourth")
+			testutil.FailErr(t, "record a start beside the refused end", err)
+			_, err = store.End(t.Context(), another, processruns.Exited(true))
+			testutil.FailErr(t, "record an end beside the refused end", err)
+
+			_, err = database.ExecContext(t.Context(), `DROP TRIGGER refuse_end`)
+			testutil.FailErr(t, "accept the end", err)
+			write(t, store, other)
+			testutil.FailErr(t, "recover", processruns.New(database, "boot-2", plainCommand).RecoverLost(t.Context()))
+			got := readTerminal(t, database, "first")
+			if got.subState != string(processruns.SubStateExited) || got.exitCode.Int64 != 3 || got.endedAt != timelayout.Format(end.At) {
+				t.Fatalf("record = %+v", got)
+			}
+			if owed := store.Unrecorded("session"); len(owed) != 0 {
+				t.Fatalf("unrecorded ends after the write = %+v", owed)
+			}
+		})
+	}
 }
