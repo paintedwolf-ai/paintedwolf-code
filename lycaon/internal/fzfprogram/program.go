@@ -10,6 +10,7 @@ import (
 	fzf "github.com/junegunn/fzf/src"
 
 	"github.com/lycaon/lycaon/internal/helperprocess"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func init() {
@@ -42,13 +43,25 @@ func run(args []string) int {
 	case opts.Nushell:
 		fmt.Print(fzfassets.NushellScript())
 	case opts.Help:
-		fmt.Print(fzf.Usage)
+		fmt.Println(catalogHelp())
 	case opts.Version:
 		fmt.Println(fzf.HostVersion())
 	default:
 		return exitCode(fzf.Run(opts))
 	}
 	return fzf.ExitOk
+}
+
+func catalogHelp() string {
+	catalog, err := toolcontract.LanguageV1()
+	if err == nil {
+		for _, command := range catalog.Commands {
+			if command.Name == "fzf" {
+				return command.Help()
+			}
+		}
+	}
+	return fzf.Usage
 }
 
 func exitCode(code int, err error) int {

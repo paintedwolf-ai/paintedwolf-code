@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
@@ -17,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,23 +49,11 @@ type OpenResult struct {
 	Height   int                     `json:"height,omitempty"`
 	confine.Report
 	toolcontract.LaunchDrafts
-	Receipt                *surveyreceipt.Receipt      `json:"receipt,omitempty"`
-	ChildReceipts          []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
-	ChildReceiptsTotal     int                         `json:"child_receipts_total,omitempty"`
-	ChildReceiptsTruncated bool                        `json:"child_receipts_truncated,omitempty"`
-}
-
-// ListenGrantOwner reads the local-listen grant of a session and announces when
-// one can have ended. See fzfhost.ListenGrant.
-type ListenGrantOwner struct {
-	Current func(ctx context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant
-	Watch   func(ended func()) (stop func())
+	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
 }
 
 type openConfig struct {
-	boundary     *sandbox.Boundary
-	listenGrant  ListenGrantOwner
-	writeHistory fzfhost.HistoryWriter
+	boundary *sandbox.Boundary
 }
 
 // OpenOption configures optional host dependencies for terminal_open.
@@ -75,21 +63,6 @@ type OpenOption func(*openConfig)
 func WithBoundary(b *sandbox.Boundary) OpenOption {
 	return func(c *openConfig) {
 		c.boundary = b
-	}
-}
-
-// WithListenGrantOwner wires the owner of local-listen grants, so native
-// terminal sessions lose a listener with its grant.
-func WithListenGrantOwner(owner ListenGrantOwner) OpenOption {
-	return func(c *openConfig) {
-		c.listenGrant = owner
-	}
-}
-
-// WithHistoryWriter wires the host write door native fzf --history publishes through.
-func WithHistoryWriter(fn fzfhost.HistoryWriter) OpenOption {
-	return func(c *openConfig) {
-		c.writeHistory = fn
 	}
 }
 
@@ -203,6 +176,10 @@ func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 			return hostcmd.SourceIdentity{}, err
 		}
 		if stages[0].Name == "fzf" {
+			if err := validateFzfTerminalArgs(stages[0].Args); err != nil {
+				egressLease.Close(ctx)
+				return "", err
+			}
 			if req.Stages[0].Name, req.Stages[0].Args, err = fzfprogram.Command(stages[0].Args); err != nil {
 				egressLease.Close(ctx)
 				return "", err
@@ -214,17 +191,6 @@ func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 		)
 		if err != nil {
 			egressLease.Close(ctx)
-			var fzfRef *fzfhost.RefusalError
-			if errors.As(err, &fzfRef) {
-				return "", &toolrejection.ToolReject{
-					Code: fzfRef.Code,
-					Data: map[string]any{
-						"effect": fzfRef.Effect,
-						"reason": fzfRef.Reason,
-						"detail": fzfRef.Detail,
-					},
-				}
-			}
 			return "", mapTerminalLifecycleReject(err, "")
 		}
 		ledgerCtx := context.WithoutCancel(ctx)
@@ -256,10 +222,46 @@ func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Process = &api.ToolProcessHandle{Handle: handle, Running: outPayload.Running}
 		}
-		outPayload.ChildReceipts, outPayload.ChildReceiptsTotal, outPayload.ChildReceiptsTruncated = bg.Terminal.DrainPTYChildReceipts(tctx.Identity.SessionID, handle)
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}
+}
+
+func validateFzfTerminalArgs(args []string) error {
+	catalog, err := toolcontract.LanguageV1()
+	if err != nil {
+		return err
+	}
+	var spec toolcontract.CommandSpecification
+	for _, cmd := range catalog.Commands {
+		if cmd.Name == "fzf" {
+			spec = cmd
+			break
+		}
+	}
+	if spec.Name == "" {
+		return nil
+	}
+	fields := make(commandprogram.Fields, 0, len(args)+1)
+	fields = append(fields, commandprogram.Field{Value: "fzf"})
+	for _, a := range args {
+		fields = append(fields, commandprogram.Field{Value: a})
+	}
+	if _, err := (commandprogram.CatalogBinder{}).Bind(spec, fields); err != nil {
+		var bindErr *commandprogram.ArgvError
+		if errors.As(err, &bindErr) {
+			return &toolrejection.ToolReject{
+				Code: bindErr.Code,
+				Data: map[string]any{
+					"command": "fzf",
+					"option":  bindErr.Word,
+					"detail":  bindErr.Detail,
+				},
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // canonicalCommandEcho returns the reference-bearing command line.

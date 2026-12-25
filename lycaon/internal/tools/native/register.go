@@ -165,7 +165,6 @@ func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Regi
 	if bg == nil {
 		return fmt.Errorf("background registry required")
 	}
-	opts = append([]terminal.OpenOption{terminal.WithHistoryWriter(WriteFzfHistory)}, opts...)
 	if err := reg.Register(terminal.OpenToolName, terminal.OpenHandler(bg, opts...)); err != nil {
 		return err
 	}
