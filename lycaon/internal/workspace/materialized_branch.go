@@ -335,8 +335,9 @@ func adoptGitView(ctx context.Context, services *layeredServices, gitView materi
 }
 
 // offerMaterializedBranchesForRecovery makes each materialized branch an earlier process left ready to
-// be reopened, and ends what that process left running there. Nothing is read until a worker's completion or a capture asks, because that re-derives
-// the worker's changes with the same stat-and-hash capture any other capture uses.
+// be reopened, and ends what that process left running there. Nothing is read until a worker's
+// completion or a capture asks, because that re-derives the worker's changes with the same
+// stat-and-hash capture any other capture uses.
 func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) error {
 	trees, err := ListJobTrees(ctx, m.branchRoot)
 	if err != nil {
