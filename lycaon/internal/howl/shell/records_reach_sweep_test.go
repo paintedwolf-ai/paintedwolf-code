@@ -183,8 +183,12 @@ var reachRoutes = map[string]func(*testing.T, *reachBrokerStub, reachProbe) ([]s
 	},
 }
 
+// withheldIn reports whether coverage says that rows of a relation are withheld,
+// and nothing about them, not even how many.
 func withheldIn(coverage []recordrelations.CoverageEntry) bool {
-	return slices.ContainsFunc(coverage, func(entry recordrelations.CoverageEntry) bool { return entry.Reason == recordrelations.ReasonWithheld })
+	return slices.ContainsFunc(coverage, func(entry recordrelations.CoverageEntry) bool {
+		return entry == recordrelations.CoverageEntry{Relation: entry.Relation, Reason: recordrelations.ReasonWithheld, Subject: string(entry.Relation), Count: 1}
+	})
 }
 
 func reachCells() []reachCell {
