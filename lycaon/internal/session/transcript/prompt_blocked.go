@@ -16,14 +16,9 @@ import (
 )
 
 // PreserveAcceptedPrompt retains user input when execution stops before
-// appending a turn. It does not resolve feedback or advance workflow state.
-func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
-	return m.PreserveAcceptedPromptWith(ctx, sessionID, in, nil)
-}
-
-// PreserveAcceptedPromptWith retains user input and runs settle in the same
-// database transaction when non-nil.
-func (m *Service) PreserveAcceptedPromptWith(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) error {
+// appending a turn, and runs settle in the same database transaction when
+// non-nil. It does not resolve feedback or advance workflow state.
+func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) error {
 	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
 		return nil
 	}
