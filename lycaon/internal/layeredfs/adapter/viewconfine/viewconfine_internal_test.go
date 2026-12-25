@@ -34,4 +34,12 @@ func TestJudgeSeparatesAnUnusableBoundaryFromAnUnenforcedOne(t *testing.T) {
 	if reason := reasonOf(t, judge([]denialprobe.Result{worked, ioFailure}, 1)); reason != adapter.ReasonBackingConfinementFailed {
 		t.Fatalf("an unrelated failure proves no denial: %s", reason)
 	}
+	for want, results := range map[bool][]denialprobe.Result{true: {worked, worked}, false: {worked, ioFailure}} {
+		if err := judge(results, 1); errors.Is(err, adapter.ErrRefused) != want {
+			t.Fatalf("only a step that worked shows a missing denial: want %v, got %v", want, err)
+		}
+	}
+	if err := judge([]denialprobe.Result{refused, refused}, 1); errors.Is(err, adapter.ErrRefused) {
+		t.Fatalf("a step that failed is no refusal: %v", err)
+	}
 }

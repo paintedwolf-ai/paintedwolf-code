@@ -111,7 +111,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	} else {
 		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root))
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
 		t.Fatal("tree should be gone")
 	}
 	if roots := TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
@@ -161,7 +161,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if _, err := os.Stat(filepath.Join(project, "gone.txt")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file not promoted: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
 		t.Fatal("merged overlay must release its tree")
 	}
 }
@@ -242,20 +242,16 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 // names no selection, whose result its baseline and sealed overlay carry. Retained jobs keep that path.
 type earlierFormatBranches struct{ *workspace.Manager }
 
-func (e earlierFormatBranches) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	return e.CreateWorkerWorkspaceFromSources(ctx, roots, roots, activeRootID, jobID)
-}
-
-func (e earlierFormatBranches) CreateWorkerWorkspaceFromSources(_ context.Context, roots, sources []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
-	root := filepath.Join(e.BranchBase(), enginepaths.ProjectKey(sources[0].Path), jobID)
+func (e earlierFormatBranches) CreateWorkerBranch(_ context.Context, roots []projectroot.RootRef, _, jobID string) (*workspace.Binding, workspace.SandboxLayout, error) {
+	root := filepath.Join(e.BranchBase(), enginepaths.ProjectKey(roots[0].Path), jobID)
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, workspace.SandboxLayout{}, err
 	}
-	if err := filepath.WalkDir(sources[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
+	if err := filepath.WalkDir(roots[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
-		rel, err := filepath.Rel(sources[0].Path, path)
+		rel, err := filepath.Rel(roots[0].Path, path)
 		if err != nil {
 			return err
 		}
@@ -338,7 +334,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 	if evictBeforeBackup {
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot))
-		if workspace.BranchTreePresent(task.WorkspaceRoot) {
+		if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || present {
 			t.Fatal("evicted branch tree still present before backup")
 		}
 	}
@@ -534,9 +530,9 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}
-	handled, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	publishedID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish checkpoint after relocated restore", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected materialized branch to publish checkpoint")
 	}
 	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")

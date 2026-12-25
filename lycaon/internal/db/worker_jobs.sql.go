@@ -45,9 +45,9 @@ SET status = 'canceled', result_json = ?1, error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, ?2),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' OR CAST(?4 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?4 AND status NOT IN (
+WHERE id = ?5 AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
     -- codegen:WorkerStatus.terminal:end
@@ -58,6 +58,7 @@ type CancelWorkerJobParams struct {
 	ResultJson     sql.NullString `json:"result_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 }
 
@@ -67,6 +68,7 @@ func (q *Queries) CancelWorkerJob(ctx context.Context, arg CancelWorkerJobParams
 		arg.ResultJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 	)
 	if err != nil {
@@ -313,10 +315,10 @@ SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     completed_at = COALESCE(completed_at, ?4),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' OR CAST(?6 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?6 AND status = 'running'
-  AND claim_token = ?7 AND cancel_requested_at IS NULL
+WHERE id = ?7 AND status = 'running'
+  AND claim_token = ?8 AND cancel_requested_at IS NULL
 `
 
 type FailWorkerJobParams struct {
@@ -325,6 +327,7 @@ type FailWorkerJobParams struct {
 	FailureJson    sql.NullString `json:"failure_json"`
 	CompletedAt    sql.NullString `json:"completed_at"`
 	KeptCheckpoint string         `json:"kept_checkpoint"`
+	KeepWorkspace  int64          `json:"keep_workspace"`
 	ID             string         `json:"id"`
 	ClaimToken     sql.NullString `json:"claim_token"`
 }
@@ -337,6 +340,7 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		arg.FailureJson,
 		arg.CompletedAt,
 		arg.KeptCheckpoint,
+		arg.KeepWorkspace,
 		arg.ID,
 		arg.ClaimToken,
 	)
@@ -936,7 +940,7 @@ func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlo
 const listExpiredWorkerJobIDs = `-- name: ListExpiredWorkerJobIDs :many
 SELECT id FROM worker_jobs
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < ?1
+  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < ?1)
 ORDER BY created_at, id
 `
 
@@ -1019,7 +1023,7 @@ WHERE cancel_requested_at IS NOT NULL
       'pending', 'waiting', 'held'
       -- codegen:WorkerStatus.unleased:end
   ) OR
-       (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < ?1)))
+       (status = 'running' AND (lease_expires_at IS NULL OR julianday(lease_expires_at) IS NULL OR lease_expires_at < ?1)))
 ORDER BY created_at, id LIMIT 256
 `
 
@@ -1144,6 +1148,50 @@ func (q *Queries) ListMergeApplyingWorkerJobIDs(ctx context.Context) ([]string, 
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParkedWorkerWaits = `-- name: ListParkedWorkerWaits :many
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id
+`
+
+type ListParkedWorkerWaitsRow struct {
+	ID             string `json:"id"`
+	SessionID      string `json:"session_id"`
+	WorkerJobID    string `json:"worker_job_id"`
+	ConditionsJson string `json:"conditions_json"`
+}
+
+// The armed waits of jobs that are parked on them. A job still running is not parked yet.
+func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorkerWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listParkedWorkerWaits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListParkedWorkerWaitsRow
+	for rows.Next() {
+		var i ListParkedWorkerWaitsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.WorkerJobID,
+			&i.ConditionsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1406,8 +1454,8 @@ func (q *Queries) ListProjectWorkerJobs(ctx context.Context, arg ListProjectWork
 	return items, nil
 }
 
-const listReadyWaitingWorkerJobIDs = `-- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+const listReadyWaitingWorkerJobs = `-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -1417,22 +1465,27 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id
+ORDER BY w.id
 `
 
-func (q *Queries) ListReadyWaitingWorkerJobIDs(ctx context.Context) ([]sql.NullString, error) {
-	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobIDs)
+type ListReadyWaitingWorkerJobsRow struct {
+	WorkerJobID string `json:"worker_job_id"`
+	SessionID   string `json:"session_id"`
+}
+
+func (q *Queries) ListReadyWaitingWorkerJobs(ctx context.Context) ([]ListReadyWaitingWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadyWaitingWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []sql.NullString
+	var items []ListReadyWaitingWorkerJobsRow
 	for rows.Next() {
-		var worker_job_id sql.NullString
-		if err := rows.Scan(&worker_job_id); err != nil {
+		var i ListReadyWaitingWorkerJobsRow
+		if err := rows.Scan(&i.WorkerJobID, &i.SessionID); err != nil {
 			return nil, err
 		}
-		items = append(items, worker_job_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

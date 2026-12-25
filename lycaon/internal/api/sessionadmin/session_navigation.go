@@ -196,7 +196,7 @@ func (s *Navigation) resolveNavigationJob(
 				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceGone)
 			case workerworkspace.FaultVolumeUnavailable:
 				return unavailable(key, wire.NavigationUnavailableReasonVolumeUnavailable)
-			case workerworkspace.FaultReplaced, workerworkspace.FaultUnavailable:
+			case workerworkspace.FaultReplaced, workerworkspace.FaultStorageFull, workerworkspace.FaultUnavailable:
 				return unavailable(key, "")
 			case workerworkspace.FaultNotFound:
 				return unavailable("", "")

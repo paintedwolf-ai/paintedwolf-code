@@ -47,7 +47,7 @@ func TestBB05_M09_RestartAfterPrecommitFailurePreservesBaselineAndRunsFreshComma
 	reloaded, err := host2.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, outcome.ProgramID)
 	testutil.FailErr(t, "fresh read after store.db reopen", err)
 	var recOutcome command.ProgramOutcome
-	testutil.FailErr(t, "decode reloaded outcome", json.Unmarshal([]byte(reloaded), &recOutcome))
+	testutil.FailErr(t, "decode reloaded outcome", json.Unmarshal([]byte(reloaded.Result), &recOutcome))
 	if recOutcome.ProgramID != outcome.ProgramID || recOutcome.Status == 0 || recOutcome.CompletedEffects != 0 || host2.programCount(t) != 1 {
 		t.Fatalf("reloaded precommit outcome = %+v count=%d", recOutcome, host2.programCount(t))
 	}
@@ -88,8 +88,8 @@ func TestBB05_M09_RestartAfterCommittedEffectBeforeResultDelivery(t *testing.T) 
 	var programID string
 	err = host1.database.QueryRowContext(ctx, `SELECT id FROM invocation_programs`).Scan(&programID)
 	testutil.FailErr(t, "query program id", err)
-	if pendingRes, pendingErr := host1.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, programID); pendingErr == nil || pendingRes != "" {
-		t.Fatalf("pending publication reported completed result: %q / %v", pendingRes, pendingErr)
+	if pendingRes, pendingErr := host1.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, programID); pendingErr != nil || pendingRes.State != "completed" || pendingRes.Result != "" {
+		t.Fatalf("pending publication reported completed result: %+v / %v", pendingRes, pendingErr)
 	}
 
 	_, err = host1.database.ExecContext(ctx, `DROP TRIGGER bb05_abort_delivery`)
@@ -114,7 +114,7 @@ func TestBB05_M09_RestartAfterCommittedEffectBeforeResultDelivery(t *testing.T) 
 	reloadedRaw, err := host2.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, programID)
 	testutil.FailErr(t, "read recovered receipt", err)
 	var reloaded command.ProgramOutcome
-	testutil.FailErr(t, "decode recovered receipt", json.Unmarshal([]byte(reloadedRaw), &reloaded))
+	testutil.FailErr(t, "decode recovered receipt", json.Unmarshal([]byte(reloadedRaw.Result), &reloaded))
 	if reloaded.ProgramID != programID || reloaded.State != "completed" || len(reloaded.Outputs) != 1 {
 		t.Fatalf("recovered receipt = %+v", reloaded)
 	}
@@ -144,7 +144,7 @@ func TestBB05_M09_ReconnectWithoutRestartAndRestartAfterParkedWork(t *testing.T)
 			receiptRaw, err := host.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, first.ProgramID)
 			testutil.FailErr(t, fmt.Sprintf("reconnect read %d", i), err)
 			var receipt command.ProgramOutcome
-			testutil.FailErr(t, "decode reconnect receipt", json.Unmarshal([]byte(receiptRaw), &receipt))
+			testutil.FailErr(t, "decode reconnect receipt", json.Unmarshal([]byte(receiptRaw.Result), &receipt))
 			if receipt.ProgramID != first.ProgramID || receipt.State != "completed" || receipt.Status != 0 {
 				t.Fatalf("reconnect receipt %d = %+v", i, receipt)
 			}
@@ -196,7 +196,7 @@ func TestBB05_M09_ReconnectWithoutRestartAndRestartAfterParkedWork(t *testing.T)
 		lostRaw, err := host2.runtime.Commands.ProgramReceiptResult(ctx, env.sessionID, parked.ProgramID)
 		testutil.FailErr(t, "read lost parked program", err)
 		var lost command.ProgramOutcome
-		testutil.FailErr(t, "decode lost outcome", json.Unmarshal([]byte(lostRaw), &lost))
+		testutil.FailErr(t, "decode lost outcome", json.Unmarshal([]byte(lostRaw.Result), &lost))
 		if lost.ProgramID != parked.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != policycode.ToolOwnerInterrupted.String() || host2.programCount(t) != 1 {
 			t.Fatalf("lost parked program = %+v count=%d", lost, host2.programCount(t))
 		}

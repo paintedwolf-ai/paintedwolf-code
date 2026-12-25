@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -11,32 +13,28 @@ import (
 
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
-// while any reader holds the branch. The meta is marked incomplete before the
-// first byte is removed, so an interrupted eviction reads as an evicted tree.
+// while any reader holds the branch or the tree holds work its checkpoint does
+// not. The meta is marked incomplete before the first byte is removed, so an
+// interrupted eviction reads as an evicted tree.
 func EvictJobTree(ctx context.Context, branchRoot string) error {
-	branchRoot, err := cleanBranchRoot(branchRoot)
+	hold, err := holdBranchOncePrepared(ctx, branchRoot)
 	if err != nil {
 		return err
 	}
-	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
+	defer hold.Release()
+	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(hold.Root()))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+	consent, err := refuseUnheldWork(ctx, hold)
 	if err != nil {
 		return err
 	}
-	defer releaseUse()
-	return removeEvictedTree(ctx, branchRoot)
+	return removeEvictedTree(consent)
 }
 
-// removeEvictedTree requires the caller's exclusive use lease.
-func removeEvictedTree(ctx context.Context, branchRoot string) error {
-	releaseProvision, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
+func removeEvictedTree(consent RemovalConsent) error {
+	branchRoot, err := consent.place()
 	if err != nil {
-		return err
-	}
-	defer releaseProvision()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
@@ -50,12 +48,12 @@ func removeEvictedTree(ctx context.Context, branchRoot string) error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(branchRoot); err != nil {
+	if err := consent.removeTree(); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
 	// are in the checkpoint: a capture stores the base of every file that changed.
-	if err := os.RemoveAll(enginepaths.PristineTreeForBranchRoot(branchRoot)); err != nil {
+	if err := removeRecordPart(branchRoot, filepath.Base(enginepaths.PristineTreeForBranchRoot(branchRoot))); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	if err := os.Remove(enginepaths.StatManifestForBranchRoot(branchRoot)); err != nil && !os.IsNotExist(err) {
@@ -72,16 +70,11 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
+	hold, err := holdForPreparation(ctx, branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	defer releasePrep()
-	release, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
-	if err != nil {
-		return SandboxLayout{}, err
-	}
-	defer release()
+	defer hold.Release()
 	if layout, err := LoadBranchLayout(branchRoot); err == nil {
 		return layout, nil
 	}
@@ -93,13 +86,12 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+	binding, consent, err := m.createBranchSkeleton(ctx, hold, layout)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		_ = os.RemoveAll(binding.Root)
-		return SandboxLayout{}, err
+		return SandboxLayout{}, errors.Join(err, consent.removeTree())
 	}
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err

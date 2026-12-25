@@ -167,7 +167,7 @@ WHERE cancel_requested_at IS NOT NULL
       'pending', 'waiting', 'held'
       -- codegen:WorkerStatus.unleased:end
   ) OR
-       (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < sqlc.arg(expired_before))))
+       (status = 'running' AND (lease_expires_at IS NULL OR julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))))
 ORDER BY created_at, id LIMIT 256;
 
 -- name: InsertWorkerAttempt :exec
@@ -232,7 +232,7 @@ SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' OR CAST(sqlc.arg(keep_workspace) AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
@@ -252,7 +252,7 @@ SET status = 'canceled', result_json = sqlc.arg(result_json), error = NULL, fail
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' OR CAST(sqlc.arg(keep_workspace) AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
@@ -443,7 +443,7 @@ WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_
 -- name: ListExpiredWorkerJobIDs :many
 SELECT id FROM worker_jobs
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < sqlc.arg(expired_before)
+  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))
 ORDER BY created_at, id;
 
 -- name: ListPendingWorkerOutcomeIDs :many
@@ -551,8 +551,16 @@ SET status = 'timed_out', winner_json = '{"kind":"timer"}',
 WHERE status = 'armed' AND worker_job_id IS NOT NULL
   AND deadline_at <= sqlc.arg(expired_before);
 
--- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+-- name: ListParkedWorkerWaits :many
+-- The armed waits of jobs that are parked on them. A job still running is not parked yet.
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id;
+
+-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -562,7 +570,7 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id;
+ORDER BY w.id;
 
 -- name: ResumeWaitingWorkerJob :execrows
 UPDATE worker_jobs SET status = 'pending'

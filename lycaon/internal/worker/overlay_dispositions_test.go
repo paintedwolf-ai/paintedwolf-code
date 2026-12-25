@@ -357,10 +357,10 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+		Release:          f.svcs.Queue.ReleaseAdmitted,
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
@@ -422,7 +422,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	testutil.FailErr(t, "ClaimNext "+jobID, err)
 
 	if scopeMode == string(api.TaskScopeModeWrite) {
-		branch := filepath.Join(h.dataDir, "worker-branches", jobID)
+		branch := filepath.Join(h.dataDir, "worker-branches", "project", jobID)
 		overlayCopyDirFiles(t, h.primary, branch)
 		baseline := testbaseline.Durable(t, "root", h.sqlDB, jobID, h.primary)
 		testbaseline.RecordBranch(t, "root", h.primary, branch)

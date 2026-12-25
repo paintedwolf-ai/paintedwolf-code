@@ -60,9 +60,15 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	if len(changed) != 2 || changed[0] != "checkpointed.go" || changed[1] != "deleted.go" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [checkpointed.go deleted.go]", changed)
 	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil)
+	testutil.FailErr(t, "compare with the project", err)
 	if len(div) != 2 || div[0] != "checkpointed.go" || div[1] != "deleted.go" {
 		t.Fatalf("OverlayWorkspaceDivergencePaths = %v, want [checkpointed.go deleted.go]", div)
+	}
+
+	bindCheckpoint("chk-missing")
+	if div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil); err == nil {
+		t.Fatalf("an unreadable checkpoint gave %v without an error", div)
 	}
 }
 
@@ -453,7 +459,8 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 		t.Fatalf("InspectOverlayChanges = %v, want %v", changed, want)
 	}
 
-	div := session.OverlayWorkspaceDivergencePaths(task, rootRefs)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, rootRefs)
+	testutil.FailErr(t, "compare with the project", err)
 	if !reflect.DeepEqual(div, want) {
 		t.Fatalf("OverlayWorkspaceDivergencePaths = %v, want %v", div, want)
 	}

@@ -20,8 +20,9 @@ func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramO
 	if continued {
 		_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, running.Handle)
 		testutil.FailErr(t, "wait for continued program", err)
-		raw, err = f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
+		receipt, err := f.Runtime.ReceiptResult(t.Context(), f.Session, running.ProgramID)
 		testutil.FailErr(t, "read continued program receipt", err)
+		raw = receipt.Result
 	}
 	var outcome command.ProgramOutcome
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(raw), &outcome))

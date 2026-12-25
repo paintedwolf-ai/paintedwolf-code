@@ -26,6 +26,10 @@ type placementFixture struct {
 	mgr   *Manager
 }
 
+func (f *placementFixture) settle(ctx context.Context, hold *BranchHold) (RemovalConsent, error) {
+	return f.mgr.SettleForRemoval(ctx, hold, nil)
+}
+
 func newPlacementFixture(t *testing.T, filesystem Filesystem) placementFixture {
 	t.Helper()
 	state, err := filepath.EvalSymlinks(t.TempDir())
@@ -261,7 +265,7 @@ func TestRootsSpanningVolumesAreNotClonable(t *testing.T) {
 		{ID: "primary", Path: onVolume, Label: "one", IsPrimary: true},
 		{ID: "second", Path: other, Label: "two"},
 	}
-	binding, _, err := fixture.mgr.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "primary", "job")
+	binding, _, err := fixture.mgr.CreateWorkerBranch(t.Context(), roots, "primary", "job")
 	testutil.FailErr(t, "create", err)
 	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonRootsSpanVolumes {
 		t.Fatalf("preparation = %+v", binding.Preparation)
@@ -444,12 +448,11 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 		t.Fatalf("evict err = %v", err)
 	}
 	TouchBranchUse(binding.Root)
-	if _, _, err := fixture.mgr.CreateWorkerWorkspaceFromSources(t.Context(),
-		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}},
+	if _, _, err := fixture.mgr.CreateWorkerBranch(t.Context(),
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("reclaim err = %v", err)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{}, nil
 	})
 	testutil.FailErr(t, "reconcile while ejected", err)
@@ -517,7 +520,7 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	if !restored {
 		t.Fatal("restore did not run")
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)
@@ -558,7 +561,7 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	if physical != restored {
 		t.Fatalf("physical = %s, want the restored tree %s", physical, restored)
 	}
-	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, nil, func(context.Context) (map[string]struct{}, error) {
+	removed, err := ReconcileStaleSandboxes(t.Context(), fixture.mgr.branchRoot, project, fixture.settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{"job": {}}, nil
 	})
 	testutil.FailErr(t, "reconcile", err)

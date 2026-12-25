@@ -195,7 +195,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
 	})
 	completed := fixture.completeWithChange(t, parent, func() { write(t, parent, "main.go", "package parent\n") })
 	_, parentManifest, published, err := session.OpenTaskCheckpointStore(completed, "")
@@ -208,7 +208,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	child := fixture.claimChild(t, parent.ID)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+		_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.views, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
@@ -329,7 +329,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
 	binding, _, err := manager.CreateWorkerBranch(workspace.WithWorkspaceProject(t.Context(), testdbseed.DefaultProjectID), roots, "p", "job-roots")
 	testutil.FailErr(t, "create branch", err)
-	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("a host that mounts did not mount this worker: %+v", binding.Selection.Facts)
 	}
@@ -356,9 +356,9 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("private commit reached the source repository early: %v", statErr)
 	}
 
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("mounted branch was not published")
 	}
 	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}

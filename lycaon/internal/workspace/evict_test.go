@@ -33,7 +33,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	branches := t.TempDir()
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, root := createBranch(t, mgr, "job-evict")
-	if !workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || !present {
 		t.Fatal("fresh branch must read as present")
 	}
 
@@ -41,7 +41,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
 		t.Fatal("evicted branch must not read as present")
 	}
 	roots, err := workspace.LoadBranchRoots(root)
@@ -65,7 +65,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if !restored || len(layout.Roots) != 1 {
 		t.Fatalf("rebuild restored=%v layout=%+v", restored, layout)
 	}
-	if !workspace.BranchTreePresent(root) {
+	if present, err := workspace.BranchTreePresent(root); err != nil || !present {
 		t.Fatal("rebuilt branch must read as present")
 	}
 	if _, err := workspace.LoadBranchLayout(root); err != nil {
@@ -114,6 +114,14 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	if got := byJob["job-evicted"]; got.Present || got.AllocatedBytes != 0 || len(got.Roots) != 1 {
 		t.Fatalf("evicted = %+v", got)
 	}
+}
+
+func evictVerified(t *testing.T, root string, coord *recovery.Coordinator, view *adapter.PreparedView) (*recovery.EvictionReport, error) {
+	t.Helper()
+	hold, err := workspace.HoldBranch(root)
+	testutil.FailErr(t, "hold", err)
+	defer hold.Release()
+	return workspace.EvictVerifiedCheckpointBranch(t.Context(), hold, coord, "job-cp-evict", view.ViewID, view.BackingDir)
 }
 
 func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testing.T) {
@@ -169,7 +177,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	// Unsealed mutation refuses EvictVerifiedCheckpointBranch.
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "main.go"}, []byte("package main // unsealed\n"), 0o644)
 	testutil.FailErr(t, "WriteFile unsealed", err)
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := evictVerified(t, root, coord, view); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused, got %v", err)
 	}
 
@@ -178,7 +186,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	testutil.FailErr(t, "Publish cp-2", err)
 	testutil.FailErr(t, "RecordTransition", coord.RecordTransition("job-cp-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-2", "publish", nil, false))
 
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
+	if _, err := evictVerified(t, root, coord, view); err != nil {
 		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
 	}
 	recRes, _, err := mgr.RebuildWorkerWorkspaceFromCheckpoint(t.Context(), root, coord, recovery.RecoverRequest{
@@ -194,5 +202,20 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	testutil.FailErr(t, "BuildLocalDataInventory", err)
 	if len(inv.Entries) == 0 {
 		t.Fatal("expected inventory entries")
+	}
+}
+
+// A branch whose record cannot be read is neither present nor gone.
+func TestAnUnreadableBranchRecordIsNotAnAbsentTree(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "job")
+	if present, err := workspace.BranchTreePresent(root); err != nil || present {
+		t.Fatal("an absent tree reads as present")
+	}
+	testutil.FailErr(t, "create tree", os.MkdirAll(root, 0o755))
+	meta := enginepaths.MetaDirForBranchRoot(root)
+	testutil.FailErr(t, "create record", os.MkdirAll(meta, 0o700))
+	testutil.FailErr(t, "damage record", os.WriteFile(filepath.Join(meta, "state.json"), []byte("{"), 0o600))
+	if present, err := workspace.BranchTreePresent(root); err == nil {
+		t.Fatalf("present=%v without an error", present)
 	}
 }

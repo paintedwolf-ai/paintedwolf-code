@@ -111,6 +111,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 	testutil.FailErr(t, "CreateChild unchecked", err)
 
 	checkedID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:              filepath.Base(overlay),
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
@@ -121,6 +122,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 	testutil.FailErr(t, "enqueue checked", err)
 	bindWorkerFixture(t, sessionStore.DB(), checkedID, overlay, primary, api.WorkerMergeStatusPending)
 	uncheckedID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:              filepath.Base(uncheckedOverlay),
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
@@ -151,6 +153,7 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 
 	primary, overlay, scope := overlaySourceFixture(t, sessionStore.DB())
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:              filepath.Base(overlay),
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
@@ -468,6 +471,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	child.ProjectID = testdbseed.DefaultProjectID
 
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:     filepath.Base(overlay),
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
 		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &scope,
@@ -705,6 +709,7 @@ func provisionUnrelatedWorker(
 	otherChild.WorkspacePath = otherPrimary
 	otherChild.ProjectID = testdbseed.DefaultProjectID
 	otherJobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		ID:     filepath.Base(otherOverlay),
 		Prompt: "other", Brief: "other", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: otherPrimary, WorkspaceRoot: otherOverlay, ChildSessionID: otherChild.ID,
 		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &otherScope,

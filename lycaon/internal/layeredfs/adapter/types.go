@@ -5,6 +5,7 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -347,6 +348,10 @@ type ReleaseReceipt struct {
 	Diagnostic   string     `json:"diagnostic,omitempty"`
 	CleanedPaths []string   `json:"cleaned_paths,omitempty"`
 }
+
+// ErrRefused marks an error whose checked condition says no: another attempt finds the same. Only the
+// place that checked the condition adds it. A step that failed keeps its own cause instead.
+var ErrRefused = errors.New("refused")
 
 // AdapterError is a structured error with a machine-readable ReasonCode and diagnostic message.
 type AdapterError struct {

@@ -8,20 +8,23 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SessionOutcomeBridge wakes the session loop after a worker completes or fails.
 type SessionOutcomeBridge struct {
-	Workers               WorkerTerminalEvents
-	Loop                  WorkerLegWakes
-	Results               WorkerResultProjection
-	State                 WorkerCycleWakeState
-	Closure               ProgressClosureArm
-	Inner                 OutcomeProjection
-	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
-	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
+	Workers      WorkerTerminalEvents
+	Loop         WorkerLegWakes
+	Results      WorkerResultProjection
+	State        WorkerCycleWakeState
+	Closure      ProgressClosureArm
+	Inner        OutcomeProjection
+	OnJobRetired func(ctx context.Context, childSessionID, jobID string)
+	// OnWorkerWatchTerminal reports whether a watch tells the parent. On an
+	// error that is open, and the outcome stays to be delivered.
+	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) (bool, error)
 }
 
 // OnWorkerComplete projects the result before waking its parent.
@@ -32,7 +35,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 		return b.Inner.OnWorkerComplete(ctx, jobID, result)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, err := b.Results.TaskByID(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	status := strings.TrimSpace(result.Status)
 	var errs []error
@@ -58,9 +64,9 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if api.WorkerSummaryStatus(status) != api.WorkerSummaryStatusNeedsDecision && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
-	watchClaimed := false
-	if b.OnWorkerWatchTerminal != nil {
-		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+	watchClaimed, err := b.watchesTell(ctx, parentID, jobID, status, result.Summary)
+	if err != nil {
+		return err
 	}
 	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 		b.scheduleParentWake(ctx, task, jobID, status)
@@ -77,7 +83,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		return b.Inner.OnWorkerFailed(ctx, jobID, err)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, readErr := b.Results.TaskByID(ctx, jobID)
+	if readErr != nil {
+		return readErr
+	}
 	if !ok {
 		return errors.Join(errs...)
 	}
@@ -108,15 +117,26 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		if err != nil {
 			summary = err.Error()
 		}
-		watchClaimed := false
-		if b.OnWorkerWatchTerminal != nil {
-			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		watchClaimed, watchErr := b.watchesTell(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
+		if watchErr != nil {
+			return watchErr
 		}
 		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (b *SessionOutcomeBridge) watchesTell(ctx context.Context, parentID, jobID, status, summary string) (bool, error) {
+	if b.OnWorkerWatchTerminal == nil {
+		return false, nil
+	}
+	told, err := b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, summary)
+	if err != nil {
+		return false, fmt.Errorf("tell the watches on worker %s: %w", jobID, err)
+	}
+	return told, nil
 }
 
 // OnOutcomeDelivered releases parent deferrals after the queue acknowledgement is visible.
@@ -161,7 +181,7 @@ type WorkerCycleWakeState interface {
 	ShouldNudge(context.Context, string, string, string) bool
 }
 type WorkerResultProjection interface {
-	TaskByID(string) (workeroutcomes.SummaryInput, bool)
+	TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error)
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error
@@ -177,16 +197,33 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 		return nil
 	}
 	tasks, err := p.Queue.ListPendingOutcomes(ctx)
-	if err != nil {
-		return err
-	}
-	var failures []error
+	failures := []error{p.leaveOutDamaged(ctx, err)}
 	for i := range tasks {
+		p.damaged.Read(tasks[i].ID)
 		if err := p.deliverOutcome(ctx, tasks[i]); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// leaveOutDamaged takes the damaged jobs out of what kept outcomes from being
+// read. The rest is asked for again with the next pass.
+func (p *LocalWorkerPoller) leaveOutDamaged(ctx context.Context, err error) error {
+	var unread unreadOutcomesError
+	if !errors.As(err, &unread) {
+		return err
+	}
+	var unanswered []error
+	for _, outcome := range unread {
+		if !db.IsDamaged(outcome.cause) {
+			unanswered = append(unanswered, outcome)
+			continue
+		}
+		p.damaged.LeaveOut(ctx, outcome.jobID, outcome.cause, "a worker's result cannot be read and is left out until its job is repaired",
+			"job_id", outcome.jobID)
+	}
+	return errors.Join(unanswered...)
 }
 
 // committedResult is the result a settled job delivers. A stored result

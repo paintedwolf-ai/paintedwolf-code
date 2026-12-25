@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,10 +38,15 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 
 	completedAt := timelayout.Format(time.Now().UTC())
+	keepWorkspace, err := s.keepsUnreadWorkspace(ctx, tx, job)
+	if err != nil {
+		return false, err
+	}
 	n, err := q.CancelWorkerJob(ctx, db.CancelWorkerJobParams{
 		ResultJson:     resultJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
 		KeptCheckpoint: keptCheckpoint,
+		KeepWorkspace:  keepWorkspace,
 		ID:             id,
 	})
 	if err != nil || n != 1 {
@@ -87,6 +93,19 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 	s.notify()
 	return true, nil
+}
+
+// keepsUnreadWorkspace is 1 when a damaged job does not make sure which workspace it names: that was
+// not looked at, so the ended job's row keeps naming it.
+func (s *SQLStore) keepsUnreadWorkspace(ctx context.Context, tx *sql.Tx, job db.WorkerJobs) (int64, error) {
+	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))
+	if err != nil {
+		return 0, err
+	}
+	if db.StringFromNull(job.WorkspaceRelpath) != "" && task.WorkspaceRoot == "" {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {

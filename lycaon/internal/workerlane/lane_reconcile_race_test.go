@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -88,7 +89,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	})
 	testutil.FailErr(t, "admit sibling", err)
 	t.Cleanup(func() {
-		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: laneViewID(sibling.WorkerID, siblingBinding.Generation), Root: siblingBinding.Root})
+		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: workeridentity.LaneName(sibling.WorkerID, siblingBinding.Generation), Root: siblingBinding.Root})
 	})
 
 	// Create the target worker whose preparation will race with reconcile.
@@ -102,8 +103,9 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	staleMeta := enginepaths.MetaDirForBranchRoot(staleRoot)
 	testutil.FailErr(t, "mkdir stale tree", os.MkdirAll(staleRoot, 0o755))
 	testutil.FailErr(t, "write stale file", os.WriteFile(filepath.Join(staleRoot, "old.txt"), []byte("stale"), 0o644))
-	testutil.FailErr(t, "mkdir stale meta", os.MkdirAll(staleMeta, 0o700))
-	testutil.FailErr(t, "write stale meta", os.WriteFile(filepath.Join(staleMeta, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600))
+	testutil.FailErr(t, "write stale meta", workspace.WriteJobMeta(staleMeta, workspace.JobMeta{Roots: []workspace.JobMetaRoot{
+		{ID: projectroot.SingleRootID, Path: primaryDir, Label: "project", IsPrimary: true},
+	}}))
 
 	return &realReconcileFixture{
 		sandboxRoot: sandboxRoot,
@@ -140,7 +142,7 @@ func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[st
 // and still cleans up a genuinely stale candidate.
 func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
@@ -181,11 +183,11 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[hold.JobID()]++
 				settledMu.Unlock()
-				return nil
+				return f.mgr.SettleForRemoval(ctx, hold, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -246,7 +248,7 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 // commits, and preserves the new lane while cleaning the stale candidate.
 func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 
 	inInterval := make(chan string, 1)
 	releaseInterval := make(chan struct{})
@@ -291,11 +293,11 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[hold.JobID()]++
 				settledMu.Unlock()
-				return nil
+				return f.mgr.SettleForRemoval(ctx, hold, nil)
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
@@ -357,7 +359,7 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 // both the orphaned tree and its metadata while preserving live siblings.
 func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
@@ -389,7 +391,10 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	go func() {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
-			t.Context(), f.sandboxRoot, f.primaryDir, nil,
+			t.Context(), f.sandboxRoot, f.primaryDir,
+			func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+				return f.mgr.SettleForRemoval(ctx, hold, nil)
+			},
 			func(ctx context.Context) (map[string]struct{}, error) {
 				res, err := f.loadRetainedBranches(ctx)
 				if snapshotCalls.Add(1) == 1 {
@@ -429,4 +434,61 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 			t.Fatalf("expected live sibling %s to survive: %v", kept, err)
 		}
 	}
+}
+
+func (w *barrierWorkspaces) BranchUsable(branchRoot string) (bool, error) {
+	return w.inner.BranchUsable(branchRoot)
+}
+
+// A lane that is given up after its branch was created and the clean-up of branches that no worker names
+// take the same branch from opposite ends. Neither waits for what the other holds. Whoever comes second
+// leaves the branch alone, and it is gone after the next clean-up at the latest.
+func TestAGivenUpLaneAndTheCleanUpDoNotWaitForEachOther(t *testing.T) {
+	f := newRealReconcileFixture(t)
+	wantViewID := workeridentity.LaneName(f.workerID, 1)
+	createdRoot := ""
+	reconcileDone := make(chan error, 1)
+	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
+		if viewID != wantViewID {
+			return nil
+		}
+		createdRoot = binding.Root
+		if _, err := f.records.Close(t.Context(), f.actor, workerrecords.Op{ID: "close-target"}, f.workerID, "done"); err != nil {
+			return err
+		}
+		snapshotTaken := make(chan struct{})
+		var once sync.Once
+		go func() {
+			_, err := workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir,
+				func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+					return f.mgr.SettleForRemoval(ctx, hold, nil)
+				},
+				func(ctx context.Context) (map[string]struct{}, error) {
+					defer once.Do(func() { close(snapshotTaken) })
+					return f.loadRetainedBranches(ctx)
+				})
+			reconcileDone <- err
+		}()
+		<-snapshotTaken
+		return nil
+	}
+
+	_, err := f.lanes.Admit(t.Context(), Request{
+		Actor: f.actor, Op: workerrecords.Op{ID: "admit-target"}, WorkerID: f.workerID,
+		Facts: Facts{Write: true}, Roots: f.roots, ActiveRootID: projectroot.SingleRootID,
+	})
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("admit a closed worker = %v", err)
+	}
+	testutil.FailErr(t, "clean up", <-reconcileDone)
+	_, err = workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir,
+		func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
+			return f.mgr.SettleForRemoval(ctx, hold, nil)
+		}, f.loadRetainedBranches)
+	testutil.FailErr(t, "clean up again", err)
+	if _, err := os.Lstat(createdRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the given-up branch stays: %v", err)
+	}
+	_, err = os.Lstat(f.siblingRoot)
+	testutil.FailErr(t, "find the sibling's branch", err)
 }

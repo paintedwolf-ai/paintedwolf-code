@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,7 +51,7 @@ func (q *SQLQueue) enqueueAdmitted(ctx context.Context, projectID string, task a
 		}
 		return "", err
 	}
-	q.changes.board(ctx, task, task.ProjectID)
+	q.changes.board(ctx, task)
 	q.NotifyRunnable()
 	return task.ID, nil
 }
@@ -138,7 +139,7 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 	if task == nil {
 		return nil, fmt.Errorf("worker queue: claim returned no task")
 	}
-	q.changes.board(ctx, *task, task.ProjectID)
+	q.changes.board(ctx, *task)
 	return task, nil
 }
 
@@ -150,9 +151,19 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 	return q.FinishCanceled(ctx, jobID, result)
 }
 
+// readForStop also gives the readable part of a damaged job, which no other read ever makes whole.
+func readForStop(ctx context.Context, queue WorkerQueue, jobID string) (*api.WorkerTask, bool, error) {
+	task, ok, err := queue.ReadTask(ctx, jobID)
+	readable, err := jobstate.Readable(task, err)
+	return readable, ok || (err == nil && readable != nil), err
+}
+
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
+	if err != nil {
+		return &cancellationFenceError{err: err}
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -169,7 +180,10 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok = q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err = readForStop(context.WithoutCancel(ctx), q, jobID)
+	if err != nil {
+		return &unfinishedStopError{err: err}
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -183,7 +197,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		}
 	}
 	if interruptErr != nil {
-		return interruptErr
+		return &unfinishedStopError{err: interruptErr}
 	}
 	return nil
 }
@@ -230,14 +244,17 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
+	if err := q.Branches.releaseStoppedRuntime(ctx, jobID); err != nil {
 		return err
 	}
 	if result == nil {
 		q.mu.Lock()
 		deps := q.cancelReports
 		q.mu.Unlock()
-		result = cancellationResultForJob(ctx, q, jobID, deps)
+		var err error
+		if result, err = cancellationResultForJob(ctx, q, jobID, deps); err != nil {
+			return err
+		}
 	}
 	return q.finalizeCanceled(ctx, jobID, result)
 }
@@ -256,7 +273,10 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 
 // Hold moves a pending job to held without terminating it.
 func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := q.ReadTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -268,21 +288,27 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 		return err
 	}
 	if held {
-		q.changes.byID(ctx, jobID)
+		q.changes.board(ctx, *task)
 	}
 	return nil
 }
 
 func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept, err := q.Branches.keepChanges(ctx, task)
+	if err != nil {
+		return err
+	}
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
 		won, err = q.store.CancelJob(ctx, jobID, result, kept)
@@ -296,6 +322,6 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if kept == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
-	q.changes.byID(ctx, jobID)
+	q.changes.board(ctx, *task)
 	return nil
 }

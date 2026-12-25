@@ -32,8 +32,8 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			testutil.FailErr(t, "enqueue worker", err)
 			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "claim worker", err)
-			branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
-			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ?, workspace_relpath = ? WHERE id = ?`, "child", "worker-branches/"+jobID, jobID)
+			branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", "project", jobID)
+			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET child_session_id = ?, workspace_relpath = ? WHERE id = ?`, "child", "worker-branches/project/"+jobID, jobID)
 			testutil.FailErr(t, "bind child", err)
 			decisions := sessiondecisions.NewSQL(database)
 			testutil.FailErr(t, "request decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
@@ -71,7 +71,8 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
 	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		input, ok := results.TaskByID(held.ID)
+		input, ok, err := results.TaskByID(ctx, held.ID)
+		testutil.FailErr(t, "read worker task", err)
 		if !ok {
 			t.Fatal("worker task unavailable")
 		}

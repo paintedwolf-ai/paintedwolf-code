@@ -327,6 +327,11 @@ func check(root string) bool {
 	}
 }
 
+// branchRemovalStub is the gate and the removal it allows.
+var branchRemovalStub = map[string]string{
+	"lycaon/internal/workspace/branch_removal.go": "package workspace\n\nimport \"os\"\n\ntype RemovalConsent struct{ root string }\n\nfunc checkedRemoval(root string) RemovalConsent { return RemovalConsent{root: root} }\n\nfunc (c RemovalConsent) removeTree() error { return os.RemoveAll(c.root) }\n",
+}
+
 // pongoStub stands in for the template module: the render methods of
 // *Template are what the ceiling rule derives and watches.
 var pongoStub = map[string]string{
@@ -757,6 +762,24 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			},
 			file: "internal/coordinator/loopwake/waits.go",
 			line: 10,
+		},
+		{
+			name: "worker branch deleted outside the removal",
+			rule: "worker-branches-are-removed-with-consent",
+			files: invariantstest.With(branchRemovalStub, map[string]string{
+				"lycaon/internal/workspace/other.go": "package workspace\n\nimport \"os\"\n\nfunc drop(root string) { _ = os.RemoveAll(root) }\n",
+			}),
+			file: "internal/workspace/other.go",
+			line: 5,
+		},
+		{
+			name: "removal consent given outside the gate",
+			rule: "worker-branches-are-removed-with-consent",
+			files: invariantstest.With(branchRemovalStub, map[string]string{
+				"lycaon/internal/workspace/other.go": "package workspace\n\nfunc none() RemovalConsent { return RemovalConsent{} }\nfunc drop(root string) error { return RemovalConsent{root: root}.removeTree() }\n",
+			}),
+			file: "internal/workspace/other.go",
+			line: 4,
 		},
 		{
 			name: "a test decides alone whether Python is required",

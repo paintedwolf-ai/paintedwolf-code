@@ -270,9 +270,14 @@ func (a *Adapter) Probe(ctx context.Context, probeCfg adapter.ProbeConfig) (adap
 	}
 	res.WriteExercised = true
 
-	if trunkRaw, tErr := os.ReadFile(filepath.Join(trunkDir, "probe.txt")); tErr != nil || string(trunkRaw) != "seed\n" {
+	trunkRaw, tErr := os.ReadFile(filepath.Join(trunkDir, "probe.txt"))
+	if tErr != nil {
+		res.ReasonCode, res.Diagnostic = adapter.ReasonProbeReadWriteFailed, tErr.Error()
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: tErr}
+	}
+	if string(trunkRaw) != "seed\n" {
 		res.ReasonCode, res.Diagnostic = adapter.ReasonBackingConfinementFailed, "trunk file mutated during probe"
-		return res, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if a.cfg.ConfinementVerifyFn != nil {
 		if vErr := a.cfg.ConfinementVerifyFn(ctx, prep); vErr != nil {

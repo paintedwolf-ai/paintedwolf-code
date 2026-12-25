@@ -3,21 +3,30 @@ package workerruntime
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -61,7 +70,8 @@ func TestRestartAfterCrashInEveryPhaseExposesOnlyCompleteCheckpoints(t *testing.
 			engine := f.boot()
 			testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
 
-			if got := f.script.calls(); len(got) != 1 || got[0] != task.ID {
+			// Every removal settles again before it begins, so the same connection may be asked for again.
+			if got := slices.Compact(f.script.calls()); len(got) != 1 || got[0] != task.ID {
 				t.Fatalf("settled connections = %v", got)
 			}
 			if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
@@ -245,6 +255,215 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
+// A worker that cannot be read at startup stays interrupted, and its next claim gives it back
+// the workspace it had.
+func TestRestartWithAnUnreadJobLeavesTheWorkerToItsNextClaim(t *testing.T) {
+	for nth, fired := 1, true; fired; nth++ {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "checkpoint-A\n")
+			f.publish(task, view, "cp-A")
+
+			engine := f.boot()
+			database := f.failableQueue()
+			f.bindWorkspace(f.selector)
+			var err error
+			database.During("FROM worker_jobs", nth, func() { err = engine.RecoverWorkerViews(t.Context()) })
+			fired = database.Fired()
+			testutil.FailErr(t, "startup recovery", err)
+
+			requireResumable(t, f, task)
+		})
+	}
+}
+
+// Startup cannot rebuild a workspace from a file it cannot read; the next claim can.
+func TestRestartWithAnUnreadFileLeavesTheWorkerToItsNextClaim(t *testing.T) {
+	for _, unread := range []string{"manifest", "content"} {
+		t.Run(unread, func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "checkpoint-A\n")
+			f.publish(task, view, "cp-A")
+
+			path := f.checkpointFile("cp-A", unread)
+			engine := f.boot()
+			restore := makeUnreadable(t, path)
+			err := engine.RecoverWorkerViews(t.Context())
+			restore()
+			testutil.FailErr(t, "startup recovery", err)
+
+			requireResumable(t, f, task)
+		})
+	}
+}
+
+// requireResumable claims a worker again and finds its last checkpoint in its workspace.
+func requireResumable(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+	t.Helper()
+	var stopped bool
+	testutil.FailErr(t, "read stop", f.database.QueryRowContext(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM worker_jobs WHERE id = ?`, task.ID).Scan(&stopped))
+	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusRunning || stopped {
+		t.Fatalf("after startup the worker is %s, stop requested=%v", got.Status, stopped)
+	}
+	claimed, err := f.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
+	testutil.FailErr(t, "claim again", err)
+	if got := f.readBranch(claimed.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+		t.Fatalf("resumed branch shows %q", got)
+	}
+}
+
+// A lane outlives the round that lost it to a restart.
+func TestRestartGivesALaneBackToItsRound(t *testing.T) {
+	w := newLaneWorker(t)
+	round := w.startRound("job-1")
+	lane := *round
+	lane.ID = filepath.Base(round.WorkspaceRoot)
+	w.recordConnection(round.WorkspaceRoot)
+	view := w.liveView(round.WorkspaceRoot)
+	mutate(t, view, "checkpoint-A\n")
+	w.publish(&lane, view, "cp-A")
+
+	engine := w.boot()
+	w.bindRecords()
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
+		t.Fatalf("the restart did not lose the view: present=%v err=%v", present, err)
+	}
+	requireResumable(t, w.engineFixture, round)
+}
+
+// A reviewer's view is rebuilt from the sealed result it shows, without which its round ends.
+func TestRestartGivesAReviewerItsSubjectBack(t *testing.T) {
+	w := newLaneWorker(t)
+	round := w.startRound("job-1")
+	lane := *round
+	lane.ID = filepath.Base(round.WorkspaceRoot)
+	view := w.liveView(round.WorkspaceRoot)
+	mutate(t, view, "checkpoint-A\n")
+	w.publish(&lane, view, "cp-A")
+	roots := []projectroot.RootRef{{ID: fixtureRootID, Label: fixtureRootID, Path: w.project, IsPrimary: true}}
+	binding, _, err := w.engine.Workspace.CreateStackedWorkerBranch(t.Context(), roots, fixtureRootID, "reviewer.1", "cp-A")
+	testutil.FailErr(t, "prepare the reviewer's view", err)
+	w.recordConnection(binding.Root)
+
+	engine := w.boot()
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	usable, err := engine.Workspace.BranchUsable(binding.Root)
+	if err != nil || !usable {
+		t.Fatalf("usable=%v err=%v", usable, err)
+	}
+	rebuilt, err := engine.Workspace.RebuildRecoveredBranch(t.Context(), binding.Root)
+	if err != nil || !rebuilt {
+		t.Fatalf("rebuilt=%v err=%v", rebuilt, err)
+	}
+	if got := w.readBranch(binding.Root, "app.txt"); got != "checkpoint-A\n" {
+		t.Fatalf("the reviewer sees %q", got)
+	}
+}
+
+// loseLane restarts the engine while the round's only copy is in a view that nothing can rebuild,
+// and ends the round.
+func (w *laneWorker) loseLane(round *api.WorkerTask) {
+	w.t.Helper()
+	ctx := w.t.Context()
+	mutate(w.t, w.liveView(round.WorkspaceRoot), "only-copy\n")
+	w.recordConnection(round.WorkspaceRoot)
+
+	engine := w.boot()
+	w.bindRecords()
+	testutil.FailErr(w.t, "startup recovery", engine.RecoverWorkerViews(ctx))
+	_, err := engine.Queue.Branches.ClaimWorkerBranch(ctx, round.ID)
+	if !errors.Is(err, worker.ErrWorkerBranchClaimFailed) {
+		w.t.Fatalf("claim without a workspace = %v", err)
+	}
+	// This process still has the lost view open, which a restarted one does not, so failing the
+	// round here would publish it. The records are settled as the restarted process leaves them.
+	w.settleWithoutResult(round.ID, "failed")
+	records, err := engine.Recovery.ListInterruptedRecords(filepath.Base(round.WorkspaceRoot))
+	testutil.FailErr(w.t, "interrupted work", err)
+	if len(records) != 1 || !quarantineHolds(w.t, records[0].QuarantineDir, "only-copy\n") {
+		w.t.Fatalf("only copy not preserved: %+v", records)
+	}
+}
+
+func (w *laneWorker) settleWithoutResult(jobID, status string) {
+	w.t.Helper()
+	now := timelayout.Format(time.Now().UTC())
+	_, err := w.database.ExecContext(w.t.Context(), `UPDATE worker_jobs SET status = ?, completed_at = ? WHERE id = ?`, status, now, jobID)
+	testutil.FailErr(w.t, "end the round", err)
+	_, err = w.database.ExecContext(w.t.Context(), `UPDATE worker_rounds SET settled_at = ? WHERE job_id = ?`, now, jobID)
+	testutil.FailErr(w.t, "settle the round", err)
+}
+
+// A lane lost with nothing to rebuild it from ends its round. The worker's next round gets a new
+// lane, and keeps it, also when the lost one was made after a landing.
+func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("landed=%v", landed), func(t *testing.T) {
+			w := newLaneWorker(t)
+			if landed {
+				w.sealedResult("job-0", "cp-A", "manifest")
+				w.land("job-0")
+			}
+			lost := w.startRound("job-1")
+			w.loseLane(lost)
+			w.bindWorkspace(materializedSelector())
+			w.bindRecords()
+
+			next := w.startRound("job-2")
+			if next.WorkspaceRoot == lost.WorkspaceRoot {
+				t.Fatal("the next round runs in the lost lane")
+			}
+			if got := w.readBranch(next.WorkspaceRoot, "app.txt"); got != "trunk\n" {
+				t.Fatalf("the new lane shows %q", got)
+			}
+			writeTreeFile(t, next.WorkspaceRoot, "app.txt", "second try\n")
+			before := treeFiles(t, next.WorkspaceRoot)
+			w.settleWithoutResult("job-2", "complete")
+			further := w.startRound("job-3")
+			if after := treeFiles(t, further.WorkspaceRoot); further.WorkspaceRoot != next.WorkspaceRoot || !maps.Equal(before, after) {
+				t.Fatalf("the round after it runs in %s with %v, want %s with %v", further.WorkspaceRoot, after, next.WorkspaceRoot, before)
+			}
+		})
+	}
+}
+
+// land records that a round's result is in the project.
+func (w *laneWorker) land(jobID string) {
+	w.t.Helper()
+	ctx := w.t.Context()
+	_, err := w.database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'merged' WHERE id = ?`, jobID)
+	testutil.FailErr(w.t, "merge the result", err)
+	_, err = w.database.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES (?, ?, ?, ?)`,
+		"landed-"+jobID, jobID, w.project, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(w.t, "record the landing", err)
+	_, err = w.records.SetChange(ctx, w.coord, workerrecords.Op{ID: "land-" + jobID}, "result-"+jobID, workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-" + jobID})
+	testutil.FailErr(w.t, "land the result", err)
+}
+
+// treeFiles reads every file below root; a missing root has none.
+func treeFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) && path == root {
+			return nil
+		}
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		files[path] = string(raw)
+		return err
+	})
+	testutil.FailErr(t, "read "+root, err)
+	return files
+}
+
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMountedWorker()
@@ -262,7 +481,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 1 {
 		t.Fatalf("unresolved custody claims %+v", claims)
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); err != nil || !present {
 		t.Fatal("an unresolved branch must not be marked for rebuild")
 	}
 	fenced, ok := engine.Queue.Get(task.ID)
@@ -291,8 +510,14 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if claims := unresolvedClaims(t, engine, task.ID); len(claims) != 0 {
 		t.Fatalf("settled custody claims remain %+v", claims)
 	}
-	if records, err := engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	// The view died with its engine, so the stop cannot seal the last write into a checkpoint. Both that
+	// write and the undecided checkpoint go to the recovery folder.
+	records, err := engine.Recovery.ListInterruptedRecords(task.ID)
+	testutil.FailErr(t, "interrupted records", err)
+	for _, want := range []string{"unsealed\n", "checkpoint-A\n"} {
+		if !slices.ContainsFunc(records, func(r recovery.InterruptedWorkingRecord) bool { return quarantineHolds(t, r.QuarantineDir, want) }) {
+			t.Fatalf("%q is not in the recovery folder after cancellation: %+v", want, records)
+		}
 	}
 	if _, err := engine.Recovery.VerifyCheckpointReconstructible(t.Context(), "cp-A"); err != nil {
 		t.Fatalf("release deleted the retained checkpoint: %v", err)
@@ -462,6 +687,23 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	}
 }
 
+// A workspace whose tree and record are both missing is reported as gone, not as a failed read.
+func TestAWorkspaceWithoutItsRecordIsGone(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "changed\n")
+	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	if err != nil || !won {
+		t.Fatalf("fail the round: %v, %v", won, err)
+	}
+	engine := f.boot()
+	testutil.FailErr(t, "remove the tree", os.RemoveAll(task.WorkspaceRoot))
+	testutil.FailErr(t, "remove the record", os.RemoveAll(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)))
+	if _, _, _, err := engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID); !errors.Is(err, worker.ErrWorkerBranchGone) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
 	t.Helper()
 	deps := engine.BranchRetentionDeps()
@@ -522,6 +764,101 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(future) {
 		t.Fatalf("unknown journal changed: %q err=%v", raw, err)
+	}
+}
+
+// A stop is recorded only once the records of what the worker ran could be read. A record that was not
+// read keeps the stop waiting, and the next try ends it. A damaged one can never be read, so it does not.
+func TestAStopWaitsForRecordsThatWereNotRead(t *testing.T) {
+	records := map[string]func(f *engineFixture, task *api.WorkerTask) string{
+		"journal": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "journals", "*.json")
+		},
+		"identity": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "mounts", "*.json")
+		},
+		"claim": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.Recovery.RootDir(), "retention", "*.json")
+		},
+		"connection": func(f *engineFixture, _ *api.WorkerTask) string {
+			return filepath.Join(f.engine.BranchRoot, ".adapter", "*", "*", "connections", "*.json")
+		},
+		"branch": func(_ *engineFixture, task *api.WorkerTask) string {
+			return filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+		},
+	}
+	setup := func(t *testing.T, pattern func(*engineFixture, *api.WorkerTask) string) (*engineFixture, *api.WorkerTask, []string) {
+		f := newEngineFixture(t)
+		task := f.claimMountedWorker()
+		view := f.liveView(task.WorkspaceRoot)
+		mutate(t, view, "checkpoint-A\n")
+		f.publish(task, view, "cp-A")
+		f.boot()
+		paths, err := filepath.Glob(pattern(f, task))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no such record: %v, %v", paths, err)
+		}
+		return f, task, paths
+	}
+	t.Run("branch missing on a full disk", func(t *testing.T) {
+		f := newEngineFixture(t)
+		task := f.claimMountedWorker()
+		view := f.liveView(task.WorkspaceRoot)
+		mutate(t, view, "checkpoint-A\n")
+		f.publish(task, view, "cp-A")
+		mutate(t, view, "unpublished\n")
+		testutil.FailErr(t, "lose the branch's record", os.Remove(records["branch"](f, task)))
+		f.writeHook = func(_, name string, _ []byte) error {
+			if strings.HasPrefix(name, "intr-") {
+				return syscall.ENOSPC
+			}
+			return nil
+		}
+		f.boot()
+		testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+		if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			t.Fatalf("the stopped worker is %s", got.Status)
+		}
+		if _, err := os.Lstat(view.BackingDir); err != nil {
+			t.Fatalf("the files that could not be saved are gone: %v", err)
+		}
+	})
+	for name, pattern := range records {
+		t.Run(name+" not read", func(t *testing.T) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads a closed file")
+			}
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "close "+path, os.Chmod(path, 0))
+			}
+			err := f.engine.Queue.Cancel(t.Context(), task.ID, nil)
+			got, _ := f.engine.Queue.Get(task.ID)
+			for _, path := range paths {
+				testutil.FailErr(t, "open "+path, os.Chmod(path, 0o600))
+			}
+			if err == nil || got.Status.IsTerminal() {
+				t.Fatalf("the stop was recorded without reading the %s: %s, %v", name, got.Status, err)
+			}
+			testutil.FailErr(t, "stop again", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+		})
+		t.Run(name+" damaged", func(t *testing.T) {
+			f, task, paths := setup(t, pattern)
+			for _, path := range paths {
+				testutil.FailErr(t, "damage "+path, os.WriteFile(path, []byte("{"), 0o600))
+			}
+			testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+				t.Fatalf("the stopped worker is %s", got.Status)
+			}
+			// The view is gone, so what is left of the workspace is no workspace for a next round.
+			if present, err := workspace.BranchTreePresent(task.WorkspaceRoot); present && err == nil {
+				t.Fatal("the folder of the lost view passes for the workspace")
+			}
+		})
 	}
 }
 
@@ -623,13 +960,13 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), root)
+	published, err := workspace.PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)
 	_, recorded, ok := workspace.BranchCheckpoint(root)
-	if !handled || !ok || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
-		t.Fatalf("handled=%v recorded=%q journal=%q", handled, recorded, journal.LastPublishedCheckpointID)
+	if !ok || published != recorded || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
+		t.Fatalf("published=%q recorded=%q journal=%q", published, recorded, journal.LastPublishedCheckpointID)
 	}
 
 	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: root}))
@@ -648,7 +985,7 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.ID, task.WorkspaceRoot))
+	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot))
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}

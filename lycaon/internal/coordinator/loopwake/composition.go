@@ -85,14 +85,14 @@ func (l *LoopEngine) SetDeps(deps LoopDeps) {
 	if l == nil {
 		return
 	}
-	l.Subscriptions.setDeps(WaitSubscriptionsDeps{GetSession: deps.GetSession, HostWakeOverlayPromoteDue: deps.HostWakeOverlayPromoteDue, ProcessReport: deps.ProcessReport, ObserveProcess: deps.ObserveProcess, ProcessRunning: deps.ProcessRunning, ProcessState: deps.ProcessState, ProcessSubject: deps.ProcessSubject, ScanCycleOpen: deps.ScanCycleOpen, WorkerName: deps.WorkerName, ObserveCompletion: deps.ObserveCompletion})
+	l.Subscriptions.setDeps(WaitSubscriptionsDeps{GetSession: deps.GetSession, HostWakeOverlayPromoteDue: deps.HostWakeOverlayPromoteDue, ProcessReport: deps.ProcessReport, ObserveProcess: deps.ObserveProcess, ProcessRunning: deps.ProcessRunning, ProcessState: deps.ProcessState, ProcessSubject: deps.ProcessSubject, ScanCycleOpen: deps.ScanCycleOpen, WorkerName: deps.WorkerName, ObserveCompletion: deps.ObserveCompletion, HasMessage: deps.HasMessage})
 	l.Deliveries.setDeps(WaitDeliveriesDeps{RunWaitResume: deps.RunWaitResume, OnRecoveredWaitFailure: deps.OnRecoveredWaitFailure})
 	l.Policy.setDeps(HostWakePolicyDeps{DropPendingKicksBeforeBatchSeq: deps.DropPendingKicksBeforeBatchSeq, DropPendingKicksForBatchSeq: deps.DropPendingKicksForBatchSeq, HostWakeActionable: deps.HostWakeActionable, WorkflowSource: deps.WorkflowSource})
 	l.Facts.setDeps(SessionFactsDeps{GetSession: deps.GetSession, Limits: deps.Limits, WorkflowObligationsOpen: deps.WorkflowObligationsOpen, WorkflowSource: deps.WorkflowSource})
 	l.Cycles.setDeps(WorkerCyclesDeps{GetSession: deps.GetSession, ParentWorkerReading: deps.ParentWorkerReading})
 	l.Turns.setDeps(HostTurnsDeps{DetachDispatch: deps.DetachDispatch, HostTurnBlocked: deps.HostTurnBlocked, HostTurnBlockedStatus: deps.HostTurnBlockedStatus, RunPrompt: deps.RunPrompt})
 	l.Waits.setDeps(WaitsDeps{PublishWaitLease: deps.PublishWaitLease})
-	l.Nudges.setDeps(NudgesDeps{BoardWillForceInject: deps.BoardWillForceInject, CoordinatorFrame: deps.CoordinatorFrame, GetSession: deps.GetSession, HasQueuedKick: deps.HasQueuedKick, OnLoopQuiescent: deps.OnLoopQuiescent, OnReadRecoveryExhausted: deps.OnReadRecoveryExhausted, QueueInform: deps.QueueInform})
+	l.Nudges.setDeps(NudgesDeps{BoardWillForceInject: deps.BoardWillForceInject, CoordinatorFrame: deps.CoordinatorFrame, GetSession: deps.GetSession, HasQueuedKick: deps.HasQueuedKick, OnLoopQuiescent: deps.OnLoopQuiescent, OnStateNeedsRepair: deps.OnStateNeedsRepair, QueueInform: deps.QueueInform})
 	l.Admission.setDeps(AdmissionDeps{GetSession: deps.GetSession, IsCoordinatorSession: deps.IsCoordinatorSession, IsEscalated: deps.IsEscalated, Limits: deps.Limits})
 }
 

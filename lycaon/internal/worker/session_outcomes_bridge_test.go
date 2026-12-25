@@ -39,16 +39,16 @@ func (*outcomeCountRecorder) OnWorkerFailed(context.Context, string, error) erro
 
 type noTaskSessions struct{ *proofCountSessions }
 
-func (*noTaskSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return workeroutcomes.SummaryInput{}, false
+func (*noTaskSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+	return workeroutcomes.SummaryInput{}, false, nil
 }
 
-func (s *proofCountSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+func (s *proofCountSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: "parent-1",
 		LegID:           "",
 		DelegationID:    "",
-	}, true
+	}, true, nil
 }
 
 func (*proofCountSessions) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
@@ -266,10 +266,10 @@ type legSessions struct {
 	legID string
 }
 
-func (s *legSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+func (s *legSessions) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: "parent-1",
 		LegID:           s.legID,
 		DelegationID:    "dep-1",
-	}, true
+	}, true, nil
 }

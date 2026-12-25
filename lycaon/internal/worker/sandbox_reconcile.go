@@ -21,11 +21,6 @@ func ReconcileProjectSandboxes(
 			return nil, loadErr
 		}
 		retained := ActiveSandboxBranches(tasks)
-		for _, task := range tasks {
-			if task.EffectiveScope().IsWrite() && task.WorkspaceOverlayPath != "" && task.MergeStatus == api.WorkerMergeStatusPending {
-				retainTaskBranch(retained, task)
-			}
-		}
 		if err := RetainLanes(ctx, retained, laneRoots); err != nil {
 			return nil, err
 		}
@@ -58,27 +53,15 @@ func retainTaskBranch(retained map[string]struct{}, task api.WorkerTask) {
 }
 
 // ActiveSandboxBranches returns the branch names whose on-disk trees
-// project-open reconciliation keeps for live and pending jobs.
+// project-open reconciliation keeps: those of live jobs and of every job whose
+// changes are still to be decided on, also when it failed or was stopped.
 func ActiveSandboxBranches(tasks []api.WorkerTask) map[string]struct{} {
 	out := make(map[string]struct{})
 	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() {
-			continue
+		live := task.MergeStatus == "" && !task.Status.IsUnsuccessful()
+		if task.EffectiveScope().IsWrite() && (live || task.MergeStatus.IsInFlight()) {
+			retainTaskBranch(out, task)
 		}
-		switch task.MergeStatus {
-		case api.WorkerMergeStatusMerged,
-			api.WorkerMergeStatusOrphaned,
-			api.WorkerMergeStatusRejected,
-			api.WorkerMergeStatusAborted:
-			continue
-		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
-		}
-		switch task.Status {
-		case api.WorkerStatusFailed, api.WorkerStatusCanceled:
-			continue
-		case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusComplete, api.WorkerStatusHeld:
-		}
-		retainTaskBranch(out, task)
 	}
 	return out
 }

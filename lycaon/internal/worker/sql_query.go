@@ -2,13 +2,14 @@ package worker
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,14 +23,24 @@ func (s *SQLStore) ListBySession(ctx context.Context, projectID, sessionID strin
 	return s.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID)}, statuses...)
 }
 
+// JobScope selects jobs by every field that is set.
+type JobScope struct {
+	ProjectID, SessionID, WorkflowRunID string
+	// StopRequested selects only jobs with a recorded stop.
+	StopRequested bool
+}
+
+// ListReadable returns jobs to show or stop them, a damaged one with its readable part.
+func (s *SQLStore) ListReadable(ctx context.Context, scope JobScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return s.list(ctx, workerListScope{
+		projectID: strings.TrimSpace(scope.ProjectID), sessionID: strings.TrimSpace(scope.SessionID), workflowRunID: strings.TrimSpace(scope.WorkflowRunID),
+		cancellationRequestedOnly: scope.StopRequested, damaged: true,
+	}, statuses...)
+}
+
 // ListByWorkflowRunID returns jobs bound to a workflow run.
 func (s *SQLStore) ListByWorkflowRunID(ctx context.Context, runID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID)}, statuses...)
-}
-
-func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID), cancellationRequestedOnly: true},
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
 }
 
 // ListByWorkspacePath returns jobs sharing one workspace bucket.
@@ -37,21 +48,52 @@ func (s *SQLStore) ListByWorkspacePath(ctx context.Context, workspacePath string
 	return s.list(ctx, workerListScope{workspaceKey: enginepaths.ProjectKey(workspacePath)}, statuses...)
 }
 
-// ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
+// ListPendingOutcomes returns terminal or suspended jobs whose side effects are
+// unacknowledged. The error names each one that could not be read; the others
+// are returned with it.
 func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	ids, err := s.queries.ListPendingWorkerOutcomeIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
+	var unread unreadOutcomesError
 	for _, id := range ids {
-		task, ok := s.getTask(ctx, id)
-		if !ok {
-			return nil, fmt.Errorf("pending worker outcome %s missing", id)
+		task, ok, err := jobstate.Ended(s.readTask(ctx, id))
+		if err != nil {
+			unread = append(unread, unreadOutcome{jobID: id, cause: err})
+		} else if ok {
+			out = append(out, *task)
 		}
-		out = append(out, *task)
+	}
+	if len(unread) > 0 {
+		return out, unread
 	}
 	return out, nil
+}
+
+// unreadOutcomesError names the jobs whose outcome is pending and could not be read.
+type unreadOutcomesError []unreadOutcome
+
+type unreadOutcome struct {
+	jobID string
+	cause error
+}
+
+func (o unreadOutcome) Error() string {
+	return "pending worker outcome " + o.jobID + " could not be read: " + o.cause.Error()
+}
+
+func (o unreadOutcome) Unwrap() error { return o.cause }
+
+func (e unreadOutcomesError) Error() string { return errors.Join(e.Unwrap()...).Error() }
+
+func (e unreadOutcomesError) Unwrap() []error {
+	causes := make([]error, 0, len(e))
+	for _, outcome := range e {
+		causes = append(causes, outcome)
+	}
+	return causes
 }
 
 // MarkOutcomeDelivered acknowledges all post-terminal side effects for a job.
@@ -65,6 +107,8 @@ func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 type workerListScope struct {
 	projectID, sessionID, workflowRunID, workspaceKey string
 	cancellationRequestedOnly                         bool
+	// damaged lists the readable part of a job that is damaged, for showing and stopping it.
+	damaged bool
 }
 
 func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -102,6 +146,9 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 			continue
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)
+		if scope.damaged {
+			task, err = jobstate.Readable(task, err)
+		}
 		if err != nil {
 			return nil, err
 		}

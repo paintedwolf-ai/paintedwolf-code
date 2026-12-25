@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,7 +107,7 @@ func (s *Bootstrap) sessionBootstrapWorkersAndCheckpoints(
 ) ([]wire.WorkerTask, []wire.CheckpointEvent, error) {
 	workers := []wire.WorkerTask{}
 	if s.Workers != nil {
-		listed, err := s.Workers.ListBySession(ctx, projectID, sessionID)
+		listed, err := s.Workers.ListReadable(ctx, worker.JobScope{ProjectID: projectID, SessionID: sessionID})
 		if err != nil {
 			return nil, nil, err
 		}

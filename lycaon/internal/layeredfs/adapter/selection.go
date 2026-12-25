@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,12 +16,12 @@ import (
 // Selection narrows the workspace and never confers authority. TaskPathHints are never used here.
 func ValidateWorkspaceSelection(grants []RootGrant, sel WorkspaceSelection) ([]RootGrant, error) {
 	if len(grants) == 0 {
-		return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: "at least one attached RootGrant is required"}
+		return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: "at least one attached RootGrant is required", Cause: ErrRefused}
 	}
 	byID := make(map[string]RootGrant, len(grants))
 	for _, g := range grants {
 		if g.RootID == "" || g.SourcePath == "" {
-			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: "grant must have non-empty RootID and SourcePath"}
+			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: "grant must have non-empty RootID and SourcePath", Cause: ErrRefused}
 		}
 		byID[g.RootID] = g
 	}
@@ -51,7 +52,7 @@ func ValidateWorkspaceSelection(grants []RootGrant, sel WorkspaceSelection) ([]R
 func resolveSelectedRootIDs(grants []RootGrant, byID map[string]RootGrant, sel WorkspaceSelection) ([]string, error) {
 	for subRootID := range sel.Subroots {
 		if _, ok := byID[subRootID]; !ok {
-			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: fmt.Sprintf("subroot requested for unauthorized root %q", subRootID)}
+			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: fmt.Sprintf("subroot requested for unauthorized root %q", subRootID), Cause: ErrRefused}
 		}
 	}
 	if len(sel.RootIDs) == 0 {
@@ -66,7 +67,7 @@ func resolveSelectedRootIDs(grants []RootGrant, byID map[string]RootGrant, sel W
 	ids := make([]string, 0, len(sel.RootIDs))
 	for _, id := range sel.RootIDs {
 		if _, ok := byID[id]; !ok {
-			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: fmt.Sprintf("selected root %q is not in attached RootGrants", id)}
+			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonUnauthorizedRoot, Diagnostic: fmt.Sprintf("selected root %q is not in attached RootGrants", id), Cause: ErrRefused}
 		}
 		if !seen[id] {
 			seen[id] = true
@@ -75,7 +76,7 @@ func resolveSelectedRootIDs(grants []RootGrant, byID map[string]RootGrant, sel W
 	}
 	for subRootID := range sel.Subroots {
 		if !seen[subRootID] {
-			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q specified for unselected root", subRootID)}
+			return nil, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q specified for unselected root", subRootID), Cause: ErrRefused}
 		}
 	}
 	return ids, nil
@@ -100,11 +101,14 @@ func narrowGrantSubroot(g RootGrant, reqSubroot string) (RootGrant, error) {
 		targetPath := filepath.Join(baseSource, filepath.FromSlash(combinedSub))
 		relCheck, relErr := filepath.Rel(baseSource, targetPath)
 		if relErr != nil || strings.HasPrefix(relCheck, "..") {
-			return RootGrant{}, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q escapes grant root %q", reqSubroot, g.RootID)}
+			return RootGrant{}, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q escapes grant root %q", reqSubroot, g.RootID), Cause: ErrRefused}
 		}
 		st, err := os.Lstat(targetPath)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return RootGrant{}, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: err.Error(), Cause: err}
+		}
 		if err != nil || !st.IsDir() {
-			return RootGrant{}, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q in root %q is not an accessible directory", combinedSub, g.RootID)}
+			return RootGrant{}, &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q in root %q is not an accessible directory", combinedSub, g.RootID), Cause: ErrRefused}
 		}
 		g.SourcePath = targetPath
 		g.Subroot = combinedSub
@@ -122,11 +126,11 @@ func cleanSubrootRel(sub string) string {
 
 func validateRelativeSubroot(sub string) (string, error) {
 	if filepath.IsAbs(sub) || strings.HasPrefix(sub, "/") || strings.HasPrefix(sub, "\\") {
-		return "", &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q must be relative", sub)}
+		return "", &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q must be relative", sub), Cause: ErrRefused}
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(sub))
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
-		return "", &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q escapes grant boundary", sub)}
+		return "", &AdapterError{Op: "validate_selection", ReasonCode: ReasonInvalidSelection, Diagnostic: fmt.Sprintf("subroot %q escapes grant boundary", sub), Cause: ErrRefused}
 	}
 	if cleaned == "." {
 		return "", nil
@@ -219,11 +223,11 @@ type Choice struct {
 func (s *Selector) Choose(ctx context.Context, req ChooseRequest) (Choice, error) {
 	if req.KeepMounted {
 		if primary := s.primaryForOS(); primary != nil {
-			reason, probe, err := s.probeMount(ctx, primary, req.Probe)
-			if err == nil && reason == ReasonNone {
+			probe, err := s.probeMount(ctx, primary, req.Probe)
+			if err == nil {
 				return Choice{Adapter: primary, Probe: probe, Facts: SelectionFacts{Provider: primary.ID(), Reason: SelectionKeptMounted}}, nil
 			}
-			slog.InfoContext(ctx, "mounted worker cannot keep its mount", "adapter_id", primary.ID(), "reason", reason, "diagnostic", probe.Diagnostic, "error", err)
+			slog.InfoContext(ctx, "mounted worker cannot keep its mount", "adapter_id", primary.ID(), "reason", probe.ReasonCode, "diagnostic", probe.Diagnostic, "error", err)
 		}
 	}
 	roots, anyCopyOnly, err := classifyRootClones(ctx, req)
@@ -251,25 +255,22 @@ func (s *Selector) Choose(ctx context.Context, req ChooseRequest) (Choice, error
 	}
 
 	primary := s.primaryForOS()
-	mountReason, probe, err := s.probeMount(ctx, primary, req.Probe)
-	if err != nil {
-		return Choice{Probe: probe, Facts: facts}, err
-	}
-	if mountReason == ReasonNone {
+	probe, err := s.probeMount(ctx, primary, req.Probe)
+	if err == nil {
 		facts.Provider, facts.Reason = primary.ID(), SelectionOverBudgetMounted
 		return Choice{Adapter: primary, Probe: probe, Facts: facts}, nil
 	}
 
-	facts.MountUnavailable = mountReason
-	adapterID := probe.AdapterID
-	if primary != nil {
-		adapterID = primary.ID()
+	if cause := ctx.Err(); cause != nil {
+		return Choice{Probe: probe, Facts: facts}, cause
 	}
+	facts.MountUnavailable = probe.ReasonCode
 	return Choice{Probe: probe, Facts: facts}, &AdapterError{
-		AdapterID:  adapterID,
+		AdapterID:  probe.AdapterID,
 		Op:         "choose",
-		ReasonCode: mountReason,
-		Diagnostic: fmt.Sprintf("workspace exceeds preparation limit (%d) and mounted provider is unavailable (%s): %s; narrow the roots or subroots, or restore mount capability", fact.Limit, mountReason, probe.Diagnostic),
+		ReasonCode: probe.ReasonCode,
+		Cause:      err,
+		Diagnostic: fmt.Sprintf("workspace exceeds preparation limit (%d) and mounted provider is unavailable (%s): %s; narrow the roots or subroots, or restore mount capability", fact.Limit, probe.ReasonCode, probe.Diagnostic),
 	}
 }
 
@@ -313,20 +314,17 @@ func (s *Selector) budgetFact(anyCopyOnly bool) BudgetFact {
 	return s.BudgetFor(class)
 }
 
-// probeMount reports ReasonNone for a usable mount or a lasting reason for an unusable one. A
-// transient failure retries once, and what remains comes back as an error rather than a reason.
-func (s *Selector) probeMount(ctx context.Context, primary Adapter, cfg ProbeConfig) (ReasonCode, ProbeResult, error) {
+// probeMount reports whether primary's mount works. A transient failure is tried once more. The error
+// says whether the mount is refused or only failed.
+func (s *Selector) probeMount(ctx context.Context, primary Adapter, cfg ProbeConfig) (ProbeResult, error) {
 	if primary == nil {
-		return ReasonUnsupportedPlatform, ProbeResult{
-			AdapterID: AdapterEagerCopy, ReasonCode: ReasonUnsupportedPlatform,
-			Diagnostic: fmt.Sprintf("no mounted adapter for OS %q", s.TargetOS),
-		}, nil
+		diagnostic := fmt.Sprintf("no mounted adapter for OS %q", s.TargetOS)
+		return ProbeResult{AdapterID: AdapterEagerCopy, ReasonCode: ReasonUnsupportedPlatform, Diagnostic: diagnostic},
+			&AdapterError{AdapterID: AdapterEagerCopy, Op: "probe", ReasonCode: ReasonUnsupportedPlatform, Diagnostic: diagnostic, Cause: ErrRefused}
 	}
 	if s.RequireConfinement {
-		if diag := s.confinementGap(ctx, cfg); diag != "" {
-			return ReasonConfinementUnavailable, ProbeResult{
-				AdapterID: primary.ID(), ReasonCode: ReasonConfinementUnavailable, Diagnostic: diag,
-			}, nil
+		if err := s.confinementGap(ctx, cfg); err != nil {
+			return ProbeResult{AdapterID: primary.ID(), ReasonCode: ReasonConfinementUnavailable, Diagnostic: err.Error()}, err
 		}
 	}
 	res, err := primary.Probe(ctx, cfg)
@@ -337,42 +335,38 @@ func (s *Selector) probeMount(ctx context.Context, primary Adapter, cfg ProbeCon
 	}
 	res.Attempts = attempts
 	if err == nil && res.Supported {
-		return ReasonNone, res, nil
+		return res, nil
 	}
 	if cause := ctx.Err(); cause != nil {
-		return ReasonContextCanceled, res, cause
+		return res, cause
 	}
-	reason := res.ReasonCode
-	if reason == ReasonNone {
+	if res.ReasonCode == ReasonNone {
 		var aErr *AdapterError
 		if errors.As(err, &aErr) {
-			reason = aErr.ReasonCode
+			res.ReasonCode = aErr.ReasonCode
 		}
 	}
-	res.ReasonCode, res.Supported = reason, false
-	if IsLastingMountReason(reason) {
-		return reason, res, nil
+	res.Supported = false
+	if err == nil {
+		err = &AdapterError{AdapterID: primary.ID(), Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
 	}
-	return reason, res, &AdapterError{
-		AdapterID: primary.ID(), Op: "probe", ReasonCode: ReasonTransientStartupFailure, Cause: err,
-		Diagnostic: fmt.Sprintf("mount probe failed without a lasting reason (%s), so no large copy starts: %s", reason, res.Diagnostic),
-	}
+	return res, err
 }
 
-func (s *Selector) confinementGap(ctx context.Context, probeCfg ProbeConfig) string {
+func (s *Selector) confinementGap(ctx context.Context, probeCfg ProbeConfig) error {
 	if s.Confinement == nil {
-		return "no confinement enforcement is available, so a mounted view cannot deny direct backing access"
+		return &AdapterError{
+			Op: "probe", ReasonCode: ReasonConfinementUnavailable, Cause: ErrRefused,
+			Diagnostic: "no confinement enforcement is available, so a mounted view cannot deny direct backing access",
+		}
 	}
-	if err := s.Confinement.Available(ctx, probeCfg); err != nil {
-		return err.Error()
-	}
-	return ""
+	return s.Confinement.Available(ctx, probeCfg)
 }
 
 // VerifyViewConfinement proves enforcement for view, refusing when none is configured.
 func (s *Selector) VerifyViewConfinement(ctx context.Context, view *PreparedView) error {
 	if s.Confinement == nil {
-		return &AdapterError{Op: "verify_confinement", ReasonCode: ReasonConfinementUnavailable, Diagnostic: "no confinement enforcement is configured"}
+		return &AdapterError{Op: "verify_confinement", ReasonCode: ReasonConfinementUnavailable, Diagnostic: "no confinement enforcement is configured", Cause: ErrRefused}
 	}
 	return s.Confinement.VerifyView(ctx, view)
 }

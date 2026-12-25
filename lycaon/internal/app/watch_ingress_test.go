@@ -146,7 +146,10 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 			}
 			continue
 		}
-		if ok || scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow) {
+		testutil.FailErr(t, "tell of scan status "+string(status), scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow))
+		view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
+		testutil.FailErr(t, "inspect the scan watch", err)
+		if ok || view.LatestMatch != nil {
 			t.Fatalf("scan status %q produced completion evidence", status)
 		}
 	}
@@ -220,7 +223,7 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	overlay := probe.register(t, awaitstore.Condition{Kind: "overlay_promote_pending"}, watch.Authority{})
 	_, err = built.DB.ExecContext(ctx, `UPDATE worker_jobs
 		SET status = 'complete', merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
-		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
+		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/project/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
 	built.Sessions.Manager.Coordinator.Workers.Terminal(ctx, probe.owner.SessionID, job)

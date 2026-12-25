@@ -62,16 +62,22 @@ func (l *Waits) loopDeps() WaitsDeps {
 // result.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, false)
-	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted)
+	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted, true)
 }
 func (l *Waits) StopSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, true)
-	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped)
+	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped, true)
 }
+
+// RewindSleep drops the waits a rewind removed from the chat. Their calls are
+// gone, so no turn receives a result of theirs; the rewind itself ended them in
+// the store.
 func (l *Waits) RewindSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, false)
-	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound)
+	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound, false)
+	l.Deliveries.forgetEndedWaits(sessionID)
 }
+
 func (l *Waits) setExplicitlyStopped(sessionID string, stopped bool) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -81,12 +87,12 @@ func (l *Waits) setExplicitlyStopped(sessionID string, stopped bool) {
 	st.explicitlyStopped = stopped
 	st.mu.Unlock()
 }
-func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason) {
+func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason, deliver bool) {
 	if cr := l.cacheRefreshManager(); cr != nil {
 		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
-	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
-	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
+	l.Subscriptions.interruptParkedProgram(ctx, sessionID, deliver)
+	l.Subscriptions.retireWaits(ctx, sessionID, "interrupted", cause)
 	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
 	l.breakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
@@ -112,7 +118,7 @@ func (l *Waits) parkForActiveHoldWithMeta(ctx context.Context, sessionID string,
 		return true
 	}
 	maxSleep := l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
 		l.enterSleep(ctx, sessionID, sleepArm{
 			until:    maxSleep,
@@ -479,7 +485,7 @@ func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 	if sessionID == "" || !l.Facts.sessionHostObligationHeld(ctx, sessionID) {
 		return
 	}
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	l.enterSleep(ctx, sessionID, sleepArm{
 		until:    l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
 		reason:   l.Facts.hostObligationParkReason(ctx, sessionID),
