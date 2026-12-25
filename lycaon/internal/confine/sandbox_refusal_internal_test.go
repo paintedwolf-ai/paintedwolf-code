@@ -213,6 +213,8 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"file-write-create", "/proc/12/coredump_filter", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/12", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner", RecoverNone, "", ""},
+		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_xcodebuild_8xOL3i", RecoverNone, "", ""},
+		{"file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", RecoverWriteRoot, "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_other_8xOL3i", ""},
 		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12/mem", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/escape/file", RecoverWriteRoot, "/tmp/hsperfdata_runner/escape/file", ""},
 		{"file-write-create", "/tmp/pw-temp-location-1", RecoverWriteRoot, "/tmp/pw-temp-location-1", ""},

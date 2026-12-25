@@ -338,14 +338,15 @@ func routeControlPlaneFileRefusal(r SandboxRefusal, access FilesystemAccess) San
 
 // isBenignRuntimeProbe identifies opportunistic OS and runtime startup probes
 // (system resolver/NSS sockets, Git's fsmonitor daemon, Linux /proc/<pid>/coredump_filter
-// tuning, and HotSpot's /tmp/hsperfdata_<user>/<pid> perf-data file) that the
+// tuning, HotSpot's /tmp/hsperfdata_<user>/<pid> perf-data file, and the folder
+// Xcode's tool lookup makes in the user's shared temporary folder) that the
 // confinement boundary keeps refusing and that programs ignore when refused.
 func isBenignRuntimeProbe(operation, target string) bool {
 	if operation == "network-outbound" {
 		return isBenignSocketProbe(target)
 	}
 	if operation == fileWriteCreateOperation {
-		return isProcCoredumpFilter(target) || isJVMPerfDataPath(target)
+		return isProcCoredumpFilter(target) || isJVMPerfDataPath(target) || isXcodeLookupScratch(target)
 	}
 	return false
 }
@@ -383,6 +384,14 @@ func isJVMPerfDataPath(target string) bool {
 		return true
 	}
 	return isASCIIDigits(pid)
+}
+
+// isXcodeLookupScratch identifies the folder xcodebuild makes when a developer
+// tool such as git is first looked up; the lookup succeeds without it.
+func isXcodeLookupScratch(target string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(target, "/private"), "/var/folders/")
+	parts := strings.Split(rest, "/")
+	return ok && len(parts) == 5 && parts[2] == "T" && parts[3] == "TemporaryItems" && strings.HasPrefix(parts[4], "NSIRD_xcodebuild_")
 }
 
 func isASCIIDigits(s string) bool {
