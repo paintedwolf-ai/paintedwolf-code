@@ -364,9 +364,9 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 			}
 			work := r.Work()
 			wantPaused := reason == workerstate.HeldByPause
-			wantHeld := 0
+			wantQueued := 0
 			if !wantPaused {
-				wantHeld = 1
+				wantQueued = 1
 			}
 			var gotPaused bool
 			for _, w := range r.Workers {
@@ -374,7 +374,7 @@ func TestParentReadingPrerequisitesAndDeliveryExclusion(t *testing.T) {
 					gotPaused = w.Reason == workerstate.ReasonRunPaused
 				}
 			}
-			if work.OutstandingCount != 1 || work.HeldOnPrerequisiteCount != wantHeld || gotPaused != wantPaused {
+			if work.OutstandingCount != 1 || work.HeldOnPrerequisiteCount != 0 || work.QueuedCount != wantQueued || gotPaused != wantPaused {
 				t.Errorf("held for %s: work = %+v gotPaused = %t wantPaused = %t", reason, work, gotPaused, wantPaused)
 			}
 		}
