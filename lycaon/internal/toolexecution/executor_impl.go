@@ -109,6 +109,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		return "", err
 	}
 	canonicalArgs := args
+	tc.Effects.LeftOut = &tools.LeftOutRecord{}
 	ctx, executionArgs, err := e.prepareOwnerDispatch(ctx, qualifiedName, profileID, canonicalArgs, &tc, nil)
 	if err != nil {
 		return "", err
@@ -116,6 +117,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	var terminalStop *toolrejection.ToolReject
 	tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
 	out, err = e.Metadata.registry.Run(ctx, qualifiedName, executionArgs, tc)
+	tc.Effects.LeftOut.State(tc.Effects.Out)
 	if err == nil && terminalStop != nil {
 		err = terminalStop
 	}
@@ -374,7 +376,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	if err != nil {
 		return "", err
 	}
-	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(tool, args, tc)
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = e.Boundary.fileChangeReviews(tool, args, tc)
 	tc.Invocation.EntryTool = tool
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)

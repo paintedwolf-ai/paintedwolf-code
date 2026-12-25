@@ -4,6 +4,8 @@ package toolcontract
 // is absent on the wire; an empty group records that direction explicitly.
 type CommandPaths struct {
 	Reads, Writes []string
+	// Inputs are read whole, whatever the command does with its operands.
+	Inputs []string
 }
 
 // Put records only the directions the producer supplied.
@@ -14,6 +16,9 @@ func (p CommandPaths) Put(args map[string]any) {
 	}
 	if p.Writes != nil {
 		groups["write"] = pathValues(p.Writes)
+	}
+	if p.Inputs != nil {
+		groups["input"] = pathValues(p.Inputs)
 	}
 	args["path_targets"] = groups
 }
@@ -39,7 +44,9 @@ func commandPathLists(args map[string]any) (reads, writes []any, present bool) {
 // whether the projection was supplied, including an empty or malformed one.
 func CommandPathsFrom(args map[string]any) (CommandPaths, bool) {
 	reads, writes, present := commandPathLists(args)
-	return CommandPaths{Reads: pathStrings(reads), Writes: pathStrings(writes)}, present
+	groups, _ := args["path_targets"].(map[string]any)
+	inputs, _ := groups["input"].([]any)
+	return CommandPaths{Reads: pathStrings(reads), Writes: pathStrings(writes), Inputs: pathStrings(inputs)}, present
 }
 
 func pathStrings(values []any) []string {

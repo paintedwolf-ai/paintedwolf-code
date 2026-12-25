@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/approvalregistry"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"gopkg.in/yaml.v3"
 )
@@ -17,13 +18,15 @@ type Config struct {
 
 // ExplanationEntry is one reviewed approval explanation template set.
 type ExplanationEntry struct {
-	Tool        string          `yaml:"tool,omitempty"`
-	TierHint    string          `yaml:"tier_hint,omitempty"`
-	WhatChanges string          `yaml:"what_changes,omitempty"`
-	WhoAffected string          `yaml:"who_affected,omitempty"`
-	IfWrong     string          `yaml:"if_wrong,omitempty"`
-	AllowLine   string          `yaml:"allow_line,omitempty"`
-	Scenarios   []ScenarioEntry `yaml:"scenarios,omitempty"`
+	Tool        string `yaml:"tool,omitempty"`
+	TierHint    string `yaml:"tier_hint,omitempty"`
+	WhatChanges string `yaml:"what_changes,omitempty"`
+	WhoAffected string `yaml:"who_affected,omitempty"`
+	IfWrong     string `yaml:"if_wrong,omitempty"`
+	AllowLine   string `yaml:"allow_line,omitempty"`
+	// ProgramRead words an answer that a program's later commands share.
+	ProgramRead *hitl.OptionCopy `yaml:"program_read,omitempty"`
+	Scenarios   []ScenarioEntry  `yaml:"scenarios,omitempty"`
 }
 
 // ScenarioEntry is a parametrized contract-test render sample.
@@ -42,8 +45,10 @@ type ExplanationCopy struct {
 
 // ExplanationResult is ExplainAction output including fallback metadata.
 type ExplanationResult struct {
-	Key          string
-	Copy         ExplanationCopy
+	Key  string
+	Copy ExplanationCopy
+	// ProgramRead words an answer about reading alone.
+	ProgramRead  *hitl.OptionCopy
 	UsedFallback bool
 }
 
@@ -93,6 +98,9 @@ func validateEntry(key string, entry ExplanationEntry) error {
 	}
 	if strings.TrimSpace(entry.AllowLine) == "" {
 		return fmt.Errorf("%s: allow_line required", key)
+	}
+	if entry.ProgramRead != nil && !entry.ProgramRead.Complete() {
+		return fmt.Errorf("%s: program_read requires coverage, expires_when and reask_when", key)
 	}
 	if len(entry.Scenarios) == 0 {
 		return fmt.Errorf("%s: scenarios required (>=1)", key)

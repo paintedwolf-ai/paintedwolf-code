@@ -11,6 +11,7 @@ type BoundOperation struct {
 	mode        string
 	effects     CommandEffects
 	publication PublicationKind
+	namesOnly   bool
 }
 
 func BindOperation(definition OperationDefinition, invocation OperationInvocation, command, mode string, child *CommandEffects) (BoundOperation, error) {
@@ -37,7 +38,7 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 						effects &^= commandEffectBit(CommandReadOnly)
 					}
 				}
-				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects}, nil
+				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects, namesOnly: requirement.NamesOnly() && !requirement.DispatchesChild()}, nil
 			}
 		}
 	}
@@ -79,6 +80,29 @@ func (b BoundOperation) Invocation() OperationInvocation { return b.invocation }
 func (b BoundOperation) Command() string                 { return b.command }
 func (b BoundOperation) Mode() string                    { return b.mode }
 func (b BoundOperation) Effects() CommandEffects         { return b.effects }
+
+// OnlyReads reports an operation that changes nothing, starts no program outside
+// the host and sends nothing.
+func (b BoundOperation) OnlyReads() bool { return b.effects == commandEffectBit(CommandReadOnly) }
+
+// Sends reports an operation that may send what it reads.
+func (b BoundOperation) Sends() bool { return b.effects&commandEffectBit(CommandNetworkEgress) != 0 }
+
+// NamesOnly reports whether the operation shows files without their content.
+func (b BoundOperation) NamesOnly() bool { return b.namesOnly }
+
+// WithChildren is the operation once it is known whether a child it runs may
+// read what a file holds.
+func (b BoundOperation) WithChildren(readContent bool) BoundOperation {
+	b.namesOnly = false
+	for _, spec := range b.definition.ReadOnlyFacts().Commands {
+		if spec.Name == b.command && !readContent {
+			requirement, _ := spec.Effect(b.mode)
+			b.namesOnly = requirement.NamesOnly()
+		}
+	}
+	return b
+}
 
 // PublicationKind identifies host preparation and syntax redirects independently
 // of lexical utility commands. These are reached write-owner bindings.

@@ -1067,6 +1067,18 @@ host_facts:
    type: int
    observation: Inputs a completed multi-file grep searched, stopped ones included.
    diagnostic: true
+ - name: paintedwolf.copy_lacks_files
+   type: bool
+   observation: True when a copy or an archive was made without the files that were left out.
+   diagnostic: true
+ - name: paintedwolf.left_out_count
+   type: int
+   observation: Files and folders a walk left out because reading each takes an answer of its own.
+   diagnostic: true
+ - name: paintedwolf.left_out_locations
+   type: list<string>
+   observation: Titles of the sensitive locations that what a walk left out belongs to.
+   diagnostic: true
  - name: paintedwolf.grep_matched_files
    type: int
    observation: Inputs with at least one selected line.

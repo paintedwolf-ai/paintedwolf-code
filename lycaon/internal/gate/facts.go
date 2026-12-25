@@ -95,6 +95,15 @@ type Match struct {
 	External      bool
 	Local         bool
 	Unrecoverable bool
+	// Files are the files the rule matched on. A rule that holds whatever the
+	// action's files are has none.
+	Files []RuleFile
+}
+
+// RuleFile is a file an approval or detection rule matched, at its physical path.
+type RuleFile struct {
+	Path string
+	Mode FileMode
 }
 
 // SecretSource records the observed provenance of matched bytes.
@@ -185,12 +194,14 @@ type FileTarget struct {
 	Sensitive bool
 	// ProtectedSubject asks even inside attached roots.
 	ProtectedSubject bool
+	// OnlyHolds reports that the sensitive place lies below the path. A command
+	// that reads it is asked about apart.
+	OnlyHolds bool
 	// CatalogID and CatalogTitle name the entry that matched, for citation.
 	CatalogID    string
 	CatalogTitle string
-	// OtherTargetCount is how many further crossings a batch action names beyond
-	// this worst one. Card disclosure only; the verdict ignores it.
-	OtherTargetCount int
+	// Others are the further crossings of the action, beyond this worst one.
+	Others []FileTarget
 	// ResolvedPath is the canonical absolute spelling the host resolved the
 	// target to, when it resolved one. Card disclosure only; grants and verdicts
 	// keep matching on Path.
@@ -220,6 +231,13 @@ type UserRule struct {
 	Pattern  string
 	// Subject is what the pattern matched on this action, for citation.
 	Subject string
+	// Files are the files a path rule matched.
+	Files []RuleFile
+	// Changes are the files the action changes, named for the person under a
+	// rule that is not about files.
+	Changes []RuleFile
+	// Others are the further rules that ask about this action.
+	Others []UserRule
 }
 
 // ApprovalRequest describes a validated, finite set of future actions.
@@ -286,7 +304,8 @@ type Facts struct {
 	// FileLeased records granted-path coverage for every filesystem boundary crossing.
 	FileLeased bool
 
-	Detection       *Match
+	// Detections are every rule that matched, most severe first.
+	Detections      []Match
 	Payload         *SecretHit
 	Destination     *Endpoint
 	File            *FileTarget

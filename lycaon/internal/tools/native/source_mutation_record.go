@@ -66,6 +66,10 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, effectErr error) error {
 	if effectErr == nil && !mutation.IsDir && !mutation.IsLink && mutation.Op != api.SourceChangeOpDelete {
 		tctx.RecordModelAuthoredCredentials(ctx, mutation.AbsPath, mutation.After)
+		tools.RecordOwnRevision(ctx, mutation.AbsPath, mutation.AfterSHA256)
+		if mutation.FromAbsPath == "" {
+			tctx.Files.ProgramReads.Rewritten(mutation.AbsPath)
+		}
 	}
 	if effectErr == nil {
 		activityID := tctx.Identity.ToolCallID

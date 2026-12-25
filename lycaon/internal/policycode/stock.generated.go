@@ -204,6 +204,7 @@ var stock = map[string]Code{
 	"FETCH_URL_MODE_INVALID":                           {"FETCH_URL_MODE_INVALID", api.ToolResultUiVisibilityBenign},
 	"FETCH_URL_SECRET_WITHHELD":                        {"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign},
 	"FETCH_URL_TYPE_UNSUPPORTED":                       {"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
+	"FILES_LEFT_OUT":                                   {"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign},
 	"FILE_CHANGE_APPROVAL_UNAVAILABLE":                 {"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"FINDING_UNGROUNDED":                               {"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign},
 	"FIND_INVALID_TYPE":                                {"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign},

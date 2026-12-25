@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -56,8 +57,8 @@ func TestDeclaredFileTargetDisclosesBatchWorstCase(t *testing.T) {
 	if got := citedValue(res.Decision.Cited, "file.path"); got != protectedFile {
 		t.Fatalf("card discloses %q, want the protected target %q", got, protectedFile)
 	}
-	if got := citedValue(res.Decision.Cited, "file.other_count"); got != "1" {
-		t.Fatalf("file.other_count = %q, want 1 (the ordinary outside-roots crossing)", got)
+	if !slices.ContainsFunc(res.Decision.Cited, func(f gate.Fact) bool { return f.Key == "file.path" && f.Value == outsideRootsFile }) {
+		t.Fatalf("the approval does not name %q: %+v", outsideRootsFile, res.Decision.Cited)
 	}
 }
 

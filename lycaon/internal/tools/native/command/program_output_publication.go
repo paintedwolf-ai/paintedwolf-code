@@ -109,8 +109,10 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 				}}, nil
 			},
 		}
+		tc := d.run.tc
+		tc.Files.ApprovedFileAccess, tc.Files.OutputApproval = target.Approved, target.Approval
 		marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
-		result, err := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
+		result, err := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, tc)
 		d.noteOutputRefusal(bound, err)
 		finalErr = errors.Join(err, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode, AcceptedRevision: published.AcceptedRevision, PublishedRevision: published.PublishedRevision, Conflict: revisionConflict(err)}))
 	}

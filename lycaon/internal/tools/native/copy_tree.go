@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -52,6 +53,10 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	defer func() { _ = root.Close() }()
 	base := source.EffectLocation().Rel
 	files, bytes := used.Files, used.Bytes
+	var leave func(string, bool) bool
+	if !in.Moves {
+		leave = leftOutOfCopy(sandbox.LeftOutFilesFrom(ctx), source.Abs)
+	}
 	inspect := func(rel string, info os.FileInfo) error {
 		if info.IsDir() {
 			toResolved, err := assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.To, rel), tc.ProfileID())
@@ -105,7 +110,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		bytes += observed.Size()
 		return copyTreeWithinCaps(files, bytes, caps, filepath.ToSlash(pair.From))
 	}
-	if err := walkMutationTree(ctx, root, base, ".", inspect, nil, memory); err != nil {
+	if err := walkMutationTree(ctx, root, base, ".", leave, inspect, nil, memory); err != nil {
 		return err
 	}
 	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), 0o755)
@@ -171,9 +176,21 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		}
 		return preserveMetadata(ctx, tc, filepath.Join(pair.From, rel), resolvedMutationTarget(target))
 	}
-	err = walkMutationTree(ctx, root, base, ".", copyEntry, finishDir, memory)
+	err = walkMutationTree(ctx, root, base, ".", leave, copyEntry, finishDir, memory)
 	err = errors.Join(err, page.Flush())
 	return err
+}
+
+// leftOutOfCopy judges an entry of source by its place and a link also by the
+// file it points at, which is what the copy reads.
+func leftOutOfCopy(files sandbox.LeftOutFiles, source string) func(string, bool) bool {
+	if files == nil {
+		return nil
+	}
+	return func(rel string, link bool) bool {
+		path := filepath.Join(source, rel)
+		return files.Leave(path) || link && files.Leave(fspath.CanonicalPath(path))
+	}
 }
 
 func copyTreeWithinCaps(files, bytes int64, caps RecursiveCaps, path string) error {
