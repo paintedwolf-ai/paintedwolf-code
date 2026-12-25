@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -51,24 +50,6 @@ type editorFixture struct {
 	root       string
 	sessions   *sessionstore.Repositories
 	owner      people.Person
-	promotions *promotionLog
-}
-
-type promotionLog struct {
-	mu       sync.Mutex
-	projects []string
-}
-
-func (l *promotionLog) record(_ context.Context, projectID string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.projects = append(l.projects, projectID)
-}
-
-func (l *promotionLog) count() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.projects)
 }
 
 type fixtureOption func(*apitestdeps.Deps)
@@ -97,7 +78,6 @@ func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 	deps.ManagedSecrets = secretcap.NewWithStore(deps.Database, values, matcher.Remember)
 	apitestdeps.Fill(t, &deps)
 
-	promotions := &promotionLog{}
 	background := &taskgroup.Group{}
 	h := New(&httpio.Responder{Logger: slog.New(slog.DiscardHandler)}, background, Dependencies{
 		EditorClients:   editordoc.NewClientLiveness(editordoc.PresenceGrace, commandprogram.SystemClock(), nil),
@@ -110,7 +90,6 @@ func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 		SecretSpans:     secretspan.New(matcher),
 		SessionStore:    deps.Store.Sessions,
 		SourceLedger:    deps.SourceLedger,
-		TryRunPromotion: promotions.record,
 	})
 	t.Cleanup(func() {
 		background.Stop()
@@ -129,7 +108,7 @@ func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 	testutil.FailErr(t, "read host owner", err)
 	return &editorFixture{
 		h: h, router: editorRouter(h), background: background, project: p, root: root,
-		sessions: deps.Store, owner: owner, promotions: promotions,
+		sessions: deps.Store, owner: owner,
 	}
 }
 

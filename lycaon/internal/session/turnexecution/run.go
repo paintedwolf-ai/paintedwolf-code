@@ -38,11 +38,15 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
-	releaseRuntime, err := m.Execution.BeginProject(sess.ProjectID)
+	releaseRuntime, err := m.Execution.BeginProject(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseRuntime()
+	// The project may have moved to another folder while the turn waited for it.
+	if sess, err = m.sessionStore.Get(ctx, id); err != nil {
+		return nil, err
+	}
 	if m.llmSvc != nil && m.llmSvc.Policy != nil {
 		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(m.Workspace.SettingsRoots(ctx, sess))
 		if policyErr != nil {

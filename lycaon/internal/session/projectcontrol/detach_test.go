@@ -85,8 +85,8 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	}
 }
 
-// Every kind of dependent keeps the folder, is named in the refusal, survives the
-// merge over the roots, and has a name for a save that waits for it.
+// Every kind of dependent keeps the folder, is named in the refusal and survives the
+// merge over the roots.
 func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 	kinds := reflect.TypeFor[RootDependents]()
 	for i := range kinds.NumField() {
@@ -97,9 +97,6 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 			list.Set(reflect.MakeSlice(field.Type, 1, 1))
 			if !deps.HasAny() {
 				t.Error("it does not count as a dependent")
-			}
-			if got := deps.waitsFor(); got == project.PromotionWaitNone {
-				t.Error("a save does not wait for it")
 			}
 			if got := reflect.ValueOf(deps.Details()[field.Tag.Get("json")]); !got.IsValid() || got.Len() != 1 {
 				t.Error("the refusal does not name it")

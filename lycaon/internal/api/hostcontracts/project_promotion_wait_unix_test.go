@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -23,6 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -78,13 +81,13 @@ type busyProject struct {
 	destination string
 }
 
-func newBusyProject(t *testing.T) *busyProject {
+func newBusyProject(t *testing.T, opts ...contractfixture.TestDeps) *busyProject {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	b := &busyProject{T: t, work: &projectWork{}, settled: make(chan struct{}, 1), destination: t.TempDir()}
-	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t, append(opts, func(deps *hostapi.Dependencies) {
 		b.store = deps.Core.Store.DB()
-	})
+	})...)
 	b.srv = srv
 	b.host = srv.Admin.Project.Promotion.Sessions
 	host := b.host
@@ -245,6 +248,16 @@ var projectUses = []projectUse{
 		return func() {
 			err := b.host.Stops.Abort(b.Context(), b.session.ID, "stopped by the person")
 			testutil.FailErr(b.T, "stop the chat", err)
+		}
+	}},
+	{"message that ends without a turn", "chat", func(b *busyProject) func() {
+		id := uuid.NewString()
+		in := promptinput.Input{TurnKind: turnkind.User, Text: "hello"}
+		_, _, err := b.host.Submissions.AdmitPrompt(b.Context(), b.session.ID, id, in, in)
+		testutil.FailErr(b.T, "admit a message", err)
+		return func() {
+			err := b.host.Submissions.AbandonPromptSubmission(b.Context(), id, os.ErrNotExist)
+			testutil.FailErr(b.T, "give up the message", err)
 		}
 	}},
 	{"worker", "worker", func(b *busyProject) func() {
