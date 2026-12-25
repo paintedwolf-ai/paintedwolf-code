@@ -83,8 +83,8 @@ type Filesystem struct {
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
 	// HeldNames refuse any new entry at or below them, without a mount.
 	HeldNames []string `json:"held_names,omitempty"`
-	// HeldFolders may be made as new, empty folders and in no other way;
-	// existing ones are also held against rename.
+	// HeldFolders may only be created as new, empty folders and may not be
+	// renamed or unlinked.
 	HeldFolders []string `json:"held_folders,omitempty"`
 }
 
