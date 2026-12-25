@@ -523,6 +523,9 @@ func fixtureMountedSelector() *adapter.Selector {
 
 func requireMountedView(t *testing.T, selector *adapter.Selector, root string) *adapter.PreparedView {
 	t.Helper()
+	if view, _, _, ok := workspace.LookupBranchPreparedView(root); ok && view != nil {
+		return view
+	}
 	state, ok := workspace.BranchWorkspaceState(root)
 	if !ok {
 		t.Fatalf("no workspace state for %s", root)
