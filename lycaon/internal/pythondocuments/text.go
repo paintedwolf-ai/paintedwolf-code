@@ -90,6 +90,9 @@ func (t *Text) load(at int64) error {
 	if at == t.at {
 		return nil
 	}
+	if t.file == nil {
+		return os.ErrClosed
+	}
 	start := at * textBlockBytes
 	block := make([]byte, min(textBlockBytes, t.size-start))
 	if _, err := t.file.ReadAt(block, start); errors.Is(err, io.EOF) || err == nil && sha256.Sum256(block) != t.blocks[at] {

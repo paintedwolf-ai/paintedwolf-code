@@ -309,6 +309,13 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	return snap, errno
 }
 
+// pinHostRevisionLocked records the host revision for target and releases any
+// open backing file on the snapshot.
+func (a *OverlayAdapter) pinHostRevisionLocked(ctx context.Context, target pythonruntime.CanonicalTarget, origin PinOrigin) {
+	snap, _ := a.pinHostStateLocked(ctx, target, origin)
+	_ = snap.Text.Close()
+}
+
 // lookedLocked records what the program learned by looking for a file it has not
 // changed. If it found nothing and another program then makes the file, the
 // program may not replace that file.

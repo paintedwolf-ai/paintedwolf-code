@@ -723,11 +723,11 @@ func (f *workspaceSysFile) Write(buf []byte) (int, experimentalsys.Errno) {
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
 		return 0, experimentalsys.EACCES
 	}
-	if f.fs.meter != nil && len(buf) > 0 {
+	if f.fs.meter != nil {
 		if !f.fs.meter.ReserveStagedBytes(int64(len(buf))+f.unloaded(), "") {
 			return 0, experimentalsys.EACCES
 		}
-		if !f.fs.meter.ReserveHostWork(1, "") {
+		if len(buf) > 0 && !f.fs.meter.ReserveHostWork(1, "") {
 			return 0, experimentalsys.EACCES
 		}
 	}
@@ -742,11 +742,11 @@ func (f *workspaceSysFile) Pwrite(buf []byte, offset int64) (int, experimentalsy
 	if f.fs.latch != nil && f.fs.latch.Stopped() {
 		return 0, experimentalsys.EACCES
 	}
-	if f.fs.meter != nil && len(buf) > 0 {
+	if f.fs.meter != nil {
 		if !f.fs.meter.ReserveStagedBytes(int64(len(buf))+f.unloaded(), "") {
 			return 0, experimentalsys.EACCES
 		}
-		if !f.fs.meter.ReserveHostWork(1, "") {
+		if len(buf) > 0 && !f.fs.meter.ReserveHostWork(1, "") {
 			return 0, experimentalsys.EACCES
 		}
 	}

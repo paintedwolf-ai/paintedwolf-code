@@ -289,6 +289,116 @@ func TestStagedBytesLimitEnforcedBeforeWrite(t *testing.T) {
 	}
 }
 
+type unloadedGuestFile struct {
+	*memGuestFile
+	unloaded int64
+	writes   int
+	truncs   int
+}
+
+func (f *unloadedGuestFile) Unloaded() int64 { return f.unloaded }
+
+func (f *unloadedGuestFile) Write(p []byte) (int, Errno) {
+	f.writes++
+	f.unloaded = 0
+	return f.memGuestFile.Write(p)
+}
+
+func (f *unloadedGuestFile) Truncate(size int64) Errno {
+	f.truncs++
+	f.unloaded = 0
+	return f.memGuestFile.Truncate(size)
+}
+
+func TestUnloadedFileStagedBytesMetered(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		limit     int64
+		unloaded  int64
+		op        func(*workspaceSysFile) experimentalsys.Errno
+		wantErrno experimentalsys.Errno
+		wantStage int64
+		wantHost  uint64
+		wantCalls int
+	}{
+		{
+			name: "write_nonempty_within_limit", limit: 20, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { _, e := f.Write([]byte("abcd")); return e },
+			wantErrno: 0, wantStage: 16, wantHost: 1, wantCalls: 1,
+		},
+		{
+			name: "write_zero_bytes_charges_unloaded_not_host_work", limit: 20, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { _, e := f.Write(nil); return e },
+			wantErrno: 0, wantStage: 12, wantHost: 0, wantCalls: 1,
+		},
+		{
+			name: "write_zero_bytes_over_limit_refused", limit: 10, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { _, e := f.Write(nil); return e },
+			wantErrno: experimentalsys.EACCES, wantStage: 0, wantHost: 0, wantCalls: 0,
+		},
+		{
+			name: "pwrite_nonempty_within_limit", limit: 20, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { _, e := f.Pwrite([]byte("xy"), 0); return e },
+			wantErrno: 0, wantStage: 14, wantHost: 1, wantCalls: 1,
+		},
+		{
+			name: "pwrite_zero_bytes_charges_unloaded_not_host_work", limit: 20, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { _, e := f.Pwrite(nil, 0); return e },
+			wantErrno: 0, wantStage: 12, wantHost: 0, wantCalls: 1,
+		},
+		{
+			name: "pwrite_zero_bytes_over_limit_refused", limit: 10, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { _, e := f.Pwrite(nil, 0); return e },
+			wantErrno: experimentalsys.EACCES, wantStage: 0, wantHost: 0, wantCalls: 0,
+		},
+		{
+			name: "truncate_within_limit", limit: 20, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { return f.Truncate(0) },
+			wantErrno: 0, wantStage: 12, wantHost: 0, wantCalls: 1,
+		},
+		{
+			name: "truncate_over_limit_refused", limit: 10, unloaded: 12,
+			op:        func(f *workspaceSysFile) experimentalsys.Errno { return f.Truncate(0) },
+			wantErrno: experimentalsys.EACCES, wantStage: 0, wantHost: 0, wantCalls: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			latch := NewStopLatch(cancel)
+			meter := NewWorkMeter(0, 10, tc.limit, latch)
+			wfs := NewWorkspaceSysFS(WorkspaceSysFSConfig{
+				Context:     ctx,
+				ExecutionID: "exec-unloaded-" + tc.name,
+				Adapter:     newMemWorkspaceAdapter(nil),
+				Latch:       latch,
+				Meter:       meter,
+			})
+			inner := &unloadedGuestFile{
+				memGuestFile: &memGuestFile{name: "large.bin", data: make([]byte, tc.unloaded)},
+				unloaded:     tc.unloaded,
+			}
+			sf := &workspaceSysFile{fs: wfs, file: inner}
+			gotErrno := tc.op(sf)
+			if gotErrno != tc.wantErrno {
+				t.Fatalf("errno = %v, want %v", gotErrno, tc.wantErrno)
+			}
+			if meter.StagedBytes() != tc.wantStage {
+				t.Fatalf("StagedBytes = %d, want %d", meter.StagedBytes(), tc.wantStage)
+			}
+			if meter.HostWork() != tc.wantHost {
+				t.Fatalf("HostWork = %d, want %d", meter.HostWork(), tc.wantHost)
+			}
+			if gotCalls := inner.writes + inner.truncs; gotCalls != tc.wantCalls {
+				t.Fatalf("underlying calls = %d, want %d", gotCalls, tc.wantCalls)
+			}
+			if tc.wantErrno == experimentalsys.EACCES && (!latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded) {
+				t.Fatalf("expected PythonWorkLimitExceeded stop, got %+v", latch.Stop())
+			}
+		})
+	}
+}
+
 func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	ctx := context.Background()
 	// wasmCountedLoopModule(5): 1 function entry + 5 loop iterations = 6 fuel units.
