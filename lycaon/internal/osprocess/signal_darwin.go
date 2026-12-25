@@ -20,23 +20,6 @@ func Signal(inc Incarnation, sig syscall.Signal) error {
 	return syscall.Kill(inc.PID, sig)
 }
 
-// SignalSessionMember delivers sig to inc only if the kernel confirms
-// immediately before kill that inc.PID still has start timestamp inc.Start
-// and belongs to session sid.
-func SignalSessionMember(inc Incarnation, sid int, sig syscall.Signal) error {
-	if inc.PID <= 0 || inc.Start <= 0 || sid <= 0 {
-		return syscall.ESRCH
-	}
-	found, status := InspectSessionMember(inc.PID, sid)
-	if status == SessionMemberUncertain {
-		return syscall.EAGAIN
-	}
-	if status != SessionMemberVerified || found != inc {
-		return syscall.ESRCH
-	}
-	return syscall.Kill(inc.PID, sig)
-}
-
 // SignalGroup delivers sig to the process group led by leader only if the
 // kernel confirms immediately before kill that leader.PID still has start
 // timestamp leader.Start. macOS has no unprivileged pidfd equivalent, so the
