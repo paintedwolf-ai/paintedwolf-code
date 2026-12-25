@@ -322,7 +322,7 @@ func publishGitCommitInView(t *testing.T, fx *recoveryFixture, workerID, viewID,
 	}
 	_, err = fx.mountedAdp.Release(ctx, view.ViewID)
 	testutil.FailErr(t, "release view", err)
-	testutil.FailErr(t, "release private git view", fx.gitMgr.ReleaseView(ctx, view.ViewID))
+	testutil.FailErr(t, "release private git view", fx.gitMgr.ReleaseView(view.ViewID))
 	return cpGit
 }
 
