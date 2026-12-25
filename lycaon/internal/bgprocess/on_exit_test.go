@@ -28,7 +28,7 @@ func TestOnExitFiresAfterProcessExits(t *testing.T) {
 	}
 
 	released := make(chan struct{})
-	reg.Lifecycle.OnExit("sess-1", handle, func() { close(released) })
+	reg.Lifecycle.OnExit(t.Context(), "sess-1", handle, func(context.Context) { close(released) })
 
 	out, err := reg.Output.ReadOutput(t.Context(), "sess-1", handle)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestOnExitFiresAfterProcessExits(t *testing.T) {
 func TestOnExitFiresImmediatelyForUnknownHandle(t *testing.T) {
 	reg := newTestRegistry(t, bgprocess.Config{MaxBackground: 4}, bgprocess.Hooks{})
 	released := make(chan struct{})
-	reg.Lifecycle.OnExit("sess-1", "no-such-handle", func() { close(released) })
+	reg.Lifecycle.OnExit(t.Context(), "sess-1", "no-such-handle", func(context.Context) { close(released) })
 	select {
 	case <-released:
 	case <-t.Context().Done():

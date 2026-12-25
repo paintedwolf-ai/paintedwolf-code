@@ -554,14 +554,15 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 			}
 		}
 	}
-	for sessionID, forgetting := range r.jobs.forgetting {
-		if anyInProject(forgetting, projectID) {
+	for sessionID := range r.jobs.owed {
+		if r.jobs.owesProjectLocked(sessionID, projectID) {
 			r.jobs.beginDrainLocked(sessionID)
 		}
 	}
 	var drains []*sessionDrain
-	for _, drain := range r.jobs.drains {
-		if drain.inProject(projectID) {
+	for sessionID, drain := range r.jobs.drains {
+		if r.jobs.drainInProjectLocked(sessionID, projectID) {
+			r.jobs.abandonOwedLocked(sessionID, reason)
 			drains = append(drains, drain)
 		}
 	}
@@ -575,8 +576,8 @@ func (r *ProcessLifecycle) DisposeProject(ctx context.Context, projectID string,
 		r.jobs.mu.Lock()
 		// A newer teardown may already own new jobs under this project.
 		owned := len(r.jobs.projectProcs[projectID]) != 0
-		for _, pending := range r.jobs.drains {
-			owned = owned || pending.inProject(projectID)
+		for sessionID := range r.jobs.drains {
+			owned = owned || r.jobs.drainInProjectLocked(sessionID, projectID)
 		}
 		if !owned {
 			delete(r.jobs.deletingProjects, projectID)

@@ -83,7 +83,7 @@ func TestBuiltAppClosesDurableStateLast(t *testing.T) {
 	if database < 0 {
 		t.Fatalf("release order %v has no database", order)
 	}
-	for _, name := range []string{"session-host", "held-calls", "background-processes", "llm-service", "mcp", "transcript-sweeps", "worktree-inventory-join", "git-status-refreshes-join", "git-repo-set-refreshes-join", "event-outbox", "event-publisher"} {
+	for _, name := range []string{"session-host", "held-calls", "background-processes", "command-windows", "llm-service", "mcp", "transcript-sweeps", "worktree-inventory-join", "git-status-refreshes-join", "git-repo-set-refreshes-join", "event-outbox", "event-publisher"} {
 		index := slices.Index(order, name)
 		if index < 0 {
 			t.Errorf("release order has no %s (order %v)", name, order)

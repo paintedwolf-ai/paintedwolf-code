@@ -163,10 +163,9 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			}
 			return "", mapTerminalLifecycleReject(err, "")
 		}
-		ledgerCtx := context.WithoutCancel(ctx)
-		bg.Lifecycle.OnExit(tctx.Identity.SessionID, handle, func() {
-			hosts := egressLease.Close(ledgerCtx)
-			tools.RecordMediatedEgress(ledgerCtx, tctx, OpenToolName, hosts)
+		bg.Lifecycle.OnExit(ctx, tctx.Identity.SessionID, handle, func(ctx context.Context) {
+			hosts := egressLease.Close(ctx)
+			tools.RecordMediatedEgress(context.WithoutCancel(ctx), tctx, OpenToolName, hosts)
 		})
 		outPayload := OpenResult{
 			ID: handle, Command: canonicalCommandEcho(tctx), Running: true,

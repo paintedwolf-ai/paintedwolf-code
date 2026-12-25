@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -71,6 +72,8 @@ type programEvaluation struct {
 	// callTC is the call's own tool context; evaluation writes its effects to
 	// run.tc's private outcome, which is merged into the call when it returns.
 	callTC tools.ToolContext
+	// endedBy is why the host ended the program, empty when it ended by itself.
+	endedBy bgprocess.TerminationReason
 }
 
 type programSettlement struct {
@@ -234,10 +237,20 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
-	go func() {
-		<-ending.done
-		r.settleParked(settleCtx, run, ending, parked)
-	}()
+	r.Supervisor.Background.Lifecycle.Owe(callCtx, run.tc.Identity.SessionID, run.tc.Identity.ProjectID, func(ctx context.Context) {
+		select {
+		case <-ending.done:
+		case <-ctx.Done():
+			r.Supervisor.StopProgram(programID, bgprocess.TerminationReasonOf(context.Cause(ctx)))
+			<-ending.done
+		}
+		if ctx.Err() != nil || e.endedBy.EndsOwner() {
+			// The lease goes with the chat, or the next start settles it from the receipts.
+			ending.releaseNotices()
+			return
+		}
+		r.settleParked(ctx, run, ending, parked)
+	})
 	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(settleCtx, run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
@@ -248,8 +261,13 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	e.observeRunningConfinement()
 	stateGitNoRepository(e)
 	stateGrepStops(e)
-	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
-	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
+	content, ok := formatParkedProgramResult(run.tool, programID, reason, parked.LeaseID(), wakeUntil)
+	return content, ok, false
+}
+
+func formatParkedProgramResult(tool, programID, reason, leaseID string, wakeUntil time.Time) (string, bool) {
+	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: leaseID}
+	if contract, ok := toolcontract.Lookup(tool); ok && contract.ProgramResultVersion > 0 {
 		result.ResultVersion = contract.ProgramResultVersion
 	}
 	if !wakeUntil.IsZero() {
@@ -257,9 +275,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	content, err := literaljson.Marshal(result)
 	if err != nil {
-		return "", false, false
+		return "", false
 	}
-	return string(content), true, false
+	return string(content), true
 }
 
 // interruptProgram stops a parked program at its waiting statement and
@@ -395,7 +413,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	e.park.settle()
 	// Attribution ends with evaluation: a detached job must not hold other
 	// sessions' attribution or claim a person's edits for its whole life.
-	run.window.settle(ctx)
+	e.endedBy = bgprocess.TerminationReasonOf(evalErr)
+	run.window.settle(ctx, e.endedBy)
 	settled := make(chan error, 1)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()

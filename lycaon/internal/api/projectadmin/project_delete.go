@@ -76,6 +76,11 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, repo
 	}); err != nil {
 		return err
 	}
+	if ledger := s.Roots.sourceWorkspace.SourceLedger; ledger != nil {
+		if err := ledger.Commands.EndProjectPasses(ctx, id); err != nil {
+			return err
+		}
+	}
 	mutationCtx := ctx
 	if force {
 		mutationCtx = project.WithForcedLifecycle(mutationCtx)

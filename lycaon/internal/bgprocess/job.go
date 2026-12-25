@@ -35,6 +35,11 @@ const (
 	TerminationWorkerCancelled TerminationReason = "worker_canceled"
 )
 
+// EndsOwner reports whether the chat, project or host that kept the command's records is ending too.
+func (r TerminationReason) EndsOwner() bool {
+	return r == TerminationChatDeleted || r == TerminationProjectDeleted || r == TerminationAppQuit
+}
+
 // IsStopped reports whether termination was requested rather than reached by process exit or timeout.
 func (r TerminationReason) IsStopped() bool {
 	switch r {

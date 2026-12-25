@@ -348,21 +348,23 @@ func (r *ProcessLifecycle) awaitSettled(ctx context.Context, proc *Process) erro
 }
 
 // OnExit releases process-scoped resources after exit, or immediately for an absent handle.
-func (r *ProcessLifecycle) OnExit(sessionID, handle string, fn func()) {
+// Until then the session owes fn, as in Owe.
+func (r *ProcessLifecycle) OnExit(ctx context.Context, sessionID, handle string, fn func(context.Context)) {
 	if r == nil || fn == nil {
 		return
 	}
 	r.jobs.mu.Lock()
 	proc := r.jobs.ownedProcessesLocked(strings.TrimSpace(sessionID))[strings.TrimSpace(handle)]
-	r.jobs.mu.Unlock()
 	if proc == nil {
-		fn()
+		r.jobs.mu.Unlock()
+		fn(context.WithoutCancel(ctx))
 		return
 	}
-	go func() {
+	defer r.jobs.mu.Unlock()
+	r.jobs.oweLocked(ctx, proc.SessionID, proc.ProjectID, func(ctx context.Context) {
 		<-proc.done
-		fn()
-	}()
+		fn(ctx)
+	})
 }
 
 func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Observation {

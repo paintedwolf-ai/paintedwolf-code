@@ -68,7 +68,7 @@ type Registry struct {
 type processTable struct {
 	mu               sync.Mutex
 	drains           map[string]*sessionDrain
-	forgetting       map[string]map[*Process]<-chan struct{}
+	owed             map[string]map[*owedWork]struct{}
 	sessions         map[string]map[string]*Process
 	projectProcs     map[string]map[string]*Process
 	projectRevisions map[string]int64
@@ -140,7 +140,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	})
 	jobs := &processTable{
 		sessions:         make(map[string]map[string]*Process),
-		forgetting:       make(map[string]map[*Process]<-chan struct{}),
+		owed:             make(map[string]map[*owedWork]struct{}),
 		projectProcs:     make(map[string]map[string]*Process),
 		projectRevisions: make(map[string]int64),
 		workDirs:         make(map[string]string),

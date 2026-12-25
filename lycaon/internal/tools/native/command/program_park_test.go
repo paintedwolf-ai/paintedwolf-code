@@ -381,3 +381,29 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 		t.Fatalf("a lost program settled after reconciliation: %v", f.Programs(t))
 	}
 }
+
+func TestDisposalEndsAParkedProgramWithoutSettlingItsLease(t *testing.T) {
+	disposals := map[string]func(*testing.T, *parkFixture) error{
+		"registry": func(t *testing.T, f *parkFixture) error { return f.Background.Lifecycle.Close(t.Context()) },
+		"chat": func(t *testing.T, f *parkFixture) error {
+			return f.Runtime.Supervisor.DisposeSession(t.Context(), f.Session)
+		},
+	}
+	for name, dispose := range disposals {
+		t.Run(name, func(t *testing.T) {
+			f := newParkFixture(t, programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(120*time.Second)))
+			result := <-f.start(t, map[string]any{"command": "sleep 120; echo done"})
+			testutil.FailErr(t, "park waiting program", result.err)
+			parked := <-f.parking.parked
+			testutil.FailErr(t, "dispose", dispose(t, f))
+			if programs := f.Programs(t); len(programs) != 1 || programs[0] == "running" {
+				t.Fatalf("program state after disposal = %v, want it ended", programs)
+			}
+			select {
+			case settled := <-parked.settled:
+				t.Fatalf("disposal resumed the parked call: %+v", settled)
+			default:
+			}
+		})
+	}
+}
