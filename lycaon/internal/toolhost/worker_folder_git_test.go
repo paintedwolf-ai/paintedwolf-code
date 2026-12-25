@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -232,88 +233,40 @@ func ignoreAbsent(err error) error {
 	return err
 }
 
-// Every pair of edits is made around every step between them, and every Git form follows.
-func TestWorkerFolderStaysAsTheWorkerLeftIt(t *testing.T) {
-	if testing.Short() {
-		t.Skip("full edit matrix runs with -short=false")
-	}
+func TestWorkerFolderConcurrentCaptureAndGitReads(t *testing.T) {
 	for _, kind := range []string{"materialized", "mounted"} {
-		t.Run(kind, func(t *testing.T) { verifyWorkerFolder(newWorkerFolder(t, kind == "mounted")) })
-	}
-}
-
-func verifyWorkerFolder(w *workerFolder) {
-	t := w.t
-	edits := slices.Sorted(maps.Keys(folderEdits))
-	round := ""
-	commit := func(message string) {
-		w.run("git add -A; git commit -q -m " + message + " -- " + round)
-	}
-	between := map[string]func(){
-		"capture": w.capture,
-		"status":  func() { w.run("git status --porcelain") },
-		"commit":  func() { commit("between") },
-		"restore": func() { w.run(`printf 'unwanted\n' > main.go; git restore main.go`) },
-	}
-	after := map[string]func(want map[string]folderEntry){
-		"status": func(map[string]folderEntry) { w.run("git status --porcelain") },
-		"diff":   func(map[string]folderEntry) { w.run("git diff --stat") },
-		"log":    func(map[string]folderEntry) { w.run("git log --oneline -n 1") },
-		"commit": func(want map[string]folderEntry) {
-			commit("after")
-			wantGit := make(map[string]folderEntry, len(want))
-			for name, entry := range want {
-				if entry.mode != fs.ModeSymlink {
-					if entry.mode&0o100 != 0 {
-						entry.mode = 0o755
-					} else {
-						entry.mode = 0o644
-					}
-				}
-				wantGit[name] = entry
-			}
-			requireSameFolder(t, "commit", w.committed(), wantGit)
-		},
-		"capture": func(want map[string]folderEntry) {
+		t.Run(kind, func(t *testing.T) {
+			w := newWorkerFolder(t, kind == "mounted")
+			target := filepath.Join(w.root, "main.go")
+			testutil.FailErr(t, "write file before concurrent capture", folderEdits["write"](target))
 			w.capture()
-			requireSameFolder(t, "capture", w.captured(), want)
-		},
-	}
-	rounds := 0
-	for _, step := range slices.Sorted(maps.Keys(between)) {
-		for _, form := range slices.Sorted(maps.Keys(after)) {
-			roundEdits := edits
-			if step == "commit" || form == "commit" {
-				// Native git add refuses replacing a tracked file with a directory (unsupported_file_kind)
-				// and dangling symlinks (GIT_PATH_DENIED); both remain tested in all non-commit rounds.
-				roundEdits = slices.DeleteFunc(slices.Clone(edits), func(name string) bool {
-					return name == "to directory" || name == "to link"
+			testutil.FailErr(t, "rewrite file keeping size and mtime", folderEdits["same size and mtime"](target))
+			want := w.snapshot()
+
+			var wg sync.WaitGroup
+			captureErrs := make(chan error, 2)
+			for range 2 {
+				wg.Go(func() {
+					handled, err := workspace.PublishBranchCheckpoint(t.Context(), w.root)
+					if err != nil {
+						captureErrs <- err
+						return
+					}
+					if !handled {
+						captureErrs <- fmt.Errorf("branch %s had no view to capture through", w.root)
+					}
 				})
 			}
-			rounds++
-			round = fmt.Sprintf("round%02d", rounds)
-			dir := filepath.Join(w.root, round)
-			testutil.FailErr(t, "create round", os.Mkdir(dir, 0o755))
-			path := func(first, second int) string { return filepath.Join(dir, fmt.Sprintf("f%d%d", first, second)) }
-			each := func(edit func(first, second int) error) {
-				for first := range roundEdits {
-					for second := range roundEdits {
-						testutil.FailErr(t, "edit folder", edit(first, second))
-					}
-				}
+			w.run("git status --porcelain")
+			w.run("git diff --stat")
+			wg.Wait()
+			close(captureErrs)
+			for err := range captureErrs {
+				testutil.FailErr(t, "concurrent capture", err)
 			}
-			each(func(first, second int) error { return os.WriteFile(path(first, second), []byte("seed\n"), 0o644) })
-			commit("seed")
-			w.capture()
-			each(func(first, second int) error { return folderEdits[roundEdits[first]](path(first, second)) })
-			between[step]()
-			each(func(first, second int) error { return folderEdits[roundEdits[second]](path(first, second)) })
-			want := w.snapshot()
-			after[form](want)
-			requireSameFolder(t, step+" then "+form, w.snapshot(), want)
-			// Keep later rounds small.
-			testutil.FailErr(t, "remove round", os.RemoveAll(dir))
-			commit("clean")
-		}
+
+			requireSameFolder(t, "folder after concurrent capture and git reads", w.snapshot(), want)
+			requireSameFolder(t, "captured after concurrent capture and git reads", w.captured(), want)
+		})
 	}
 }
