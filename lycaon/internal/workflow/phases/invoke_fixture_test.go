@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func TerminalChildRunForTest(ctx context.Context, t *testing.T, mgr *workflow.Ru
 	child.Status = api.WorkflowRunStatusComplete
 	child.CompletedAt = &now
 	child.UpdatedAt = now
-	if err := mgr.Store.State.Update(ctx, child); err != nil {
+	if err := runstatetest.Save(ctx, mgr.Store, child); err != nil {
 		testutil.FailErr(t, "Update child run", err)
 	}
 	if err := mgr.Children.ReconcileTerminalRun(ctx, child); err != nil {

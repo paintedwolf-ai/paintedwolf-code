@@ -41,7 +41,6 @@ type Compaction interface {
 	StagePendingCompactionEnrichment(ctx context.Context, sessionID string, candidate store.PendingCompactionEnrichment) (bool, error)
 	GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (*store.PendingCompactionEnrichment, bool, error)
 	PromotePendingCompactionEnrichment(ctx context.Context, sessionID string, expected store.PendingCompactionEnrichment) (bool, error)
-	DiscardPendingCompactionEnrichment(ctx context.Context, sessionID string) error
 }
 
 // Service projects bounded history and schedules durable compaction.

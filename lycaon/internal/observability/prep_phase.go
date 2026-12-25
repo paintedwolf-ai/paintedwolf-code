@@ -32,7 +32,6 @@ var (
 	PhasePolicyBinding        = PrepPhase{"policy_binding", api.ActivityLocalPhasePolicyBinding}
 	PhasePolicyBindingPrepare = PrepPhase{"policy_binding_prepare", api.ActivityLocalPhasePolicyBinding}
 	PhasePolicyScopeResolve   = PrepPhase{"policy_scope_resolve", api.ActivityLocalPhasePolicyBinding}
-	PhasePolicyIndexWait      = PrepPhase{"policy_index_wait", api.ActivityLocalPhasePolicyBinding}
 	PhasePolicyIndexBuild     = PrepPhase{"policy_index_build", api.ActivityLocalPhasePolicyBinding}
 
 	PhaseHistoryRead          = PrepPhase{"history_read", api.ActivityLocalPhaseHistoryRead}

@@ -58,12 +58,6 @@ func (m *Variables) Stamp(ctx context.Context, runID string, mutate VarsMutation
 	return m.stamp(ctx, runID, "", mutate)
 }
 
-// StampInProject is Stamp for callers that carry the project dir
-// from their request rather than reading it back off the session.
-func (m *Variables) StampInProject(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	return m.stamp(ctx, runID, projectDir, mutate)
-}
-
 // StampLocked is Stamp for callers whose critical section is wider
 // than the write itself and that already hold the run's vars lock. It still
 // loads the run and vars itself, so the caller cannot supply a stale revision
@@ -140,14 +134,6 @@ func (m *Variables) projectDirForSession(ctx context.Context, sessionID string) 
 		return ""
 	}
 	return sess.WorkspacePath
-}
-
-// Set replaces the vars blob wholesale under the lock, for callers that
-// compute a complete replacement from the run alone.
-func (m *Variables) Set(ctx context.Context, runID string, vars map[string]any) (*api.WorkflowRun, error) {
-	return m.Stamp(ctx, runID, func(context.Context, *api.WorkflowRun, map[string]any) (map[string]any, bool, error) {
-		return vars, true, nil
-	})
 }
 
 func (m *Variables) Forget(runID string) {

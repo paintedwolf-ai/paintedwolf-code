@@ -173,7 +173,7 @@ func TestProgramReachMatchesTheExecutor(t *testing.T) {
 	for _, agent := range agents {
 		t.Run(agent.id, func(t *testing.T) {
 			s := p.replay(t)
-			testutil.FailErr(t, "set agent", p.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, agent.id))
+			p.h.SetAgentType(t, s.session, agent.id)
 			reach := p.h.Sessions.Manager.Coordinator.Guards.ProgramReach(t.Context(), agent.profile, "")
 			if reach == nil {
 				t.Fatal("no reach answer")

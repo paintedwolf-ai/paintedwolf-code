@@ -335,7 +335,6 @@ func TestBackgroundCompactionSkipsUnsettledLiveDraftTail(t *testing.T) {
 	testutil.FailErr(t, "append rows with live draft", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, rows...))
 
 	svc.Schedule(t.Context(), sess)
-	svc.Wait()
 	testutil.FailErr(t, "drain scheduled synthesis", svc.Runner.WaitContext(t.Context()))
 
 	view, ok, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)

@@ -17,8 +17,9 @@ import (
 // GuidanceEmission is the inventory of agent-feedback emission sites in
 // production Go.
 type GuidanceEmission struct {
-	// QueuePendingTextSites are calls of QueuePendingText.
-	QueuePendingTextSites []token.Pos
+	// QueuePendingGuidanceSites are references to QueuePendingGuidance outside
+	// the package that renders registered hints.
+	QueuePendingGuidanceSites []token.Pos
 	// InlineCodeNudgeLiterals are "Code: FOO — …" literals in coordinator packages.
 	InlineCodeNudgeLiterals []token.Pos
 }
@@ -26,10 +27,10 @@ type GuidanceEmission struct {
 // GuidanceEmissionOf returns the emission inventory, built once per corpus.
 func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 	g := r.Go()
-	queuePendingText := Identity{
+	queuePendingGuidance := Identity{
 		Pkg:  "github.com/lycaon/lycaon/internal/coordinator/kick",
 		Recv: "KickEngine",
-		Name: "QueuePendingText",
+		Name: "QueuePendingGuidance",
 	}
 	return RunPart(r, "guidance emission", func(r *Run) (*GuidanceEmission, error) {
 		out := &GuidanceEmission{}
@@ -37,9 +38,11 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 			if f.IsTest {
 				continue
 			}
-			r.RefsTo(f, f.Syntax(), func(ref Reference) {
-				out.QueuePendingTextSites = append(out.QueuePendingTextSites, ref.Pos)
-			}, queuePendingText)
+			if !Under(f, "internal/session/guidancedelivery") {
+				r.RefsTo(f, f.Syntax(), func(ref Reference) {
+					out.QueuePendingGuidanceSites = append(out.QueuePendingGuidanceSites, ref.Pos)
+				}, queuePendingGuidance)
+			}
 			StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if Under(f, "internal/session", "internal/coordinator") &&
 					strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {

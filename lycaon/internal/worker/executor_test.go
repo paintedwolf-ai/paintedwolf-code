@@ -93,7 +93,7 @@ func (f *fakePromptRunner) Cancel(sessionID string) {
 }
 
 func (f *fakePromptRunner) Streams() *stream.State {
-	streams := stream.New(nil)
+	streams := stream.New()
 	if f.streamText == nil {
 		streams.CacheReplay("msg-1", "assistant output", nil)
 	}
@@ -281,7 +281,7 @@ func (o *outcomeRunner) PromptWorker(ctx context.Context, sessionID, _ string, t
 	return o.Prompt(ctx, sessionID, text)
 }
 
-func (o *outcomeRunner) Streams() *stream.State { return stream.New(nil) }
+func (o *outcomeRunner) Streams() *stream.State { return stream.New() }
 
 func (o *outcomeRunner) GetMessages(ctx context.Context, sessionID string) ([]api.Message, error) {
 	if len(o.msgs) == 0 {

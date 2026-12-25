@@ -10,6 +10,7 @@ import (
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +36,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)
 	run.CurrentPhase = "approve"
-	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 
 	synced, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, projectDir)
 	if !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
@@ -77,10 +78,18 @@ func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	if !awaiting {
 		t.Fatal("a valid plan on the approval phase must await approval")
 	}
+	if workflowgates.SatisfiedInVars(vars, "human_approval") {
+		t.Fatal("human_approval satisfied before the plan was approved")
+	}
 	unchanged, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get after evaluating approval", err)
 	if unchanged.Revision != run.Revision {
 		t.Fatalf("evaluating approval moved the run from revision %d to %d", run.Revision, unchanged.Revision)
+	}
+	plan, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "get unapproved blueprint", err)
+	if plan.Status != api.BlueprintStatusDraft {
+		t.Fatalf("unapproved blueprint status = %q want draft", plan.Status)
 	}
 
 	wakeCount := 0
@@ -138,7 +147,7 @@ func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)
 	run.CurrentPhase = "select"
-	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 
 	testutil.FailErr(t, "TryResolveUserFeedback", mgr.Feedback.TryResolveUserFeedback(ctx, run.SessionID, "", testutil.HostOwner().ID, "yes"))
 	vars, err = mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
@@ -169,7 +178,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter select", err)
 	run.CurrentPhase = "select"
-	testutil.FailErr(t, "CommitState select", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState select", runstatetest.SaveVars(ctx, mgr.Store, run, projectDir, vars))
 	current, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get current run", err)
 	reviewed, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)

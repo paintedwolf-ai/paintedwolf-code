@@ -239,38 +239,6 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	return out, nil
 }
 
-// RebaseChildren assesses stacked children against the promoted primary.
-func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, error) {
-	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	if s == nil || s.Queue == nil {
-		return nil, fmt.Errorf("merge service not configured")
-	}
-	parent, ok := s.Queue.Get(parentOverlayID)
-	if !ok || parent == nil {
-		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
-	}
-	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(parent))
-	if err != nil {
-		return nil, fmt.Errorf("acquire promote lock: %w", err)
-	}
-	defer lock.release()
-	parent, ok = s.Queue.Get(parentOverlayID)
-	if !ok || parent == nil {
-		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
-	}
-	if strings.TrimSpace(parent.ParentSessionID) != strings.TrimSpace(sessionID) {
-		return nil, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": parentOverlayID})
-	}
-	outs, updates, err := s.assessChildRebases(ctx, sessionID, parentOverlayID)
-	if err != nil || len(updates) == 0 || s.Store == nil {
-		return outs, err
-	}
-	if err := s.Store.SetMergeStatuses(ctx, updates); err != nil {
-		return nil, fmt.Errorf("persist child rebase statuses: %w", err)
-	}
-	return outs, nil
-}
-
 func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
 	if s == nil || s.Queue == nil {
 		return nil, nil, nil

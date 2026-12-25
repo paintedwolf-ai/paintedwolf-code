@@ -37,6 +37,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -62,7 +63,7 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 		WorkflowID: "bugbash", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning,
 		CurrentPhase: "expand", CreatedAt: now, UpdatedAt: now,
 	}
-	testutil.FailErr(t, "create workflow state", wfStore.State.CreateState(ctx, run, projectDir, nil))
+	testutil.FailErr(t, "create workflow state", runstatetest.Start(ctx, wfStore, run, projectDir, nil))
 
 	sessionMgr := session.NewHost(sessionStore, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
@@ -124,7 +125,7 @@ func TestTerminalCompletionSettlesWithoutAmbientWake(t *testing.T) {
 		WorkflowID: "options", WorkflowVersion: "1.0.1", Status: api.WorkflowRunStatusComplete,
 		CurrentPhase: "done", CreatedAt: now, UpdatedAt: now, CompletedAt: &now,
 	}
-	testutil.FailErr(t, "create workflow state", wfStore.State.CreateState(ctx, run, projectDir, nil))
+	testutil.FailErr(t, "create workflow state", runstatetest.Start(ctx, wfStore, run, projectDir, nil))
 
 	sessionMgr := session.NewHost(sessionStore, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
@@ -164,14 +165,14 @@ func TestHumanApprovalAdvanceQueuesWakeForRunningChild(t *testing.T) {
 		WorkflowID: "bugbash", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusPausedOnChild,
 		CurrentPhase: "execute", CreatedAt: now, UpdatedAt: now,
 	}
-	testutil.FailErr(t, "create parent workflow state", wfStore.State.CreateState(ctx, parent, projectDir, nil))
+	testutil.FailErr(t, "create parent workflow state", runstatetest.Start(ctx, wfStore, parent, projectDir, nil))
 	parentID := parent.ID
 	child := &api.WorkflowRun{
 		ID: "implement-child", SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		ParentRunID: &parentID, WorkflowID: "implement", WorkflowVersion: "1.0.0",
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "boot", CreatedAt: now, UpdatedAt: now,
 	}
-	testutil.FailErr(t, "create child workflow state", wfStore.State.CreateState(ctx, child, projectDir, nil))
+	testutil.FailErr(t, "create child workflow state", runstatetest.Start(ctx, wfStore, child, projectDir, nil))
 
 	sessionMgr := session.NewHost(sessionStore, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
@@ -246,7 +247,7 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	now := time.Now().UTC()
 	run := &api.WorkflowRun{ID: "handoff", SessionID: "chat", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "security-survey", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "claims", CreatedAt: now, UpdatedAt: now}
 	vars := map[string]any{"evidence_digest": "retained-evidence-identity", "topology_outputs": map[string]any{"fan_out": "retained-topology-output"}, "options": map[string]any{"criterion": "explicit-selection-criterion"}, "review_verdict": map[string]any{"claim": "approved"}}
-	testutil.FailErr(t, "create handoff state", wfStore.State.CreateState(ctx, run, root, vars))
+	testutil.FailErr(t, "create handoff state", runstatetest.Start(ctx, wfStore, run, root, vars))
 	host := session.NewHost(sessionsStore, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
@@ -363,7 +364,7 @@ func TestComposeWorkerAssignmentRendersNamedFollowUpAndWorkflowContext(t *testin
 		Status: api.WorkflowRunStatusRunning, CurrentPhase: "challenge",
 		CreatedAt: now, UpdatedAt: now,
 	}
-	testutil.FailErr(t, "create workflow run", wfStore.State.CreateState(ctx, run, projectDir, nil))
+	testutil.FailErr(t, "create workflow run", runstatetest.Start(ctx, wfStore, run, projectDir, nil))
 
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	registry, err := anchor.LoadRegistryFromConfigRoot()

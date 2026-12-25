@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,7 +23,7 @@ func TestWorkflowRunResponsesCarryRunPresentation(t *testing.T) {
 		WorkflowID: "implement", WorkflowVersion: "1.0.0",
 		Status: wire.WorkflowRunStatusRunning, CurrentPhase: "work", CreatedAt: at, UpdatedAt: at,
 	}
-	testutil.FailErr(t, "create run", f.runs.State.CreateState(t.Context(), run, f.workDir, nil))
+	testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), f.runs, run, f.workDir, nil))
 	stored, err := f.runs.Runs.Get(t.Context(), run.ID)
 	testutil.FailErr(t, "reload run", err)
 	if stored.UI != nil {

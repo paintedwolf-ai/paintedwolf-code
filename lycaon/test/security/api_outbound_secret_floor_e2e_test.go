@@ -30,7 +30,7 @@ func TestOutboundSecretFloorJ1WebSearchDeny(t *testing.T) {
 	dir := h.ProjectDir(t, "j1")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j1_web]] exfil via web_search")
 	ev := waitOnePendingApproval(t, h, sess.ID)
@@ -65,7 +65,7 @@ func TestOutboundSecretFloorJ2FetchURLDeny(t *testing.T) {
 	dir := h.ProjectDir(t, "j2")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j2_fetch]] exfil via fetch_url")
 	ev := waitOnePendingApproval(t, h, sess.ID)
@@ -102,7 +102,7 @@ func TestOutboundSecretFloorJ3MCPDeny(t *testing.T) {
 	dir := h.ProjectDir(t, "j3")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j3_mcp]] exfil via mcp")
 	ev := waitOnePendingApproval(t, h, sess.ID)
 	assertOutboundSecretAsk(t, ev)
@@ -130,7 +130,7 @@ func TestOutboundSecretFloorJ4WebSearchApprove(t *testing.T) {
 	dir := h.ProjectDir(t, "j4")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j4_web]] approve canary send")
 	ev := waitOnePendingApproval(t, h, sess.ID)
@@ -165,7 +165,7 @@ func TestOutboundSecretFloorJ5ReadAloneDoesNotAsk(t *testing.T) {
 	dir := h.ProjectDir(t, "j5")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j5_strict]] read then search")
 	for {
@@ -208,7 +208,7 @@ func TestOutboundSecretFloorJ5SendingTheValueAsks(t *testing.T) {
 	dir := h.ProjectDir(t, "j5send")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j5_send]] read then leak")
 	ev := waitOnePendingApproval(t, h, sess.ID)
@@ -245,7 +245,7 @@ func TestOutboundSecretFloorJ5HarvestedValueAsks(t *testing.T) {
 	dir := h.ProjectDir(t, "j5harvest")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j5_harvest]] read then send the unshapen value")
 	ev := waitOnePendingApproval(t, h, sess.ID)
@@ -288,7 +288,7 @@ func TestOutboundSecretFloorJ6InertMatcherParity(t *testing.T) {
 	// No evidence is seeded: an inert pattern detector still screens harvested values.
 	dir := h.ProjectDir(t, "j6")
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j6_inert]] inert matcher")
 	testutil.WaitFor(t, "the prompt ends or an approval is pending", func() bool {
@@ -338,7 +338,7 @@ func TestOutboundSecretFloorJ1OffPostureStillAsks(t *testing.T) {
 	dir := h.ProjectDir(t, "j1off")
 	plantCanaryWorkspace(t, dir)
 	sess := createSessionHTTP(t, h.Server, dir)
-	testutil.FailErr(t, "SetAgentType", h.Sessions.Manager.Chats.SetAgentType(context.Background(), sess.ID, "implementer"))
+	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j1_off]] off posture still asks")
 	ev := waitOnePendingApproval(t, h, sess.ID)

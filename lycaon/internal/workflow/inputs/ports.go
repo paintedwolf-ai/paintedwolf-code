@@ -19,12 +19,6 @@ type Transcript interface {
 type Ambient interface {
 	EnsureSessionWorkflow(context.Context, string) (*api.WorkflowRun, error)
 }
-type PhaseActivation interface {
-	ActivateInitial(context.Context, *api.WorkflowRun, workflowdef.Manifest, string, bool) (*api.WorkflowRun, error)
-}
-type FeedbackNotifications interface {
-	NotifyPending(context.Context, string, map[string]any)
-}
 
 type PhaseProgress interface {
 	TryAutoAdvance(context.Context, string) (*api.WorkflowRun, error)

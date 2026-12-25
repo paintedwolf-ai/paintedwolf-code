@@ -111,15 +111,6 @@ func (r *Runner) CancelSession(sessionID string) {
 	r.attempts.forget(sessionID)
 }
 
-// Wait blocks until all in-flight baseline compaction passes finish without
-// waiting for asynchronous continuation synthesis.
-func (r *Runner) Wait() {
-	if r == nil {
-		return
-	}
-	_ = r.work.Wait(context.Background())
-}
-
 // Execute serializes manual and background passes before either reads history.
 // Cancellation and forgetting a session also join a manually requested pass.
 func (r *Runner) Execute(ctx context.Context, sessionID string, run func(context.Context) error) error {

@@ -51,7 +51,7 @@ func TestDeliveryWinnerIsFrozen(t *testing.T) {
 				_, err = s.SetDelivery(ctx, o, a.Handle, DeliveryWake)
 				testutil.FailErr(t, "change", err)
 			case "stop":
-				_, err = s.FenceAndCancelSessions(ctx, []string{o.SessionID})
+				_, err = fenceAndCancel(ctx, s, []string{o.SessionID})
 				testutil.FailErr(t, "stop", err)
 			}
 			if first == "change" || first == "stop" {

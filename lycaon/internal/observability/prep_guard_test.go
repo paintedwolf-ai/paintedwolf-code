@@ -233,7 +233,7 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 	defer mon.Stop()
 
 	owner := PhaseOwner{JobSeq: 42, CallID: "owner-42", Role: CallRoleCoordinator, JoinedJob: "parent-job-42"}
-	parentCtx, parentSpan := BeginBlockingPhase(monCtx, PhasePolicyIndexWait, owner, nil)
+	parentCtx, parentSpan := BeginBlockingPhase(monCtx, PhasePolicyScopeResolve, owner, nil)
 	defer parentSpan.End(nil)
 	_, nestedSpan := BeginBlockingPhase(parentCtx, PhasePolicyIndexBuild, PhaseOwner{}, nil)
 	nestedSpan.End(nil)
@@ -247,7 +247,7 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 	clock.Advance(PrepStallThreshold)
 	select {
 	case st := <-observerStarted:
-		if st.Phase != PhasePolicyIndexWait {
+		if st.Phase != PhasePolicyScopeResolve {
 			t.Fatalf("stalled phase = %s, want the restored parent phase", st.Phase)
 		}
 	case <-time.After(10 * time.Second):
@@ -258,7 +258,7 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 	clock.Advance(PrepNoProgressCancelTimeout - PrepStallThreshold)
 	awaitDone(t, monCtx, "slow state observer blocked the 90s cancellation")
 	stalledErr, ok := errors.AsType[*LocalPreparationStalledError](context.Cause(monCtx))
-	if !ok || stalledErr == nil || stalledErr.Phase != PhasePolicyIndexWait || stalledErr.Owner.JobSeq != 42 {
+	if !ok || stalledErr == nil || stalledErr.Phase != PhasePolicyScopeResolve || stalledErr.Owner.JobSeq != 42 {
 		t.Fatalf("unexpected 90s cause: %v", context.Cause(monCtx))
 	}
 }

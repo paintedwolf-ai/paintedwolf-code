@@ -77,7 +77,7 @@ func TestToolApprovalCoalesceForgetSession(t *testing.T) {
 	}
 }
 
-func TestToolApprovalCoalesceJoinedCount(t *testing.T) {
+func TestToolApprovalCoalesceCountsEveryJoiner(t *testing.T) {
 	t.Parallel()
 	rt := approvalstate.NewToolApprovalCoalesce()
 	chat := "chat-1"
@@ -85,10 +85,6 @@ func TestToolApprovalCoalesceJoinedCount(t *testing.T) {
 
 	_, _, _ = rt.Begin(chat, key)
 	rt.RegisterPending(chat, key, "cp-1", "tc-0")
-	if got := rt.JoinedCount(chat, key); got != 1 {
-		t.Fatalf("after mint RegisterPending JoinedCount=%d want 1", got)
-	}
-
 	for i := 1; i <= 40; i++ {
 		tc := fmt.Sprintf("tc-%d", i)
 		action, id, _ := rt.Begin(chat, key)
@@ -99,9 +95,6 @@ func TestToolApprovalCoalesceJoinedCount(t *testing.T) {
 		if got != i+1 {
 			t.Fatalf("NoteJoin count=%d want %d", got, i+1)
 		}
-	}
-	if got := rt.JoinedCount(chat, key); got != 41 {
-		t.Fatalf("JoinedCount=%d want 41", got)
 	}
 	ids := rt.JoinedToolCallIDs(chat, key)
 	if len(ids) != 32 {

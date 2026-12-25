@@ -3,11 +3,9 @@ package loopwake
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -66,35 +64,6 @@ func (l *Admission) PromptExecutionActive(sessionID string) bool {
 	}
 	_, ok := l.promptExecution.Load(strings.TrimSpace(sessionID))
 	return ok
-}
-
-func (l *Admission) ShouldLoopWake(ctx context.Context, sessionID string, wake anchor.ID) (bool, string, error) {
-	_, reason, err := l.decision(ctx, sessionID, dispatchWake)
-	switch reason {
-	case "":
-		return true, "", err
-	case api.WakeReasonTurnBlocked:
-		return false, "execution_failed", err
-	case api.WakeReasonPromptActive:
-		return false, "session_busy", err
-	case api.WakeReasonLoopDisabled:
-		return false, "feature_disabled", err
-	case api.WakeReasonWorkerCycle, api.WakeReasonHumanApprovalAwaiting, api.WakeReasonHostObligationHeld,
-		api.WakeReasonPendingUserInput, api.WakeReasonActiveHold, api.WakeReasonWorkflowTerminal,
-		api.WakeReasonNonActionable, api.WakeReasonBatchClosed, api.WakeReasonTurnRearm,
-		api.WakeReasonNoRequest, api.WakeReasonWrongSessionRole, api.WakeReasonEscalated,
-		api.WakeReasonPolicyDenied, api.WakeReasonStaleBatch, api.WakeReasonPrecedenceBusy,
-		api.WakeReasonJobTerminal, api.WakeReasonBudgetExhausted, api.WakeReasonSessionClosed,
-		api.WakeReasonSessionMissing, api.WakeReasonNoActiveRun, api.WakeReasonLookupFailed,
-		api.WakeReasonPromptInterrupted, api.WakeReasonUserStopped, api.WakeReasonRewound,
-		api.WakeReasonTurnSettled, api.WakeReasonDefect:
-		return false, string(reason), err
-	default:
-		if err != nil {
-			return false, string(reason), err
-		}
-		return false, string(reason), fmt.Errorf("loopwake: unknown wake reason %q", reason)
-	}
 }
 
 type admissionPurpose uint8

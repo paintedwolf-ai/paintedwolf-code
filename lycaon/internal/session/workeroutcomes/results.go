@@ -78,7 +78,6 @@ func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
-func (m *Results) SetClosure(closure ProgressClosureReader) { m.closure = closure }
 
 // SetWorkerNames names the worker a job's round belongs to in its facts.
 func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {

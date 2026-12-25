@@ -28,7 +28,7 @@ func TestDurableWaitResumePreservesWorkerSubscription(t *testing.T) {
 				Conditions: []awaitstore.Condition{{Kind: "port_ready", Host: "localhost", Port: 3001}},
 			})
 			testutil.FailErr(t, "arm prior readiness wait", err)
-			testutil.FailErr(t, "interrupt prior readiness wait", store.InterruptSession(t.Context(), id, "interrupted"))
+			testutil.FailErr(t, "interrupt prior readiness wait", store.RetireSession(t.Context(), id, "interrupted", "session interruption"))
 			loop := NewLoopEngine()
 			loop.SetDeps(busyWaitLoopDeps())
 			t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
@@ -78,7 +78,7 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 				Conditions: []awaitstore.Condition{{Kind: "port_ready", Host: "localhost", Port: 3001}},
 			})
 			testutil.FailErr(t, "arm readiness wait", err)
-			testutil.FailErr(t, "interrupt readiness wait", store.InterruptSession(t.Context(), id, "interrupted"))
+			testutil.FailErr(t, "interrupt readiness wait", store.RetireSession(t.Context(), id, "interrupted", "session interruption"))
 			loop := NewLoopEngine()
 			loop.SetDeps(busyWaitLoopDeps())
 			t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })

@@ -247,7 +247,7 @@ func TestPromptDoesNotQueueGreenfieldBuildKickForPlanReviewPolicyPrompt(t *testi
 	testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
 
 	ctx := context.Background()
-	sess, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create coordinator session", err)
 	if _, err := mgr.Submissions.Prompt(ctx, sess.ID, incidentPlanReviewPolicyPrompt); err != nil {
 		testutil.FailErr(t, "mgr.Submissions.Prompt failed", err)

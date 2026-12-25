@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -59,15 +60,23 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	}
 }
 
-func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
+func TestDeleteSessionRemovesCheckpointsAndQueue(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
 	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	_, err := checkpoint.Open(t.Context(), sessionID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 
+	mgr.Resources.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
+	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 1 {
+		t.Fatalf("queue before deletion = %+v, want one entry", got)
+	}
+
 	testutil.FailErr(t, "delete session", mgr.Chats.Delete(t.Context(), sessionID))
 	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("checkpoint survived session deletion: %v", err)
+	}
+	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 0 || got.Revision != 0 {
+		t.Fatalf("queue survived session deletion: %+v", got)
 	}
 }
 
@@ -194,7 +203,7 @@ func TestCompactionFitThenReplace(t *testing.T) {
 
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "what failed?")
 	testutil.FailErr(t, "mgr.Submissions.Prompt", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	canonical, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "canonical GetMessages", err)

@@ -227,9 +227,8 @@ func TestDraftItemsPendUnlessHeldForEditing(t *testing.T) {
 	in := promptinput.Input{TurnKind: turnkind.User, Text: "do this next"}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 	testutil.FailErr(t, "admit prompt", err)
-	dispatch := mgr.Submissions.DispatchLock(sess.ID)
-	dispatch.Lock()
-	defer dispatch.Unlock()
+	_, release := mgr.Submissions.LockDispatch(ctx, sess.ID)
+	defer release()
 	if _, err := mgr.Submissions.RunPromptSubmission(ctx, row.ID); err != nil {
 		t.Fatalf("route to the next-turn draft: %v", err)
 	}

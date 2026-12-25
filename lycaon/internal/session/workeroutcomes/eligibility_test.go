@@ -138,7 +138,6 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 			hostCycle:  true,
 			mayFinish:  true,
 			wantStatus: promptresult.EligibilityStatusEligible,
-			wantReason: workeroutcomes.EligibilityBlockNone,
 		},
 	}
 

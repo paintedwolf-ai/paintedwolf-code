@@ -34,9 +34,6 @@ func TestParentProofFromOmitsHostLedger(t *testing.T) {
 		DeclaredCommand:  &declaredCommand,
 	}
 	parent := workercompletion.ParentProofFrom(host)
-	if parent.Empty() {
-		t.Fatal("expected parent fields")
-	}
 	if parent.ReceiptCount != 86 || parent.Changed == nil || parent.Changed.Files != 1 || len(parent.Changed.Sample) != 1 || parent.Changed.Sample[0] != "src/a.go" {
 		t.Fatalf("parent = %+v", parent)
 	}
@@ -56,15 +53,6 @@ func TestParentProofFromOmitsHostLedger(t *testing.T) {
 	round := parent.Proof()
 	if len(round.InvocationReceipts) != 0 || round.SourceRevision != "" || round.DeclaredCommand != nil {
 		t.Fatalf("Proof() = %+v", round)
-	}
-}
-
-func TestParentProofEmpty(t *testing.T) {
-	if !(workercompletion.ParentProof{}).Empty() {
-		t.Fatal("zero value should be empty")
-	}
-	if (workercompletion.ParentProof{ReceiptCount: 1}).Empty() {
-		t.Fatal("receipt_count should be non-empty")
 	}
 }
 

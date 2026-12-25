@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -58,7 +59,7 @@ func completeActiveChildRun(t *testing.T, h *orchestrationPipelineHarness) {
 	child.Status = wire.WorkflowRunStatusComplete
 	child.CompletedAt = &now
 	child.UpdatedAt = now
-	testutil.FailErr(t, "complete child run", h.workflowMgr.Store.State.Update(ctx, child))
+	testutil.FailErr(t, "complete child run", runstatetest.Save(ctx, h.workflowMgr.Store, child))
 	testutil.FailErr(t, "resume parent run", h.workflowMgr.Children.ReconcileTerminalRun(ctx, child))
 }
 

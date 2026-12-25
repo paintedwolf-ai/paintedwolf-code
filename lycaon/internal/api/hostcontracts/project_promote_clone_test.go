@@ -17,6 +17,7 @@ import (
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -165,8 +166,10 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx := t.Context()
 	var store db.Handle
+	var sessions *sessionstore.Repositories
 	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
-		store = deps.Core.Store.DB()
+		sessions = deps.Core.Store
+		store = sessions.DB()
 	})
 	promotion := srv.Admin.Project.Promotion
 	requireSaved := func(id string) {
@@ -182,7 +185,7 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	healthy, _ := queuePromotion(t, srv, reg)
 
 	testutil.FailErr(t, "hold mutation gate", promotion.MutationGate.BeginMutation(gateBusy.ID))
-	session, err := promotion.Sessions.Chats.CreateForProject(ctx, sessionBusy.ID, wire.SessionPostureBuild)
+	session, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: sessionBusy.ID, Posture: wire.SessionPostureBuild}, sessionBusy.ID)
 	testutil.FailErr(t, "create session", err)
 	setStatus := func(status string) {
 		t.Helper()

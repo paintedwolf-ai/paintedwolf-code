@@ -10,13 +10,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ProjectTurnTools resolves callable tool schemas, the compiled surface plan,
-// and the active coordinator surface ID through the live PromptLoop pipeline.
-func (r *Runtime) ProjectTurnTools(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) (promptloop.TurnTools, error) {
-	deps, frame := r.turnProjectionInputs(ctx, sess, frame)
-	return promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
-}
-
 // TurnReader projects sess's next request through the live PromptLoop and
 // derives its Reader from the session's host facts.
 func (r *Runtime) TurnReader(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) (prompts.Reader, error) {

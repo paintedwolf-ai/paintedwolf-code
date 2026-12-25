@@ -79,9 +79,6 @@ type BriefRating struct {
 	Rated   int
 }
 
-// Settled reports whether every unknown answer leads to the same level.
-func (r BriefRating) Settled() bool { return r.Worst == r.Best }
-
 type briefYAML struct {
 	Question   string               `yaml:"question"`
 	Dimensions []briefDimensionYAML `yaml:"dimensions"`

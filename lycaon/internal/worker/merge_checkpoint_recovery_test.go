@@ -48,7 +48,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	bindRecoveryCheckpoint(t, overlay, primary, cpStore, "refs-only")
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
-	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
 	testutil.FailErr(t, "completion fault", err)
@@ -161,7 +161,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(overlay)), meta))
 	_, err = store.SetWorkerWorkspace(ctx, jobID, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
-	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Advance trunk on app.go (clean 3-way merge) and conflict.txt (overlapping conflict).
 	testutil.FailErr(t, "trunk app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"), 0o644))

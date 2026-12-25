@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,7 +35,7 @@ func TestActiveByProjectForBlueprintScopesPathAndIncludesPausedParent(t *testing
 			Status: api.WorkflowRunStatusRunning, CurrentPhase: "approve", BlueprintPath: path,
 		},
 	} {
-		testutil.FailErr(t, "store.State.CreateState", store.State.CreateState(ctx, run, "", nil))
+		testutil.FailErr(t, "store.State.CreateState", runstatetest.Start(ctx, store, run, "", nil))
 	}
 
 	got, err := store.Runs.ActiveByProjectForBlueprint(ctx, projectA, path)
@@ -51,7 +52,7 @@ func TestLatestChildRunBreaksTimestampTiesByAdmission(t *testing.T) {
 		ID: "parent", SessionID: "session-order", WorkflowID: "parent", WorkflowVersion: "1",
 		Status: api.WorkflowRunStatusPausedOnChild, CurrentPhase: "work",
 	}
-	testutil.FailErr(t, "create parent", store.State.CreateState(t.Context(), parent, "", nil))
+	testutil.FailErr(t, "create parent", runstatetest.Start(t.Context(), store, parent, "", nil))
 	at := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	older := &api.WorkflowRun{
 		ID: "ffffffff-ffff-4fff-8fff-ffffffffffff", SessionID: parent.SessionID, ParentRunID: &parent.ID,
@@ -64,7 +65,7 @@ func TestLatestChildRunBreaksTimestampTiesByAdmission(t *testing.T) {
 		CurrentPhase: "work", CreatedAt: at,
 	}
 	for _, child := range []*api.WorkflowRun{older, newer} {
-		testutil.FailErr(t, "create child "+child.ID, store.State.CreateState(t.Context(), child, "", nil))
+		testutil.FailErr(t, "create child "+child.ID, runstatetest.Start(t.Context(), store, child, "", nil))
 	}
 	got, err := store.Runs.LatestChildByParentRunID(t.Context(), parent.ID)
 	testutil.FailErr(t, "read current child", err)
@@ -85,7 +86,7 @@ func TestActiveBlueprintRunBreaksTimestampTiesByAdmission(t *testing.T) {
 			WorkflowID: "plan", WorkflowVersion: "1", BlueprintPath: path,
 			Status: api.WorkflowRunStatusRunning, CurrentPhase: "work", CreatedAt: at,
 		}
-		testutil.FailErr(t, "create active blueprint run", store.State.CreateState(t.Context(), run, "", nil))
+		testutil.FailErr(t, "create active blueprint run", runstatetest.Start(t.Context(), store, run, "", nil))
 	}
 	got, err := store.Runs.ActiveByProjectForBlueprint(t.Context(), testdbseed.DefaultProjectID, path)
 	testutil.FailErr(t, "read active blueprint run", err)

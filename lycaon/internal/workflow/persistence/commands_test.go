@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,7 +31,8 @@ func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 		SessionID: "session-release", WorkflowID: "plan", WorkflowVersion: "1",
 		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
-	testutil.FailErr(t, "create workflow run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "create workflow run", runstatetest.Start(t.Context(), store, run, "", nil))
+	notifier.calls = 0
 	run.Status, run.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
 	err := store.Commands.CommitCommand(t.Context(), run, runstate.CommandMutation{
 		OperationID: "release-operation", Kind: "resume", InputDigest: "release-digest",
@@ -58,7 +60,7 @@ func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *tes
 		SessionID: "session-tree-cancel", WorkflowID: "plan", WorkflowVersion: "1",
 		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
-	testutil.FailErr(t, "create paused workflow run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "create paused workflow run", runstatetest.Start(t.Context(), store, run, "", nil))
 	_, err := sqlDB.ExecContext(t.Context(), `UPDATE workflow_runs SET holds_workers = 1 WHERE id = ?`, run.ID)
 	testutil.FailErr(t, "hold workers on paused run", err)
 	now := timelayout.Format(time.Now().UTC())

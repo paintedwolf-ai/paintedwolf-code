@@ -16,13 +16,13 @@ var guidanceEmission = []invariants.Invariant{{
 	Name:  "guidance-no-inline-emission",
 	Claim: "Agent feedback is emitted through registered hint codes and templates, never as inline prose.",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingText"),
+		invariants.Func("internal/coordinator/kick", "KickEngine.QueuePendingGuidance"),
 		invariants.Func("internal/guidance", "FormatCoordinatorNudge"),
 	},
 	Check: func(r *invariants.Run) {
 		scan := invariants.GuidanceEmissionOf(r)
-		for _, site := range scan.QueuePendingTextSites {
-			r.ReportAt(site, "QueuePendingText", "queue a registered hint through the coordinator nudge")
+		for _, site := range scan.QueuePendingGuidanceSites {
+			r.ReportAt(site, "QueuePendingGuidance", "takes rendered text; queue a registered hint through the coordinator nudge")
 		}
 		for _, site := range scan.InlineCodeNudgeLiterals {
 			r.ReportAt(site, "inline-code", "inline \"Code: …\" nudge literal; register a hint and template")

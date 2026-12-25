@@ -9,17 +9,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) HasComposeDraft(ctx context.Context, sess *api.Session) bool {
-	if m == nil || m.coordinatorFrame == nil || sess == nil {
-		return false
-	}
-	frame, err := m.coordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
-	if err != nil {
-		return false
-	}
-	return frame.RunContext.HasComposeDraft
-}
-
 func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 	posturesFn := func(ctx context.Context, sess *api.Session) (toolpolicy.PostureRegistry, error) {
 		reg, err := m.Profiles.EffectivePostures(ctx, sess)

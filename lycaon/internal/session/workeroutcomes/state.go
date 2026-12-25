@@ -227,7 +227,6 @@ func (m *State) SetWorkerFacts(facts WorkerFactsPort) {
 		m.workerEnabled = true
 	}
 }
-func (m *State) SetWorkerEnabled(enabled bool)       { m.workerEnabled = enabled }
 func (m *State) SetWorkflows(workflows WorkflowVars) { m.workflows = workflows }
 func (m *State) SetProgress(progress ProgressReader) { m.progress = progress }
 func (m *State) SetProgressReconciliation(reader ProgressReconciliationReader) {

@@ -21,15 +21,3 @@ func TestRejectDuplicateAppendIDs(t *testing.T) {
 		t.Fatalf("duplicate ids: %v want ErrDuplicateMessageID", err)
 	}
 }
-
-func TestRejectExistingMessageIDs(t *testing.T) {
-	t.Parallel()
-	existing := []api.Message{{ID: "live"}}
-	if err := rejectExistingMessageIDs(existing, []api.Message{{ID: "new"}}); err != nil {
-		t.Fatalf("new id: %v", err)
-	}
-	err := rejectExistingMessageIDs(existing, []api.Message{{ID: "live"}})
-	if !errors.Is(err, ErrDuplicateMessageID) {
-		t.Fatalf("existing id: %v want ErrDuplicateMessageID", err)
-	}
-}

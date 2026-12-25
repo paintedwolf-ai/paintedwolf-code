@@ -312,16 +312,15 @@ func startForegroundOptionalHolds(
 
 	if h := activeHolds["global_policy_listing"]; h != nil {
 		hold := foregroundListIndex(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
-			if err := h.block(ctx); err != nil {
+			err := h.block(ctx)
+			h.done <- err
+			if err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}, {Path: "sub/AGENTS.md"}}, nil
 		})
 		shared.listIndex.Store(&hold)
-		go func() {
-			shared.polSvc.Warm(t.Context(), sess)
-			h.done <- nil
-		}()
+		_ = shared.polSvc.Index(t.Context(), sess, true)
 	}
 	if h := activeHolds["source_inventory_gen0"]; h != nil {
 		releaseScopes := shared.catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
@@ -337,7 +336,7 @@ func startForegroundOptionalHolds(
 		}
 		shared.histSvc.Schedule(t.Context(), sess)
 		go func() {
-			shared.histSvc.Wait()
+			testutil.FailErr(t, "wait for compaction", shared.histSvc.Runner.WaitContext(t.Context()))
 			h.done <- nil
 		}()
 	}
@@ -443,7 +442,7 @@ func setupForegroundOptionalSharedServices(
 	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, lifecycle.New(sessionStore.Sessions), workspace, lim, nil, func(context.Context, *api.Session) bool { return false })
 	histSvc.SetDataDir(t.TempDir())
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
-	t.Cleanup(histSvc.Wait)
+	t.Cleanup(func() { _ = histSvc.Runner.WaitContext(context.Background()) })
 
 	listIndex := foregroundSwappableListIndex()
 	polSvc := policyindex.New(nil, foregroundPolicyRoots{

@@ -3,6 +3,7 @@ package extpackstest
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -54,6 +55,18 @@ func Disabled(packID string) extpacks.DesiredState {
 		Packs:  []extpacks.DesiredPack{{ID: packID, Enabled: &enabled}},
 		Own:    map[string]string{},
 	}
+}
+
+// WithUnit returns a catalog that loads base's units and body as unit id.
+func WithUnit(base *extpacks.EffectiveCatalog, id, body string) *extpacks.EffectiveCatalog {
+	next := *base
+	next.Loaded = map[string]extpacks.UnitEffective{}
+	maps.Copy(next.Loaded, base.Loaded)
+	next.Loaded[id] = extpacks.UnitEffective{
+		ID: id, Kind: extpacks.KindRootForUnitID(id), WinnerPackID: "fixture/unit",
+		Content: []byte(body), Status: extpacks.UnitStatusLoaded,
+	}
+	return &next
 }
 
 // AddMarkdown adds a loaded template with a corresponding winning contribution.

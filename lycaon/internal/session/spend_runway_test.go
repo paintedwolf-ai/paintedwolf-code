@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -61,6 +63,13 @@ func (c *countingCostTracker) ClearSpendWarning(ctx context.Context, sessionID s
 	return c.inner.ClearSpendWarning(ctx, sessionID)
 }
 
+func spendLimits(ceilingUSD float64, enabled bool) settings.SessionLimits {
+	limits := settings.DefaultSessionLimits()
+	limits.SpendCeilingEnabled = enabled
+	limits.SessionSpendCeilingUSD = ceilingUSD
+	return limits
+}
+
 func spendRunwayMgr(t *testing.T, tracker cost.CostTracker, ceilingUSD float64, enabled bool) *Host {
 	mgr, _ := spendRunwayHost(t, tracker, ceilingUSD, enabled)
 	return mgr
@@ -68,11 +77,8 @@ func spendRunwayMgr(t *testing.T, tracker cost.CostTracker, ceilingUSD float64, 
 
 func spendRunwayHost(t *testing.T, tracker cost.CostTracker, ceilingUSD float64, enabled bool) (*Host, *store.Repositories) {
 	t.Helper()
-	lim := settings.DefaultSessionLimits()
-	lim.SpendCeilingEnabled = enabled
-	lim.SessionSpendCeilingUSD = ceilingUSD
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID, "project")
-	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: spendLimits(ceilingUSD, enabled), Cost: tracker}, toolstest.NewRegistry())
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
 	mgr.SetWorkflowHints(hints, nil)
@@ -155,9 +161,9 @@ func TestSpendRunwayUsesConfiguredWarningRatio(t *testing.T) {
 	tracker := costtest.NewTracker(t, stubSpendPricer{usd: 0.01})
 	recordSessionSpend(t, tracker, "s1", 2.6)
 	mgr := spendRunwayMgr(t, tracker, 5, true)
-	defaults := mgr.Limits.Defaults()
-	defaults.SpendWarningRatio = 0.5
-	mgr.Limits.SetDefaults(defaults)
+	limits := spendLimits(5, true)
+	limits.SpendWarningRatio = 0.5
+	mgr.Limits.SetProvider(limitstest.Fixed(limits))
 	sess := &api.Session{ID: "s1", ProjectID: "p1"}
 
 	st, err := mgr.Runner.Spend.State(ctx, "s1", sess)
@@ -182,9 +188,7 @@ func TestSpendRunwayNudgeRearmsOnChangedCeiling(t *testing.T) {
 	}
 
 	recordSessionSpend(t, tracker, "s1", 12) // total ~16.1 against new $20 ceiling
-	defaults := mgr.Limits.Defaults()
-	defaults.SessionSpendCeilingUSD = 20
-	mgr.Limits.SetDefaults(defaults)
+	mgr.Limits.SetProvider(limitstest.Fixed(spendLimits(20, true)))
 	st, err := mgr.Runner.Spend.State(ctx, "s1", sess)
 	testutil.FailErr(t, "spendCeilingState@$20", err)
 	if !st.Low || st.CeilingUSD != 20 {
@@ -205,9 +209,7 @@ func TestSpendRunwayNudgeRearmsOnChangedCeiling(t *testing.T) {
 	if got := mgr2.Coordinator.Nudges.SpendRunway(ctx, sess2, sessionRequestReader(t, mgr2, sess2), 5); got.Empty() {
 		t.Fatal("fire at $5 on s2")
 	}
-	defaults2 := mgr2.Limits.Defaults()
-	defaults2.SessionSpendCeilingUSD = 3
-	mgr2.Limits.SetDefaults(defaults2)
+	mgr2.Limits.SetProvider(limitstest.Fixed(spendLimits(3, true)))
 	st, err = mgr2.Runner.Spend.State(ctx, "s2", sess2)
 	testutil.FailErr(t, "spendCeilingState@$3", err)
 	if !st.Low || st.Reached || st.CeilingUSD != 3 {
@@ -327,7 +329,7 @@ func TestSpendRunwayLatchReleasedOnForget(t *testing.T) {
 	if got := mgr.Coordinator.Nudges.SpendRunway(ctx, sess, sessionRequestReader(t, mgr, sess), 5); got.Empty() {
 		t.Fatal("first fire")
 	}
-	mgr.Resources.Dispose(t.Context(), "s1")
+	testutil.FailErr(t, "dispose the chat", mgr.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope("s1")))
 	if got := mgr.Coordinator.Nudges.SpendRunway(ctx, sess, sessionRequestReader(t, mgr, sess), 5); got.Empty() {
 		t.Fatal("re-created session with same ceiling must arm again")
 	}

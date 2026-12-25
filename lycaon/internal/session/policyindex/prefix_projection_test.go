@@ -318,7 +318,7 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 	fitter := &history.Service{}
 	fitted, err := fitter.FitRequest(t.Context(), sess, []api.Message{compactedSummary, intent, subRead}, modelcall.CompletionRequest{Messages: compactedMsgs}, &policyFitBudget{window: 64000}, m)
 	testutil.FailErr(t, "fit compacted request", err)
-	manifest := m.ManifestFor(fitted.Messages)
+	manifest := deliveredManifest(m, fitted.Messages)
 	if len(manifest.Files) == 0 {
 		t.Fatal("expected policy manifest coverage after compaction fit")
 	}
@@ -350,7 +350,7 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 	}
 
 	// 7. Equal warmed state also preserves exact Role, Content, and PromptCacheBreakpoint parity.
-	m.Warm(t.Context(), sess)
+	warmIndex(m, sess)
 	m.observed.Delete(sess.ID)
 	warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent, subRead}, knownFrame)
 	testutil.FailErr(t, "BuildKnownPrefix warm", err)

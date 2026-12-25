@@ -95,7 +95,7 @@ func TestResolveDeduplicatesPoliciesAndPreservesRootJurisdiction(t *testing.T) {
 	if !strings.Contains(bodies[3], "First overlay policy") || !strings.Contains(bodies[3], "@app/.") {
 		t.Fatal("overlay did not retain root jurisdiction and last precedence")
 	}
-	if got := m.ManifestFor(delivery.Messages); !reflect.DeepEqual(got, delivery.Manifest) {
+	if got := deliveredManifest(m, delivery.Messages); !reflect.DeepEqual(got, delivery.Manifest) {
 		t.Fatalf("delivered manifest = %+v, want %+v", got, delivery.Manifest)
 	}
 }

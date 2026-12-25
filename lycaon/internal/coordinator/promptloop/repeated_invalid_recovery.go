@@ -38,11 +38,6 @@ func (e *RepeatedInvalidToolCallError) Error() string {
 	return base
 }
 
-// Recoverable reports that the episode failed cleanly and the session remains resumable.
-func (e *RepeatedInvalidToolCallError) Recoverable() bool {
-	return true
-}
-
 type repeatedInvalidEntry struct {
 	tool          string
 	lastCode      string

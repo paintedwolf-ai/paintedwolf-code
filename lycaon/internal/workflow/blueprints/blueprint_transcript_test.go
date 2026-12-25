@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -81,7 +82,7 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 		t.Fatal("options select must be a human approval phase")
 	}
 	run.CurrentPhase = approvalPhase.ID
-	testutil.FailErr(t, "Store.Update select phase", mgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "Store.Update select phase", runstatetest.Save(ctx, mgr.Store, run))
 	vars := runstate.StampHumanApprovalPhase(nil, approvalPhase.HumanApproval, run.BlueprintPath)
 	testutil.FailErr(t, "Store.UpdateVars approval phase", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
 

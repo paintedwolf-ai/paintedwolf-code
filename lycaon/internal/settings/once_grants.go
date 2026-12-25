@@ -189,20 +189,6 @@ func (s *sessionGrants) consumeOnce(key string, check func(hitl.ApprovalGrant) e
 	return copySecretGrant(slot.grant), true, nil
 }
 
-func (s *sessionGrants) revokeOnceByKey(key string) bool {
-	if key == "" {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	slot, ok := s.once.LoadAndDelete(key)
-	if !ok || slot == nil {
-		return false
-	}
-	slot.close()
-	return true
-}
-
 func (s *sessionGrants) revokeOnceByID(id, operationID string) bool {
 	if id == "" {
 		return false

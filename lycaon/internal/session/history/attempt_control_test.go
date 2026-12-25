@@ -361,7 +361,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		}
 		<-occupied
 		f.clock.advance(transientRetryDelays[0])
-		f.svc.Runner.Wait()
+		waitForBaseline(t, f.svc.Runner)
 		if pending := f.clock.pending(); f.provider.count() != 1 || len(pending) != 1 || pending[0] != transientRetryDelays[0] {
 			t.Fatalf("declined retry: calls=%d timers=%v", f.provider.count(), pending)
 		}

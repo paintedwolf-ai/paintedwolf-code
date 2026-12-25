@@ -213,9 +213,3 @@ func (r *Rule) MatchSelector(facts map[string]any) (bool, error) {
 	}
 	return true, nil
 }
-
-// FactDeclaration exposes the type and capability dependency for set linking.
-func (r *Rule) FactDeclaration(name string) (FactDecl, bool) {
-	decl, ok := r.environment.Facts[name]
-	return decl, ok
-}

@@ -25,6 +25,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -374,10 +375,10 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 			ID: uuid.NewString(), SessionID: sess.ID, WorkflowID: route.manifest.ID, WorkflowVersion: route.manifest.Version,
 			CurrentPhase: route.phase.ID, Status: api.WorkflowRunStatusPausedOnChild,
 		}
-		testutil.FailErr(t, "create parent run", h.mgr.Store.State.CreateState(ctx, parent, h.dir, nil))
+		testutil.FailErr(t, "create parent run", runstatetest.Start(ctx, h.mgr.Store, parent, h.dir, nil))
 		run.ParentRunID = &parent.ID
 	}
-	testutil.FailErr(t, "create run", h.mgr.Store.State.CreateState(ctx, run, h.dir, c.vars))
+	testutil.FailErr(t, "create run", runstatetest.Start(ctx, h.mgr.Store, run, h.dir, c.vars))
 	stored, _ := h.stored(t, run.ID)
 	if c.status != stored.Status {
 		stored.Status = c.status
@@ -387,7 +388,7 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 		if c.status == api.WorkflowRunStatusFailed {
 			stored.Failure = &api.WorkflowFailure{Code: runstate.ReportNotAcceptedFailureCode, Message: "The report was not accepted."}
 		}
-		testutil.FailErr(t, "set run status", h.mgr.Store.State.Update(ctx, stored))
+		testutil.FailErr(t, "set run status", runstatetest.Save(ctx, h.mgr.Store, stored))
 	}
 	h.reads.err = c.sessionErr
 	h.runs.manifestErr, h.runs.varsErr, h.runs.childErr = c.manifestErr, c.varsErr, c.childErr

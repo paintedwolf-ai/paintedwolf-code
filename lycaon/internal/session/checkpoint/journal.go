@@ -115,8 +115,6 @@ func (j *Journal) Cleanup(checkpoint *Store) error {
 	return bloblifecycle.RemoveTree(checkpoint.stateRoot, dir)
 }
 
-func (j *Journal) Path() string { return j.path }
-
 func NewJournal(cp *Store, man *Manifest, id, sessionID string, source *sourcerewind.Operation) (*Journal, error) {
 	rel, err := JournalRelPath(cp.projectDir, id)
 	if err != nil {

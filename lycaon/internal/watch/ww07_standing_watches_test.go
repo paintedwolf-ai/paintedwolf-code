@@ -1247,8 +1247,8 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	}
 	runChat1 := runs1[0].SessionID
 
-	// 2. Approvals wait for owner: MarkWaitingForOwner blocks RunNow until owner resumes.
-	testutil.FailErr(t, "mark waiting for owner", h.engine.MarkWaitingForOwner(ctx, runChat1))
+	// 2. Approvals wait for owner: waiting blocks RunNow until owner resumes.
+	testutil.FailErr(t, "mark waiting for owner", h.engine.MarkWaitingForOwnerByID(ctx, runs1[0].RunID, runChat1, ""))
 	runsWaiting, _, _ := h.engine.ListRuns(ctx, h.projectID, fileSW.WatchID, "", 10)
 	if runsWaiting[0].Status != RunWaitingForOwner {
 		t.Fatalf("expected waiting_for_owner, got %+v", runsWaiting)
@@ -1257,7 +1257,7 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	if _, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, fileSW.WatchID, fileSW.Revision); !errors.As(err, &activeErr) {
 		t.Fatalf("expected RunActiveError while waiting_for_owner, got %v", err)
 	}
-	testutil.FailErr(t, "owner approves and resumes run", h.engine.MarkResumed(ctx, runChat1))
+	testutil.FailErr(t, "owner approves and resumes run", h.engine.resumeRun(ctx, "", runChat1))
 
 	// 3. Run 1 writes watched.txt directly and via a formatter, then completes.
 	BindSourceInvocations(t, h.db, h.projectID, h.ownerID, runs1[0])

@@ -85,7 +85,7 @@ func TestFittedReachedRootExecutesThroughNativeHostedAndExternalDispatch(t *test
 			testutil.FailErr(t, "prepare request binding", err)
 			fitted, err := (&history.Service{}).FitRequest(t.Context(), sess, rows, request, &policyFitBudget{window: 9000}, m)
 			testutil.FailErr(t, "fit reached root only", err)
-			for _, file := range m.ManifestFor(fitted.Messages).Files {
+			for _, file := range deliveredManifest(m, fitted.Messages).Files {
 				if file.RootID != second.ID {
 					t.Fatal("fixture retained entry-root mutation coverage")
 				}

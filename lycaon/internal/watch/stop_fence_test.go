@@ -102,7 +102,7 @@ func TestSessionTreeStopFencesAndCancelsExplicitDerivedAndChildWatches(t *testin
 	testutil.FailErr(t, "register child watch", err)
 
 	// Execute session tree stop across root + child.
-	summary, err := store.FenceAndCancelSessions(t.Context(), []string{owner.SessionID, childSessID})
+	summary, err := fenceAndCancel(t.Context(), store, []string{owner.SessionID, childSessID})
 	testutil.FailErr(t, "fence and cancel tree", err)
 	if summary.CanceledCount != 4 {
 		t.Fatalf("canceled count = %d, want 4 (%v)", summary.CanceledCount, summary.CanceledHandles)
@@ -277,4 +277,12 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	if racedView.State != StateTerminal || racedView.Outcome != OutcomeCanceled {
 		t.Fatalf("restart recovery left watch non-canceled: %+v", racedView)
 	}
+}
+
+// fenceAndCancel stops sessions the way the app does: the fence first, then their watches.
+func fenceAndCancel(ctx context.Context, s *Store, sessionIDs []string) (StopSummary, error) {
+	if err := s.FenceSessions(ctx, sessionIDs); err != nil {
+		return StopSummary{}, err
+	}
+	return s.ReconcileStoppedSessions(ctx, sessionIDs...)
 }

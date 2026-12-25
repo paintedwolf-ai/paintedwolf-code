@@ -1432,8 +1432,7 @@ func TestSessionGrantListsWithoutRuntimesAreEmpty(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range []*WriteRootCheckpointBroker{nil, {}} {
 		if b.SessionWriteRoots(ctx, "s", "") != nil ||
-			b.SessionWriteRootsForProject(ctx, "s", "", "p") != nil || b.SessionReadPaths(ctx, "s", "") != nil ||
-			b.SessionReadPathsForProject(ctx, "s", "", "p") != nil {
+			b.SessionReadPaths(ctx, "s", "") != nil {
 			t.Fatalf("broker %v returned grants without a runtime", b)
 		}
 	}
@@ -1501,10 +1500,7 @@ func TestApprovalsOffPathRequestsBecomePersistedChatGrants(t *testing.T) {
 	if got := broker.SessionWriteRoots(ctx, chat.ID, ""); !slices.Contains(got, pathgrant.Canonical(writeRoot)) {
 		t.Fatalf("SessionWriteRoots = %v, want %s", got, writeRoot)
 	}
-	if got := broker.SessionWriteRootsForProject(ctx, chat.ID, "", ""); !slices.Contains(got, pathgrant.Canonical(writeRoot)) {
-		t.Fatalf("SessionWriteRootsForProject(session project) = %v, want %s", got, writeRoot)
-	}
-	if got := broker.SessionReadPathsForProject(ctx, chat.ID, "", testdbseed.DefaultProjectID); !slices.Contains(got, pathgrant.Canonical(readFile)) {
-		t.Fatalf("SessionReadPathsForProject = %v, want %s", got, readFile)
+	if got := broker.SessionReadPaths(ctx, chat.ID, ""); !slices.Contains(got, pathgrant.Canonical(readFile)) {
+		t.Fatalf("SessionReadPaths = %v, want %s", got, readFile)
 	}
 }

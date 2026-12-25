@@ -25,12 +25,6 @@ type guidanceEmissionScan struct {
 	FormatCalls map[string][]string
 	// HintCodeRefs maps registered hint code → file:line sites (string literals in production code).
 	HintCodeRefs map[string][]string
-	// QueuePendingTextSites lists production call sites of QueuePendingText.
-	QueuePendingTextSites []string
-	// GroundingNudgeMessageField lists ErrGroundingNudge literals that set Message (forbidden).
-	GroundingNudgeMessageField []string
-	// InlineCodeNudgeLiterals lists "Code: FOO — …" string literals in coordinator packages.
-	InlineCodeNudgeLiterals []string
 }
 
 type guidanceEmissionCacheEntry struct {
@@ -82,11 +76,7 @@ func buildGuidanceEmissionScan(lycaonRoot string) (*guidanceEmissionScan, error)
 				if !isTest {
 					recordFormatCall(out, fset, rel, node)
 				}
-				recordQueuePendingText(out, fset, rel, isTest, node)
-			case *ast.CompositeLit:
-				recordGroundingNudgeMessage(out, fset, rel, isTest, node)
 			case *ast.BasicLit:
-				recordInlineCodeLiteral(out, fset, rel, isTest, node)
 				recordHintCodeLiteralRef(out, fset, rel, isTest, registered, node)
 			}
 			return true
@@ -148,63 +138,6 @@ func isRejectFormatterSelector(x ast.Expr) bool {
 		}
 	}
 	return false
-}
-
-func recordQueuePendingText(out *guidanceEmissionScan, fset *token.FileSet, rel string, isTest bool, call *ast.CallExpr) {
-	name := contractcheck.CallFuncName(call.Fun)
-	if name != "QueuePendingText" {
-		return
-	}
-	if isTest {
-		return
-	}
-	pos := fset.Position(call.Pos())
-	out.QueuePendingTextSites = append(out.QueuePendingTextSites, rel+":"+strconv.Itoa(pos.Line))
-}
-
-func recordGroundingNudgeMessage(out *guidanceEmissionScan, fset *token.FileSet, rel string, isTest bool, lit *ast.CompositeLit) {
-	if isTest {
-		return
-	}
-	typeName := contractcheck.CompositeLitTypeName(lit.Type)
-	if typeName != "ErrGroundingNudge" {
-		return
-	}
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok || key.Name != "Message" {
-			continue
-		}
-		if contractcheck.AstStringLit(kv.Value) == "" {
-			continue
-		}
-		pos := fset.Position(kv.Pos())
-		out.GroundingNudgeMessageField = append(out.GroundingNudgeMessageField, rel+":"+strconv.Itoa(pos.Line))
-	}
-}
-
-func recordInlineCodeLiteral(out *guidanceEmissionScan, fset *token.FileSet, rel string, isTest bool, lit *ast.BasicLit) {
-	if isTest || lit.Kind != token.STRING {
-		return
-	}
-	if !strings.HasPrefix(rel, "internal/session/") &&
-		!strings.HasPrefix(rel, "internal/coordinator/") {
-		return
-	}
-	val := contractcheck.AstStringLit(lit)
-	if !strings.Contains(val, "Code:") {
-		return
-	}
-	// Ad-hoc one-line nudges: "Code: FOO — prose" or "Code: FOO - prose"
-	if !strings.Contains(val, "—") && !strings.Contains(val, " - ") {
-		return
-	}
-	pos := fset.Position(lit.Pos())
-	out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, rel+":"+strconv.Itoa(pos.Line))
 }
 
 func recordHintCodeLiteralRef(

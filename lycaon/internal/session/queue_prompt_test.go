@@ -117,9 +117,8 @@ func TestRunPromptSubmissionEnqueuesWhileBusy(t *testing.T) {
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, operationID, map[string]string{"text": "do this next"}, promptinput.Input{TurnKind: turnkind.User, Text: "do this next"})
 	testutil.FailErr(t, "admit prompt", err)
 
-	dispatch := mgr.Submissions.DispatchLock(sess.ID)
-	dispatch.Lock()
-	defer dispatch.Unlock()
+	_, release := mgr.Submissions.LockDispatch(ctx, sess.ID)
+	defer release()
 
 	resp, err := mgr.Submissions.RunPromptSubmission(ctx, row.ID)
 	if err != nil {

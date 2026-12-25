@@ -599,8 +599,7 @@ func TestDelayedContinuationEnrichmentKeepsBaselineIndependentAndSettlesOnWaitCo
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "enrich")
 	testutil.FailErr(t, "enrichment prompt", err)
 
-	// Baseline compaction and prompt dispatch finish without waiting for optional synthesis.
-	mgr.Runner.History.Wait()
+	// Synthesis starts from a published baseline, so the baseline is readable while it is blocked.
 	testutil.AwaitClosed(t, "delayed enrichment starts", delayed.entered)
 
 	baselineView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)

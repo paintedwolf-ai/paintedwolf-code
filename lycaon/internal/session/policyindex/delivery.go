@@ -51,11 +51,6 @@ func (m *Service) recordDeliveries(messages []api.Message, revisions [][]agentpo
 	return messages
 }
 
-// ManifestFor records only intact host policy blocks in the final model request.
-func (m *Service) ManifestFor(messages []api.Message) agentpolicy.Manifest {
-	return manifestForRecords(messages, m.policyRecords(messages))
-}
-
 func (m *Service) policyRecords(messages []api.Message) map[string]deliveredPolicy {
 	records := map[string]deliveredPolicy{}
 	for _, message := range messages {

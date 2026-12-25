@@ -10,6 +10,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// deliveredManifest lists the policy blocks that messages still carry intact.
+func deliveredManifest(m *Service, messages []api.Message) agentpolicy.Manifest {
+	return manifestForRecords(messages, m.policyRecords(messages))
+}
+
 func TestDeliveryGroupCannotEvictItsOwnPolicyBlocks(t *testing.T) {
 	m := &Service{}
 	const blocks = 300
@@ -27,10 +32,10 @@ func TestDeliveryGroupCannotEvictItsOwnPolicyBlocks(t *testing.T) {
 		manifest.Files = append(manifest.Files, file)
 	}
 	messages = m.recordDeliveries(messages, revisions, nil)
-	if got := m.ManifestFor(messages); len(got.Files) != blocks || !got.Covers(manifest) {
+	if got := deliveredManifest(m, messages); len(got.Files) != blocks || !got.Covers(manifest) {
 		t.Fatal("one delivery evicted its own policy identity records")
 	}
-	frozen := m.ManifestFor(messages).Clone()
+	frozen := deliveredManifest(m, messages).Clone()
 	for i := 0; i < 300; i++ {
 		other := []api.Message{{Role: api.MessageRoleSystem, Origin: api.MessageOriginProject, Authority: api.ContentAuthorityDeveloper, TrustTier: api.ContentTrustTierTrusted, Content: fmt.Sprintf("Later delivery %d", i)}}
 		m.recordDeliveries(other, revisions[:1], nil)
@@ -47,7 +52,7 @@ func TestManifestContainsOnlyIntactDeliveredPolicyBlocks(t *testing.T) {
 	delivery, err := m.Resolve(t.Context(), sess, []agentpolicy.Scope{{RootID: root.ID, RootPath: root.Path, Path: "."}})
 	testutil.FailErr(t, "policy delivery", err)
 	message := delivery.Messages[0]
-	if !m.ManifestFor(transcript.Project(delivery.Messages)).Covers(delivery.Manifest) {
+	if !deliveredManifest(m, transcript.Project(delivery.Messages)).Covers(delivery.Manifest) {
 		t.Fatal("authority projection lost intact policy delivery")
 	}
 	for name, change := range map[string]func(*api.Message){
@@ -62,15 +67,15 @@ func TestManifestContainsOnlyIntactDeliveredPolicyBlocks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			altered := message
 			change(&altered)
-			if m.ManifestFor([]api.Message{altered}).Covers(delivery.Manifest) {
+			if deliveredManifest(m, []api.Message{altered}).Covers(delivery.Manifest) {
 				t.Fatal("altered policy counted as delivered")
 			}
 		})
 	}
-	if m.ManifestFor(nil).Covers(delivery.Manifest) {
+	if deliveredManifest(m, nil).Covers(delivery.Manifest) {
 		t.Fatal("omitted policy counted as delivered")
 	}
-	prior := m.ManifestFor(delivery.Messages)
+	prior := deliveredManifest(m, delivery.Messages)
 	writePolicy(t, root.Path, "AGENTS.md", "New root instructions")
 	later, err := m.Resolve(t.Context(), sess, nil)
 	testutil.FailErr(t, "later policy delivery", err)

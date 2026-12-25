@@ -16,6 +16,7 @@ import (
 	workflowlifecycle "github.com/lycaon/lycaon/internal/workflow/lifecycle"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"pgregory.net/rapid"
 )
@@ -120,7 +121,7 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 		failErr(rt, "create session", err)
 		var ids []string
 		create := func(run *api.WorkflowRun) {
-			failErr(rt, "create run", wfStore.State.CreateState(ctx, run, sess.WorkspacePath, nil))
+			failErr(rt, "create run", runstatetest.Start(ctx, wfStore, run, sess.WorkspacePath, nil))
 			ids = append(ids, run.ID)
 		}
 		for _, status := range c.terminal {

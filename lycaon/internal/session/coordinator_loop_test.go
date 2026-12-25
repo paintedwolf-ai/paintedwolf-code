@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -39,6 +40,7 @@ import (
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -109,7 +111,7 @@ func setImplementRunPhase(t *testing.T, wfStore *runstate.Repository, run *wire.
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	run.CurrentPhase = phase
-	testutil.FailErr(t, "CommitState", wfStore.State.CommitState(ctx, run, projectDir, vars))
+	testutil.FailErr(t, "CommitState", runstatetest.SaveVars(ctx, wfStore, run, projectDir, vars))
 }
 
 type loopFixture struct {
@@ -147,7 +149,7 @@ func setupLoopFixture(t *testing.T, cfg settings.SessionLimits) loopFixture {
 	wfMgr.Blueprints.Getter = blueprintMgr
 	wfMgr.Presentation.BlueprintGetter = blueprintMgr
 	wfMgr.Approvals.Getter = blueprintMgr
-	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
 	ctx := context.Background()
@@ -171,7 +173,7 @@ func setupLoopFixture(t *testing.T, cfg settings.SessionLimits) loopFixture {
 	}
 	run.CurrentPhase = "research"
 	run.Status = wire.WorkflowRunStatusRunning
-	if err := wfMgr.Store.State.Update(ctx, run); err != nil {
+	if err := runstatetest.Save(ctx, wfMgr.Store, run); err != nil {
 		testutil.FailErr(t, "wfMgr.Store.Update failed", err)
 	}
 	drainCoordinatorAsyncTurnsOnCleanup(t, mgr)
@@ -194,28 +196,31 @@ func awaitPlanApproval(t *testing.T, fix loopFixture) {
 	testutil.FailErr(t, "create the blueprint folder", os.MkdirAll(filepath.Dir(path), 0o755))
 	testutil.FailErr(t, "write a valid plan", os.WriteFile(path, []byte(conditionstest.PlanStub), 0o600))
 	run.CurrentPhase = "approve"
-	testutil.FailErr(t, "enter the approval phase", fix.wfMgr.Store.State.Update(ctx, run))
+	testutil.FailErr(t, "enter the approval phase", runstatetest.Save(ctx, fix.wfMgr.Store, run))
 	vars, err := fix.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.StampHumanApprovalPhase(vars, &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
 	testutil.FailErr(t, "UpdateVars", fix.wfMgr.Store.State.UpdateVars(ctx, run, t.TempDir(), vars))
 }
 
-func TestShouldLoopWakeDeniesHumanApprovalAwaiting(t *testing.T) {
+func awaitLegWake(t *testing.T, fix loopFixture) actionoutcome.WakeRecord {
+	t.Helper()
+	ticket := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(t.Context(), fix.sess.ID, anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{})
+	wake, err := ticket.Await(t.Context())
+	testutil.FailErr(t, "await leg wake", err)
+	return wake
+}
+
+func TestLoopWakeIsHeldDuringHumanApproval(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
-	ctx := context.Background()
 	awaitPlanApproval(t, fix)
-	allow, reason, err := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, fix.sess.ID, anchor.LegFinished)
-	testutil.FailErr(t, "fix.mgr.ShouldLoopWake failed", err)
-	if allow {
-		t.Fatal("expected deny while human approval is awaiting")
-	}
-	if reason != "human_approval_awaiting" {
-		t.Fatalf("reason = %q", reason)
+	wake := awaitLegWake(t, fix)
+	if wake.State != wire.WakeStateHeld || wake.Reason != wire.WakeReasonHumanApprovalAwaiting {
+		t.Fatalf("wake during a human approval = %+v", wake)
 	}
 }
 
-func TestShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
+func TestLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
 	ctx := context.Background()
 	run, err := fix.wfMgr.Store.Runs.ActiveBySession(ctx, fix.sess.ID)
@@ -223,38 +228,16 @@ func TestShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 		t.Fatal("missing run")
 	}
 	run.CurrentPhase = "approve"
-	if err := fix.wfMgr.Store.State.Update(ctx, run); err != nil {
+	if err := runstatetest.Save(ctx, fix.wfMgr.Store, run); err != nil {
 		testutil.FailErr(t, "fix.wfMgr.Store.Update failed", err)
 	}
-	allow, reason, err := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, fix.sess.ID, anchor.LegFinished)
-	testutil.FailErr(t, "fix.mgr.ShouldLoopWake failed", err)
-	if reason == "approve_phase" || reason == "human_approval_awaiting" {
-		t.Fatalf("phase name must not deny, reason=%q", reason)
-	}
-	if !allow {
-		t.Fatalf("allow=%v reason=%q want allow without awaiting vars", allow, reason)
+	wake := awaitLegWake(t, fix)
+	if wake.State != wire.WakeStateDelivered {
+		t.Fatalf("the phase name alone withheld the wake: %+v", wake)
 	}
 }
 
-func TestShouldLoopWakeDeniesWhenBusy(t *testing.T) {
-	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
-	ctx := context.Background()
-	if err := fix.store.Sessions.SetSessionStatus(ctx, fix.sess.ID, wire.SessionStatusBusy); err != nil {
-		testutil.FailErr(t, "fix.store.SetSessionStatus failed", err)
-	}
-	finishExecution := fix.mgr.Runner.Coordinator.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), fix.sess.ID)
-	defer finishExecution()
-	allow, reason, err := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, fix.sess.ID, anchor.LegFinished)
-	testutil.FailErr(t, "fix.mgr.ShouldLoopWake failed", err)
-	if allow {
-		t.Fatal("expected deny while busy")
-	}
-	if reason != "session_busy" {
-		t.Fatalf("reason = %q", reason)
-	}
-}
-
-func TestShouldLoopWakeRespectsBudget(t *testing.T) {
+func TestLoopWakeRespectsBudget(t *testing.T) {
 	cfg := settings.DefaultSessionLimits()
 	cfg.MaxCoordinatorLoopCycles = 1
 	fix := setupLoopFixture(t, cfg)
@@ -271,7 +254,7 @@ func TestShouldLoopWakeRespectsBudget(t *testing.T) {
 	}
 }
 
-func TestShouldLoopWakeDeniesPendingDecision(t *testing.T) {
+func TestLoopWakeIsHeldDuringPendingDecision(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
 	ctx := context.Background()
 	run, _ := fix.wfMgr.Store.Runs.ActiveBySession(ctx, fix.sess.ID)
@@ -286,13 +269,9 @@ func TestShouldLoopWakeDeniesPendingDecision(t *testing.T) {
 	if err := fix.wfMgr.Store.State.UpdateVars(ctx, run, fix.sess.WorkspacePath, vars); err != nil {
 		testutil.FailErr(t, "fix.wfMgr.Store.UpdateVars failed", err)
 	}
-	allow, reason, err := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, fix.sess.ID, anchor.LegFinished)
-	testutil.FailErr(t, "fix.mgr.ShouldLoopWake failed", err)
-	if allow {
-		t.Fatal("expected deny with pending decision")
-	}
-	if reason != "pending_user_input" {
-		t.Fatalf("reason = %q", reason)
+	wake := awaitLegWake(t, fix)
+	if wake.State != wire.WakeStateHeld || wake.Reason != wire.WakeReasonPendingUserInput {
+		t.Fatalf("wake during a pending decision = %+v", wake)
 	}
 }
 
@@ -349,7 +328,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	q, qReads := services.Queue, services.Tasks
 	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
 	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
-	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
 	ctx := context.Background()
@@ -425,7 +404,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	q, qReads := services.Queue, services.Tasks
 	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
 	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
-	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
 	ctx := context.Background()
@@ -523,7 +502,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 	q, qReads := services.Queue, services.Tasks
 	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
 	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
-	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
 	ctx := context.Background()
@@ -644,7 +623,7 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 
 	wfStore := workflowpersistence.New(sqlDB)
 	wfMgr := workflow.NewManager(wfStore, store, nil, nil)
-	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
+	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue, queueReads := services.Queue, services.Tasks

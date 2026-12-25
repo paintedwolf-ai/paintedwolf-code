@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -103,7 +104,7 @@ func TestScanObligationStatusNamesThePhaseItWasAskedAbout(t *testing.T) {
 		t.Fatal("the obligation test manifest needs a phase after the bound one")
 	}
 	run.CurrentPhase = manifest.PhaseDefs[1].ID
-	testutil.FailErr(t, "leave the bound phase", mgr.Store.State.Update(t.Context(), run))
+	testutil.FailErr(t, "leave the bound phase", runstatetest.Save(t.Context(), mgr.Store, run))
 
 	obligation := &scan.WorkflowObligation{
 		Reads: &workflowScanLedger{status: api.CodeScanStatusComplete}, Passes: &workflowScanLedger{status: api.CodeScanStatusComplete}, Params: mgr.Obligations.ObligationParams, Runs: mgr.Store.Runs.Get,

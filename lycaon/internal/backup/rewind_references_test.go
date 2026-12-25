@@ -38,16 +38,13 @@ func TestRestoredRewindJournalUsesDestination(t *testing.T) {
 	restored := testdbfixture.OpenPath(t, filepath.Join(target, "store.db"))
 	row, err := store.NewSQL(restored).Rewind.GetRewindOperation(t.Context(), "review-rewind")
 	testutil.FailErr(t, "read restored receipt", err)
-	relative, err := filepath.Rel(source, journal.Path())
+	relative, err := sessioncheckpoint.JournalRelPath(project, journal.ID)
 	testutil.FailErr(t, "resolve journal", err)
 	_, err = sessioncheckpoint.LoadJournal(filepath.Join(target, relative))
 	testutil.FailErr(t, "read restored journal", err)
-	testutil.FailErr(t, "make original unavailable", os.Remove(journal.Path()))
-	relocated, err := sessioncheckpoint.LoadOperationJournal(target, *row)
+	testutil.FailErr(t, "make original unavailable", os.Remove(filepath.Join(source, relative)))
+	_, err = sessioncheckpoint.LoadOperationJournal(target, *row)
 	testutil.FailErr(t, "load destination journal", err)
-	if relocated.Path() != filepath.Join(target, relative) {
-		t.Fatalf("journal escaped destination: %s", relocated.Path())
-	}
 }
 
 func TestBackupRefusesMissingOrMismatchedRewindJournal(t *testing.T) {

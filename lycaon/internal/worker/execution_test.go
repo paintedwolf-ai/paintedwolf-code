@@ -64,6 +64,15 @@ func newExecutionStack(t *testing.T) (*session.Host, *SQLQueue, *LocalWorkerExec
 	return mgr, queue, exec, poller
 }
 
+func createParentSession(t *testing.T, queue *SQLQueue, posture api.SessionPosture) *api.Session {
+	t.Helper()
+	parent, err := store.NewSQL(queue.store.db.(db.ReadHandle)).Sessions.Create(t.Context(), api.CreateSessionRequest{
+		ProjectID: testdbseed.DefaultProjectID, Posture: posture,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	return parent
+}
+
 func TestCancelMidRun(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
 	exec := newBlockExecutor()
@@ -178,8 +187,7 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
-	testutil.FailErr(t, "mgr.Create failed", err)
+	parent := createParentSession(t, queue, api.SessionPostureOrchestrate)
 	pollCtx, stopPolling := context.WithCancel(t.Context())
 	polled := make(chan struct{})
 	go func() {

@@ -35,7 +35,7 @@ func TestSetModePublishesRootLifecycleAndRejectsWorkerChanges(t *testing.T) {
 	stream, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: root.ProjectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to chat updates", err)
 	defer unsubscribe()
-	service := New(sessions.Sessions, nil, nil, nil, nil, Lifecycle{})
+	service := New(sessions.Sessions, nil, nil, nil, Lifecycle{})
 	service.SetPublisher(publisher)
 
 	if _, err := service.SetMode(ctx, worker.ID, api.SessionModeAgent); !errors.Is(err, ErrWorkerChildLifecycle) {
@@ -67,7 +67,7 @@ func TestDeleteKeepsHealthyWorkerChatsAndAllowsDamagedWorkerCleanup(t *testing.T
 	testdbseed.InsertSession(t, database, "unrelated", testdbseed.DefaultProjectID)
 	testdbseed.InsertChildSession(t, database, "worker", "coordinator")
 	sessions := store.NewSQL(database)
-	service := New(sessions.Sessions, nil, &promptstate.MutexRegistry{}, nil, nil, Lifecycle{})
+	service := New(sessions.Sessions, &promptstate.MutexRegistry{}, nil, nil, Lifecycle{})
 
 	if err := service.Delete(ctx, "worker"); !errors.Is(err, ErrWorkerChildLifecycle) {
 		t.Fatalf("healthy worker deletion = %v, want %v", err, ErrWorkerChildLifecycle)

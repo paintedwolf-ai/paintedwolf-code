@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -70,7 +71,7 @@ func TestStoreHydratedImplementBoundaryIsInternal(t *testing.T) {
 		Status:          api.WorkflowRunStatusRunning,
 		CurrentPhase:    "boot",
 	}
-	testutil.FailErr(t, "Store.CreateState", mgr.Store.State.CreateState(ctx, run, "", nil))
+	testutil.FailErr(t, "Store.CreateState", runstatetest.Start(ctx, mgr.Store, run, "", nil))
 	loaded, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Store.Get", err)
 	if loaded.AttachPolicy != string(workflowdef.AttachPolicySessionCreate) {

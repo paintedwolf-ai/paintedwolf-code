@@ -171,8 +171,12 @@ func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool,
 	}
 	profile := "coordinator"
 	if r.manager.Profiles != nil {
-		if profs := r.manager.Profiles.ForSession(ctx, sess); len(profs) > 0 && strings.TrimSpace(profs[0].ID) != "" {
-			profile = strings.TrimSpace(profs[0].ID)
+		resolved, err := r.manager.Profiles.PromptToolProfile(ctx, sess)
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(resolved) != "" {
+			profile = strings.TrimSpace(resolved)
 		}
 	}
 	if _, err := r.host.Boundary.CompileReadScope(ctx, refs[i].Path, profile); err != nil {

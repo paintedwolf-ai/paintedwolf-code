@@ -92,25 +92,12 @@ func (r *SandboxPortGrantRuntime) AbortMint(rootSessionID, toolCallID string) {
 	r.guard.abortMint(rootSessionID, toolCallID)
 }
 
-// Finish releases the pending review.
-func (r *SandboxPortGrantRuntime) Finish(rootSessionID, portKey string) {
-	if r == nil {
-		return
-	}
-	r.guard.finish(rootSessionID, portKey)
-}
-
 // FinishCheckpoint releases the pending review only when it still matches checkpointID.
 func (r *SandboxPortGrantRuntime) FinishCheckpoint(rootSessionID, portKey, checkpointID string) {
 	if r == nil {
 		return
 	}
 	r.guard.finishCheckpoint(rootSessionID, portKey, checkpointID)
-}
-
-// SessionPorts returns live authority; granted with empty ports covers every port.
-func (r *SandboxPortGrantRuntime) SessionPorts(rootSessionID string) (bool, []uint16) {
-	return r.SessionPortsForProject(rootSessionID, "")
 }
 
 // SessionPortsForProject returns live authority for rootSessionID and projectID;

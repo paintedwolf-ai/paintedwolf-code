@@ -77,17 +77,10 @@ func (m *Service) SetWorkflowSource(source *loopwake.WorkflowDomains) {
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }
 func (m *Service) SetProgress(p Progress)                        { m.progress = p }
 
-func (m *Service) Defer(sessionID string, disposition api.SessionIdleDisposition) {
-	m.deferredTurnSettlement.put(sessionID, disposition)
-}
 func (m *Service) Pending(sessionID string) bool {
 	m.deferredTurnSettlement.mu.Lock()
 	defer m.deferredTurnSettlement.mu.Unlock()
 	_, ok := m.deferredTurnSettlement.bySession[sessionID]
-	return ok
-}
-func (m *Service) PendingWorkflow(sessionID string) bool {
-	_, ok := m.deferredWorkflowCompletions.Load(sessionID)
 	return ok
 }
 func (m *Service) Forget(sessionID string) {

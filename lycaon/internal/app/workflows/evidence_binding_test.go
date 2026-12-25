@@ -53,15 +53,10 @@ func TestBuildEvidenceSharesProjectHistoryAndSearchAttribution(t *testing.T) {
 	record := evidence.GateRecord(evidence.GateTypeOptionsJudge, "judge", f.runID,
 		evidence.GateVerdictApproved, "selected option", map[string]any{"winner": "B"}, "reviewer", "", "", 1, time.Now().UTC())
 	testutil.FailErr(t, "record inspector evidence", f.runtime.Inspector.RecordEvidence(t.Context(), f.runID, "judge", record))
-	rows, err := f.runtime.Manager.Verdicts.ListReviewLoopEvidenceForType(t.Context(), "session", f.runID, "judge", evidence.GateTypeOptionsJudge)
-	testutil.FailErr(t, "read inspector record through verdict service", err)
-	if len(rows) != 1 || rows[0].Summary != record.Summary || rows[0].Artifacts["winner"] != "B" {
-		t.Fatalf("verdict service did not read inspector's durable record: %+v", rows)
-	}
 	projectDir := project.HostDataDir(f.deps.DataDir, testdbseed.DefaultProjectID)
 	retained, err := f.runtime.Evidence.ReadAll(t.Context(), projectDir, f.runID, "judge", evidence.GateTypeOptionsJudge)
 	testutil.FailErr(t, "read retained project evidence", err)
-	if len(retained) != 1 || retained[0].Summary != record.Summary {
+	if len(retained) != 1 || retained[0].Summary != record.Summary || retained[0].Artifacts["winner"] != "B" {
 		t.Fatalf("runtime evidence belongs to another project or store: %+v", retained)
 	}
 	for range 2 {

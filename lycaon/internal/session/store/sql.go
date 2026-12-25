@@ -110,11 +110,6 @@ func (s *Repositories) SetEventOutbox(outbox *eventoutbox.Outbox, revisions Sess
 	s.core.sessionRevisions = revisions
 }
 
-// MutationEventsOutboxed reports whether session mutations commit events through the outbox.
-func (s *Repositories) MutationEventsOutboxed() bool {
-	return s != nil && s.core != nil && s.core.outbox != nil
-}
-
 // SetArtifactRecords lets evidence commits stamp handles onto artifact rows.
 func (s *Repositories) SetArtifactRecords(records *visual.Records) {
 	s.core.artifacts = records
@@ -130,11 +125,6 @@ func (s *Repositories) SetDataDir(dir string) {
 	if s != nil && s.core != nil {
 		s.core.dataDir = strings.TrimSpace(dir)
 	}
-}
-
-// SessionEventsOutboxed reports atomic lifecycle observer publication.
-func (s *sqlSessions) SessionEventsOutboxed() bool {
-	return s != nil && s.core != nil && s.core.outbox != nil
 }
 
 // MessageEventsOutboxed reports atomic transcript observer publication.

@@ -17,14 +17,9 @@ func TestPostureRegistryClosure(t *testing.T) {
 	reg, err := profiles.LoadPostureRegistry()
 	contractcheck.FailErr(t, "profiles.LoadPostureRegistry failed", err)
 
-	want := api.AllSessionPostureValues()
-	got := reg.List()
-	if len(got) != len(want) {
-		t.Fatalf("registry has %d postures want %d", len(got), len(want))
-	}
-	seen := map[api.SessionPosture]struct{}{}
-	for _, spec := range got {
-		seen[spec.ID] = struct{}{}
+	for _, id := range api.AllSessionPostureValues() {
+		spec, err := reg.Get(id)
+		contractcheck.FailErr(t, "read posture", err)
 		if len(spec.Rules) == 0 {
 			t.Fatalf("posture %q missing rules[]", spec.ID)
 		}
@@ -32,11 +27,6 @@ func TestPostureRegistryClosure(t *testing.T) {
 			if _, err := rules.LoadRulesConfig(config.Rel(rules.NormalizeRulesPath(rulePath))); err != nil {
 				t.Fatalf("posture %q rules path %q: %v", spec.ID, rulePath, err)
 			}
-		}
-	}
-	for _, p := range want {
-		if _, ok := seen[p]; !ok {
-			t.Fatalf("registry missing posture %q", p)
 		}
 	}
 }

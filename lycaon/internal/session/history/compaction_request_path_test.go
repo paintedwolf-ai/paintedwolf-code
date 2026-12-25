@@ -100,7 +100,7 @@ func TestCompactionSyncPathAvoidsSummarizer(t *testing.T) {
 		t.Errorf("request fit called the summarizer %d times", got)
 	}
 	release()
-	m.Runner.Wait()
+	waitForBaseline(t, m.Runner)
 	requirePublishedView(t, st, sess.ID)
 	// Provider summaries come from the synthesis the scheduled pass starts.
 	testutil.FailErr(t, "wait for synthesis", m.Runner.Synthesis.WaitContext(t.Context()))
@@ -117,6 +117,6 @@ func TestScheduledCompactionPublishesAfterTheRequestIsCanceled(t *testing.T) {
 	m.Schedule(request, sess)
 	cancel()
 	release()
-	m.Runner.Wait()
+	waitForBaseline(t, m.Runner)
 	requirePublishedView(t, st, sess.ID)
 }

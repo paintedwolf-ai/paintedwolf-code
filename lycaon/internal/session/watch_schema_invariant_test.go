@@ -113,7 +113,7 @@ func TestWatchConditionSchemaMatchesRootAuthorityAcrossPreparationAndTurn(t *tes
 	testutil.FailErr(t, "create rootless session", err)
 	_, err = projects.DetachRoot(ctx, rootlessProj.ID, rootlessProj.Roots[0].ID)
 	testutil.FailErr(t, "detach last root from rootless project", err)
-	testutil.FailErr(t, "set rootless agent type", manager.Chats.SetAgentType(ctx, rootlessSess.ID, orchestration.ProfileCoordinator))
+	testutil.FailErr(t, "set rootless agent type", fixture.Store.Sessions.UpdateSession(ctx, rootlessSess.ID, func(s *api.Session) { s.AgentType = orchestration.ProfileCoordinator }))
 
 	cases := []struct {
 		name            string

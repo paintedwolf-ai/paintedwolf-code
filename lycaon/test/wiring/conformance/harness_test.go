@@ -132,7 +132,7 @@ func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c comm
 	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
 	defer r.model.use(t, sess.ID, c)()
-	testutil.FailErr(t, "set implementer agent", r.h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	r.h.SetAgentType(t, sess.ID, "implementer")
 	r.h.SeedProgress(t, t.Context(), sess.ID)
 	if len(readBefore) > 0 {
 		r.h.SeedDeliveredEditorReads(t, sess.ID, readBefore...)

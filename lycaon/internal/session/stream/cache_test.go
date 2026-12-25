@@ -52,7 +52,7 @@ func TestStreamReplayCacheGetRefreshesRecency(t *testing.T) {
 }
 
 func TestCacheLiveStreamPreservesExactChunks(t *testing.T) {
-	m := New(nil)
+	m := New()
 	m.CacheLive("sess-1", "msg-1", "hello  world", []string{"hello  ", "world"}, 2)
 	content, ok := m.Content("msg-1")
 	if !ok || content != "hello  world" {
@@ -70,7 +70,7 @@ func TestCacheLiveStreamPreservesExactChunks(t *testing.T) {
 }
 
 func TestStreamReplayCacheBoundedByCapacity(t *testing.T) {
-	m := New(nil)
+	m := New()
 	for i := 0; i < streamReplayCacheEntries*4; i++ {
 		m.CacheReplay(string(rune('a'+i%26))+string(rune('0'+i/26)), "body", []string{"body"})
 	}
@@ -83,7 +83,7 @@ func TestStreamReplayCacheBoundedByCapacity(t *testing.T) {
 }
 
 func TestCacheStreamReplayDoesNotMarkMessageActive(t *testing.T) {
-	m := New(nil)
+	m := New()
 	m.CacheReplay("settled", "done", []string{"done"})
 	if active := m.ActiveMessageID("session"); active != "" {
 		t.Fatalf("active message = %q", active)

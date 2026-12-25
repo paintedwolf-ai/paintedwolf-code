@@ -18,7 +18,6 @@ import (
 type ReportEligibilityBlockReason string
 
 const (
-	EligibilityBlockNone                    ReportEligibilityBlockReason = ""
 	EligibilityBlockUnknownWorkerRead       ReportEligibilityBlockReason = "unknown_worker_read"
 	EligibilityBlockUnknownProgressRead     ReportEligibilityBlockReason = "unknown_progress_read"
 	EligibilityBlockPendingOverlays         ReportEligibilityBlockReason = "pending_overlays"
@@ -228,12 +227,6 @@ func (d ReportEligibilityDecision) WorkersIdleForCloseout() bool {
 		!d.HasAskingDecisions &&
 		!d.HasActionablePrereqs &&
 		!d.HasUnaccountedResults
-}
-
-// HasLiveDependency reports whether a live worker round or pending delivery
-// owns continuation of the assignment.
-func (d ReportEligibilityDecision) HasLiveDependency() bool {
-	return d.HasActiveWorkers || d.HasPendingDeliveries
 }
 
 // Disposition projects the compact versioned disposition carried through

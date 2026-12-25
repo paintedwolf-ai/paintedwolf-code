@@ -20,8 +20,7 @@ type StemHintResolver func(ctx context.Context, sessionID, stem string) (text st
 type renderTargetKind uint8
 
 const (
-	renderTargetAuto renderTargetKind = iota
-	renderTargetTemplate
+	renderTargetTemplate renderTargetKind = iota + 1
 	renderTargetHint
 )
 

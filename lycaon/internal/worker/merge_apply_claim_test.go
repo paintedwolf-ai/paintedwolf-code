@@ -43,7 +43,7 @@ func TestBeginMergeApplyClaimsPendingOnce(t *testing.T) {
 	if !bound {
 		t.Fatal("expected workspace root CAS to win on an unbound job")
 	}
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, id, api.WorkerMergeStatusPending)
 
 	token, ok, err := qServices.Promotions.BeginMergeApply(ctx, id)
 	testutil.FailErr(t, "BeginMergeApply first", err)
@@ -409,7 +409,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 	_, err = sqlStore.SetWorkerWorkspace(ctx, jobID, overlay, baselinePath)
 	testutil.FailErr(t, "SetWorkerWorkspace", err)
-	testutil.FailErr(t, "SetMergeStatus", qServices.Promotions.SetMergeStatus(ctx, jobID, api.WorkerMergeStatusPending))
+	testdbseed.SetWorkerMergeStatus(t, sqlDB, jobID, api.WorkerMergeStatusPending)
 
 	// Tear down the active worker view directory completely after checkpoint publication.
 	testutil.FailErr(t, "RemoveAll overlay view", os.RemoveAll(overlay))
@@ -419,7 +419,7 @@ func newPublishedCheckpointWorker(t *testing.T) publishedCheckpointWorker {
 
 func TestPromotionMutationsRequirePersistence(t *testing.T) {
 	for _, store := range []*PromotionStore{nil, {}} {
-		if err := store.SetMergeStatus(t.Context(), "job", api.WorkerMergeStatusRejected); err == nil {
+		if err := store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: "job", Status: api.WorkerMergeStatusRejected}}); err == nil {
 			t.Fatal("promotion state mutation accepted absent persistence")
 		}
 		if err := store.ClearWorkerWorkspace(t.Context(), "job"); err == nil {

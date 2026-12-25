@@ -98,7 +98,6 @@ func (m *Service) updateWithGuard(ctx context.Context, sessionID, messageID stri
 		merged = rows[0]
 	}
 	merged = m.Screen(m.SecretContext(ctx, sessionID), merged)
-	m.Streams.Flush(ctx, sessionID)
 	if m.events != nil {
 		m.events.FlushMessagePatches(ctx, sessionID)
 	}

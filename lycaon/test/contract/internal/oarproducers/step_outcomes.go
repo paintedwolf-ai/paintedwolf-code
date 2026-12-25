@@ -406,7 +406,7 @@ func (w *workerQueueMap) SetJobs(sessionID string, jobs []api.WorkerTask) {
 
 func (h *Harness) wireAmbientGrounding() {
 	host := &session.Host{
-		Chats: chats.New(h.Sessions, nil, nil, nil, nil, chats.Lifecycle{}),
+		Chats: chats.New(h.Sessions, nil, nil, nil, chats.Lifecycle{}),
 		Runner: &turnexecution.Service{
 			Transcript: transcript.New(nil, h.Transcripts, nil, nil, nil),
 		},

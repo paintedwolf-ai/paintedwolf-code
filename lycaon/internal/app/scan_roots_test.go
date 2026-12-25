@@ -1,0 +1,162 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
+	"github.com/lycaon/lycaon/internal/session/profiles"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type staticAgentProfiles map[string]agentdef.Profile
+
+func (s staticAgentProfiles) Get(id string) (agentdef.Profile, error) {
+	p, ok := s[id]
+	if !ok {
+		return agentdef.Profile{}, errors.New("unknown agent")
+	}
+	return p, nil
+}
+
+type failingProjectRegistry struct {
+	project.Registry
+	err error
+}
+
+func (r failingProjectRegistry) Get(context.Context, string) (*project.Project, error) {
+	return nil, r.err
+}
+
+func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "scan-roots")
+	projects := project.NewSQLRegistry(sqlDB)
+	rootDir := t.TempDir()
+	proj, err := projects.Create(ctx, project.CreateParams{
+		Name:  "scan-roots-profile",
+		Roots: []project.AttachRootParams{{Path: rootDir}},
+	})
+	testutil.FailErr(t, "create project", err)
+	rootID := proj.Roots[0].ID
+
+	repos := sessionstore.NewSQL(sqlDB)
+	workspace := sessionscope.New(repos.Sessions)
+	workspace.SetProjects(projects)
+
+	coordSess, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{
+		ProjectID: proj.ID,
+		Posture:   wire.SessionPostureBuild,
+	}, proj.ID)
+	testutil.FailErr(t, "create coordinator session", err)
+
+	workerSess, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{
+		ProjectID: proj.ID,
+		Posture:   wire.SessionPostureBuild,
+	}, proj.ID)
+	testutil.FailErr(t, "create worker session", err)
+	testutil.FailErr(t, "configure worker session", repos.Sessions.UpdateSession(ctx, workerSess.ID, func(s *wire.Session) {
+		s.ParentSessionID = coordSess.ID
+		s.AgentType = "implementer"
+		s.WorkspaceRootID = rootID
+	}))
+
+	newBoundary := func(profileID string) *toolhost.Runtime {
+		return &toolhost.Runtime{
+			Boundary: sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
+				ID:        profileID,
+				ReadGlobs: []string{"**"},
+			}}),
+		}
+	}
+
+	t.Run("coordinator defaults to coordinator profile", func(t *testing.T) {
+		profSvc := profiles.New(repos.Sessions, nil, workspace)
+		r := scanRoots{
+			projects: projects,
+			sessions: repos.Sessions,
+			manager:  &session.Host{Workspace: workspace, Profiles: profSvc},
+			host:     newBoundary("coordinator"),
+		}
+		ok, err := r.visible(ctx, coordSess.ID, rootID)
+		testutil.FailErr(t, "coordinator visible", err)
+		if !ok {
+			t.Fatal("coordinator visible = false, want true")
+		}
+		r.host = newBoundary("worker_profile")
+		if ok, err := r.visible(ctx, coordSess.ID, rootID); err == nil || ok {
+			t.Fatalf("coordinator with wrong boundary = (%v, %v), want error", ok, err)
+		}
+	})
+
+	t.Run("coordinator uses active workflow profile", func(t *testing.T) {
+		profSvc := profiles.New(repos.Sessions, nil, workspace)
+		profSvc.SetCoordinatorProfile(func(context.Context, string) string { return "workflow_coord" })
+		r := scanRoots{
+			projects: projects,
+			sessions: repos.Sessions,
+			manager:  &session.Host{Workspace: workspace, Profiles: profSvc},
+			host:     newBoundary("workflow_coord"),
+		}
+		ok, err := r.visible(ctx, coordSess.ID, rootID)
+		testutil.FailErr(t, "workflow coordinator visible", err)
+		if !ok {
+			t.Fatal("workflow coordinator visible = false, want true")
+		}
+		r.host = newBoundary("coordinator")
+		if ok, err := r.visible(ctx, coordSess.ID, rootID); err == nil || ok {
+			t.Fatalf("workflow coordinator with default boundary = (%v, %v), want error", ok, err)
+		}
+	})
+
+	t.Run("worker uses agent tool profile", func(t *testing.T) {
+		profSvc := profiles.New(repos.Sessions, nil, workspace)
+		profSvc.SetAgentRegistry(staticAgentProfiles{
+			"implementer": {ID: "implementer", ToolProfile: "worker_profile"},
+		})
+		r := scanRoots{
+			projects: projects,
+			sessions: repos.Sessions,
+			manager:  &session.Host{Workspace: workspace, Profiles: profSvc},
+			host:     newBoundary("worker_profile"),
+		}
+		ok, err := r.visible(ctx, workerSess.ID, rootID)
+		testutil.FailErr(t, "worker visible", err)
+		if !ok {
+			t.Fatal("worker visible = false, want true")
+		}
+		r.host = newBoundary("coordinator")
+		if ok, err := r.visible(ctx, workerSess.ID, rootID); err == nil || ok {
+			t.Fatalf("worker with coordinator-only boundary = (%v, %v), want error", ok, err)
+		}
+	})
+
+	t.Run("closed catalog session fails closed", func(t *testing.T) {
+		catalogErr := errors.New("project catalog offline")
+		cat := sessioncatalog.New(nil)
+		cat.SetCatalogViewCache(catalogview.NewCache(t.TempDir(), nil))
+		cat.SetProjects(failingProjectRegistry{err: catalogErr})
+		profSvc := profiles.New(repos.Sessions, &cat, workspace)
+		r := scanRoots{
+			projects: projects,
+			sessions: repos.Sessions,
+			manager:  &session.Host{Workspace: workspace, Profiles: profSvc},
+			host:     newBoundary("coordinator"),
+		}
+		ok, err := r.visible(ctx, coordSess.ID, rootID)
+		if ok || !errors.Is(err, catalogErr) {
+			t.Fatalf("closed catalog session visible = (%v, %v), want (false, %v)", ok, err, catalogErr)
+		}
+	})
+}

@@ -224,8 +224,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 	gittest.InitCommit(t, dir, "init")
 	hub := recordWorkerEvents(t, queue)
 
-	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
-	testutil.FailErr(t, "Create parent", err)
+	parent := createParentSession(t, queue, api.SessionPostureBuild)
 
 	svc := &CancelService{
 		Queue:  queue,

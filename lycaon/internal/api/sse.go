@@ -124,9 +124,7 @@ func (s *Conversation) followLiveStream(r *http.Request, w http.ResponseWriter, 
 			chunk := wire.PromptStreamChunk{
 				Done:            frame.Done,
 				ComposingTokens: frame.ComposingTokens,
-				Token:           frame.Content,
 				Reset:           !frame.Done,
-				ToolCalls:       frame.ToolCalls,
 			}
 			if !writePromptChunk(w, flusher, chunk) || chunk.Done {
 				return

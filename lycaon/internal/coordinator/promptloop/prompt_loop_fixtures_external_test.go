@@ -232,11 +232,12 @@ type publishedProgress struct {
 
 type observedMessageStreams struct {
 	promptloop.MessageStreams
-	project func(context.Context, string, api.Message) error
+	live func(content string, tokens []string)
 }
 
-func (s *observedMessageStreams) Project(ctx context.Context, sessionID string, message api.Message) error {
-	return s.project(ctx, sessionID, message)
+func (s *observedMessageStreams) CacheLive(sessionID, messageID, content string, tokens []string, generating int) {
+	s.live(content, tokens)
+	s.MessageStreams.CacheLive(sessionID, messageID, content, tokens, generating)
 }
 
 func phaseTestBlockPlane(t *testing.T) *toolfeedback.BlockPlane {

@@ -31,7 +31,7 @@ func newCompactionManager(t *testing.T, cfg compaction.CompactionConfig) (*Servi
 	m := New(data.Sessions, data.Transcript, data.Compaction, lifecycle.New(data.Sessions), workspace, limits.New(settings.DefaultSessionLimits(), workspace), nil, func(context.Context, *api.Session) bool { return false })
 	m.SetDataDir(t.TempDir())
 	m.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "Continue from compacted context."}))
-	t.Cleanup(m.Wait)
+	t.Cleanup(func() { _ = m.Runner.WaitContext(context.Background()) })
 	return m, data
 }
 func appliedView(t *testing.T, m *Service, sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, id string) []api.Message {
@@ -42,4 +42,10 @@ func appliedView(t *testing.T, m *Service, sessionStore Sessions, transcriptStor
 	rows, err := transcriptStore.GetMessages(ctx, id)
 	testutil.FailErr(t, "get messages", err)
 	return m.ApplyView(ctx, sess, rows)
+}
+
+// waitForBaseline waits for the scheduled passes, not for the synthesis they start.
+func waitForBaseline(t *testing.T, r *Runner) {
+	t.Helper()
+	testutil.FailErr(t, "wait for baseline compaction", r.work.Wait(t.Context()))
 }
