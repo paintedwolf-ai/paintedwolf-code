@@ -78,7 +78,7 @@ type columnRead struct {
 // values outside its declared list.
 type UnlistedValue struct {
 	Alias, Relation, Column string
-	Values, Allowed         []string
+	Allowed                 []string
 	reads                   int
 }
 
@@ -282,7 +282,6 @@ func (m *Module) noteFilter(alias string, object schema.Object, equal map[string
 			m.unlisted[key] = found
 		}
 		found.reads++
-		found.Values = append(found.Values, value)
 	}
 }
 
