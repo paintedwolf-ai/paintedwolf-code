@@ -184,7 +184,7 @@ func (e *IntentOutcomeError) Cause() EditCause {
 		return EditSourceMoved
 	}
 	switch e.Reason {
-	case "source_changed", "destination_changed":
+	case "source_changed", "destination_changed", "stale_snapshot":
 		return EditSourceMoved
 	case "no_target_matched", "unmatched_targets":
 		return EditUnmatched

@@ -123,7 +123,7 @@ func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relat
 		}
 	}
 	if len(moved) > 0 {
-		return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
+		return relation.Preview{Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
 	}
 	var hunks []relation.Hunk
 	for _, rn := range in.Rename {
