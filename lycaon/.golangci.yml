@@ -160,6 +160,11 @@ linters:
 
   exclusions:
     rules:
+      # db.Open bounds schema initialization internally and accepts no context.
+      - path: '^(cmd/lycaon/extensions_owner|internal/backup/fresh_start)\.go$'
+        text: 'Function `Open` should pass the context parameter'
+        linters:
+          - contextcheck
       # Format is a pure template render; no deadline to observe.
       - text: '(->|Function `)Format` should pass the context parameter'
         linters:

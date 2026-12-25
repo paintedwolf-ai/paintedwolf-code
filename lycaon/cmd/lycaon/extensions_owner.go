@@ -29,7 +29,7 @@ func cliExtensionOwner(ctx context.Context) (*extensionstate.Owner, func(context
 	if err := localdata.RefuseStoreLoss(dbPath); err != nil {
 		return nil, nil, err
 	}
-	sqlDB, err := db.OpenWithOptions(ctx, dbPath, db.UpgradeHooks{}, db.StoreOptions{})
+	sqlDB, err := db.Open(dbPath)
 	if err != nil {
 		return nil, nil, err
 	}
