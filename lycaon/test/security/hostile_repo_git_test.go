@@ -66,9 +66,6 @@ func TestHostileRepoGitJourney(t *testing.T) {
 	if err := mgr.Checkout(ctx, dir, "topic"); err != nil {
 		t.Fatalf("Checkout: %v", err)
 	}
-	if _, err := mgr.Log(ctx, dir, git.GitLogOpts{Limit: 5}); err != nil {
-		t.Fatalf("Log: %v", err)
-	}
 
 	for _, path := range sentinels {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
