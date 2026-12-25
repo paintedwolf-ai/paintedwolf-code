@@ -308,20 +308,6 @@ func (b *Boundary) WatchConditions(profileID string) []string {
 	return append([]string(nil), prof.WatchConditions...)
 }
 
-// ExecMode returns subprocess policy for a profile, read from the
-// session-effective profile so an overlay that grants or removes `command`
-// is honored — consistent with the tool-allow and write-scope checks.
-func (b *Boundary) ExecMode(ctx context.Context, profileID string) ExecMode {
-	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok {
-		return ExecModeNone
-	}
-	if prof.Tools["command"] {
-		return ExecModeAllowlisted
-	}
-	return ExecModeNone
-}
-
 // ResolveAbs returns the absolute path for relPath under projectDir after sandbox checks.
 func (b *Boundary) ResolveAbs(projectDir, relPath string) (string, error) {
 	return b.resolveAbs(projectDir, relPath, b.cfg.RejectSymlinkEscape)
