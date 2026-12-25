@@ -445,15 +445,6 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if calls := synthCountAfterEnrich - synthBeforeCompaction; calls > passBudget {
 		t.Fatalf("compaction made %d synthesis calls, over the %d-call pass budget", calls, passBudget)
 	}
-	pendingSources := func(c *messageview.Continuation) map[string]bool {
-		ids := map[string]bool{}
-		for _, source := range c.Sources {
-			if source.IsPendingReference() {
-				ids[source.MessageID] = true
-			}
-		}
-		return ids
-	}
 	checkEnrichmentPass := func(label string, before, after *messageview.Continuation, calls int32) {
 		t.Helper()
 		if after == nil {
@@ -473,7 +464,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		}
 		// Rows compacted during the pass may add sources; progress is measured
 		// on the sources that were already pending.
-		pending, still := pendingSources(before), pendingSources(after)
+		pending, still := pendingContinuationSources(before), pendingContinuationSources(after)
 		remaining := 0
 		for id := range pending {
 			if still[id] {
@@ -570,7 +561,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// least one pending source, so enrichment finishes within that many
 	// further passes.
 	generation := view2.Generation
-	maxPasses := 1 + len(pendingSources(settled))
+	maxPasses := 1 + len(pendingContinuationSources(settled))
 	for pass := 2; settled.Reason != messageview.ContinuationReasonSummarized; pass++ {
 		if pass > maxPasses {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled)

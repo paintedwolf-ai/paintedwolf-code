@@ -17,6 +17,19 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func pendingContinuationSources(c *messageview.Continuation) map[string]bool {
+	ids := map[string]bool{}
+	if c == nil {
+		return ids
+	}
+	for _, source := range c.Sources {
+		if source.IsPendingReference() {
+			ids[source.MessageID] = true
+		}
+	}
+	return ids
+}
+
 func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, sessionID, prefix string, pairs int, override func([]wire.Message)) {
 	t.Helper()
 	var longHistory []wire.Message
@@ -106,7 +119,7 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 			t.Fatal("missing view before reopen")
 		}
 		if pass == 0 {
-			maxPasses = 1 + int(view.Continuation.ThroughOrd)/max(1, int(passBudget))
+			maxPasses = 1 + len(pendingContinuationSources(view.Continuation))
 		}
 		pending, hasPending, perr := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sessID)
 		testutil.FailErr(t, "get pending before reopen", perr)
@@ -146,7 +159,7 @@ func verifyReopenedStagedRecovery(t *testing.T, ctx context.Context, storeDir, w
 		t.Fatalf("reopened generation = %d, want %d before adoption", reopenSess.CompactionGeneration, genBeforeClose)
 	}
 
-	maxPasses := 1 + int(stagedBeforeClose.ThroughOrd)/max(1, replayCompaction.ChunkMaxPerPass)
+	maxPasses := 1 + len(pendingContinuationSources(stagedBeforeClose))
 	for pass := 0; pass < maxPasses; pass++ {
 		view, ok, gerr := reopen.Store.Compaction.GetCompactionView(reopenCtx, sessID)
 		testutil.FailErr(t, "get view during reopen recovery", gerr)
