@@ -91,8 +91,8 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 				}
 				rf := workerstate.ResultFacts{
 					Settled:             true,
-					HasCheckpoint:       change != workerstate.ResultChangeNone,
 					Change:              change,
+					Reviewable:          change != workerstate.ResultChangeNone,
 					LaterRoundUnsettled: wc.laterUnsettled,
 					PromotionInFlight:   inFlight,
 				}

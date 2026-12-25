@@ -24,31 +24,33 @@ SELECT
         WHERE r.worker_id = w.id
           AND r.settled_at IS NOT NULL
           AND (
-              (r.checkpoint_id != '' AND res.id IS NOT NULL AND COALESCE(d.change_state, '') IN (
-                  -- codegen:ChangeState.unsettled:start
-                  '', 'shelved'
-                  -- codegen:ChangeState.unsettled:end
+              (r.checkpoint_id != '' AND res.id IS NOT NULL AND (
+                  COALESCE(d.change_state, '') = 'shelved'
+                  OR (COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') != 'merged' AND COALESCE(rj.merge_status, '') NOT IN (
+                      -- codegen:WorkerMergeStatus.refused:start
+                      'orphaned', 'rejected'
+                      -- codegen:WorkerMergeStatus.refused:end
+                  ))
               ))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') IN (
-                  -- codegen:WorkerMergeStatus.in_flight:start
-                  'pending', 'applying', 'rebasing'
-                  -- codegen:WorkerMergeStatus.in_flight:end
+              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
+                  (COALESCE(d.change_state, '') = 'shelved' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                      -- codegen:WorkerMergeStatus=aborted:start
+                      'aborted'
+                      -- codegen:WorkerMergeStatus=aborted:end
+                  ))
+                  OR (COALESCE(d.change_state, '') = '' AND COALESCE(rj.merge_status, '') IN (
+                      -- codegen:WorkerMergeStatus.in_flight:start
+                      'pending', 'applying', 'rebasing'
+                      -- codegen:WorkerMergeStatus.in_flight:end
+                  ))
               ))
           )
     ) AS INTEGER) AS has_unlanded_changes,
     CAST(COALESCE((
         SELECT CASE
-            WHEN r.checkpoint_id != '' AND res.id IS NOT NULL THEN
-                CASE
-                    WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
-                    WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
-                    WHEN COALESCE(d.change_state, '') = 'rejected' OR COALESCE(rj.merge_status, '') IN (
-                        -- codegen:WorkerMergeStatus.refused:start
-                        'orphaned', 'rejected'
-                        -- codegen:WorkerMergeStatus.refused:end
-                    ) THEN 'rejected'
-                    ELSE 'open'
-                END
+            WHEN COALESCE(d.change_state, '') = 'landed' THEN 'landed'
+            WHEN COALESCE(d.change_state, '') = 'shelved' THEN 'shelved'
+            WHEN COALESCE(d.change_state, '') = 'rejected' THEN 'rejected'
             WHEN COALESCE(rj.merge_status, '') = 'merged' THEN 'landed'
             WHEN COALESCE(rj.merge_status, '') IN (
                 -- codegen:WorkerMergeStatus.refused:start
@@ -65,7 +67,11 @@ SELECT
           AND r.settled_at IS NOT NULL
           AND (
               r.checkpoint_id != ''
-              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('', 'aborted'))
+              OR (json_extract(rj.scope_json, '$.mode') = 'write' AND COALESCE(rj.merge_status, '') NOT IN ('',
+                  -- codegen:WorkerMergeStatus=aborted:start
+                  'aborted'
+                  -- codegen:WorkerMergeStatus=aborted:end
+              ))
           )
         ORDER BY r.ordinal DESC
         LIMIT 1
