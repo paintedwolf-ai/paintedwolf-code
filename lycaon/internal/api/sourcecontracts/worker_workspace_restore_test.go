@@ -181,7 +181,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue gone worker", err)
 	workertest.BindBranch(t, database, goneJobID, goneBranch)
-	testutil.FailErr(t, "evict gone branch", workspace.EvictJobTree(t.Context(), goneBranch))
+	testutil.FailErr(t, "evict gone branch", workspace.EvictJobTree(t.Context(), goneBranch, nil))
 	goneKey := workeridentity.WorkspaceKey(p.ID, "", goneJobID)
 
 	rec = postRestore(sess.ID, goneKey)
@@ -264,7 +264,7 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 
 	// Remove big-missing.bin from project so it has no stand-in; keep big-keep.bin so it is substituted.
 	testutil.FailErr(t, "remove big-missing.bin from project", os.Remove(filepath.Join(primary, "big-missing.bin")))
-	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), branchRoot))
+	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), branchRoot, nil))
 
 	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	rec := httptest.NewRecorder()

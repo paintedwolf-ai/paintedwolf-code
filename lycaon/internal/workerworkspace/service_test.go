@@ -370,7 +370,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
 	}
 	// Eviction succeeds immediately, proving zero leaked leases.
-	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), bCancel.Root))
+	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), bCancel.Root, nil))
 }
 
 func TestAllIncarnationCommitPoints(t *testing.T) {
@@ -914,7 +914,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	if got := counter.calls.Load(); got != 1 {
 		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
 	}
-	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), b.Root))
+	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), b.Root, nil))
 }
 
 func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {

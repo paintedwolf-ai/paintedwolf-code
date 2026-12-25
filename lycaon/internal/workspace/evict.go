@@ -15,8 +15,9 @@ import (
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
 // while any reader holds the branch or the tree holds work its checkpoint does
 // not. The meta is marked incomplete before the first byte is removed, so an
-// interrupted eviction reads as an evicted tree.
-func EvictJobTree(ctx context.Context, branchRoot string) error {
+// interrupted eviction reads as an evicted tree. held, if set, hears before that that nothing in the tree
+// is held by it alone, and its error keeps the tree.
+func EvictJobTree(ctx context.Context, branchRoot string, held func() error) error {
 	hold, err := tryHoldBranch(ctx, branchRoot)
 	if err != nil {
 		return err
@@ -28,6 +29,11 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 	consent, err := refuseUnheldWork(ctx, hold)
 	if err != nil {
 		return err
+	}
+	if held != nil {
+		if err := held(); err != nil {
+			return err
+		}
 	}
 	return removeEvictedTree(consent)
 }

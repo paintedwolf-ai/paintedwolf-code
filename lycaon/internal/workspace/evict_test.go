@@ -37,7 +37,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 		t.Fatal("fresh branch must read as present")
 	}
 
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), root))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), root, nil))
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
@@ -81,11 +81,11 @@ func TestEvictJobTreeRefusesWhileLeased(t *testing.T) {
 	_, root := createBranch(t, mgr, "job-lease")
 	release, err := workspace.AcquireBranchUse(context.Background(), root)
 	testutil.FailErr(t, "lease", err)
-	if err := workspace.EvictJobTree(context.Background(), root); !errors.Is(err, workspace.ErrBranchInUse) {
+	if err := workspace.EvictJobTree(context.Background(), root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
 		t.Fatalf("evict under lease = %v want ErrBranchInUse", err)
 	}
 	release()
-	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), root))
+	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), root, nil))
 }
 
 func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
@@ -97,7 +97,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	workspace.TouchBranchUse(kept)
 	stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(kept), "LAST_USED")
 	testutil.FailErr(t, "age stamp", os.Chtimes(stamp, old, old))
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), evicted))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), evicted, nil))
 
 	trees, err := workspace.ListJobTrees(context.Background(), branches)
 	testutil.FailErr(t, "list", err)
@@ -121,7 +121,7 @@ func evictVerified(t *testing.T, root string, coord *recovery.Coordinator, view 
 	hold, err := workspace.HoldBranch(t.Context(), root)
 	testutil.FailErr(t, "hold", err)
 	defer hold.Release()
-	return workspace.EvictVerifiedCheckpointBranch(t.Context(), hold, coord, "job-cp-evict", view.ViewID, view.BackingDir)
+	return workspace.EvictVerifiedCheckpointBranch(t.Context(), hold, coord, "job-cp-evict", view.ViewID, view.BackingDir, nil)
 }
 
 func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testing.T) {
