@@ -20,18 +20,16 @@ import (
 // opaque visible_epoch IDs per (ledger_epoch, session_id, basis_key).
 var visibilityEpochNamespace = uuid.MustParse("6f4b3e5a-9c2d-4e7b-8a1f-3d5c7e9b2a4f")
 
-// DeriveVisibilityEpoch returns the distinct opaque visible_epoch UUID for one
-// (ledgerEpoch, sessionID, basisKey) tuple. Each store has a
-// ledgerEpoch of its own, so an epoch ID never recurs in another store. It is
-// opaque and compared only for equality.
+// DeriveVisibilityEpoch names one session's view of the event log under one set
+// of permissions. Each store has a ledgerEpoch of its own, so the ID never recurs
+// in another store.
 func DeriveVisibilityEpoch(ledgerEpoch, sessionID, basisKey string) string {
 	name := strings.TrimSpace(ledgerEpoch) + "\x00" + strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(basisKey)
 	return uuid.NewSHA1(visibilityEpochNamespace, []byte(name)).String()
 }
 
-// EventInput describes one event to record in event_log inside the caller's
-// committing transaction. Audience is derived authoritatively from database
-// topology according to EventCatalog, never from an arbitrary caller list.
+// EventInput describes one event. Its audience follows from eventCatalog and the
+// stored owners, not from the caller.
 type EventInput struct {
 	Kind             string
 	TaskID           string
@@ -86,10 +84,8 @@ func CurrentEpochTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	return epoch, nil
 }
 
-// EnsureVisibilityBasisTx materializes the distinct opaque visible_epoch and
-// gap-free visible sequence for (sessionID, ledgerEpoch, basisKey) inside tx,
-// backfilling retained events in ledgerEpoch whose catalog permission kind is
-// in basisKey and capturing task visible watermarks.
+// EnsureVisibilityBasisTx creates the numbering of sessionID's view under
+// basisKey, with the events and task bounds recorded so far.
 func EnsureVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerEpoch, basisKey string) (string, error) {
 	if tx == nil {
 		return "", errors.New("questionledgers: transaction required")
@@ -208,15 +204,9 @@ func LookupVisibilityBasisTx(ctx context.Context, tx *sql.Tx, sessionID, ledgerE
 	return visEpoch, visEpoch != "", nil
 }
 
-// AppendEventTx validates in against EventCatalog, derives visible sessions
-// from authoritative database topology, writes one event to event_log in tx
-// under idempotency key (epoch, kind, COALESCE(task_id, ""), round,
-// source_record_id), records its private audience in event_log_audience, and
-// advances every materialized visibility basis for each visible session whose
-// basis includes the event's catalog permission kind.
-//
-// A repeated idempotency key is immutable: it never re-inserts the event and
-// never allocates a new session view.
+// AppendEventTx records one event in tx and numbers it in the views of every
+// session that may see it. Recording the same event again changes nothing, not
+// even its audience.
 func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 	if tx == nil {
 		return errors.New("questionledgers: transaction required")
@@ -311,15 +301,9 @@ func AppendEventTx(ctx context.Context, tx *sql.Tx, in EventInput) error {
 	return nil
 }
 
-// AttachScanAudienceTx binds a newly authorized session to an already-recorded
-// terminal scan_finished event inside the scan-binding transaction. This keeps
-// authorized late scan audience binding strictly separate from AppendEventTx's
-// immutable replay deduplication.
-//
-// Returns (true, nil) when sessionID was newly attached to the scan's terminal
-// event, or (false, nil) when the scan has no retained active-epoch
-// scan_finished event or sessionID already holds audience for it. Refuses
-// unauthorized sessions not present in session_scan_bindings.
+// AttachScanAudienceTx shows the recorded completion of a scan to a session that
+// joined the scan later, and reports whether it was newly shown. It refuses a
+// session without a binding to the scan.
 func AttachScanAudienceTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) (bool, error) {
 	if tx == nil {
 		return false, errors.New("questionledgers: transaction required")

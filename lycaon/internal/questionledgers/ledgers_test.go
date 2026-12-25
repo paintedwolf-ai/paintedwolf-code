@@ -199,7 +199,6 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) 
 		}
 	}
 
-	// Notice on job-a: sess-a gets seq 3, child-a gets seq 2 (gapless!).
 	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         "job-a",
@@ -306,7 +305,6 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
 
-	// 1. Initial scan_finished records audience for sess-a only.
 	err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "scan_finished",
 		TaskID:         "scan-late",
@@ -316,13 +314,11 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 	testutil.FailErr(t, "append scan_finished", err)
 	requirePlaces(t, tx, "scan_finished", "scan-late", map[string]int64{"sess-a": 1})
 
-	// 2. Unauthorized session cannot attach via AttachScanAudienceTx.
 	if _, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-unauth"); err == nil {
 		t.Fatal("AttachScanAudienceTx must refuse unbound session")
 	}
 
-	// 3. Bind sess-b in session_scan_bindings. Replay of AppendEventTx MUST NOT
-	// widen audience (replay deduplication stays immutable).
+	// Recording the event again does not show it to a session bound since.
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES ('sess-b', 'scan-late', ?)`,
 		time.Now().UTC().Format(time.RFC3339Nano))
@@ -337,7 +333,6 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 	testutil.FailErr(t, "replay AppendEventTx", err)
 	requirePlaces(t, tx, "scan_finished", "scan-late", map[string]int64{"sess-a": 1})
 
-	// 4. Explicit authorized late scan audience binding attaches sess-b once.
 	attached, err := questionledgers.AttachScanAudienceTx(ctx, tx, "scan-late", "sess-b")
 	testutil.FailErr(t, "AttachScanAudienceTx sess-b", err)
 	if !attached {

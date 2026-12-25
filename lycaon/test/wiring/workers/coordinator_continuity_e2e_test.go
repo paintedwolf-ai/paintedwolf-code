@@ -425,7 +425,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	testutil.FailErr(t, "initial prompt", err)
 
 	// Wait until parent's first all_workers_idle lease is armed and w7 is parked,
-	// BEFORE releasing the runnable round-1 workers.
+	// before releasing the runnable round-1 workers.
 	var firstLease await.Lease
 	testutil.WaitFor(t, "first parent all_workers_idle lease armed while w7 parked", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
@@ -465,7 +465,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		}
 		return done == 6 && w7Task != nil
 	})
-	// First lease must STILL be armed after the last runnable publication while w7 is parked.
+	// First lease must still be armed after the last runnable publication while w7 is parked.
 	stillArmed, hasFirstLease, err := awaitStore.ForSession(ctx, sess.ID)
 	testutil.FailErr(t, "recheck first parent wait lease", err)
 	if !hasFirstLease || stillArmed.ID != firstLease.ID {

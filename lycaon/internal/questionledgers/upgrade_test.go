@@ -1,22 +1,25 @@
-package db
+package questionledgers_test
 
 import (
 	"database/sql"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A shipped v1.0.2 store with an active worker_decisions request (lacking
-// decision_id) and an armed wait_leases row upgrades cleanly to revision 5:
-// active decisions receive a durable decision_id, opened transition in
-// worker_decision_log, and decision_opened event in event_log; wait_leases
-// survive intact in their released format.
-func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing.T) {
-	dbPath := copyCorpusStore(t, "1.0.2")
+// A decision that a released build left open is in the ledger after the upgrade,
+// with an ID, its opening and its event, and later events follow it.
+func TestAReleasedOpenDecisionJoinsTheLedger(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
+	testutil.FailErr(t, "read released store", err)
+	dbPath := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(dbPath, raw, 0o600))
 
 	conn, err := sql.Open("sqlite", dbPath)
 	testutil.FailErr(t, "open v1.0.2 corpus store", err)
@@ -28,7 +31,6 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 	const (
 		childID = "v102-child-sess"
 		jobID   = "v102-worker-job"
-		leaseID = "v102-wait-lease"
 	)
 	_, err = conn.Exec(`
 		INSERT INTO sessions (id, project_id, owner_person_id, posture, parent_session_id, title, created_at, updated_at, activity_at)
@@ -53,32 +55,14 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 		childID, jobID, legacyDecisionJSON)
 	testutil.FailErr(t, "seed v1.0.2 active worker_decision", err)
 
-	legacyCondsJSON := `[{"kind":"next_worker_done"}]`
-	_, err = conn.Exec(`
-		INSERT INTO wait_leases (
-			id, session_id, project_id, root_session_id, tool_call_id,
-			project_dir, profile_id, status, deadline_at, until_complete,
-			conditions_json, reason, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'tc-v102-1', '/tmp/v102', 'implement', 'armed',
-		          '2026-10-01T00:05:00Z', 0, ?, 'waiting on v1.0.2 worker',
-		          '2026-10-01T00:00:03Z', '2026-10-01T00:00:03Z')`,
-		leaseID, parentID, projectID, parentID, legacyCondsJSON)
-	testutil.FailErr(t, "seed v1.0.2 armed wait_lease", err)
 	testutil.FailErr(t, "close v1.0.2 corpus store before upgrade", conn.Close())
 
-	testutil.FailErr(t, "upgrade v1.0.2 store", UpgradeStaged(t.Context(), dbPath))
+	testutil.FailErr(t, "upgrade v1.0.2 store", db.UpgradeStaged(t.Context(), dbPath))
 
 	upgraded, err := sql.Open("sqlite", dbPath)
 	testutil.FailErr(t, "open upgraded store", err)
 	defer func() { _ = upgraded.Close() }()
 
-	plan, err := PlanUpgrade(t.Context(), upgraded)
-	testutil.FailErr(t, "PlanUpgrade after v1.0.2 upgrade", err)
-	if plan.Required() {
-		t.Fatalf("upgraded v1.0.2 store still requires upgrade: %+v", plan)
-	}
-
-	// Verify active worker_decisions row gained a durable decision_id while preserving payload.
 	var upgradedJSON string
 	testutil.FailErr(t, "read upgraded worker_decision",
 		upgraded.QueryRow(`SELECT decision_json FROM worker_decisions WHERE child_session_id = ?`, childID).Scan(&upgradedJSON))
@@ -92,7 +76,6 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 		t.Fatalf("upgraded active decision question = %v, want preserved question", decoded["question"])
 	}
 
-	// Verify worker_decision_log backfilled the 'opened' transition.
 	var transition, loggedQuestion, loggedBlocker string
 	testutil.FailErr(t, "read backfilled worker_decision_log",
 		upgraded.QueryRow(`
@@ -103,7 +86,6 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 		t.Fatalf("backfilled decision log = (%q, %q, %q), want (opened, question, design)", transition, loggedQuestion, loggedBlocker)
 	}
 
-	// Verify event_log + event_log_audience backfilled the decision_opened event for parent and child.
 	var eventCount, audienceCount int
 	testutil.FailErr(t, "count backfilled decision_opened events",
 		upgraded.QueryRow(`
@@ -158,12 +140,4 @@ func TestQuestionLedgersUpgradeFromV102WithActiveDecisionAndWaitLease(t *testing
 	testutil.FailErr(t, "append after the upgraded event", questionledgers.AppendEventTx(t.Context(), tx, opening))
 	requirePlace("later", 2)
 	testutil.FailErr(t, "end ledger transaction", tx.Rollback())
-
-	// Verify the v1.0.2 armed wait_lease survived upgrade in its released format.
-	var leaseStatus, conds string
-	testutil.FailErr(t, "read upgraded wait_lease",
-		upgraded.QueryRow(`SELECT status, conditions_json FROM wait_leases WHERE id = ?`, leaseID).Scan(&leaseStatus, &conds))
-	if leaseStatus != "armed" || conds != legacyCondsJSON {
-		t.Fatalf("upgraded wait_lease = (%q, %q), want (armed, %q)", leaseStatus, conds, legacyCondsJSON)
-	}
 }

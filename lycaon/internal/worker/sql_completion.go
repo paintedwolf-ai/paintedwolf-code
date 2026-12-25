@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -127,7 +128,10 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		if mergeStatus != api.WorkerMergeStatusPending {
 			checkpointID = ""
 		}
-		if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusComplete, result.Status, overlayPath != "", mergeStatus); err != nil {
+		if err := questionledgers.RecordWorkerFinishedTx(ctx, tx, questionledgers.WorkerFinish{
+			JobID: id, ResultID: resultID, JobStatus: api.WorkerStatusComplete, ResultStatus: result.Status,
+			HasOverlay: overlayPath != "", MergeStatus: mergeStatus,
+		}); err != nil {
 			return JobCompletion{}, err
 		}
 		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, result, mergeStatus, overlayPath, checkpointID, completedAt)
@@ -251,7 +255,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	failMergeStatus := settledMergeStatus(keptCheckpoint, alreadyOrphaned)
-	if err := appendWorkerCompletionEventsTx(ctx, q, tx, claimed.ID, resultID, api.WorkerStatusFailed, partial.Status, false, failMergeStatus); err != nil {
+	if err := questionledgers.RecordWorkerFinishedTx(ctx, tx, questionledgers.WorkerFinish{
+		JobID: claimed.ID, ResultID: resultID, JobStatus: api.WorkerStatusFailed, ResultStatus: partial.Status, MergeStatus: failMergeStatus,
+	}); err != nil {
 		return false, err
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {

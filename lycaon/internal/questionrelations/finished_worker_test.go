@@ -1,4 +1,4 @@
-package worker_test
+package questionrelations_test
 
 import (
 	"context"
@@ -61,7 +61,7 @@ func reachJobState(t *testing.T, database *db.Store, status api.WorkerStatus, de
 	})
 	testutil.FailErr(t, "enqueue", err)
 	claim := func() *api.WorkerTask {
-		claimed, err := services.Queue.ClaimNext(t.Context(), matrixClaim)
+		claimed, err := services.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 		testutil.FailErr(t, "claim", err)
 		if claimed == nil || claimed.ID != id {
 			t.Fatalf("claimed %+v, want %s", claimed, id)
