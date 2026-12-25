@@ -253,6 +253,9 @@ func verifyRecoveredMountAndStackedChild(
 	if got, rErr := os.ReadFile(filepath.Join(trunkDir, "parent_feature.txt")); rErr != nil || string(got) != "parent-feature-v1\n" {
 		t.Fatalf("expected parent_feature.txt promoted to trunk, got %q err=%v", string(got), rErr)
 	}
+	if got, rErr := os.ReadFile(filepath.Join(trunkDir, "README.md")); rErr != nil || string(got) != "updated by stacked child over nfs\n" {
+		t.Fatalf("expected the child's README.md on trunk, got %q err=%v", string(got), rErr)
+	}
 	if got, rErr := os.ReadFile(filepath.Join(trunkDir, "child_nfs.txt")); rErr != nil || string(got) != "child-over-nfs\n" {
 		t.Fatalf("expected child_nfs.txt promoted to trunk, got %q err=%v", string(got), rErr)
 	}
