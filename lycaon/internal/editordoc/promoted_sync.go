@@ -189,6 +189,7 @@ func (h *promotedDocumentHold) Release(ctx context.Context, committed bool) {
 		if publish {
 			imported[staged.ref] = struct{}{}
 			s.changed(ctx, &staged.replica.next, true)
+			s.noteEntry(ctx, h.project, &staged.replica.next)
 		}
 	}
 	if h.unlockDocs != nil {

@@ -15,7 +15,7 @@ import (
 func (c saveCommitter) textSeenAt(ctx context.Context, d *Document, revision int64) (bool, error) {
 	reached := d.Revision
 	passMoves := func() {
-		for reached > revision && c.s.movedAt[d.ID][reached] {
+		for reached > revision && c.s.moved.at(d.ID, reached) {
 			reached--
 		}
 	}
@@ -65,7 +65,7 @@ func publishedBase(d *Document) string {
 
 // onBase puts a pinned text on the file and the base the document has now.
 func (d *Document) onBase(current *Document) {
-	d.Path = current.Path
+	d.BranchID, d.RootID, d.Path = current.BranchID, current.RootID, current.Path
 	d.FileID, d.Absent = current.FileID, current.Absent
 	d.BaseContent, d.BaseSHA256, d.SizeBytes = current.BaseContent, current.BaseSHA256, current.SizeBytes
 	d.BaseEOL, d.BaseMixedEOL = current.BaseEOL, current.BaseMixedEOL

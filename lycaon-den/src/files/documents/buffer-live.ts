@@ -149,7 +149,7 @@ export function applyBufferSourceChanged(
     if (from && to) {
       if (workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT) {
         if (!wsId || underPath(pid, fromRootId, from, workspaceKind, jobId, wsId).length > 0) {
-          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId);
+          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, event.staying_documents);
         }
       }
     }

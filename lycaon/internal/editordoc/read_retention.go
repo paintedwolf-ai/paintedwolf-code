@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"sync"
 
@@ -119,18 +120,42 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 	return nil
 }
 
-// reserveDocumentSource holds the document's file, once every move of it has
-// ended and the document follows its file.
+// reserveDocumentSource holds the document's file until release. A move that
+// has not ended, or ended since d was read, refuses the reservation, so no
+// reader or writer uses a path the document has left.
 func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Project, d *Document) (func(), error) {
-	release, err := o.s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+	s := o.s
+	release, err := s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
 	if err != nil {
 		return nil, err
 	}
-	if err := o.s.noUnsettledMove(ctx, d); err != nil {
+	if err := s.requireDocumentPlace(ctx, d); err != nil {
 		release()
 		return nil, err
 	}
 	return release, nil
+}
+
+func (o documentOpener) requireDocumentPlace(ctx context.Context, d *Document) error {
+	s := o.s
+	if s.operations != nil {
+		unsettled, err := s.operations.UnsettledOperation(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
+		if err != nil {
+			return err
+		}
+		if unsettled != "" {
+			return &moveUnsettled{operationID: unsettled, document: d}
+		}
+	}
+	var rootID, path string
+	err := s.store.db.QueryRowContext(ctx, `SELECT root_id, path FROM editor_documents WHERE id=?`, d.ID).Scan(&rootID, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err == nil && (rootID != d.RootID || path != d.Path) {
+		return errDocumentMoved
+	}
+	return err
 }
 
 // keyedLocks hands out one mutex per live key.

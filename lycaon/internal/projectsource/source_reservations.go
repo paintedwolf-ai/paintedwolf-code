@@ -42,8 +42,7 @@ type sourceReservation struct {
 	released chan struct{}
 }
 
-// Path reservations span preparation and publication across user and agent mutations.
-func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error) {
+func planPaths(plan sourceMutationPlan) []string {
 	var paths []string
 	var collect func(sourceMutationPlan)
 	collect = func(p sourceMutationPlan) {
@@ -67,16 +66,38 @@ func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error)
 		}
 	}
 	collect(plan)
+	return paths
+}
+
+// running reports whether an operation holds a path of the plan.
+func (s *SourcePaths) running(plan sourceMutationPlan) bool {
+	paths := planPaths(plan)
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
+	return s.heldLocked(paths) != nil
+}
+
+// heldLocked is the reservation in the way of the paths, if there is one.
+func (s *SourcePaths) heldLocked(paths []string) *sourceReservation {
 	for held := range s.reservations {
 		for _, a := range held.paths {
 			for _, b := range paths {
 				if overlappingSourcePaths(a, b) {
-					return nil, &PathReserved{Released: held.released}
+					return held
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// Path reservations span preparation and publication across user and agent mutations.
+func (s *SourcePaths) reserveSourcePlan(plan sourceMutationPlan) (func(), error) {
+	paths := planPaths(plan)
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	if held := s.heldLocked(paths); held != nil {
+		return nil, &PathReserved{Released: held.released}
 	}
 	held := &sourceReservation{paths: paths, released: make(chan struct{})}
 	if s.reservations == nil {

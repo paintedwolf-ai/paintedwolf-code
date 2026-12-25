@@ -61,18 +61,19 @@ export function retargetProjectJumpHistory(
   fromPath: string,
   toPath: string,
   toRootId = rootId,
+  staying: readonly string[] = [],
 ): void {
   const mapEntry = (entry: JumpEntry): JumpEntry | null => {
     const parsed = parseFileBufferKey(entry.bufferKey);
     let nextKey = entry.bufferKey;
     if (parsed?.kind === "path" && parsed.rootId === rootId && !isWorkerFileBuffer({ jobId: parsed.jobId })) {
-      const nextPath = retargetPathUnderPath(parsed.path, fromPath, toPath);
+      const nextPath = retargetPathUnderPath(parsed.path, fromPath, toPath, staying);
       if (nextPath != null) nextKey = fileBufferKey(toRootId, nextPath);
     }
     if (entry.rootId !== rootId || isWorkerFileBuffer(entry)) {
       return { ...entry, bufferKey: nextKey };
     }
-    const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);
+    const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath, staying);
     return {
       ...entry,
       bufferKey: nextKey,

@@ -7,7 +7,6 @@ import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
-import { retargetOpenFilesUnderPath } from "./project-files-retarget.ts";
 import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
 
 export type LifecycleClient = Pick<
@@ -69,7 +68,6 @@ export async function renameSourcePath(
     : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
       ? client.renameProjectSource(projectId, req, sessionId, wt)
       : client.renameProjectSource(projectId, req, sessionId));
-  retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path);
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,

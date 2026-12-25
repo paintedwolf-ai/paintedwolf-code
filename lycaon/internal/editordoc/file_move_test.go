@@ -37,12 +37,7 @@ func newMovedFile(t *testing.T) *movedFile {
 }
 
 func (f *movedFile) move(ctx context.Context) error {
-	id := uuid.NewString()
-	_, err := f.mutations.Rename(ctx, id, f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: "a.txt", To: "b.txt",
-		Prepare: func(ctx context.Context, plan projectsource.SourceRenamePlan) error {
-			_, err := f.service.PrepareRetarget(ctx, f.project, plan)
-			return err
-		}})
+	_, err := f.mutations.Rename(ctx, uuid.NewString(), f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: "a.txt", To: "b.txt"})
 	return err
 }
 
@@ -66,7 +61,16 @@ func TestAChangeEndsTheMoveOfItsFileAndFollowsIt(t *testing.T) {
 		path string
 	}{
 		"stopped before it changed the file": {func(t *testing.T, f *movedFile) { f.stopMove(t) }, "a.txt"},
-		"done, the document not told":        {func(t *testing.T, f *movedFile) { testutil.FailErr(t, "move", f.move(t.Context())) }, "b.txt"},
+		"stopped before it was recorded": {func(t *testing.T, f *movedFile) {
+			_, err := f.store.db.ExecContext(t.Context(), `CREATE TRIGGER stop_move BEFORE UPDATE ON source_mutations WHEN NEW.status='committed' BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+			testutil.FailErr(t, "stop the move", err)
+			if err := f.move(t.Context()); err == nil {
+				t.Fatal("the move did not stop")
+			}
+			_, err = f.store.db.ExecContext(t.Context(), `DROP TRIGGER stop_move`)
+			testutil.FailErr(t, "let the move go on", err)
+		}, "b.txt"},
+		"done": {func(t *testing.T, f *movedFile) { testutil.FailErr(t, "move", f.move(t.Context())) }, "b.txt"},
 		"done after a save stopped": {func(t *testing.T, f *movedFile) {
 			// The save records its intent, and the record of its write is refused.
 			refuseFrom, _, resume := saveWrites(t, f.agentFixture, []string{"editor_mutations"})
@@ -108,10 +112,10 @@ func TestAChangeEndsTheMoveOfItsFileAndFollowsIt(t *testing.T) {
 					move.run(t, f)
 					if restart {
 						testutil.FailErr(t, "stop the service", f.service.Close(t.Context()))
-						testutil.FailErr(t, "recover file operations", f.mutations.Recover(t.Context()))
 						f.service = New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project}, documentcore.New)
 						closeServiceAtCleanup(t, f.service)
 						f.service.SetSourceMutations(f.mutations)
+						testutil.FailErr(t, "recover file operations", f.mutations.Recover(t.Context()))
 						testutil.FailErr(t, "recover documents", f.service.Recover(t.Context()))
 					}
 					want, err := change(t, f)

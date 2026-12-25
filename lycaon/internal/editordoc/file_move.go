@@ -2,9 +2,9 @@ package editordoc
 
 import (
 	"context"
-	"database/sql"
-	_ "embed"
 	"errors"
+	"fmt"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
 )
@@ -12,17 +12,16 @@ import (
 // ErrServiceClosed ends a wait for a file when the service closes.
 var ErrServiceClosed = errors.New("the editor documents are closed")
 
-// sourceMoves ends a file operation that stopped before it was recorded.
-type sourceMoves interface {
-	SettleOperation(ctx context.Context, operationID string) error
-}
-
 var errMoveUnsettled = errors.New("a move of the file is not settled")
 
-// moveUnsettled names a move its document does not follow yet.
+// errDocumentMoved refuses a document that was read before its file moved.
+var errDocumentMoved = fmt.Errorf("the file of the document has moved: %w", projectsource.ErrSourceBusy)
+
+// moveUnsettled names an operation that moves the document's file and is not
+// recorded yet.
 type moveUnsettled struct {
-	id, operationID string
-	document        *Document
+	operationID string
+	document    *Document
 }
 
 func (*moveUnsettled) Error() string   { return errMoveUnsettled.Error() }
@@ -38,43 +37,53 @@ type UnfinishedMove struct {
 func (e *UnfinishedMove) Error() string { return "the move of " + e.Path + " is not finished" }
 func (e *UnfinishedMove) Unwrap() error { return e.Cause }
 
-//go:embed pending_retarget.sql
-var pendingRetargetSQL string
-
-func (r externalReconciler) noUnsettledMove(ctx context.Context, d *Document) error {
-	move := &moveUnsettled{document: d}
-	err := r.s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&move.id, &move.operationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return move
-}
-
-// settleMove ends a move and lets its documents follow. It waits for a move that
-// still runs and finishes one that stopped, as the next start would. The caller
-// holds no lock and no file.
+// settleMove ends a move, which takes its documents along. It waits for a move
+// that still runs and finishes one that stopped, as the next start would. The
+// caller holds no lock and no file.
 func (r externalReconciler) settleMove(ctx context.Context, move *moveUnsettled) error {
-	s := r.s
-	var cause error
-	if s.moves != nil {
-		cause = s.moves.SettleOperation(ctx, move.operationID)
-	}
+	operations, d := r.s.operations, move.document
+	cause := operations.SettleOperation(ctx, move.operationID)
 	if ctx.Err() != nil || errors.Is(cause, projectsource.ErrSourceBusy) {
 		return errors.Join(cause, ctx.Err())
 	}
-	if err := s.ReconcileRetarget(ctx, move.id); err != nil {
+	remaining, err := operations.UnsettledOperation(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
+	if err != nil {
 		return err
 	}
-	var remaining *moveUnsettled
-	err := r.noUnsettledMove(ctx, move.document)
-	if errors.As(err, &remaining) {
-		if remaining.id != move.id {
-			return nil
-		}
-		return &UnfinishedMove{RootID: move.document.RootID, Path: move.document.Path, Cause: cause}
+	if remaining == move.operationID {
+		return &UnfinishedMove{RootID: d.RootID, Path: d.Path, Cause: cause}
 	}
-	return err
+	return nil
+}
+
+// followedMoves holds the revisions at which a document only followed its file.
+type followedMoves struct {
+	mu        sync.Mutex
+	revisions map[string]map[int64]bool
+}
+
+func (f *followedMoves) add(documentID string, revision int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.revisions == nil {
+		f.revisions = make(map[string]map[int64]bool)
+	}
+	if f.revisions[documentID] == nil {
+		f.revisions[documentID] = make(map[int64]bool)
+	}
+	f.revisions[documentID][revision] = true
+}
+
+func (f *followedMoves) at(documentID string, revision int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.revisions[documentID][revision]
+}
+
+func (f *followedMoves) forget(documentIDs []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range documentIDs {
+		delete(f.revisions, id)
+	}
 }

@@ -13,7 +13,6 @@ import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import type { DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
-import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
 
 type HistoryClient = Pick<
   LycaonClient,
@@ -55,14 +54,8 @@ async function applyHistoryResponse(
   response: SourceHistoryMutationResponse,
   hooks: Pick<HistoryHooks, "confirmChange">,
 ): Promise<void> {
-  if (response.op === SOURCE_CHANGE_OP.RENAME && response.from_path) {
-    retargetOpenFilesUnderPath(
-      projectId,
-      response.root_id,
-      response.from_path,
-      response.path,
-    );
-  } else if (response.op === SOURCE_CHANGE_OP.DELETE) {
+  // The host's event moves the tabs of a rename: it knows which documents stay.
+  if (response.op === SOURCE_CHANGE_OP.DELETE) {
     closeFilesBuffersUnderPath(projectId, response.root_id, response.path);
   }
   hooks.confirmChange({

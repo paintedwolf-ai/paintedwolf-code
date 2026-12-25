@@ -6,28 +6,16 @@ import (
 	"fmt"
 )
 
-// Recover follows files that moved and then finishes pending saves there.
+// Recover finishes pending saves. The moves of their files have ended before.
 func (c saveCommitter) Recover(ctx context.Context) error {
 	s := c.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
-	var failures []error
-	if _, err := s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE NOT EXISTS(SELECT 1 FROM source_mutations m WHERE m.id=editor_retargets.source_operation_id)`); err != nil {
-		return err
-	}
-	retargets, err := s.pendingRetargets(ctx)
-	if err != nil {
-		return err
-	}
-	for _, id := range retargets {
-		if err := s.reconcileRetargetLocked(ctx, id); err != nil {
-			failures = append(failures, err)
-		}
-	}
 	mutations, err := s.store.PendingMutations(ctx, "")
 	if err != nil {
-		return errors.Join(append(failures, err)...)
+		return err
 	}
+	var failures []error
 	recovered := make(map[string]bool, len(mutations))
 	for _, mutation := range mutations {
 		if recovered[mutation.DocumentID] {

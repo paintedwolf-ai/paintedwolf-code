@@ -394,5 +394,6 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	*d = next
 	delivery.DeliverCommitted()
 	s.changed(ctx, d, false)
+	s.noteEntry(ctx, p, d)
 	return nil
 }

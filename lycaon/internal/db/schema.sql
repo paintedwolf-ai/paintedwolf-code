@@ -381,6 +381,9 @@ CREATE TABLE IF NOT EXISTS editor_documents (
     -- The path has no file on disk; the draft and saved base stay.
     absent INTEGER NOT NULL DEFAULT 0 CHECK (absent IN (0, 1)),
     outside_parent_binding TEXT NOT NULL DEFAULT '',
+    -- The file system entry the document was last read from or saved to. It
+    -- finds the file again when a program outside the application moves it.
+    entry_identity TEXT NOT NULL DEFAULT '',
     -- One document per branch path; file_id rebinds when the path is recreated.
     UNIQUE(project_id, branch_id, root_id, path)
 ) STRICT;
@@ -786,21 +789,6 @@ CREATE INDEX IF NOT EXISTS idx_source_file_requests_recovery ON source_file_requ
     -- codegen:SourceFileRequestState.recoverable:end
 );
 CREATE INDEX IF NOT EXISTS idx_source_file_requests_person ON source_file_requests(person_id);
-
--- Rename intents spanning filesystem and document paths.
-CREATE TABLE IF NOT EXISTS editor_retargets (
-    branch_id TEXT NOT NULL,
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    root_id TEXT NOT NULL REFERENCES project_roots(id) ON DELETE CASCADE,
-    source_operation_id TEXT NOT NULL,
-    from_path TEXT NOT NULL,
-    to_path TEXT NOT NULL,
-    created_at TEXT NOT NULL
-) STRICT;
-
-CREATE INDEX IF NOT EXISTS idx_editor_retargets_recovery
-    ON editor_retargets(created_at);
 
 -- Chat/workflow sessions bound to project_id (+ optional workspace_root_id).
 CREATE TABLE IF NOT EXISTS sessions (
@@ -5115,8 +5103,6 @@ CREATE INDEX IF NOT EXISTS idx_editor_mutations_document_fk ON editor_mutations(
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_project_fk ON editor_mutations(project_id);
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_root_fk ON editor_mutations(root_id);
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_file_fk ON editor_mutations(file_id);
-CREATE INDEX IF NOT EXISTS idx_editor_retargets_project_fk ON editor_retargets(project_id);
-CREATE INDEX IF NOT EXISTS idx_editor_retargets_root_fk ON editor_retargets(root_id);
 CREATE INDEX IF NOT EXISTS idx_extension_operations_project_fk ON extension_operations(project_id);
 CREATE INDEX IF NOT EXISTS idx_invocation_receipts_assistant_message_fk ON invocation_receipts(assistant_message_id);
 CREATE INDEX IF NOT EXISTS idx_invocation_receipts_project_fk ON invocation_receipts(project_id);

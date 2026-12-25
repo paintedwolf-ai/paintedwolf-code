@@ -32,6 +32,7 @@ var retirements = map[string][]Retirement{
 		sourceWorktreeRetirement,
 		sessionProgressContentRetirement,
 		sessionEntryResourceRetirement,
+		editorRetargetRetirement,
 	},
 	"session-entry-slots": {
 		sessionEntryResourceRetirement,

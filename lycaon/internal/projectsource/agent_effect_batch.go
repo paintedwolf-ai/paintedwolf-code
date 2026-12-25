@@ -44,6 +44,11 @@ func (s *SourceMutationService) PrepareEffects(ctx context.Context, memory sourc
 			batch.Close()
 		}
 	}()
+	if len(effects) > 0 {
+		if err := s.settleStoppedMoves(ctx, effects[0].Record.ProjectID); err != nil {
+			return nil, err
+		}
+	}
 	releasePaths, err := s.Paths.reserveBatchEffects(effects)
 	if err != nil {
 		return nil, err
@@ -63,6 +68,15 @@ func (s *SourceMutationService) PrepareEffects(ctx context.Context, memory sourc
 		}
 		pending.row.memory = memory
 		batch.pending = append(batch.pending, pending)
+	}
+	if len(batch.pending) > 0 {
+		records := make([]sourceledger.RecordInput, len(batch.pending))
+		for i, pending := range batch.pending {
+			records[i] = pending.row.Plan.AgentEffect.Record
+		}
+		if err := s.requireSettledPaths(ctx, "", batch.pending[0].row.ProjectID, records); err != nil {
+			return nil, err
+		}
 	}
 	planJSONs := make([]string, len(batch.pending))
 	for i, pending := range batch.pending {

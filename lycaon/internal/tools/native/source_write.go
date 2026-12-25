@@ -32,6 +32,8 @@ import (
 type mutationTarget struct {
 	Abs      string
 	Location fseffect.Location
+	// MovedTo is where the entry was copied when its removal ends a move.
+	MovedTo string
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -316,7 +318,7 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	if before.release != nil {
 		defer before.release()
 	}
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
+	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
 	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
 		return err

@@ -7,10 +7,12 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
@@ -18,19 +20,25 @@ type Ledger interface {
 	sourceledger.FileTracker
 	Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error)
 	PrepareHeldEdit(context.Context, sourceledger.HeldEdit) (sourceledger.PreparedHeldEdit, error)
+	OnDocumentsMoved(func(context.Context, []db.MovedEditorDocument))
+}
+
+// sourceOperations answers for file operations that are not recorded yet and ends
+// them.
+type sourceOperations interface {
+	UnsettledOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (operationID string, err error)
+	SettleOperation(ctx context.Context, operationID string) error
 }
 
 type serviceCore struct {
-	replicas    replicaRuntime
-	store       *Store
-	ledger      Ledger
-	history     *sourceledger.History
-	sourcePaths *projectsource.SourcePaths
-	moves       sourceMoves
-	closing     chan struct{}
-	// movedAt holds the revisions at which a document only followed its file.
-	// The ops lock guards it.
-	movedAt       map[string]map[int64]bool
+	replicas      replicaRuntime
+	store         *Store
+	ledger        Ledger
+	history       *sourceledger.History
+	sourcePaths   *projectsource.SourcePaths
+	operations    sourceOperations
+	closing       chan struct{}
+	moved         followedMoves
 	closeOnce     sync.Once
 	roots         RootSource
 	ops           sync.RWMutex
@@ -107,7 +115,7 @@ type externalReconciler struct{ s *Service }
 // SetSourceMutations makes the documents share their files with the project's
 // file operations.
 func (l *LifecycleService) SetSourceMutations(mutations *projectsource.SourceMutationService) {
-	l.s.sourcePaths, l.s.moves = mutations.Paths, mutations
+	l.s.sourcePaths, l.s.operations = mutations.Paths, mutations
 }
 
 // Change describes the projection needed after one document transition.
@@ -137,7 +145,6 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 			replicas: replicaRuntime{newEngine: startEngine},
 			store:    store,
 			closing:  make(chan struct{}),
-			movedAt:  make(map[string]map[int64]bool),
 			ledger:   ledger,
 			history:  history,
 			roots:    roots,
@@ -165,6 +172,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s.LifecycleService.s = s
 	s.filesystemSynchronizer.s = s
 	s.externalReconciler.s = s
+	ledger.OnDocumentsMoved(s.documentsMoved)
 	return s
 }
 

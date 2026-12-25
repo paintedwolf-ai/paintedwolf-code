@@ -89,11 +89,15 @@ func (c saveCommitter) finishPending(ctx context.Context, p *project.Project, m 
 }
 
 // whenFree runs a change again when the operation that holds its file lets go.
-// The change keeps no lock and no file while it waits. The wait ends with that
+// It runs again at once when the file has moved in the meantime. The change
+// keeps no lock and no file while it waits. The wait ends with that
 // operation, with the caller's request or turn, or with the service.
 func whenFree[T any](ctx context.Context, s *Service, change func() (T, error)) (T, error) {
 	for {
 		out, err := change()
+		if errors.Is(err, errDocumentMoved) {
+			continue
+		}
 		var moving *moveUnsettled
 		if errors.As(err, &moving) {
 			if err = s.settleMove(ctx, moving); err == nil {
