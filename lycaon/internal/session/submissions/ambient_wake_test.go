@@ -89,7 +89,7 @@ func TestAmbientWakeEligibleChecksGatesAndQueues(t *testing.T) {
 	}
 	testutil.FailErr(t, "clear user prompt", st.Submissions.InterruptPromptSubmissionsBySession(t.Context(), sess.ID))
 
-	q.AppendOrdered(sess.ID, "draft-1", sess.OwnerPersonID, "pending", 1, time.Now().UTC())
+	q.AppendOrdered(sess.ID, "draft-1", sess.OwnerPersonID, "pending", 1, time.Now().UTC(), nil)
 	if ok, retry := svc.AmbientWakeEligible(t.Context(), sess.ID); ok || !retry {
 		t.Fatalf("queued draft = (%v, %v), want (false, true)", ok, retry)
 	}

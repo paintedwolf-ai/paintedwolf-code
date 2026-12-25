@@ -196,12 +196,21 @@ func (m *Service) Input(ctx context.Context, id string, in promptinput.Input) (*
 	return m.execute(ctx, id, in, lock)
 }
 
+// RouteDraft places a prompt in the editable draft while it still waits.
 func (m *Service) RouteDraft(ctx context.Context, row *store.PromptSubmission, userPrompt string) error {
 	if m == nil || m.queue == nil || row == nil {
 		return nil
 	}
 	if err := m.Gate.WithSessionTreeAdmission(ctx, row.SessionID, func() error {
-		draft := m.queue.AppendOrdered(row.SessionID, row.ID, row.SubmittedBy, strings.TrimSpace(userPrompt), row.AdmissionSeq, row.CreatedAt)
+		var readErr error
+		draft := m.queue.AppendOrdered(row.SessionID, row.ID, row.SubmittedBy, strings.TrimSpace(userPrompt), row.AdmissionSeq, row.CreatedAt, func() bool {
+			var current *store.PromptSubmission
+			current, readErr = m.submissionStore.GetPromptSubmission(ctx, row.ID)
+			return readErr == nil && current.Status == store.PromptSubmissionQueued
+		})
+		if readErr != nil {
+			return readErr
+		}
 		m.Drafts.Publish(ctx, row.SessionID, draft.Revision)
 		return nil
 	}); err != nil {

@@ -69,33 +69,36 @@ func (m *Service) Abort(ctx context.Context, id, reason string) error {
 	if _, err := m.sessionStore.Get(stopCtx, id); err != nil {
 		return err
 	}
-	preserveQueueSessionID := ""
-	if m.hasAddressedQueuedTurn(stopCtx, id) {
-		preserveQueueSessionID = id
-	}
+	preserveQueueSessionID, draftErr := m.sessionKeepingDrafts(stopCtx, id)
 	rootID := m.gate.RootID(stopCtx, id)
 	flight, leader := m.gate.Begin(rootID)
 	if !leader {
 		return flight.Wait(ctx)
 	}
-	return m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{preserveQueueSessionID: preserveQueueSessionID})
+	return errors.Join(draftErr,
+		m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{preserveQueueSessionID: preserveQueueSessionID}))
 }
 
-func (m *Service) hasAddressedQueuedTurn(ctx context.Context, sessionID string) bool {
-	if m == nil || m.queue == nil || (m.sessionStore == nil || m.submissionStore == nil) {
-		return false
+// sessionKeepingDrafts returns the session when its draft holds a waiting
+// prompt, which outlives the stop. When a receipt cannot be read, the drafts
+// are kept and the error is returned.
+func (m *Service) sessionKeepingDrafts(ctx context.Context, sessionID string) (string, error) {
+	if m.queue == nil {
+		return "", nil
 	}
 	for _, item := range m.queue.Snapshot(sessionID).QueueItems {
-		itemID := strings.TrimSpace(item.ID)
-		if itemID == "" {
+		receipt, err := m.submissionStore.GetPromptSubmission(ctx, item.ID)
+		if errors.Is(err, store.ErrPromptSubmissionNotFound) {
 			continue
 		}
-		receipt, err := m.submissionStore.GetPromptSubmission(ctx, itemID)
-		if err == nil && receipt.SessionID == sessionID && receipt.Status == store.PromptSubmissionQueued {
-			return true
+		if err != nil {
+			return sessionID, fmt.Errorf("read a waiting draft: %w", err)
+		}
+		if receipt.SessionID == sessionID && receipt.Status == store.PromptSubmissionQueued {
+			return sessionID, nil
 		}
 	}
-	return false
+	return "", nil
 }
 
 type sessionStopOptions struct {
@@ -239,24 +242,24 @@ const DefaultWorkerReleaseTimeout = 5 * time.Second
 // stoppedTurnPoll is how often a stop re-tries the prompt lock while waiting.
 const stoppedTurnPoll = 10 * time.Millisecond
 
-// cancelAskedPrompts cancels the prompts that a restart would run again. They
-// are not in the draft, so a stop is the only way to take them back.
-func (m *Service) cancelAskedPrompts(ctx context.Context, sessionID string) error {
+// cancelHiddenPrompts cancels the waiting prompts that are not drafts. The
+// person cannot take them back one by one, so a stop does.
+func (m *Service) cancelHiddenPrompts(ctx context.Context, sessionID string) error {
 	waiting, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	var asked []string
-	for _, row := range waiting {
-		opened, err := m.submissionStore.OpenedReceipts(ctx, sessionID, row.ID)
+	var hidden []string
+	for i := range waiting {
+		draft, err := m.drafts.WaitsAsDraft(ctx, &waiting[i])
 		if err != nil {
 			return err
 		}
-		if len(opened) > 0 {
-			asked = append(asked, row.ID)
+		if !draft {
+			hidden = append(hidden, waiting[i].ID)
 		}
 	}
-	return m.submissionStore.CancelQueuedPromptSubmissions(ctx, asked)
+	return m.submissionStore.CancelQueuedPromptSubmissions(ctx, hidden)
 }
 
 func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember, preserveQueueSessionID string) error {
@@ -273,8 +276,8 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 		if preserveQueue {
 			errs = appendStopError(errs, "interrupt running prompt submissions", sess.ID,
 				m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sess.ID))
-			errs = appendStopError(errs, "cancel waiting prompts that were already asked", sess.ID,
-				m.cancelAskedPrompts(ctx, sess.ID))
+			errs = appendStopError(errs, "cancel waiting prompts that are not drafts", sess.ID,
+				m.cancelHiddenPrompts(ctx, sess.ID))
 		} else {
 			errs = appendStopError(errs, "interrupt prompt submissions", sess.ID,
 				m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sess.ID))

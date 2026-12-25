@@ -131,7 +131,7 @@ func TestAbortStopsEntireSessionTreeAndClearsQueuedTurns(t *testing.T) {
 	beforeQueueRevision := map[string]uint64{}
 	for _, id := range []string{root.ID, child.ID} {
 		testutil.FailErr(t, "mark tree busy", st.Sessions.SetSessionStatus(ctx, id, api.SessionStatusBusy))
-		mgr.Resources.Queue.AppendOrdered(id, "queued-"+id, testutil.HostOwner().ID, "next turn", 0, time.Time{})
+		mgr.Resources.Queue.AppendOrdered(id, "queued-"+id, testutil.HostOwner().ID, "next turn", 0, time.Time{}, nil)
 		beforeQueueRevision[id] = mgr.Chats.Drafts.Snapshot(id).Revision
 	}
 
@@ -191,7 +191,7 @@ func TestAbortRetainsAddressedQueuedTurn(t *testing.T) {
 		Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put queued prompt receipt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, queuedReceiptID, testutil.HostOwner().ID, "use the new direction", 1, time.Now())
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, queuedReceiptID, testutil.HostOwner().ID, "use the new direction", 1, time.Now(), nil)
 
 	const runningReceiptID = "running-old-direction"
 	_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{

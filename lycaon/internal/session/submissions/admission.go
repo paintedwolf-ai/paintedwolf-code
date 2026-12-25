@@ -210,7 +210,7 @@ func (m *Service) RunPromptSubmission(ctx context.Context, submissionID string) 
 		defer unlock()
 		return m.dispatchPromptSubmissions(ctx, row.SessionID, row.ID)
 	}
-	drafts, err := m.waitsAsDraft(ctx, row, in)
+	drafts, err := m.Drafts.WaitsAsDraft(ctx, row)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ func (m *Service) RunPromptSubmission(ctx context.Context, submissionID string) 
 		if err := m.RouteDraft(ctx, row, in.Text); err != nil {
 			return nil, err
 		}
-		return &promptresult.Result{}, nil
+		return m.waitingPromptSubmissionResult(ctx, row.ID)
 	}
 	if !held && !drafts {
 		dispatch.Lock()
@@ -329,17 +329,6 @@ func (m *Service) waitingPromptSubmissionResult(ctx context.Context, targetID st
 	return Result(row)
 }
 
-// waitsAsDraft reports whether a waiting receipt belongs in the editable draft.
-// Once it opened a turn or its message is stored, the prompt can no longer be
-// edited, linked, or removed: a restart runs it again as it was sent.
-func (m *Service) waitsAsDraft(ctx context.Context, row *store.PromptSubmission, in promptinput.Input) (bool, error) {
-	if !in.RidesQueue() {
-		return false, nil
-	}
-	opened, err := m.submissionStore.OpenedReceipts(ctx, row.SessionID, row.ID)
-	return len(opened) == 0, err
-}
-
 func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []store.PromptSubmission) error {
 	for i := range rows {
 		row := &rows[i]
@@ -350,7 +339,7 @@ func (m *Service) routeWaitingQueueableSubmissions(ctx context.Context, rows []s
 		if err := in.ReadJournal(row.InputJSON); err != nil {
 			continue
 		}
-		drafts, err := m.waitsAsDraft(ctx, row, in)
+		drafts, err := m.Drafts.WaitsAsDraft(ctx, row)
 		if err != nil {
 			return err
 		}
@@ -394,7 +383,12 @@ func (m *Service) runOrderedPromptSubmission(ctx context.Context, row *store.Pro
 // rerunLinkedTurn runs an interrupted turn again with all the prompts that were
 // linked into its message, so none of them is asked a second time.
 func (m *Service) rerunLinkedTurn(ctx context.Context, sessionID string, receipts []string) error {
-	claimed, all, err := m.submissionStore.ClaimPromptSubmissions(ctx, receipts)
+	var claimed []store.PromptSubmission
+	var all bool
+	err := m.claimFromDraft(ctx, sessionID, receipts, func() (ok bool, err error) {
+		claimed, all, err = m.submissionStore.ClaimPromptSubmissions(ctx, receipts)
+		return all, err
+	})
 	if err != nil {
 		return err
 	}
@@ -404,9 +398,34 @@ func (m *Service) rerunLinkedTurn(ctx context.Context, sessionID string, receipt
 	return m.runQueuedTurn(ctx, sessionID, claimed)
 }
 
+// claimPrompt takes one waiting prompt for a turn, out of the draft too.
+func (m *Service) claimPrompt(ctx context.Context, submissionID string) (row *store.PromptSubmission, claimed bool, err error) {
+	waiting, err := m.submissionStore.GetPromptSubmission(ctx, submissionID)
+	if err != nil {
+		return nil, false, err
+	}
+	err = m.claimFromDraft(ctx, waiting.SessionID, []string{submissionID}, func() (bool, error) {
+		row, claimed, err = m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+		return claimed, err
+	})
+	return row, claimed, err
+}
+
+func (m *Service) claimFromDraft(ctx context.Context, sessionID string, ids []string, claim func() (bool, error)) error {
+	if m.queue == nil {
+		_, err := claim()
+		return err
+	}
+	removed, err := m.queue.Claim(sessionID, ids, claim)
+	if removed {
+		m.Drafts.Publish(ctx, sessionID, m.queue.Snapshot(sessionID).Revision)
+	}
+	return err
+}
+
 // RunClaimedLocked releases the held session lock on every return path.
 func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, lock *promptstate.Lock) (*promptresult.Result, error) {
-	row, claimed, err := m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+	row, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil {
 		lock.Unlock()
 		return nil, err
@@ -466,7 +485,7 @@ func (m *Service) AbandonPromptSubmission(ctx context.Context, submissionID stri
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return fmt.Errorf("prompt manager unavailable")
 	}
-	row, claimed, err := m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+	row, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil || !claimed {
 		return err
 	}
@@ -484,7 +503,7 @@ func (m *Service) AbandonPromptSubmission(ctx context.Context, submissionID stri
 
 // failUndecodableSubmission prevents recovery from retrying invalid stored input.
 func (m *Service) failUndecodableSubmission(ctx context.Context, submissionID string, decodeErr error) error {
-	row, claimed, err := m.submissionStore.ClaimPromptSubmission(ctx, submissionID)
+	row, claimed, err := m.claimPrompt(ctx, submissionID)
 	if err != nil {
 		return errors.Join(decodeErr, err)
 	}
