@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,10 +14,6 @@ var ErrSettlementPending = noticeerr.NewSentinel("turn settlement pending", api.
 
 // ErrSessionNotFound is returned when a session id is unknown.
 var ErrSessionNotFound = errors.New("session not found")
-
-// CrossTreeSessionDeleteError reports that deleting a chat would cascade-remove
-// sessions belonging to another chat tree.
-type CrossTreeSessionDeleteError = db.CrossTreeSessionDeleteError
 
 // ErrMessageNotFound is returned when a message id is not in a session's transcript.
 var ErrMessageNotFound = errors.New("message not found")

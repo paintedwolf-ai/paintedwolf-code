@@ -36,8 +36,10 @@ func (e *CrossTreeSessionDeleteError) Error() string {
 // detached source_chat_files in session_delete_reclamations inside tx so the
 // logical delete and its outbox events commit in one bounded transaction while
 // physical reclamation runs in bounded post-commit batches (and resumes
-// automatically on restart via store maintenance).
-func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]string, string, error) {
+// automatically on restart via store maintenance). Optional beforeDelete hooks
+// run inside tx on the exact cascade set returned by SessionDeleteSet before
+// any rows are removed.
+func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string, beforeDelete ...func(ids []string) error) ([]string, string, error) {
 	rootID = strings.TrimSpace(rootID)
 	if rootID == "" {
 		return nil, "", nil
@@ -46,15 +48,16 @@ func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]st
 	if err != nil {
 		return nil, "", err
 	}
-	return DeleteSessionTreeIDs(ctx, tx, rootID, ids)
-}
-
-// DeleteSessionTreeIDs removes rootID and the precomputed cascade set ids
-// returned by SessionDeleteSet inside the same transaction.
-func DeleteSessionTreeIDs(ctx context.Context, tx *sql.Tx, rootID string, ids []string) ([]string, string, error) {
-	rootID = strings.TrimSpace(rootID)
-	if rootID == "" || len(ids) == 0 {
+	if len(ids) == 0 {
 		return nil, "", nil
+	}
+	for _, fn := range beforeDelete {
+		if fn == nil {
+			continue
+		}
+		if err := fn(ids); err != nil {
+			return nil, "", err
+		}
 	}
 	var projectID string
 	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, rootID).Scan(&projectID); err != nil {
@@ -412,16 +415,6 @@ func deleteReleasedOutsideFileBatch(ctx context.Context, dbtx DBTX, projectID st
 	return err
 }
 
-// sessionTreeQuery returns a root session and its descendants.
-const sessionTreeQuery = `
-		WITH RECURSIVE session_tree(id) AS (
-		    SELECT sessions.id FROM sessions WHERE sessions.id = ?
-		    UNION
-		    SELECT s.id FROM sessions s
-		    JOIN session_tree parent ON s.parent_session_id = parent.id
-		)
-		SELECT session_tree.id FROM session_tree`
-
 // sessionDeleteSetQuery finds every session that DELETE FROM sessions WHERE id = ?
 // will cascade-remove via either parent_session_id or root_session_id, marking
 // whether each row is reachable through parent_session_id from the target root.
@@ -469,11 +462,6 @@ func SessionDeleteSet(ctx context.Context, tx DBTX, rootID string) ([]string, er
 		return nil, &CrossTreeSessionDeleteError{RootID: rootID, ForeignIDs: foreign}
 	}
 	return ids, nil
-}
-
-// SessionTreeIDs returns rootID followed by every descendant session id.
-func SessionTreeIDs(ctx context.Context, tx DBTX, rootID string) ([]string, error) {
-	return queryStringColumn(ctx, tx, sessionTreeQuery, rootID)
 }
 
 // deleteSessionOwnedRows removes one session's rows that outlive it by default.

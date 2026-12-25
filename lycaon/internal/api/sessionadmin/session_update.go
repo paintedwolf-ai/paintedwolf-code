@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/chats"
 	"github.com/lycaon/lycaon/internal/session/naming"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -101,7 +102,7 @@ func (s *Lifecycle) writeSessionLifecycleError(w http.ResponseWriter, r *http.Re
 	case errors.Is(err, store.ErrSessionNotFound):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
 	default:
-		var crossTree *store.CrossTreeSessionDeleteError
+		var crossTree *db.CrossTreeSessionDeleteError
 		if errors.As(err, &crossTree) {
 			s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, crossTree.Error())
 			return

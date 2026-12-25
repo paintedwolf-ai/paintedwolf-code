@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -29,26 +28,6 @@ func (e *DamagedError) Unwrap() error { return e.Err }
 
 // Is reports the job as a damaged stored value, whichever of its values it is.
 func (e *DamagedError) Is(target error) bool { return target == db.ErrDamaged }
-
-// Readable gives the readable part of a damaged job, and passes on every other answer.
-func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
-	var damaged *DamagedError
-	if errors.As(err, &damaged) {
-		return damaged.Task, nil
-	}
-	return task, err
-}
-
-// Ended gives the readable part of a damaged job that failed or was stopped, and passes on every other
-// answer. Its round is settled, so nothing is left to decide about it unless its landing state is what
-// cannot be read.
-func Ended(task *api.WorkerTask, found bool, err error) (*api.WorkerTask, bool, error) {
-	var damaged *DamagedError
-	if errors.As(err, &damaged) && damaged.Task.Status.IsUnsuccessful() && damaged.Task.MergeStatus != "" {
-		return damaged.Task, true, nil
-	}
-	return task, found, err
-}
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
