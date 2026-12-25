@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -33,6 +34,9 @@ type folderRegistration struct {
 	// reserved.
 	running bool
 	queued  bool
+	// reverify asks the next pass to re-anchor surviving watches against the
+	// live directories after lost events.
+	reverify bool
 	// interrupted tells the event loop that a caller's pass left folders unread.
 	interrupted chan struct{}
 }
@@ -53,6 +57,24 @@ func (w *worktreeWatcher) markUnread(path string) {
 	if _, watched := w.watched[path]; watched {
 		w.markUnreadLocked(path)
 	}
+}
+
+// reconcileWatchedAfterLossLocked drops remembered watches that the backend no
+// longer holds (such as after an IN_MOVE_SELF whose event was lost) and marks
+// surviving watches for identity re-verification before they are read.
+func (w *worktreeWatcher) reconcileWatchedAfterLossLocked() {
+	if w.recursive || w.watcher == nil {
+		return
+	}
+	for watched, cost := range w.watched {
+		if !w.watcher.HasWatch(watched) {
+			w.removeWatchLocked(watched, cost)
+			if watched != w.root {
+				w.markUnreadLocked(filepath.Dir(watched))
+			}
+		}
+	}
+	w.folders.reverify = true
 }
 
 // markAllUnreadLocked follows lost events: any watched folder may have gained a
@@ -83,10 +105,11 @@ func (w *worktreeWatcher) registerUnread(ctx context.Context, passes *sync.WaitG
 
 // registrationPass is one run over the folders that need reading.
 type registrationPass struct {
-	w       *worktreeWatcher
-	queue   []string
-	refused map[string]struct{}
-	added   bool
+	w        *worktreeWatcher
+	queue    []string
+	refused  map[string]struct{}
+	added    bool
+	reverify bool
 }
 
 // registerFolders watches the listed folders, then reads every folder whose
@@ -111,8 +134,11 @@ func (w *worktreeWatcher) registerFolders(ctx context.Context, listed []seedCand
 	pass.finish(ctx, len(listed) > 0)
 }
 
-// register watches a folder unless it is watched already or gone.
+// register watches a folder unless it is watched already, gone, or not a folder.
 func (p *registrationPass) register(path string, add func() addOutcome) addOutcome {
+	if st, err := os.Lstat(path); err == nil && !st.IsDir() {
+		return addRegistered
+	}
 	if p.w.isWatchedBy(path, watchConsumerCatalog) {
 		return addRegistered
 	}
@@ -125,7 +151,7 @@ func (p *registrationPass) register(path string, add func() addOutcome) addOutco
 		p.queue = append(p.queue, path)
 		return outcome
 	}
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	if st, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || (err == nil && !st.IsDir()) {
 		return addRegistered
 	}
 	p.refused[path] = struct{}{}
@@ -139,6 +165,8 @@ func (p *registrationPass) takeOpen() {
 	defer p.w.mu.Unlock()
 	folders := &p.w.folders
 	folders.queued = false
+	p.reverify = folders.reverify
+	folders.reverify = false
 	if len(folders.unread)+len(folders.refused) == 0 {
 		return
 	}
@@ -170,8 +198,17 @@ func (p *registrationPass) read(ctx context.Context) {
 	defer func() { _ = root.Close() }()
 	for len(p.queue) > 0 && ctx.Err() == nil && !p.w.isClosed() {
 		folder := p.queue[0]
-		children, err := p.w.childFolders(root, folder)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		children, replaced, err := p.w.readFolderForRegistration(root, folder, p.reverify)
+		if replaced {
+			p.added = true
+		}
+		switch {
+		case err == nil || errors.Is(err, os.ErrNotExist):
+		case errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP):
+			// Something other than a folder is at this path now; drop the stale
+			// watch and let the parent folder's own watch decide.
+			p.w.forgetRemovedTree(folder)
+		default:
 			p.refused[folder] = struct{}{}
 		}
 		p.queue = p.queue[1:]
@@ -183,17 +220,34 @@ func (p *registrationPass) read(ctx context.Context) {
 	}
 }
 
-// childFolders lists the subfolders of a watched folder that the catalog enters.
-func (w *worktreeWatcher) childFolders(root *os.Root, folder string) ([]string, error) {
+// readFolderForRegistration opens a watched folder, re-anchoring its backend
+// watch when reverify is true so a folder replaced in place is watched before
+// its children are read, and lists the subfolders that the catalog enters.
+func (w *worktreeWatcher) readFolderForRegistration(root *os.Root, folder string, reverify bool) ([]string, bool, error) {
 	rel, err := filepath.Rel(w.root, folder)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	dir, err := root.OpenFile(rel, fspath.DirectoryOpenFlags, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = dir.Close() }()
+	replaced := false
+	if reverify && !w.recursive && w.watcher != nil {
+		if anchored, ok := w.watcher.(anchoredPlatformWatcher); ok {
+			r, anchorErr := anchored.AddAnchored(folder, dir)
+			if anchorErr != nil {
+				return nil, false, anchorErr
+			}
+			replaced = r
+		} else if !w.watcher.HasWatch(folder) {
+			if addErr := w.watcher.Add(folder); addErr != nil {
+				return nil, false, addErr
+			}
+			replaced = true
+		}
+	}
 	var children []string
 	for {
 		entries, err := dir.ReadDir(adoptReadChunk)
@@ -204,10 +258,10 @@ func (w *worktreeWatcher) childFolders(root *os.Root, folder string) ([]string, 
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return children, nil
+			return children, replaced, nil
 		}
 		if err != nil {
-			return children, err
+			return children, replaced, err
 		}
 	}
 }

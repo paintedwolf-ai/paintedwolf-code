@@ -145,3 +145,88 @@ func TestUnopenableRootStopsAfterOnePassAndCompletesWhenReopened(t *testing.T) {
 	fixture.waitComplete()
 	fixture.requireReported(nested)
 }
+
+func TestLostMoveAndReplaceRewatchesNewFolderInOldPlace(t *testing.T) {
+	fixture := unboundInotifyRoot(t, 64)
+	sub := fixture.mkdir("sub")
+	fixture.registry.Ensure(t.Context(), fixture.root)
+	fixture.waitComplete()
+
+	fixture.registry.mu.Lock()
+	w := fixture.registry.byDir[fixture.root]
+	fixture.registry.mu.Unlock()
+	if w == nil {
+		t.Fatal("expected watcher for root")
+	}
+
+	// Move sub away so inotify_stream_linux drops its registration on IN_MOVE_SELF,
+	// then replace it with a new directory at the same path and reproduce the lost-event
+	// state where w.watched still remembers the old name while the backend dropped it.
+	moved := filepath.Join(t.TempDir(), "moved-sub")
+	testutil.FailErr(t, "rename sub away", os.Rename(sub, moved))
+	testutil.WaitFor(t, "backend drops moved folder registration", func() bool {
+		return !w.watcher.HasWatch(sub)
+	})
+	testutil.FailErr(t, "create new sub in old place", os.Mkdir(sub, 0o755))
+
+	w.mu.Lock()
+	if _, remembered := w.watched[sub]; !remembered {
+		w.watched[sub] = 1
+		if w.watchOwners == nil {
+			w.watchOwners = map[string]watchConsumers{}
+		}
+		w.watchOwners[sub] = watchConsumerCatalog
+		w.spent++
+	}
+	w.mu.Unlock()
+
+	w.recoverOverflow(t.Context())
+	w.registerFolders(t.Context(), nil)
+	fixture.waitComplete()
+	fixture.requireReported(sub)
+}
+
+func TestFileReplacingListedFolderDoesNotLeaveCoverageIncomplete(t *testing.T) {
+	fixture := unboundInotifyRoot(t, 64)
+	sub := fixture.mkdir("sub")
+	notDir := filepath.Join(fixture.root, "not_a_dir")
+	testutil.FailErr(t, "write file", os.WriteFile(notDir, []byte("file"), 0o644))
+
+	fixture.registry.Ensure(t.Context(), fixture.root)
+	fixture.registry.SeedExisting(t.Context(), fixture.root, []WatchDirectory{
+		{Path: fixture.root},
+		{Path: sub},
+		{Path: notDir},
+	})
+	fixture.waitComplete()
+
+	fixture.registry.mu.Lock()
+	w := fixture.registry.byDir[fixture.root]
+	fixture.registry.mu.Unlock()
+	if w == nil {
+		t.Fatal("expected watcher for root")
+	}
+	if w.isWatchedBy(notDir, watchConsumerCatalog) {
+		t.Fatalf("regular file %q was registered as a watched folder", notDir)
+	}
+
+	// Replace a previously watched folder with a regular file and run a registration
+	// pass while the watcher still remembers the path: ENOTDIR must drop the watch
+	// instead of leaving coverage permanently incomplete.
+	testutil.FailErr(t, "remove sub", os.RemoveAll(sub))
+	testutil.FailErr(t, "write file at sub", os.WriteFile(sub, []byte("now-a-file"), 0o644))
+	w.mu.Lock()
+	if _, remembered := w.watched[sub]; !remembered {
+		w.watched[sub] = 1
+		w.watchOwners[sub] = watchConsumerCatalog
+		w.spent++
+	}
+	w.markUnreadLocked(sub)
+	w.mu.Unlock()
+
+	w.registerFolders(t.Context(), nil)
+	fixture.waitComplete()
+	if w.isWatchedBy(sub, watchConsumerCatalog) {
+		t.Fatalf("replaced file %q remained in watched map after ENOTDIR", sub)
+	}
+}

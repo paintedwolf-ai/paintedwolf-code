@@ -688,6 +688,7 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
 	w.overflowed = true
 	w.overflows++
+	w.reconcileWatchedAfterLossLocked()
 	w.markAllUnreadLocked()
 	count := w.overflows
 	w.mu.Unlock()
