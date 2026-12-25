@@ -346,9 +346,6 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
 	if bound.lease != nil {
 		stage.Lease = bound.lease
-		if subject == "git" {
-			stage.Lease = gitStageLease{bound.lease}
-		}
 	}
 	settleJob := attachProgramStage(ctx, stage)
 	if bound.directIPApplied {
