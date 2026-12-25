@@ -65,10 +65,12 @@ func (r Resolver) ForRun(ctx context.Context, run *api.WorkflowRun) (workflowdef
 		if data != "" {
 			m, err := workflowdef.DecodeRunManifest(data)
 			if err != nil {
-				return workflowdef.Manifest{}, fmt.Errorf("read stored workflow: %w: %w", unavailable, err)
+				unavailable.StoredDefinition = fmt.Errorf("read stored workflow: %w", err)
+				return workflowdef.Manifest{}, unavailable
 			}
 			if workflowdef.ManifestKey(m.ID, m.Version) != workflowdef.ManifestKey(run.WorkflowID, run.WorkflowVersion) {
-				return workflowdef.Manifest{}, fmt.Errorf("stored workflow differs from run %s: %w", run.ID, unavailable)
+				unavailable.StoredDefinition = fmt.Errorf("stored workflow differs from run %s", run.ID)
+				return workflowdef.Manifest{}, unavailable
 			}
 			return m, nil
 		}
