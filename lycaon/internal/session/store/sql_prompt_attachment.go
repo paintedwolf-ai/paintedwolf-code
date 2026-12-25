@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 )
 
 // ListOperationPromptAttachmentRetentions returns one operation's claims.
@@ -219,7 +220,7 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 		}
 		opened, err := s.openJournal(ctx, "submission", row.ID, row.ProjectID, row.SessionID, row.InputJson)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("open recovered prompt submission %s: %w", id, err)
 		}
 		cleared, changed := clearQueuedContinuation(opened)
 		if !changed {
@@ -254,7 +255,7 @@ func clearQueuedContinuation(raw string) (string, bool) {
 		return raw, false
 	}
 	kind, _ := payload["turn_kind"].(string)
-	if kind != "" && kind != "user" {
+	if turnkind.Kind(kind) != "" && turnkind.Kind(kind) != turnkind.User {
 		return raw, false
 	}
 	delete(payload, "continuation")

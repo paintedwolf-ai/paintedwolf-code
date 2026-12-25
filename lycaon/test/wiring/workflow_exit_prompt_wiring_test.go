@@ -65,24 +65,7 @@ func TestAPromptThatEndsItsWorkflowIsCarriedOut(t *testing.T) {
 // request, whatever it carries and however it was sent.
 func TestAPromptBehindAnExitIsTheNextRequest(t *testing.T) {
 	const next = "Now split the tests."
-	carries := map[string]func(*testing.T, *Harness, string, *promptinput.Input){
-		"text": func(*testing.T, *Harness, string, *promptinput.Input) {},
-		"a file": func(_ *testing.T, _ *Harness, _ string, in *promptinput.Input) {
-			in.ContentParts = []api.MessageContentPart{{
-				Content: next, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
-			}, {
-				Content: "attached", Origin: api.MessageOriginAttachment, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
-			}}
-		},
-		"a place": func(t *testing.T, h *Harness, session string, in *promptinput.Input) {
-			sess, err := h.Store.Sessions.Get(t.Context(), session)
-			testutil.FailErr(t, "read the session", err)
-			target := api.NavigationTarget{ProjectID: sess.ProjectID, Path: "main.go", EntryKind: api.NavigationEntryKindFile}
-			testutil.FailErr(t, "read the workspace root", h.DB.QueryRowContext(t.Context(),
-				`SELECT workspace_root_id FROM sessions WHERE id = ?`, session).Scan(&target.RootID))
-			in.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
-		},
-	}
+	carries := exitNextCarries(next)
 	for _, exit := range []string{"/exit", "/stop"} {
 		for name, carry := range carries {
 			for _, sent := range []string{"behind it", "linked to it", "while it is sent"} {
