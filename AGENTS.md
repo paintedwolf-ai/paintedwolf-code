@@ -189,6 +189,10 @@ before local verification.
   turn with local verification pending. Inspect the receipt before reporting.
   Exit `0` means passed, `1` failed, `2` unverified; `task_exit_code` is separate.
 - Receipts cover the source captured at admission and only the requested checks.
+  Prior results are historical by default: claiming local equivalence for a new
+  request requires `./task test:status -- --compare <batch-id>/<ticket> <target> [-- <selection>]`
+  returning `0`; otherwise run fresh or record the omission as untested. Never
+  use comparison status in hosted CI, coverage, queue, or release checks.
   Read your own receipt and stage logs, not unrelated shared failures. Later
   edits need fresh verification; another agent's pass is not proof of your work.
 - Cancel duplicate or superseded admitted requests, not shared batches. Queued
