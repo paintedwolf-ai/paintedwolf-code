@@ -385,16 +385,17 @@ func isUnread(err error) bool {
 	return errors.As(err, &unread)
 }
 
-// holdUnread ends a coordinator's turn as held when its workflow could not be
-// read: a failed read is no failed turn, so the next wake may open another. A
-// worker's failed round has its own attempts.
+// holdUnread ends a coordinator's turn as held when a fact it depends on could
+// not be read: a failed read is no failed turn, so the next wake may open
+// another. A worker's failed round has its own attempts.
 func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr error) *promptresult.Result {
-	if !isUnread(runErr) || sess.IsWorkerChild() || ctx.Err() != nil {
+	var unread *noticeerr.UnreadError
+	if !errors.As(runErr, &unread) || sess.IsWorkerChild() || ctx.Err() != nil {
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	slog.WarnContext(ctx, "turn held: workflow could not be read", "session_id", sess.ID, "error", runErr)
-	blocked := m.Settlement.Hold(ctx, sess.ID)
+	slog.WarnContext(ctx, "turn held: a fact could not be read", "session_id", sess.ID, "error", runErr)
+	blocked := m.Settlement.Hold(ctx, sess.ID, unread)
 	notice, err := m.Transcript.AppendMessage(ctx, sess.ID, api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,

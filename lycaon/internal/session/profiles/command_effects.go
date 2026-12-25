@@ -18,23 +18,27 @@ type effectiveModeResolver interface {
 var readOnlyCommandEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 
 // ForSession returns the effective tool profiles constrained by the session posture.
-func (m *Service) ForSession(ctx context.Context, sess *api.Session) []sandbox.ToolProfile {
+func (m *Service) ForSession(ctx context.Context, sess *api.Session) ([]sandbox.ToolProfile, error) {
 	var profiles []sandbox.ToolProfile
 	if m != nil && m.catalog != nil {
 		if view := m.catalog.ViewForSession(ctx, sess); view != nil {
 			if view.Unavailable != nil {
-				return nil
+				return nil, view.Unavailable
 			}
 			profiles = view.ToolProfiles
 		}
 	}
 	if len(profiles) == 0 {
-		profiles, _ = sandbox.LoadToolProfiles()
+		var err error
+		profiles, err = sandbox.LoadToolProfiles()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if sess == nil {
-		return profiles
+		return profiles, nil
 	}
-	return m.ConstrainCommandProfiles(ctx, sess.ID, profiles)
+	return m.ConstrainCommandProfiles(ctx, sess.ID, profiles), nil
 }
 
 // ConstrainCommandProfiles freezes the actual session posture and round mode

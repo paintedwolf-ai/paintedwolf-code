@@ -461,7 +461,8 @@ func runReachScenario(t *testing.T, oracle *reachOracle, sc reachScenario) reach
 
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "read the session", err)
-	profiles := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	profiles, err := h.Sessions.Manager.Profiles.ForSession(ctx, stored)
+	testutil.FailErr(t, "load session profiles", err)
 	out := reachResult{counts: map[reachCell]int{}}
 	allRecorded := rec.AllRequests()
 	for uIdx, uReq := range allRecorded {

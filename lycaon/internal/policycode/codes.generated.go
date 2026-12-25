@@ -341,6 +341,7 @@ var (
 	PlanOutcomeCoverage                         = Code{"PLAN_OUTCOME_COVERAGE", api.ToolResultUiVisibilityBenign}
 	PolicyContextChanged                        = Code{"POLICY_CONTEXT_CHANGED", api.ToolResultUiVisibilityBenign}
 	PolicyContextUnavailable                    = Code{"POLICY_CONTEXT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	PolicyRulesUnreadable                       = Code{"POLICY_RULES_UNREADABLE", api.ToolResultUiVisibilityNormal}
 	PolicyWriteRequiresCommand                  = Code{"POLICY_WRITE_REQUIRES_COMMAND", api.ToolResultUiVisibilityBenign}
 	PostureUnknown                              = Code{"POSTURE_UNKNOWN", api.ToolResultUiVisibilityNormal}
 	PresentImageUnobserved                      = Code{"PRESENT_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}

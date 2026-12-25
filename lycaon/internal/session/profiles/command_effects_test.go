@@ -129,9 +129,13 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 
 		service := New(commandSessionFixture{posture: parentPosture}, nil, nil)
 		service.SetPostureRegistry(registry)
-		narrowed := service.ForSession(t.Context(), &api.Session{ID: "session", Posture: parentPosture})
-		if len(service.ForSession(t.Context(), nil)) == 0 {
-			t.Fatal("expected fallback profiles for nil session")
+		narrowed, err := service.ForSession(t.Context(), &api.Session{ID: "session", Posture: parentPosture})
+		if err != nil {
+			t.Fatalf("ForSession(%s): %v", parentPosture, err)
+		}
+		fallback, err := service.ForSession(t.Context(), nil)
+		if err != nil || len(fallback) == 0 {
+			t.Fatalf("expected fallback profiles for nil session, got %d, err=%v", len(fallback), err)
 		}
 
 		readOnlyPosture := parentPosture == api.SessionPostureSpec || parentPosture == api.SessionPostureVet

@@ -146,11 +146,11 @@ type ApprovalsDependencies struct {
 }
 
 type ScansDependencies struct {
-	ScanCoordinator   scan.ScanCoordinator
-	ScannerRegistry   scan.CodeScannerRegistry
-	ScanCadence       *scancadence.Service
-	GateRepeatLedger  *approvalstate.GateRepeatLedger
-	PublishDetections func(*detectionpack.Matcher)
+	ScanCoordinator  scan.ScanCoordinator
+	ScannerRegistry  scan.CodeScannerRegistry
+	ScanCadence      *scancadence.Service
+	GateRepeatLedger *approvalstate.GateRepeatLedger
+	ReloadDetections func(load func() (*detectionpack.Matcher, error)) error
 }
 
 type WorkflowDependencies struct {

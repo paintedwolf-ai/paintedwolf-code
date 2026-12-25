@@ -1952,6 +1952,11 @@
       "emit": "guard:tool",
       "summary": "The reached operation did not run because its applicable project guidance could not be resolved."
     },
+    "POLICY_RULES_UNREADABLE": {
+      "branch_instruction": "Branch on Code POLICY_RULES_UNREADABLE. Another tool may be refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "summary": "This {{ tool }} call was refused before it ran, because the rules that decide it could not be read."
+    },
     "POLICY_WRITE_REQUIRES_COMMAND": {
       "branch_instruction": "Prepare the instruction change for an ordinary approval.",
       "category": "recoverable",

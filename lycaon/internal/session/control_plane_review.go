@@ -131,7 +131,10 @@ func (b *WriteRootCheckpointBroker) controlPlaneDenyRules(
 	ctx context.Context, binding confine.ControlPlaneAccessBinding, action hitl.ProposedAction,
 ) ([]hitl.ApprovalRuleMatch, bool, error) {
 	if binding.Access == confine.AccessWrite && b.Rule != nil {
-		rule, matched := b.Rule(ctx, action.Scope.ProjectID, action.Scope.ProjectDir, binding.Path)
+		rule, matched, err := b.Rule(ctx, action.Scope.ProjectID, action.Scope.ProjectDir, binding.Path)
+		if err != nil {
+			return nil, false, err
+		}
 		if matched && rule.Effect == settings.ApprovalEffectDeny {
 			return []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}, true, nil
 		}

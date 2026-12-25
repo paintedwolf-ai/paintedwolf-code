@@ -60,8 +60,8 @@ type PolicyEvaluator func(id, family string) PolicyDecision
 
 // PolicyBinder binds project policy once per snapshot. SnapshotFor calls it
 // once, then evaluates each resource in memory. The binder must not re-enter
-// catalog compile per resource.
-type PolicyBinder func(context.Context, ProjectContext) PolicyEvaluator
+// catalog compile per resource. An error says that the policy is unknown.
+type PolicyBinder func(context.Context, ProjectContext) (PolicyEvaluator, error)
 
 func UserCatalogPath(configDir string) string {
 	return filepath.Join(configDir, "host-resources.yaml")
@@ -232,10 +232,19 @@ func (s *Service) SnapshotFor(ctx context.Context, refresh bool, project Project
 	policyBinder := s.policyBinder
 	s.mu.Unlock()
 	var decide PolicyEvaluator
-	if policyBinder != nil {
-		decide = policyBinder(ctx, project)
-	}
 	projectGuidance, projectDiags := loadProjectGuidance(overlayRoots)
+	if policyBinder != nil {
+		var err error
+		if decide, err = policyBinder(ctx, project); err != nil {
+			base.PolicyUnread = true
+			decide = func(string, string) PolicyDecision {
+				return PolicyDecision{Access: AccessDeny, Setting: AccessSettingInherit}
+			}
+			projectDiags = append(projectDiags, Diagnostic{
+				Code: "HOST_RESOURCES_POLICY_UNREAD", Message: "The access rules could not be read, so host resources stay closed until they can be.",
+			})
+		}
+	}
 	known := make(map[string]struct{}, len(base.Resources))
 	for _, state := range base.Resources {
 		known[state.ID] = struct{}{}
@@ -389,17 +398,8 @@ func stateFromVerdict(
 	}
 }
 
-// ResolveForSurfaces requires every declared execution surface.
-func (s *Service) ResolveForSurfaces(
-	ctx context.Context,
-	ids []string,
-	project ProjectContext,
-	surfaces []ExecutionSurface,
-) (map[string]State, []string) {
-	return ResolveIDs(s.SnapshotFor(ctx, false, project, nil), ids, surfaces)
-}
-
-// ResolveIDs filters a snapshot by id without taking another discovery pass.
+// ResolveIDs filters a snapshot by id without taking another discovery pass and
+// requires every declared execution surface.
 func ResolveIDs(snapshot Snapshot, ids []string, surfaces []ExecutionSurface) (map[string]State, []string) {
 	byID := make(map[string]State, len(snapshot.Resources))
 	for _, state := range snapshot.Resources {
@@ -450,9 +450,10 @@ func (s *Service) ResolveAction(
 	project ProjectContext,
 	surfaces []ExecutionSurface,
 ) (ActionResolution, []string) {
-	resolved, unmet := s.ResolveForSurfaces(ctx, ids, project, surfaces)
+	snapshot := s.SnapshotFor(ctx, false, project, nil)
+	resolved, unmet := ResolveIDs(snapshot, ids, surfaces)
 	request := ConnectionRequest{}
-	resolution := ActionResolution{States: resolved}
+	resolution := ActionResolution{States: resolved, PolicyUnread: snapshot.PolicyUnread}
 	for id, state := range resolved {
 		resolution.Families = append(resolution.Families, state.Family)
 		switch state.Access {

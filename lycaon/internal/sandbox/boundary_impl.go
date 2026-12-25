@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,8 +25,9 @@ type MergeReconcileAllowlister interface {
 }
 
 // ProfileSource resolves tool profiles for one session evaluation.
-// Nil or a nil/empty return keeps the boot-time profile map.
-type ProfileSource func(ctx context.Context, sessionID string) []ToolProfile
+// Nil or a nil/empty return keeps the boot-time profile map; an error says that
+// the session's profiles are unknown, and no profile is found.
+type ProfileSource func(ctx context.Context, sessionID string) ([]ToolProfile, error)
 
 // Boundary implements SandboxBoundary using sandbox.yaml and tool profiles.
 type Boundary struct {
@@ -78,7 +80,12 @@ func (b *Boundary) lookupProfile(ctx context.Context, profileID string) (ToolPro
 	}
 	if b.profileSource != nil {
 		if sid := SessionIDFromContext(ctx); sid != "" {
-			for _, p := range b.profileSource(ctx, sid) {
+			profiles, err := b.profileSource(ctx, sid)
+			if err != nil {
+				slog.WarnContext(ctx, "tool profiles of a session could not be read", "session_id", sid, "error", err)
+				return ToolProfile{}, false
+			}
+			for _, p := range profiles {
 				if p.ID == profileID {
 					return p, true
 				}

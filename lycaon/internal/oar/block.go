@@ -89,9 +89,13 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	}
 	unlock := p.counters.beginOccurrence(gc.Session.SessionID)
 	defer unlock()
-	rules := p.effectiveRules(ctx, gc.Session.SessionID)
-	if rules == nil {
-		return res, nil
+	rules, err := p.effectiveRules(ctx, gc.Session.SessionID)
+	if err != nil && anchor == AnchorToolRejected {
+		// The call is refused already; the device's rules explain that refusal.
+		rules, err = p.rules, nil
+	}
+	if err != nil || rules == nil {
+		return res, err
 	}
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)

@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -45,7 +46,9 @@ func (m *Service) effectiveSkillsForReach(
 	projectID = strings.TrimSpace(projectID)
 	eff, err := m.catalog.EffectiveCatalogForProject(ctx, projectID)
 	if err != nil || eff == nil {
-		eff = m.catalog.DeviceCatalog(ctx)
+		if eff, err = m.catalog.DeviceCatalog(ctx); err != nil {
+			slog.WarnContext(ctx, "device catalog could not be resolved", "error", err)
+		}
 	}
 	device, diags := extpacks.LoadEffectiveSkills(eff)
 	if m.skillsGate == nil || !m.skillsGate.Applies(ctx, projectID) {

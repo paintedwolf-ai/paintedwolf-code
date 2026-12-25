@@ -85,17 +85,21 @@ func (r *AuthorityServices) ApprovalsDisabled(projectDir string) bool {
 	return cfg.NeverAsk != nil && *cfg.NeverAsk
 }
 
-func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projectDir, root string) (settings.ApprovalRule, bool) {
+func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projectDir, root string) (settings.ApprovalRule, bool, error) {
 	if r == nil || r.approvals == nil {
-		return settings.ApprovalRule{}, false
+		return settings.ApprovalRule{}, false, nil
 	}
 	scope := llm.SettingsScopeGlobal
 	ref := settings.ProjectRef{ID: projectID, Dir: projectDir}
 	if projectID != "" || projectDir != "" {
 		scope = llm.SettingsScopeProject
 	}
-	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
-	return settings.EvaluateWriteRootRuleLayers(layers, root)
+	layers, err := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
+	if err != nil {
+		return settings.ApprovalRule{}, false, err
+	}
+	rule, matched := settings.EvaluateWriteRootRuleLayers(layers, root)
+	return rule, matched, nil
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {
@@ -199,7 +203,7 @@ func (r *AuthorityServices) ApplyGuidanceRejects(formatter *guidance.StaticRejec
 	r.rejections.SetRejectFormatter(formatter)
 }
 
-func effectiveEgressApprovalRules(ctx context.Context, runtime *AuthorityServices, store *settings.ApprovalStore, cmd confine.EgressCommand) settings.ApprovalRuleLayers {
+func effectiveEgressApprovalRules(ctx context.Context, runtime *AuthorityServices, store *settings.ApprovalStore, cmd confine.EgressCommand) (settings.ApprovalRuleLayers, error) {
 	scope := llm.SettingsScopeGlobal
 	ref := settings.ProjectRef{}
 	if cmd.ProjectID != "" || cmd.ProjectDir != "" {
@@ -241,7 +245,10 @@ func recordEgressRuleDeny(
 
 func wireEgressPolicy(runtime *AuthorityServices, store *settings.ApprovalStore) {
 	runtime.releaseEgressPolicy = confine.SetEgressRuleEvaluator(func(ctx context.Context, cmd confine.EgressCommand, host string) confine.EgressRuleResult {
-		layers := effectiveEgressApprovalRules(ctx, runtime, store, cmd)
+		layers, err := effectiveEgressApprovalRules(ctx, runtime, store, cmd)
+		if err != nil {
+			return confine.EgressRuleResult{Effect: confine.EgressRuleUnread}
+		}
 		rule, ok := settings.EvaluateHostRuleLayers(layers, host)
 		if !ok {
 			return confine.EgressRuleResult{}

@@ -46,10 +46,10 @@ func (m *Service) EffectiveCatalogForProject(ctx context.Context, projectID stri
 	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return m.DeviceCatalog(ctx), nil
+		return m.DeviceCatalog(ctx)
 	}
 	if m.projects == nil {
-		return m.DeviceCatalog(ctx), nil
+		return m.DeviceCatalog(ctx)
 	}
 	p, err := m.projects.Get(ctx, projectID)
 	if err != nil {
@@ -60,7 +60,7 @@ func (m *Service) EffectiveCatalogForProject(ctx context.Context, projectID stri
 
 func (m *Service) effectiveCatalogForProject(ctx context.Context, p *project.Project) (*extpacks.EffectiveCatalog, error) {
 	if p == nil {
-		return m.DeviceCatalog(ctx), nil
+		return m.DeviceCatalog(ctx)
 	}
 	return m.effectiveCatalogForWorkspace(ctx, p, "")
 }
@@ -135,7 +135,7 @@ func (m *Service) catalogCacheKey(p project.Project, projectDirs []string) strin
 func (m *Service) resolveEffectiveCatalogForRoots(ctx context.Context, p project.Project, projectDirs []string) (*extpacks.EffectiveCatalog, error) {
 	root := m.catalogModuleRoot
 	if root == "" {
-		return m.DeviceCatalog(ctx), nil
+		return m.DeviceCatalog(ctx)
 	}
 	m.refreshActiveIfStale(ctx)
 	// Only trusted project disables affect the runtime catalog.
@@ -164,7 +164,7 @@ func (m *Service) resolveEffectiveCatalogForRoots(ctx context.Context, p project
 
 func (m *Service) effectiveCatalogForSession(ctx context.Context, sess *api.Session) (*extpacks.EffectiveCatalog, error) {
 	if sess == nil || strings.TrimSpace(sess.ProjectID) == "" || m.projects == nil {
-		return m.DeviceCatalog(ctx), nil
+		return m.DeviceCatalog(ctx)
 	}
 	p, err := m.projects.Get(ctx, sess.ProjectID)
 	if err != nil {
@@ -173,29 +173,26 @@ func (m *Service) effectiveCatalogForSession(ctx context.Context, sess *api.Sess
 	return m.effectiveCatalogForWorkspace(ctx, p, sess.WorkspaceRootID)
 }
 
-// DeviceCatalog returns the current device catalog.
-func (m *Service) DeviceCatalog(ctx context.Context) *extpacks.EffectiveCatalog {
+// DeviceCatalog returns the current device catalog; nil without an error means
+// that none is configured.
+func (m *Service) DeviceCatalog(ctx context.Context) (*extpacks.EffectiveCatalog, error) {
 	m.refreshActiveIfStale(ctx)
 	if active := extpacks.Active(); active != nil {
-		return active
+		return active, nil
 	}
 	if m.bootCatalog != nil {
-		return m.bootCatalog
+		return m.bootCatalog, nil
 	}
 	root := m.catalogModuleRoot
 	if root == "" {
-		return nil
+		return nil, nil
 	}
 	homeDir, err := configdir.UserConfigDir()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	scanners := scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir}
-	eff, err := extpacks.ResolveCatalog(ctx, nil, scanners)
-	if err != nil {
-		return nil
-	}
-	return eff
+	return extpacks.ResolveCatalog(ctx, nil, scanners)
 }
 
 // refreshActiveIfStale refreshes device state changed outside the API.
@@ -252,6 +249,10 @@ func (m *Service) CatalogForProjectDir(projectID string) func(ctx context.Contex
 				}
 			}
 		}
-		return m.DeviceCatalog(ctx)
+		device, err := m.DeviceCatalog(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "device catalog could not be resolved", "error", err)
+		}
+		return device
 	}
 }

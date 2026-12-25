@@ -135,6 +135,8 @@ type EgressHost struct {
 
 // EgressDetectionCitation identifies the rule that held a connection.
 type EgressDetectionCitation struct {
+	// Unread says that no packs could be read, so nothing was matched.
+	Unread bool
 	// Tagged distinguishes absent effect metadata from false values.
 	External      bool
 	Local         bool
@@ -663,6 +665,8 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 		switch matched.Effect {
 		case EgressRuleDeny:
 			return false, true, "egress_rule_deny", matchedRule, nil
+		case EgressRuleUnread:
+			return false, true, "egress_rules_unread", nil, nil
 		case EgressRuleAsk:
 			rule = matchedRule
 		}

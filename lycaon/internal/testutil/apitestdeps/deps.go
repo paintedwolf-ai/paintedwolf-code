@@ -101,7 +101,7 @@ type Deps struct {
 	Blueprints        *blueprint.Manager
 	ScanCoordinator   scan.ScanCoordinator
 	ScanCadence       *scancadence.Service
-	PublishDetections func(*detectionpack.Matcher)
+	ReloadDetections  func(load func() (*detectionpack.Matcher, error)) error
 	DataDir           string
 	ModuleRoot        string
 	MCP               *mcp.Runtime
@@ -509,8 +509,11 @@ func fillScans(t *testing.T, d *Deps) {
 		// An unconfigured cadence schedules nothing.
 		d.ScanCadence = &scancadence.Service{}
 	}
-	if d.PublishDetections == nil {
-		d.PublishDetections = func(*detectionpack.Matcher) {}
+	if d.ReloadDetections == nil {
+		d.ReloadDetections = func(load func() (*detectionpack.Matcher, error)) error {
+			_, err := load()
+			return err
+		}
 	}
 	if d.DataDir == "" {
 		d.DataDir = t.TempDir()
