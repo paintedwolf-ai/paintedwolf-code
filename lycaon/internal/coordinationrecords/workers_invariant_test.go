@@ -243,75 +243,90 @@ func TestRecordsWorkerIDsAlwaysAppearInWorkers(t *testing.T) {
 
 	for _, tc := range readersToCheck {
 		t.Run(tc.name, func(t *testing.T) {
-			readers := &recordrelations.Readers{}
-			coordinationrecords.Bind(readers, tc.deps)
-
-			src.roundsCalls = 0
-			src.countsCalls = 0
-			workerRows, _, err := readers.Workers(ctx, recordrelations.Request{})
-			testutil.FailErr(t, "read workers", err)
-			if src.roundsCalls != 0 {
-				t.Errorf("readWorkers called WorkerRounds %d times; want 0 (must use narrow WorkerMessageCounts)", src.roundsCalls)
-			}
-			inWorkers := map[string]recordrelations.WorkersRow{}
-			for _, row := range workerRows {
-				inWorkers[row.WorkerId] = row
-			}
-			for _, wantID := range tc.wantWorkers {
-				if _, ok := inWorkers[wantID]; !ok {
-					t.Errorf("expected worker %q in records.workers, got %v", wantID, inWorkers)
-				}
-			}
-			if tc.wantClosedID != "" {
-				closedRow := inWorkers[tc.wantClosedID]
-				if closedRow.State != string(api.WorkerStateClosed) {
-					t.Errorf("closed worker state = %q, want %q", closedRow.State, api.WorkerStateClosed)
-				}
-				if closedRow.EndedAt == nil || *closedRow.EndedAt == "" {
-					t.Errorf("closed worker ended_at = %v, want non-empty timestamp", closedRow.EndedAt)
-				}
-				if closedRow.AttentionRank != nil {
-					t.Errorf("closed worker attention_rank = %v, want nil", *closedRow.AttentionRank)
-				}
-			}
-
-			// Verify every worker's state in records.workers equals workerstate's
-			// answer from the roster reader.
-			for wid, row := range inWorkers {
-				ownerSession := tc.deps.SessionID
-				if tc.deps.IsWorker && wid == tc.deps.WorkerID {
-					ownerSession = tc.deps.ParentSessionID
-				}
-				actor := workerrecords.Actor{SessionID: ownerSession, Role: workerrecords.RoleCoordinator, PrincipalID: ownerSession}
-				w, err := records.Worker(ctx, actor, wid)
-				testutil.FailErr(t, "load worker "+wid, err)
-				snap, err := roster.Reader.ReadBounded(ctx, actor, w, workerroster.MaxRoundPathScan)
-				testutil.FailErr(t, "ReadBounded "+wid, err)
-				if row.State != string(snap.View.State) {
-					t.Errorf("worker %s state = %q, want workerstate %q", wid, row.State, snap.View.State)
-				}
-			}
-
-			for _, rel := range workerNamingRels {
-				if rel.Name == recordrelations.Workers {
-					continue
-				}
-				rows, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{})
-				if err != nil {
-					continue // Unbound session-owned relations (messages/observations) are outside coordinationrecords.
-				}
-				col := slices.Index(rel.Columns, "worker_id")
-				for _, row := range rows {
-					wid, _ := row[col].(string)
-					if wid == "" {
-						continue
-					}
-					if _, ok := inWorkers[wid]; !ok {
-						t.Errorf("relation %s returned worker_id %q not present in records.workers for %s", rel.Name, wid, tc.name)
-					}
-				}
-			}
+			assertReaderWorkersInvariant(t, ctx, records, roster, src, tc.deps, tc.wantWorkers, tc.wantClosedID, workerNamingRels)
 		})
+	}
+}
+
+func assertReaderWorkersInvariant(
+	t *testing.T,
+	ctx context.Context,
+	records *workerrecords.Store,
+	roster workerroster.Source,
+	src *realRosterSource,
+	deps coordinationrecords.Deps,
+	wantWorkers []string,
+	wantClosedID string,
+	workerNamingRels []recordrelations.Relation,
+) {
+	t.Helper()
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, deps)
+
+	src.roundsCalls = 0
+	src.countsCalls = 0
+	workerRows, _, err := readers.Workers(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "read workers", err)
+	if src.roundsCalls != 0 {
+		t.Errorf("readWorkers called WorkerRounds %d times; want 0 (must use narrow WorkerMessageCounts)", src.roundsCalls)
+	}
+	inWorkers := map[string]recordrelations.WorkersRow{}
+	for _, row := range workerRows {
+		inWorkers[row.WorkerId] = row
+	}
+	for _, wantID := range wantWorkers {
+		if _, ok := inWorkers[wantID]; !ok {
+			t.Errorf("expected worker %q in records.workers, got %v", wantID, inWorkers)
+		}
+	}
+	if wantClosedID != "" {
+		closedRow := inWorkers[wantClosedID]
+		if closedRow.State != string(api.WorkerStateClosed) {
+			t.Errorf("closed worker state = %q, want %q", closedRow.State, api.WorkerStateClosed)
+		}
+		if closedRow.EndedAt == nil || *closedRow.EndedAt == "" {
+			t.Errorf("closed worker ended_at = %v, want non-empty timestamp", closedRow.EndedAt)
+		}
+		if closedRow.AttentionRank != nil {
+			t.Errorf("closed worker attention_rank = %v, want nil", *closedRow.AttentionRank)
+		}
+	}
+
+	// Verify every worker's state in records.workers equals workerstate's
+	// answer from the roster reader.
+	for wid, row := range inWorkers {
+		ownerSession := deps.SessionID
+		if deps.IsWorker && wid == deps.WorkerID {
+			ownerSession = deps.ParentSessionID
+		}
+		actor := workerrecords.Actor{SessionID: ownerSession, Role: workerrecords.RoleCoordinator, PrincipalID: ownerSession}
+		w, err := records.Worker(ctx, actor, wid)
+		testutil.FailErr(t, "load worker "+wid, err)
+		snap, err := roster.Reader.ReadBounded(ctx, actor, w, workerroster.MaxRoundPathScan)
+		testutil.FailErr(t, "ReadBounded "+wid, err)
+		if row.State != string(snap.View.State) {
+			t.Errorf("worker %s state = %q, want workerstate %q", wid, row.State, snap.View.State)
+		}
+	}
+
+	for _, rel := range workerNamingRels {
+		if rel.Name == recordrelations.Workers {
+			continue
+		}
+		rows, _, err := readers.Read(ctx, rel.Name, recordrelations.Request{})
+		if err != nil {
+			continue // Unbound session-owned relations (messages/observations) are outside coordinationrecords.
+		}
+		col := slices.Index(rel.Columns, "worker_id")
+		for _, row := range rows {
+			wid, _ := row[col].(string)
+			if wid == "" {
+				continue
+			}
+			if _, ok := inWorkers[wid]; !ok {
+				t.Errorf("relation %s returned worker_id %q not present in records.workers", rel.Name, wid)
+			}
+		}
 	}
 }
 

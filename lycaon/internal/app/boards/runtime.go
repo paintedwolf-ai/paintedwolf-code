@@ -27,21 +27,21 @@ type ResourceTracker interface {
 type Runtime struct {
 	Snapshot         *board.SnapshotBuilder
 	AllWorkerRecords func(ctx context.Context, sessionID string) ([]workerroster.WorkerRecord, error)
-	Findings       *findings.SQLStore
-	WorkerRecords  *workerrecords.Store
-	WorkerMessages *workermessaging.Delivery
-	Progress       *progress.SQLStore
-	Visual         visual.Store
-	Calls          *call.SQLManager
-	Grounding      *toolhost.GroundingService
-	RepoProvider   repoinfo.Provider
-	AnswerDecision *worker.AnswerDecisionService
-	BrowserPool    *browser.Pool
-	BrowserRaster  *browser.Rasterizer
-	WebWarmer      *webresearch.Warmer
-	WarmRunner     *webresearch.WarmRunner
-	WebCreds       *webresearch.CredentialStore
-	WebRuntime     webresearch.Runtime
-	WebDiscoverer  webresearch.DirectDiscovererFactory
-	deps           Dependencies
+	Findings         *findings.SQLStore
+	WorkerRecords    *workerrecords.Store
+	WorkerMessages   *workermessaging.Delivery
+	Progress         *progress.SQLStore
+	Visual           visual.Store
+	Calls            *call.SQLManager
+	Grounding        *toolhost.GroundingService
+	RepoProvider     repoinfo.Provider
+	AnswerDecision   *worker.AnswerDecisionService
+	BrowserPool      *browser.Pool
+	BrowserRaster    *browser.Rasterizer
+	WebWarmer        *webresearch.Warmer
+	WarmRunner       *webresearch.WarmRunner
+	WebCreds         *webresearch.CredentialStore
+	WebRuntime       webresearch.Runtime
+	WebDiscoverer    webresearch.DirectDiscovererFactory
+	deps             Dependencies
 }
