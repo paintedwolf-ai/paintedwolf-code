@@ -286,7 +286,7 @@ func TestApplyAgentEditOnDivergedDocumentRetainsTheEdit(t *testing.T) {
 	}
 	restorable, err := ledger.History.ReadRestorableVersion(t.Context(), f.project.ID, result.HeldVersionID)
 	testutil.FailErr(t, "read restorable", err)
-	if text, ok := restorable.Text(); !ok || text != "typed agent\n" {
+	if text, err := restorable.Text(); err != nil || text != "typed agent\n" {
 		t.Fatalf("restorable text = %q ok = %v, want the held edit", text, ok)
 	}
 	if f.disk(t, "a.txt") != "outside\xff\n" {
@@ -305,7 +305,7 @@ func TestDiscardLeavesTheHeldEditRestorable(t *testing.T) {
 	}
 	restorable, err := ledger.History.ReadRestorableVersion(t.Context(), f.project.ID, result.HeldVersionID)
 	testutil.FailErr(t, "read restorable", err)
-	if text, ok := restorable.Text(); !ok || text != "typed agent\n" {
+	if text, err := restorable.Text(); err != nil || text != "typed agent\n" {
 		t.Fatalf("discard destroyed the held edit: text = %q ok = %v", text, ok)
 	}
 }
