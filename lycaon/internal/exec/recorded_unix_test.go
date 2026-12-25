@@ -124,6 +124,9 @@ func TestAnIncompleteStopRecordsThePrograms(t *testing.T) {
 			}
 			defer func() { _ = procsignal.Signal(program, syscall.SIGKILL) }()
 			testutil.WaitFor(t, "the program runs", func() bool { return argumentsName(program, way) })
+			if guard := group.guard.(*unixGuard); !guard.supervised {
+				keepJobsOutOfTheGroupSignal(guard)
+			}
 			group.Stop()
 			if err := group.Wait(); !errors.Is(err, ErrStopIncomplete) {
 				t.Fatalf("the stop returned %v", err)
