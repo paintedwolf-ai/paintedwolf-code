@@ -135,7 +135,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 	tableKey := admit.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
-	count, nullable := ref.CountForSchema(cand.db, true)
+	count, nullable := ref.CountForSchema(cand.db, p.Unqualified(tableKey, servedBy(tableKey)) == cand.db)
 	// A view hides how often it reads the relation, so its identity and content
 	// columns can come from different rows.
 	throughView := p.ThroughView[admit.Object{DB: cand.db, Name: tableKey}]
@@ -190,23 +190,18 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 			out = addEvidenceRead(out, rel, db)
 		}
 	}
-	nonRecordRead := map[string]bool{}
 	for obj := range p.Reads {
 		if db := admit.Fold(obj.DB); slices.Contains(servedBy(obj.Name), db) {
 			add(obj.Name, db)
-		} else if obj.DB != "" {
-			nonRecordRead[admit.Fold(obj.Name)] = true
 		}
 	}
-	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages
-	// do not fire SQLite AuthRead per column; fall back to FROM-clause table
-	// references a schema serves when not shadowed by a non-record read.
+	// SQLite names no database for a table whose columns are not read, such as
+	// SELECT count(*) FROM messages, so its place comes from the FROM clause.
 	for name, ref := range shape.Tables {
-		if nonRecordRead[name] {
-			continue
-		}
-		for _, db := range servedBy(name) {
-			if count, _ := ref.CountForSchema(db, true); count > 0 {
+		served := servedBy(name)
+		unqualified := p.Unqualified(name, served)
+		for _, db := range served {
+			if count, _ := ref.CountForSchema(db, db == unqualified); count > 0 {
 				add(name, db)
 			}
 		}

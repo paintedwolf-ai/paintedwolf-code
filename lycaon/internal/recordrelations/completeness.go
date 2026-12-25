@@ -58,20 +58,21 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	if !ValidIncompleteReason(r) {
 		return false
 	}
-	if r == ReasonBudget {
+	// A read of any relation can meet its limit or rows this reader may not see.
+	if r == ReasonBudget || r == ReasonWithheld {
 		return true
 	}
 	switch c {
 	case DeliveryOnly:
 		return false
 	case RetainedBody:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
+		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
+		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonNotRetained
 	case GitHistory:
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
 	case InventoryRevision:
-		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
+		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
 	default:
 		return false
 	}

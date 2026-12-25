@@ -7,32 +7,33 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type stubWorkerLedger struct {
-	byParent map[string][]api.WorkerTask
+	byParent map[string][]workerrecords.Worker
 }
 
-func (s stubWorkerLedger) ListBySession(_ context.Context, _, sessionID string, _ ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return s.byParent[sessionID], nil
+func (s stubWorkerLedger) Workers(_ context.Context, actor workerrecords.Actor) ([]workerrecords.Worker, error) {
+	return s.byParent[actor.SessionID], nil
 }
 
 func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 	svc := &Service{
 		workers: stubWorkerLedger{
-			byParent: map[string][]api.WorkerTask{
+			byParent: map[string][]workerrecords.Worker{
 				"sess-root": {
-					{ID: "job-child-a", WorkerRecordID: "w-child-a", ParentSessionID: "sess-root", ChildSessionID: "sess-child-a"},
-					{ID: "job-child-b", WorkerRecordID: "w-child-b", ParentSessionID: "sess-root", ChildSessionID: "sess-child-b"},
-					// A job no worker record holds names no worker.
-					{ID: "job-unrecorded", ParentSessionID: "sess-root"},
+					{ID: "w-child-a", SessionID: "sess-root", ChildSessionID: "sess-child-a"},
+					{ID: "w-child-b", SessionID: "sess-root", ChildSessionID: "sess-child-b"},
+					// A planned worker has no session of its own yet.
+					{ID: "w-planned", SessionID: "sess-root"},
 				},
 				"sess-child-a": {
-					{ID: "job-grandchild", WorkerRecordID: "w-grandchild", ParentSessionID: "sess-child-a", ChildSessionID: "sess-grandchild"},
+					{ID: "w-grandchild", SessionID: "sess-child-a", ChildSessionID: "sess-grandchild"},
 				},
 				"sess-unrelated": {
-					{ID: "job-other", WorkerRecordID: "w-other", ParentSessionID: "sess-unrelated", ChildSessionID: "sess-other"},
+					{ID: "w-other", SessionID: "sess-unrelated", ChildSessionID: "sess-other"},
 				},
 			},
 		},
@@ -48,13 +49,14 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 		"w-child-a":    "sess-child-a",
 		"w-child-b":    "sess-child-b",
 		"w-grandchild": "sess-grandchild",
+		"w-planned":    "",
 	}
 	if len(tc.Host.ChildWorkerSessions) != len(wantPairs) {
 		t.Fatalf("ChildWorkerSessions = %+v, want %+v", tc.Host.ChildWorkerSessions, wantPairs)
 	}
 	for wid, wantSess := range wantPairs {
-		if tc.Host.ChildWorkerSessions[wid] != wantSess {
-			t.Fatalf("ChildWorkerSessions[%q] = %q, want %q", wid, tc.Host.ChildWorkerSessions[wid], wantSess)
+		if got, known := tc.Host.ChildWorkerSessions[wid]; !known || got != wantSess {
+			t.Fatalf("ChildWorkerSessions[%q] = %q, want %q", wid, got, wantSess)
 		}
 	}
 

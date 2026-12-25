@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -36,6 +35,25 @@ type Plan struct {
 	DDL                bool
 	Intent             string
 	actions            map[Action]bool
+	// search lists the databases in the order SQLite looks up a name that the
+	// statement does not qualify; own maps the name of a relation to the first
+	// of them that holds a table or view of that name, up to the records database.
+	search []string
+	own    map[string]string
+}
+
+// Unqualified returns the database in which SQLite finds name where the
+// statement names none, given the databases that serve a relation of that name.
+func (p *Plan) Unqualified(name string, servedBy []string) string {
+	if db := p.own[name]; db != "" {
+		return db
+	}
+	for _, db := range p.search {
+		if slices.Contains(servedBy, db) {
+			return db
+		}
+	}
+	return ""
 }
 
 func (p *Plan) Persistent() bool {
@@ -172,16 +190,14 @@ func (a Policy) MayRead(db, name string) (bool, *recordrelations.NotAvailableErr
 	return a.Reach.CanReadSaved(Fold(name), !a.Sourceless[db])
 }
 
-// findSaved returns the objects a program made under the name of a relation only
-// the records database declares, where an unqualified use means them. A table or
-// view is the row that names itself; an index or trigger names its table.
-func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]string, err error) {
-	if !slices.Contains(slices.Collect(maps.Values(a.Sourceless)), true) {
-		return nil, nil
-	}
-	databases, err := a.beforeRecords(ctx, c)
-	if err != nil || len(databases) == 0 {
-		return nil, err
+// findOwn returns, for the name of a relation, the first database before the
+// records database that holds a table or view of that name, where an unqualified
+// use means it. A table or view is the row that names itself; an index or trigger
+// names its table.
+func (a Policy) findOwn(ctx context.Context, c *sql.Conn, search []string) (found map[string]string, err error) {
+	databases := search
+	if records := slices.IndexFunc(search, func(db string) bool { return a.Sourceless[db] }); records >= 0 {
+		databases = search[:records]
 	}
 	parts, places := make([]string, len(databases)), make([]any, len(databases))
 	for i, db := range databases {
@@ -201,17 +217,16 @@ func (a Policy) findSaved(ctx context.Context, c *sql.Conn) (found map[string]st
 			return nil, err
 		}
 		name = Fold(name)
-		if found[name] == "" && a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record && a.Objects[name].Kind == 0 {
+		if _, relation := recordrelations.Lookup(name); relation && found[name] == "" {
 			found[name] = databases[at]
 		}
 	}
 	return found, rows.Err()
 }
 
-// beforeRecords lists the databases in which SQLite looks an unqualified name
-// up before it reaches the records database: TEMP, main, then the attached ones
-// in the order of their attachment.
-func (a Policy) beforeRecords(ctx context.Context, c *sql.Conn) (out []string, err error) {
+// searchOrder lists the databases in the order SQLite looks an unqualified name
+// up: TEMP, main, then the attached ones in the order of their attachment.
+func searchOrder(ctx context.Context, c *sql.Conn) (out []string, err error) {
 	rows, err := c.QueryContext(ctx, "PRAGMA database_list")
 	if err != nil {
 		return nil, err
@@ -224,10 +239,7 @@ func (a Policy) beforeRecords(ctx context.Context, c *sql.Conn) (out []string, e
 		if err := rows.Scan(&seq, &name, &file); err != nil {
 			return nil, err
 		}
-		if name = Fold(name); a.Sourceless[name] {
-			break
-		}
-		if name != "temp" {
+		if name = Fold(name); name != "temp" {
 			out = append(out, name)
 		}
 	}
@@ -274,8 +286,17 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 		}
 	}
 	var err error
-	if a.saved, err = a.findSaved(ctx, c); err != nil {
+	if p.search, err = searchOrder(ctx, c); err != nil {
 		return nil, err
+	}
+	if p.own, err = a.findOwn(ctx, c, p.search); err != nil {
+		return nil, err
+	}
+	a.saved = map[string]string{}
+	for name, db := range p.own {
+		if a.Objects[schema.RecordsSchema+"."+name].Kind == schema.Record && a.Objects[name].Kind == 0 {
+			a.saved[name] = db
+		}
 	}
 	if code, target, ok := a.recordTarget(tokens); ok {
 		return nil, &Refusal{Code: code, Records: true, Target: target}
