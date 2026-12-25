@@ -30,10 +30,7 @@ func TestWriteTool_EmitsWorktreeChanged(t *testing.T) {
 	}))
 
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"path":    "hello.txt",
-		"content": "hi",
-	}, nativefixture.Context(dir))
+	_, err := tool.Apply(context.Background(), WriteInput{Path: "hello.txt", Content: "hi"}, nativefixture.Context(dir))
 	testutil.FailErr(t, "write", err)
 
 	var got repochange.Event

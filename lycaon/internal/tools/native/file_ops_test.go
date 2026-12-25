@@ -27,11 +27,7 @@ func TestCopyToolCopiesFile(t *testing.T) {
 		testutil.FailErr(t, "write src", err)
 	}
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"copies": []any{
-			map[string]any{"from": "fixtures/a.json", "to": "internal/testdata/a.json"},
-		},
-	}, nativefixture.Context(tmpDir))
+	out, err := tool.Copy(context.Background(), CopyInput{Pairs: []FilePair{{From: "fixtures/a.json", To: "internal/testdata/a.json"}}}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "copy file", err)
 	dst := filepath.Join(tmpDir, "internal", "testdata", "a.json")
 	data, err := os.ReadFile(dst)
@@ -39,27 +35,8 @@ func TestCopyToolCopiesFile(t *testing.T) {
 	if string(data) != `{"ok":true}` {
 		t.Fatalf("dst content = %q", data)
 	}
-	if !strings.Contains(out, `"bytes":`) {
-		t.Fatalf("out = %q", out)
-	}
-}
-
-func TestCopyToolRequiresCanonicalPairFields(t *testing.T) {
-	tmpDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(tmpDir, "src.txt"), []byte("x"), 0o644); err != nil {
-		testutil.FailErr(t, "write src", err)
-	}
-	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"copies": []any{
-			map[string]any{"source": "src.txt", "destination": "dst.txt"},
-		},
-	}, nativefixture.Context(tmpDir))
-	if err == nil || !strings.Contains(err.Error(), "need from and to") {
-		t.Fatalf("alternate fields error = %v, want canonical field requirement", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(tmpDir, "dst.txt")); !os.IsNotExist(statErr) {
-		t.Fatalf("alternate fields created destination: %v", statErr)
+	if len(out.Copied) != 1 || out.Copied[0].Bytes != int64(len(data)) {
+		t.Fatalf("copied = %+v", out.Copied)
 	}
 }
 
@@ -69,11 +46,7 @@ func TestCopyToolRejectsDirectory(t *testing.T) {
 		testutil.FailErr(t, "mkdir", err)
 	}
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"copies": []any{
-			map[string]any{"from": "pkg", "to": "pkg-copy"},
-		},
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Copy(context.Background(), CopyInput{Pairs: []FilePair{{From: "pkg", To: "pkg-copy"}}}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.CopyIsDirectory {
 		t.Fatalf("err = %v want COPY_IS_DIRECTORY", err)
@@ -87,32 +60,13 @@ func TestCopyToolRejectsSizeExceeded(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"copies": []any{
-			map[string]any{"from": "big.txt", "to": "copy.txt"},
-		},
-		"max_file_bytes": 50,
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Copy(context.Background(), CopyInput{Pairs: []FilePair{{From: "big.txt", To: "copy.txt"}}, MaxFileBytes: 50}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.CopySizeExceeded {
 		t.Fatalf("err = %v want COPY_SIZE_EXCEEDED", err)
 	}
 	if _, err := os.Lstat(filepath.Join(tmpDir, "copy.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("refused copy created its destination (%v)", err)
-	}
-}
-
-func TestCopyToolRejectsBulk(t *testing.T) {
-	tmpDir := t.TempDir()
-	copies := make([]any, 11)
-	for i := range copies {
-		copies[i] = map[string]any{"from": "a.txt", "to": "b.txt"}
-	}
-	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{"copies": copies}, nativefixture.Context(tmpDir))
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.CopyBulkDenied {
-		t.Fatalf("err = %v want COPY_BULK_DENIED", err)
 	}
 }
 
@@ -125,11 +79,7 @@ func TestCopyToolRejectsGitPath(t *testing.T) {
 		testutil.FailErr(t, "write config", err)
 	}
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"copies": []any{
-			map[string]any{"from": ".git/config", "to": "config-copy"},
-		},
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Copy(context.Background(), CopyInput{Pairs: []FilePair{{From: ".git/config", To: "config-copy"}}}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED", err)
@@ -142,14 +92,10 @@ func TestMoveToolRenamesFile(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"moves": []any{
-			map[string]any{"from": "old.go", "to": "newpkg/new.go"},
-		},
-	}, nativefixture.Context(tmpDir))
+	out, err := tool.Move(context.Background(), MoveInput{Pairs: []FilePair{{From: "old.go", To: "newpkg/new.go"}}}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "move file", err)
-	if !strings.Contains(out, `"moved"`) {
-		t.Fatalf("out = %q", out)
+	if len(out.Moved) != 1 || len(out.DestinationCopied) != 0 {
+		t.Fatalf("move = %+v", out)
 	}
 	if _, err := os.Stat(filepath.Join(tmpDir, "newpkg", "new.go")); err != nil {
 		t.Fatal("expected new file")
@@ -168,11 +114,7 @@ func TestMoveToolOverwritesDestination(t *testing.T) {
 		testutil.FailErr(t, "write dst", err)
 	}
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"moves": []any{
-			map[string]any{"from": "src.txt", "to": "dst.txt"},
-		},
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Move(context.Background(), MoveInput{Pairs: []FilePair{{From: "src.txt", To: "dst.txt"}}}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "move overwrite", err)
 	data, err := os.ReadFile(filepath.Join(tmpDir, "dst.txt"))
 	testutil.FailErr(t, "read dst", err)
@@ -187,11 +129,7 @@ func TestMoveToolOverwritesDestination(t *testing.T) {
 func TestMoveToolRejectsNotFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"moves": []any{
-			map[string]any{"from": "missing.go", "to": "new.go"},
-		},
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Move(context.Background(), MoveInput{Pairs: []FilePair{{From: "missing.go", To: "new.go"}}}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.MoveNotFound {
 		t.Fatalf("err = %v want MOVE_NOT_FOUND", err)
@@ -207,12 +145,10 @@ func TestMoveToolCopiesThenRemovesAcrossRoots(t *testing.T) {
 	tctx := nativefixture.Context(primary)
 	tctx.Source.Roots = append(tctx.Source.Roots, projectroot.RootRef{ID: "r2", Label: "other", Path: other})
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"moves": []any{map[string]any{"from": "old.go", "to": "@other/new.go"}},
-	}, tctx)
+	out, err := tool.Move(context.Background(), MoveInput{Pairs: []FilePair{{From: "old.go", To: "@other/new.go"}}}, tctx)
 	testutil.FailErr(t, "cross-root move", err)
-	if !strings.Contains(out, `"moved"`) {
-		t.Fatalf("out = %q", out)
+	if len(out.Moved) != 1 || len(out.DestinationCopied) != 0 {
+		t.Fatalf("move = %+v", out)
 	}
 	if _, statErr := os.Stat(filepath.Join(primary, "old.go")); !os.IsNotExist(statErr) {
 		t.Fatalf("source remains after move: %v", statErr)
@@ -348,18 +284,15 @@ func TestMkdirToolRejects777(t *testing.T) {
 func TestWriteToolCreatesMissingParentDirs(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"path":    "src/newpkg/deep/nested/file.go",
-		"content": "package nested\n",
-	}, nativefixture.Context(tmpDir))
+	out, err := tool.Apply(context.Background(), WriteInput{Path: "src/newpkg/deep/nested/file.go", Content: "package nested\n"}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "write into missing directories", err)
 	data, err := os.ReadFile(filepath.Join(tmpDir, "src", "newpkg", "deep", "nested", "file.go"))
 	testutil.FailErr(t, "read created file", err)
 	if string(data) != "package nested\n" {
 		t.Fatalf("content = %q", data)
 	}
-	if !strings.Contains(out, "file.go") {
-		t.Fatalf("out = %q", out)
+	if out.Path != "src/newpkg/deep/nested/file.go" || !out.Saved {
+		t.Fatalf("write = %+v", out)
 	}
 }
 

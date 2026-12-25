@@ -68,7 +68,7 @@ func TestCommandSedDeliveryAuthorizesOnlySeenEditorLines(t *testing.T) {
 		}
 	}
 	f.tctx.Source.EditorReadBases = tools.NewAgentReadBases(bases)
-	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Run(t.Context(), map[string]any{"path": "a.txt", "content": "replacement\n"}, f.tctx)
+	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: "replacement\n"}, f.tctx)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("partial delivery authorized whole-document replacement: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestCommandDeliveryBareCarriageReturnDoesNotAuthorizeHiddenText(t *testing.
 	mapping := toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: 4, OutputEndByte: 4}
 	tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, mapping, []byte("safe"))
 	f.noReadBases(t)
-	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Run(t.Context(), map[string]any{"path": "a.txt", "content": "safe\rchanged\n"}, f.tctx)
+	_, err = (&native.WriteTool{Boundary: f.revisions.Boundary}).Apply(t.Context(), native.WriteInput{Path: "a.txt", Content: "safe\rchanged\n"}, f.tctx)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("hidden text edit=%v", err)
 	}

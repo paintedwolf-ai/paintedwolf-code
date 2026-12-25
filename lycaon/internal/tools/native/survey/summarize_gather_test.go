@@ -568,10 +568,10 @@ func TestSummarizePatternPagesEveryIndexedTextFile(t *testing.T) {
 	tool.Caps.Gather.FileChunkBytes = 1024
 	tool.Caps.Gather.PatternPageFiles = 1
 	prepareBriefingCatalog(t, dir, tool)
-	args := map[string]any{"path": ".", "pattern": "Needle"}
+	args := SummarizeRequest{Path: ".", Pattern: "Needle"}
 	seen := map[string]bool{}
 	for page := 0; page < 8; page++ {
-		raw, err := tool.Run(t.Context(), args, nativefixture.Context(dir))
+		raw, err := briefingJSON(t.Context(), tool, args, nativefixture.Context(dir))
 		testutil.FailErr(t, "gather pattern page", err)
 		result := decodeSummarizeResponse(t, raw)
 		for _, source := range result.Pack.Identity {
@@ -586,7 +586,7 @@ func TestSummarizePatternPagesEveryIndexedTextFile(t *testing.T) {
 			}
 			break
 		}
-		args = map[string]any{"path": ".", "pattern": "Needle", "cursor": result.Coverage.NextCursor}
+		args = SummarizeRequest{Path: ".", Pattern: "Needle", Cursor: result.Coverage.NextCursor}
 	}
 	if len(seen) != 3 {
 		t.Fatalf("matching files=%v", seen)
