@@ -186,14 +186,18 @@ func TestInterruptedReleaseIsFinishedAtTheNextStart(t *testing.T) {
 
 func TestRunningProgramsLeaveRoomForTheLargestText(t *testing.T) {
 	space := newChat(t).open(t, noRemoval)
-	release, err := space.ReserveRunning(t.Context(), limits.Total-limits.Result)
+	most := limits.Total - limits.Result - limits.Start
+	release, err := space.ReserveRunning(t.Context(), most)
 	testutil.FailErr(t, "reserve working files", err)
 	if _, err := space.ReserveRunning(t.Context(), 1); err == nil {
 		t.Fatal("working files took the room of the result")
 	}
+	releaseResult, err := space.ReserveText(t.Context(), limits.Result)
+	testutil.FailErr(t, "reserve largest text beside running programs", err)
+	releaseResult()
 	release()
 	release()
-	_, err = space.ReserveRunning(t.Context(), limits.Total-limits.Result)
+	_, err = space.ReserveRunning(t.Context(), most)
 	testutil.FailErr(t, "reserve released room", err)
 }
 

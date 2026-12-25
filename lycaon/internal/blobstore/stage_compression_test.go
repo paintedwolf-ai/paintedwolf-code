@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +22,7 @@ func TestPutContextCancellationAfterPlaintextDoesNotPublish(t *testing.T) {
 	root := t.TempDir()
 	source := &cancelAtEOF{Reader: bytes.NewReader(bytes.Repeat([]byte("fixture"), 10000)), cancel: cancel}
 	store := Store{Root: root, Dir: "fixture-output"}
-	blob, err := store.PutStream(ctx, "body.bin", source, bytebound.Materialization(1<<20), fixtureCodecMemory{}, nil)
+	blob, err := store.PutStream(ctx, "body.bin", source, bytebound.Materialization(1<<20), fixtureCodecMemory{}, "", nil)
 	if !errors.Is(err, context.Canceled) || blob.ID != "" {
 		t.Fatalf("canceled storage published: %+v %v", blob, err)
 	}
@@ -52,13 +55,70 @@ func TestStoredStreamNeverLiesOnDiskUncompressed(t *testing.T) {
 		}
 		largest = max(largest, held)
 	}}
-	blob, err := store.PutStream(t.Context(), "body.bin", source, bytebound.Materialization(size), fixtureCodecMemory{}, func(n int64) { reported = n })
+	blob, err := store.PutStream(t.Context(), "body.bin", source, bytebound.Materialization(size), fixtureCodecMemory{}, "", func(n int64) { reported = n })
 	testutil.FailErr(t, "store stream", err)
 	if blob.Size != size {
 		t.Fatalf("stored %d plain bytes, want %d", blob.Size, size)
 	}
 	if kept := storeBytes(t, store.Root); kept != reported || largest > kept {
 		t.Fatalf("kept %d bytes, reported %d, held up to %d while storing", kept, reported, largest)
+	}
+}
+
+func TestPutStreamClaimsUnderCommitLockAgainstConcurrentDiscard(t *testing.T) {
+	store := Store{Root: t.TempDir(), Dir: "fixture-output"}
+	body := bytes.Repeat([]byte("shared chat output\n"), 256)
+	const rounds = 24
+	for i := range rounds {
+		claimA := fmt.Sprintf("chat-a-claim-%d", i)
+		claimB := fmt.Sprintf("chat-b-claim-%d", i)
+		blobA, err := store.PutStream(t.Context(), "body.bin", bytes.NewReader(body), bytebound.Materialization(len(body)), fixtureCodecMemory{}, claimA, nil)
+		testutil.FailErr(t, "chat A store", err)
+		claimed, err := store.HasRetentionClaim(claimA, blobA.ID)
+		testutil.FailErr(t, "check chat A claim", err)
+		if !claimed {
+			t.Fatalf("round %d: chat A claim missing immediately after PutStream", i)
+		}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var blobB Blob
+		var putErr, discardErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			blobB, putErr = store.PutStream(t.Context(), "body.bin", bytes.NewReader(body), bytebound.Materialization(len(body)), fixtureCodecMemory{}, claimB, nil)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := store.Release(claimA, []string{blobA.ID}); err != nil {
+				discardErr = err
+				return
+			}
+			_, discardErr = store.DiscardStagedBefore(blobA.ID, time.Time{})
+		}()
+		close(start)
+		wg.Wait()
+		testutil.FailErr(t, "chat B store", putErr)
+		testutil.FailErr(t, "chat A discard", discardErr)
+
+		claimedB, err := store.HasRetentionClaim(claimB, blobB.ID)
+		testutil.FailErr(t, "check chat B claim", err)
+		if !claimedB {
+			t.Fatalf("round %d: chat B claim missing after concurrent discard", i)
+		}
+		reader, err := store.OpenStream(blobB)
+		testutil.FailErr(t, "open chat B stream after concurrent discard", err)
+		got, err := io.ReadAll(reader)
+		testutil.FailErr(t, "read chat B stream", errors.Join(err, reader.Close()))
+		if !bytes.Equal(got, body) {
+			t.Fatalf("round %d: read %d bytes, want %d", i, len(got), len(body))
+		}
+		testutil.FailErr(t, "release chat B", store.Release(claimB, []string{blobB.ID}))
+		_, err = store.DiscardStagedBefore(blobB.ID, time.Time{})
+		testutil.FailErr(t, "discard chat B", err)
 	}
 }
 

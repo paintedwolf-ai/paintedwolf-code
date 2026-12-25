@@ -166,7 +166,7 @@ func newSessionOutputResources(recorder *invocation.SQLRecorder, sessionID strin
 	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
 	resources.space = recorder.OutputSpace(sessionID, outputspace.Limits{
 		Total:  accounts[toolcontract.MemoryAccountSessionSpill].Maximum,
-		Result: languageSpillLimit(catalog.Language),
+		Result: tooloutput.PublishedResultDiskBytes(languageSpillLimit(catalog.Language)),
 		Start:  commandStartBytes,
 	})
 	// Reading one output, screening another and one program's working storage can

@@ -2,7 +2,6 @@ package tooloutput
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -87,7 +86,7 @@ func (s *retainedBody) Close() error {
 	if s.active != 0 {
 		return fmt.Errorf("stream spill still has active readers; accounting remains reserved")
 	}
-	if err := RemoveRetainedStream(s.store, s.reference.RetentionClaimID, s.reference.Blob.ID); err != nil && !errors.Is(err, errStillClaimed) {
+	if err := RemoveRetainedStream(s.store, s.reference.RetentionClaimID, s.reference.Blob.ID); err != nil {
 		return err
 	}
 	s.closed = true

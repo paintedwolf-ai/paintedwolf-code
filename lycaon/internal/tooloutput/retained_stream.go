@@ -2,7 +2,6 @@ package tooloutput
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -60,18 +59,9 @@ func RemoveRetainedStream(store blobstore.Store, claim, blobID string) error {
 	if err := store.Release(claim, []string{blobID}); err != nil {
 		return err
 	}
-	removed, err := store.DiscardStagedBefore(blobID, time.Now().Add(time.Second))
-	if err != nil || removed || store.Retained == nil {
-		return err
-	}
-	recorded, err := store.Retained(blobID)
-	if err == nil && !recorded {
-		err = errStillClaimed
-	}
+	_, err := store.DiscardStagedBefore(blobID, time.Time{})
 	return err
 }
-
-var errStillClaimed = errors.New("stored text is still claimed")
 
 // leasedReader returns what its reading held when it is closed.
 type leasedReader struct {

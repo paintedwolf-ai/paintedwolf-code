@@ -182,10 +182,10 @@ func (s Store) Put(name string, r io.Reader, limit bytebound.Materialization) (B
 
 // PutContext stores content under its digest using the caller's lifetime.
 func (s Store) PutContext(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization) (Blob, error) {
-	return s.put(ctx, name, r, limit, nil, nil)
+	return s.put(ctx, name, r, limit, nil, "", nil)
 }
 
-func (s Store) put(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission, stored func(int64)) (Blob, error) {
+func (s Store) put(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission, claim string, stored func(int64)) (Blob, error) {
 	if ctx == nil {
 		return Blob{}, fmt.Errorf("blobstore: nil context")
 	}
@@ -194,6 +194,14 @@ func (s Store) put(ctx context.Context, name string, r io.Reader, limit byteboun
 	}
 	if !s.Available() {
 		return Blob{}, ErrNoStore
+	}
+	var retentionID string
+	if claim != "" {
+		var err error
+		retentionID, err = retentionClaimID(claim)
+		if err != nil {
+			return Blob{}, err
+		}
 	}
 	leaf := SafeName(name)
 	state, releaseState := s.acquireState()
@@ -221,6 +229,11 @@ func (s Store) put(ctx context.Context, name string, r io.Reader, limit byteboun
 	}
 	now := time.Now()
 	_ = os.Chtimes(filepath.Dir(filepath.Join(s.Root, filepath.FromSlash(rel))), now, now)
+	if retentionID != "" {
+		if err := touchRetentionMarker(s.dataRoot(), digest, retentionID); err != nil {
+			return Blob{}, err
+		}
+	}
 	return Blob{ID: digest, Rel: rel, Name: leaf, Size: size}, nil
 }
 

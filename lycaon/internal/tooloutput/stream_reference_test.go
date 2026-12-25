@@ -3,6 +3,7 @@ package tooloutput
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -140,4 +142,92 @@ func TestRemovalWaitsForTheLastRecord(t *testing.T) {
 	needed, failure = false, nil
 	testutil.FailErr(t, "give up the last record", remove())
 	requireNoText(t, store, recorded)
+}
+
+func TestRetainScreenedStreamReleasesClaimWhenPostCommitFails(t *testing.T) {
+	store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir}
+	state := &failOnNthState{failAt: 3, err: errors.New("settled preview refused")}
+	_, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewBufferString("post-commit rollback body"))), StreamSpillOptions{
+		Store:         store,
+		ClaimID:       "exec-rollback",
+		MaximumBytes:  1 << 20,
+		PreviewBytes:  16,
+		Admission:     &referenceQuota{},
+		WorkingMemory: fixtureStreamMemory{},
+		RetainedState: state,
+	})
+	if !errors.Is(err, state.err) {
+		t.Fatalf("RetainScreenedStream err = %v, want %v", err, state.err)
+	}
+	entries, err := os.ReadDir(filepath.Join(store.Root, ToolOutputSpillDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("inspect spill dir: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && len(entry.Name()) == 64 {
+			t.Fatalf("failed post-commit left stored text %s on disk", entry.Name())
+		}
+	}
+}
+
+type failOnNthState struct {
+	calls  int
+	failAt int
+	err    error
+}
+
+func (f *failOnNthState) ReserveProgramState(context.Context, int64) (func(), error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return nil, f.err
+	}
+	return func() {}, nil
+}
+
+type spaceKeptAdmission struct{ space *outputspace.Space }
+
+func (a spaceKeptAdmission) ReserveKept(ctx context.Context, part KeptPart, bytes int64) (func(), error) {
+	if part == KeptText {
+		return a.space.ReserveText(ctx, bytes)
+	}
+	return a.space.ReserveEntry(ctx, bytes)
+}
+
+func TestLargestPublishedIncompressibleResultFitsBesideRunningPrograms(t *testing.T) {
+	if got := PublishedResultDiskBytes(256 << 20); got+(4<<20) >= 1<<30 {
+		t.Fatalf("PublishedResultDiskBytes(256MiB) = %d leaves no running room in 1GiB", got)
+	}
+	const maxBytes = 2 << 20
+	const startBytes = 512 << 10
+	resultCost := PublishedResultDiskBytes(maxBytes)
+	limits := outputspace.Limits{Total: resultCost + startBytes + (2 << 20), Result: resultCost, Start: startBytes}
+	space := outputspace.New(nil, "s-incompressible", limits)
+	mostRunning := limits.Total - limits.Result - limits.Start
+	releaseRunning, err := space.ReserveRunning(t.Context(), mostRunning)
+	testutil.FailErr(t, "reserve running programs to limit", err)
+	defer releaseRunning()
+	if _, err := space.ReserveRunning(t.Context(), 1); err == nil {
+		t.Fatal("running programs exceeded their limit")
+	}
+
+	incompressible := make([]byte, maxBytes)
+	_, err = rand.Read(incompressible)
+	testutil.FailErr(t, "generate incompressible payload", err)
+
+	store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir}
+	out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader(incompressible))), StreamSpillOptions{
+		Store:         store,
+		ClaimID:       "exec-largest-published",
+		MaximumBytes:  maxBytes,
+		PreviewBytes:  64,
+		Published:     true,
+		Admission:     spaceKeptAdmission{space: space},
+		WorkingMemory: fixtureStreamMemory{},
+		RetainedState: &referenceQuota{},
+	})
+	testutil.FailErr(t, "retain largest published incompressible result", err)
+	defer func() { _ = out.Close() }()
+	if !out.Complete || out.Failure != nil || out.Blob.Size != maxBytes {
+		t.Fatalf("largest published result was cut: complete=%t failure=%v size=%d want=%d", out.Complete, out.Failure, out.Blob.Size, maxBytes)
+	}
 }

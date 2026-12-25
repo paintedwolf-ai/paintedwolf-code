@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -138,5 +139,58 @@ func TestRemovedOutputLeavesTextThatAnotherRowNames(t *testing.T) {
 	remove(second)
 	if bodies := f.storedBodies(t); bodies != 0 {
 		t.Fatalf("%d texts are left", bodies)
+	}
+}
+
+func TestBatchReleaseOfSharedTextFreesAllRowsAndFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		streams []string
+	}{
+		{name: "two_rows", streams: []string{"stdout", "stderr"}},
+		{name: "three_rows", streams: []string{"stdout", "stderr", "progress"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOutputsFixture(t)
+			var publishedPaths []string
+			for _, stream := range tc.streams {
+				ref := "output:shared-" + stream
+				f.attach(t, stream, ref, "identical shared text")
+				pub := scratch.CommandOutput{ProgramID: f.program, ExecutionID: f.call, Stream: stream}
+				testutil.FailErr(t, "publish copy", scratch.PublishCommandOutput(f.dir, pub, bytes.NewBufferString("identical shared text")))
+				rel, err := pub.Path()
+				testutil.FailErr(t, "published path", err)
+				publishedPaths = append(publishedPaths, filepath.Join(f.dir, filepath.FromSlash(rel)))
+			}
+			var keptBefore int64
+			testutil.FailErr(t, "sum kept before", f.database.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs`).Scan(&keptBefore))
+			if keptBefore <= 0 {
+				t.Fatalf("kept bytes before release = %d, want > 0", keptBefore)
+			}
+			space := f.recorder.OutputSpace(f.session, outputspace.Limits{Total: keptBefore, Result: 0, Start: 0})
+			testutil.FailErr(t, "connect output space", space.Connect(t.Context(), f.outputs.Remove))
+			release, err := space.ReserveText(t.Context(), keptBefore)
+			testutil.FailErr(t, "evict shared batch", err)
+			release()
+
+			var keptAfter int64
+			testutil.FailErr(t, "sum kept after", f.database.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs`).Scan(&keptAfter))
+			if keptAfter != 0 {
+				t.Fatalf("kept bytes after batch release = %d, want 0", keptAfter)
+			}
+			var unreleased int
+			testutil.FailErr(t, "count unreleased rows", f.database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM invocation_program_outputs WHERE state != 'released' OR retained_bytes != 0`).Scan(&unreleased))
+			if unreleased != 0 {
+				t.Fatalf("%d rows remained unreleased or charged", unreleased)
+			}
+			if bodies := f.storedBodies(t); bodies != 0 {
+				t.Fatalf("%d stored texts remain on disk", bodies)
+			}
+			for _, p := range publishedPaths {
+				if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("published file %s still on disk: %v", p, err)
+				}
+			}
+		})
 	}
 }

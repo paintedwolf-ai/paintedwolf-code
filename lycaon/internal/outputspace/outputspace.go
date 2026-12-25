@@ -88,7 +88,8 @@ func (e *LimitError) Error() string {
 func (s *Space) ReserveRunning(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if most := s.limits.Total - s.limits.Result; bytes < 0 || s.running+bytes > most {
+	most := max(int64(0), s.limits.Total-s.limits.Result-s.limits.Start)
+	if bytes < 0 || s.running+bytes > most {
 		return nil, &LimitError{Maximum: most, Observed: s.running + bytes}
 	}
 	return s.admit(ctx, &s.running, s.limits.Total, bytes)
