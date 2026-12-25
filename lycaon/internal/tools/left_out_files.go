@@ -16,6 +16,8 @@ import (
 type LeftOutRecord struct {
 	mu    sync.Mutex
 	paths map[string]hitl.ApprovalRuleMatch
+	// commits are the commits of a history that change left-out files only.
+	commits int
 }
 
 func (r *LeftOutRecord) add(path string, rule hitl.ApprovalRuleMatch) {
@@ -49,6 +51,9 @@ func (r *LeftOutRecord) State(out *ToolInvocationOut) {
 	}
 	slices.Sort(patterns)
 	out.Facts = out.Facts.WithFeedback(policycode.CoveredFilesLeftOut, map[string]any{"left_out_count": len(r.paths), "left_out_rules": patterns}, nil)
+	if r.commits > 0 {
+		out.Facts = out.Facts.WithFeedback(policycode.CoveredCommitsLeftOut, map[string]any{"left_out_commits": r.commits}, nil)
+	}
 }
 
 // leftOutFiles answers for one call what its searches and listings pass over.
@@ -85,6 +90,15 @@ func (l *leftOutFiles) Leave(path string) bool {
 		l.record.add(filepath.Clean(path), file.rule)
 	}
 	return file.held
+}
+
+func (l *leftOutFiles) LeaveCommits(count int) {
+	if l.record == nil {
+		return
+	}
+	l.record.mu.Lock()
+	defer l.record.mu.Unlock()
+	l.record.commits += count
 }
 
 func (l *leftOutFiles) at(path string) heldFile {

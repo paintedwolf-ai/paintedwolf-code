@@ -12,6 +12,9 @@ type LeftOutFiles interface {
 	Holds(path string) bool
 	// Leave is Holds, and records a held file as left out of the result.
 	Leave(path string) bool
+	// LeaveCommits records commits that a history passes over because they
+	// change held files only.
+	LeaveCommits(count int)
 	// Key identifies the rules and approvals behind the answers.
 	Key() string
 }

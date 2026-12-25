@@ -1075,6 +1075,10 @@ host_facts:
    type: list<string>
    observation: Patterns of the path rules that cover what a search or listing left out.
    diagnostic: true
+ - name: paintedwolf.left_out_commits
+   type: int
+   observation: Commits a history left out because they change only files a path rule covers.
+   diagnostic: true
  - name: paintedwolf.grep_matched_files
    type: int
    observation: Inputs with at least one selected line.

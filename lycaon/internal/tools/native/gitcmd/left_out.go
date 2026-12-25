@@ -40,8 +40,8 @@ type leavingRead struct {
 
 // read streams a read form's output and returns Git's diagnostics and status.
 func (p Prepared) read(ctx context.Context, dir, root string, out io.Writer) ([]byte, int, error) {
-	run := func(out io.Writer, pathspecs ...string) ([]byte, int, error) {
-		return git.CommandReader{}.ReadCommand(ctx, dir, append(slices.Clone(p.command.args), pathspecs...), p.command.config, out)
+	run := func(out io.Writer, excluded ...string) ([]byte, int, error) {
+		return git.CommandReader{Excluded: excluded}.ReadCommand(ctx, dir, p.command.args, p.command.config, out)
 	}
 	r := leavingRead{p: p, dir: dir, root: root, files: sandbox.LeftOutFilesFrom(ctx)}
 	if r.files == nil {
@@ -91,11 +91,11 @@ func namesRevisionFile(operand string) bool {
 // that stops after a number of commits reaches further once some are excluded,
 // so it lists again until no further file is held.
 func (r leavingRead) excluded(ctx context.Context) ([]string, []byte, int, error) {
-	args := r.namesArgs()
+	args := r.formArgs(nameListings[r.p.command.spec.Name])
 	var excluded []string
 	for {
 		var names bytes.Buffer
-		diagnostics, status, err := r.names(ctx, append(slices.Clone(args), excluded...), &names)
+		diagnostics, status, err := r.names(ctx, git.WithExcluded(args, excluded), &names)
 		if err != nil || status != 0 {
 			return nil, diagnostics, status, err
 		}
@@ -111,9 +111,49 @@ func (r leavingRead) excluded(ctx context.Context) ([]string, []byte, int, error
 			}
 		}
 		if len(excluded) == before {
-			return excluded, nil, 0, nil
+			break
 		}
 	}
+	if r.p.command.spec.Name == "git log" && len(excluded) > 0 {
+		if err := r.leaveCommits(ctx, excluded); err != nil {
+			return nil, nil, 0, err
+		}
+	}
+	return excluded, nil, 0, nil
+}
+
+// leaveCommits records the commits that a history no longer lists because they
+// change nothing but excluded files.
+func (r leavingRead) leaveCommits(ctx context.Context, excluded []string) error {
+	args := r.formArgs(nameListing{add: []string{"--format=%H"}, drop: append([]string{"-p", "--patch", "--stat", "--name-only"}, nameListings["git log"].drop...)})
+	list := func(excluded []string) ([]string, error) {
+		var commits bytes.Buffer
+		diagnostics, status, err := r.names(ctx, git.WithExcluded(args, excluded), &commits)
+		if err == nil && status != 0 {
+			err = fmt.Errorf("list the commits of git log: status %d: %s", status, diagnostics)
+		}
+		return strings.Fields(commits.String()), err
+	}
+	all, err := list(nil)
+	if err != nil {
+		return err
+	}
+	listed, err := list(excluded)
+	if err != nil {
+		return err
+	}
+	kept := map[string]bool{}
+	for _, commit := range listed {
+		kept[commit] = true
+	}
+	left := 0
+	for _, commit := range all {
+		if !kept[commit] {
+			left++
+		}
+	}
+	r.files.LeaveCommits(left)
+	return nil
 }
 
 func (r leavingRead) names(ctx context.Context, args []string, out io.Writer) ([]byte, int, error) {
@@ -135,9 +175,8 @@ func (r leavingRead) held(name string) string {
 	return name
 }
 
-// namesArgs is the bound form as a listing of names.
-func (r leavingRead) namesArgs() []string {
-	listing := nameListings[r.p.command.spec.Name]
+// formArgs is the bound form with the output that listing asks for.
+func (r leavingRead) formArgs(listing nameListing) []string {
 	args := append([]string{r.p.command.args[0]}, listing.add...)
 	rest := r.p.command.args[1:]
 	for i := 0; i < len(rest); i++ {

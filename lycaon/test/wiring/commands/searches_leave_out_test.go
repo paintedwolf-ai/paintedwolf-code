@@ -88,7 +88,11 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			}
 			change("first")
 			gittest.CommitAll(t, project.project, "data")
+			write(filepath.Join(covered, canaryToken+".go"), "package a\n\nfunc Old() {} // canary alone\n")
+			gittest.CommitAll(t, project.project, "covered only")
 			change("second")
+			gittest.CommitAll(t, project.project, "both")
+			change("third")
 			config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 			s := host.withClientIn(t, []string{project.project}, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
@@ -124,6 +128,9 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 					}
 					if !strings.Contains(result, string(policycode.CoveredFilesLeftOut)) {
 						t.Errorf("does not say that something was left out:\n%s", result)
+					}
+					if history := strings.HasPrefix(read.covers, "git log"); history != strings.Contains(result, string(policycode.CoveredCommitsLeftOut)) {
+						t.Errorf("says that commits were left out = %v, want %v:\n%s", !history, history, result)
 					}
 				})
 			}
