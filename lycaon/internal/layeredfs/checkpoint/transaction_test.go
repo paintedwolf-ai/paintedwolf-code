@@ -478,7 +478,9 @@ func TestLandingOverAFileKeepsWhatIsSavedMeanwhile(t *testing.T) {
 			testutil.FailErr(t, "begin", err)
 			testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
 			change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: action, MergedBytes: []byte("ours"), LinkTarget: "ours"}
-			testutil.FailErr(t, "add targets", txn.addTargets([]PlannedChange{change}))
+			changes, names, err := txn.canonicalChanges([]PlannedChange{change})
+			testutil.FailErr(t, "canonical changes", err)
+			testutil.FailErr(t, "add targets", txn.addTargets(changes, names))
 			noted, err := txn.verifyRecorded(change)
 			testutil.FailErr(t, "verify target", err)
 			testutil.FailErr(t, "save the other file", os.WriteFile(target+".other", []byte("theirs"), 0o600))
