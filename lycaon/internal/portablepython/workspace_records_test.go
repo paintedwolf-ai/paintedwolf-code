@@ -343,7 +343,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatal("newWorkspaceSession returned nil")
 		}
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
+		t.Cleanup(func() { _ = d.end() })
 		return d, revoked
 	}
 
@@ -366,7 +366,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("%v Stat succeeded after revocation", body["action"])
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end() == nil {
 			t.Fatalf("%v close succeeded after revocation", body["action"])
 		}
 	}
@@ -375,13 +375,11 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 	{
 		d, revoked := newDev()
 		s := d.session
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
-			testutil.FailErr(t, "connect", err)
-		}
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2)"}); err != nil {
-			testutil.FailErr(t, "execute", err)
-		}
-		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 1})
+		opened, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+		testutil.FailErr(t, "connect", err)
+		rows, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: opened.Connection, SQL: "VALUES(1),(2)"})
+		testutil.FailErr(t, "execute", err)
+		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": opened.Connection, "cursor": rows.Cursor, "count": 1})
 		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
 			t.Fatalf("fetch seek errno=%v", errno)
 		}
@@ -391,7 +389,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end() == nil {
 			t.Fatal("close succeeded after buffered fetch revocation")
 		}
 	}
@@ -415,7 +413,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end() == nil {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
