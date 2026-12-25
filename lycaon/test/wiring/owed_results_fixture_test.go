@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -271,10 +273,23 @@ func owedRowExists(t *testing.T, h *Harness, sessionID string, kind owedresults.
 func waitForOwedShown(t *testing.T, h *Harness, sessionID string, last owedresults.Kind) {
 	t.Helper()
 	testutil.WaitFor(t, "the session is shown what it is owed", func() bool {
+		requireNoFailedTurn(t, h, sessionID)
 		_, open := owedCounts(t, h, sessionID)
-		return open == 0 && owedRowExists(t, h, sessionID, last)
+		return open == 0 && owedRowExists(t, h, sessionID, last) && sessionQuiescent(t.Context(), h, sessionID)
 	})
-	WaitForSessionIdleGate(t, h, t.Context(), sessionID)
+}
+
+// requireNoFailedTurn ends a wait that a failed turn can no longer satisfy.
+func requireNoFailedTurn(t *testing.T, h *Harness, sessionID string) {
+	t.Helper()
+	var failure string
+	err := h.DB.QueryRowContext(t.Context(),
+		`SELECT coalesce(error, '') FROM turns WHERE session_id = ? AND status = 'failed'`, sessionID).Scan(&failure)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	testutil.FailErr(t, "read the failed turns", err)
+	t.Fatalf("a turn failed: %s", failure)
 }
 
 // continueOwed waits until a restarted session was shown what it is owed. A
@@ -284,6 +299,7 @@ func continueOwed(t *testing.T, h *Harness, sessionID string, last owedresults.K
 	t.Helper()
 	var stopped int
 	testutil.WaitFor(t, "the session is shown what it is owed or waits for the person", func() bool {
+		requireNoFailedTurn(t, h, sessionID)
 		all, open := owedCounts(t, h, sessionID)
 		testutil.FailErr(t, "read the last turn", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
