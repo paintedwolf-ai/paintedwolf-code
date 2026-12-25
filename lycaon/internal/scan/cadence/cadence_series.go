@@ -121,30 +121,27 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	return out, nil
 }
 
+func (p seriesPlanner) prepareSeriesRowsLocked(rows []*scanbase.SeriesRow) []scanbase.SeriesRow {
+	now := nowUTC(p.c)
+	stored := make([]scanbase.SeriesRow, 0, len(rows))
+	for _, row := range rows {
+		p.keepDue(row, now)
+		row.UpdatedAt = now
+		stored = append(stored, *row)
+	}
+	return stored
+}
+
 // syncStoreLocked deletes deselected scanners and stores changed rows in one
 // transaction, keeping every stored row's due time valid.
 func (p seriesPlanner) syncStoreLocked(ctx context.Context, canonical string, retire []string, rows ...*scanbase.SeriesRow) error {
-	now := nowUTC(p.c)
-	stored := make([]scanbase.SeriesRow, 0, len(rows))
-	for _, row := range rows {
-		p.keepDue(row, now)
-		row.UpdatedAt = now
-		stored = append(stored, *row)
-	}
-	return p.c.series.SyncSeries(ctx, canonical, retire, stored)
+	return p.c.series.SyncSeries(ctx, canonical, retire, p.prepareSeriesRowsLocked(rows))
 }
 
-// storeLocked is the only way the schedule writes rows: all or none, each with
-// its due time.
+// storeLocked writes updated series rows in one transaction, keeping each row's
+// due time valid; selection sync uses syncStoreLocked to combine deletes with upserts.
 func (p seriesPlanner) storeLocked(ctx context.Context, rows ...*scanbase.SeriesRow) error {
-	now := nowUTC(p.c)
-	stored := make([]scanbase.SeriesRow, 0, len(rows))
-	for _, row := range rows {
-		p.keepDue(row, now)
-		row.UpdatedAt = now
-		stored = append(stored, *row)
-	}
-	return p.c.series.UpsertSeries(ctx, stored...)
+	return p.c.series.UpsertSeries(ctx, p.prepareSeriesRowsLocked(rows)...)
 }
 
 // keepDue makes a scanner with work due, unless it is claimed or has a known

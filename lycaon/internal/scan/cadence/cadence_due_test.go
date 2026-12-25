@@ -429,7 +429,8 @@ func TestTurningOffLastScannerAndBackOnScansNextWrite(t *testing.T) {
 }
 
 // Replacing selected scanners retires deselected rows and stores new ones in one
-// transaction, publishing a single change notification.
+// transaction: a failure storing the new scanner rolls back deleting the old one
+// and suppresses the change notification.
 func TestSyncLockedReplacesSelectionInOneTransaction(t *testing.T) {
 	clock := newTestClock()
 	cadence, store, registry := newProjectCadence(t, clock)
@@ -444,23 +445,44 @@ func TestSyncLockedReplacesSelectionInOneTransaction(t *testing.T) {
 
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "canonical root", err)
+	_, err = store.DB().ExecContext(t.Context(),
+		`CREATE TRIGGER abort_sync_insert BEFORE INSERT ON scan_series WHEN NEW.scanner_id = '`+second.ID()+`' BEGIN SELECT RAISE(ABORT, 'injected sync abort'); END`)
+	testutil.FailErr(t, "install sync abort trigger", err)
+
 	registry.Scanners = []scanbase.CodeScanner{second}
 	changed := store.Series.Changed.Wake()
+	if err := cadence.ApplySelection(t.Context()); err == nil || !strings.Contains(err.Error(), "injected sync abort") {
+		t.Fatalf("ApplySelection err = %v, want injected sync abort", err)
+	}
+	select {
+	case <-changed:
+		t.Fatal("Changed notified despite rolled-back SyncSeries")
+	default:
+	}
+	stored, err := store.Series.ScannerIDsForPath(t.Context(), canonical)
+	testutil.FailErr(t, "read scanners after rollback", err)
+	if !slices.Equal(stored, []string{first.ID()}) {
+		t.Fatalf("stored scanners after rollback = %v, want [%s]", stored, first.ID())
+	}
+
+	_, err = store.DB().ExecContext(t.Context(), `DROP TRIGGER abort_sync_insert`)
+	testutil.FailErr(t, "drop sync abort trigger", err)
+	changed = store.Series.Changed.Wake()
 	testutil.FailErr(t, "switch selection", cadence.ApplySelection(t.Context()))
 	select {
 	case <-changed:
 	default:
-		t.Fatal("expected change notification from atomic SyncSeries")
+		t.Fatal("expected change notification from committed SyncSeries")
 	}
-	stored, err := store.Series.ScannerIDsForPath(t.Context(), canonical)
+	stored, err = store.Series.ScannerIDsForPath(t.Context(), canonical)
 	testutil.FailErr(t, "read scanners", err)
 	if !slices.Equal(stored, []string{second.ID()}) {
 		t.Fatalf("stored scanners = %v, want [%s]", stored, second.ID())
 	}
 }
 
-// NoteWrites and NoteTree persist all scanners for a folder in one storeLocked
-// call rather than writing each scanner separately.
+// NoteWrites and NoteTree persist all scanners for a folder in one transaction:
+// a failure on the second scanner rolls back the first scanner's update too.
 func TestNoteWritesAndNoteTreeStoreAllScannersAtOnce(t *testing.T) {
 	clock := newTestClock()
 	cadence, store, registry := newProjectCadence(t, clock)
@@ -475,30 +497,74 @@ func TestNoteWritesAndNoteTreeStoreAllScannersAtOnce(t *testing.T) {
 	}
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "canonical root", err)
+	secondID := registry.Scanners[1].ID()
+	installAbort := func() {
+		t.Helper()
+		_, err := store.DB().ExecContext(t.Context(),
+			`CREATE TRIGGER abort_second_update BEFORE UPDATE ON scan_series WHEN NEW.scanner_id = '`+secondID+`' BEGIN SELECT RAISE(ABORT, 'injected batch abort'); END`)
+		testutil.FailErr(t, "install update abort trigger", err)
+	}
+	dropAbort := func() {
+		t.Helper()
+		_, err := store.DB().ExecContext(t.Context(), `DROP TRIGGER abort_second_update`)
+		testutil.FailErr(t, "drop update abort trigger", err)
+	}
 
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "batch.go"), []byte("package main\n"), 0o600))
-	clock.Advance(time.Second)
-	testutil.FailErr(t, "note writes", noteCadenceWrites(t.Context(), cadence, dir, []string{"batch.go"}))
-	rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
-	testutil.FailErr(t, "list after writes", err)
-	if len(rows) < 2 {
-		t.Fatalf("rows = %d, want at least 2", len(rows))
+	installAbort()
+	changed := store.Series.Changed.Wake()
+	if err := noteCadenceWrites(t.Context(), cadence, dir, []string{"batch.go"}); err == nil || !strings.Contains(err.Error(), "injected batch abort") {
+		t.Fatalf("NoteWrites err = %v, want injected batch abort", err)
 	}
-	for i := 1; i < len(rows); i++ {
-		if !rows[i].UpdatedAt.Equal(rows[0].UpdatedAt) || !slices.Equal(rows[i].DesiredPaths, []string{"batch.go"}) {
-			t.Fatalf("row %d after NoteWrites = %+v, want same UpdatedAt %v and DesiredPaths [batch.go]", i, rows[i], rows[0].UpdatedAt)
+	select {
+	case <-changed:
+		t.Fatal("Changed notified despite rolled-back NoteWrites")
+	default:
+	}
+	rows, err := store.Series.ListSeriesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list after aborted writes", err)
+	for _, row := range rows {
+		if len(row.DesiredPaths) != 0 {
+			t.Fatalf("scanner %s kept partial DesiredPaths %v after rolled-back NoteWrites", row.ScannerID, row.DesiredPaths)
+		}
+	}
+	dropAbort()
+
+	testutil.FailErr(t, "note writes", noteCadenceWrites(t.Context(), cadence, dir, []string{"batch.go"}))
+	rows, err = store.Series.ListSeriesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list after writes", err)
+	for _, row := range rows {
+		if !slices.Equal(row.DesiredPaths, []string{"batch.go"}) {
+			t.Fatalf("scanner %s DesiredPaths = %v, want [batch.go]", row.ScannerID, row.DesiredPaths)
 		}
 	}
 
-	clock.Advance(time.Second)
 	testutil.FailErr(t, "note tree baseline", cadence.NoteTree(t.Context(), dir, 10))
-	clock.Advance(time.Second)
+	installAbort()
+	changed = store.Series.Changed.Wake()
+	if err := cadence.NoteTree(t.Context(), dir, 200); err == nil || !strings.Contains(err.Error(), "injected batch abort") {
+		t.Fatalf("NoteTree err = %v, want injected batch abort", err)
+	}
+	select {
+	case <-changed:
+		t.Fatal("Changed notified despite rolled-back NoteTree")
+	default:
+	}
+	rows, err = store.Series.ListSeriesForPath(t.Context(), canonical)
+	testutil.FailErr(t, "list after aborted tree", err)
+	for _, row := range rows {
+		if row.LastFileCount != 10 {
+			t.Fatalf("scanner %s LastFileCount = %d after rolled-back NoteTree, want 10", row.ScannerID, row.LastFileCount)
+		}
+	}
+	dropAbort()
+
 	testutil.FailErr(t, "note tree drift", cadence.NoteTree(t.Context(), dir, 200))
 	rows, err = store.Series.ListSeriesForPath(t.Context(), canonical)
 	testutil.FailErr(t, "list after tree", err)
-	for i := 1; i < len(rows); i++ {
-		if !rows[i].UpdatedAt.Equal(rows[0].UpdatedAt) || rows[i].LastFileCount != 200 {
-			t.Fatalf("row %d after NoteTree = %+v, want same UpdatedAt %v and LastFileCount 200", i, rows[i], rows[0].UpdatedAt)
+	for _, row := range rows {
+		if row.LastFileCount != 200 {
+			t.Fatalf("scanner %s LastFileCount = %d, want 200", row.ScannerID, row.LastFileCount)
 		}
 	}
 }

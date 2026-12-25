@@ -1,6 +1,7 @@
 package scanadmin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -37,16 +38,29 @@ func TestWriteFullScanErrorReportsUnreadSelection(t *testing.T) {
 }
 
 func TestApplyScannerSelectionLogsApplyError(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	db := testdbfixture.Open(t, "scanadmin.db")
 	store := scan.NewSQLStore(db)
 	coord := scan.NewCoordinator(store, nil, nil)
 	reg := &scantest.MockRegistry{Scanner: &scantest.MockScanner{IDVal: "mock"}}
 	cad := scancadence.New(store, coord, reg, nil, scancfg.DefaultGatesConfig(), nil)
+	called := 0
 	cad.AttachedRoots = func(context.Context) ([]string, error) {
+		called++
 		return nil, errors.New("roots unavailable")
 	}
 	h := Handler{Deps: Deps{Cadence: cad}}
 	h.applyScannerSelection(t.Context())
+	if called != 1 {
+		t.Fatalf("AttachedRoots calls = %d, want 1", called)
+	}
+	if out := logs.String(); !strings.Contains(out, "apply scanner selection") || !strings.Contains(out, "roots unavailable") {
+		t.Fatalf("warning log = %q, want apply scanner selection error", out)
+	}
 }
 
 func TestUpdateAndDeleteScannerApplySelection(t *testing.T) {
