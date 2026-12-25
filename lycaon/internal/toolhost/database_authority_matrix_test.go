@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -290,6 +292,7 @@ func verifyAuthorityMatrixCell(
 	}
 	tc.Host.SessionScratchDir = workDir
 	tc.Host.Databases = frame
+	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc.Source.AskMode = cell.askMode
 	tc.Source.ReadOnly = cell.srcRO
 	tc.Source.ActiveRootID = "r-rw"

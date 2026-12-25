@@ -56,10 +56,10 @@ func verifyPythonFileRefusalError(err error) error {
 		return nil
 	}
 	switch kind := shell.Kind(err); kind {
-	case shell.Admission, shell.Unsupported, shell.UnknownObject, shell.Missing:
+	case shell.Admission, shell.AttachRefused, shell.Unsupported, shell.UnknownObject, shell.Missing:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing/unavailable", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want a refusal", kind, err)
 	}
 }
 

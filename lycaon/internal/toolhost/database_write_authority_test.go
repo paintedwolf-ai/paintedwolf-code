@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -95,6 +97,7 @@ func newPythonWriteFixture(t *testing.T) pythonWriteFixture {
 	tc.Identity.Agent = "implement"
 	tc.Host.SessionScratchDir = workDir
 	tc.Host.Databases = frame
+	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc.Source.ActiveRootID = "r-rw"
 	tc.Source.ProjectSourceBranch = sourcebranch.Trunk
 	tc.Source.Roots = []projectroot.RootRef{

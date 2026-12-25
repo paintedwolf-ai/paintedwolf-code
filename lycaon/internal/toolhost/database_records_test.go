@@ -419,6 +419,7 @@ with sqlite3.connect(dbdir / "records.db") as rec:
     assert rec.execute("SELECT 19").fetchone() == (19,)
     rec.execute("CREATE TEMP TABLE t(x)")
     rec.execute("INSERT INTO t VALUES (7)")
+    rec.commit()
     assert rec.execute("SELECT x FROM t").fetchone() == (7,)
     rec.execute("ATTACH DATABASE ? AS mainroot", (str(dbdir / "root.db"),))
     assert rec.execute("SELECT count(*) FROM mainroot.saved_calls").fetchone() == (1,)
@@ -542,6 +543,7 @@ print("narrow-ok")
 func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablepython.Service, writableProfile sandbox.ToolProfile, ordinaryHelp string) {
 	t.Helper()
 	f, noRootPrivate, noRootFrame, _ := recordsFixture(t, nil)
+	writableProfile.Records = []recordrelations.Kind{"session"}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{writableProfile} })
 	defer f.Boundary.SetProfileSource(nil)
 	observed := wireRecordsRecovery(t, f)
@@ -551,6 +553,11 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 		origConfigure(tc)
 		tc.Source.Roots = nil
 		tc.Source.ActiveRootID = ""
+		tc.Host.RecordReaders = &recordrelations.Readers{
+			Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+				return []recordrelations.MessagesRow{{MessageId: "m1", Ord: 1, Role: "user", CreatedAt: "2026-01-01T00:00:00Z", Body: "kept"}}, nil, nil
+			},
+		}
 	}
 
 	runner := &portablePythonRunner{boundary: f.Boundary}
@@ -578,9 +585,9 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	// Python code starts in the session scratch folder and reads the records.
 	code := `import os, sqlite3
 with sqlite3.connect(os.path.join(os.environ["db"], "records.db")) as con:
-    print(con.execute("SELECT count(*) FROM pragma_table_list WHERE name='messages'").fetchone()[0], len(con.execute("SELECT message_id FROM messages").fetchall()) >= 0)
+    print(con.execute("SELECT message_id, body FROM messages").fetchall())
 `
-	if got := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": code}); got.Stdout != "1 True\n" {
+	if got := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": code}); got.Stdout != "[('m1', 'kept')]\n" {
 		t.Fatalf("records read from Python without a folder: %+v", got)
 	}
 	// Structured guidance consistency: buildPortablePythonRequest omits database help
