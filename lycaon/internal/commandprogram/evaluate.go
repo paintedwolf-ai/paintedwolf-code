@@ -78,6 +78,8 @@ type ProgramOutcome struct {
 	Children   []ChildRecord
 	Sources    []SourceRecord
 	Jobs       []string
+	// Starts is what the foreground began and left behind.
+	Starts *StatementStarts
 	// CPUTimeUnmeasured reports a time report that counted native
 	// operations, whose processor time the host does not attribute, as zero.
 	CPUTimeUnmeasured bool

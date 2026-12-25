@@ -42,7 +42,7 @@ func TestHoldWinsAdmissionHandshake(t *testing.T) {
 		runDone := make(chan error, 1)
 		go func() {
 			_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-				_, startErr := supervisor.StartJob(runCtx, root, "held-job", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				_, startErr := supervisor.StartJob(runCtx, root, "held-job", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					bodyStarted.Store(true)
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, nil
 				})
@@ -97,7 +97,7 @@ func TestHoldWinsAdmissionHandshake(t *testing.T) {
 		var causeReason atomic.Value
 		go func() {
 			_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-				_, startErr := supervisor.StartJob(runCtx, root, "held-job", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				_, startErr := supervisor.StartJob(runCtx, root, "held-job", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(jobCtx, []string{"held-job"})
 					close(entered)
 					<-jobCtx.Done()
@@ -140,7 +140,7 @@ func TestHoldWinsAdmissionHandshake(t *testing.T) {
 
 		root := toolcontract.OperationInvocation{SessionID: "sess-1", Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-reg-fail", ExecutionID: "root"}}
 		_, err = supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-			_, startErr := supervisor.StartJob(runCtx, root, "will-fail", func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			_, startErr := supervisor.StartJob(runCtx, root, "will-fail", nil, func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				t.Error("body ran despite registration failure")
 				return toolcontract.ProducerResult{}, nil
 			})
@@ -185,7 +185,7 @@ func TestStopProgramAfterForegroundDoneClosesFurtherHoldsAndSettlesStopped(t *te
 	root := toolcontract.OperationInvocation{SessionID: "sess-1", Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-fg-done", ExecutionID: "root"}}
 	_, err = supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
 		retainedCtx = runCtx
-		_, startErr := supervisor.StartJob(runCtx, root, "held-after-fg", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		_, startErr := supervisor.StartJob(runCtx, root, "held-after-fg", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			noteJobNative(jobCtx, []string{"held-after-fg"})
 			close(jobStarted)
 			<-jobCtx.Done()
@@ -235,7 +235,7 @@ func TestDisposeSessionPreservesChatDeletedReasonOnHeldJobs(t *testing.T) {
 	var gotReason atomic.Value
 	root := toolcontract.OperationInvocation{SessionID: "sess-dispose", Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-disp", ExecutionID: "root"}}
 	_, err = supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-		_, startErr := supervisor.StartJob(runCtx, root, "held-dispose", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		_, startErr := supervisor.StartJob(runCtx, root, "held-dispose", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			noteJobNative(jobCtx, []string{"held-dispose"})
 			close(started)
 			<-jobCtx.Done()
@@ -282,7 +282,7 @@ func TestProgramExplicitStopOverlappingSessionTeardown(t *testing.T) {
 	fgDone := make(chan error, 1)
 	go func() {
 		_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-			started, startErr := supervisor.StartJob(runCtx, root, "held-overlap", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			started, startErr := supervisor.StartJob(runCtx, root, "held-overlap", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				noteJobNative(jobCtx, []string{"held-overlap"})
 				close(heldStarted)
 				<-jobCtx.Done()
@@ -306,7 +306,7 @@ func TestProgramExplicitStopOverlappingSessionTeardown(t *testing.T) {
 	t.Cleanup(func() { close(sibRelease) })
 	sibRoot := toolcontract.OperationInvocation{SessionID: "sess-sibling", Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-sib", ExecutionID: "root"}}
 	_, err = supervisor.RunProgram(sibAdmitted, sibRoot, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-		_, startErr := supervisor.StartJob(runCtx, sibRoot, "sib-job", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		_, startErr := supervisor.StartJob(runCtx, sibRoot, "sib-job", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			noteJobNative(jobCtx, []string{"sib-job"})
 			close(sibStarted)
 			select {

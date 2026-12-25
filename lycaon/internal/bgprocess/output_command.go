@@ -21,6 +21,12 @@ func (r *Output) ReadCommandOutput(ctx context.Context, sessionID, handle string
 	if err != nil {
 		return OutputSnapshot{}, err
 	}
+	if first := snapshot.Unstarted.First; first != "" {
+		// Text that cannot be screened is left out; the count stays.
+		if snapshot.Unstarted.First, err = r.ProjectCapturedText(ctx, proc.ProjectID, proc.RootSessionID, proc.SessionID, "unstarted statement", first); err != nil {
+			snapshot.Unstarted.First = ""
+		}
+	}
 	proc.publishMu.Lock()
 	projection := r.projectWindow(ctx, proc, cursor)
 	proc.publishMu.Unlock()

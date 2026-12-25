@@ -74,7 +74,7 @@ func checkHeldJobStop(t *testing.T, reason bgprocess.TerminationReason, stopAtPu
 	var bodyRan bool
 	_, runErr := supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
 		identity = context.WithoutCancel(runCtx)
-		_, err := supervisor.StartJob(runCtx, root, "held job", func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		_, err := supervisor.StartJob(runCtx, root, "held job", nil, func(jobCtx context.Context, _ string, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			bodyRan = true
 			if !stopAtPublication {
 				stop()
