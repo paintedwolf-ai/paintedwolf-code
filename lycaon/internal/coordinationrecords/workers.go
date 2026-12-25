@@ -40,11 +40,16 @@ func AttentionRank(state string) *int64 {
 	}
 }
 
-func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
-	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
+type visibleWorker struct {
+	bw    api.BoardWorker
+	rec   workerrecords.Worker
+	actor workerrecords.Actor
+}
+
+func (d Deps) collectBoardAndRecords(ctx context.Context, sessionID string, onlyWorkerID string, onlyParentSession string, actor workerrecords.Actor, seen map[string]bool) ([]visibleWorker, error) {
+	if sessionID == "" {
 		return nil, nil
 	}
-	sessionID := d.effectiveRootSession()
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -61,8 +66,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			recByChild[rec.ChildSessionID] = rec
 		}
 	}
-	filterID, _ := req.Equal["worker_id"].(string)
-	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
+	var out []visibleWorker
 	for _, bw := range boardWorkers {
 		wid := strings.TrimSpace(bw.WorkerID)
 		if wid == "" && bw.ChildSessionID != "" {
@@ -72,17 +76,62 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			// Stable worker_id is required; never substitute display Name.
 			continue
 		}
-		if filterID != "" && wid != filterID {
-			continue
-		}
-		if d.IsWorker && wid != d.WorkerID {
+		if onlyWorkerID != "" && wid != onlyWorkerID {
 			continue
 		}
 		rec := recByID[wid]
+		if onlyParentSession != "" && strings.TrimSpace(rec.SessionID) != onlyParentSession {
+			continue
+		}
+		if seen[wid] {
+			continue
+		}
+		seen[wid] = true
+		bw.WorkerID = wid
+		out = append(out, visibleWorker{bw: bw, rec: rec, actor: actor})
+	}
+	return out, nil
+}
+
+func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
+	workerID := strings.TrimSpace(d.WorkerID)
+	if d.IsWorker && workerID == "" {
+		return nil, nil
+	}
+	readerSess := d.readerSession()
+	seen := map[string]bool{}
+	var visible []visibleWorker
+	if d.IsWorker {
+		selfRows, err := d.collectBoardAndRecords(ctx, d.selfParentSession(), workerID, "", d.selfActor(), seen)
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, selfRows...)
+		ownRows, err := d.collectBoardAndRecords(ctx, readerSess, "", readerSess, d.coordinatorActor(), seen)
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, ownRows...)
+	} else {
+		ownRows, err := d.collectBoardAndRecords(ctx, readerSess, "", "", d.coordinatorActor(), seen)
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, ownRows...)
+	}
+	filterID, _ := req.Equal["worker_id"].(string)
+	out := make([]recordrelations.WorkersRow, 0, len(visible))
+	for _, item := range visible {
+		bw, rec := item.bw, item.rec
+		wid := bw.WorkerID
+		if filterID != "" && wid != filterID {
+			continue
+		}
 		unread := int64(bw.UnreadMessageCount)
-		if d.IsWorker {
+		if item.actor.Role == workerrecords.RoleWorker {
 			// The board counts the coordinator's unread messages.
-			if unread, err = d.unreadForReader(ctx, wid); err != nil {
+			var err error
+			if unread, err = d.unreadForReader(ctx, item.actor, wid); err != nil {
 				return nil, err
 			}
 		}
@@ -139,33 +188,74 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	return out, nil
 }
 
-// readerRole is the side of a worker's messages this invocation reads as.
-func (d Deps) readerRole() workerrecords.Role {
-	if d.IsWorker {
-		return workerrecords.RoleWorker
-	}
-	return workerrecords.RoleCoordinator
+// unreadBy reports whether m is outstanding for actor's side.
+func unreadBy(actor workerrecords.Actor, m workerrecords.Message, state workerrecords.MessageState) bool {
+	return m.RecipientRole == actor.Role && state.Read == workerrecords.ReadStateUnread
 }
 
-// unreadBy reports whether m is outstanding for this invocation's reader.
-func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
-	return m.RecipientRole == d.readerRole() && state.Read == workerrecords.ReadStateUnread
-}
-
-func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
-	_, msgs, err := d.Workers.WorkerRounds(ctx, workerID)
+func (d Deps) unreadForReader(ctx context.Context, actor workerrecords.Actor, workerID string) (int64, error) {
+	_, msgs, err := d.Workers.WorkerRounds(ctx, actor, workerID)
 	if err != nil {
 		return 0, err
 	}
-	states, err := d.Workers.MessageStates(ctx, workerID)
+	states, err := d.Workers.MessageStates(ctx, actor, workerID)
 	if err != nil {
 		return 0, err
 	}
 	var n int64
 	for _, m := range msgs {
-		n += boolInt64(d.unreadBy(m, states[m.Seq]))
+		n += boolInt64(unreadBy(actor, m, states[m.Seq]))
 	}
 	return n, nil
+}
+
+type visibleWorkerRecord struct {
+	worker workerrecords.Worker
+	actor  workerrecords.Actor
+}
+
+func (d Deps) visibleWorkerRecords(ctx context.Context) ([]visibleWorkerRecord, error) {
+	workerID := strings.TrimSpace(d.WorkerID)
+	readerSess := d.readerSession()
+	seen := map[string]bool{}
+	var out []visibleWorkerRecord
+	if d.IsWorker {
+		parentRecs, err := d.Workers.WorkerRecords(ctx, d.selfParentSession())
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range parentRecs {
+			if w.ID != workerID || seen[w.ID] {
+				continue
+			}
+			seen[w.ID] = true
+			out = append(out, visibleWorkerRecord{worker: w, actor: d.selfActor()})
+		}
+		ownRecs, err := d.Workers.WorkerRecords(ctx, readerSess)
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range ownRecs {
+			if strings.TrimSpace(w.SessionID) != readerSess || seen[w.ID] {
+				continue
+			}
+			seen[w.ID] = true
+			out = append(out, visibleWorkerRecord{worker: w, actor: d.coordinatorActor()})
+		}
+		return out, nil
+	}
+	ownRecs, err := d.Workers.WorkerRecords(ctx, readerSess)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range ownRecs {
+		if seen[w.ID] {
+			continue
+		}
+		seen[w.ID] = true
+		out = append(out, visibleWorkerRecord{worker: w, actor: d.coordinatorActor()})
+	}
+	return out, nil
 }
 
 // readWorkerRounds reads round messages without accounting for any pending result.
@@ -174,26 +264,23 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 	if d.IsWorker && workerID == "" {
 		return nil, nil
 	}
-	sessionID := d.effectiveRootSession()
-	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
+	visible, err := d.visibleWorkerRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	var out []recordrelations.WorkerRoundsRow
-	for _, w := range recs {
+	for _, item := range visible {
+		w, actor := item.worker, item.actor
 		if filterID != "" && w.ID != filterID {
 			continue
 		}
-		if d.IsWorker && w.ID != workerID {
-			continue
-		}
-		rounds, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
+		rounds, msgs, err := d.Workers.WorkerRounds(ctx, actor, w.ID)
 		if err != nil {
 			return nil, err
 		}
 		// Loaded after the messages, so every message listed has a state.
-		states, err := d.Workers.MessageStates(ctx, w.ID)
+		states, err := d.Workers.MessageStates(ctx, actor, w.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +320,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				NeedsReply:   boolInt64(m.NeedsReply),
 				ReplyTo:      replyTo,
 				ReplyState:   strPtr(string(m.ReplyState)),
-				Unread:       boolInt64(d.unreadBy(m, state)),
+				Unread:       boolInt64(unreadBy(actor, m, state)),
 				ReadAt:       strPtr(state.ReadAt),
 				ReadState:    string(state.Read),
 				OpenedRound:  openedRound,
@@ -258,12 +345,56 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 	return out, nil
 }
 
+func (d Deps) visibleWorkerTasks(ctx context.Context) ([]api.WorkerTask, error) {
+	workerID := strings.TrimSpace(d.WorkerID)
+	readerSess := d.readerSession()
+	seen := map[string]bool{}
+	var out []api.WorkerTask
+	if d.IsWorker {
+		parentTasks, err := d.Workers.WorkerTasks(ctx, d.selfParentSession())
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range parentTasks {
+			if strings.TrimSpace(task.WorkerRecordID) != workerID || seen[task.ID] {
+				continue
+			}
+			seen[task.ID] = true
+			out = append(out, task)
+		}
+		ownTasks, err := d.Workers.WorkerTasks(ctx, readerSess)
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range ownTasks {
+			if strings.TrimSpace(task.ParentSessionID) != readerSess || seen[task.ID] {
+				continue
+			}
+			seen[task.ID] = true
+			out = append(out, task)
+		}
+		return out, nil
+	}
+	ownTasks, err := d.Workers.WorkerTasks(ctx, readerSess)
+	if err != nil {
+		return nil, err
+	}
+	for _, task := range ownTasks {
+		if seen[task.ID] {
+			continue
+		}
+		seen[task.ID] = true
+		out = append(out, task)
+	}
+	return out, nil
+}
+
 func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
 		return nil, nil
 	}
-	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	tasks, err := d.visibleWorkerTasks(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -271,9 +402,6 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 	var out []recordrelations.WorkerReportsRow
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
-			continue
-		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
 			continue
 		}
 		if task.Result == nil && task.Failure == nil && task.Error == "" {
@@ -329,18 +457,32 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	if d.IsWorker && workerID == "" {
 		return nil, nil
 	}
-	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
+	tasks, err := d.visibleWorkerTasks(ctx)
 	if err != nil {
 		return nil, err
 	}
-	boardWorkers, err := d.Workers.BoardWorkers(ctx, d.effectiveRootSession())
-	if err != nil {
+	readPathsByJob := map[string][]string{}
+	addBoardReadPaths := func(sessionID string) error {
+		if sessionID == "" {
+			return nil
+		}
+		boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		for _, bw := range boardWorkers {
+			if bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
+				readPathsByJob[bw.LatestJobID] = bw.ReadPaths
+			}
+		}
+		return nil
+	}
+	if err := addBoardReadPaths(d.readerSession()); err != nil {
 		return nil, err
 	}
-	readPathsByJob := make(map[string][]string, len(boardWorkers))
-	for _, bw := range boardWorkers {
-		if bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
-			readPathsByJob[bw.LatestJobID] = bw.ReadPaths
+	if d.IsWorker && d.selfParentSession() != d.readerSession() {
+		if err := addBoardReadPaths(d.selfParentSession()); err != nil {
+			return nil, err
 		}
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
@@ -372,9 +514,6 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	}
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
-			continue
-		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
 			continue
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)

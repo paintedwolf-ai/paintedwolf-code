@@ -33,45 +33,69 @@ type Delivery struct {
 
 var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
 
-func actorFor(sess *api.Session) workerrecords.Actor {
-	role := workerrecords.RoleCoordinator
-	if sess.IsWorkerChild() {
-		role = workerrecords.RoleWorker
-	}
-	return workerrecords.Actor{SessionID: sess.ID, Role: role, PrincipalID: sess.ID}
+func workerActor(sess *api.Session) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleWorker, PrincipalID: sess.ID}
+}
+
+func coordinatorActor(sess *api.Session) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 }
 
 // PrepareMessages lists the session's outstanding messages for the next
-// request. A worker gets the running round's non-opening instructions; a
-// coordinator gets fair, byte-bounded slices across its active workers ordered
-// by oldest unread message.
-func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, error) {
+// request: as a worker, the running round's non-opening instructions; as a
+// coordinator, fair byte-bounded slices across the workers this session
+// started, ordered by oldest unread message. A worker that has started workers
+// of its own receives both sides.
+func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) ([]assembly.MessageDelivery, error) {
 	if d == nil || d.Records == nil || sess == nil {
-		return assembly.MessageDelivery{}, nil
+		return nil, nil
 	}
-	actor := actorFor(sess)
+	var pages []assembly.MessageDelivery
 	if sess.IsWorkerChild() {
-		w, err := d.Records.Self(ctx, actor)
-		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-			return assembly.MessageDelivery{}, nil
-		}
+		workerPage, ok, err := d.prepareWorkerMessages(ctx, sess)
 		if err != nil {
-			return assembly.MessageDelivery{}, err
+			return nil, err
 		}
-		out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
-		_, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
-			Limit:                workerrecords.MaxPageMessages,
-			MaxBytes:             maxCoordinatorBytes,
-			ExcludeRoundOpenings: true,
-		}, &out)
-		if err != nil {
-			return assembly.MessageDelivery{}, err
+		if ok {
+			pages = append(pages, workerPage)
 		}
-		return out, nil
 	}
+	coordPage, ok, err := d.prepareCoordinatorMessages(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		pages = append(pages, coordPage)
+	}
+	return pages, nil
+}
+
+func (d *Delivery) prepareWorkerMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, bool, error) {
+	actor := workerActor(sess)
+	w, err := d.Records.Self(ctx, actor)
+	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		return assembly.MessageDelivery{}, false, nil
+	}
+	if err != nil {
+		return assembly.MessageDelivery{}, false, err
+	}
+	out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
+	_, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
+		Limit:                workerrecords.MaxPageMessages,
+		MaxBytes:             maxCoordinatorBytes,
+		ExcludeRoundOpenings: true,
+	}, &out)
+	if err != nil {
+		return assembly.MessageDelivery{}, false, err
+	}
+	return out, len(out.Lines) > 0 || out.More, nil
+}
+
+func (d *Delivery) prepareCoordinatorMessages(ctx context.Context, sess *api.Session) (assembly.MessageDelivery, bool, error) {
+	actor := coordinatorActor(sess)
 	pending, err := d.Records.Messages.PendingCoordinatorMessageWorkers(ctx, actor)
 	if err != nil {
-		return assembly.MessageDelivery{}, err
+		return assembly.MessageDelivery{}, false, err
 	}
 	out := assembly.MessageDelivery{Recipient: inject.RecipientCoordinator}
 	usedBytes := 0
@@ -100,7 +124,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			MaxBytes: byteQuota,
 		}, &out)
 		if err != nil {
-			return assembly.MessageDelivery{}, err
+			return assembly.MessageDelivery{}, false, err
 		}
 		if addedBytes == 0 && byteQuota < avail {
 			out.More = prevMore
@@ -109,14 +133,14 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 				MaxBytes: avail,
 			}, &out)
 			if err != nil {
-				return assembly.MessageDelivery{}, err
+				return assembly.MessageDelivery{}, false, err
 			}
 		}
 		if addedBytes > 0 {
 			usedBytes += sep + addedBytes
 		}
 	}
-	return out, nil
+	return out, len(out.Lines) > 0 || out.More, nil
 }
 
 func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, opts workerrecords.OutstandingOptions, out *assembly.MessageDelivery) (int, error) {
@@ -228,7 +252,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	if d == nil || d.Records == nil || sess == nil || !sess.IsWorkerChild() {
 		return assembly.WorkerRoundDelivery{}, false, nil
 	}
-	frame, ok, err := d.Records.RoundFrame(ctx, actorFor(sess))
+	frame, ok, err := d.Records.RoundFrame(ctx, workerActor(sess))
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		return assembly.WorkerRoundDelivery{}, false, nil
 	}

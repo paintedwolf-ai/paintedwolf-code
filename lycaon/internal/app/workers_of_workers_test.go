@@ -1,0 +1,309 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/coordinator/assembly"
+	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workermessaging"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type nestedNode struct {
+	name      string
+	sessionID string
+	parentID  string
+	workerID  string
+	jobID     string
+	ckptID    string
+	path      string
+	coord     workerrecords.Actor
+	actor     workerrecords.Actor
+}
+
+func TestWorkersOfWorkersChatRecordsAndBranchIsolation(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "workers-of-workers.db")
+	now := timelayout.Format(time.Now().UTC())
+	testdbseed.InsertSession(t, sqlDB, "sess-root", testdbseed.DefaultProjectID)
+
+	recStore := workerrecords.New(sqlDB)
+	nodes := []*nestedNode{
+		{name: "w1", sessionID: "sess-w1", parentID: "sess-root", jobID: "job-w1", ckptID: "ckpt-w1", path: "w1/file.go"},
+		{name: "w2", sessionID: "sess-w2", parentID: "sess-root", jobID: "job-w2", ckptID: "ckpt-w2", path: "w2/file.go"},
+		{name: "v1", sessionID: "sess-v1", parentID: "sess-w1", jobID: "job-v1", ckptID: "ckpt-v1", path: "v1/file.go"},
+		{name: "v2", sessionID: "sess-v2", parentID: "sess-w2", jobID: "job-v2", ckptID: "ckpt-v2", path: "v2/file.go"},
+	}
+	byName := map[string]*nestedNode{}
+	manifests := map[string]checkpoint.Manifest{}
+	for _, n := range nodes {
+		testdbseed.InsertChildSession(t, sqlDB, n.sessionID, n.parentID)
+		n.coord = workerrecords.Actor{SessionID: n.parentID, Role: workerrecords.RoleCoordinator, PrincipalID: n.parentID}
+		n.actor = workerrecords.Actor{SessionID: n.sessionID, Role: workerrecords.RoleWorker, PrincipalID: n.sessionID}
+		created, err := recStore.CreateWorker(ctx, n.coord, workerrecords.Op{ID: "create-" + n.name}, workerrecords.WorkerSpec{
+			Name: n.name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: n.sessionID,
+			Charter: api.WorkerTaskCharter{Goal: "goal for " + n.name},
+		})
+		testutil.FailErr(t, "create "+n.name, err)
+		n.workerID = created.WorkerID
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
+			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
+		) VALUES (?, ?, ?, ?, 'implementer', 'running', 'p', 'b', ?)`, n.jobID, testdbseed.DefaultProjectID, n.parentID, n.sessionID, now)
+		testutil.FailErr(t, "insert job "+n.jobID, err)
+		admitRunningRound(t, recStore, n.coord, n.workerID, n.jobID)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = ?, summary = ? WHERE job_id = ?`, n.ckptID, "report from "+n.name, n.jobID)
+		testutil.FailErr(t, "update round "+n.jobID, err)
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (
+			id, worker_job_id, status, summary, checkpoint_id, overlay_state, created_at
+		) VALUES (?, ?, 'complete', ?, ?, 'pending', ?)`, "res-"+n.name, n.jobID, "result from "+n.name, n.ckptID, now)
+		testutil.FailErr(t, "insert result "+n.name, err)
+		manifests[n.ckptID] = checkpoint.Manifest{
+			CheckpointID: n.ckptID,
+			WorkspaceDir: "/project",
+			Files: []layeredfs.FileEntry{
+				{Path: n.path, Root: "/project", Change: layeredfs.ChangeModified, ExistedInBase: true},
+			},
+		}
+		byName[n.name] = n
+	}
+
+	// Send instructions down and reports up across both branches and depths.
+	type expectedDelivery struct {
+		body      string
+		recipient string
+	}
+	var allMessages []expectedDelivery
+	sendMsg := func(from workerrecords.Actor, n *nestedNode, op, body string, needsReply bool, recipient string) {
+		t.Helper()
+		_, err := recStore.AppendMessage(ctx, from, workerrecords.Op{ID: op}, n.workerID, workerrecords.MessageSpec{
+			Body: body, NeedsReply: needsReply,
+		})
+		testutil.FailErr(t, "append "+op, err)
+		allMessages = append(allMessages, expectedDelivery{body: body, recipient: recipient})
+	}
+	sendMsg(byName["w1"].coord, byName["w1"], "m-root-w1", "instruction for w1", false, "sess-w1")
+	sendMsg(byName["w2"].coord, byName["w2"], "m-root-w2", "instruction for w2", false, "sess-w2")
+	sendMsg(byName["w1"].actor, byName["w1"], "m-w1-root", "report from w1", false, "sess-root")
+	sendMsg(byName["v1"].coord, byName["v1"], "m-w1-v1", "instruction for v1", false, "sess-v1")
+	sendMsg(byName["v1"].actor, byName["v1"], "m-v1-w1", "question from v1", true, "sess-w1")
+	sendMsg(byName["v2"].coord, byName["v2"], "m-w2-v2", "instruction for v2", false, "sess-v2")
+	sendMsg(byName["v2"].actor, byName["v2"], "m-v2-w2", "question from v2", true, "sess-w2")
+
+	// Invariant: every unread message has a reader (its exact recipient session)
+	// and is never delivered to any other session in the tree.
+	delivery := &workermessaging.Delivery{Records: recStore}
+	sessions := []*api.Session{
+		{ID: "sess-root"},
+		{ID: "sess-w1", ParentSessionID: "sess-root"},
+		{ID: "sess-w2", ParentSessionID: "sess-root"},
+		{ID: "sess-v1", ParentSessionID: "sess-w1"},
+		{ID: "sess-v2", ParentSessionID: "sess-w2"},
+	}
+	deliveredBodies := map[string]map[string]bool{}
+	for _, s := range sessions {
+		pages, err := delivery.PrepareMessages(ctx, s)
+		testutil.FailErr(t, "prepare "+s.ID, err)
+		bodies := map[string]bool{}
+		for _, p := range pages {
+			for _, line := range p.Lines {
+				bodies[line.Body] = true
+			}
+		}
+		deliveredBodies[s.ID] = bodies
+	}
+	for _, msg := range allMessages {
+		for _, s := range sessions {
+			got := deliveredBodies[s.ID][msg.body]
+			want := s.ID == msg.recipient
+			if got != want {
+				t.Fatalf("message %q delivered to %s = %v, want %v", msg.body, s.ID, got, want)
+			}
+		}
+	}
+
+	// Verify assembled prompt for w1 presents BOTH its parent instruction and v1's report,
+	// and CommitTurnContext commits both sides so neither replays.
+	moduleRoot := testpath.ModuleRoot()
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
+	inj := prompts.NewInjectRenderer(pe)
+	eng := &assembly.AssemblyEngine{}
+	eng.SetDeps(assembly.AssemblyDeps{
+		Prompts:    pe,
+		Injects:    inj,
+		TurnReader: turnreadertest.Fixture{}.TurnReader,
+		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Deliveries: assembly.Deliveries{Messages: delivery},
+	})
+	w1Sess := &api.Session{
+		ID: "sess-w1", ParentSessionID: "sess-root", ProjectID: testdbseed.DefaultProjectID,
+		Posture: api.SessionPostureBuild, AgentType: "implementer", WorkspacePath: t.TempDir(),
+	}
+	eng.BeginPromptTurn(w1Sess.ID)
+	assembled, err := eng.BuildCompletionMessages(ctx, w1Sess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
+	testutil.FailErr(t, "assemble w1 turn", err)
+	var sawInstruction, sawChildQuestion bool
+	for _, m := range assembled {
+		for _, part := range m.ContentParts {
+			if part.Source != "worker_messages" {
+				continue
+			}
+			if strings.Contains(part.Content, "instruction for w1") {
+				sawInstruction = true
+			}
+			if strings.Contains(part.Content, "question from v1") {
+				sawChildQuestion = true
+			}
+		}
+	}
+	if !sawInstruction || !sawChildQuestion {
+		t.Fatalf("w1 prompt missing side: instruction=%v childQuestion=%v", sawInstruction, sawChildQuestion)
+	}
+	testutil.FailErr(t, "commit w1 turn", eng.CommitTurnContext(ctx, w1Sess.ID, "resp-w1", nil))
+	afterCommit, err := delivery.PrepareMessages(ctx, w1Sess)
+	testutil.FailErr(t, "prepare w1 after commit", err)
+	if len(afterCommit) != 0 {
+		t.Fatalf("w1 messages replayed after commit: %+v", afterCommit)
+	}
+
+	// Verify coordination records (workers, worker_rounds, worker_reports, worker_paths,
+	// overlay_paths) across root, middle workers, and leaf workers.
+	taskReads := worker.NewTaskReads(sqlDB)
+	roster := appWorkerRosterSource{
+		rootSession: "sess-root",
+		records:     recStore,
+		namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
+			var out []api.BoardWorker
+			for _, n := range nodes {
+				if n.parentID != sessionID {
+					continue
+				}
+				out = append(out, api.BoardWorker{
+					WorkerID: n.workerID, Name: n.name, ChildSessionID: n.sessionID,
+					State: api.WorkerStateWorking, LatestJobID: n.jobID,
+				})
+			}
+			return out, nil
+		},
+	}
+	checkRecords := func(label, sessionID, parentID, workerID string, isWorker bool, wantNames []string) {
+		t.Helper()
+		want := map[string]bool{}
+		for _, name := range wantNames {
+			want[byName[name].workerID] = true
+		}
+		overlaySrc := appOverlaySource{
+			rootSession:    "sess-root",
+			isWorker:       isWorker,
+			workerID:       workerID,
+			childSessionID: sessionID,
+			taskReads:      taskReads,
+			records:        recStore,
+			checkpoints:    stubCheckpointLoader{manifests: manifests},
+		}
+		readers := &recordrelations.Readers{}
+		coordinationrecords.Bind(readers, coordinationrecords.Deps{
+			SessionID:       sessionID,
+			ParentSessionID: parentID,
+			RootSessionID:   "sess-root",
+			IsWorker:        isWorker,
+			WorkerID:        workerID,
+			Workers:         roster,
+			Overlays:        overlaySrc,
+			Checkpoints:     stubCheckpointLoader{manifests: manifests},
+		})
+
+		workers, _, err := readers.Workers(ctx, recordrelations.Request{})
+		testutil.FailErr(t, label+" workers", err)
+		gotWorkers := map[string]bool{}
+		for _, row := range workers {
+			gotWorkers[row.WorkerId] = true
+		}
+		if len(gotWorkers) != len(want) {
+			t.Fatalf("%s workers = %v, want %v", label, gotWorkers, want)
+		}
+		for wid := range want {
+			if !gotWorkers[wid] {
+				t.Fatalf("%s missing worker %s in workers", label, wid)
+			}
+		}
+
+		rounds, _, err := readers.WorkerRounds(ctx, recordrelations.Request{})
+		testutil.FailErr(t, label+" worker_rounds", err)
+		for _, row := range rounds {
+			if !want[row.WorkerId] {
+				t.Fatalf("%s leaked worker %s in worker_rounds", label, row.WorkerId)
+			}
+		}
+
+		reports, _, err := readers.WorkerReports(ctx, recordrelations.Request{})
+		testutil.FailErr(t, label+" worker_reports", err)
+		gotReports := map[string]bool{}
+		for _, row := range reports {
+			gotReports[row.WorkerId] = true
+		}
+		if len(gotReports) != len(want) {
+			t.Fatalf("%s worker_reports = %v, want %v", label, gotReports, want)
+		}
+
+		paths, _, err := readers.WorkerPaths(ctx, recordrelations.Request{})
+		testutil.FailErr(t, label+" worker_paths", err)
+		gotPaths := map[string]bool{}
+		for _, row := range paths {
+			gotPaths[row.WorkerId] = true
+		}
+		if len(gotPaths) != len(want) {
+			t.Fatalf("%s worker_paths = %v, want %v", label, gotPaths, want)
+		}
+
+		overlays, _, err := readers.OverlayPaths(ctx, recordrelations.Request{})
+		testutil.FailErr(t, label+" overlay_paths", err)
+		gotOverlays := map[string]bool{}
+		for _, row := range overlays {
+			gotOverlays[row.WorkerId] = true
+		}
+		if len(gotOverlays) != len(want) {
+			t.Fatalf("%s overlay_paths = %v, want %v", label, gotOverlays, want)
+		}
+	}
+
+	checkRecords("root", "sess-root", "", "", false, []string{"w1", "w2"})
+	checkRecords("w1", "sess-w1", "sess-root", byName["w1"].workerID, true, []string{"w1", "v1"})
+	checkRecords("w2", "sess-w2", "sess-root", byName["w2"].workerID, true, []string{"w2", "v2"})
+	checkRecords("v1", "sess-v1", "sess-w1", byName["v1"].workerID, true, []string{"v1"})
+	checkRecords("v2", "sess-v2", "sess-w2", byName["v2"].workerID, true, []string{"v2"})
+
+	// Verify waitWorkerKnown follows the parent->child relation across depths and branches.
+	known := waitWorkerKnown(recStore, stubWaitJobs{})
+	if !known(ctx, "sess-root", "w1") || !known(ctx, "sess-root", "w2") || known(ctx, "sess-root", "v1") || known(ctx, "sess-root", "v2") {
+		t.Fatalf("root waitWorkerKnown violated parent->child scope")
+	}
+	if !known(ctx, "sess-w1", "v1") || known(ctx, "sess-w1", "v2") || known(ctx, "sess-w1", "w2") {
+		t.Fatalf("w1 waitWorkerKnown violated parent->child scope")
+	}
+	if !known(ctx, "sess-w2", "v2") || known(ctx, "sess-w2", "v1") || known(ctx, "sess-w2", "w1") {
+		t.Fatalf("w2 waitWorkerKnown violated parent->child scope")
+	}
+	if known(ctx, "sess-v1", "w1") || known(ctx, "sess-v1", "v2") {
+		t.Fatalf("v1 waitWorkerKnown should know no child workers")
+	}
+}
+
+type stubWaitJobs struct{}
+
+func (stubWaitJobs) Lookup(context.Context, string) (*api.WorkerTask, bool) { return nil, false }

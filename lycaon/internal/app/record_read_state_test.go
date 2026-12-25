@@ -97,11 +97,12 @@ func coordinating(session string) workerrecords.Actor {
 	return workerrecords.Actor{SessionID: session, Role: workerrecords.RoleCoordinator, PrincipalID: session}
 }
 
-// own are the workers that the main chat started.
-func (w *readStateWorld) own() []*readStateWorker {
+// coordinatedBy returns the workers started directly by session.
+func (w *readStateWorld) coordinatedBy(session string) []*readStateWorker {
+	coord := coordinating(session)
 	var out []*readStateWorker
 	for _, worker := range w.workers {
-		if worker.coord == w.coord {
+		if worker.coord == coord {
 			out = append(out, worker)
 		}
 	}
@@ -128,16 +129,17 @@ func (w *readStateWorld) admit(worker *readStateWorker) {
 	testutil.FailErr(w.t, "commit admit", tx.Commit())
 }
 
-// roster is the board's worker list, counted by the store.
+// roster is the board's worker list for sessionID, counted by the store.
 func (w *readStateWorld) roster() appWorkerRosterSource {
-	return appWorkerRosterSource{rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, _ string) ([]api.BoardWorker, error) {
+	return appWorkerRosterSource{rootSession: "sess-coord", records: w.store, namedWorkers: func(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
+		coord := coordinating(sessionID)
 		var out []api.BoardWorker
-		for _, worker := range w.own() {
-			unread, err := w.store.Messages.UnreadCoordinatorCount(ctx, w.coord, worker.id)
+		for _, worker := range w.coordinatedBy(sessionID) {
+			unread, err := w.store.Messages.UnreadCoordinatorCount(ctx, coord, worker.id)
 			if err != nil {
 				return nil, err
 			}
-			waiting, err := w.store.Messages.RepliesWaitingCount(ctx, w.coord, worker.id)
+			waiting, err := w.store.Messages.RepliesWaitingCount(ctx, coord, worker.id)
 			if err != nil {
 				return nil, err
 			}
@@ -286,16 +288,62 @@ func (w *readStateWorld) block(worker *readStateWorker, seq int64) {
 	worker.sent[seq].blocked = true
 }
 
-// check compares the relations with the messages of the main chat's own workers,
-// for that chat and for each of them, which sees itself.
+// checkStoredReads compares every row in worker_message_reads against the
+// model's recorded reads across every worker (including nested ones).
+func (w *readStateWorld) checkStoredReads() {
+	w.t.Helper()
+	rows, err := w.db.QueryContext(w.t.Context(), `SELECT worker_id, seq, reader_session_id, read_at FROM worker_message_reads`)
+	testutil.FailErr(w.t, "read worker_message_reads", err)
+	defer func() { _ = rows.Close() }()
+	got := map[string]string{}
+	for rows.Next() {
+		var wid, reader, readAt string
+		var seq int64
+		testutil.FailErr(w.t, "scan worker_message_reads", rows.Scan(&wid, &seq, &reader, &readAt))
+		got[fmt.Sprintf("%s/%d/%s", wid, seq, reader)] = readAt
+	}
+	testutil.FailErr(w.t, "worker_message_reads", rows.Err())
+
+	want := map[string]string{}
+	for _, worker := range w.workers {
+		for seq, m := range worker.sent {
+			if m.readAt == "" {
+				continue
+			}
+			reader := w.recipient(worker, seq).SessionID
+			want[fmt.Sprintf("%s/%d/%s", worker.id, seq, reader)] = m.readAt
+		}
+	}
+	if len(got) != len(want) {
+		w.t.Fatalf("step %d: worker_message_reads has %d rows, want %d", w.step, len(got), len(want))
+	}
+	for key, wantAt := range want {
+		if gotAt, ok := got[key]; !ok || gotAt != wantAt {
+			w.t.Fatalf("step %d: worker_message_reads[%s] = %q (ok=%v), want %q", w.step, key, gotAt, ok, wantAt)
+		}
+	}
+}
+
+// check compares the relations with every worker's messages, for the root chat
+// and for every worker (each seeing itself beside the workers it coordinates),
+// and checks the exact rows stored in worker_message_reads.
 func (w *readStateWorld) check() {
 	w.t.Helper()
+	w.checkStoredReads()
 	openings := w.openings()
-	deps := coordinationrecords.Deps{SessionID: "sess-coord", RootSessionID: "sess-coord", Workers: w.roster()}
-	w.checkReader("coordinator", deps, w.own(), openings)
-	for _, worker := range w.own() {
-		deps.SessionID, deps.IsWorker, deps.WorkerID = worker.child, true, worker.id
-		w.checkReader(worker.child, deps, []*readStateWorker{worker}, openings)
+	rootDeps := coordinationrecords.Deps{SessionID: "sess-coord", RootSessionID: "sess-coord", Workers: w.roster()}
+	w.checkReader("coordinator", rootDeps, w.coordinatedBy("sess-coord"), openings)
+	for _, worker := range w.workers {
+		deps := coordinationrecords.Deps{
+			SessionID:       worker.child,
+			ParentSessionID: worker.coord.SessionID,
+			RootSessionID:   "sess-coord",
+			IsWorker:        true,
+			WorkerID:        worker.id,
+			Workers:         w.roster(),
+		}
+		visible := append([]*readStateWorker{worker}, w.coordinatedBy(worker.child)...)
+		w.checkReader(worker.child, deps, visible, openings)
 	}
 }
 
@@ -319,7 +367,8 @@ func (w *readStateWorld) checkReader(reader string, deps coordinationrecords.Dep
 			if !ok {
 				w.t.Fatalf("step %d %s: no row for %s", w.step, reader, key)
 			}
-			outstanding := m.state() == "unread" && m.toCoordinator != deps.IsWorker
+			isSelf := deps.IsWorker && worker.id == deps.WorkerID
+			outstanding := m.state() == "unread" && m.toCoordinator != isSelf
 			if outstanding {
 				unread[worker.id]++
 			}

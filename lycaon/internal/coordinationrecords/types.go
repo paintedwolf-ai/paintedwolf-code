@@ -147,10 +147,10 @@ type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
-	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
+	WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
 	// MessageStates returns each of a worker's messages' standing with its
 	// recipient, keyed by sequence.
-	MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error)
+	MessageStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[int64]workerrecords.MessageState, error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
@@ -173,9 +173,10 @@ type SecretListSource interface {
 // Deps holds the host services that back coordination, catalog, cost, and
 // secret relations for one invocation.
 type Deps struct {
-	SessionID      string
-	RootSessionID  string
-	ProjectID      string
+	SessionID       string
+	ParentSessionID string
+	RootSessionID   string
+	ProjectID       string
 	ChatSessionID  string
 	ActiveRootPath string
 	IsWorker       bool
@@ -250,6 +251,30 @@ func (d Deps) effectiveRootSession() string {
 		return s
 	}
 	return strings.TrimSpace(d.SessionID)
+}
+
+func (d Deps) readerSession() string {
+	if s := strings.TrimSpace(d.SessionID); s != "" {
+		return s
+	}
+	return d.effectiveRootSession()
+}
+
+func (d Deps) selfParentSession() string {
+	if s := strings.TrimSpace(d.ParentSessionID); s != "" {
+		return s
+	}
+	return d.effectiveRootSession()
+}
+
+func (d Deps) selfActor() workerrecords.Actor {
+	id := d.readerSession()
+	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleWorker, PrincipalID: id}
+}
+
+func (d Deps) coordinatorActor() workerrecords.Actor {
+	id := d.readerSession()
+	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleCoordinator, PrincipalID: id}
 }
 
 func strPtr(s string) *string {

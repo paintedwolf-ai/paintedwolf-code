@@ -82,11 +82,10 @@ func (s appWorkerRosterSource) WorkerRecords(ctx context.Context, sessionID stri
 	})
 }
 
-func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
-	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
 		return nil, nil, nil
 	}
-	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
 	if err != nil {
 		return nil, nil, err
@@ -104,11 +103,10 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 }
 
-func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
-	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+func (s appWorkerRosterSource) MessageStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[int64]workerrecords.MessageState, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || strings.TrimSpace(actor.SessionID) == "" {
 		return nil, nil
 	}
-	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
 	return s.records.Messages.MessageStates(ctx, actor, workerID)
 }
 
@@ -187,7 +185,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	}
 
 	var authorizedHandles map[string]bool
-	if s.isWorker {
+	if s.isWorker && sessionID != strings.TrimSpace(s.childSessionID) {
 		workerActor := actor
 		if s.childSessionID != "" {
 			workerActor = workerrecords.Actor{

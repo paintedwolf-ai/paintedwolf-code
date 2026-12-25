@@ -151,6 +151,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 
 	deps := coordinationrecords.Deps{
 		SessionID:         tctx.Identity.SessionID,
+		ParentSessionID:   strings.TrimSpace(tctx.Identity.ParentSessionID),
 		RootSessionID:     rootSession,
 		ProjectID:         tctx.Identity.ProjectID,
 		ChatSessionID:     tctx.ChatSessionID(),

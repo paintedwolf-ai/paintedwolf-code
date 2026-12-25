@@ -55,9 +55,30 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		// Fail closed: missing worker identity never broadens overlay reach.
 		return nil, nil
 	}
-	entries, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, err
+	type overlayBatch struct {
+		entries        []OverlayPathEntry
+		onlySelfWorker bool
+	}
+	var batches []overlayBatch
+	if d.IsWorker {
+		selfEntries, err := d.Overlays.OverlayPaths(ctx, d.selfParentSession())
+		if err != nil {
+			return nil, err
+		}
+		batches = append(batches, overlayBatch{entries: selfEntries, onlySelfWorker: true})
+		if readerSess := d.readerSession(); readerSess != "" && readerSess != d.selfParentSession() {
+			ownEntries, err := d.Overlays.OverlayPaths(ctx, readerSess)
+			if err != nil {
+				return nil, err
+			}
+			batches = append(batches, overlayBatch{entries: ownEntries})
+		}
+	} else {
+		entries, err := d.Overlays.OverlayPaths(ctx, d.readerSession())
+		if err != nil {
+			return nil, err
+		}
+		batches = append(batches, overlayBatch{entries: entries})
 	}
 	filterOverlay, _ := req.Equal["overlay_id"].(string)
 	filterWorker, _ := req.Equal["worker_id"].(string)
@@ -66,47 +87,49 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 
-	for _, e := range entries {
-		overlayID := strings.TrimSpace(e.OverlayID)
-		workerID := strings.TrimSpace(e.WorkerID)
-		rootID := strings.TrimSpace(e.RootID)
-		p := cleanOverlayPath(e.Path)
-		if overlayID == "" || workerID == "" || p == "" {
-			continue
+	for _, batch := range batches {
+		for _, e := range batch.entries {
+			overlayID := strings.TrimSpace(e.OverlayID)
+			workerID := strings.TrimSpace(e.WorkerID)
+			rootID := strings.TrimSpace(e.RootID)
+			p := cleanOverlayPath(e.Path)
+			if overlayID == "" || workerID == "" || p == "" {
+				continue
+			}
+			if filterOverlay != "" && overlayID != filterOverlay {
+				continue
+			}
+			if filterWorker != "" && workerID != filterWorker {
+				continue
+			}
+			if filterRoot != "" && rootID != filterRoot {
+				continue
+			}
+			if batch.onlySelfWorker && workerID != d.WorkerID {
+				continue
+			}
+			if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
+				continue
+			}
+			k := key{overlayID: overlayID, rootID: rootID, path: p}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			changeKind := strings.TrimSpace(e.ChangeKind)
+			if changeKind == "" {
+				changeKind = "unknown"
+			}
+			out = append(out, recordrelations.OverlayPathsRow{
+				OverlayId:    overlayID,
+				WorkerId:     workerID,
+				RootId:       rootID,
+				Path:         p,
+				ChangeKind:   changeKind,
+				Complete:     boolInt64(e.Complete),
+				RowUntrusted: true,
+			})
 		}
-		if filterOverlay != "" && overlayID != filterOverlay {
-			continue
-		}
-		if filterWorker != "" && workerID != filterWorker {
-			continue
-		}
-		if filterRoot != "" && rootID != filterRoot {
-			continue
-		}
-		if d.IsWorker && workerID != d.WorkerID {
-			continue
-		}
-		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
-			continue
-		}
-		k := key{overlayID: overlayID, rootID: rootID, path: p}
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		changeKind := strings.TrimSpace(e.ChangeKind)
-		if changeKind == "" {
-			changeKind = "unknown"
-		}
-		out = append(out, recordrelations.OverlayPathsRow{
-			OverlayId:    overlayID,
-			WorkerId:     workerID,
-			RootId:       rootID,
-			Path:         p,
-			ChangeKind:   changeKind,
-			Complete:     boolInt64(e.Complete),
-			RowUntrusted: true,
-		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].OverlayId != out[j].OverlayId {
