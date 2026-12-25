@@ -97,22 +97,23 @@ type viewState struct {
 	primaryRoot     string
 	mounts          map[string]*rootMount
 	denySourcePaths []string
-	// repositoryFolders are adapter.RepositoryFolders of the view's project.
-	repositoryFolders []string
-	quiesceHook       func(ctx context.Context, viewID string) error
-	flushHook         func(ctx context.Context, viewID string) error
-	privateGitMgr     *privategit.Manager
-	dirtyMu           sync.Mutex
-	dirtyPaths        map[string]map[string]struct{}
-	lastFilesSynced   int
-	lastDirsSynced    int
-	accessCount       atomic.Int64
-	releasing         atomic.Bool
-	coreReleased      atomic.Bool
-	runtimeCleaned    atomic.Bool
+	quiesceHook     func(ctx context.Context, viewID string) error
+	flushHook       func(ctx context.Context, viewID string) error
+	privateGitMgr   *privategit.Manager
+	dirtyMu         sync.Mutex
+	dirtyPaths      map[string]map[string]struct{}
+	lastFilesSynced int
+	lastDirsSynced  int
+	accessCount     atomic.Int64
+	releasing       atomic.Bool
+	coreReleased    atomic.Bool
+	runtimeCleaned  atomic.Bool
 }
 
-var _ adapter.Adapter = (*Adapter)(nil)
+var (
+	_ adapter.Adapter         = (*Adapter)(nil)
+	_ adapter.MountSupervisor = (*Adapter)(nil)
+)
 
 // Adapter implements adapter.Adapter for Linux engine-served FUSE3 worker mounts.
 type Adapter struct {

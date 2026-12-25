@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
@@ -48,7 +49,11 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 		if err := reattachMaterializedRepos(ctx, services, branchRoot, gitView, granted); err != nil {
 			return err
 		}
-		if err := adoptGitView(ctx, services, gitView, core, nil, gitView.Repos); err != nil {
+		if err := services.privateGit.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
+			ViewID: gitView.ViewID, WorkerID: gitView.WorkerID, RootID: gitView.RootID, CoreViewID: gitView.CoreViewID,
+			BranchDir: gitView.BranchDir, TrunkDir: gitView.TrunkDir, WorktreeDir: gitView.WorktreeDir,
+			Core: core, Installed: gitView.Repos,
+		}); err != nil {
 			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 		}
 	}

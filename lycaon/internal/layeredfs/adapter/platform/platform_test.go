@@ -131,18 +131,13 @@ func mountedHostView(t *testing.T, trunk string, mgr *privategit.Manager) (*adap
 	selector := platform.NewSelector(platform.Config{Confinement: availableConfinement{}})
 	chosen, _ := overBudgetChoice(t, selector, filepath.Join(tmp, "probe"), trunk)
 	view, err := chosen.Prepare(t.Context(), adapter.PrepareRequest{
-		ViewID: "view-starters", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
+		ViewID: "view-starters", WorkerID: "worker-starters", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
 		GitInterceptor: mgr,
 		QuiesceHook:    func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 	})
 	testutil.FailErr(t, "Prepare", err)
 	t.Cleanup(func() { _, _ = chosen.Release(context.Background(), view.ViewID) })
-	supervisor, ok := chosen.(adapter.MountSupervisor)
-	if !ok {
-		t.Fatalf("mounted adapter %s has no supervision", chosen.ID())
-	}
-	testutil.FailErr(t, "BindPrivateGit", supervisor.BindPrivateGit(view.ViewID, "worker-starters", mgr))
 	return view, chosen
 }
 
@@ -304,7 +299,8 @@ func TestARepositoryBorrowsFromAnotherRootOfItsProject(t *testing.T) {
 			gittest.InitCommit(t, lender, "lent commit")
 			gittest.Run(t, base, "clone", "-q", "--shared", lender, borrower)
 			req := adapter.PrepareRequest{
-				ViewID: "view-borrower", BackingDir: filepath.Join(base, "backing"), RuntimeDir: filepath.Join(base, "runtime"),
+				ViewID: "view-borrower", WorkerID: "job-borrower", BackingDir: filepath.Join(base, "backing"), RuntimeDir: filepath.Join(base, "runtime"),
+				BranchDir:      filepath.Join(base, "branch"),
 				TargetRootDirs: map[string]string{"p": filepath.Join(base, "branch", "p"), "s": filepath.Join(base, "branch", "s")},
 				Grants: []adapter.RootGrant{
 					{RootID: "p", Label: "p", SourcePath: borrower, IsPrimary: true},
@@ -322,7 +318,6 @@ func TestARepositoryBorrowsFromAnotherRootOfItsProject(t *testing.T) {
 				req.QuiesceHook = func(context.Context, string) error { return nil }
 				req.FlushClientHook = func(context.Context, string) error { return nil }
 				prepareOn(t, chosen, req)
-				testutil.FailErr(t, "BindPrivateGit", chosen.(adapter.MountSupervisor).BindPrivateGit(req.ViewID, "job-borrower", mgr))
 				_, done, managed, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, folder, "job-borrower")
 				if err != nil || !managed {
 					t.Fatalf("a repository that borrows from another root: managed=%v err=%v", managed, err)
@@ -368,13 +363,12 @@ func TestEverySelectedRootHasItsOwnPrivateRepository(t *testing.T) {
 	selector := platform.NewSelector(platform.Config{Confinement: availableConfinement{}})
 	chosen, _ := overBudgetChoice(t, selector, filepath.Join(base, "probe"), grants[0].SourcePath)
 	view, err := chosen.Prepare(t.Context(), adapter.PrepareRequest{
-		ViewID: "view-roots", BackingDir: filepath.Join(base, "backing"), RuntimeDir: filepath.Join(base, "runtime"),
-		GitInterceptor: mgr, TargetRootDirs: targets, Grants: grants,
+		ViewID: "view-roots", WorkerID: "job-roots", BackingDir: filepath.Join(base, "backing"), RuntimeDir: filepath.Join(base, "runtime"),
+		GitInterceptor: mgr, BranchDir: filepath.Join(base, "branch"), TargetRootDirs: targets, Grants: grants,
 		QuiesceHook: func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
 	})
 	testutil.FailErr(t, "Prepare", err)
 	t.Cleanup(func() { _, _ = chosen.Release(context.Background(), view.ViewID) })
-	testutil.FailErr(t, "BindPrivateGit", chosen.(adapter.MountSupervisor).BindPrivateGit(view.ViewID, "job-roots", mgr))
 
 	secondary, finish, managed, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, targets["s"], "job-roots")
 	testutil.FailErr(t, "prepare the secondary root", err)

@@ -226,9 +226,13 @@ type FileCloner func(src, dst string) (bool, error)
 
 // PrepareRequest configures preparation of a single worker workspace view.
 type PrepareRequest struct {
-	ViewID          string
-	RuntimeDir      string
-	BackingDir      string
+	ViewID string
+	// WorkerID is the name the worker's Git is found by; empty means ViewID.
+	WorkerID   string
+	RuntimeDir string
+	BackingDir string
+	// BranchDir is the worker's folder, which holds every one of TargetRootDirs.
+	BranchDir       string
 	TargetRootDirs  map[string]string
 	Grants          []RootGrant
 	Selection       WorkspaceSelection
@@ -366,11 +370,9 @@ func (e *AdapterError) Error() string {
 
 func (e *AdapterError) Unwrap() error { return e.Cause }
 
-// MountSupervisor is the live custody a mounted adapter holds over its views. Git bound through it
-// is revoked when the serving process dies or the view is released.
+// MountSupervisor is the live custody a mounted adapter holds over its views.
 type MountSupervisor interface {
 	IsViewActive(viewID string) bool
-	BindPrivateGit(viewID, workerID string, mgr *privategit.Manager) error
 }
 
 // Adapter defines the platform-neutral workspace adapter contract.

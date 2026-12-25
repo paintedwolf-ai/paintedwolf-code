@@ -62,15 +62,13 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 
 	const parentWorkerID = "worker-nfs-parent"
 	const parentViewID = "view-nfs-parent-1"
-	prepParent, err := adp.Prepare(t.Context(), host.prepareRequest(baseDir, trunkDir, parentViewID, gitMgr))
+	parentReq := host.prepareRequest(baseDir, trunkDir, parentViewID, gitMgr)
+	parentReq.WorkerID = parentWorkerID
+	prepParent, err := adp.Prepare(t.Context(), parentReq)
 	if err != nil {
 		t.Fatalf("adp.Prepare parent: %v", err)
 	}
 	parentConnections := views.track(t, prepParent)
-
-	if err := adp.BindPrivateGit(parentViewID, parentWorkerID, gitMgr); err != nil {
-		t.Fatalf("BindPrivateGit: %v", err)
-	}
 
 	// 1. Mutate files and commit over the live mount, then publish Checkpoint A.
 	mountPath := prepParent.PrimaryWorkPath
@@ -160,6 +158,11 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 		t.Fatalf("RecoverWorkerView over the mounted adapter: %v", err)
 	}
 	recConnections := views.track(t, recRes.PreparedView)
+	recDir, finishRec, managed, err := privategit.PrepareViewGitOperation(t.Context(), recRes.PreparedView.PrimaryWorkPath, parentWorkerID)
+	if err != nil || !managed || recDir != recRes.PreparedView.PrimaryWorkPath {
+		t.Fatalf("the recovered worker's Git: dir=%q managed=%t err=%v", recDir, managed, err)
+	}
+	testutil.FailErr(t, "finish the recovered worker's Git", finishRec())
 
 	childConnections := verifyRecoveredMountAndStackedChild(t, baseDir, trunkDir, cpStore, gitMgr, host, views, coord, recRes, headOIDA)
 	views.requireAbsent(t, childConnections)

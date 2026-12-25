@@ -149,25 +149,24 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		TaskPathHints:   append([]string(nil), req.TaskPathHints...),
 	}
 
+	gitMgr, _ := req.GitInterceptor.(*privategit.Manager)
 	st := &viewState{
-		view:              prepView,
-		core:              core,
-		primaryRoot:       primaryRoot,
-		mounts:            mounts,
-		denySourcePaths:   denyPaths,
-		repositoryFolders: adapter.RepositoryFolders(req.Grants),
-		quiesceHook:       req.QuiesceHook,
-		flushHook:         req.FlushClientHook,
+		view:            prepView,
+		core:            core,
+		primaryRoot:     primaryRoot,
+		mounts:          mounts,
+		denySourcePaths: denyPaths,
+		privateGitMgr:   gitMgr,
+		quiesceHook:     req.QuiesceHook,
+		flushHook:       req.FlushClientHook,
 	}
 	a.mu.Lock()
 	a.views[req.ViewID] = st
 	a.mu.Unlock()
 
-	if mgr, ok := req.GitInterceptor.(*privategit.Manager); ok && mgr != nil {
-		if bErr := a.BindPrivateGit(req.ViewID, req.ViewID, mgr); bErr != nil {
-			_, _ = a.Release(context.Background(), req.ViewID)
-			return nil, bErr
-		}
+	if err := a.bindGit(req, st); err != nil {
+		_, _ = a.Release(context.Background(), req.ViewID)
+		return nil, err
 	}
 	return prepView, nil
 }

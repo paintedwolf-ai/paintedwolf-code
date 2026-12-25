@@ -121,6 +121,8 @@ type MountedViewBinding struct {
 	RootID     string
 	TrunkDir   string
 	MountPath  string
+	// BranchDir is the worker's folder, where its tools ask for the view; empty on a non-primary root.
+	BranchDir string
 	// Mounted is the binding adapter's declared preparation: true only for an adapter that mounts
 	// the workspace, never for one that copies it.
 	Mounted      bool
@@ -175,6 +177,8 @@ type MaterializedRepoAt struct {
 type MaterializedViewBinding struct {
 	// CoreViewID names the view whose Core this one shares, for a secondary root of one worker.
 	CoreViewID string
+	// BranchDir is the worker's folder, where its tools ask for the view; empty on a non-primary root.
+	BranchDir string
 	// Installed are repositories already in the worktree, from an earlier process's adoption.
 	Installed   []MaterializedRepoAt
 	ViewID      string

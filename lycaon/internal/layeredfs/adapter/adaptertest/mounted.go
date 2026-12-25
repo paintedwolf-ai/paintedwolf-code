@@ -32,11 +32,10 @@ type Mounted struct {
 }
 
 type mountedView struct {
-	view              *adapter.PreparedView
-	deny              []string
-	repositoryFolders []string
-	quiesce, flush    func(context.Context, string) error
-	access            atomic.Int64
+	view           *adapter.PreparedView
+	deny           []string
+	quiesce, flush func(context.Context, string) error
+	access         atomic.Int64
 }
 
 func NewMounted(cfg MountedConfig) *Mounted {

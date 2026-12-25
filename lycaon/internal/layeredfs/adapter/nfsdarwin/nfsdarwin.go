@@ -108,20 +108,18 @@ type viewState struct {
 	primaryRoot     string
 	mounts          map[string]*rootMount
 	denySourcePaths []string
-	// repositoryFolders are adapter.RepositoryFolders of the view's project.
-	repositoryFolders []string
-	quiesceHook       func(ctx context.Context, viewID string) error
-	flushHook         func(ctx context.Context, viewID string) error
-	privateGitMgr     *privategit.Manager
-	dirtyMu           sync.Mutex
-	dirtyRelPaths     map[string]map[string]struct{}
-	lastFilesSynced   atomic.Int64
-	lastDirsSynced    atomic.Int64
-	accessCount       atomic.Int64
-	releasing         atomic.Bool
-	releaseMu         sync.Mutex
-	coreReleased      atomic.Bool
-	runtimeCleaned    atomic.Bool
+	quiesceHook     func(ctx context.Context, viewID string) error
+	flushHook       func(ctx context.Context, viewID string) error
+	privateGitMgr   *privategit.Manager
+	dirtyMu         sync.Mutex
+	dirtyRelPaths   map[string]map[string]struct{}
+	lastFilesSynced atomic.Int64
+	lastDirsSynced  atomic.Int64
+	accessCount     atomic.Int64
+	releasing       atomic.Bool
+	releaseMu       sync.Mutex
+	coreReleased    atomic.Bool
+	runtimeCleaned  atomic.Bool
 }
 
 // Adapter implements adapter.Adapter for macOS built-in NFSv3 loopback worker mounts.
