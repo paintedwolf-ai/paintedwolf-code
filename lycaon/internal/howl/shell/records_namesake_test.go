@@ -1,0 +1,147 @@
+package shell
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+const attachRecords = "ATTACH 'records.db' AS records; "
+
+// Names of records relations stay free in root and TEMP databases. What such a
+// table may do depends on what it holds, not on what it is called.
+func TestATableNamedLikeARecordRelationIsTheUsersOwn(t *testing.T) {
+	for _, c := range []struct{ name, create, table, sql, want string }{
+		{"saved", "CREATE TABLE messages(id INT, body TEXT)", "messages", "SELECT body FROM messages ORDER BY id", "one\nchanged\n"},
+		{"saved, qualified", "CREATE TABLE messages(id INT, body TEXT)", "main.messages", "SELECT body FROM main.messages ORDER BY id", "one\nchanged\n"},
+		{"temp", "CREATE TEMP TABLE messages(id INT, body TEXT)", "messages", "SELECT body FROM temp.messages ORDER BY id", "one\nchanged\n"},
+		{"unread columns", "CREATE TABLE messages(id INT, body TEXT)", "messages", "SELECT count(*) FROM messages", "2\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
+			_, out, err := runSQL(t, b, nil, "own", "root.db", attachRecords+c.create+
+				"; INSERT INTO "+c.table+" VALUES(1,'one'),(2,'two')"+
+				"; UPDATE "+c.table+" SET body='changed' WHERE id=2"+
+				"; CREATE TABLE notes AS SELECT body FROM "+c.table+
+				"; "+c.sql+"; DROP TABLE "+c.table+"; SELECT count(*) FROM notes")
+			if err != nil || out != c.want+"2\n" {
+				t.Fatalf("own table: out=%q err=%v, want %q", out, err, c.want+"2\n")
+			}
+		})
+	}
+}
+
+func TestATableNamedLikeARecordRelationDoesNotHideACopy(t *testing.T) {
+	for name, sql := range map[string]string{
+		"relation beside a saved table": "CREATE TABLE messages(body); INSERT INTO messages SELECT body FROM records.messages",
+		"copy held in a TEMP table":     "CREATE TEMP TABLE messages AS SELECT body FROM records.messages; CREATE TABLE notes AS SELECT body FROM messages",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
+			if _, _, err := runSQL(t, b, nil, "copy", "root.db", attachRecords+sql); Kind(err) != RecordsCopyRefused {
+				t.Fatalf("kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+			}
+		})
+	}
+}
+
+func TestReachOfATableNamedLikeARecordRelation(t *testing.T) {
+	b := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
+	b.reach = &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}, CommandExecution: true}
+	for _, sql := range []string{"SELECT count(*) FROM messages", "SELECT body FROM messages", "PRAGMA table_info(messages)"} {
+		if _, out, err := runSQL(t, b, nil, "withheld", "root.db", attachRecords+sql); Kind(err) != RecordsNotAvailable {
+			t.Errorf("%s: out=%q err=%v, want %q", sql, out, err, RecordsNotAvailable)
+		}
+	}
+	_, _, err := runSQL(t, b, nil, "create", "root.db", "CREATE TABLE messages(body TEXT); INSERT INTO messages VALUES('own')")
+	testutil.FailErr(t, "create own table", err)
+	for _, sql := range []string{"SELECT body FROM messages", "SELECT body FROM main.messages"} {
+		if _, out, err := runSQL(t, b, nil, "own", "root.db", attachRecords+sql); err != nil || out != "own\n" {
+			t.Errorf("%s: out=%q err=%v, want the reader's own row", sql, out, err)
+		}
+	}
+	if _, _, err := runSQL(t, b, nil, "relation", "root.db", attachRecords+"SELECT body FROM records.messages"); Kind(err) != RecordsNotAvailable {
+		t.Errorf("records.messages: %v, want %q", err, RecordsNotAvailable)
+	}
+}
+
+// peerBroker offers a second folder's database beside the fixture's own.
+type peerBroker struct{ own, peer *copyFixtureBroker }
+
+func (b peerBroker) Open(ctx context.Context, operand string, readonly bool) (*Lease, error) {
+	if operand == "peer.db" {
+		return b.peer.Open(ctx, "root.db", readonly)
+	}
+	return b.own.Open(ctx, operand, readonly)
+}
+
+func (b peerBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+// An unqualified name means the first database that holds it, in the order
+// SQLite looks: a table of an attached folder comes before a relation attached
+// after it, and behind one attached before.
+func TestATableOfAnAttachedFolderNamedLikeARecordRelation(t *testing.T) {
+	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders()), newCopyFixtureBroker(t, "root-B", "rec-actor-1", copyTestReaders())}
+	_, _, err := runSQL(t, b.peer, nil, "create", "root.db", "CREATE TABLE messages(body TEXT); INSERT INTO messages VALUES('own'),('own')")
+	testutil.FailErr(t, "create the folder's own table", err)
+	const attachPeer, copyCount = "ATTACH 'peer.db' AS peer; ", "CREATE TABLE notes AS SELECT count(*) AS n FROM messages; SELECT n FROM notes"
+	if _, out, err := runSQL(t, b, nil, "own", "root.db", attachPeer+attachRecords+copyCount); err != nil || out != "2\n" {
+		t.Errorf("folder first: out=%q err=%v, want the folder's two rows", out, err)
+	}
+	if _, _, err := runSQL(t, b, nil, "relation", "root.db", attachRecords+attachPeer+"CREATE TABLE copied AS SELECT count(*) AS n FROM messages"); Kind(err) != RecordsCopyRefused {
+		t.Errorf("records first: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
+	}
+}
+
+// A statement that earns no credit names the folder whose database served the
+// relation: the named one, or the first in SQLite's order that serves it. It makes
+// no difference whether the statement reads a column.
+func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
+	readers := copyTestReaders()
+	readers.SourceChanges = func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go"}}, nil, nil
+	}
+	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec", readers), newCopyFixtureBroker(t, "root-B", "rec", readers)}
+	for _, folder := range []*copyFixtureBroker{b.own, b.peer} {
+		_, _, err := runSQL(t, folder, nil, "create", "root.db", "CREATE TABLE notes(n)")
+		testutil.FailErr(t, "create "+folder.rootID, err)
+	}
+	// SQLite connects a stored database's relation on its first use, so whether
+	// both folders serve it depends on the statements before.
+	const attachPeer = "ATTACH 'peer.db' AS peer; "
+	const bothUsed = attachPeer + "SELECT count(*) FROM main.source_changes; SELECT count(*) FROM peer.source_changes; "
+	for _, c := range []struct{ name, first, attach, table, column, want string }{
+		{"one folder", "root.db", "", "source_changes", "path", "root-A"},
+		{"one folder, named", "root.db", "", "main.source_changes", "path", "root-A"},
+		{"both serve it", "root.db", attachPeer, "source_changes", "path", "root-A"},
+		{"both serve it, first named", "root.db", attachPeer, "main.source_changes", "path", "root-A"},
+		{"both serve it, second named", "root.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"both used before", "root.db", bothUsed, "source_changes", "path", "root-A"},
+		{"both used before, first named", "root.db", bothUsed, "main.source_changes", "path", "root-A"},
+		{"both used before, second named", "root.db", bothUsed, "peer.source_changes", "path", "root-B"},
+		{"the first serves it", "root.db", attachRecords, "source_changes", "path", "root-A"},
+		{"the second serves it", "records.db", attachPeer, "source_changes", "path", "root-B"},
+		{"the second serves it, named", "records.db", attachPeer, "peer.source_changes", "path", "root-B"},
+		{"records, second", "root.db", attachRecords, "messages", "body", "rec"},
+		{"records, second, named", "root.db", attachRecords, "records.messages", "body", "rec"},
+		{"records, between two folders", "root.db", attachRecords + attachPeer, "messages", "body", "rec"},
+		{"records, first", "records.db", attachPeer, "messages", "body", "rec"},
+		{"the user's own TEMP table", "records.db", "CREATE TEMP TABLE messages(body); ", "messages", "body", ""},
+		{"the user's own TEMP table beside a folder", "root.db", attachRecords + "CREATE TEMP TABLE messages(body); ", "messages", "body", ""},
+	} {
+		for _, read := range []string{"count(*)", "count(" + c.column + ")"} {
+			res, _, err := runSQL(t, b, nil, c.name+read, c.first, c.attach+"SELECT "+read+" FROM "+c.table)
+			testutil.FailErr(t, c.name, err)
+			var got []string
+			for _, uncredited := range res.UncreditedRecordReads[strings.Count(c.attach, "SELECT"):] {
+				got = append(got, uncredited.Root)
+			}
+			if strings.Join(got, ",") != c.want || (c.want != "") != (len(got) == 1) {
+				t.Errorf("%s, %s: folders %q, want %q", c.name, read, got, c.want)
+			}
+		}
+	}
+}

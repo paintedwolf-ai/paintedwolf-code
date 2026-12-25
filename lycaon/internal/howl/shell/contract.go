@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -23,6 +26,9 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
+	// CopyState optionally shares host-invocation copy-refusal and untrusted
+	// state across multiple connections or readers in one invocation.
+	CopyState *CopyState
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -38,13 +44,21 @@ type Broker interface {
 // session, scope and attachment incarnation. Authorize checks historical
 // dependencies by opaque ID, including peers absent from the SQL connection.
 type Lease struct {
-	RootID   string
-	Path     string
-	Source   relation.Source
+	RootID string
+	Path   string
+	Source relation.Source
+	// RecordReaders binds the record relations this root serves. Nil binds none.
+	RecordReaders *recordrelations.Readers
+	// Reach pins per-relation reach, execution-capability and topology rules
+	// for this lease. Nil means unrestricted.
+	Reach    *recordrelations.Reach
 	ReadOnly bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
 	New, Memory bool
+	// Records marks the reserved records entry. It has no source and no
+	// storage: New, Memory and ReadOnly are always set with it.
+	Records bool
 	// Acquire reserves a writer slot and rollback journal until settlement.
 	Acquire func(context.Context) (release func(), err error)
 	// Publish checks the projected database bytes under a session-wide
@@ -60,6 +74,10 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
+	// Untrusted is true when any cursor fetched a row with its untrusted flag
+	// set while an untrusted column of that relation was in the statement's
+	// read set.
+	Untrusted bool
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
@@ -74,6 +92,33 @@ type Result struct {
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
+	// Coverage holds typed incompleteness entries reported by record readers.
+	Coverage []recordrelations.CoverageEntry
+	// CoverageTable names the table a later statement of the invocation can read
+	// Coverage from, or is empty when no records database is attached.
+	CoverageTable         string
+	UncreditedRecordReads []UncreditedRecordRead
+	// RecordPins lists the records whose rows were written to stdout.
+	RecordPins []RecordPin
+}
+
+// RecordPin names one delivered record and the key of the root whose database
+// served it.
+type RecordPin struct {
+	Source toolcontract.SourcePin
+	Root   string
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and the typed reason why. Root is the key of the root whose
+// database served it, or empty when several did.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	Root         string
+
+	servedBy string
 }
 
 // StatementResult holds one completed statement's typed identity, status,
@@ -91,6 +136,18 @@ type StatementResult struct {
 // of relations that a path LIKE 'dir/%' statement analyzes for dir alone.
 func (r Result) PrefixNarrows() bool {
 	return r.LimitedFiles > 0 && !r.LimitedUnscoped
+}
+
+// CoverageGaps lists each relation and reason of Coverage once, in order.
+func (r Result) CoverageGaps() []recordrelations.CoverageEntry {
+	var gaps []recordrelations.CoverageEntry
+	for _, entry := range r.Coverage {
+		gap := recordrelations.CoverageEntry{Relation: entry.Relation, Reason: entry.Reason}
+		if !slices.Contains(gaps, gap) {
+			gaps = append(gaps, gap)
+		}
+	}
+	return gaps
 }
 
 // Partial describes delivery completeness independently of exit status. A

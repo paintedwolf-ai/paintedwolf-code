@@ -75,6 +75,21 @@ func TestDatabaseLimitedFilesWarnsOnACompletedCommand(t *testing.T) {
 	}
 }
 
+func TestLostVersionWarnsAfterAFailedProgram(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-lost-version"}
+	const output = `{"exit_code":1}`
+	const versionPath = "@output/versions/v-old/app/src/a.go"
+	raised := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithLostVersion(&guidance.LostVersion{Path: "src/a.go", VersionPath: versionPath})
+	for _, tool := range []string{"python", "command"} {
+		out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, tool, map[string]any{}, output, 1, raised)
+		details := facts.FeedbackFor(policycode.VersionFileNotRetained).Details
+		if out == output || details["version_path"] != versionPath || details["version_not_retained"] != true {
+			t.Fatalf("%s: facts = %+v, out = %q", tool, facts, out)
+		}
+	}
+}
+
 func outsidePathSample(p string) pythonruntime.OutsidePathSample {
 	return pythonruntime.OutsidePathSample{Path: p, PathID: sha256.Sum256([]byte(p))}
 }

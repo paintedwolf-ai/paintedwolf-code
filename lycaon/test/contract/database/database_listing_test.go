@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -107,8 +108,8 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		}
 	}
 	dir := filepath.VolumeName(f.ScratchDir) + filepath.FromSlash("/@db/")
-	check(direct, "list_dir", "peer.db\nroot.db\n")
-	check(glob, "list_dir", dir+"peer.db\n"+dir+"root.db\n")
+	check(direct, "list_dir", "peer.db\nrecords.db\nroot.db\n")
+	check(glob, "list_dir", dir+"peer.db\n"+dir+"records.db\n"+dir+"root.db\n")
 	check(`stat -c '%s' "$db/root.db"`, "stat", "0\n")
 	reg.Roots[1].Visible = false
 	for _, script := range []string{direct, glob} {
@@ -125,7 +126,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)
 			}
 		} else {
-			requireDatabasePathRefusal(t, script, raw, err, policycode.ToolOwnerFailed.String())
+			programtest.RequirePathRefusal(t, script, raw, err, policycode.ToolOwnerFailed.String())
 		}
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
@@ -134,8 +135,8 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	}
 	frame, err = d.Capture(ctx, reg, reg.Scope)
 	testutil.FailErr(t, "renew after revocation", err)
-	check(direct, "list_dir", "root.db\n")
-	check(glob, "list_dir", dir+"root.db\n")
+	check(direct, "list_dir", "records.db\nroot.db\n")
+	check(glob, "list_dir", dir+"records.db\n"+dir+"root.db\n")
 	outside := t.TempDir()
 	testutil.FailErr(t, "outside marker", os.WriteFile(filepath.Join(outside, "not-visible"), nil, 0600))
 	raw, err := f.Call(t, ctx, direct+" '"+outside+"'")
@@ -213,8 +214,8 @@ func TestDatabaseListingNamesake(t *testing.T) {
 		physical     bool
 	}{
 		{`ls "$db"`, "db.db\nmarker\n", true},
-		{`ls "$db_2"`, "db.db\n", false},
-		{`ls @db_2`, "db.db\n", false},
+		{`ls "$db_2"`, "db.db\nrecords.db\n", false},
+		{`ls @db_2`, "db.db\nrecords.db\n", false},
 	} {
 		got := callComposedProgram(t, f, probe.script)
 		if got.Status != 0 || got.Stdout != probe.want {
@@ -236,7 +237,7 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	}
 	for _, script := range []string{`ls "$db_2/hidden.db"`, `ls "$db_2/../db.db"`, `ls @db_2/./db.db`} {
 		raw, err := f.Call(t, ctx, script)
-		requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+		programtest.RequirePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
 		}
@@ -246,19 +247,6 @@ func TestDatabaseListingNamesake(t *testing.T) {
 			}
 		}
 	}
-}
-
-// A failed dispatch or a shell syntax error cannot prove confinement.
-// Require a terminal command receipt and record where execution stopped.
-func requireDatabasePathRefusal(t *testing.T, script, raw string, err error, expected string) {
-	t.Helper()
-	testutil.FailErr(t, "settle protected operand", err)
-	var out command.ProgramOutcome
-	testutil.FailErr(t, "decode protected operand", json.Unmarshal([]byte(raw), &out))
-	if out.ProgramID == "" || out.Status == 0 || expected != out.StopCode || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
-		t.Errorf("protected operand %s wanted %s, received status=%d stop=%s completed=%d uncertain=%d gaps=%d", script, expected, out.Status, out.StopCode, out.CompletedEffects, out.UncertainEffects, out.NativeGaps)
-	}
-	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
 }
 
 // Verify the policy decision (in the caller) and the
@@ -334,40 +322,45 @@ func TestDatabasePathReview(t *testing.T) {
 			}
 		}
 		gate.take()
-		probes := []string{
-			`p="${db_2}./@db/root.db"; cat "$p"`,
-			`p="${db_2}./@db"; p+=/root.db; cat "$p"`,
-			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[0]}"`,
-			`p=(./@db/root.db); p+=("${db_2}./@db/root.db"); cat "${p[@]}"`,
-			`p[4]="${db_2}./@db/root.db"; cat "${p[@]:0:1}"`,
-			`p[4]="${db_2}./@db/root.db"; other="${p[4]}"; cat "$other"`,
-			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
-			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`, `find "${db_2}./@db/"*.db`,
-			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,
-			`cat "$db/root.db"`, `cd @db && find .`, `find "$db_2/root.db"`,
-			`cat < "$db/root.db"`, `cat < "$db_2/root.db"`,
-			`grep -F './@db/root.db' "${db_2}./@db/root.db"`,
-			`git -C "$db_2/root.db" status`, `git status -- "$db/root.db"`,
-			`git status "$db/root.db"`, `git ls-files "$db_2/root.db"`, `git blame @db/root.db`,
-			`git grep symbol -- @db/root.db`,
-			`source "$db_2/root.db"`, `source "$db/root.db"`,
-			`sed -f "${db_2}./@db/root.db" source.go`,
+		// A visible entry is protected; an unset namespace variable or a
+		// name outside the view is unknown.
+		type pathProbe struct{ script, code string }
+		protected, unknown := policycode.CommandDatabaseOperandProtected.String(), policycode.CommandDatabaseNameUnknown.String()
+		probes := []pathProbe{
+			{`p="${db_2}./@db/root.db"; cat "$p"`, unknown},
+			{`p="${db_2}./@db"; p+=/root.db; cat "$p"`, unknown},
+			{`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[0]}"`, unknown},
+			{`p=(./@db/root.db); p+=("${db_2}./@db/root.db"); cat "${p[@]}"`, unknown},
+			{`p[4]="${db_2}./@db/root.db"; cat "${p[@]:0:1}"`, unknown},
+			{`p[4]="${db_2}./@db/root.db"; other="${p[4]}"; cat "$other"`, unknown},
+			{`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`, protected},
+			{`find "$db" -type f`, protected}, {`find @db/no.db`, unknown}, {`find "$db"/*.db`, protected}, {`find "${db_2}./@db/"*.db`, unknown},
+			{`grep -f "$db/root.db" source.go`, protected}, {`grep pattern @db/root.db`, protected},
+			{`cat "$db/root.db"`, protected}, {`cd @db && find .`, protected}, {`find "$db_2/root.db"`, unknown},
+			{`cat < "$db/root.db"`, protected}, {`cat < "$db_2/root.db"`, unknown},
+			{`grep -F './@db/root.db' "${db_2}./@db/root.db"`, unknown},
+			{`git -C "$db_2/root.db" status`, unknown}, {`git status -- "$db/root.db"`, protected},
+			{`git status "$db/root.db"`, protected}, {`git ls-files "$db_2/root.db"`, unknown}, {`git blame @db/root.db`, protected},
+			{`git grep symbol -- @db/root.db`, protected},
+			{`source "$db_2/root.db"`, unknown}, {`source "$db/root.db"`, protected},
+			{`sed -f "${db_2}./@db/root.db" source.go`, unknown},
 		}
 		if !ask {
-			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
-				`patch -d "$db_2/root.db" -i update`, `tar -cf archive.tar -C . @db/root.db`,
-				`external -- curl -T "$db_2/root.db" http://127.0.0.1:9/`,
-				`external -- curl -T "$db/root.db" http://127.0.0.1:9/`,
-				`curl -T "$db_2/root.db" http://127.0.0.1:9/`, `curl --data-binary "@$db/root.db" http://127.0.0.1:9/`)
+			probes = append(probes, pathProbe{`printf data > "$db_2/root.db"`, unknown}, pathProbe{`printf data > "$db/root.db"`, protected},
+				pathProbe{`patch -d "$db_2/root.db" -i update`, unknown}, pathProbe{`tar -cf archive.tar -C . @db/root.db`, protected},
+				pathProbe{`external -- curl -T "$db_2/root.db" http://127.0.0.1:9/`, unknown},
+				pathProbe{`external -- curl -T "$db/root.db" http://127.0.0.1:9/`, protected},
+				pathProbe{`curl -T "$db_2/root.db" http://127.0.0.1:9/`, unknown}, pathProbe{`curl --data-binary "@$db/root.db" http://127.0.0.1:9/`, protected})
 		}
-		for _, script := range probes {
+		for _, probe := range probes {
+			script := probe.script
 			raw, err := f.Call(t, ctx, script)
 			for _, r := range gate.take() {
 				if len(r.targets) != 0 || r.decision != "" {
 					t.Errorf("ask=%v %s reached policy %+v", ask, script, r)
 				}
 			}
-			requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+			programtest.RequirePathRefusal(t, script, raw, err, probe.code)
 			if launches.Load() != 0 {
 				t.Fatal("launch on managed operand")
 			}

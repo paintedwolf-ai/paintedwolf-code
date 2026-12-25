@@ -35,6 +35,7 @@ var invocationOutRules = map[string]mergeRule{
 	"FileEditsOmitted":      committedEffect,
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
+	"RecordDeliveries":      committedEffect,
 	"Listener":              committedEffect,
 	"ExternalAccess":        committedEffect,
 	"Facts":                 advisoryFact,
@@ -94,6 +95,10 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
+	out.RecordDeliveries = tools.RecordDeliveries{
+		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
+		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
+	}
 	out.Facts.Confine.Applied = true
 	return out
 }
@@ -164,12 +169,16 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 		},
 		FolderVars: []string{"repo"},
 	}
-	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside)
+	lost := &guidance.LostVersion{Path: "a.go", VersionPath: "@output/versions/v1/app/a.go"}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside).WithLostVersion(lost)
 	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
 		var parent tools.ToolInvocationOut
 		parent.MergeChild(t.Context(), child, scope)
 		if parent.Facts.PythonOutsidePaths.Empty() || parent.Facts.PythonOutsidePaths.Summary.Attempts != 2 {
 			t.Fatalf("scope %v lost PythonOutsidePaths: %+v", scope, parent.Facts.PythonOutsidePaths)
+		}
+		if !reflect.DeepEqual(parent.Facts.LostVersion, lost) {
+			t.Fatalf("scope %v: lost version = %+v, want %+v", scope, parent.Facts.LostVersion, lost)
 		}
 	}
 	var parent tools.ToolInvocationOut

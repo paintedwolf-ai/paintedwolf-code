@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -38,7 +39,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.Syntax, shell.UnknownObject, shell.Unsupported:
 		data["database_invalid"] = true
 	case shell.UnknownName:
-		data["database_unknown_name"] = true
+		code = policycode.CommandDatabaseNameUnknown
+	case shell.AttachRefused:
+		data["database_attach"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
 		code = policycode.CommandDatabaseStateUnverified
@@ -52,6 +55,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = policycode.CommandDatabaseStateUnverified
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
+		if limit, ok := errors.AsType[*recordrelations.WorkLimitError](err); ok && len(limit.NarrowBy) > 0 {
+			data["database_limit_relation"] = string(limit.Relation)
+			data["database_limit_filters"] = limit.NarrowBy
+		}
 	case shell.ReviewDenied:
 		data["database_denied"] = true
 	case shell.Admission:
@@ -60,6 +67,64 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_execution"] = true
 	case shell.Interrupted:
 		data["database_interrupted"] = true
+	case shell.RecordsReadOnly:
+		target, _ := shell.RecordsWrite(err)
+		data["records_write_target"] = target
+		code = policycode.CommandRecordsReadOnly
+	case shell.RecordsFilterRequired:
+		if missing, ok := shell.RecordsFilter(err); ok {
+			data["database_relation"] = string(missing.Relation)
+			data["records_required"] = missing.Column
+			if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
+				data["records_example"] = r.Example()
+			}
+		}
+		code = policycode.CommandRecordsFilterRequired
+	case shell.RecordsNotAvailable:
+		if denied, ok := shell.RecordsDenied(err); ok {
+			if denied.Relation != "" {
+				data["database_relation"] = string(denied.Relation)
+			}
+			if denied.Kind != "" {
+				data["records_kind"] = string(denied.Kind)
+			}
+			if denied.Reader != "" {
+				data["records_reader"] = denied.Reader
+			}
+			if denied.Scope != "" {
+				data["records_scope"] = denied.Scope
+			}
+			switch denied.Reason {
+			case recordrelations.ApprovalDenied:
+				data["records_approval_denied"] = true
+			case recordrelations.ApprovalUnanswered:
+				data["records_approval_unanswered"] = true
+			case recordrelations.ApprovalOtherKinds:
+				data["records_approval_other_kinds"] = true
+			case recordrelations.ApprovalInTransaction:
+				data["records_approval_in_transaction"] = true
+			case recordrelations.ApprovalRequired:
+				data["records_approval_required"] = true
+			}
+		}
+		code = policycode.CommandRecordsNotAvailable
+	case shell.RecordsCopyRefused:
+		if copyErr, ok := shell.RecordsCopy(err); ok {
+			if len(copyErr.Relations) > 0 {
+				data["records_read"] = copyErr.Relations
+			}
+			if copyErr.Target != "" {
+				data["records_save_target"] = copyErr.Target
+			}
+		}
+		code = policycode.CommandRecordsCopyRefused
+	case shell.RecordsCoded:
+		if coded, ok := shell.RecordsCodedReject(err); ok {
+			code = coded.RejectCode()
+			for k, v := range coded.RejectData() {
+				data[k] = v
+			}
+		}
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

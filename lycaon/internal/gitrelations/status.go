@@ -1,0 +1,203 @@
+package gitrelations
+
+import (
+	"bytes"
+	"context"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+)
+
+// Status reads git_status for the root's working tree, combining Git index and
+// worktree status with unsaved editor drafts for visible root paths.
+func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitStatusRow, []recordrelations.Incomplete, error) {
+	if !r.matchesRootFilter(req) {
+		return nil, nil, nil
+	}
+	state, repo, subPrefix := r.discover()
+	if state == gitstate.RepoAbsent {
+		return nil, nil, nil
+	}
+	gaps, err := r.shallowGaps(ctx, state, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	if state == gitstate.RepoUnreadable || r.cfg.ViewUnavailable {
+		if r.cfg.ViewUnavailable && len(gaps) == 0 {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonLedgerUnavailable,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			})
+		}
+		return nil, gaps, nil
+	}
+
+	var pathFilter string
+	hasPathFilter := false
+	if pv, ok := req.Equal["path"]; ok {
+		s, isStr := pv.(string)
+		if !isStr {
+			return nil, gaps, nil
+		}
+		if _, ok := r.toRepoPath(s, subPrefix); !ok {
+			if unnameable(s, "") {
+				gaps = r.unlisted(gaps, 1)
+			}
+			return nil, gaps, nil
+		}
+		pathFilter = s
+		hasPathFilter = true
+	}
+
+	// Never restrict git status by destination pathspec before rename detection:
+	// excluding the source path turns a staged rename into an addition and
+	// interprets pathspec metacharacters. Filter post-parse instead.
+	out, code, err := r.runBounded(ctx, repo.Root, gitstate.StatusArgs())
+	if err != nil {
+		if isFatalError(ctx, err) {
+			return nil, nil, err
+		}
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
+		return nil, gaps, nil
+	}
+	if code != 0 {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
+		return nil, gaps, nil
+	}
+
+	var drafts map[string]bool
+	if r.cfg.DraftPaths != nil {
+		d, err := r.cfg.DraftPaths(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		drafts = d
+	}
+
+	entries, malformed := parsePorcelainStatusZ(out)
+	if malformed {
+		gaps = append(gaps, recordrelations.Incomplete{
+			Reason:  recordrelations.ReasonLedgerUnavailable,
+			Subject: r.cfg.RootID,
+			Count:   1,
+		})
+	}
+
+	byPath := make(map[string]recordrelations.GitStatusRow)
+	var skipped int64
+	for _, entry := range entries {
+		mapped, ok := r.mapRepoPath(entry.path, subPrefix)
+		if !ok {
+			if !hasPathFilter && unnameable(entry.path, subPrefix) {
+				skipped++
+			}
+			continue
+		}
+		if hasPathFilter && mapped != pathFilter {
+			continue
+		}
+		if _, exists := byPath[mapped]; !exists && len(byPath) >= r.cfg.MaxStatusEntries {
+			return nil, nil, workLimit("git_status", req, "path")
+		}
+		var hasDraft int64
+		if drafts[mapped] {
+			hasDraft = 1
+		}
+		byPath[mapped] = recordrelations.GitStatusRow{
+			RootId:         r.cfg.RootID,
+			Path:           mapped,
+			IndexStatus:    entry.indexStatus,
+			WorktreeStatus: entry.worktreeStatus,
+			HasEditorDraft: hasDraft,
+		}
+	}
+
+	for draftPath := range drafts {
+		if hasPathFilter && draftPath != pathFilter {
+			continue
+		}
+		if r.cfg.PathVisible != nil && !r.cfg.PathVisible(draftPath) {
+			continue
+		}
+		if existing, ok := byPath[draftPath]; ok {
+			existing.HasEditorDraft = 1
+			byPath[draftPath] = existing
+			continue
+		}
+		if len(byPath) >= r.cfg.MaxStatusEntries {
+			return nil, nil, workLimit("git_status", req, "path")
+		}
+		byPath[draftPath] = recordrelations.GitStatusRow{
+			RootId:         r.cfg.RootID,
+			Path:           draftPath,
+			IndexStatus:    "",
+			WorktreeStatus: "",
+			HasEditorDraft: 1,
+		}
+	}
+
+	paths := make([]string, 0, len(byPath))
+	for p := range byPath {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	rows := make([]recordrelations.GitStatusRow, 0, len(paths))
+	for _, p := range paths {
+		rows = append(rows, byPath[p])
+	}
+	return rows, r.unlisted(gaps, skipped), nil
+}
+
+type porcelainStatusEntry struct {
+	indexStatus    string
+	worktreeStatus string
+	path           string
+}
+
+func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	if raw[len(raw)-1] != 0 {
+		return nil, true
+	}
+	tokens := bytes.Split(raw[:len(raw)-1], []byte{0})
+	var out []porcelainStatusEntry
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if len(tok) < 4 || tok[2] != ' ' {
+			return out, true
+		}
+		x, y := tok[0], tok[1]
+		path := string(tok[3:])
+		out = append(out, porcelainStatusEntry{
+			indexStatus:    statusChar(x),
+			worktreeStatus: statusChar(y),
+			path:           path,
+		})
+		if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+			if i+1 >= len(tokens) {
+				return out, true
+			}
+			i++
+		}
+	}
+	return out, false
+}
+
+func statusChar(b byte) string {
+	if b == ' ' {
+		return ""
+	}
+	return string(b)
+}
