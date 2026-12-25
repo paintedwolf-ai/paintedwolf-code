@@ -905,6 +905,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/workspace/other.go",
 			line: 5,
+			fn:   "drop",
+			bad:  "os.RemoveAll(root)",
+			good: "os.Getenv(root)",
 		},
 		{
 			name: "removal consent given outside the gate",
@@ -914,6 +917,9 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			}),
 			file: "internal/workspace/other.go",
 			line: 4,
+			fn:   "drop",
+			bad:  "RemovalConsent{root: root}",
+			good: "RemovalConsent{}",
 		},
 		{
 			name: "a test decides alone whether Python is required",

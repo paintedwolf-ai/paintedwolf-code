@@ -734,7 +734,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 					return out
 				}
 				in.ProjectDir = "../../../.."
-				in.Scope.Paths = append([]string{"pkg/api/types.generated.go"}, over(inject.MaxScopePaths, "pkg/path")...)
+				in.Scope.Paths = append([]string{"pkg/api/types.generated.go"}, over(inject.MaxScopePaths, "src/part")...)
 				in.Attachments = make([]promptattach.ForwardedAttachment, inject.MaxForwardedAttachments+1)
 				for i := range in.Attachments {
 					in.Attachments[i] = promptattach.ForwardedAttachment{

@@ -132,6 +132,15 @@ func (m *Manager) takeBranchRoot() {
 	managers.Unlock()
 }
 
+// GiveUpBranchRoot ends the lookup of what this manager holds, so a closed engine is not kept in memory.
+func (m *Manager) GiveUpBranchRoot() {
+	managers.Lock()
+	defer managers.Unlock()
+	if root := filepath.Clean(m.branchRoot); managers.byBranchRoot[root] == m {
+		delete(managers.byBranchRoot, root)
+	}
+}
+
 func liveManagers() []*Manager {
 	managers.RLock()
 	defer managers.RUnlock()
