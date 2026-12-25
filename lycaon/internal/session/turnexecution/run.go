@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -195,7 +196,7 @@ type routedRequest struct {
 // workflow may also rewrite its text or change the session posture.
 func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Session, in promptinput.Input, text string) (routedRequest, bool, error) {
 	if m.slash != nil {
-		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionMessageID()); handled {
+		if resp, handled, err := m.slash.TrySlashPrompt(submissionstate.WithPrompt(ctx, id), id, text, in.SubmissionMessageID()); handled {
 			return routedRequest{response: resp}, true, err
 		}
 	}

@@ -433,7 +433,7 @@ func (m *Service) claimFromDraft(ctx context.Context, sessionID string, ids []st
 // leftToStop reports a claimed prompt whose turn a stop refused before it
 // opened. The stop began after the claim, so it settles the receipt itself.
 func (m *Service) leftToStop(turn lifecycle.Turn, dispatch *submissionstate.Dispatch, runErr error) bool {
-	return runErr != nil && !dispatch.Began() && !m.Gate.MayDrain(turn)
+	return runErr != nil && !dispatch.Began() && !dispatch.StopsItself() && !m.Gate.MayDrain(turn)
 }
 
 // RunClaimedLocked releases the held session lock on every return path.

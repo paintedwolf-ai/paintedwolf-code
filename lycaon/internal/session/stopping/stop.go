@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -251,8 +252,12 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 // already cancelled. A turn still inside a tool after turnReleaseTimeout is
 // abandoned: its context is done, so the stop records the interruption and
 // settles the session without waiting for it. The returned func releases the
-// lock when it was taken.
+// lock when it was taken. A stop that the turn asked for itself has no turn to
+// wait for.
 func (m *Service) AcquireStoppedTurn(ctx context.Context, sessionID string) (release func()) {
+	if submissionstate.AsksForStop(ctx, sessionID) {
+		return func() {}
+	}
 	timeout := m.turnReleaseTimeout
 	if timeout <= 0 {
 		timeout = DefaultTurnReleaseTimeout

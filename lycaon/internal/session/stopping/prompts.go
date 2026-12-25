@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 )
 
 // Transcript keeps the text of a prompt that a stop cancels.
@@ -28,10 +29,14 @@ type stoppedPrompts struct {
 // counts as still waiting.
 func (m *Service) settlePrompts(ctx context.Context, sessionID string, keepDrafts bool) (stoppedPrompts, error) {
 	kept, err := m.settleWaiting(ctx, sessionID, keepDrafts)
-	if keepDrafts || err != nil {
+	switch {
+	case submissionstate.AsksForStop(ctx, sessionID):
+		return kept, err
+	case keepDrafts || err != nil:
 		return kept, errors.Join(err, m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sessionID))
+	default:
+		return kept, m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sessionID)
 	}
-	return kept, m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sessionID)
 }
 
 func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDrafts bool) (stoppedPrompts, error) {
