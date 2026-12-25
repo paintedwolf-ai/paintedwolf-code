@@ -76,24 +76,25 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	insertSession("child-reject", "parent-up")
 	insertSession("child-open", "parent-up")
 
-	insertJob := func(id string, child any, status, scopeJSON string, completed, merge, relpath, claimTok, claimedBy any, attempt int) {
+	insertJob := func(id string, child any, status, scopeJSON string, completed, merge, relpath, claimTok, claimedBy, resultJSON any, attempt int) {
 		execSrc("insert job "+id, `INSERT INTO worker_jobs (
 			id, project_id, workspace_root_id, workspace_path, parent_session_id, child_session_id,
-			agent_type, status, prompt, brief, scope_json, created_at, completed_at, merge_status,
+			agent_type, status, prompt, brief, scope_json, result_json, created_at, completed_at, merge_status,
 			workspace_relpath, claim_token, claimed_by, attempt
-		) VALUES (?, ?, ?, ?, 'parent-up', ?, 'implementer', ?, 'prompt', 'brief', ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, projectID, rootID, primaryDir, child, status, scopeJSON, t1, completed, merge, relpath, claimTok, claimedBy, attempt)
+		) VALUES (?, ?, ?, ?, 'parent-up', ?, 'implementer', ?, 'prompt', 'brief', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, projectID, rootID, primaryDir, child, status, scopeJSON, resultJSON, t1, completed, merge, relpath, claimTok, claimedBy, attempt)
 	}
-	insertJob("j-promote", "child-promote", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-promote", nil, nil, 1)
+	const completeJSON = `{"status":"complete","summary":"done"}`
+	insertJob("j-promote", "child-promote", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-promote", nil, nil, completeJSON, 1)
 	execSrc("insert r-promote", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-promote', 'j-promote', 'complete', ?)`, t1)
 
-	insertJob("j-dep", nil, "held", `{"mode":"read"}`, nil, nil, nil, nil, nil, 0)
+	insertJob("j-dep", nil, "held", `{"mode":"read"}`, nil, nil, nil, nil, nil, nil, 0)
 	execSrc("insert dep prereq", `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('j-dep', 'j-promote')`)
 
-	insertJob("j-reject", "child-reject", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-reject", nil, nil, 1)
+	insertJob("j-reject", "child-reject", "complete", `{"mode":"write"}`, t1, "pending", "worker-branches/j-reject", nil, nil, completeJSON, 1)
 	execSrc("insert r-reject", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('r-reject', 'j-reject', 'complete', ?)`, t1)
 
-	insertJob("j-open", "child-open", "running", `{"mode":"write"}`, nil, nil, "worker-branches/j-open", "tok-open", "legacy-poller", 1)
+	insertJob("j-open", "child-open", "running", `{"mode":"write"}`, nil, nil, "worker-branches/j-open", "tok-open", "legacy-poller", nil, 1)
 	testutil.FailErr(t, "close released store", src.Close())
 
 	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, dbPath))
