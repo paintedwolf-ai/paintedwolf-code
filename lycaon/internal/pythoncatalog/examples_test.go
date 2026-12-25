@@ -61,6 +61,24 @@ func TestWithheldCapabilityTakesItsExamplesAway(t *testing.T) {
 // Names of distributions that other packages' texts use as ordinary words.
 var ordinaryWords = []string{"markdown", "parse", "dns", "yaml"}
 
+// mentionOf returns the first place where text lists d or names it as a word.
+func mentionOf(d DistributionRecord, text string) string {
+	entry := regexp.MustCompile(`(?m)^- ` + regexp.QuoteMeta(d.Name) + ` |[:;] ` + regexp.QuoteMeta(d.Imports[0]) + ` — `)
+	if found := entry.FindString(text); found != "" {
+		return found
+	}
+	var names []string
+	for _, name := range append([]string{d.Name, d.NormalizedName}, d.Imports...) {
+		if !slices.Contains(ordinaryWords, strings.ToLower(name)) {
+			names = append(names, regexp.QuoteMeta(name))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return regexp.MustCompile(`(^|[^\w.-])(` + strings.Join(names, "|") + `)($|[^\w-])`).FindString(text)
+}
+
 // Neither the short summary, the full help nor any answer to a query names a
 // distribution that the image lacks.
 func TestWithheldDistributionIsNamedInNoHelp(t *testing.T) {
@@ -78,24 +96,13 @@ func TestWithheldDistributionIsNamedInNoHelp(t *testing.T) {
 		manifest.Distributions = slices.DeleteFunc(slices.Clone(shipped.Distributions), func(d DistributionRecord) bool {
 			return d.NormalizedName == withheld.NormalizedName
 		})
-		var names []string
-		for _, name := range append([]string{withheld.Name, withheld.NormalizedName}, withheld.Imports...) {
-			if !slices.Contains(ordinaryWords, strings.ToLower(name)) {
-				names = append(names, regexp.QuoteMeta(name))
-			}
-		}
 		texts := []string{RenderCompactDiscoverySummary(manifest), RenderPackageHelp(manifest)}
 		for _, query := range queries {
 			texts = append(texts, RenderTargetedHelp(manifest, query, true))
 		}
-		entry := regexp.MustCompile(`(?m)^- ` + regexp.QuoteMeta(withheld.Name) + ` |[:;] ` + regexp.QuoteMeta(withheld.Imports[0]) + ` — `)
-		named := regexp.MustCompile(`(^|[^\w.-])(` + strings.Join(names, "|") + `)($|[^\w-])`)
 		for _, text := range texts {
-			if entry.MatchString(text) {
-				t.Errorf("%s is withheld and still listed:\n%s", withheld.Name, text)
-			}
-			if len(names) > 0 && named.MatchString(text) {
-				t.Errorf("%s is withheld and still named %q:\n%s", withheld.Name, named.FindString(text), text)
+			if found := mentionOf(withheld, text); found != "" {
+				t.Errorf("%s is withheld and still named %q:\n%s", withheld.Name, found, text)
 			}
 		}
 	}
@@ -112,6 +119,9 @@ func lockedManifest(t *testing.T) ImageManifest {
 	testutil.FailErr(t, "decode image lock", json.Unmarshal(data, &lock))
 	manifest := DefaultLaunchManifest()
 	manifest.Distributions = lock.Distributions
+	for i, d := range manifest.Distributions {
+		manifest.Distributions[i].DistInfoPath = "packages/" + d.NormalizedName + ".dist-info"
+	}
 	return manifest
 }
 
@@ -127,6 +137,15 @@ func TestPackNamesOnlyWhatTheImageShips(t *testing.T) {
 	}
 	for _, group := range guidance.Highlights {
 		names = append(names, group.Distributions...)
+	}
+	for _, entry := range guidance.Substitutes {
+		for _, offer := range entry.Alternatives {
+			if offer.StdlibModule != "" && !slices.Contains(manifest.StdlibCapabilities, offer.StdlibModule) {
+				t.Errorf("an alternative names %s, which the image lacks", offer.StdlibModule)
+			} else if offer.Distribution != "" {
+				names = append(names, offer.Distribution)
+			}
+		}
 	}
 	for _, ex := range OnDemandExamples() {
 		if !exampleAvailableInManifest(manifest, ex) {

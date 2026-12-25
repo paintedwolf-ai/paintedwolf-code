@@ -45,7 +45,7 @@ func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
 	var executed tools.ToolContext
 	testutil.FailErr(t, "register native writer", reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		executed = tc
-		return writer.Run(ctx, args, tc)
+		return writeFile(writer)(ctx, args, tc)
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
 	bindApprovalSchemas(t, executor)
@@ -115,7 +115,7 @@ func TestWriteToSessionScratchPassesFileChangeReview(t *testing.T) {
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	reg := tools.NewDefaultRegistry()
 	writer := &native.WriteTool{Boundary: boundary}
-	testutil.FailErr(t, "register native writer", reg.Register("write", writer.Run))
+	testutil.FailErr(t, "register native writer", reg.Register("write", writeFile(writer)))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
 	bindApprovalSchemas(t, executor)

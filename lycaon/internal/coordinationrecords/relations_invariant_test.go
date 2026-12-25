@@ -2,10 +2,12 @@ package coordinationrecords
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -94,17 +96,19 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 				JobID:        "job-rev-1",
 				Purpose:      "check auth",
 				Facts: []ReviewSubjectFact{
-					{ID: "f-vis", Kind: "obligation", RootID: "root-visible", Path: "main.go", Detail: "visible root"},
-					{ID: "f-hid", Kind: "obligation", RootID: "root-hidden", Path: "main.go", Detail: "hidden root"},
-					{ID: "f-unbound-path", Kind: "obligation", RootID: "", Path: "unbound/secret.go", Detail: "missing root binding"},
+					{ID: "f-vis", Kind: "obligation", ReviewPath: ReviewPath{RootID: "root-visible", Path: "main.go"}, Detail: "visible root"},
+					{ID: "f-hid", Kind: "obligation", ReviewPath: ReviewPath{RootID: "root-hidden", Path: "main.go"}, Detail: "hidden root"},
+					{ID: "f-shared-path", Kind: "obligation", ReviewPath: ReviewPath{Path: "unbound/secret.go", Folders: []string{"root-visible", "root-hidden"}}, Detail: "one task in a hidden folder"},
+					{ID: "f-folderless", Kind: "obligation", ReviewPath: ReviewPath{Path: "folderless.go"}},
 					{ID: "f-opaque", Kind: "note", Detail: "opaque prose mentioning main.go must survive intact"},
 				},
 				Candidate: ReviewSubjectCandidate{
 					Summary: "review candidate mentions main.go",
 					Items: []ReviewCandidateItem{
-						{RootID: "root-visible", Path: "main.go", Note: "ok"},
-						{RootID: "root-hidden", Path: "secret.go", Note: "withheld"},
-						{RootID: "", Path: "unbound-cand.go", Note: "withheld without root"},
+						{ReviewPath: ReviewPath{RootID: "root-visible", Path: "main.go"}, Note: "ok"},
+						{ReviewPath: ReviewPath{RootID: "root-hidden", Path: "secret.go"}, Note: "withheld"},
+						{ReviewPath: ReviewPath{Path: "unbound-cand.go", Folders: []string{"root-hidden"}}, Note: "withheld"},
+						{ReviewPath: ReviewPath{Path: "folderless-cand.go"}},
 					},
 				},
 			},
@@ -148,6 +152,9 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	}
 	if strings.Contains(s0.Subject, "root-hidden") || strings.Contains(s0.Subject, "secret.go") || strings.Contains(s0.Subject, "unbound/secret.go") || strings.Contains(s0.Subject, "unbound-cand.go") {
 		t.Fatalf("Subject leaked excluded or unbound-root path: %q", s0.Subject)
+	}
+	if !strings.Contains(s0.Subject, "\nfolderless.go (obligation)") || !strings.Contains(s0.Subject, "\nfolderless-cand.go") {
+		t.Fatalf("paths without a recorded folder missing: %q", s0.Subject)
 	}
 	if !strings.Contains(s0.Subject, "opaque prose mentioning main.go must survive intact") {
 		t.Fatalf("legitimate rootless fact mangled by subject rendering: %q", s0.Subject)
@@ -219,6 +226,82 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 		got, _, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
 		if err != nil || len(got) != 0 {
 			t.Fatalf("%s: worker with incomplete identity saw %d review_subjects, want 0 (err=%v)", tc.name, len(got), err)
+		}
+	}
+}
+
+// A plain path that several tasks share is hidden by one folder out of reach,
+// and by nothing else.
+func TestAPathSharedByTasksIsHiddenByOneFolderOutOfReach(t *testing.T) {
+	for name, tc := range map[string]struct {
+		folders []string
+		visible bool
+	}{
+		"no folder recorded":        {nil, true},
+		"one in reach":              {[]string{"near"}, true},
+		"two in reach":              {[]string{"near", "also-near"}, true},
+		"one out of reach":          {[]string{"far"}, false},
+		"in reach, then out of it":  {[]string{"near", "far"}, false},
+		"out of reach, then inside": {[]string{"far", "near"}, false},
+	} {
+		readers := &recordrelations.Readers{}
+		Bind(readers, Deps{
+			SessionID: "sess-coord", ActiveRunID: "run-1", VisibleRoots: map[string]bool{"near": true, "also-near": true},
+			Reviews: &stubReviewSource{subjects: []ReviewSubjectRecord{{
+				AssignmentID: "assign-1", RunID: "run-1",
+				Facts:     []ReviewSubjectFact{{ID: "f", Kind: "obligation", ReviewPath: ReviewPath{Path: "shared.go", Folders: tc.folders}}},
+				Candidate: ReviewSubjectCandidate{Items: []ReviewCandidateItem{{ID: "f", ReviewPath: ReviewPath{Path: "shared.go", Folders: tc.folders}}}},
+			}}},
+		})
+		rows, gaps, err := readers.ReviewSubjects(t.Context(), recordrelations.Request{})
+		if err != nil || len(rows) != 1 || rows[0].Facts == nil || rows[0].Candidate == nil {
+			t.Fatalf("%s: rows = %+v, err = %v", name, rows, err)
+		}
+		inFacts, inCandidate := strings.Contains(*rows[0].Facts, "shared.go"), strings.Contains(*rows[0].Candidate, "shared.go")
+		if inFacts != tc.visible || inCandidate != tc.visible || (len(gaps) == 0) != tc.visible {
+			t.Errorf("%s: path in facts %t, in candidate %t, gaps %+v, want it shown %t", name, inFacts, inCandidate, gaps, tc.visible)
+		}
+	}
+}
+
+// A path in no folder is withheld from a reader limited to some folders, and
+// shown without a folder to every other.
+func TestAWorkersPathInNoFolderIsWithheldNotLost(t *testing.T) {
+	near := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "a.go")
+	for name, tc := range map[string]struct {
+		reach map[string]bool
+		files []string
+		want  []string
+		gap   bool
+	}{
+		"limited, inside":        {map[string]bool{"near": true}, []string{"b.go"}, []string{"near:b.go"}, false},
+		"limited, the folder":    {map[string]bool{"near": true}, []string{"."}, []string{"near:."}, false},
+		"limited, outside":       {map[string]bool{"near": true}, []string{outside}, nil, true},
+		"limited, climbs out":    {map[string]bool{"near": true}, []string{"b.go", "../a.go"}, []string{"near:b.go"}, true},
+		"limited, other folder":  {map[string]bool{"far": true}, []string{"."}, nil, true},
+		"unlimited, outside":     {nil, []string{outside}, []string{outside}, false},
+		"unlimited, blank entry": {nil, []string{" "}, nil, false},
+	} {
+		readers := &recordrelations.Readers{}
+		Bind(readers, Deps{
+			SessionID: "sess-coord", VisibleRoots: tc.reach, Roots: []projectroot.RootRef{{ID: "near", Label: "near", Path: near}},
+			Workers: &stubWorkerSource{tasks: []api.WorkerTask{{ID: "job-1", WorkspaceRootID: "near", Files: tc.files}}},
+		})
+		rows, gaps, err := readers.WorkerPaths(t.Context(), recordrelations.Request{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []string
+		for _, row := range rows {
+			if row.RootId == nil {
+				got = append(got, row.Path)
+				continue
+			}
+			got = append(got, *row.RootId+":"+row.Path)
+		}
+		if !slices.Equal(got, tc.want) || (len(gaps) != 0) != tc.gap {
+			t.Errorf("%s: paths %v, gaps %+v, want %v and a gap %t", name, got, gaps, tc.want, tc.gap)
 		}
 	}
 }

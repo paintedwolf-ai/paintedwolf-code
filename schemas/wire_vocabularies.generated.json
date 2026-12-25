@@ -1324,9 +1324,7 @@
       "values": [
         "cold_admit",
         "delta_refresh",
-        "full_refresh",
-        "coverage_repair",
-        "publication_wait"
+        "full_refresh"
       ]
     },
     "DetectionPackRejectCode": {
@@ -1966,8 +1964,7 @@
     "InvocationProgramNodeState": {
       "values": [
         "not_started",
-        "reached",
-        "untaken"
+        "reached"
       ]
     },
     "InvocationProgramState": {

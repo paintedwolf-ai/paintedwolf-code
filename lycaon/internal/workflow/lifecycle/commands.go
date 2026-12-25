@@ -88,16 +88,60 @@ func (m *Commands) Exit(ctx context.Context, sessionID, runID string, expectedRe
 
 // EndUnusable ends a run whose stored definition can never be read again. The
 // request that found it goes on, so the session's turn is not stopped. A run
-// another request ended first is no error.
-func (m *Commands) EndUnusable(ctx context.Context, run *api.WorkflowRun) error {
-	_, err := m.exitRun(ctx, run.SessionID, run.ID, run.Revision, runstate.ExitReasonDefinitionUnusable)
-	if errors.Is(err, runstate.ErrRevisionConflict) {
-		current, readErr := m.Runs.Get(ctx, run.ID)
-		if readErr == nil && current != nil && current.Status.IsTerminal() {
-			return nil
+// that ended meanwhile, or can be read after all, is no error.
+func (m *Commands) EndUnusable(ctx context.Context, runID string) error {
+	return m.decideAnew(ctx, func() (*api.WorkflowRun, error) {
+		run, err := m.Runs.Get(ctx, runID)
+		if err != nil || run.Status.IsTerminal() {
+			return run, err
+		}
+		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
+			return run, nil
+		}
+		_, err = m.exitRun(ctx, run.SessionID, run.ID, run.Revision, runstate.ExitReasonDefinitionUnusable)
+		return run, err
+	})
+}
+
+// ExitCurrent exits a run in whatever state it is, for a person who names the
+// run and not one state of it. A run that ended meanwhile is returned as it is.
+func (m *Commands) ExitCurrent(ctx context.Context, sessionID, runID, reason string) (*api.WorkflowRun, error) {
+	var exited *api.WorkflowRun
+	err := m.decideAnew(ctx, func() (*api.WorkflowRun, error) {
+		run, err := m.Runs.Get(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		if run.Status.IsTerminal() {
+			exited = run
+			return run, nil
+		}
+		exited, err = m.Exit(ctx, sessionID, run.ID, run.Revision, reason)
+		return run, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return exited, nil
+}
+
+// decideAnew ends a run that others write to as well. decide reads the run,
+// decides, and writes at the revision it read. When another write came between,
+// it decides again on what that write left.
+func (m *Commands) decideAnew(ctx context.Context, decide func() (*api.WorkflowRun, error)) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		read, err := decide()
+		if read == nil || !errors.Is(err, runstate.ErrRevisionConflict) {
+			return err
+		}
+		current, readErr := m.Runs.Get(ctx, read.ID)
+		if readErr != nil || current.Revision == read.Revision {
+			return err
 		}
 	}
-	return err
 }
 
 func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expectedRevision int64, reason string) (*api.WorkflowRun, error) {
@@ -197,8 +241,8 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 	}
 	if m.Cleanup.Workers != nil && workers.HoldPending {
 		occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", run.ID, run.Revision)
-		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID, occurrenceID); err != nil {
-			slog.ErrorContext(ctx, "converge held workflow workers", "run_id", runID, "err", err)
+		if err := m.Cleanup.Workers.ReportWorkersHeldByPause(ctx, runID, occurrenceID); err != nil {
+			slog.ErrorContext(ctx, "report the workers held by a pause", "run_id", runID, "err", err)
 		}
 	}
 	if workers.CancelRunning {
@@ -242,7 +286,7 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	run.UpdatedAt = time.Now().UTC()
 	sourceRevision := run.Revision
 	boundary := runstate.NewCommandBoundary(run, sourceRevision, "resumed", run.CurrentPhase, "")
-	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, nil, &boundary, "", runstate.WorkerMutation{ReleaseHeld: true}, nil); err != nil {
+	if err := m.Journal.Commit(ctx, run, "resume", struct{}{}, nil, &boundary, "", runstate.WorkerMutation{}, nil); err != nil {
 		return nil, err
 	}
 	m.Publication.PublishSession(ctx, run)

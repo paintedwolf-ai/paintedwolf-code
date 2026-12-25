@@ -38,11 +38,11 @@ type cf07BarrierCatalog struct {
 	observedWaits []time.Duration
 }
 
-func (c *cf07BarrierCatalog) Current(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
+func (c *cf07BarrierCatalog) CurrentSettled(ctx context.Context, projectID string, roots []sourcecatalog.Root) (sourcecatalog.Snapshot, bool) {
 	if c.mode == "cold_warming" {
-		return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Refreshing: true, Revision: 0}
+		return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Refreshing: true, Revision: 0}, false
 	}
-	return c.real.Current(ctx, projectID, roots)
+	return c.real.CurrentSettled(ctx, projectID, roots)
 }
 
 func (c *cf07BarrierCatalog) ObserveWithin(ctx context.Context, projectID string, roots []sourcecatalog.Root, wait time.Duration) (sourcecatalog.Snapshot, bool, error) {
@@ -50,7 +50,10 @@ func (c *cf07BarrierCatalog) ObserveWithin(ctx context.Context, projectID string
 	switch c.mode {
 	case "ready":
 		return c.real.ObserveWithin(ctx, projectID, roots, wait)
-	case "stale_timeout", "cold_warming":
+	case "stale_timeout":
+		snapshot, _ := c.real.CurrentSettled(ctx, projectID, roots)
+		return snapshot, false, nil
+	case "cold_warming":
 		return sourcecatalog.Snapshot{}, false, context.DeadlineExceeded
 	default:
 		return c.real.ObserveWithin(ctx, projectID, roots, wait)
@@ -172,7 +175,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 				Catalog:  realCatalog,
 			}
 			tctx := nativefixture.Context(dir)
-			raw, err := tool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
+			raw, err := briefingJSON(ctx, tool, SummarizeRequest{Task: "inspect cold tree", Path: "."}, tctx)
 			if err != nil {
 				t.Fatalf("instance %d cold summarize returned unexpected error: %v", i, err)
 			}
@@ -348,7 +351,7 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	coldCaps := summarize.DefaultCaps()
 	coldCaps.Gather.IndexWaitMs = 0
 	coldSumTool := &SummarizeTool{Boundary: boundary, Caps: coldCaps, Catalog: sumCatalog, treeOpener: coldTrees}
-	coldSumRaw, err := coldSumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
+	coldSumRaw, err := briefingJSON(ctx, coldSumTool, SummarizeRequest{Task: "inspect cold tree", Path: "."}, tctx)
 	testutil.FailErr(t, "SummarizeTool.Run cold", err)
 	coldResp := decodeSummarizeResponse(t, coldSumRaw)
 	if coldTrees.opened == 0 || coldResp.Coverage.CatalogState != "warming" || !coldResp.Coverage.CatalogRefreshing {
@@ -359,7 +362,7 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	readyCaps := summarize.DefaultCaps()
 	readyCaps.Gather.IndexWaitMs = 30_000
 	readySumTool := &SummarizeTool{Boundary: boundary, Caps: readyCaps, Catalog: sumCatalog, treeOpener: coldTrees}
-	readySumRaw, err := readySumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect ready tree"}, tctx)
+	readySumRaw, err := briefingJSON(ctx, readySumTool, SummarizeRequest{Task: "inspect ready tree", Path: "."}, tctx)
 	testutil.FailErr(t, "SummarizeTool.Run ready", err)
 	readyResp := decodeSummarizeResponse(t, readySumRaw)
 	if readyResp.Coverage.CatalogState != "ready" || readyResp.Coverage.CatalogRefreshing || readyResp.Gather.Candidates == 0 {

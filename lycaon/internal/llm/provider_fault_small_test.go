@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -27,7 +28,7 @@ func TestCloudflarePaidPlanRejectionCompleteAndStream(t *testing.T) {
 	defer server.Close()
 	entry := CatalogEntry{ID: "cloudflare-workers-ai-1", BaseURL: server.URL + "/accounts/account-1/ai/v1"}
 	entry.RejectionReasons = bundledCloudflareRejectionRules(t)
-	inner := openaicompat.NewCloudflare(entry.ID, entry.BaseURL, entry.Models, "test-token", nil, server.Client())
+	inner := openaicompat.New(entry.ID, entry.BaseURL, "test-token", entry.Models).WithProfile(providerprofile.CloudflareWorkersAI())
 	snapshot := newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Entries: map[string]CatalogEntry{entry.ID: entry}, Providers: map[string]modelcall.Provider{entry.ID: inner},
 	})

@@ -185,11 +185,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		if !tracker.wrote {
 			d.writeStatementRefusal(streams, spec.Name, runErr)
 		}
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
+		runErr = d.shared.note(bound, runErr)
 	}
 	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
 }

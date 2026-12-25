@@ -69,7 +69,7 @@ func TestFoldingRootSeesOnePrivateNameUnderEverySpelling(t *testing.T) {
 	if _, err := c.Stat(primary("new.TXT")); err != nil {
 		t.Fatalf("a new file is missing under another spelling: %v", err)
 	}
-	if _, _, err := c.CreateFile(primary("NEW.txt"), 0o644, true); !errors.Is(err, fs.ErrExist) {
+	if _, _, err := c.Open(primary("NEW.txt"), OpenReadWrite|OpenCreate|OpenExclusive, 0o644); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("an exclusive create under another spelling = %v, want exists", err)
 	}
 
@@ -106,6 +106,27 @@ func TestFoldingRootRecordsACaseOnlyRename(t *testing.T) {
 	}
 	if !renamed {
 		t.Fatal("the case-only rename left no rename in the journal")
+	}
+}
+
+// A rename that changes only the case holds for what comes after it: an edit under either spelling
+// changes the renamed entry, and the old spelling does not come back.
+func TestFoldingRootKeepsACaseOnlyRenameThroughEdits(t *testing.T) {
+	t.Parallel()
+	c := newFoldingCore(t, foldsBoth, map[string]string{"Makefile": "all:\n", "Dir/a": "base\n"})
+	testutil.FailErr(t, "rename file", c.Rename(primary("Makefile"), primary("makefile")))
+	testutil.FailErr(t, "rename folder", c.Rename(primary("Dir"), primary("dir")))
+	for _, rel := range []string{"makefile", "Makefile", "dir/a", "Dir/a"} {
+		_, err := c.WriteFile(primary(rel), []byte("through "+rel+"\n"), 0o644)
+		testutil.FailErr(t, "write "+rel, err)
+	}
+	if names := listedNames(t, c, "."); !slices.Equal(names, []string{"dir", "makefile"}) {
+		t.Fatalf("root lists %v, want the new spellings alone", names)
+	}
+	for rel, want := range map[string]string{"makefile": "through Makefile\n", "dir/a": "through Dir/a\n"} {
+		if got, err := c.ReadFile(primary(rel)); err != nil || string(got) != want {
+			t.Fatalf("%s reads %q, %v, want %q", rel, got, err, want)
+		}
 	}
 }
 

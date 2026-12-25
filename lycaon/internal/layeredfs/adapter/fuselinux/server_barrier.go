@@ -63,12 +63,6 @@ func (g *mutationGate) wake() {
 	g.mu.Unlock()
 }
 
-func (g *mutationGate) isActive() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.active
-}
-
 func (g *mutationGate) open() {
 	g.mu.Lock()
 	g.active = false

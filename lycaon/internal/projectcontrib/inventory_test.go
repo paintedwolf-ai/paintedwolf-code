@@ -3,193 +3,218 @@ package projectcontrib
 import (
 	"context"
 	"errors"
-	"fmt"
-	"github.com/lycaon/lycaon/internal/projectroot"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/governance"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestInventoryReusesDiscoveryAndReadsCurrentContent(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "canonical root", err)
+func writeGuidance(t *testing.T, root, rel, text string) {
+	t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(rel))
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(file), 0o755))
+	testutil.FailErr(t, "write guidance", os.WriteFile(file, []byte(text), 0o600))
+}
+
+func guidancePaths(m Manifest) []string {
+	found, _ := m.Surface(SurfaceAgentsMD)
+	var out []string
+	for _, file := range found.Files {
+		out = append(out, file.Path)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Every scan finds the instruction files that are on disk when it is asked.
+// No event reaches the inventory at all.
+func TestInventoryFindsEveryChangeOnDisk(t *testing.T) {
+	root := t.TempDir()
 	i := NewInventory()
 	t.Cleanup(i.Close)
-	var walks atomic.Int32
-	i.walk = func(ctx context.Context, root string) ([]governance.ResolvedAgentsMD, error) {
-		walks.Add(1)
-		return governance.ListIndex(ctx, root)
+	expect := func(change string, want ...string) {
+		t.Helper()
+		manifest, err := i.Scan(t.Context(), []string{root})
+		testutil.FailErr(t, "scan after "+change, err)
+		if got := guidancePaths(manifest); !slices.Equal(got, want) {
+			t.Fatalf("instruction files after %s = %v, want %v", change, got, want)
+		}
 	}
-	write := func(rel, text string) {
-		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755))
-		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, rel), []byte(text), 0o600))
+	writeGuidance(t, root, "AGENTS.md", "root")
+	writeGuidance(t, root, "pkg/AGENTS.md", "pkg")
+	writeGuidance(t, root, "node_modules/lib/AGENTS.md", "omitted")
+	expect("the first read", "AGENTS.md", "pkg/AGENTS.md")
+	writeGuidance(t, root, "pkg/new/deep/AGENTS.md", "deep")
+	expect("a new folder", "AGENTS.md", "pkg/AGENTS.md", "pkg/new/deep/AGENTS.md")
+	testutil.FailErr(t, "rename folder", os.Rename(filepath.Join(root, "pkg/new"), filepath.Join(root, "moved")))
+	expect("a move", "AGENTS.md", "moved/deep/AGENTS.md", "pkg/AGENTS.md")
+	outside := t.TempDir()
+	writeGuidance(t, outside, "deep/AGENTS.md", "outside")
+	testutil.FailErr(t, "delete folder", os.RemoveAll(filepath.Join(root, "moved")))
+	testutil.FailErr(t, "link in its place", os.Symlink(outside, filepath.Join(root, "moved")))
+	expect("a link replaced a folder", "AGENTS.md", "pkg/AGENTS.md")
+	testutil.FailErr(t, "delete file", os.Remove(filepath.Join(root, "pkg/AGENTS.md")))
+	expect("a deletion", "AGENTS.md")
+	testutil.FailErr(t, "remove root file", os.Remove(filepath.Join(root, "AGENTS.md")))
+	writeGuidance(t, root, "AGENTS.md/AGENTS.md", "nested")
+	expect("a folder replaced a file", "AGENTS.md/AGENTS.md")
+	testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(root, "AGENTS.md")))
+	writeGuidance(t, root, "AGENTS.md", "restored")
+	expect("a file replaced a folder", "AGENTS.md")
+}
+
+// Once the folders have settled, a scan lists none of them, and a change makes
+// it list only the folder that holds it.
+func TestInventoryListsOnlyChangedFolders(t *testing.T) {
+	root := t.TempDir()
+	i := NewInventory()
+	t.Cleanup(i.Close)
+	var listed atomic.Int32
+	i.list = func(folder *os.File) ([]fs.DirEntry, error) {
+		listed.Add(1)
+		return listFolder(folder)
 	}
-	scan := func() Surface {
-		m, err := i.Scan(t.Context(), []string{root})
+	lists := func() int32 {
+		t.Helper()
+		before := listed.Load()
+		_, err := i.Scan(t.Context(), []string{root})
 		testutil.FailErr(t, "scan", err)
-		found, _ := m.Surface(SurfaceAgentsMD)
-		return found
+		return listed.Load() - before
 	}
-	write("AGENTS.md", "first")
-	startInventoryWatch(t, root)
-	first := scan()
-	for range 10 {
-		scan()
+	writeGuidance(t, root, "AGENTS.md", "root")
+	writeGuidance(t, root, "a/b/AGENTS.md", "nested")
+	if got := lists(); got != 3 {
+		t.Fatalf("first scan listed %d folders, want 3", got)
 	}
-	if walks.Load() != 1 {
-		t.Fatalf("warm reads walked %d times", walks.Load())
-	}
-	write("AGENTS.md", "changed")
-	if scan().Files[0].Content == first.Files[0].Content {
-		t.Fatal("captured content was stale")
-	}
-	write("ordinary.txt", "edit")
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"ordinary.txt"}})
-	scan()
-	if walks.Load() != 1 {
-		t.Fatal("ordinary file edit walked the repository")
-	}
-	write("new/sub/AGENTS.md", "nested")
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"new"}})
-	if scan().Count != 2 {
-		t.Fatal("new subtree was not discovered")
-	}
-	if walks.Load() != 2 {
-		t.Fatalf("subtree discovery walks = %d", walks.Load())
-	}
-	testutil.FailErr(t, "remove nested guidance", os.Remove(filepath.Join(root, "new/sub/AGENTS.md")))
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"new/sub/AGENTS.md"}})
-	if scan().Count != 1 {
-		t.Fatal("removed instruction remains in inventory")
+	settled := func() bool { return lists() == 0 }
+	testutil.WaitFor(t, "the clock passes the last change", settled)
+	writeGuidance(t, root, "a/b/other.txt", "text")
+	if got := lists(); got != 1 {
+		t.Fatalf("scan after one folder changed listed %d folders, want 1", got)
 	}
 }
 
-func TestInventoryServesRecentIndexToStatusReadsWhileDirty(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "canonical root", err)
+func TestInventoryServesRecentIndexToStatusReads(t *testing.T) {
+	root := t.TempDir()
 	i := NewInventory()
 	t.Cleanup(i.Close)
-	var walks atomic.Int32
-	i.walk = func(ctx context.Context, root string) ([]governance.ResolvedAgentsMD, error) {
-		walks.Add(1)
-		return governance.ListIndex(ctx, root)
+	count := func(m Manifest, err error) int {
+		t.Helper()
+		testutil.FailErr(t, "read inventory", err)
+		return len(guidancePaths(m))
 	}
-	testutil.FailErr(t, "write guidance", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("first"), 0o600))
-	count := func(m Manifest) int { found, _ := m.Surface(SurfaceAgentsMD); return found.Count }
-	recent, err := i.ScanRecent(t.Context(), []string{root}, time.Hour)
-	testutil.FailErr(t, "cold status read", err)
-	if count(recent) != 1 || walks.Load() != 1 {
-		t.Fatalf("cold status read: count=%d walks=%d", count(recent), walks.Load())
+	writeGuidance(t, root, "AGENTS.md", "root")
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Hour)); got != 1 {
+		t.Fatalf("cold status read found %d files, want 1", got)
 	}
-	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, "new/sub"), 0o755))
-	testutil.FailErr(t, "write nested", os.WriteFile(filepath.Join(root, "new/sub/AGENTS.md"), []byte("nested"), 0o600))
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"new"}})
-	// A status read inside the window answers from the recent index without a walk.
-	recent, err = i.ScanRecent(t.Context(), []string{root}, time.Hour)
-	testutil.FailErr(t, "recent status read", err)
-	if count(recent) != 1 || walks.Load() != 1 {
-		t.Fatalf("recent status read: count=%d walks=%d", count(recent), walks.Load())
+	writeGuidance(t, root, "new/AGENTS.md", "nested")
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Hour)); got != 1 {
+		t.Fatalf("status read within the window found %d files, want the recent 1", got)
 	}
-	// Acting on the inventory always reads current discovery.
-	fresh, err := i.Scan(t.Context(), []string{root})
-	testutil.FailErr(t, "fresh scan", err)
-	if count(fresh) != 2 || walks.Load() != 2 {
-		t.Fatalf("fresh scan: count=%d walks=%d", count(fresh), walks.Load())
-	}
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"new"}})
-	i.mu.Lock()
-	for _, entry := range i.roots {
-		entry.validated = time.Now().Add(-time.Hour)
-	}
-	i.mu.Unlock()
-	// Past the window a status read walks like any other.
-	if _, err := i.ScanRecent(t.Context(), []string{root}, time.Minute); err != nil {
-		t.Fatalf("aged status read: %v", err)
-	}
-	if walks.Load() != 3 {
-		t.Fatalf("aged status read walks = %d", walks.Load())
+	if got := count(i.Scan(t.Context(), []string{root})); got != 2 {
+		t.Fatalf("scan found %d files, want 2", got)
 	}
 }
 
-func TestInventorySharesCanonicalRootsAndReceivesWatcherPaths(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "canonical root", err)
+func TestInventorySharesCanonicalRoots(t *testing.T) {
+	root := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "linked-root")
 	testutil.FailErr(t, "link root", os.Symlink(root, alias))
 	i := NewInventory()
 	t.Cleanup(i.Close)
-	_, err = i.Scan(t.Context(), []string{alias})
-	testutil.FailErr(t, "scan linked root", err)
-	testutil.FailErr(t, "write guidance", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("new guidance"), 0o600))
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"AGENTS.md"}})
-	manifest, err := i.Scan(t.Context(), []string{alias})
-	testutil.FailErr(t, "scan updated linked root", err)
-	surface, _ := manifest.Surface(SurfaceAgentsMD)
+	for _, path := range []string{root, alias} {
+		_, err := i.Scan(t.Context(), []string{path})
+		testutil.FailErr(t, "scan root", err)
+	}
 	i.mu.Lock()
-	rootCount := len(i.roots)
-	i.mu.Unlock()
-	if surface.Count != 1 || rootCount != 1 {
-		t.Fatalf("linked root inventory: count=%d roots=%d", surface.Count, rootCount)
+	defer i.mu.Unlock()
+	if len(i.roots) != 1 {
+		t.Fatalf("one folder has %d inventories", len(i.roots))
 	}
 }
 
-func TestInventorySharesColdReadAndAllowsWaiterCancellation(t *testing.T) {
+// A reader may share only a comparison that began after it asked: one already
+// under way may have passed a folder before it changed.
+func TestInventoryReaderDoesNotJoinAnEarlierComparison(t *testing.T) {
+	root := t.TempDir()
 	i := NewInventory()
 	t.Cleanup(i.Close)
-	root := t.TempDir()
-	started, release := make(chan struct{}), make(chan struct{})
-	var walks atomic.Int32
-	i.walk = func(context.Context, string) ([]governance.ResolvedAgentsMD, error) {
-		if walks.Add(1) == 1 {
-			close(started)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once atomic.Bool
+	i.list = func(folder *os.File) ([]fs.DirEntry, error) {
+		entries, err := listFolder(folder)
+		if once.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
 		}
-		<-release
-		return nil, nil
+		return entries, err
 	}
-	// Non-recursive watch coverage (inotify) asks every read to revalidate a stale root.
-	// Each coverage probe runs under the inventory lock, so it marks a caller's join point.
-	joined := make(chan struct{}, 16) // Room for every probe; only the cold-read joins are awaited.
-	i.coverage = func(string) repochange.WatchCoverage {
-		joined <- struct{}{}
-		return repochange.WatchCoverage{Watching: true, Complete: true}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
+	canceled, cancel := context.WithCancel(t.Context())
 	first := make(chan error, 1)
-	go func() { _, err := i.Scan(ctx, []string{root}); first <- err }()
-	<-joined
-	<-started
+	go func() { _, err := i.Scan(canceled, []string{root}); first <- err }()
+	testutil.AwaitClosed(t, "the first comparison has listed the folder", entered)
 	cancel()
 	if err := <-first; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel = %v", err)
+		t.Fatalf("canceled reader = %v", err)
 	}
-	const waiters = 8
-	var group sync.WaitGroup
-	for range waiters {
-		group.Go(func() {
-			_, err := i.Scan(t.Context(), []string{root})
-			if err != nil {
-				t.Errorf("scan: %v", err)
-			}
-		})
+	writeGuidance(t, root, "AGENTS.md", "added after the listing")
+	type result struct {
+		manifest Manifest
+		err      error
 	}
-	for range waiters {
-		<-joined
+	second := make(chan result, 1)
+	go func() {
+		manifest, err := i.Scan(t.Context(), []string{root})
+		second <- result{manifest, err}
+	}()
+	testutil.WaitFor(t, "the second reader has asked", func() bool {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		return i.order == 3
+	})
+	close(release)
+	got := <-second
+	testutil.FailErr(t, "second scan", got.err)
+	if paths := guidancePaths(got.manifest); len(paths) != 1 {
+		t.Fatalf("second reader found %v, want the file written before it asked", paths)
+	}
+}
+
+func TestInventoryCloseDrainsDiscovery(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, "sub"), 0o755))
+	i := NewInventory()
+	started, release, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	i.list = func(folder *os.File) ([]fs.DirEntry, error) {
+		close(started)
+		<-release
+		return listFolder(folder)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := i.Scan(t.Context(), []string{root}); done <- err }()
+	testutil.AwaitClosed(t, "discovery started", started)
+	go func() { i.Close(); close(stopped) }()
+	testutil.AwaitClosed(t, "close canceled discovery", i.ctx.Done())
+	select {
+	case <-stopped:
+		t.Error("inventory closed before discovery stopped")
+	default:
 	}
 	close(release)
-	group.Wait()
-	// A read after the shared walk lands is answered from the index it recorded.
-	_, err := i.Scan(t.Context(), []string{root})
-	testutil.FailErr(t, "scan after cold read", err)
-	if walks.Load() != 1 {
-		t.Fatalf("cold discovery repeated %d times", walks.Load())
+	testutil.AwaitClosed(t, "inventory closed", stopped)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("close discovery: %v", err)
+	}
+	if _, err := i.Scan(t.Context(), nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("scan after close: %v", err)
 	}
 }
 
@@ -242,112 +267,9 @@ func TestTrustReadRefusesEscapingLinkAndOversizedConfiguration(t *testing.T) {
 	}
 }
 
-func TestInventoryCloseDrainsDiscovery(t *testing.T) {
-	i := NewInventory()
-	t.Cleanup(i.Close)
-	started := make(chan bool, 1)
-	walkDone := make(chan struct{})
-	i.walk = func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
-		defer close(walkDone)
-		_, deadline := ctx.Deadline()
-		started <- deadline
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	done := make(chan error, 1)
-	root := t.TempDir()
-	go func() { _, err := i.Scan(t.Context(), []string{root}); done <- err }()
-	if <-started {
-		t.Error("discovery has a fixed lifetime that excludes slower repositories")
-	}
-	i.Close()
-	select {
-	case <-walkDone:
-	default:
-		t.Error("inventory closed before discovery stopped")
-	}
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("close discovery: %v", err)
-	}
-	if _, err := i.Scan(t.Context(), nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("scan after close: %v", err)
-	}
-}
-
-// A burst wider than the dirty set holds is re-read by the directory that
-// contains it, not by walking the whole root again.
-func TestInventoryFoldsAWideBurstIntoItsDirectory(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "canonical root", err)
-	i := NewInventory()
-	t.Cleanup(i.Close)
-	var mu sync.Mutex
-	var walked []string
-	i.walk = func(ctx context.Context, dir string) ([]governance.ResolvedAgentsMD, error) {
-		mu.Lock()
-		walked = append(walked, dir)
-		mu.Unlock()
-		return governance.ListIndex(ctx, dir)
-	}
-	testutil.FailErr(t, "write root guidance", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("root"), 0o600))
-	startInventoryWatch(t, root)
-	_, err = i.Scan(t.Context(), []string{root})
-	testutil.FailErr(t, "cold scan", err)
-
-	burst := filepath.Join(root, "pkg", "gen")
-	testutil.FailErr(t, "mkdir burst", os.MkdirAll(filepath.Join(burst, "out"), 0o755))
-	testutil.FailErr(t, "write nested guidance", os.WriteFile(filepath.Join(burst, "AGENTS.md"), []byte("nested"), 0o600))
-	paths := make([]string, 0, inventoryPaths+100)
-	for n := range inventoryPaths + 100 {
-		paths = append(paths, filepath.Join("pkg", "gen", "out", fmt.Sprintf("file-%04d.go", n)))
-	}
-	paths = append(paths, filepath.Join("pkg", "gen", "AGENTS.md"))
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: paths})
-	manifest, err := i.Scan(t.Context(), []string{root})
-	testutil.FailErr(t, "scan after burst", err)
-	surface, _ := manifest.Surface(SurfaceAgentsMD)
-	if surface.Count != 2 {
-		t.Fatalf("guidance found = %d, want the burst's new file too", surface.Count)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(walked) != 2 || walked[0] != root || walked[1] == root {
-		t.Fatalf("walks = %v, want the cold walk and one walk below the root", walked)
-	}
-}
-
-func startInventoryWatch(t *testing.T, root string) {
-	t.Helper()
-	repochange.EnsureRoot(t.Context(), root)
-	t.Cleanup(func() { repochange.CloseRoot(root) })
-	// The native watcher publishes a full-root resync before coverage becomes complete.
-	testutil.WaitFor(t, "initial inventory watch resync", func() bool {
-		return repochange.Coverage(root).Complete
-	})
-}
-
-func TestInventoryDropsDirtyPathsWhenFullWalkIsRequired(t *testing.T) {
-	root := t.TempDir()
-	i := NewInventory()
-	t.Cleanup(i.Close)
-	entry := &inventoryRoot{dirty: make(map[string]struct{})}
-	i.roots[root] = entry
-	paths := make([]string, inventoryPaths+1)
-	for n := range paths {
-		paths[n] = fmt.Sprintf("file-%d.go", n)
-	}
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: paths})
-	if !entry.full || len(entry.dirty) != 0 {
-		t.Fatalf("unfoldable burst retained %d paths, full=%v", len(entry.dirty), entry.full)
-	}
-	i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"later.go"}})
-	if len(entry.dirty) != 0 {
-		t.Fatal("pending full walk accumulated more paths")
-	}
-}
-
 func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
 	root := t.TempDir()
+	rootPath := fspath.CanonicalPath(root)
 	hidden := filepath.Join(root, "private-trust-fixture")
 	if err := os.Mkdir(hidden, 0); err != nil {
 		testutil.FailErr(t, "os.Mkdir failed", err)
@@ -359,10 +281,11 @@ func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
 	i := NewInventory()
 	t.Cleanup(i.Close)
 	var scans atomic.Int32
-	i.walk = func(ctx context.Context, path string) ([]governance.ResolvedAgentsMD, error) {
-		scans.Add(1)
-		_, err := os.ReadDir(filepath.Join(path, "private-trust-fixture"))
-		return nil, err
+	i.list = func(folder *os.File) ([]fs.DirEntry, error) {
+		if folder.Name() == rootPath {
+			scans.Add(1)
+		}
+		return listFolder(folder)
 	}
 	for n := 0; n < 17; n++ {
 		var err error
@@ -387,75 +310,5 @@ func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
 	}
 	if scans.Load() != 2 {
 		t.Fatalf("restoration performed %d total scans", scans.Load())
-	}
-}
-
-// Readers joined to an incremental refresh that a full invalidation replaces
-// receive the replacement's index, not the cancellation of the replaced walk.
-func TestInventoryReadersJoinReplacementAfterFullInvalidation(t *testing.T) {
-	for name, invalidation := range map[string]repochange.Event{
-		"head moved":       {Kind: repochange.HeadMoved},
-		"pathless changes": {Kind: repochange.WorktreeChanged},
-	} {
-		t.Run(name, func(t *testing.T) {
-			root, err := filepath.EvalSymlinks(t.TempDir())
-			testutil.FailErr(t, "canonical root", err)
-			sub := filepath.Join(root, "sub")
-			testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o755))
-			testutil.FailErr(t, "write root guidance", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("root"), 0o600))
-			i := NewInventory()
-			t.Cleanup(i.Close)
-			entered := make(chan struct{})
-			var fullWalks atomic.Int32
-			i.walk = func(ctx context.Context, dir string) ([]governance.ResolvedAgentsMD, error) {
-				if dir == sub {
-					close(entered)
-					<-ctx.Done()
-					return nil, ctx.Err()
-				}
-				fullWalks.Add(1)
-				return governance.ListIndex(ctx, dir)
-			}
-			_, err = i.Scan(t.Context(), []string{root})
-			testutil.FailErr(t, "cold scan", err)
-
-			i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"sub"}})
-			const readers = 4
-			results := make(chan error, readers)
-			counts := make(chan int, readers)
-			scan := func(ctx context.Context) {
-				m, err := i.Scan(ctx, []string{root})
-				found, _ := m.Surface(SurfaceAgentsMD)
-				counts <- found.Count
-				results <- err
-			}
-			go scan(t.Context())
-			testutil.AwaitClosed(t, "incremental walk entered", entered)
-			for range readers - 1 {
-				go scan(t.Context())
-			}
-			ownCtx, cancelOwn := context.WithCancel(t.Context())
-			ownDone := make(chan error, 1)
-			go func() { _, err := i.Scan(ownCtx, []string{root}); ownDone <- err }()
-			cancelOwn()
-			if err := <-ownDone; !errors.Is(err, context.Canceled) {
-				t.Fatalf("reader with a cancelled context = %v, want its own cancellation", err)
-			}
-
-			testutil.FailErr(t, "write moved guidance", os.WriteFile(filepath.Join(sub, "AGENTS.md"), []byte("moved"), 0o600))
-			invalidation.ProjectDir = root
-			i.changed(t.Context(), invalidation)
-			for range readers {
-				if err := <-results; err != nil {
-					t.Fatalf("joined reader after invalidation: %v", err)
-				}
-				if got := <-counts; got != 2 {
-					t.Fatalf("joined reader saw %d guidance files, want the full walk's 2", got)
-				}
-			}
-			if got := fullWalks.Load(); got != 2 {
-				t.Fatalf("full walks = %d, want the cold walk and one replacement", got)
-			}
-		})
 	}
 }

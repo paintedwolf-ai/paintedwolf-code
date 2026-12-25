@@ -11,37 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
-
-// NewBarrierProvider returns checkpoint.BarrierCallbacks that acquire and hold the adapter's
-// CheckpointBarrier (including the server's mutating RPC gate and Core barrier) across publication.
-func (a *Adapter) NewBarrierProvider(viewID string) checkpoint.BarrierCallbacks {
-	return checkpoint.BarrierCallbacks{
-		AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-			rec, release, err := a.CheckpointBarrier(ctx, viewID)
-			return rec.Token, release, err
-		},
-	}
-}
-
-// SetBarrierHooks configures the QuiesceHook and FlushClientHook for viewID.
-func (a *Adapter) SetBarrierHooks(
-	viewID string,
-	quiesceHook func(ctx context.Context, viewID string) error,
-	flushClientHook func(ctx context.Context, viewID string) error,
-) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	st, ok := a.views[viewID]
-	if !ok || st == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "set_barrier_hooks", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	st.quiesceHook = quiesceHook
-	st.flushHook = flushClientHook
-	return nil
-}
 
 // BindPrivateGit registers or updates a live MountedViewBinding in mgr for viewID so
 // privategit operations are bound to this mounted view and automatically revoked if the
@@ -149,40 +120,6 @@ func (a *Adapter) CommandAccess(viewID string) (adapter.CommandAccessSpec, error
 	}, nil
 }
 
-// FlushClientData verifies that all mounted roots and loopback NFS servers for viewID are alive,
-// runs FlushClientHook to flush writable mappings/descriptors, syncs all mounted files and directories,
-// and flushes pending NFSv3 UNSTABLE writes to Core.
-func (a *Adapter) FlushClientData(ctx context.Context, viewID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	a.mu.RLock()
-	st, ok := a.views[viewID]
-	a.mu.RUnlock()
-	if !ok || st == nil || st.releasing.Load() {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "flush_client", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	if st.flushHook == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "flush_client", ReasonCode: adapter.ReasonBarrierFailed, Diagnostic: "FlushClientHook is required to flush writable client mappings and descriptors"}
-	}
-	if err := st.flushHook(ctx, viewID); err != nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "flush_client", ReasonCode: adapter.ReasonBarrierFailed, Diagnostic: err.Error(), Cause: err}
-	}
-	st.resetFlushStats()
-	for rootID, m := range st.mounts {
-		if err := verifyMountAndServerForBarrier(st, viewID, rootID, m, "flush_client"); err != nil {
-			return err
-		}
-		if err := a.syncMountedRootFiles(ctx, st, rootID, m); err != nil {
-			return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "flush_client", ReasonCode: classifyBarrierReason(err), Diagnostic: err.Error(), Cause: err}
-		}
-		if err := m.server.FlushForCheckpoint(ctx, viewID); err != nil {
-			return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "flush_client", ReasonCode: classifyBarrierReason(err), Diagnostic: err.Error(), Cause: err}
-		}
-	}
-	return nil
-}
-
 // CheckpointBarrier coordinates writer quiescence, client file/mapping flush, server UNSTABLE write
 // drain + mutation gating, and final Core.BeginCheckpointBarrier freeze in strict order.
 func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter.BarrierReceipt, func() error, error) {
@@ -254,26 +191,6 @@ func (a *Adapter) CheckpointBarrier(ctx context.Context, viewID string) (adapter
 		return releaseErr
 	}
 	return receipt, releaseFn, nil
-}
-
-// KillServerForView forcibly closes the loopback NFSv3 server for viewID to simulate a mid-session server crash.
-func (a *Adapter) KillServerForView(viewID string) error {
-	a.mu.RLock()
-	st, ok := a.views[viewID]
-	a.mu.RUnlock()
-	if !ok || st == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "kill_server", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	for rootID, m := range st.mounts {
-		m.serverDead.Store(true)
-		if m.server != nil {
-			_ = m.server.Close()
-		}
-		if st.privateGitMgr != nil {
-			st.privateGitMgr.RevokeMountedViewBinding(viewID, rootID)
-		}
-	}
-	return nil
 }
 
 // Release revokes private-git bindings, unmounts each root while retaining view state on failure,

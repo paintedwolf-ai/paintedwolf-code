@@ -132,6 +132,57 @@ type dispatchShared struct {
 	stopWritten bool
 }
 
+// note keeps the program's first refusal and returns it with the command and
+// the place it refused. A refusal that names them already, as one a wait passes
+// on from its job, keeps them. The program keeps a copy of its own, because
+// commands that ran the refused one may still add to what is returned.
+func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error) error {
+	reject := toolrejection.AsToolReject(cause)
+	if reject == nil {
+		return cause
+	}
+	complete := reject.Clone()
+	enrichProgramReject(complete, operation.Command(), operation.Invocation().Span)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rejected == nil {
+		s.rejected = &nativeRejection{operation: operation, cause: restate(cause, complete.Clone())}
+	}
+	return restate(cause, complete)
+}
+
+// restatedRefusal is an error read through a changed copy of its refusal.
+type restatedRefusal struct {
+	error
+	refusal error
+}
+
+func restate(cause, refusal error) error {
+	return &restatedRefusal{error: cause, refusal: refusal}
+}
+
+func (r *restatedRefusal) Unwrap() []error { return []error{r.refusal, r.error} }
+
+// placeRefusal places the refusal of a job another program started at the
+// statement that met it: the job's own place is one in that program's text.
+func placeRefusal(cause error, at toolcontract.OperationInvocation) error {
+	var evaluation *commandprogram.EvaluationRefusal
+	if errors.As(cause, &evaluation) {
+		placed := *evaluation
+		placed.SourceUnitID, placed.Node = at.SourceUnitID, commandsurface.SyntaxLocation{ID: commandsurface.NodeID(at.Identity.NodeID), Span: at.Span}
+		return restate(cause, &placed)
+	}
+	reject := toolrejection.AsToolReject(cause)
+	if reject == nil {
+		return cause
+	}
+	placed := reject.Clone()
+	placed.Data["source_unit_id"] = at.SourceUnitID
+	placed.Data["source_start_byte"], placed.Data["source_end_byte"] = at.Span.StartByte, at.Span.EndByte
+	placed.Data["source_line"], placed.Data["source_column"] = at.Span.Line, at.Span.Column
+	return restate(cause, placed)
+}
+
 // evaluatedChild is a recorded execution the evaluator runs itself.
 type evaluatedChild struct {
 	child        programChild
@@ -332,6 +383,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				}
 			}
 		}
+		enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
@@ -371,22 +423,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if d.run.externalHidden && request.Argv[0].Value == external {
 		writeHostRefusal(streams, external, "", policycode.CommandExternalHidden.String())
 		reject := toolrejection.RejectInvalidArguments(policycode.CommandExternalHidden, map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
-		}
-		d.shared.mu.Unlock()
+		refusal := d.shared.note(bound, reject)
 		result := refusedResult(policycode.CommandExternalHidden)
-		return result, joinSettle(reject, d.settle(ctx, child, result, false, ""))
+		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
-		}
-		d.shared.mu.Unlock()
+		refusal := d.shared.note(bound, reject)
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
-		return result, joinSettle(reject, d.settle(ctx, child, result, false, ""))
+		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
 	}
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: streams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission,
@@ -419,11 +463,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
 	if toolrejection.AsToolReject(runErr) != nil {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
+		runErr = d.shared.note(bound, runErr)
 	}
 	return launched.Producer, joinSettle(runErr, d.settle(ctx, child, launched.Producer, launched.OwnerInvoked || marker.OwnerStartRecorded, launched.HostStopCode))
 }
@@ -444,12 +484,7 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 	defer child.release()
 	result := refusedResult(policycode.CommandNativeFormUnsupported)
 	settleErr := d.settle(ctx, child, result, false, "")
-	d.shared.mu.Lock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: child.bound, cause: cause}
-	}
-	d.shared.mu.Unlock()
-	return result, joinSettle(cause, settleErr)
+	return result, joinSettle(d.shared.note(child.bound, cause), settleErr)
 }
 
 //nolint:funlen // Linear native operation preparation, review handoff, and execution dispatch.
@@ -670,11 +705,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		if !tracker.wrote {
 			d.writeStatementRefusal(streams, spec.Name, runErr)
 		}
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
+		runErr = d.shared.note(bound, runErr)
 	}
 	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStopCode, Conflict: revisionConflict(runErr)}))
 }
@@ -701,12 +732,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 	}
 	defer child.release()
 	settleErr := d.settle(ctx, child, result, false, "")
-	d.shared.mu.Lock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: child.bound, cause: rejection}
-	}
-	d.shared.mu.Unlock()
-	return result, joinSettle(rejection, settleErr)
+	return result, joinSettle(d.shared.note(child.bound, rejection), settleErr)
 }
 
 type programChild struct {

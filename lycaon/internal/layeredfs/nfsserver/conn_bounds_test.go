@@ -209,7 +209,7 @@ func TestConcurrentUnstableWriteDuringCommitSurvivesAndFlushes(t *testing.T) {
 		t.Fatalf("after second COMMIT got %q err=%v", got, err)
 	}
 
-	_, _ = env.Core.Truncate(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: "conc.txt"}, 0)
+	_, _ = env.Core.SetAttr(layeredfs.QualifiedPath{RootID: nfsserver.ProjectRoot, Rel: "conc.txt"}, layeredfs.SetAttrRequest{Size: new(int64(0))})
 	_, _, _, _ = c1.write(fh, 0, []byte("UUUUUUUUUUUUUUUU"), nfsserver.Unstable)
 	pauseSync.Store(true)
 	stableDone := make(chan nfs.NFSStatus, 1)

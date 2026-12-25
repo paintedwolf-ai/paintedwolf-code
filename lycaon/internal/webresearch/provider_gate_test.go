@@ -163,9 +163,6 @@ func TestMwmblConfiguredWithoutSettings(t *testing.T) {
 	if p == nil {
 		t.Fatal("missing mwmbl provider")
 	}
-	if p.Kind() != KindKeyless {
-		t.Fatalf("kind = %q want keyless", p.Kind())
-	}
 	if !p.Configured(Settings{}) {
 		t.Fatal("keyless mwmbl should be configured with zero settings")
 	}

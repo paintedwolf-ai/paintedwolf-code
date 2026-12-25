@@ -111,11 +111,12 @@ type Service struct {
 	// Accounted hears of results an operation accounted for, by job, so the
 	// checklist latch can release them.
 	Accounted func(sessionID string, jobIDs []string)
-	// Release makes a round's job, enqueued held, claimable once the round
-	// is recorded.
-	Release func(ctx context.Context, jobID string) error
-	// WakeParked settles a parked round's wait because an instruction
-	// arrived; the worker resumes and reads it at its next model call.
+	// Held starts a round's job, which was enqueued held, once the round is
+	// recorded.
+	Held HeldJobs
+	// WakeParked ends the wait of a round that is parked with an unread
+	// instruction; the worker resumes and reads it at its next model call. It
+	// decides from the stored state, so it is asked after every instruction.
 	WakeParked func(ctx context.Context, jobID string) error
 
 	// locks serializes operations on one worker so admission and result
@@ -212,10 +213,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, err
 		}
 		latest, _ := snap.Latest()
-		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked {
-			if err := s.WakeParked(ctx, latest.JobID); err != nil {
-				return Receipt{}, err
-			}
+		if err := s.WakeParked(ctx, latest.JobID); err != nil {
+			return Receipt{}, err
 		}
 		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
@@ -223,11 +222,14 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		return Receipt{}, err
 	}
-	start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
-		JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-		ReviewSubject: reviewSubject(snap),
-	})
-	if err != nil {
+	var start workerrecords.RoundStartReceipt
+	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
+		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
+			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+			ReviewSubject: reviewSubject(snap),
+		})
+		return err
+	}); err != nil {
 		return Receipt{}, err
 	}
 	agentType := w.AgentType
@@ -235,9 +237,6 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		agentType = in.AgentType
 	}
 	receipt := Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, AgentType: agentType, InstructionSeq: start.InstructionSeq}
-	if err := s.Release(ctx, jobID); err != nil {
-		return Receipt{}, err
-	}
 	if view.Admits(workerstate.OpAccount) {
 		if result, ok := snap.LatestResult(); ok && snap.Dispositions[result.ResultID].AccountedAt == "" {
 			if _, err := s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, result.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
@@ -265,7 +264,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 			return Receipt{}, false, err
 		}
 		receipt := Receipt{Worker: name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: start.InstructionSeq}
-		if err := s.Release(ctx, start.JobID); err != nil {
+		if err := s.Held.ReleaseAdmitted(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
 		}
 		if akind, araw, aok, err := s.Reader.Records.Operation(ctx, actor, op.ID+":account"); err != nil {
@@ -288,6 +287,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 			if r.Ordinal == m.RoundOrdinal {
 				receipt.JobID = r.JobID
 			}
+		}
+		if err := s.WakeParked(ctx, receipt.JobID); err != nil {
+			return Receipt{}, false, err
 		}
 		return receipt, true, nil
 	}

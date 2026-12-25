@@ -21,7 +21,7 @@ func (o *evaluatorOperation) invoke(ctx context.Context) (signal, error) {
 	f := o.frame
 	if o.localState() && !f.io.pending() {
 		if f.io.scope != nil {
-			streams, err := f.io.PrepareStreams(ctx)
+			streams, err := f.streamsFor(o.statement).PrepareStreams(ctx)
 			if err != nil {
 				return signal{}, err
 			}
@@ -50,7 +50,7 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 	if err != nil {
 		return signal{}, err
 	}
-	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.io}
+	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.streamsFor(s)}
 	var sig signal
 	result, err := f.state.dispatch.InvokeEvaluator(ctx, request, f.io.streams, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
 		g := *f

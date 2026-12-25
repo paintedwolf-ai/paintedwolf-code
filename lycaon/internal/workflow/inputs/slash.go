@@ -88,7 +88,7 @@ func (m *SlashCommands) trySlashExit(ctx context.Context, sessionID, text, submi
 		return nil, true, err
 	}
 	m.Transcript.PublishAppends(ctx, sessionID, userMsgs...)
-	run, err := m.Controls.Exit(ctx, sessionID, active.ID, active.Revision, reason)
+	run, err := m.Controls.ExitCurrent(ctx, sessionID, active.ID, reason)
 	if err != nil {
 		return nil, true, err
 	}

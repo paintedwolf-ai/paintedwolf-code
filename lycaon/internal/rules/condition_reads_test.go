@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -150,12 +151,19 @@ func conditionIDs(reg *conditions.ConditionRegistry) map[string][]string {
 		arguments = append(arguments, string(gate))
 	}
 	ids := map[string][]string{}
-	for _, name := range reg.ExactNames() {
-		ids[name] = []string{name}
-	}
-	for _, prefix := range reg.ParameterizedPrefixes() {
-		for _, argument := range arguments {
-			ids[prefix+"*"] = append(ids[prefix+"*"], prefix+argument)
+	for _, entry := range vocabulary.ExportCatalog() {
+		if entry.Parameterized {
+			prefix := strings.TrimSuffix(entry.ID, "*")
+			if !reg.Has(prefix + "x") {
+				continue
+			}
+			for _, argument := range arguments {
+				ids[entry.ID] = append(ids[entry.ID], prefix+argument)
+			}
+			continue
+		}
+		if reg.Has(entry.ID) {
+			ids[entry.ID] = []string{entry.ID}
 		}
 	}
 	return ids

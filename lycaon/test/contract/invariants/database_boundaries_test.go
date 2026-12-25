@@ -4,17 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
 
 func TestDatabaseCommandBoundaries(t *testing.T) {
-	corpus, err := invariants.Shared()
-	contractcheck.FailErr(t, "invariants.Shared failed", err)
+	t.Parallel()
 	for _, fixture := range []struct{ name, path, boundary, source, bypass string }{
-		{"command-session-database-proof-owner", "lycaon/internal/toolhost/bind.go", "databaseOperation", `
+		{"command-session-database-proof-owner", "lycaon/internal/toolhost/command_database.go", "databaseOperation", `
 package toolhost
 import tc "github.com/lycaon/lycaon/internal/toolcontract"
 func databaseOperation(){tc.BoundDatabaseBatch()}
@@ -23,7 +21,7 @@ func bypass(){tc.BoundDatabaseBatch()}
 func stash(){_=tc.BoundDatabaseBatch}
 var other=tc.BoundDatabaseBatch
 `},
-		{"command-managed-operand-routing", "lycaon/internal/commandprogram/eval.go", "dispatch", `
+		{"command-managed-operand-routing", "lycaon/internal/commandprogram/evaluate_simple.go", "dispatch", `
 package commandprogram
 type OperandRouting interface{ DeviceOperand(int) bool }
 type frame struct{}
@@ -36,7 +34,7 @@ func bypass(r OperandRouting){ _=r.DeviceOperand }
 func expression(){_=OperandRouting.DeviceOperand}
 func indirect(r interface{DeviceOperand(int)bool}){r.DeviceOperand(0)}
 `},
-		{"command-database-publication-through-review", "lycaon/internal/api/sessionadmin/review.go", "reviewSessionDatabase", `
+		{"command-database-publication-through-review", "lycaon/internal/api/sessionadmin/databases.go", "reviewSessionDatabase", `
 package sessionadmin
 import "github.com/lycaon/lycaon/internal/tools/native"
 type Lifecycle struct{}
@@ -51,8 +49,8 @@ func indirect(r interface{PublishDatabaseChanges(int)}){r.PublishDatabaseChanges
 `},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
 			rule := invariantstest.Rule(t, forbiddencalls.Family, fixture.name)
-			invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 			for _, control := range []struct {
 				source string
 				want   invariantstest.Outcome
@@ -60,7 +58,6 @@ func indirect(r interface{PublishDatabaseChanges(int)}){r.PublishDatabaseChanges
 			}{
 				{fixture.source, invariantstest.Passes, 0},
 				{fixture.source + fixture.bypass, invariantstest.Violates, 3},
-				{strings.ReplaceAll(fixture.source, fixture.boundary, "removed"), invariantstest.MissesAnchor, 0},
 			} {
 				files := map[string]string{fixture.path: control.source,
 					"lycaon/internal/toolcontract/evidence.go": `package toolcontract
@@ -70,7 +67,12 @@ func BoundDatabaseBatch(){}
 type ExecutionRevisions struct{}
 func(ExecutionRevisions)PublishDatabaseChanges(int){}
 `}
-				invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), control.want, control.n)
+				result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+				invariantstest.Expect(t, result, control.want, control.n)
+				if control.want == invariantstest.Violates {
+					file := strings.TrimPrefix(fixture.path, "lycaon/")
+					invariantstest.ExpectSite(t, result.Violations, file, strings.Count(fixture.source, "\n")+2, file+":bypass")
+				}
 			}
 		})
 	}

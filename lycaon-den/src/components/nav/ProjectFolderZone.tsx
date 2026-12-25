@@ -23,43 +23,50 @@ type Props = {
 };
 
 function PromotionStatus(props: Props) {
-  const status = () => promotionStatusView(props.promotion);
-  const stopped = () => {
+  const status = () => promotionStatusView(props.promotion, props.leftoverDraftPath);
+  const draftNamed = () => {
     const view = status();
-    return view?.kind === "stopped" ? view : null;
+    return view?.kind === "stopped" && view.namesDraft;
+  };
+  const canRetry = () => status()?.kind === "stopped";
+  const canCancel = () => {
+    const view = status();
+    return view != null && view.kind !== "saving" && view.canCancel;
   };
   return (
     <>
       <Show when={status()}>
         {(view) => (
           <p
-            class="project-folders__hint project-folders__hint--pending"
+            class={["project-folders__hint project-folders__hint--pending", { "project-folders__hint--path": draftNamed() }]}
             data-testid="project-folder-promote-pending"
           >
             {view().text}
           </p>
         )}
       </Show>
-      <Show when={stopped()}>
-        {(view) => (
-          <div class="project-folders__promotion-actions">
+      <Show when={canRetry() || canCancel()}>
+        <div class="project-folders__promotion-actions">
+          <Show when={canRetry()}>
             <button data-testid="retry" type="button" onClick={() => props.onRetryPromotion?.()}>
               Retry
             </button>
-            <Show when={view().canCancel}>
-              <button data-testid="cancel" type="button" onClick={() => props.onCancelPromotion?.()}>
-                Cancel
-              </button>
-            </Show>
-          </div>
-        )}
+          </Show>
+          <Show when={canCancel()}>
+            <button data-testid="cancel" type="button" onClick={() => props.onCancelPromotion?.()}>
+              Cancel
+            </button>
+          </Show>
+        </div>
       </Show>
       <Show when={props.leftoverDraftPath}>
         {(path) => (
           <>
-            <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
-              {PROMOTION_COPY.leftover(path())}
-            </p>
+            <Show when={!draftNamed()}>
+              <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
+                {PROMOTION_COPY.leftover(path())}
+              </p>
+            </Show>
             <Show when={props.onShowLeftover}>
               {(show) => (
                 <div class="project-folders__promotion-actions">

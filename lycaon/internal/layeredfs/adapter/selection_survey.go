@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/fileclone"
 )
 
 type rootCostFacts struct {
@@ -162,26 +160,6 @@ func overrunCost(overrun *BudgetOverrunError, counted MaterializeCost) Materiali
 		counted.Source = CostFromCopy
 	}
 	return counted
-}
-
-// ProbeCloneAt answers clone availability by cloning one file of the root into dir, which reads no
-// content. A root with no regular file has nothing that would need cloning.
-func ProbeCloneAt(dir string) CloneAvailability {
-	return func(ctx context.Context, grant RootGrant) (bool, error) {
-		sample, err := firstRegularFile(ctx, grant.SourcePath)
-		if err != nil || sample == "" {
-			return sample == "", err
-		}
-		if err := os.MkdirAll(dir, 0o750); err != nil {
-			return false, err
-		}
-		return fileclone.SupportedFrom(ctx, sample, dir)
-	}
-}
-
-func firstRegularFile(ctx context.Context, root string) (string, error) {
-	sample, _, err := FirstRegularFile(ctx, root, nil)
-	return sample, err
 }
 
 // FirstRegularFile finds a regular file below root, reading directories in bounded batches, and

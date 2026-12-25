@@ -111,8 +111,6 @@ type viewState struct {
 	quiesceHook     func(ctx context.Context, viewID string) error
 	flushHook       func(ctx context.Context, viewID string) error
 	privateGitMgr   *privategit.Manager
-	dirtyMu         sync.Mutex
-	dirtyRelPaths   map[string]map[string]struct{}
 	lastFilesSynced atomic.Int64
 	lastDirsSynced  atomic.Int64
 	accessCount     atomic.Int64
@@ -188,88 +186,11 @@ func (st *viewState) resetFlushStats() {
 	st.lastDirsSynced.Store(0)
 }
 
-// NoopQuiesceHook is a QuiesceHook for callers that have already stopped worker writers on the host.
-func NoopQuiesceHook(_ context.Context, _ string) error { return nil }
-
-// NoWritableMappingsFlushHook is a FlushClientHook for callers that hold no writable client mmap regions.
-func NoWritableMappingsFlushHook(_ context.Context, _ string) error { return nil }
-
 // ID returns the canonical adapter identifier (adapter.AdapterNFSDarwin).
 func (a *Adapter) ID() adapter.AdapterID { return adapter.AdapterNFSDarwin }
 
-// Name returns the canonical adapter identifier (adapter.AdapterNFSDarwin).
-func (a *Adapter) Name() adapter.AdapterID { return adapter.AdapterNFSDarwin }
-
 // Facts returns the static capability and coherence facts for nfsdarwin.
 func (a *Adapter) Facts() adapter.AdapterFacts { return a.facts }
-
-// TrackDirtyClientPath registers a relative path under (viewID, rootID) to be synced on the next barrier flush.
-func (a *Adapter) TrackDirtyClientPath(viewID, rootID, relPath string) {
-	a.mu.RLock()
-	st := a.views[viewID]
-	a.mu.RUnlock()
-	if st == nil || strings.TrimSpace(relPath) == "" {
-		return
-	}
-	if rootID == "" {
-		rootID = st.primaryRoot
-	}
-	st.dirtyMu.Lock()
-	if st.dirtyRelPaths == nil {
-		st.dirtyRelPaths = make(map[string]map[string]struct{})
-	}
-	if st.dirtyRelPaths[rootID] == nil {
-		st.dirtyRelPaths[rootID] = make(map[string]struct{})
-	}
-	st.dirtyRelPaths[rootID][filepath.Clean(filepath.FromSlash(relPath))] = struct{}{}
-	st.dirtyMu.Unlock()
-}
-
-// LastFlushStatsForView returns the counts of regular files and directories synced during the most
-// recent flush on viewID.
-func (a *Adapter) LastFlushStatsForView(viewID string) (filesSynced, dirsSynced int) {
-	a.mu.RLock()
-	st := a.views[viewID]
-	a.mu.RUnlock()
-	if st == nil {
-		return 0, 0
-	}
-	return int(st.lastFilesSynced.Load()), int(st.lastDirsSynced.Load())
-}
-
-// MountFactsForView returns the recorded MountFacts for the primary root of viewID.
-func (a *Adapter) MountFactsForView(viewID string) (MountFacts, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if st, ok := a.views[viewID]; ok {
-		if m := st.mounts[st.primaryRoot]; m != nil {
-			return m.facts, true
-		}
-	}
-	return MountFacts{}, false
-}
-
-// ServerForView returns the primary *nfsserver.Server for viewID, or nil if unknown.
-func (a *Adapter) ServerForView(viewID string) *nfsserver.Server {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if st, ok := a.views[viewID]; ok {
-		if m := st.mounts[st.primaryRoot]; m != nil {
-			return m.server
-		}
-	}
-	return nil
-}
-
-// CoreForView returns the *layeredfs.Core for viewID, or nil if unknown.
-func (a *Adapter) CoreForView(viewID string) *layeredfs.Core {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if st, ok := a.views[viewID]; ok {
-		return st.core
-	}
-	return nil
-}
 
 // Probe verifies macOS platform support, loopback NFSv3 server binding, /sbin/mount_nfs
 // mounting on a user-owned runtime directory, immediate native/shell coherence, and clean unmount.

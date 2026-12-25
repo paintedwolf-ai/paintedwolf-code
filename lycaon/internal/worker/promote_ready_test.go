@@ -75,7 +75,7 @@ func TestNotifyMergeWorktreeChanged(t *testing.T) {
 }
 
 func TestReadyResolutionArtifactDrop(t *testing.T) {
-	ready := readyResolutionForConflict(artifactConflict("cache/foo.pyc"))
+	ready, _ := readyResolutionForConflict(artifactConflict("cache/foo.pyc"))
 	if ready.Action != api.WorkerPromoteResolutionActionDrop {
 		t.Fatalf("action = %q want drop", ready.Action)
 	}

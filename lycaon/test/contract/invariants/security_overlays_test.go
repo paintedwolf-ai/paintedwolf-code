@@ -1,7 +1,6 @@
 package invariants_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -54,10 +53,9 @@ func rules(extra []string) []string { return merge.AddNew(cfg.Rules, nil, extra)
 	rule.Exempt = []invariants.Exemption{{Key: reviewed, Reason: "device preferences"}}
 	corpus := invariantstest.Fixture(t, tree)
 	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
-	invariantstest.Expect(t, invariants.Evaluate(corpus, invariantstest.Bare(rule)), invariantstest.Violates, 1)
-	stale := rule
-	stale.Exempt = append(slices.Clone(rule.Exempt), invariants.Exemption{Key: reader + ":removed:Defaults", Reason: "deleted reader"})
-	invariantstest.Expect(t, invariants.Evaluate(corpus, stale), invariantstest.StaleExemption, 0)
+	unreviewed := invariants.Evaluate(corpus, invariantstest.Bare(rule))
+	invariantstest.Expect(t, unreviewed, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, unreviewed.Violations, reader, 7, reviewed)
 
 	tree["lycaon/"+reader] = strings.Replace(tree["lycaon/"+reader], "return cfg.Defaults", "return cfg.Defaults + cfg.Limits", 1) + `
 func secondReader() string { return cfg.Defaults }

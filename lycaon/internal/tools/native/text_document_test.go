@@ -32,9 +32,7 @@ func TestNativeAppendPreservesSelfIdentifyingEncodings(t *testing.T) {
 			}
 			ctx := nativefixture.Context(dir)
 
-			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-				"path": "notes.txt", "content": "tail\n", "append": true,
-			}, ctx); err != nil {
+			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "notes.txt", Content: "tail\n", Append: true}, ctx); err != nil {
 				t.Fatalf("append %s: %v", encoding, err)
 			}
 			wantText := "alpha\nbeta\ntail\n"
@@ -65,9 +63,7 @@ func TestNativeWriteOverwritePreservesSelfIdentifyingEncodings(t *testing.T) {
 			if err := os.WriteFile(path, before, 0o644); err != nil {
 				t.Fatalf("write fixture: %v", err)
 			}
-			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-				"path": "notes.txt", "content": "after 世界\n",
-			}, nativefixture.Context(dir)); err != nil {
+			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "notes.txt", Content: "after 世界\n"}, nativefixture.Context(dir)); err != nil {
 				t.Fatalf("overwrite %s: %v", encoding, err)
 			}
 			want := testutil.EncodeTextFixture(t, "after 世界\n", encoding)
@@ -82,9 +78,7 @@ func TestNativeWriteOverwritePreservesSelfIdentifyingEncodings(t *testing.T) {
 func TestNativeWriteNewFileDefaultsToPlainUTF8(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "new.txt", "content": "new 世界\n",
-	}, nativefixture.Context(dir)); err != nil {
+	if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "new.txt", Content: "new 世界\n"}, nativefixture.Context(dir)); err != nil {
 		t.Fatalf("write new file: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "new.txt"))
@@ -110,9 +104,7 @@ func TestCodeRewritePreservesSelfIdentifyingEncodings(t *testing.T) {
 			}
 			rewritten, _, err := RewriteSource(t.Context(), "main.go", "", `fmt.Println($A)`, `log.Info($A)`, seedText)
 			testutil.FailErr(t, "transform source", err)
-			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-				"path": "main.go", "content": rewritten,
-			}, nativefixture.Context(dir)); err != nil {
+			if _, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "main.go", Content: rewritten}, nativefixture.Context(dir)); err != nil {
 				t.Fatalf("rewrite %s: %v", encoding, err)
 			}
 			wantText := "package main\n\nfunc main() {\n\tlog.Info(\"hi\")\n}\n"
@@ -136,9 +128,7 @@ func TestWriteRefusesUnsupportedExistingTextWithoutChangingIt(t *testing.T) {
 	if err := os.WriteFile(path, before, 0o644); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
-	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{
-		"path": "unsupported.txt", "content": "replacement\n",
-	}, nativefixture.Context(dir))
+	_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(context.Background(), WriteInput{Path: "unsupported.txt", Content: "replacement\n"}, nativefixture.Context(dir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ReadBinaryDenied {
 		t.Fatalf("err = %v, want READ_BINARY_DENIED", err)
@@ -159,7 +149,7 @@ func TestNativeWritePreservesControlText(t *testing.T) {
 			path := filepath.Join(dir, "notes.txt")
 			before := testutil.EncodeTextFixture(t, "alpha\nbeta\n", encoding)
 			testutil.FailErr(t, "write fixture", os.WriteFile(path, before, 0o644))
-			_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Run(t.Context(), map[string]any{"path": "notes.txt", "content": want}, nativefixture.Context(dir))
+			_, err := (&WriteTool{Boundary: nativefixture.Boundary(t)}).Apply(t.Context(), WriteInput{Path: "notes.txt", Content: want}, nativefixture.Context(dir))
 			testutil.FailErr(t, "write control text", err)
 			after, err := os.ReadFile(path)
 			testutil.FailErr(t, "read mutated file", err)
@@ -198,9 +188,7 @@ func TestNativeMutationRejectsChangeAfterOpenAndBeforeCommit(t *testing.T) {
 			}
 			_, err := (&WriteTool{
 				Boundary: nativefixture.Boundary(t), ContentApply: racingContentApplyGate{path: path, newer: newer},
-			}).Run(context.Background(), map[string]any{
-				"path": "notes.txt", "content": "agent replacement\n",
-			}, nativefixture.Context(dir))
+			}).Apply(context.Background(), WriteInput{Path: "notes.txt", Content: "agent replacement\n"}, nativefixture.Context(dir))
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.TextWriteConflict {
 				t.Fatalf("error = %v, want TEXT_WRITE_CONFLICT", err)

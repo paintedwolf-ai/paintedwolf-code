@@ -1,31 +1,54 @@
 package enumclosure
 
 import (
+	"go/ast"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
 
 const providerProfileDir = "internal/llm/providerprofile"
 
 var discoveryRule = invariants.Invariant{
 	Name:    "provider-discovery-strategies-have-rationale",
+	Claim:   "Declared discovery strategies and documented nonempty rationales correspond one to one.",
 	Anchors: []invariants.Anchor{invariants.Decl(providerProfileDir, "DiscoveryStrategy")},
 	Check: func(r *invariants.Run) {
 		declared := stringEnumValues(r, providerProfileDir, "DiscoveryStrategy")
-		var documented []string
-		for strategy, rationale := range discoveryKeepSet {
-			documented = append(documented, string(strategy))
+		d := r.Declaration("test/contract/invariants/enumclosure", "discoveryKeepSet")
+		spec, ok := d.Node.(*ast.ValueSpec)
+		if !ok || len(spec.Values) != 1 {
+			r.Fatalf("discoveryKeepSet needs a single initializer")
+		}
+		lit, ok := spec.Values[0].(*ast.CompositeLit)
+		if !ok {
+			r.Fatalf("discoveryKeepSet needs a literal")
+		}
+		var documented []snib.Item
+		for _, elem := range lit.Elts {
+			pair, ok := elem.(*ast.KeyValueExpr)
+			if !ok {
+				r.Fatalf("expected a discovery strategy and rationale")
+			}
+			strategy, keyStatus := r.StringValue(d.File, pair.Key, snib.ReportUse("strategy must be constant"))
+			rationale, valueStatus := r.StringValue(d.File, pair.Value, snib.ReportUse("rationale must be constant"))
+			if keyStatus != snib.StringConstant || valueStatus != snib.StringConstant {
+				continue
+			}
+			documented = append(documented, snib.GoItem(strategy, pair.Key.Pos()))
 			if strings.TrimSpace(rationale) == "" {
-				r.Report("discovery strategy %q has no rationale", strategy)
+				r.ReportAt(pair.Value.Pos(), strategy, "discovery strategy %q has no rationale", strategy)
 			}
 		}
-		r.Diff("declared discovery strategies vs documented strategies", sortedKeys(declared), documented)
+		r.Agree(snib.Side{Name: "declared strategies", Items: enumItems(declared)}, snib.Side{Name: "documented strategies", Items: documented})
 	},
 }
 
 // discoveryKeepSet records the listing capabilities each strategy needs.
+//
+//nolint:unused // The rule reads the corpus for source positions and fixture overrides.
 var discoveryKeepSet = map[providerprofile.DiscoveryStrategy]string{
 	providerprofile.DiscoveryConfigured: "Composable DiscoveryProfile over OpenAI-shaped /models " +
 		"(Together type=chat + token pricing, OpenRouter output modalities, " +

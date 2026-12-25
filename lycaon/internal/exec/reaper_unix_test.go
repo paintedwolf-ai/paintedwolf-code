@@ -19,7 +19,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -371,6 +373,38 @@ func TestReaperRemovesOnlyTheTrackedActionWorkspace(t *testing.T) {
 	}
 	_, err = os.Stat(other.Path())
 	testutil.FailErr(t, "untracked action directory must remain", err)
+}
+
+func TestEndedWorkIsRemovedAndThisBootsWorkStays(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	live, err := confine.NewActionWorkspace()
+	testutil.FailErr(t, "create action directory", err)
+	marks := filepath.Join(state, sandboxmark.DirectoryName)
+	liveMark := filepath.Join(marks, osprocess.TagWithBoot("")+"42-0011")
+	ended := []string{
+		filepath.Join(filepath.Dir(live.Path()), enginepaths.ActionWorkPrefix+"00000000-1"),
+		filepath.Join(marks, "00000000-42-0011"),
+	}
+	for _, dir := range append(ended, liveMark) {
+		testutil.FailErr(t, "create "+dir, os.MkdirAll(dir, 0o700))
+		testutil.FailErr(t, "fill "+dir, os.WriteFile(filepath.Join(dir, "own"), nil, 0o400))
+	}
+	for _, want := range []int{len(ended), 0} {
+		if removed, err := RemoveEndedWork(); err != nil || removed != want {
+			t.Fatalf("removed = %d, %v want %d", removed, err, want)
+		}
+	}
+	for _, dir := range ended {
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s of an earlier boot remains: %v", dir, err)
+		}
+	}
+	for _, dir := range []string{live.Path(), liveMark} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s of this boot is gone: %v", dir, err)
+		}
+	}
 }
 
 func TestReaperDirPathStaysInsideTheTempRoot(t *testing.T) {

@@ -15,6 +15,7 @@
 | Which release contains a commit? | `command`: `git describe --tags --always REV`; `git log` between the named tags |
 | Where did a branch point before a reset or rebase? | `command`: `git reflog -n 20 [REF]`; `git show` the earlier entry before restoring anything |
 | Which files or objects exist at a revision? | `command`: `git ls-tree -r --name-only REV`, `git cat-file -t`/`-p REV:PATH`; Read the current file before comparing |
+| Which code changes often, and what calls it? | The folder's database with `sqlite3` in `command`: [churn and structure](references/churn-and-structure.md) |
 {% endif %}{% if profile_has_source_history %}| What changed on this branch this session, by anyone? | `source_history()` |
 | What has this file changed since the session began? | `source_history(path, mode=diff)` |
 | Who changed this file during live work? | `source_history(path)` |

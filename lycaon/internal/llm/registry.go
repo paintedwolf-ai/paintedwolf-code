@@ -27,7 +27,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Registry implements ProviderRegistry with catalog + credentials.
+// Registry resolves model providers from the catalog and credentials.
 type Registry struct {
 	registryCatalog
 }
@@ -70,10 +70,12 @@ type registryState struct {
 	capacityGate   atomic.Pointer[CapacityGate]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex
-	screenMu       sync.RWMutex
-	catalog        *ProviderCatalog
-	credentials    *providercredentials.Store
-	snapshot       atomic.Pointer[providerRegistrySnapshot]
+	// lastIdentityRevision is guarded by mutationMu.
+	lastIdentityRevision uint64
+	screenMu             sync.RWMutex
+	catalog              *ProviderCatalog
+	credentials          *providercredentials.Store
+	snapshot             atomic.Pointer[providerRegistrySnapshot]
 }
 
 const providerListCacheTTL = 30 * time.Second
@@ -388,8 +390,9 @@ func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Prov
 	return r.foregroundDecoratorFn
 }
 
-// ProviderGeneration returns the current provider reload generation for id.
-func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
+// ProviderIdentityRevision returns a number that changes only when the address
+// or credential of provider id does. An ordinary rebuild keeps it.
+func (r *Registry) ProviderIdentityRevision(id string) (uint64, bool) {
 	if r == nil {
 		return 0, false
 	}
@@ -397,13 +400,13 @@ func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
 	if snap == nil {
 		return 0, false
 	}
-	gen, ok := snap.generations[id]
-	return gen, ok
+	revision, ok := snap.identityRevisions[id]
+	return revision, ok
 }
 
-// rawProviderWithGeneration atomically reads the underlying undecorated provider
-// and its snapshot generation from one registry snapshot.
-func (r *Registry) rawProviderWithGeneration(id string) (modelcall.Provider, uint64, error) {
+// rawProviderWithIdentity atomically reads the underlying undecorated provider
+// and its identity revision from one registry snapshot.
+func (r *Registry) rawProviderWithIdentity(id string) (modelcall.Provider, uint64, error) {
 	if r == nil {
 		return nil, 0, context.Canceled
 	}
@@ -418,7 +421,7 @@ func (r *Registry) rawProviderWithGeneration(id string) (modelcall.Provider, uin
 	if lp, ok := p.(*loggingProvider); ok {
 		p = lp.inner
 	}
-	return p, snap.generations[id], nil
+	return p, snap.identityRevisions[id], nil
 }
 
 // Catalog exposes the underlying catalog.
@@ -440,7 +443,7 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
 	entry := cloneCatalogEntry(item.Spec)
-	driver, err := newDriverForEntry(ctx, providerBuild{localRuntime: r.localRuntime, cloudflareUsage: r.cloudflareUsage, discoveryClient: r.discoveryClient, entry: entry})
+	driver, err := newDriverForEntry(ctx, providerBuild{localRuntime: r.localRuntime, entry: entry})
 	if err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
 	}
@@ -496,8 +499,6 @@ func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSe
 	}
 	return streamWithAdmission(ctx, p, dispatchedRequest(req, sel.Model), adm)
 }
-
-var _ modelcall.ProviderRegistry = (*Registry)(nil)
 
 type unwiredSecretScreen struct{}
 

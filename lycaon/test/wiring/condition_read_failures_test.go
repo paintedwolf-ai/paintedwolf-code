@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,16 +246,22 @@ func declaredConditions(registry *conditions.ConditionRegistry) map[string][]str
 		arguments = append(arguments, string(gate))
 	}
 	declared := map[string][]string{}
-	for _, name := range registry.ExactNames() {
-		if vocabulary.PropertiesOf(name).Reads != 0 {
-			declared[name] = []string{name}
+	for _, entry := range vocabulary.ExportCatalog() {
+		if vocabulary.PropertiesOf(entry.ID).Reads == 0 {
+			continue
 		}
-	}
-	for _, prefix := range registry.ParameterizedPrefixes() {
-		if vocabulary.PropertiesOf(prefix+"*").Reads != 0 {
-			for _, argument := range arguments {
-				declared[prefix+"*"] = append(declared[prefix+"*"], prefix+argument)
+		if entry.Parameterized {
+			prefix := strings.TrimSuffix(entry.ID, "*")
+			if !registry.Has(prefix + "x") {
+				continue
 			}
+			for _, argument := range arguments {
+				declared[entry.ID] = append(declared[entry.ID], prefix+argument)
+			}
+			continue
+		}
+		if registry.Has(entry.ID) {
+			declared[entry.ID] = []string{entry.ID}
 		}
 	}
 	return declared

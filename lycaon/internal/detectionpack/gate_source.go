@@ -152,11 +152,6 @@ func effectReachRoots(contained hitl.Contained) []string {
 	return contained.Roots
 }
 
-// Escalates reports whether the match applies to the posture.
-func (s *GateSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) bool {
-	return Escalates(Level(match.Level), posture)
-}
-
 // EgressSource adapts a Matcher to confine.EgressDetectionSource via citation fields.
 type EgressSource struct{ m *Matcher }
 
@@ -215,9 +210,4 @@ func uniqueStrings(values []string) []string {
 		out = append(out, value)
 	}
 	return out
-}
-
-// Escalates reports whether the match applies to the posture.
-func (s *EgressSource) Escalates(match hitl.DetectionMatch, posture gate.Posture) bool {
-	return Escalates(Level(match.Level), posture)
 }

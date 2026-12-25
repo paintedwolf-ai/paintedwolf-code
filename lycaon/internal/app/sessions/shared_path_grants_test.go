@@ -32,7 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func requireUA04LiveBoundary(t *testing.T) string {
+func requireLiveBoundary(t *testing.T) string {
 	t.Helper()
 	switch runtime.GOOS {
 	case "darwin":
@@ -66,14 +66,14 @@ func runConfinedShell(t *testing.T, self string, c confine.Confinement, script s
 	return cmd.ProcessState.ExitCode(), string(out)
 }
 
-type i6Checkpoints struct {
+type grantCheckpoints struct {
 	hitl.CheckpointManager
 	gate       *settings.RuleApprovalGate
 	selectRung hitl.ApprovalOptionRung
 	cardCount  int
 }
 
-func (c *i6Checkpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+func (c *grantCheckpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.cardCount++
 	if req.ApprovalPlan != nil {
 		for _, opt := range req.ApprovalPlan.Options {
@@ -92,20 +92,20 @@ func (c *i6Checkpoints) RequestCheckpoint(_ context.Context, req hitl.Checkpoint
 				}
 			}
 			return &hitl.CheckpointResponse{
-				CheckpointID: "chk-i6-" + opt.ID,
+				CheckpointID: "chk-grant-" + opt.ID,
 				Status:       hitl.DecisionStatusApproved,
 				Result:       &hitl.DecisionResult{Approved: true},
 			}, nil
 		}
 	}
 	return &hitl.CheckpointResponse{
-		CheckpointID: "chk-i6",
+		CheckpointID: "chk-grant",
 		Status:       hitl.DecisionStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
 
-func (c *i6Checkpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+func (c *grantCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
 		Status:       hitl.DecisionStatusApproved,
@@ -113,22 +113,22 @@ func (c *i6Checkpoints) PollCheckpoint(_ context.Context, id string) (*hitl.Chec
 	}, nil
 }
 
-func (c *i6Checkpoints) ApprovalReviewSuppressed(_ context.Context, _, _ string) (bool, error) {
+func (c *grantCheckpoints) ApprovalReviewSuppressed(_ context.Context, _, _ string) (bool, error) {
 	return false, nil
 }
 
-func (c *i6Checkpoints) SessionApprovalDenied(_ context.Context, _ string) (bool, error) {
+func (c *grantCheckpoints) SessionApprovalDenied(_ context.Context, _ string) (bool, error) {
 	return false, nil
 }
 
-// TestUA04_I6_NativeAndCommandWriteCardsShareGrants verifies Invariant I6:
+// TestNativeAndCommandWriteCardsShareGrants covers both orders:
 //   - Approve on a native write card, then run a command writing the same place:
 //     no card, and the write actually succeeds inside the live sandbox.
 //   - Approve on a command write card, then run a native write to the same place:
 //     no card, and native resolution succeeds.
 //
 //nolint:funlen // One shared grant followed through native and command cards.
-func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
+func TestNativeAndCommandWriteCardsShareGrants(t *testing.T) {
 	admissiontest.Enable(t)
 
 	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungChat, hitl.ApprovalRungDevice} {
@@ -151,7 +151,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 				Roots:      []string{projectDir},
 				PathGrants: ruleGate.PathGrants(chatID, projectID),
 			})
-			beforeConfine, beforeOK := confine.ConfinementFor(beforeReq, "i6_before")
+			beforeConfine, beforeOK := confine.ConfinementFor(beforeReq, "grant_before")
 
 			// 1. Evaluate a native write to targetFile -> must ask.
 			nativeAction := hitl.ProposedAction{
@@ -202,7 +202,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			readRT := approvalstate.NewSandboxPathGrantRuntime()
 			writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
-			chks := &i6Checkpoints{gate: ruleGate, selectRung: rung}
+			chks := &grantCheckpoints{gate: ruleGate, selectRung: rung}
 			broker := &session.WriteRootCheckpointBroker{
 				Checkpoints: chks,
 				Runtime:     writeRT,
@@ -231,7 +231,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 				Roots:      []string{projectDir},
 				PathGrants: ruleGate.PathGrants(chatID, projectID),
 			})
-			c, ok := confine.ConfinementFor(req, "i6_test")
+			c, ok := confine.ConfinementFor(req, "grant_test")
 			if !ok || c == nil {
 				t.Skip("confinement unavailable on this platform")
 			}
@@ -240,7 +240,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			}
 
 			t.Run("live_sandbox", func(t *testing.T) {
-				self := requireUA04LiveBoundary(t)
+				self := requireLiveBoundary(t)
 				if beforeOK && beforeConfine != nil {
 					code, out := runConfinedShell(t, self, *beforeConfine, `printf '%s' "pre-grant" > "$1"`, targetFile)
 					if code == 0 {
@@ -253,7 +253,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 					}
 				}
 
-				payload := "ua04-i6-live-" + string(rung)
+				payload := "grant-live-" + string(rung)
 				code, out := runConfinedShell(t, self, *c, `printf '%s' "$1" > "$2"`, payload, targetFile)
 				if code != 0 {
 					t.Fatalf("confined command failed to write %s after native grant: exit=%d out=%q", targetFile, code, out)
@@ -283,7 +283,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			readRT := approvalstate.NewSandboxPathGrantRuntime()
 			writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
-			chks := &i6Checkpoints{gate: ruleGate, selectRung: rung}
+			chks := &grantCheckpoints{gate: ruleGate, selectRung: rung}
 			broker := &session.WriteRootCheckpointBroker{
 				Checkpoints: chks,
 				Runtime:     writeRT,
@@ -355,7 +355,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 	}
 }
 
-type ua04Fixture struct {
+type grantFixture struct {
 	base            string
 	home            string
 	workDir         string
@@ -382,7 +382,7 @@ type ua04Fixture struct {
 	controlLinkFile string
 }
 
-func newUA04Fixture(t *testing.T) ua04Fixture {
+func newGrantFixture(t *testing.T) grantFixture {
 	t.Helper()
 	admissiontest.Enable(t)
 	base := pathgrant.Canonical(t.TempDir())
@@ -432,7 +432,7 @@ func newUA04Fixture(t *testing.T) ua04Fixture {
 	prevCred := confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/credentials"} })
 	t.Cleanup(func() { confine.SetCredentialStorePathsSource(prevCred) })
 
-	return ua04Fixture{
+	return grantFixture{
 		base:            base,
 		home:            home,
 		workDir:         workDir,
@@ -506,7 +506,7 @@ func boundaryAndNativeContext(t *testing.T, ruleGate *settings.RuleApprovalGate,
 	inputs := tools.ActionConfineInputsForContext(tctx, nil)
 	req := hitl.ActionConfineRequest(inputs)
 	tctx.Files.GrantedWriteRoots = append([]string(nil), req.GrantedWriteRoots...)
-	c, ok := confine.ConfinementFor(req, "ua04_test")
+	c, ok := confine.ConfinementFor(req, "grant_test")
 	if !ok || c == nil {
 		t.Skip("confinement unavailable on this platform")
 	}
@@ -561,8 +561,8 @@ type generatedTarget struct {
 	path string
 }
 
-func i2Seed() uint64 {
-	if raw := strings.TrimSpace(os.Getenv("UA04_I2_SEED")); raw != "" {
+func grantShapeSeed() uint64 {
+	if raw := strings.TrimSpace(os.Getenv("PATH_GRANT_SEED")); raw != "" {
 		if parsed, err := strconv.ParseUint(raw, 0, 64); err == nil {
 			return parsed
 		}
@@ -570,7 +570,7 @@ func i2Seed() uint64 {
 	return 20261207
 }
 
-func generateGrantShape(rng *rand.Rand, f ua04Fixture, tree, protected bool, access pathgrant.Access, scope hitl.ApprovalGrantScope) generatedGrant {
+func generateGrantShape(rng *rand.Rand, f grantFixture, tree, protected bool, access pathgrant.Access, scope hitl.ApprovalGrantScope) generatedGrant {
 	var candidates []string
 	switch {
 	case !protected && !tree:
@@ -592,7 +592,7 @@ func generateGrantShape(rng *rand.Rand, f ua04Fixture, tree, protected bool, acc
 	}
 }
 
-func generateTargetsForGrants(rng *rand.Rand, f ua04Fixture, grants []generatedGrant) []generatedTarget {
+func generateTargetsForGrants(rng *rand.Rand, f grantFixture, grants []generatedGrant) []generatedTarget {
 	targets := []generatedTarget{
 		{kind: "protected_ssh_key", path: f.sshKey},
 		{kind: "protected_ssh_other", path: f.sshOtherKey},
@@ -664,13 +664,13 @@ func generateTargetsForGrants(rng *rand.Rand, f ua04Fixture, grants []generatedG
 	return targets
 }
 
-// TestUA04_I2_NativeGateAndBoundaryVerdictAgreement verifies Invariant I2 as a
-// seeded generated property over grant shapes (file|tree x read|write x
+// TestNativeGateAndBoundaryVerdictAgreement checks that both give one verdict,
+// as a seeded generated property over grant shapes (file|tree x read|write x
 // protected|ordinary x chat|project|device) and target relationships (self,
 // inside, beside, parent, alias, case-variant, and protected paths inside).
-func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
-	f := newUA04Fixture(t)
-	seed := i2Seed()
+func TestNativeGateAndBoundaryVerdictAgreement(t *testing.T) {
+	f := newGrantFixture(t)
+	seed := grantShapeSeed()
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 
 	scopes := []hitl.ApprovalGrantScope{
@@ -720,9 +720,9 @@ func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
 			if g.path.Path == "/" && g.path.Tree {
 				hasRootTreeGrant = true
 			}
-			installPathGrant(t, ruleGate, "chat-i2", "proj-i2", g.scope, g.path)
+			installPathGrant(t, ruleGate, "chat-grant", "proj-grant", g.scope, g.path)
 		}
-		tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-i2", "proj-i2", f.projectDir)
+		tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-grant", "proj-grant", f.projectDir)
 
 		// Place a configured read deny at f.base (above home and state) so read
 		// verdicts reflect grants rather than the open-read default on ordinary paths.
@@ -754,18 +754,18 @@ func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
 		}
 	}
 	if totalChecks == 0 {
-		t.Fatalf("seed=%d: generated zero I2 checks", seed)
+		t.Fatalf("seed=%d: generated no checks", seed)
 	}
 	t.Logf("seed=%d: verified %d generated (grant-set, target) read+write pairs", seed, totalChecks)
 }
 
-// TestUA04_I4_FloorsHoldAfterPathGrants verifies Invariant I4 through the
+// TestFloorsHoldAfterPathGrants checks that the floors hold through the
 // unified PathGrants(session, project) input path, both against the boundary
 // model/native gate and inside a real confined process.
 //
 //nolint:funlen // One floor table checked after each kind of path grant.
-func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
-	f := newUA04Fixture(t)
+func TestFloorsHoldAfterPathGrants(t *testing.T) {
+	f := newGrantFixture(t)
 
 	for _, scope := range []hitl.ApprovalGrantScope{hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantScopeDevice} {
 		for _, wideRoot := range []struct {
@@ -778,10 +778,10 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 		} {
 			t.Run(string(scope)+"/"+wideRoot.name, func(t *testing.T) {
 				ruleGate := newTestRuleGate(t)
-				installPathGrant(t, ruleGate, "chat-i4", "proj-i4", scope, pathgrant.Path{
+				installPathGrant(t, ruleGate, "chat-grant", "proj-grant", scope, pathgrant.Path{
 					Path: wideRoot.path, Access: pathgrant.AccessWrite, Tree: true,
 				})
-				tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-i4", "proj-i4", f.projectDir)
+				tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-grant", "proj-grant", f.projectDir)
 				rules := confine.BoundaryOf(c).Filesystem
 
 				if !rules.Verdict(confine.AccessWrite, f.outsideFile).Allowed {
@@ -820,9 +820,9 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 				}
 
 				t.Run("live_sandbox", func(t *testing.T) {
-					self := requireUA04LiveBoundary(t)
+					self := requireLiveBoundary(t)
 					// 1. Ordinary file inside the granted tree is writable and readable.
-					payload := fmt.Sprintf("i4-ok-%s-%s", scope, wideRoot.name)
+					payload := fmt.Sprintf("grant-ok-%s-%s", scope, wideRoot.name)
 					code, out := runConfinedShell(t, self, *c, `printf '%s' "$1" > "$2" && cat "$2"`, payload, f.outsideFile)
 					if code != 0 || out != payload {
 						t.Fatalf("ordinary file write+read inside sandbox failed: exit=%d out=%q want=%q", code, out, payload)
@@ -888,7 +888,7 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 	})
 
 	t.Run("home_read_plus_exact_protected_read/live_sandbox", func(t *testing.T) {
-		self := requireUA04LiveBoundary(t)
+		self := requireLiveBoundary(t)
 
 		// Place the engine's control plane inside home so the chat read grant on
 		// home spans over it while the exact protected read grant opens only id_ed25519.
@@ -959,11 +959,11 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 	})
 }
 
-// TestUA04_NoProcessGlobalGrantSource verifies that two sessions in one process
+// TestNoProcessGlobalGrantSource verifies that two sessions in one process
 // with different grants get different verdicts for the same target, and that a
 // grant made in a root chat reaches a worker two levels down via RootSessionID.
-func TestUA04_NoProcessGlobalGrantSource(t *testing.T) {
-	f := newUA04Fixture(t)
+func TestNoProcessGlobalGrantSource(t *testing.T) {
+	f := newGrantFixture(t)
 	ruleGate := newTestRuleGate(t)
 
 	installPathGrant(t, ruleGate, "chat-alpha", "proj-iso", hitl.ApprovalGrantScopeChat, pathgrant.Path{
@@ -972,7 +972,7 @@ func TestUA04_NoProcessGlobalGrantSource(t *testing.T) {
 
 	registry := tools.NewDefaultRegistry()
 	var received tools.ToolContext
-	const probeTool = "mcp_ua04_session_probe"
+	const probeTool = "mcp_grant_session_probe"
 	testutil.FailErr(t, "register probe tool", registry.RegisterDefinition(tools.Definition{
 		Contract: toolcontract.External("fixture"),
 		Meta:     tools.ToolMeta{Name: probeTool, Description: "Capture invocation context", ArgsSchema: map[string]any{"type": "object"}},
@@ -998,7 +998,7 @@ func TestUA04_NoProcessGlobalGrantSource(t *testing.T) {
 		testutil.FailErr(t, "exec.Invoke", err)
 
 		req := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(received, nil))
-		c, ok := confine.ConfinementFor(req, "ua04_session_iso")
+		c, ok := confine.ConfinementFor(req, "grant_session_iso")
 		if !ok || c == nil {
 			t.Skip("confinement unavailable on this platform")
 		}

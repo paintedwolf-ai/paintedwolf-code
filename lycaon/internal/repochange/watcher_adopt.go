@@ -17,24 +17,21 @@ const (
 	adoptReadChunk    = 64
 )
 
-type adoptedBoundaryDir struct{ abs, rel string }
-
-func (w *worktreeWatcher) adoptCreatedTreeWithBoundaries(absDir, relDir string) ([]WorktreeChange, []adoptedBoundaryDir) {
-	changes, _, boundaries := w.adoptCreatedTreeInternal(absDir, relDir)
-	return changes, boundaries
+func (w *worktreeWatcher) adoptCreatedTree(absDir, relDir string) []WorktreeChange {
+	changes, _ := w.adoptCreatedTreeMeasured(absDir, relDir)
+	return changes
 }
 
-func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]WorktreeChange, int, []adoptedBoundaryDir) {
+func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]WorktreeChange, int) {
 	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(w.root))
 	if err != nil {
-		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, 0, nil
+		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, 0
 	}
 	defer func() { _ = rootHandle.Close() }()
 
 	type dirItem struct{ abs, rel string }
 	queue := []dirItem{{abs: absDir, rel: relDir}}
 	changes := []WorktreeChange{{Path: relDir, Kind: WorktreeChangeStructural}}
-	var boundaries []adoptedBoundaryDir
 	inspected := 0
 	needsResync := false
 
@@ -69,15 +66,10 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 				name := entry.Name()
 				childAbs := filepath.Join(cur.abs, name)
 				childRel := cur.rel + "/" + name
-				if privateCredentialWatch(w.root, childRel) {
+				if privateCredentialPathKnown(w.root, childRel) {
 					continue
 				}
 				if entry.IsDir() && recoveryOnlyNotice(w.root, childRel) {
-					// Keep the catalog exclusion. A moved-in recovery-only
-					// container still needs a credential watch for later siblings.
-					if w.isCredentialRegistered() && !w.credentialExcluded(childRel) {
-						boundaries = append(boundaries, adoptedBoundaryDir{abs: childAbs, rel: childRel})
-					}
 					continue
 				}
 				if w.scope != nil && w.scope.BoundaryPath(childRel, false) != "" {
@@ -86,12 +78,8 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 				changes = append(changes, WorktreeChange{Path: childRel, Kind: WorktreeChangeStructural})
 				// DirEntry.IsDir is false for symlinks to directories, keeping
 				// symlinked subtrees outside the watched geometry.
-				if entry.IsDir() {
-					if w.scope == nil || w.scope.BoundaryDir(childRel) == "" {
-						queue = append(queue, dirItem{abs: childAbs, rel: childRel})
-					} else if !w.credentialExcluded(childRel) {
-						boundaries = append(boundaries, adoptedBoundaryDir{abs: childAbs, rel: childRel})
-					}
+				if entry.IsDir() && (w.scope == nil || w.scope.BoundaryDir(childRel) == "") {
+					queue = append(queue, dirItem{abs: childAbs, rel: childRel})
 				}
 			}
 			if errors.Is(readErr, io.EOF) {
@@ -106,7 +94,7 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 	}
 
 	if needsResync {
-		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, inspected, boundaries
+		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, inspected
 	}
-	return changes, inspected, boundaries
+	return changes, inspected
 }

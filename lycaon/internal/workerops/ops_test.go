@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,10 +51,21 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
+	canceled       []string
 	observedRounds map[string]int64
 }
 
 func now() string { return timelayout.Format(time.Now().UTC()) }
+
+func (f *fixture) ReleaseAdmitted(_ context.Context, jobID string) error {
+	f.released = append(f.released, jobID)
+	return nil
+}
+
+func (f *fixture) Cancel(_ context.Context, jobID string, _ *api.WorkerResult) error {
+	f.canceled = append(f.canceled, jobID)
+	return nil
+}
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -70,10 +83,7 @@ func newFixture(t *testing.T) *fixture {
 			f.woken = append(f.woken, jobID)
 			return nil
 		},
-		Release: func(_ context.Context, jobID string) error {
-			f.released = append(f.released, jobID)
-			return nil
-		},
+		Held: f,
 		Agents: func(agent string) (bool, bool) {
 			switch agent {
 			case "implementer":
@@ -92,14 +102,24 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) job(t *testing.T, id string, status api.WorkerStatus, legStatus string) {
 	t.Helper()
-	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, 'coord', 'child', 'repo-researcher', ?, 'p', 'b', ?)`, id, testdbseed.DefaultProjectID, string(status), now())
+	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at)
+		VALUES (?1, ?2, 'coord', 'child', 'repo-researcher', ?3, iif(?3 = 'held', 'decision', ''), 'p', 'b', ?4)`, id, testdbseed.DefaultProjectID, string(status), now())
 	testutil.FailErr(t, "insert job "+id, err)
 	task := &api.WorkerTask{ID: id, Status: status}
+	if status == api.WorkerStatusHeld {
+		task.HoldReason = string(workerstate.HeldForDecision)
+	}
 	if legStatus != "" {
 		task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)}}
 	}
 	f.jobs[id] = task
+}
+
+// waitingJob adds a job whose producer has no ready output.
+func (f *fixture) waitingJob(t *testing.T, id string) {
+	t.Helper()
+	f.job(t, id, api.WorkerStatusPending, "")
+	f.jobs[id].AfterWorkers = []string{"producer"}
 }
 
 // round runs one round on jobID to settlement, with a result and optional
@@ -229,23 +249,21 @@ func TestInstructQueuesForARunningRound(t *testing.T) {
 	}
 }
 
-// An instruction to a parked worker settles its wait so it resumes and reads
-// the instruction; one to a running worker only queues.
-func TestInstructWakesAParkedWorker(t *testing.T) {
-	f := newFixture(t)
-	f.job(t, "job-1", api.WorkerStatusRunning, "")
-	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit", err)
-	_, err = f.instruct(t, "running", workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
-	testutil.FailErr(t, "instruct running", err)
-	if len(f.woken) != 0 {
-		t.Fatalf("a running worker was woken: %v", f.woken)
-	}
-	f.jobs["job-1"].Status = api.WorkerStatusWaiting
-	receipt, err := f.instruct(t, "parked", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
-	testutil.FailErr(t, "instruct parked", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeQueued || len(f.woken) != 1 || f.woken[0] != "job-1" {
-		t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+// The worker can park between the state an instruction reads and the moment it
+// is stored, so every queued instruction asks for the wake.
+func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusRunning, api.WorkerStatusWaiting} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newFixture(t)
+			f.job(t, "job-1", status, "")
+			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+			testutil.FailErr(t, "admit", err)
+			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
+			testutil.FailErr(t, "instruct", err)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
+				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			}
+		})
 	}
 }
 
@@ -262,7 +280,7 @@ func TestInstructRefusalsFollowState(t *testing.T) {
 			f.dec["child"] = api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job-1", Question: "which?"}
 		}, workerstate.Asking},
 		{"waiting", func(t *testing.T, f *fixture) {
-			f.job(t, "job-1", api.WorkerStatusHeld, "")
+			f.waitingJob(t, "job-1")
 			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 			testutil.FailErr(t, "admit", err)
 		}, workerstate.Waiting},
@@ -379,6 +397,10 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
+	// The first call may have stopped before it asked.
+	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
+		t.Fatalf("woken = %v", f.woken)
+	}
 }
 
 // A worker name resolves to the job of its latest result, and delivered
@@ -405,20 +427,27 @@ func TestLatestResultJobAndDeliveredCount(t *testing.T) {
 	}
 }
 
-// A round suspended on its decision is held like a prerequisite wait, but its
-// worker is asking: the answer, not a producer, releases it.
-func TestRoundSuspendedOnItsDecisionIsAsking(t *testing.T) {
-	f := newFixture(t)
-	f.job(t, "job-1", api.WorkerStatusRunning, "")
-	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit"}, f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit", err)
-	f.jobs["job-1"].Status = api.WorkerStatusHeld
-	if v := f.state(t); v.State != workerstate.Waiting || v.Reason != workerstate.ReasonPrerequisite {
-		t.Fatalf("held without a decision = %+v", v)
-	}
-	f.dec["child"] = api.WorkerDecisionRequest{WorkerID: "job-1", Question: "Which parser?"}
-	if v := f.state(t); v.State != workerstate.Asking {
-		t.Fatalf("held on its decision = %+v", v)
+// A held round says what it waits for: the pause of its run, the answer to its
+// question, or nothing more once its round is recorded.
+func TestHeldRoundSaysWhatItWaitsFor(t *testing.T) {
+	for reason, want := range map[workerstate.HoldReason]struct {
+		state  workerstate.State
+		reason workerstate.Reason
+	}{
+		workerstate.HeldByPause:     {workerstate.Waiting, workerstate.ReasonRunPaused},
+		workerstate.HeldForDecision: {workerstate.Asking, workerstate.ReasonNone},
+		workerstate.HeldForRound:    {workerstate.Working, workerstate.ReasonQueued},
+	} {
+		t.Run(string(reason), func(t *testing.T) {
+			f := newFixture(t)
+			f.job(t, "job-1", api.WorkerStatusHeld, "")
+			f.jobs["job-1"].HoldReason = string(reason)
+			_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit"}, f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+			testutil.FailErr(t, "admit", err)
+			if v := f.state(t); v.State != want.state || v.Reason != want.reason {
+				t.Fatalf("held worker = %+v, want %s %q", v, want.state, want.reason)
+			}
+		})
 	}
 }
 
@@ -616,5 +645,30 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))
+	}
+}
+
+// A run can end between the job and the round: the job must not stay behind.
+func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
+	enqueue := f.enqueue("job-2")
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
+		id, target, err := enqueue(ctx, job)
+		if err != nil {
+			return "", "", err
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET workflow_run_id = 'run-1' WHERE id = ?`, id)
+		testutil.FailErr(t, "bind the job", err)
+		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
+		testutil.FailErr(t, "end the run", err)
+		return id, target, nil
+	})
+	if stopped, ok := runstate.IsNotRunnable(err); !ok || stopped.RunID != "run-1" {
+		t.Fatalf("instruction for an ended run = %v, want it refused as ended", err)
+	}
+	if len(f.released) != 0 || !slices.Equal(f.canceled, []string{"job-2"}) {
+		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
 	}
 }

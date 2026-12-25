@@ -2,7 +2,6 @@ id: web-security-reviewer
 name: Web security reviewer
 description: Security reviewer persona on the web research profile
 tool_profile: web_research
-exec_mode: none
 capabilities:
   - security
 topology_roles:

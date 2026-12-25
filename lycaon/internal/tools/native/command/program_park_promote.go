@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,7 +32,7 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 		facts = out.Facts
 		if extra.Confine.Applied {
-			facts.Confine.Refusals = confine.SandboxRefusals{}
+			facts.Confine = facts.Confine.WithoutStageReports()
 		}
 		facts = facts.Merge(extra)
 	})

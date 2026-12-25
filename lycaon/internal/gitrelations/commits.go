@@ -167,7 +167,7 @@ func (r *Reader) newestCommits(ctx context.Context, repoRoot, tip string, n int,
 	for _, row := range head {
 		at, err := time.Parse(time.RFC3339, row.CommitTime)
 		if err != nil {
-			return head, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil
+			return head, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil //nolint:nilerr // The answer states the gap.
 		}
 		floor = min(floor, at.Unix())
 	}
@@ -197,7 +197,7 @@ func (r *Reader) logCommits(ctx context.Context, repoRoot string, limit int, sel
 	if stopped {
 		out = completeCommits(out)
 	} else if err != nil || code != 0 {
-		return nil, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil
+		return nil, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil //nolint:nilerr // The answer states the gap.
 	}
 	rows, malformed := parseCommitLogZ(r.cfg.RootID, out)
 	var gaps []recordrelations.Incomplete

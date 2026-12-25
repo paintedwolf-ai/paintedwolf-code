@@ -1,6 +1,9 @@
 import copy
 import json
+import math
 from pathlib import Path
+import random
+import statistics
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,7 +11,8 @@ from unittest.mock import patch
 import verification_plan
 from ci_policy import hosted_execution as ci
 from ci_policy import hosted_plan
-from verification_execute import shard_packages
+from ci_policy import hosted_schedule
+from verification_execute import measured_packages, package_order, shard_packages
 import verification_execute as execution
 from verification_tests.ci.fixture_plan import live
 
@@ -70,6 +74,39 @@ class HostedExecutionTests(unittest.TestCase):
                 partitions.append(set(digest.call_args.args[1]))
         self.assertFalse(partitions[0] & partitions[1])
         self.assertEqual(partitions[0] | partitions[1], {"module/a", "module/b", "module/c", "module/d"})
+
+    def test_direct_sharded_execution_orders_unmeasured_first_and_keeps_unsharded_order(self):
+        cache = self.enterContext(tempfile.TemporaryDirectory())
+        timings = Path(cache) / "timings.json"
+        weights = {"module/long": 180, "module/mid": 45, "module/zero": 0,
+                   "module/bad_bool": True, "module/bad_neg": -2, "module/bad_str": "10", "unrelated/pkg": 999}
+        timings.write_text(json.dumps(weights))
+        names = ["module/long", "module/mid", "module/zero", "module/bad_bool",
+                 "module/bad_neg", "module/bad_str", "module/new_a", "module/new_b"]
+        records = "".join(json.dumps({"ImportPath": name}) for name in names)
+        launched = []
+        for shard in ["1/2", "2/2"]:
+            with patch.dict(execution.os.environ, {"PW_GO_SHARD": shard, "PW_GO_TIMINGS": str(timings),
+                                                     "PW_SOURCE_SNAPSHOT_COMMIT": "a" * 40, "GOCACHE": cache}), \
+                    patch.object(execution.subprocess, "run", return_value=type("Result", (), {"stdout": records})()), \
+                    patch.object(execution, "digest_command", return_value=["digest"]) as digest, \
+                    patch.object(execution, "run_direct", return_value=0):
+                self.assertEqual(execution.direct(["test:full"], [], ()), 0)
+                order = digest.call_args.args[1]
+                expected_share = shard_packages(names, shard, weights)
+                self.assertEqual(order, package_order(expected_share, weights, sharded=True))
+                launched.append(order)
+        self.assertEqual(sorted(p for part in launched for p in part), sorted(names))
+        self.assertFalse(set(launched[0]) & set(launched[1]))
+        # Unsharded direct execution keeps stage package selection without consulting PW_GO_TIMINGS or package_order.
+        unsharded_timings = Path(cache) / "unsharded-timings.json"
+        unsharded_timings.write_text(json.dumps({"./z": 1000, "./a": 1}))
+        with patch.dict(execution.os.environ, {"PW_GO_SHARD": "", "PW_GO_TIMINGS": str(unsharded_timings),
+                                               "GOCACHE": cache}), \
+                patch.object(execution, "digest_command", return_value=["digest"]) as digest, \
+                patch.object(execution, "run_direct", return_value=0):
+            self.assertEqual(execution.direct(["test:digest"], ["./z", "./a"], ()), 0)
+            self.assertEqual(digest.call_args.args[1], ["./a", "./z"])
 
     def test_direct_empty_share_never_expands_into_default_go_selection(self):
         cache = self.enterContext(tempfile.TemporaryDirectory())
@@ -219,17 +256,99 @@ class HostedExecutionTests(unittest.TestCase):
         # Sparse selections retain disjoint shares; a validated empty share starts no digest.
         self.assertEqual([shard_packages(["a", "b"], f"{k}/3") for k in range(1, 4)], [["a"], ["b"], []])
 
-    def test_measured_shards_finish_together(self):
-        durations = {"security": 640, "git": 270, "wiring": 260, "release": 200, "session": 150,
-                     "hostcontracts": 166, "sourcecontracts": 110, "small": 1, "tiny": 0}
-        packages = sorted([*durations, "unmeasured"])
+    def test_placement_and_launch_order_properties_across_weight_regimes(self):
+        rng = random.Random(17)
+        invalid_values = [True, False, None, "12", -1, -0.01, float("nan"), float("inf"), float("-inf"), [1], {}]
+        cases = [
+            ("empty", [f"p{i:02d}" for i in range(9)], 4, {}),
+            ("sparse", [f"p{i:02d}" for i in range(12)], 4, {"p00": 80, "p05": 20, "unrelated": 5000}),
+            ("mixed", [f"p{i:02d}" for i in range(14)], 3,
+             {"p00": 100, "p01": 60, "p02": 40, "p03": 0, "p04": 0.0, "p05": 15.5, "other": 900}),
+            ("equal", [f"p{i:02d}" for i in range(11)], 4, {f"p{i:02d}": 30 for i in range(6)}),
+            ("invalid", [f"p{i:02d}" for i in range(len(invalid_values) + 3)], 3,
+             {**{f"p{i:02d}": val for i, val in enumerate(invalid_values)},
+              f"p{len(invalid_values):02d}": 50, f"p{len(invalid_values) + 1:02d}": 0, "unrelated": 999}),
+            ("dense", [f"p{i:02d}" for i in range(15)], 4,
+             {f"p{i:02d}": round(rng.uniform(0, 200), 2) for i in range(15)}),
+            ("more_shares_than_packages", ["a", "b", "c"], 6, {"a": 120, "c": 0}),
+            ("long_measured_outlier", [f"m{i:02d}" for i in range(8)] + [f"u{i:02d}" for i in range(9)], 4,
+             {"m00": 1000, **{f"m{i:02d}": 10 * i for i in range(1, 8)}}),
+        ]
+        for label, packages, shard_count, durations in cases:
+            with self.subTest(case=label):
+                known = measured_packages(packages, durations)
+                for p, value in known.items():
+                    self.assertIn(p, packages)
+                    self.assertIn(type(value), (int, float))
+                    self.assertTrue(math.isfinite(value) and value >= 0)
+                slices = [shard_packages(packages, f"{k}/{shard_count}", durations) for k in range(1, shard_count + 1)]
+                # Disjoint complete union and canonical sorted membership.
+                flat = [p for part in slices for p in part]
+                self.assertEqual(len(flat), len(set(flat)))
+                self.assertEqual(sorted(flat), sorted(packages))
+                for part in slices:
+                    self.assertEqual(part, sorted(part))
+                # Spread bound: counts of unmeasured packages differ by at most 1.
+                unknown_counts = [sum(1 for p in part if p not in known) for part in slices]
+                self.assertLessEqual(max(unknown_counts) - min(unknown_counts), 1)
+                # Empty shares remain legitimate when packages < shards.
+                if len(packages) < shard_count:
+                    self.assertEqual(sum(1 for part in slices if not part), shard_count - len(packages))
+                # Removing invalid and unrelated entries yields identical membership and launch order.
+                self.assertEqual(slices, [shard_packages(packages, f"{k}/{shard_count}", known)
+                                          for k in range(1, shard_count + 1)])
+                # Stable membership across independent shuffles (separate shard processes).
+                shuffled = list(packages)
+                rng.shuffle(shuffled)
+                shuffled_durations = dict(reversed(list(durations.items())))
+                self.assertEqual(slices, [shard_packages(shuffled, f"{k}/{shard_count}", shuffled_durations)
+                                          for k in range(1, shard_count + 1)])
+                # Launch order: sharded puts unmeasured first by name, then measured longest-first with name ties;
+                # unsharded preserves mean ordering with measured work ahead on ties using the same validity rule.
+                for part in slices:
+                    ordered = package_order(part, durations, sharded=True)
+                    self.assertEqual(ordered, package_order(part, known, sharded=True))
+                    self.assertEqual(sorted(ordered), part)
+                    unknown_part = [p for p in ordered if p not in known]
+                    measured_part = [p for p in ordered if p in known]
+                    self.assertEqual(ordered, unknown_part + measured_part)
+                    self.assertEqual(unknown_part, sorted(unknown_part))
+                    self.assertEqual(measured_part, sorted(measured_part, key=lambda p: (-known[p], p)))
+                    unsharded = package_order(part, durations, sharded=False)
+                    self.assertEqual(unsharded, package_order(part, known, sharded=False))
+                    part_known = {p: known[p] for p in part if p in known}
+                    mean = statistics.mean(part_known.values()) if part_known else 0
+                    self.assertEqual(unsharded, sorted(part, key=lambda p: (-part_known.get(p, mean), p not in part_known, p)))
+                # All-known ordering is unchanged (descending duration then name) for both sharded and unsharded.
+                if len(known) == len(packages):
+                    expected_all_known = sorted(packages, key=lambda p: (-known[p], p))
+                    self.assertEqual(package_order(packages, durations, sharded=True), expected_all_known)
+                    self.assertEqual(package_order(packages, durations, sharded=False), expected_all_known)
+
+    def test_long_outlier_and_direct_assignment_tie_breaks(self):
+        # Measured pass places 600 on shard 0, 200 on shard 1, 100 on shard 1, 0 on shard 1 (fewest load ties).
+        # Unmeasured pass deals lexical names by (unmeasured_count, measured_load, total_count, index).
+        durations = {"m_big": 600, "m_mid": 200, "m_small": 100, "m_zero": 0}
+        packages = [*durations, "u0", "u1", "u2"]
         slices = [shard_packages(packages, f"{k}/2", durations) for k in range(1, 3)]
-        self.assertEqual(sorted(p for part in slices for p in part), packages)
-        loads = [sum(durations.get(p, 166) for p in part) for part in slices]
-        self.assertLessEqual(max(loads) - min(loads), 200)
-        self.assertIn("security", slices[0])
-        # Every shard of a run computes the same partition from the same measurements.
-        self.assertEqual(slices, [shard_packages(list(reversed(packages)), f"{k}/2", dict(durations)) for k in range(1, 3)])
+        # Measured: shard 0 = [m_big] (600), shard 1 = [m_mid, m_small, m_zero] (300).
+        # Unmeasured: u0 -> shard 1 (0 unk, 300 load); u1 -> shard 0 (0 unk, 600 load); u2 -> shard 1 (1 unk, 300 load).
+        self.assertEqual(slices, [["m_big", "u1"], ["m_mid", "m_small", "m_zero", "u0", "u2"]])
+        # Sharded launch puts unknowns first; unsharded control preserves mean ordering (mean=100 on shard 1).
+        self.assertEqual(package_order(slices[0], durations, sharded=True), ["u1", "m_big"])
+        self.assertEqual(package_order(slices[1], durations, sharded=True), ["u0", "u2", "m_mid", "m_small", "m_zero"])
+        self.assertEqual(package_order(slices[1], durations, sharded=False), ["m_mid", "m_small", "u0", "u2", "m_zero"])
+
+    def test_race_selection_sizing_policy_retains_its_separate_contract(self):
+        lane = {"shard_seconds": 1000, "package_seconds": 100}
+        module = verification_plan.module_path()
+        timings = {"race_packages": {f"{module}/internal/slow": 900, f"{module}/internal/a": 300,
+                                     f"{module}/internal/b": 300, f"{module}/internal/c": 300}}
+        packages = ["./internal/new", "./internal/a", "./internal/b", "./internal/c", "./internal/slow"]
+        shards = hosted_schedule.selection_shards(lane, packages, timings, 12)
+        self.assertEqual(len(shards), 3)
+        self.assertEqual(sorted(p for share in shards for p in share), sorted(packages))
+        self.assertIn(["./internal/slow"], shards)
 
     def test_unmeasured_shards_deal_the_sorted_selection_in_turn(self):
         packages = [f"p{n:02d}" for n in range(7)]
