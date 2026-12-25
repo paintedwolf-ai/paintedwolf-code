@@ -40,7 +40,9 @@ func (f *fireFixture) Present(ctx context.Context, id string, env DeliveryEnvelo
 
 func (f *fireFixture) OnRelease(released func(string)) { f.arbiter.OnRelease(released) }
 
-func (f *fireFixture) TakeBack(id string) bool { return f.arbiter.TakeBack(id) }
+func (f *fireFixture) Hold(ctx context.Context, env DeliveryEnvelope) (func(), bool) {
+	return f.arbiter.Hold(ctx, env)
+}
 
 func (f *fireFixture) ForgetWithdrawn(ctx context.Context, watchID string) {
 	f.arbiter.ForgetWithdrawn(ctx, watchID)

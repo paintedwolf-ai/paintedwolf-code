@@ -17,8 +17,9 @@ import (
 
 // SQLDeliveryArbiter offers a subscription's fires to the waits of its session.
 // A fire is one row of watch_query_deliveries from the evaluation that produced
-// it until a stored message shows it. A wait reserves the row in memory, so a
-// refusal releases it and a restart holds none.
+// it until a stored message shows it. A wait that shows it, or a look that may
+// take it back, holds the row in memory, so a refusal releases it and a restart
+// holds none.
 type SQLDeliveryArbiter struct {
 	db       db.Handle
 	retained RetainedBodyStore
@@ -26,14 +27,21 @@ type SQLDeliveryArbiter struct {
 	// released are told which session's wait is done with a fire.
 	released []func(sessionID string)
 
-	mu       sync.Mutex
-	reserved map[string]bool
+	mu   sync.Mutex
+	held map[string]*hold
 	// unstored holds the fires whose rows may not be written to disk.
 	unstored map[string]DeliveryEnvelope
 
 	waitersMu sync.Mutex
 	nextToken int64
 	waiters   map[string]map[int64]chan struct{}
+}
+
+// hold keeps a fire for one wait, or for one look that may take it back.
+type hold struct {
+	look bool
+	// missed says that somebody asked for the fire meanwhile and has to ask again.
+	missed bool
 }
 
 var _ PresentationArbiter = (*SQLDeliveryArbiter)(nil)
@@ -45,7 +53,7 @@ func NewSQLDeliveryArbiter(database db.Handle, retained RetainedBodyStore, onEff
 	return &SQLDeliveryArbiter{
 		db: database, retained: retained, onEffect: onEffect,
 		waiters:  map[string]map[int64]chan struct{}{},
-		reserved: map[string]bool{},
+		held:     map[string]*hold{},
 		unstored: map[string]DeliveryEnvelope{},
 	}
 }
@@ -107,9 +115,9 @@ func (a *SQLDeliveryArbiter) offer(ctx context.Context, id string, env DeliveryE
 		res, err := tx.ExecContext(ctx, `
 UPDATE watch_query_deliveries
 SET offered_at = ?1, visibility_fingerprint = ?2,
-    envelope_json = CASE WHEN ?3 THEN envelope_json ELSE ?4 END
-WHERE presentation_id = ?5 AND offered_at IS NULL`,
-			at.Format(time.RFC3339Nano), env.VisibilityFingerprint, keepStored, envelope, id)
+    envelope_json = CASE WHEN ?3 THEN envelope_json ELSE ?4 END, row_bytes = ?5
+WHERE presentation_id = ?6 AND offered_at IS NULL`,
+			at.Format(time.RFC3339Nano), env.VisibilityFingerprint, keepStored, envelope, env.RowBytes, id)
 		if err != nil {
 			return err
 		}
@@ -137,7 +145,7 @@ func (a *SQLDeliveryArbiter) OnRelease(released func(sessionID string)) {
 }
 
 // Waiting counts the offered fires of handle that no message has shown and no
-// wait holds.
+// wait or look holds.
 func (a *SQLDeliveryArbiter) Waiting(ctx context.Context, sessionID, handle string) (waiting int, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -153,7 +161,7 @@ WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS
 		if err := rows.Scan(&id); err != nil {
 			return 0, err
 		}
-		if !a.reserved[id] {
+		if a.held[id] == nil {
 			waiting++
 		}
 	}
@@ -161,7 +169,7 @@ WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS
 }
 
 // OwesTurn reports whether a fire of a --deliver wake subscription was not told
-// to the session and no wait holds it.
+// to the session and nobody holds it.
 func (a *SQLDeliveryArbiter) OwesTurn(ctx context.Context, sessionID string) (owes bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -175,21 +183,26 @@ func (a *SQLDeliveryArbiter) OwesTurn(ctx context.Context, sessionID string) (ow
 		if err := rows.Scan(&id); err != nil {
 			return false, err
 		}
-		owes = owes || !a.reserved[id]
+		if held := a.held[id]; held != nil {
+			held.missed = true
+		} else {
+			owes = true
+		}
 	}
 	return owes, rows.Err()
 }
 
-// TakeBack forgets the rows held in memory for a fire that is withdrawn. It
-// returns false while a wait holds the fire.
-func (a *SQLDeliveryArbiter) TakeBack(reservationID string) bool {
+// Hold keeps a fire from every wait while a look decides whether to take it
+// back. It returns false when the fire is held already.
+func (a *SQLDeliveryArbiter) Hold(ctx context.Context, env DeliveryEnvelope) (release func(), ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.reserved[reservationID] {
-		return false
+	id := env.PresentationID
+	if a.held[id] != nil {
+		return nil, false
 	}
-	delete(a.unstored, reservationID)
-	return true
+	a.held[id] = &hold{look: true}
+	return func() { a.release(context.WithoutCancel(ctx), id, env.Handle, env.RecipientSessionID) }, true
 }
 
 // ForgetWithdrawn drops the rows held in memory for fires of a subscription that
@@ -198,21 +211,23 @@ func (a *SQLDeliveryArbiter) ForgetWithdrawn(ctx context.Context, watchID string
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for id, env := range a.unstored {
-		if env.WatchID == watchID && !a.reserved[id] {
+		if env.WatchID == watchID && a.held[id] == nil {
 			a.forgetUnlessUnread(ctx, id)
 		}
 	}
 }
 
-// forgetUnlessUnread drops the rows held in memory for a fire that was shown or
-// taken back. The caller holds a.mu.
+// forgetUnlessUnread drops the rows held in memory for a fire once the store
+// says that it was shown, taken back or replaced by a notice. The caller holds
+// a.mu.
 func (a *SQLDeliveryArbiter) forgetUnlessUnread(ctx context.Context, id string) {
 	if _, ok := a.unstored[id]; !ok {
 		return
 	}
-	var shown bool
-	err := a.db.QueryRowContext(ctx, `SELECT shown_at IS NOT NULL FROM watch_query_deliveries WHERE presentation_id = ?1`, id).Scan(&shown)
-	if shown || errors.Is(err, sql.ErrNoRows) {
+	var done bool
+	err := a.db.QueryRowContext(ctx, `
+SELECT shown_at IS NOT NULL OR row_bytes = 0 FROM watch_query_deliveries WHERE presentation_id = ?1`, id).Scan(&done)
+	if done || errors.Is(err, sql.ErrNoRows) {
 		delete(a.unstored, id)
 	}
 }
@@ -302,14 +317,14 @@ func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller 
 	return fire, true, nil
 }
 
-// holdOldest reads and reserves under one lock. A reservation ends only after
-// the message closing its row is stored, so a row read as open and not reserved
-// is in no message.
+// holdOldest reads and holds under one lock. The hold of a wait ends only after
+// the message closing its row is stored, and that of a look after the row is
+// taken back, so a row read as open and not held is in no message and stays.
 func (a *SQLDeliveryArbiter) holdOldest(ctx context.Context, handle string, caller RouteContext) (fire Fire, found, withheld bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	rows, err := a.db.QueryContext(ctx, `
-SELECT presentation_id, envelope_json, visibility_fingerprint
+SELECT presentation_id, envelope_json, visibility_fingerprint, row_bytes
 FROM watch_query_deliveries
 WHERE handle = ?1 AND session_id = ?2 AND owner_id = ?3 AND offered_at IS NOT NULL AND shown_at IS NULL
 ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
@@ -319,10 +334,12 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id, stored, visibility string
-		if err := rows.Scan(&id, &stored, &visibility); err != nil {
+		var size int64
+		if err := rows.Scan(&id, &stored, &visibility, &size); err != nil {
 			return Fire{}, false, false, err
 		}
-		if a.reserved[id] {
+		held := a.held[id]
+		if held != nil && !held.look {
 			continue
 		}
 		var env DeliveryEnvelope
@@ -333,10 +350,14 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 			withheld = true
 			continue
 		}
-		if whole, ok := a.unstored[id]; ok {
+		if held != nil {
+			held.missed = true
+			continue
+		}
+		if whole, ok := a.unstored[id]; ok && size > 0 {
 			env = whole
 		}
-		a.reserved[id] = true
+		a.held[id] = &hold{}
 		release := func() { a.release(context.WithoutCancel(ctx), id, handle, caller.SessionID) }
 		return Fire{ID: id, Envelope: env, Release: release}, true, false, nil
 	}
@@ -345,11 +366,13 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 
 func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID string) {
 	a.mu.Lock()
-	held := a.reserved[id]
-	delete(a.reserved, id)
+	held := a.held[id]
+	delete(a.held, id)
 	a.forgetUnlessUnread(ctx, id)
 	a.mu.Unlock()
-	if !held {
+	// A look that nobody met changed nothing for the waits. Waking them would have
+	// them ask for another look.
+	if held == nil || held.look && !held.missed {
 		return
 	}
 	a.LookAgain(handle)

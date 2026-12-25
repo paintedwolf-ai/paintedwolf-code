@@ -341,9 +341,11 @@ func (m DeliveryMode) Valid() bool { return m == DeliverCollect || m == DeliverW
 // duplicate recipient-visible effect.
 type PresentationArbiter interface {
 	Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error
-	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
-	// holds the fire.
-	TakeBack(reservationID string) bool
+	// Hold keeps a fire from every wait while a look decides whether to take it
+	// back. The look releases it however it ends: a fire that the store still
+	// holds is then offered as before. It returns false when the fire is held
+	// already.
+	Hold(ctx context.Context, env DeliveryEnvelope) (release func(), ok bool)
 	// ForgetWithdrawn drops the rows held in memory for fires of a subscription
 	// that the store no longer holds.
 	ForgetWithdrawn(ctx context.Context, watchID string)
@@ -351,7 +353,7 @@ type PresentationArbiter interface {
 	// withdrawn, so nothing may be left to wait for. It takes no lock that is held
 	// while the engine or the store is called.
 	LookAgain(handle string)
-	// OnRelease adds what runs when a wait of a session is done with a fire.
+	// OnRelease adds what runs when a fire of a session is free again.
 	OnRelease(func(sessionID string))
 }
 

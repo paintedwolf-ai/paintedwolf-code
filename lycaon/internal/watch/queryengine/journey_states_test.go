@@ -28,55 +28,58 @@ func TestAReaderWhoseVisibilityChangesMissesNothing(t *testing.T) {
 	for _, mode := range []sqlshape.Mode{sqlshape.ModeSatisfied, sqlshape.ModeChange, sqlshape.ModeOccurrence} {
 		for _, moment := range []string{"written", "stored", "offered"} {
 			for _, restart := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/restart=%t", mode, moment, restart), func(t *testing.T) {
-					j := newJourney(t, mode)
-					j.register()
-					j.write()
-					if moment != "written" {
-						j.refuses = moment == "stored"
-						j.engine.StepScheduler(t.Context())
-						j.refuses = false
-					}
-					j.visibility = "-other"
-					if restart {
-						j.boot()
-					}
-					j.write()
-					j.settle()
+				for _, unstorable := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/restart=%t/unstorable=%t", mode, moment, restart, unstorable), func(t *testing.T) {
+						j := newJourney(t, mode)
+						j.unstorable = unstorable
+						j.register()
+						j.write()
+						if moment != "written" {
+							j.refuses = moment == "stored"
+							j.engine.StepScheduler(t.Context())
+							j.refuses = false
+						}
+						j.visibility = "-other"
+						if restart {
+							j.boot()
+						}
+						j.write()
+						j.settle()
 
-					notices := 0
-					for _, reason := range j.reasons {
-						if reason == DeliveryBasisChanged {
-							notices++
+						notices := 0
+						for _, reason := range j.reasons {
+							if reason == DeliveryBasisChanged {
+								notices++
+							}
+							if reason == DeliveryTerminal {
+								t.Fatalf("the watch ended: %v", j.reasons)
+							}
 						}
-						if reason == DeliveryTerminal {
-							t.Fatalf("the watch ended: %v", j.reasons)
+						switch mode {
+						case sqlshape.ModeSatisfied:
+							// A condition that was met under the old view has ended its watch.
+							ended := moment != "written"
+							if len(j.fires) != 1 || (notices == 1) != ended || (len(j.told) == 0) != ended {
+								t.Fatalf("fires %v with rows %v", j.reasons, j.told)
+							}
+							return
+						case sqlshape.ModeChange:
+							if notices != 1 || len(j.told) != 0 {
+								t.Fatalf("fires %v with rows %v, want one notice", j.reasons, j.told)
+							}
+						case sqlshape.ModeOccurrence:
+							if notices != 1 || !slices.Equal(j.told, []int{1, 2}) {
+								t.Fatalf("fires %v with rows %v, want one notice and rows 1 and 2", j.reasons, j.told)
+							}
 						}
-					}
-					switch mode {
-					case sqlshape.ModeSatisfied:
-						// A condition that was met under the old view has ended its watch.
-						ended := moment != "written"
-						if len(j.fires) != 1 || (notices == 1) != ended || (len(j.told) == 0) != ended {
-							t.Fatalf("fires %v with rows %v", j.reasons, j.told)
+						j.told = nil
+						j.write()
+						j.settle()
+						if mode == sqlshape.ModeOccurrence && !slices.Equal(j.told, []int{3}) || len(j.told) == 0 || j.told[len(j.told)-1] != 3 {
+							t.Fatalf("after the change row 3 is told as %v", j.told)
 						}
-						return
-					case sqlshape.ModeChange:
-						if notices != 1 || len(j.told) != 0 {
-							t.Fatalf("fires %v with rows %v, want one notice", j.reasons, j.told)
-						}
-					case sqlshape.ModeOccurrence:
-						if notices != 1 || !slices.Equal(j.told, []int{1, 2}) {
-							t.Fatalf("fires %v with rows %v, want one notice and rows 1 and 2", j.reasons, j.told)
-						}
-					}
-					j.told = nil
-					j.write()
-					j.settle()
-					if mode == sqlshape.ModeOccurrence && !slices.Equal(j.told, []int{3}) || len(j.told) == 0 || j.told[len(j.told)-1] != 3 {
-						t.Fatalf("after the change row 3 is told as %v", j.told)
-					}
-				})
+					})
+				}
 			}
 		}
 	}

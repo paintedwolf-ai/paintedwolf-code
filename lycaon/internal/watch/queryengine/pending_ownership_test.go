@@ -90,7 +90,9 @@ func newIdempotentArbiter() *idempotentArbiter {
 
 func (a *idempotentArbiter) OnRelease(func(string)) {}
 
-func (a *idempotentArbiter) TakeBack(string) bool { return true }
+func (a *idempotentArbiter) Hold(context.Context, DeliveryEnvelope) (func(), bool) {
+	return func() {}, true
+}
 
 func (a *idempotentArbiter) ForgetWithdrawn(context.Context, string) {}
 

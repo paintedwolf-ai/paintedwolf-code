@@ -178,16 +178,35 @@ func (d *deliveries) settle(ctx context.Context, env DeliveryEnvelope) error {
 	return d.store.CommitPresentation(ctx, env.PresentationID)
 }
 
-// stale returns the unshown fires of a watch that were captured under
-// another visibility. One that a wait holds is being shown and stays.
-func (d *deliveries) stale(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error) {
+// stale holds the unshown fires of a watch that were captured under another
+// visibility, until release. One that a wait holds is being shown and stays.
+func (d *deliveries) stale(ctx context.Context, watchID, fingerprint string) (fires []DeliveryEnvelope, release func(), err error) {
 	if d.store == nil {
-		return nil, nil
+		return nil, func() {}, nil
 	}
-	fires, err := d.store.FiresUnderOtherVisibility(ctx, watchID, fingerprint)
-	return slices.DeleteFunc(fires, func(env DeliveryEnvelope) bool {
-		return env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || d.arbiter != nil && !d.arbiter.TakeBack(env.PresentationID)
-	}), err
+	fires, err = d.store.FiresUnderOtherVisibility(ctx, watchID, fingerprint)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	var held []func()
+	fires = slices.DeleteFunc(fires, func(env DeliveryEnvelope) bool {
+		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged {
+			return true
+		}
+		if d.arbiter == nil {
+			return false
+		}
+		release, ok := d.arbiter.Hold(ctx, env)
+		if ok {
+			held = append(held, release)
+		}
+		return !ok
+	})
+	return fires, func() {
+		for _, release := range held {
+			release()
+		}
+	}, nil
 }
 
 // takeBack undoes on cand what these fires had settled. It returns the

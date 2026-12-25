@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +41,10 @@ type journey struct {
 	hidden     bool
 	incomplete bool
 	refuses    bool
+	// unstorable rows may not be written to disk.
+	unstorable bool
+	// fails makes the named step return an error.
+	fails string
 	// wide is the size of a second column.
 	wide int
 	// kept leaves the fires unread.
@@ -85,6 +90,14 @@ func (j *journey) at(name string) {
 	if j.step == j.stopAt {
 		panic(hostStopped{})
 	}
+}
+
+// failure is the error of the step that j.fails names.
+func (j *journey) failure(name string) error {
+	if j.fails != name {
+		return nil
+	}
+	return errors.New("the step fails")
 }
 
 // write commits one row and then gives the host's hint.
@@ -196,7 +209,7 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 	latest := int64(e.j.rows)
 	e.j.at("read the rows")
 	for id := 1; id <= e.j.rows && !e.j.hidden; id++ {
-		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: true}
+		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: !e.j.unstorable}
 		if e.j.wide > 0 {
 			row.Values = append(row.Values, sqlshape.TextParam(strings.Repeat("x", e.j.wide)))
 		}
@@ -219,7 +232,7 @@ func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *S
 		snap.OnlyLaterRows = true
 		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = "epoch", 1, latest
 	}
-	return snap, nil
+	return snap, e.j.failure("read the rows")
 }
 
 func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap EvalSnapshot) (bool, error) {
@@ -229,7 +242,7 @@ func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap 
 	}
 	valid := snap.OnlyLaterRows || snap.Position.AtLeast(e.j.position())
 	e.j.at("validated")
-	return valid, nil
+	return valid, e.j.failure("validate")
 }
 
 func (steppedEvaluator) CheckKnownKeys(context.Context, RouteContext, sqlshape.AnalyzeRequest, *sqlshape.Analysis) (map[string]bool, error) {
@@ -250,14 +263,23 @@ func (s steppedStore) RegisterAtomic(ctx context.Context, sub *Subscription, owe
 
 func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
 	s.j.at("save the evaluation")
+	if err := s.j.failure("save the evaluation"); err != nil {
+		return err
+	}
 	err := s.SQLStore.CommitEvaluationAtomic(ctx, sub, pending, settles)
 	s.j.at("publish the evaluation")
 	return err
 }
 
+func (s steppedStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error {
+	s.j.at("replace the fire")
+	return s.SQLStore.ReplaceFireWithNotice(ctx, notice)
+}
+
 func (s steppedStore) Unread(ctx context.Context, sessionID, watchID string) (int64, bool, error) {
 	unread, held, err := s.SQLStore.Unread(ctx, sessionID, watchID)
 	s.j.at("counted the unread rows")
+	err = cmp.Or(err, s.j.failure("counted the unread rows"))
 	return unread, held, err
 }
 
@@ -265,7 +287,9 @@ type steppedArbiter struct{ j *journey }
 
 func (a steppedArbiter) OnRelease(released func(string)) { a.j.arbiter.OnRelease(released) }
 
-func (a steppedArbiter) TakeBack(id string) bool { return a.j.arbiter.TakeBack(id) }
+func (a steppedArbiter) Hold(ctx context.Context, env DeliveryEnvelope) (func(), bool) {
+	return a.j.arbiter.Hold(ctx, env)
+}
 
 func (a steppedArbiter) ForgetWithdrawn(ctx context.Context, watchID string) {
 	a.j.arbiter.ForgetWithdrawn(ctx, watchID)
@@ -607,5 +631,118 @@ func TestAnAnswerThatAWiderViewShowsIsToldOnce(t *testing.T) {
 		if len(j.fires) != 1 || !slices.Equal(j.told, []int{1}) {
 			t.Fatalf("view widens at step %d (%s): told %v in %v; %v", widen, j.names[widen-1], j.told, j.reasons, j.names)
 		}
+	}
+}
+
+// signalled reports whether a wait was woken since it was last asked.
+func signalled(offers <-chan struct{}) bool {
+	select {
+	case <-offers:
+		return true
+	default:
+		return false
+	}
+}
+
+// A look under another view takes a fire back or leaves it as it was, whichever
+// way it ends. A wait that asks at any step of it is not shown the fire, learns
+// when it is free again, and then gets it with all of its rows.
+func TestAFireIsWholeOrGoneHoweverALookEnds(t *testing.T) {
+	ends := map[string]func(*journey){
+		"it is stored":          func(*journey) {},
+		"it is undecided":       func(j *journey) { j.incomplete = true },
+		"the count fails":       func(j *journey) { j.fails = "counted the unread rows" },
+		"the evaluation fails":  func(j *journey) { j.fails = "read the rows" },
+		"the validation fails":  func(j *journey) { j.fails = "validate" },
+		"the transaction fails": func(j *journey) { j.fails = "save the evaluation" },
+	}
+	for _, mode := range []sqlshape.Mode{sqlshape.ModeSatisfied, sqlshape.ModeChange, sqlshape.ModeOccurrence} {
+		for _, unstorable := range []bool{false, true} {
+			for end, prepare := range ends {
+				t.Run(fmt.Sprintf("%s/unstorable=%t/%s", mode, unstorable, end), func(t *testing.T) {
+					for n, reached := 1, true; reached; n++ {
+						j := newJourney(t, mode)
+						j.repeats, j.unstorable = true, unstorable
+						j.register()
+						j.write()
+						j.engine.StepScheduler(t.Context())
+						before := j.route()
+						offers, cancel := j.arbiter.RegisterWaiter("w_journey")
+
+						ask := func() (Fire, bool) {
+							fire, ok, err := j.arbiter.Reserve(t.Context(), "w_journey", before)
+							if !errors.Is(err, ErrVisibilityChanged) {
+								testutil.FailErr(t, "ask for the fire", err)
+							}
+							return fire, ok
+						}
+						j.visibility = "-other"
+						prepare(j)
+						j.engine.ReconsiderVisibility(t.Context())
+						was := j.during(n, func(step string) {
+							if fire, ok := ask(); ok {
+								t.Fatalf("at %q a wait is shown %+v, which the look may take back", step, fire.Envelope.Rows)
+							}
+						})
+						j.engine.StepScheduler(t.Context())
+						reached, j.onStep = was(), nil
+
+						if end != "it is stored" {
+							if woken := signalled(offers); woken != reached {
+								t.Fatalf("asked at step %d = %t, and the wait was woken = %t: %v", n, reached, woken, j.names)
+							}
+							fire, ok := ask()
+							if !ok || len(fire.Envelope.Rows) != 1 || fire.Envelope.Rows[0].Values[0].Int64 != 1 {
+								t.Fatalf("after a look that asked at step %d the wait gets %t with rows %+v", n, ok, fire.Envelope.Rows)
+							}
+							fire.Release()
+						}
+						cancel()
+
+						j.fails, j.incomplete = "", false
+						j.advance()
+						j.runDue()
+						// A changed view gives a watch for changes a new start.
+						want := []int{1}
+						if mode == sqlshape.ModeChange {
+							want = nil
+						}
+						if !slices.Equal(j.told, want) {
+							t.Fatalf("asked at step %d: rows %v were told, want %v; %v", n, j.told, want, j.names)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Two waits that ask an ended watch under another view are both woken for the
+// notice that takes the place of its fire.
+func TestEveryWaitLearnsOfTheNoticeOfAnEndedWatch(t *testing.T) {
+	j := newJourney(t, sqlshape.ModeSatisfied)
+	j.unstorable = true
+	j.register()
+	j.write()
+	j.engine.StepScheduler(t.Context())
+	j.visibility = "-other"
+	reconsider := func() {
+		if _, _, err := j.arbiter.Reserve(t.Context(), "w_journey", j.route()); !errors.Is(err, ErrVisibilityChanged) {
+			t.Fatalf("the fire of the old view: %v", err)
+		}
+		testutil.FailErr(t, "reconsider", j.engine.ReconsiderFires(t.Context(), j.route(), "w_journey"))
+	}
+	offers, cancel := j.arbiter.RegisterWaiter("w_journey")
+	defer cancel()
+	signalled(offers)
+	j.during(1, func(string) { reconsider() })
+	reconsider()
+	if !signalled(offers) {
+		t.Fatal("the second wait is not woken")
+	}
+	fire, ok, err := j.arbiter.Reserve(t.Context(), "w_journey", j.route())
+	testutil.FailErr(t, "reserve the notice", err)
+	if !ok || fire.Envelope.Reason != DeliveryBasisChanged || len(fire.Envelope.Rows) != 0 {
+		t.Fatalf("got %t: %s with rows %+v", ok, fire.Envelope.Reason, fire.Envelope.Rows)
 	}
 }

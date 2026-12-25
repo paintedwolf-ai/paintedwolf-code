@@ -154,7 +154,8 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	if v.authority.resolve == nil && taken.NewRoute != nil {
 		live = *taken.NewRoute
 	}
-	stale, err := v.deliveries.stale(ctx, sub.WatchID, live.VisibilityFingerprint)
+	stale, release, err := v.deliveries.stale(ctx, sub.WatchID, live.VisibilityFingerprint)
+	defer release()
 	if err != nil {
 		return
 	}

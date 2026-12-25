@@ -473,7 +473,8 @@ func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handl
 	if e.live.reconsider(sub) || e.store == nil {
 		return nil
 	}
-	fires, err := e.deliveries.stale(ctx, sub.WatchID, reader.VisibilityFingerprint)
+	fires, release, err := e.deliveries.stale(ctx, sub.WatchID, reader.VisibilityFingerprint)
+	defer release()
 	if err != nil {
 		return err
 	}
@@ -481,6 +482,10 @@ func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handl
 		if err := e.store.ReplaceFireWithNotice(ctx, basisChangedInPlace(env, reader)); err != nil {
 			return err
 		}
+	}
+	if len(fires) > 0 {
+		// Another wait may have asked before the notice took the place of the fire.
+		e.live.lookAgain(handle)
 	}
 	e.live.collectAgain(reader.SessionID)
 	return nil
