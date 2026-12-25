@@ -78,9 +78,6 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
-	// Columns names what the statement reads, so a reader can report a missing
-	// fact only where it was asked for. Nil means the host does not know.
-	Columns map[string]bool
 	// Above holds a lower bound per integer column: the statement keeps only
 	// rows whose value is greater. SQLite still filters, so a reader uses it
 	// only to tell whether rows it lost were asked for.
@@ -89,7 +86,8 @@ type Request struct {
 	// contains, instead of only taking it from another relation's row.
 	Stated []string
 	// Columns names the columns the statement reads, or is nil when they are
-	// not known. A reader may leave any other column empty.
+	// not known. A reader may leave any other column empty, and reports a
+	// missing fact only where it was asked for.
 	Columns map[string]bool
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
@@ -116,9 +114,6 @@ type Order struct {
 	Column string
 	Desc   bool
 }
-
-// Reads reports whether the statement may read column.
-func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
 
 // FilterRequiredError reports a read without a value it requires. Column is a
 // required column or table-valued argument.
