@@ -418,7 +418,7 @@ func TestPersonCancelsStoredRename(t *testing.T) {
 	in := relation.Intent{RootID: entry.Key, OperationID: "receipt", SnapshotID: "now", PreviewOnly: true, Rename: []relation.Rename{{DefinitionID: "x", NewName: "Y"}}}
 	in.PlanID, _, err = in.Outbox()
 	testutil.FailErr(t, "encode", err)
-	left := reviews.Enqueue(ctx, in)
+	left := reviews.Enqueue(ctx, []relation.Intent{in})
 	testutil.FailErr(t, "store", left[in.PlanID])
 	items, err := reviews.List(ctx)
 	testutil.FailErr(t, "list", err)

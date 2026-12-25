@@ -93,12 +93,14 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if err := s.list(ctx); err != nil {
 		return relation.Preview{}, err
 	}
-	if len(in.SourceDigests) > 0 {
-		if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
-			return relation.Preview{Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
+	if len(in.SourceDigests) == 0 {
+		if s.partial {
+			return refusal(relation.ReasonIncompleteInventory)
 		}
-	} else if in.SnapshotID != s.id.SnapshotID {
 		return refusal(relation.ReasonStaleSnapshot)
+	}
+	if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
+		return relation.Preview{Reason: relation.ReasonStaleSnapshot, MovedSources: moved}, nil
 	}
 	if s.partial {
 		return refusal(relation.ReasonIncompleteInventory)
