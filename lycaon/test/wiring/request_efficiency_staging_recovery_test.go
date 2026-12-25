@@ -58,9 +58,20 @@ func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, s
 func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harness, ownerCtx context.Context, sessID string, synth *countingReplaySummarizer, passBudget int32) (*messageview.Continuation, int, int32) {
 	t.Helper()
 	histSvc := h.Sessions.Manager.Runner.History
-	compactReport := forceCompactSettled(t, ctx, h, sessID)
-	if !compactReport.SessionCompacted {
-		t.Fatalf("expected full session compaction, got %+v", compactReport)
+	sess, err := h.Store.Sessions.Get(ownerCtx, sessID)
+	testutil.FailErr(t, "load session before compaction", err)
+	// Activate the held prefix first so the initial enrichment spends the single
+	// discretionary adoption and the subsequent pass stages durably in pending.
+	_, err = histSvc.Load(ownerCtx, sess)
+	testutil.FailErr(t, "hold active prefix before compaction", err)
+	histSvc.Wait()
+	testutil.FailErr(t, "wait after initial load", histSvc.Runner.WaitContext(ownerCtx))
+	if view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID); gerr != nil || !ok || view.Continuation == nil {
+		testutil.FailErr(t, "check view after initial load", gerr)
+		compactReport := forceCompactSettled(t, ctx, h, sessID)
+		if !compactReport.SessionCompacted {
+			t.Fatalf("expected full session compaction, got %+v", compactReport)
+		}
 	}
 	callsAfterInitial := synth.synthCalls.Load()
 	if callsAfterInitial == 0 || callsAfterInitial > passBudget {
@@ -68,10 +79,14 @@ func stageEnrichmentBehindHeldPrefix(t *testing.T, ctx context.Context, h *Harne
 	}
 	reloadedSess, err := h.Store.Sessions.Get(ownerCtx, sessID)
 	testutil.FailErr(t, "reload session", err)
-	_, err = histSvc.Load(ownerCtx, reloadedSess)
-	testutil.FailErr(t, "load session to hold prefix", err)
 
 	for pass := 0; pass < 4; pass++ {
+		if view, ok, gerr := h.Store.Compaction.GetCompactionView(ownerCtx, sessID); gerr == nil && ok && view.Continuation != nil {
+			if pending, hasPending, perr := h.Store.Compaction.GetPendingCompactionEnrichment(ownerCtx, sessID); perr == nil &&
+				hasPending && pending != nil && !pending.Corrupt && pending.Continuation != nil {
+				return pending.Continuation, view.Generation, synth.synthCalls.Load()
+			}
+		}
 		histSvc.Schedule(ownerCtx, reloadedSess)
 		histSvc.Wait()
 		testutil.FailErr(t, fmt.Sprintf("wait pre-reopen pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
