@@ -115,7 +115,7 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	} {
 		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, overlay_id, created_at
-		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'complete', 'p', 'b', ?, ?)`,
+		) VALUES (?, ?, 'sess-coord', ?, 'implementer', 'running', 'p', 'b', ?, ?)`,
 			job.id, testdbseed.DefaultProjectID, job.child, job.overlayID, recordsSeedTime)
 		testutil.FailErr(t, "insert job "+job.id, err)
 		if job.hasResult {
@@ -124,6 +124,8 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 			testutil.FailErr(t, "insert result "+job.overlayID, err)
 		}
 		f.admitRound(t, job.workerID, job.id)
+		_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, job.id)
+		testutil.FailErr(t, "complete job "+job.id, err)
 		_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`,
 			recordsSeedTime, job.checkpointID, job.id)
 		testutil.FailErr(t, "settle round "+job.id, err)
@@ -523,10 +525,12 @@ func (f *boundWorkerFixture) finishJob(t *testing.T, sqlDB *db.Store, workerID, 
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
 		id, project_id, parent_session_id, child_session_id, workspace_root_id,
 		agent_type, status, prompt, brief, files_json, result_json, created_at
-	) VALUES (?, ?, 'sess-coord', ?, 'root-a', 'implementer', 'complete', 'p', 'b', ?, ?, ?)`,
+	) VALUES (?, ?, 'sess-coord', ?, 'root-a', 'implementer', 'running', 'p', 'b', ?, ?, ?)`,
 		jobID, testdbseed.DefaultProjectID, childSessionID, string(filesJSON), string(resultJSON), recordsSeedTime)
 	testutil.FailErr(t, "insert job "+jobID, err)
 	f.admitRound(t, workerID, jobID)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "complete job "+jobID, err)
 	f.message(t, workerID, "op-message-"+jobID, "round one of "+jobID)
 }
 
