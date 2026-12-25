@@ -3,8 +3,11 @@ package scanning
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -52,5 +55,33 @@ func TestScanTerminalAcknowledgementSurvivesFailedWorkflowDelivery(t *testing.T)
 	testutil.FailErr(t, "read acknowledged delivery", err)
 	if calls != 1 || len(pending) != 0 {
 		t.Fatalf("retry calls=%d pending=%+v", calls, pending)
+	}
+}
+
+type stubProjectRegistry struct {
+	project.Registry
+	projects []project.Project
+	err      error
+}
+
+func (s stubProjectRegistry) List(context.Context) ([]project.Project, error) {
+	return s.projects, s.err
+}
+
+func TestAttachedProjectRootsListsEveryNonEmptyRoot(t *testing.T) {
+	rootsFn := attachedProjectRoots(stubProjectRegistry{
+		projects: []project.Project{
+			{Roots: []projectroot.RootRef{{Path: "/a"}, {Path: ""}, {Path: "/b"}}},
+			{Roots: []projectroot.RootRef{{Path: "/c"}}},
+		},
+	})
+	got, err := rootsFn(t.Context())
+	testutil.FailErr(t, "list attached roots", err)
+	if !slices.Equal(got, []string{"/a", "/b", "/c"}) {
+		t.Fatalf("roots = %v, want [/a /b /c]", got)
+	}
+	wantErr := errors.New("projects unavailable")
+	if _, err := attachedProjectRoots(stubProjectRegistry{err: wantErr})(t.Context()); !errors.Is(err, wantErr) {
+		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
 }

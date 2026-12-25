@@ -178,21 +178,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		cadence.Preempt = runner.Preempt
 		cadence.Scopes = scopes
 		if deps.Projects != nil {
-			cadence.AttachedRoots = func(c context.Context) ([]string, error) {
-				projects, err := deps.Projects.List(c)
-				if err != nil {
-					return nil, err
-				}
-				var roots []string
-				for _, p := range projects {
-					for _, r := range p.Roots {
-						if r.Path != "" {
-							roots = append(roots, r.Path)
-						}
-					}
-				}
-				return roots, nil
-			}
+			cadence.AttachedRoots = attachedProjectRoots(deps.Projects)
 		}
 		releaseCadence := cadence.ObserveRepochange()
 		if deps.Resources != nil {
@@ -246,6 +232,24 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		GatesCfg:    gatesCfg,
 		Scopes:      scopes,
 	}, nil
+}
+
+func attachedProjectRoots(projects project.Registry) func(context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		list, err := projects.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var roots []string
+		for _, p := range list {
+			for _, r := range p.Roots {
+				if r.Path != "" {
+					roots = append(roots, r.Path)
+				}
+			}
+		}
+		return roots, nil
+	}
 }
 
 func loadSourceScope(dataDir string, appliesPath func(context.Context, string) bool, snapshots *sourcesnapshot.Store, resources ResourceTracker) (*sourcescope.Provider, error) {
