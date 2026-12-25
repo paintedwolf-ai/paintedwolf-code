@@ -625,7 +625,7 @@ func TestWorkerCommandCompletionAndRefusalNotices(t *testing.T) {
 
 	// A watch claim on a worker still suppresses the fallback completion notice.
 	_, err := watches.Register(ctx, watch.RegisterRequest{
-		Owner:      watch.SessionOwner("worker-session"),
+		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "worker-session"},
 		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-watched"}}},
 	})
 	testutil.FailErr(t, "register worker watch", err)
