@@ -224,6 +224,20 @@ describe("ProjectFolderZone", () => {
     expect(screen.queryByTestId("show-leftover")).toBeNull();
   });
 
+  it("names the leftover folder of a save by whether the project already works in the chosen folder", () => {
+    const [phase, setPhase] = createSignal<ProjectPromotion["phase"]>("staged");
+    render(() => (
+      <ProjectFolderZone roots={roots} projectId="proj-1" onAddFolder={vi.fn()} onDetach={vi.fn()}
+        promotion={promotion({ phase: phase(), recovery_code: "step_failed" })} leftoverDraftPath="/srv/site.stage" />
+    ));
+    const text = () => screen.getByTestId("project-folder-leftover").textContent;
+    const pending = text();
+    expect(pending).toContain("/srv/site.stage");
+    setPhase("committed");
+    flush();
+    expect(text()).not.toBe(pending);
+  });
+
   it("names a leftover draft folder without a control where it cannot be shown", () => {
     zone({ leftoverDraftPath: "/srv/drafts/proj-1" });
     expect(screen.getByTestId("project-folder-leftover").textContent).toContain("/srv/drafts/proj-1");

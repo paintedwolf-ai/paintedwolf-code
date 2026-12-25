@@ -14,7 +14,8 @@ const PROMOTION_STOP_COPY = {
 export const PROMOTION_COPY = {
   saving: "Saving to folder…",
   saved: "This project is saved.",
-  leftover: (path: string) => `Check the old draft folder for files you want to keep: ${path}`,
+  leftover: (path: string, pending: boolean) =>
+    `Check the ${pending ? "prepared copy" : "old draft folder"} for files you want to keep: ${path}`,
   openLeftover: (fileManager: string) => `Reveal in ${fileManager}`,
 } as const;
 
