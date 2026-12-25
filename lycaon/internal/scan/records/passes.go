@@ -149,8 +149,8 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 
 // readScanStatus returns session-level pass status and the open findings of
 // each severity that the reader may see, authorized by session and project
-// authority independently of root mounting. A pass still missing a scanner's result has no counts, only
-// NULL, and a running one is reported as settling.
+// authority independently of root mounting. A pass that lacks a scanner's
+// result has no counts, only NULL, and a gap that says why.
 func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
 	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
 		return nil, nil, nil
@@ -174,6 +174,9 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		unrooted += int64(len(ids))
 	}
 	gaps := unrecordedPassRoots(scope.ProjectID, unrooted)
+	if reqString(req, "pass_id") == "" && req.Reads("open_count") {
+		gaps = append(gaps, notStartedGap(scope.ProjectID, unscannedFolders(scope.Folders, passes))...)
+	}
 	for i, pass := range passes {
 		isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
 		if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
@@ -184,8 +187,12 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			return nil, nil, err
 		}
 		missing := missingResults(pass, scans)
-		if missing > 0 && pass.State == scanbase.PassStateRunning {
-			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: missing})
+		if missing > 0 && (pass.State == scanbase.PassStateRunning || req.Reads("open_count")) {
+			reason := recordrelations.ReasonSettling
+			if pass.State != scanbase.PassStateRunning {
+				reason = recordrelations.ReasonNotCompleted
+			}
+			gaps = append(gaps, recordrelations.Incomplete{Reason: reason, Subject: pass.PassID, Count: missing})
 		}
 		visible, withheld := scope.narrow(scans)
 		counts, known := openCounts(visible)
@@ -212,6 +219,19 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 		}
 	}
 	return rows, gaps, nil
+}
+
+// unscannedFolders counts the folders that no pass was ever to scan.
+func unscannedFolders(folders []scanfindings.InventoryScope, passes []scanbase.PassRecord) int64 {
+	var count int64
+	for _, folder := range folders {
+		if !slices.ContainsFunc(passes, func(pass scanbase.PassRecord) bool {
+			return slices.ContainsFunc(pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
+		}) {
+			count++
+		}
+	}
+	return count
 }
 
 // wants reports whether a read's pushed equality still admits value.

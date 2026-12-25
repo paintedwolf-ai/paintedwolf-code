@@ -1,8 +1,10 @@
 package scan
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -12,8 +14,6 @@ import (
 type PassRootAnswer struct {
 	// Running reports that a scan bound to the pass has not finished.
 	Running bool
-	// Missing lists the wanted scanners without a complete scan of the root.
-	Missing []string
 	// Complete means every wanted scanner completed with complete coverage.
 	Complete          bool
 	ResultDigest      string
@@ -34,7 +34,6 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 	}
 	out.Running = slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.Status.IsActive() })
 	results, missing := passRootResults(wanted, scans)
-	out.Missing = missing
 	out.Complete = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
 		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return s.CoverageStatus != api.ScanCoverageComplete })
 	return out, nil
@@ -45,6 +44,28 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 func MissingPassResults(wanted []string, scans []api.CodeScan) []string {
 	_, missing := passRootResults(wanted, scans)
 	return missing
+}
+
+// OwedScans stands in for the scans the pass owes rootID and never began, given
+// its scans of that root: each covers the whole root since the pass started, is
+// pending while the pass runs, and was canceled once it settled.
+func (p PassRecord) OwedScans(rootID string, scans []api.CodeScan) ([]api.CodeScan, error) {
+	var out []api.CodeScan
+	for _, scannerID := range MissingPassResults(p.WantedScanners(rootID), scans) {
+		if slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.ScannerID == scannerID }) {
+			continue
+		}
+		since, err := time.Parse(time.RFC3339, p.StartedAt)
+		if err != nil {
+			return nil, fmt.Errorf("start of pass %s: %w", p.PassID, err)
+		}
+		status := api.CodeScanStatusCanceled
+		if p.State == PassStateRunning {
+			status = api.CodeScanStatusPending
+		}
+		out = append(out, api.CodeScan{ScannerID: scannerID, AssessmentID: p.PassID, Status: status, TargetKind: api.ScanTargetFull, CreatedAt: since})
+	}
+	return out, nil
 }
 
 func passRootResults(wanted []string, scans []api.CodeScan) (results []api.CodeScan, missing []string) {
