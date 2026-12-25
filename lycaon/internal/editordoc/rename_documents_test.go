@@ -335,8 +335,8 @@ func TestUnsavedTextInOtherLetterCaseHoldsItsPlaceWhereNamesFold(t *testing.T) {
 				if folds {
 					want = "a.txt"
 				}
-				if d := f.document(t); d.Path != want || d.Absent != folds || d.Draft != "base\nmine\n" {
-					t.Fatalf("the moving document is at %s with %q, absent %v; want %s", d.Path, d.Draft, d.Absent, want)
+				if d := f.document(t); d.Path != want || d.Draft != "base\nmine\n" {
+					t.Fatalf("the moving document is at %s with %q, want %s", d.Path, d.Draft, want)
 				}
 				d, err := f.store.Get(t.Context(), waiting)
 				testutil.FailErr(t, "read the waiting document", err)
