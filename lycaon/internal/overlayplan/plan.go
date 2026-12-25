@@ -44,7 +44,7 @@ func Build(
 		}
 		// A future merge phase holds review open, but cannot authorize
 		// previewing an overlay or recommending it for promotion.
-		if task.Status != api.WorkerStatusComplete || !task.MergeStatus.IsInFlight() {
+		if !task.Status.IsTerminal() || !task.MergeStatus.IsInFlight() {
 			continue
 		}
 		if latest[task.ID].Handle == "" {
@@ -128,6 +128,9 @@ func Build(
 // Legacy results without an envelope or report retain their prior behavior.
 // When present, each signal must positively allow recommending promotion.
 func promotableOverlayLeg(task api.WorkerTask) bool {
+	if task.Status != api.WorkerStatusComplete {
+		return false
+	}
 	if task.Result == nil {
 		return true
 	}

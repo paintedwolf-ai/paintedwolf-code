@@ -50,3 +50,30 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 		}
 	}
 }
+
+// Delivered terminal rounds with undecided overlay changes remain boot recovery
+// candidates regardless of whether the round completed, failed, or was canceled.
+func TestRecoveryCandidatesIncludeFailedAndCanceledPendingOverlays(t *testing.T) {
+	database := testdbfixture.Open(t, "await_recovery_undecided.db")
+	store := &await.Store{DB: database}
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		parent := "parent-pending-" + string(status)
+		testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
+		job := "job-" + parent
+		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, agent_type, status, merge_status, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', ?, 'pending', 'work', 'work', '2026-05-01T12:00:00Z')`,
+			job, testdbseed.DefaultProjectID, parent, string(status))
+		testutil.FailErr(t, "insert worker job", err)
+		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES (?, '2026-05-01T12:01:00Z')`, job)
+		testutil.FailErr(t, "record delivery", err)
+	}
+	parents, err := store.ParentSessionsWithWorkerState(t.Context())
+	testutil.FailErr(t, "recovery candidates", err)
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		parent := "parent-pending-" + string(status)
+		if !slices.Contains(parents, parent) {
+			t.Errorf("%s: expected boot recovery candidate for pending overlay", parent)
+		}
+	}
+}

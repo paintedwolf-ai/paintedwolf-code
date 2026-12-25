@@ -99,6 +99,32 @@ func TestOverlayPlansOnlyPreviewRecognizedLiveJobs(t *testing.T) {
 	}
 }
 
+func TestBuildIncludesFailedAndCanceledUndecidedOverlays(t *testing.T) {
+	t.Parallel()
+	tasks := []api.WorkerTask{
+		{ID: "job-failed", ParentSessionID: "sess-1", Status: api.WorkerStatusFailed, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{Status: "failed", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}}, WorkspaceRoot: "/tmp/o1"},
+		{ID: "job-canceled", ParentSessionID: "sess-1", Status: api.WorkerStatusCanceled, MergeStatus: api.WorkerMergeStatusPending,
+			Result: &api.WorkerResult{Status: "canceled", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"shared.go"}}}, WorkspaceRoot: "/tmp/o2"},
+	}
+	latest := map[string]overlayplan.LatestResult{
+		"job-failed":   {Worker: "w1", Handle: "r-failed"},
+		"job-canceled": {Worker: "w2", Handle: "r-canceled"},
+	}
+	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+	}, latest)
+	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
+		t.Fatalf("expected failed and canceled undecided overlays in plan: %+v", plan)
+	}
+	if len(plan.SharedPaths) != 1 || plan.SharedPaths[0].Path != "shared.go" {
+		t.Fatalf("expected shared path overlap across failed and canceled overlays: %+v", plan.SharedPaths)
+	}
+	if len(plan.PromoteSequence) != 0 {
+		t.Fatalf("failed and canceled overlays should not be auto-recommended for promotion: %v", plan.PromoteSequence)
+	}
+}
+
 func TestPromotionRequiresEachSuppliedWorkerGradeToAgree(t *testing.T) {
 	t.Parallel()
 	task := api.WorkerTask{ID: "job", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}

@@ -447,9 +447,18 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
-// WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
+// HasUndecidedOverlay reports whether a write worker has pending changes on
+// record, however its round ended.
+func (t WorkerTask) HasUndecidedOverlay() bool {
+	return t.EffectiveScope().IsWrite() &&
+		strings.TrimSpace(t.WorkspaceRoot) != "" &&
+		t.MergeStatus == WorkerMergeStatusPending
+}
+
+// WorkerTaskOverlayOpen reports write workers whose branch changes are not yet
+// decided on primary, however the round ended.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete {
+	if task == nil {
 		return false
 	}
 	// Omitted means no overlay. An unfamiliar nonempty phase is not proof

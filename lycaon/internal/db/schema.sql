@@ -2375,9 +2375,15 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_claim
     ON worker_jobs(status, execution_target, project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease
     ON worker_jobs(status, lease_expires_at);
--- Completed overlays awaiting promotion restore their drafts at startup.
+-- Undecided overlays awaiting a decision restore their drafts at startup.
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending_overlay
-    ON worker_jobs(created_at, id) WHERE status = 'complete' AND merge_status = 'pending';
+    ON worker_jobs(created_at, id) WHERE merge_status = 'pending';
+
+-- Undecided worker overlays are pending and on record, however the round ended.
+CREATE VIEW IF NOT EXISTS undecided_worker_overlays AS
+SELECT id, project_id, parent_session_id, COALESCE(workspace_relpath, '') AS workspace_relpath, created_at
+FROM worker_jobs
+WHERE merge_status = 'pending';
 
 -- Durable waits are the source of truth for a parked agent turn. The partial
 -- unique index makes replacing a wait atomic and recovery unambiguous.

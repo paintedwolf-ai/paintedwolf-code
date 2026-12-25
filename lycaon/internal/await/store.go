@@ -173,7 +173,7 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			unsettled = append(unsettled, string(status))
 		}
 	}
-	args := append(append(append([]any{}, unsettled...), settled...), string(api.WorkerStatusComplete), string(api.WorkerMergeStatusPending))
+	args := append(append([]any{}, unsettled...), settled...)
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT parent_session_id FROM (
 			SELECT wj.parent_session_id
@@ -200,11 +200,9 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			JOIN worker_jobs wj ON wj.id = wd.job_id
 			WHERE COALESCE(wj.parent_session_id, '') != ''
 			UNION
-			SELECT wj.parent_session_id
-			FROM worker_jobs wj
-			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status = ?
-			  AND wj.merge_status = ?
+			SELECT parent_session_id
+			FROM undecided_worker_overlays
+			WHERE COALESCE(parent_session_id, '') != ''
 		)
 		ORDER BY 1`, args...)
 	if err != nil {

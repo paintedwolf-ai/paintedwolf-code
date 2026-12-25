@@ -22,6 +22,9 @@ type Part struct {
 //go:embed worker_presentations.sql
 var workerPresentationsSQL []byte
 
+//go:embed undecided_worker_overlays.sql
+var undecidedWorkerOverlaysSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
@@ -30,7 +33,7 @@ func Revision5() Step {
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
 		VerificationBindings(), MidTurnNoteRepairs(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
-		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState())
+		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes))
 }
 
 func composeStep(step Step, parts ...Part) Step {

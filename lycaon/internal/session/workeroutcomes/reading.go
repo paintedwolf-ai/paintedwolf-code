@@ -166,7 +166,7 @@ func readParentOnce(
 				return unknownReadFailed(projectID, parentID, "list pending worker overlays", err)
 			}
 			for _, task := range overlays {
-				if isPendingWriteOverlay(task) {
+				if task.HasUndecidedOverlay() {
 					pendingOverlayByJob[task.ID] = task
 				}
 			}
@@ -181,12 +181,12 @@ func readParentOnce(
 				}
 			}
 
-			completed, err := req.Ledger.ListBySession(ctx, projectID, parentID, api.WorkerStatusComplete)
+			tasks, err := req.Ledger.ListBySession(ctx, projectID, parentID)
 			if err != nil {
-				return unknownReadFailed(projectID, parentID, "list completed worker overlays", err)
+				return unknownReadFailed(projectID, parentID, "list worker overlays", err)
 			}
-			for _, task := range completed {
-				if isPendingWriteOverlay(task) {
+			for _, task := range tasks {
+				if task.HasUndecidedOverlay() {
 					pendingOverlayByJob[task.ID] = task
 				}
 			}
@@ -352,13 +352,6 @@ func attachOlderWorkerJobs(
 		}
 	}
 	return nil
-}
-
-func isPendingWriteOverlay(task api.WorkerTask) bool {
-	return task.Status == api.WorkerStatusComplete &&
-		task.EffectiveScope().IsWrite() &&
-		strings.TrimSpace(task.WorkspaceRoot) != "" &&
-		task.MergeStatus == api.WorkerMergeStatusPending
 }
 
 func collectUnboundJobIDs(

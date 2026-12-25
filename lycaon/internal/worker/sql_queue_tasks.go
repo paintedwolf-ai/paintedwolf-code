@@ -60,10 +60,11 @@ func (r *TaskReads) ListByWorkspacePath(ctx context.Context, workspacePath strin
 	return r.store.ListByWorkspacePath(ctx, workspacePath, status...)
 }
 
-// ListPendingOverlayPromote returns completed write workers awaiting overlay
-// promote. Shelved changes stay unlanded on purpose and are not listed.
+// ListPendingOverlayPromote returns write workers with undecided changes on
+// record, however their round ended. Shelved changes stay unlanded on purpose
+// and are not listed.
 func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID, api.WorkerStatusComplete)
+	tasks, err := r.ListBySession(ctx, "", sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,10 +78,7 @@ func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID str
 	}
 	var pending []api.WorkerTask
 	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
+		if !task.HasUndecidedOverlay() {
 			continue
 		}
 		if _, ok := shelved[task.ID]; ok {
@@ -91,10 +89,10 @@ func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID str
 	return pending, nil
 }
 
-// ListLiveOverlaysForSession returns actionable write overlays.
+// ListLiveOverlaysForSession returns actionable write overlays, including
+// undecided changes left by failed or stopped rounds.
 func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID,
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusComplete, api.WorkerStatusHeld)
+	tasks, err := r.ListBySession(ctx, "", sessionID)
 	if err != nil {
 		return nil, err
 	}

@@ -496,10 +496,9 @@ WHERE id = sqlc.arg(id) AND merge_status = 'applying'
 -- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id;
 
--- ListPendingOverlayWorkerJobs names completed jobs whose overlay awaits promotion.
+-- ListPendingOverlayWorkerJobs names jobs whose overlay awaits a decision.
 -- name: ListPendingOverlayWorkerJobs :many
-SELECT id, parent_session_id FROM worker_jobs
-WHERE status = 'complete' AND merge_status = 'pending'
+SELECT id, parent_session_id FROM undecided_worker_overlays
 ORDER BY created_at, id;
 
 -- SetWorkerJobProgress stores usage counters at a model-turn boundary.
@@ -556,12 +555,9 @@ WHERE project_id = sqlc.arg(project_id)
 ORDER BY completed_at, created_at, id;
 
 -- name: ListPendingWorkerOverlayIDsByParent :many
-SELECT id FROM worker_jobs
+SELECT id FROM undecided_worker_overlays
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
-  AND status = 'complete'
-  AND merge_status = 'pending'
-  AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
 ORDER BY created_at, id;
 

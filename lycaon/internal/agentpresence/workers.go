@@ -97,7 +97,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 	}
 	switch ev.MergeStatus {
 	case api.WorkerMergeStatusPending:
-		if ev.Status != api.WorkerStatusComplete || t.drafts == nil {
+		if t.drafts == nil {
 			return
 		}
 		files, err := t.drafts.ReadyFiles(ctx, job)

@@ -134,3 +134,73 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestUndecidedChangesIgnoreRoundOutcome(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "undecided-changes-ignore-round-outcome")
+	apiStub := `package api
+
+type WorkerStatus string
+type WorkerMergeStatus string
+
+const (
+	WorkerStatusComplete     WorkerStatus      = "complete"
+	WorkerMergeStatusPending WorkerMergeStatus = "pending"
+)
+
+func (s WorkerMergeStatus) IsInFlight() bool { return s == WorkerMergeStatusPending }
+
+type WorkerTask struct {
+	Status      WorkerStatus
+	MergeStatus WorkerMergeStatus
+}
+
+func WorkerTaskOverlayOpen(task *WorkerTask) bool {
+	return task != nil && task.MergeStatus.IsInFlight()
+}
+`
+	base := func(extra map[string]string) map[string]string {
+		files := map[string]string{
+			invariants.SchemaPath:          "CREATE TABLE worker_jobs (id TEXT PRIMARY KEY, status TEXT, merge_status TEXT) STRICT;\n",
+			"lycaon/pkg/api/worker_stub.go": apiStub,
+		}
+		for k, v := range extra {
+			files[k] = v
+		}
+		return files
+	}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  invariantstest.Outcome
+	}{
+		"passing Go uses merge status alone": {
+			files: base(map[string]string{
+				"lycaon/internal/sample/check.go": "package sample\n\nimport \"github.com/lycaon/lycaon/pkg/api\"\n\nfunc pending(t api.WorkerTask) bool { return t.MergeStatus == api.WorkerMergeStatusPending }\n",
+			}),
+			want: invariantstest.Passes,
+		},
+		"failing Go joins complete with pending": {
+			files: base(map[string]string{
+				"lycaon/internal/sample/check.go": "package sample\n\nimport \"github.com/lycaon/lycaon/pkg/api\"\n\nfunc pending(t api.WorkerTask) bool { return t.Status == api.WorkerStatusComplete && t.MergeStatus == api.WorkerMergeStatusPending }\n",
+			}),
+			want: invariantstest.Violates,
+		},
+		"failing SQL joins complete with pending": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/sample.sql": "SELECT id FROM worker_jobs WHERE status = 'complete' AND merge_status = 'pending';\n",
+			}),
+			want: invariantstest.Violates,
+		},
+		"passing SQL queries view": {
+			files: base(map[string]string{
+				"lycaon/internal/db/queries/sample.sql": "SELECT id FROM undecided_worker_overlays;\n",
+			}),
+			want: invariantstest.Passes,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+		})
+	}
+}
