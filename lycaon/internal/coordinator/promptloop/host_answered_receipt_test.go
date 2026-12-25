@@ -380,6 +380,7 @@ func TestInterruptedInvocationBeforeDuringAndAfterWork(t *testing.T) {
 				t.Run(toolName+"/"+stage+"/"+mode, func(t *testing.T) {
 					database := testdbfixture.Open(t, "interrupted.db")
 					testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
+					testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 					recorder := invocation.NewSQLRecorder(database)
 					sessionStore := store.NewSQL(database)
 					ctx, cancel := context.WithCancel(t.Context())
