@@ -358,7 +358,7 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	stale, reused := partitionStaleFiles(broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
+	stale, reused := partitionStaleFiles(osRoot, m.stampOf, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
 	maxBytes := req.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
@@ -404,6 +404,8 @@ func (m *Manager) reconcileStore(
 }
 
 func partitionStaleFiles(
+	osRoot *os.Root,
+	stampOf func(os.FileInfo) FileStamp,
 	broadFiles []DiscoveredFile,
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
@@ -422,13 +424,20 @@ func partitionStaleFiles(
 		}
 		rec, ok := existing[f.Path]
 		reqSeq := dirty.requiredSeq(f.Path)
-		if ok &&
-			f.RevisionKey != "" &&
-			rec.parserVersion == parserVersion &&
-			rec.verifiedSeq >= reqSeq &&
-			declRevisionMatches(rec.revisionKey, f) {
-			reused++
-			continue
+		if ok && rec.parserVersion == parserVersion && rec.verifiedSeq >= reqSeq {
+			if f.RevisionKey != "" {
+				if declRevisionMatches(rec.revisionKey, f) {
+					reused++
+					continue
+				}
+			} else if osRoot != nil {
+				if info, err := osRoot.Lstat(filepath.FromSlash(f.Path)); err == nil &&
+					info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 &&
+					rec.revisionKey == FormatRevisionKey(info, stampOf(info)) {
+					reused++
+					continue
+				}
+			}
 		}
 		stale = append(stale, f)
 	}
