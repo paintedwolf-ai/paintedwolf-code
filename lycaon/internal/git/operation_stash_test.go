@@ -54,7 +54,7 @@ func operateWithSteps(ctx context.Context, t *testing.T, dir string, req Operati
 		}
 		return act()
 	}
-	req.Review = func(context.Context, []OperationFile) error {
+	req.Review = func(context.Context, []RestoreFile) error {
 		live = true
 		return nil
 	}
