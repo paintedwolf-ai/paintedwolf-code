@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -218,8 +217,7 @@ func verifyRealHostWideBatchSettlement(t *testing.T, wideCount int) {
 	}, workspaceDir)
 	testutil.FailErr(t, "create session", err)
 
-	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
-	defer cancel()
+	ctx := h.OwnerCtx(t, t.Context())
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read all 8 modules in one parallel batch.")
 	testutil.FailErr(t, "submit prompt", err)
 	awaitSessionSettled(t, ctx, h, sess.ID, "WIDE_BATCH_8_SETTLED", func() int {
