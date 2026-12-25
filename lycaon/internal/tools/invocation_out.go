@@ -246,7 +246,8 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 }
 
 // AddShownEnd records that the result shows how a piece of work ended. Storing
-// the result closes what the session is owed for it.
+// the result closes what the session is owed for it. Only a tool that returns
+// the end itself names it; listing a record of the work does not.
 func (o *ToolInvocationOut) AddShownEnd(end api.ShownEnd) {
 	o.WithLock(func(o *ToolInvocationOut) { o.addShownEnd(end) })
 }
