@@ -79,6 +79,12 @@ func (f *failOnceAdvanceTopology) TryAutoAdvance(ctx context.Context, runID stri
 	return f.inner.TryAutoAdvance(ctx, runID)
 }
 
+type noHumanApproval struct{}
+
+func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
 	f := newRoutesFixture(t, nil)
 	ctx := t.Context()
@@ -86,9 +92,9 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	sess := f.createSession(t)
 
 	sqlDB := f.sessions.DB()
-	records := workerrecords.NewSQL(sqlDB)
-	queue := worker.NewSQLQueue(sqlDB)
-	tasks := worker.NewTaskService(queue)
+	records := workerrecords.New(sqlDB)
+	services := worker.NewSQLServices(sqlDB, 10)
+	queue, tasks := services.Queue, services.Tasks
 	topoRuntime := workertopology.New(records, queue, tasks)
 
 	rec := &recordingTopologyWorkers{
@@ -149,16 +155,16 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	loop.SetDeps(loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
 		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		IsCoordinatorSession: func(s *wire.Session) bool {
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
 		WorkflowSource: &loopwake.WorkflowDomains{
 			Runs:        wfMgr.Store.Runs,
-			Approvals:   wfMgr.Approvals,
+			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			GetMessages: f.sessions.Transcript.ListMessages,
+			GetMessages: f.sessions.Transcript.GetMessages,
 			ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
 		}),
 		QueueInform: func(informCtx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
