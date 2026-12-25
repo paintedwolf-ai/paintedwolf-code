@@ -34,22 +34,22 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 // newer: a view rebuilt as a materialized tree after that checkpoint captures its result there. A
 // worker's rounds share one lane, whose record holds only its latest checkpoint, so a round's job
 // names the checkpoint its round published.
-func taskBranchCheckpoint(task *api.WorkerTask) (storeDir, checkpointID string, ok bool, err error) {
+func taskBranchCheckpoint(task *api.WorkerTask) (checkpointID string, ok bool, err error) {
 	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return "", "", false, nil
+		return "", false, nil
 	}
-	storeDir, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
+	_, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
 	if !ok {
-		return storeDir, checkpointID, ok, nil
+		return checkpointID, ok, nil
 	}
 	round, found, err := roundCheckpoint(task.ID)
 	if err != nil {
-		return storeDir, "", true, err
+		return "", true, err
 	}
 	if found {
 		checkpointID = round
 	}
-	return storeDir, checkpointID, ok, nil
+	return checkpointID, ok, nil
 }
 
 var (
@@ -89,7 +89,7 @@ func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkp
 		return nil, checkpoint.Manifest{}, true, err
 	}
 	// The store is shared across workers, so only the branch's own record can name its checkpoint.
-	_, own, _, err := taskBranchCheckpoint(task)
+	own, _, err := taskBranchCheckpoint(task)
 	if err != nil {
 		return nil, checkpoint.Manifest{}, true, err
 	}

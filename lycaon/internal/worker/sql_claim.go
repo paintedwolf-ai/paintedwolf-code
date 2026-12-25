@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,7 +114,13 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 			return err
 		}
 		task, err = s.jobs.FromRow(ctx, tx, row)
-		return err
+		if err != nil {
+			return err
+		}
+		if ready, _ := jobstate.PrerequisitesReady(task); !ready {
+			return ErrNoPendingJobs
+		}
+		return nil
 	})
 	if db.IsNoRows(claimErr) {
 		return nil, ErrNoPendingJobs

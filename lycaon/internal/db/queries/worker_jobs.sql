@@ -88,7 +88,18 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           )
         OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
             AND (NOT json_valid(upstream.scope_json)
-                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'))
+                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'
+                 OR COALESCE(CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END, '') NOT IN ('',
+                     -- codegen:TaskScopeMode=read:start
+                     'read'
+                     -- codegen:TaskScopeMode=read:end
+                     ,
+                     -- codegen:TaskScopeMode=write:start
+                     'write'
+                     -- codegen:TaskScopeMode=write:end
+                 )))
+        OR (COALESCE(upstream.merge_status, '') != ''
+            AND upstream.merge_status NOT IN ('pending', 'applying', 'merged', 'rebasing', 'orphaned', 'rejected', 'aborted'))
         OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'
@@ -147,7 +158,18 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
           )
         OR (upstream.scope_json IS NOT NULL AND upstream.scope_json != '' AND upstream.scope_json != 'null'
             AND (NOT json_valid(upstream.scope_json)
-                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'))
+                 OR CASE WHEN json_valid(upstream.scope_json) THEN json_type(upstream.scope_json) END != 'object'
+                 OR COALESCE(CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END, '') NOT IN ('',
+                     -- codegen:TaskScopeMode=read:start
+                     'read'
+                     -- codegen:TaskScopeMode=read:end
+                     ,
+                     -- codegen:TaskScopeMode=write:start
+                     'write'
+                     -- codegen:TaskScopeMode=write:end
+                 )))
+        OR (COALESCE(upstream.merge_status, '') != ''
+            AND upstream.merge_status NOT IN ('pending', 'applying', 'merged', 'rebasing', 'orphaned', 'rejected', 'aborted'))
         OR (CASE WHEN json_valid(upstream.scope_json) THEN json_extract(upstream.scope_json, '$.mode') END =
           -- codegen:TaskScopeMode=write:start
           'write'

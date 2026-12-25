@@ -73,6 +73,9 @@ func TestWriteDependenciesFollowMergeAvailability(t *testing.T) {
 		}
 	}
 	for _, state := range api.AllWorkerDependencyStateValues() {
+		if state == api.WorkerDependencyStateUnreadable {
+			continue
+		}
 		if !seen[state] {
 			t.Errorf("no completed write exercised dependency %q", state)
 		}

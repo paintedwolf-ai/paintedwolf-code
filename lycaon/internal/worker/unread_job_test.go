@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
@@ -981,4 +982,148 @@ func TestALandingThatCannotBeReadIsNotSettled(t *testing.T) {
 			t.Fatalf("unsettled=%v err=%v", unsettled, err)
 		}
 	})
+}
+
+// DamagedError wraps db.ErrDamaged and carries the readable part of the job so
+// ReadableTask can project identity and state without guessing damaged fields.
+func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
+	database := testdbfixture.Open(t, "damaged_job_readable_task.db")
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	q := NewSQLServices(database, 4).Queue
+	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "work", Brief: "Work",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}' WHERE id = ?`, id)
+	testutil.FailErr(t, "damage scope mode", err)
+
+	task, found, readErr := q.ReadTask(t.Context(), id)
+	if !db.IsDamaged(readErr) {
+		t.Fatalf("ReadTask err = %v, want db.ErrDamaged", readErr)
+	}
+	var damagedErr *jobstate.DamagedError
+	if !errors.As(readErr, &damagedErr) {
+		t.Fatalf("ReadTask err = %T (%v), want *jobstate.DamagedError", readErr, readErr)
+	}
+	if task != nil || found {
+		t.Fatalf("ReadTask returned task=%v found=%v alongside error", task, found)
+	}
+	readable, isDamaged, err := jobstate.ReadableTask(task, readErr)
+	if err != nil || !isDamaged || readable == nil {
+		t.Fatalf("ReadableTask = (%v, %v, %v), want (non-nil, true, nil)", readable, isDamaged, err)
+	}
+	if readable.ID != id || readable.ParentSessionID != "parent-1" || readable.Status != api.WorkerStatusPending || readable.Scope != nil {
+		t.Fatalf("readable task = %+v", readable)
+	}
+	otherErr := errors.New("database locked")
+	if got, gotDamaged, gotErr := jobstate.ReadableTask(nil, otherErr); got != nil || gotDamaged || !errors.Is(gotErr, otherErr) {
+		t.Fatalf("ReadableTask(non-damage) = (%v, %v, %v), want (nil, false, %v)", got, gotDamaged, gotErr, otherErr)
+	}
+}
+
+// When producer A's scope, result, or merge status cannot be read, dependent B
+// stays readable and listable with A marked unreadable, and both the SQL claim
+// query and the jobstate reader refuse to start B until A is repaired.
+func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		damageSQL string
+		repairSQL string
+	}{
+		{
+			name:      "scope_invalid_json",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '{not-json' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = ?`,
+		},
+		{
+			name:      "scope_unknown_mode",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = ?`,
+		},
+		{
+			name:      "result_invalid_json",
+			damageSQL: `UPDATE worker_jobs SET result_json = '{not-json' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET result_json = '{"status":"complete","summary":"repaired"}' WHERE id = ?`,
+		},
+		{
+			name:      "merge_status_invalid",
+			damageSQL: `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET merge_status = NULL WHERE id = ?`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testdbfixture.Open(t, "dep_unreadable_"+tc.name+".db")
+			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+			q := NewSQLServices(database, 4).Queue
+
+			producerID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: "produce", Brief: "Produce",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue producer", err)
+			claimedA, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim producer", err)
+			won, err := q.Complete(t.Context(), claimedA, api.WorkerResult{Status: "complete", Summary: "done"})
+			if err != nil || !won {
+				t.Fatalf("complete producer: won=%v err=%v", won, err)
+			}
+
+			depID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: "consume", Brief: "Consume",
+				ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producerID},
+			})
+			testutil.FailErr(t, "enqueue dependent", err)
+
+			tx, err := database.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin damage", err)
+			_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
+			testutil.FailErr(t, "disable checks", err)
+			_, err = tx.ExecContext(t.Context(), tc.damageSQL, producerID)
+			testutil.FailErr(t, "damage producer", err)
+			_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
+			testutil.FailErr(t, "re-enable checks", err)
+			testutil.FailErr(t, "commit damage", tx.Commit())
+
+			// B stays readable and listable with A marked unreadable.
+			depTask, found, err := q.ReadTask(t.Context(), depID)
+			testutil.FailErr(t, "ReadTask(B) while A damaged", err)
+			if !found || depTask == nil {
+				t.Fatal("dependent B not found")
+			}
+			if len(depTask.Dependencies) != 1 || depTask.Dependencies[0].WorkerID != producerID || depTask.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+				t.Fatalf("B.Dependencies = %+v, want [{WorkerID:%s State:unreadable}]", depTask.Dependencies, producerID)
+			}
+			listed, err := q.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent-1", api.WorkerStatusPending)
+			testutil.FailErr(t, "ListBySession(pending) while A damaged", err)
+			if len(listed) != 1 || listed[0].ID != depID {
+				t.Fatalf("ListBySession(pending) = %+v, want [%s]", listed, depID)
+			}
+
+			// Reader and SQL claim query agree: B cannot start while A is unreadable.
+			if ready, reason := jobstate.PrerequisitesReady(depTask); ready || !strings.Contains(reason, producerID) || !strings.Contains(reason, string(api.WorkerDependencyStateUnreadable)) {
+				t.Fatalf("PrerequisitesReady(B) = (%v, %q), want (false, reason naming %s and unreadable)", ready, reason, producerID)
+			}
+			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
+				t.Fatalf("ClaimNext while A damaged = (%+v, %v), want ErrNoPendingJobs", got, err)
+			}
+
+			// After repairing A, reader and query agree B can start, and ClaimNext starts B.
+			_, err = database.ExecContext(t.Context(), tc.repairSQL, producerID)
+			testutil.FailErr(t, "repair producer", err)
+			depTask, _, err = q.ReadTask(t.Context(), depID)
+			testutil.FailErr(t, "ReadTask(B) after A repaired", err)
+			if ready, reason := jobstate.PrerequisitesReady(depTask); !ready {
+				t.Fatalf("PrerequisitesReady(B) after repair = (false, %q), want (true, \"\")", reason)
+			}
+			claimedB, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "ClaimNext(B) after A repaired", err)
+			if claimedB == nil || claimedB.ID != depID {
+				t.Fatalf("claimed = %+v, want %s", claimedB, depID)
+			}
+		})
+	}
 }
