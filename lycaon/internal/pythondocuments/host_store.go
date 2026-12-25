@@ -30,10 +30,17 @@ var ErrMutationDoorUnavailable = errors.New("host mutation door not configured")
 type EditorDraft struct {
 	DocumentID string
 	Revision   int64
+	Size       int64
 	Bytes      []byte
 	BaseSHA256 string
 	Dirty      bool
 	Absent     bool
+}
+
+// EditorDraftStatter is optionally implemented by EditorBridge values that can
+// report an open document's size and revision metadata without copying its text.
+type EditorDraftStatter interface {
+	StatDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 }
 
 func (d EditorDraft) identity() string { return fmt.Sprintf("doc=%s|rev=%d", d.DocumentID, d.Revision) }
@@ -202,14 +209,27 @@ func (s *HostDocumentStore) lookAt(ctx context.Context, target pythonruntime.Can
 	}
 
 	if s.editor != nil && rel != "" {
-		draft, ok, err := s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+		var (
+			draft EditorDraft
+			ok    bool
+			err   error
+		)
+		if !read {
+			if statter, canStat := s.editor.(EditorDraftStatter); canStat {
+				draft, ok, err = statter.StatDraft(ctx, target.RootID, target.Branch, rel)
+			} else {
+				draft, ok, err = s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+			}
+		} else {
+			draft, ok, err = s.editor.CaptureDraft(ctx, target.RootID, target.Branch, rel)
+		}
 		if err != nil {
 			// Never silently fall back to saved disk bytes when editor capture
 			// fails; doing so could select a stale or wrong revision.
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
 		if ok {
-			return snapshotFromEditorDraft(target, draft, linfo, lstatErr), pythonruntime.ErrnoSuccess
+			return snapshotFromEditorDraft(target, draft, linfo, lstatErr, read), pythonruntime.ErrnoSuccess
 		}
 	}
 
@@ -269,10 +289,14 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 	return dev, ino, backingID, atime
 }
 
-func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error) DocumentSnapshot {
+func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error, read bool) DocumentSnapshot {
 	diskSHA := draft.BaseSHA256
-	if diskSHA == "" {
+	if read && diskSHA == "" {
 		diskSHA = SHA256Hex(draft.Bytes)
+	}
+	size := draft.Size
+	if size == 0 {
+		size = int64(len(draft.Bytes))
 	}
 	resolved := target
 	resolved.DocumentID = draft.DocumentID
@@ -297,11 +321,15 @@ func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorD
 		rev.ModTimeUnixNano = linfo.ModTime().UnixNano()
 		rev.HasModTime = true
 	}
+	var text *Text
+	if read {
+		text = memoryText(bytes.Clone(draft.Bytes))
+	}
 	return DocumentSnapshot{
 		Target:     resolved,
 		Revision:   rev,
-		Size:       int64(len(draft.Bytes)),
-		Text:       memoryText(bytes.Clone(draft.Bytes)),
+		Size:       size,
+		Text:       text,
 		Mode:       mode,
 		AccessTime: atime,
 		ModTime:    mtime,

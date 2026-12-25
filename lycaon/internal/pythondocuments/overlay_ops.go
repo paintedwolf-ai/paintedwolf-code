@@ -216,14 +216,17 @@ func newNodeFromSnapshot(snap DocumentSnapshot, kind nodeKind, fallbackTime time
 	}
 }
 
-func markKeyUnlinked(readObjects, overlay map[CanonicalKey]*overlayNode, k CanonicalKey) {
-	if ro, ok := readObjects[k]; ok {
+func (a *OverlayAdapter) markKeyUnlinkedLocked(k CanonicalKey) {
+	if ro, ok := a.readObjects[k]; ok {
 		ro.mu.Lock()
 		ro.unlinked = true
+		oldText := ro.text
+		ro.text = nil
 		ro.mu.Unlock()
-		delete(readObjects, k)
+		delete(a.readObjects, k)
+		a.releaseTextLocked(oldText)
 	}
-	if existing, ok := overlay[k]; ok && existing.kind != nodeTombstone {
+	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
 		existing.mu.Lock()
 		existing.unlinked = true
 		existing.mu.Unlock()
@@ -266,15 +269,15 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
 				existing.openReadHandles++
 				_ = snap.Text.Close()
-				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: existing.text}, pythonruntime.ErrnoSuccess
+				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: existing.text.Retain()}, pythonruntime.ErrnoSuccess
 			}
-		}
-		roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, a.keepTextLocked(snap.Text))
-		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
+			roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, a.keepTextLocked(snap.Text))
 			roNode.openReadHandles = 1
 			a.readObjects[k] = roNode
+			return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: roNode.text.Retain()}, pythonruntime.ErrnoSuccess
 		}
-		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: roNode.text}, pythonruntime.ErrnoSuccess
+		roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, nil)
+		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readText: a.keepTextLocked(snap.Text)}, pythonruntime.ErrnoSuccess
 	}
 	text := snap.Text
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
@@ -287,6 +290,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
 			delete(a.readObjects, k)
 			existing.mu.Lock()
+			oldText := existing.text
 			existing.data, existing.text = nil, text
 			existing.modTime = a.now().UTC()
 			existing.contentModified = existing.contentModified || req.Flags&pythonruntime.OpenTruncate != 0
@@ -294,6 +298,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			existing.parentOpID = parentOpID
 			existing.writeOriginFrame = req.OriginFrame
 			existing.mu.Unlock()
+			a.releaseTextLocked(oldText)
 			node = existing
 		}
 	}
@@ -518,7 +523,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	markKeyUnlinked(a.readObjects, a.overlay, k)
+	a.markKeyUnlinkedLocked(k)
 	if a.existedInHostLocked(ctx, target) {
 		a.pinHostRevisionLocked(ctx, target)
 		if errno := a.dropTextLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
@@ -573,7 +578,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	markKeyUnlinked(a.readObjects, a.overlay, k)
+	a.markKeyUnlinkedLocked(k)
 	if a.existedInHostLocked(ctx, target) {
 		a.pinHostRevisionLocked(ctx, target)
 		a.overlay[k] = &overlayNode{
@@ -696,8 +701,11 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	if roDst, hasRO := a.readObjects[newKey]; hasRO {
 		roDst.mu.Lock()
 		roDst.unlinked = true
+		oldText := roDst.text
+		roDst.text = nil
 		roDst.mu.Unlock()
 		delete(a.readObjects, newKey)
+		a.releaseTextLocked(oldText)
 	}
 	if !oldNode.createdInOverlay && oldNode.originTarget == nil {
 		orig := oldTarget

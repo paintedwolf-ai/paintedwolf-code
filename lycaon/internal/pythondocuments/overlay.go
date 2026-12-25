@@ -65,7 +65,9 @@ func (n *overlayNode) load() pythonruntime.Errno {
 	if err != nil {
 		return pythonruntime.ErrnoEIO
 	}
+	old := n.text
 	n.data, n.text = data, nil
+	_ = old.Release()
 	return pythonruntime.ErrnoSuccess
 }
 
@@ -205,6 +207,16 @@ func (a *OverlayAdapter) keepTextLocked(text *Text) *Text {
 func (a *OverlayAdapter) closeTextLocked(text *Text) {
 	delete(a.texts, text)
 	_ = text.Close()
+}
+
+func (a *OverlayAdapter) releaseTextLocked(text *Text) {
+	if text == nil {
+		return
+	}
+	_ = text.Release()
+	if text.Released() {
+		delete(a.texts, text)
+	}
 }
 
 // Close gives up the files that the program still reads.

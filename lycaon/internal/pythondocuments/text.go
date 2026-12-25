@@ -24,17 +24,18 @@ type Text struct {
 	blocks [][sha256.Size]byte // nil when block is the whole text
 
 	mu    sync.Mutex
+	refs  int
 	file  *os.File
 	at    int64 // which block is loaded
 	block []byte
 }
 
 // memoryText returns a text that is not in a file. It keeps data.
-func memoryText(data []byte) *Text { return &Text{size: int64(len(data)), block: data} }
+func memoryText(data []byte) *Text { return &Text{size: int64(len(data)), refs: 1, block: data} }
 
 // readFileText reads f once and returns its text and SHA-256. It takes f over.
 func readFileText(f *os.File) (*Text, string, error) {
-	t := &Text{file: f}
+	t := &Text{refs: 1, file: f}
 	whole, block := sha256.New(), make([]byte, 0, textBlockBytes)
 	for {
 		n, err := io.ReadFull(f, block[:textBlockBytes])
@@ -116,13 +117,55 @@ func (t *Text) Bytes() ([]byte, error) {
 	return data, nil
 }
 
-// Close gives up the file.
+// Retain records another active user of the text.
+func (t *Text) Retain() *Text {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.refs > 0 {
+		t.refs++
+	}
+	return t
+}
+
+// Release drops one active user and closes the file when the last user leaves.
+func (t *Text) Release() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.refs > 0 {
+		t.refs--
+	}
+	if t.refs > 0 || t.file == nil {
+		return nil
+	}
+	err := t.file.Close()
+	t.file = nil
+	return err
+}
+
+// Released reports whether all users of the text have released it.
+func (t *Text) Released() bool {
+	if t == nil {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refs <= 0
+}
+
+// Close gives up the file unconditionally.
 func (t *Text) Close() error {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.refs = 0
 	if t.file == nil {
 		return nil
 	}

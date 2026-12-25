@@ -296,15 +296,25 @@ type unloadedGuestFile struct {
 	truncs   int
 }
 
-func (f *unloadedGuestFile) Unloaded() int64 { return f.unloaded }
-
-func (f *unloadedGuestFile) Write(p []byte) (int, Errno) {
+func (f *unloadedGuestFile) WriteMetered(p []byte, reserve func(int64) bool) (int, Errno) {
+	delta := int64(len(p)) + f.unloaded
+	if reserve != nil && delta > 0 && !reserve(delta) {
+		return 0, ErrnoEACCES
+	}
 	f.writes++
 	f.unloaded = 0
 	return f.memGuestFile.Write(p)
 }
 
-func (f *unloadedGuestFile) Truncate(size int64) Errno {
+func (f *unloadedGuestFile) TruncateMetered(size int64, reserve func(int64) bool) Errno {
+	var growth int64
+	if size > int64(len(f.data)) {
+		growth = size - int64(len(f.data))
+	}
+	delta := f.unloaded + growth
+	if reserve != nil && delta > 0 && !reserve(delta) {
+		return ErrnoEACCES
+	}
 	f.truncs++
 	f.unloaded = 0
 	return f.memGuestFile.Truncate(size)

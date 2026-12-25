@@ -242,11 +242,12 @@ type TimestampGuestFile interface {
 	Utimens(atim, mtim int64) Errno
 }
 
-// UnloadedGuestFile is optionally implemented by GuestFile handles whose text
-// stays outside memory until the program changes it.
-type UnloadedGuestFile interface {
-	// Unloaded is how many bytes the next write brings into memory.
-	Unloaded() int64
+// MeteredGuestFile is optionally implemented by GuestFile handles that compute
+// exact staged memory growth (including loading unloaded text and sparse gaps)
+// and reserve it through reserve before allocating.
+type MeteredGuestFile interface {
+	WriteMetered(p []byte, reserve func(int64) bool) (int, Errno)
+	TruncateMetered(size int64, reserve func(int64) bool) Errno
 }
 
 // WorkspaceAdapter mediates all guest filesystem operations.

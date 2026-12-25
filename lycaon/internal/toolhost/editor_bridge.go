@@ -60,6 +60,27 @@ func newEditorDocumentsBridge(ctx context.Context, tc tools.ToolContext, roots [
 	}
 }
 
+func (b *editorDocumentsBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	if b == nil || b.docs == nil {
+		return pythondocuments.EditorDraft{}, false, nil
+	}
+	doc, ok, err := b.docs.OpenDocument(ctx, b.projectID, sourcebranch.ID(branch), rootID, relPath)
+	if err != nil {
+		return pythondocuments.EditorDraft{}, false, err
+	}
+	if !ok {
+		return pythondocuments.EditorDraft{}, false, nil
+	}
+	return pythondocuments.EditorDraft{
+		DocumentID: doc.ID,
+		Revision:   doc.Revision,
+		Size:       int64(len(doc.Text)),
+		BaseSHA256: doc.BaseSHA256,
+		Dirty:      doc.Dirty,
+		Absent:     doc.Absent,
+	}, true, nil
+}
+
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	if b == nil || b.docs == nil {
 		return pythondocuments.EditorDraft{}, false, nil

@@ -19,11 +19,13 @@ import (
 )
 
 type testEditorBridge struct {
-	mu         sync.Mutex
-	rootDir    string
-	drafts     map[string]EditorDraft
-	captureErr error
-	revSeq     int64
+	mu           sync.Mutex
+	rootDir      string
+	drafts       map[string]EditorDraft
+	captureErr   error
+	revSeq       int64
+	captureCalls int
+	statCalls    int
 }
 
 func newTestEditorBridge(rootDir string) *testEditorBridge {
@@ -47,9 +49,31 @@ func (b *testEditorBridge) setDraft(rel string, data []byte) EditorDraft {
 	return d
 }
 
+func (b *testEditorBridge) StatDraft(_ context.Context, _, _, rel string) (EditorDraft, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.statCalls++
+	if b.captureErr != nil {
+		return EditorDraft{}, false, b.captureErr
+	}
+	d, ok := b.drafts[rel]
+	if !ok {
+		return EditorDraft{}, false, nil
+	}
+	return EditorDraft{
+		DocumentID: d.DocumentID,
+		Revision:   d.Revision,
+		Size:       int64(len(d.Bytes)),
+		BaseSHA256: d.BaseSHA256,
+		Dirty:      d.Dirty,
+		Absent:     d.Absent,
+	}, true, nil
+}
+
 func (b *testEditorBridge) CaptureDraft(_ context.Context, _, _, rel string) (EditorDraft, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.captureCalls++
 	if b.captureErr != nil {
 		return EditorDraft{}, false, b.captureErr
 	}
@@ -592,5 +616,31 @@ func TestHostDocumentStoreMapsPathKindErrorsByErrno(t *testing.T) {
 		if _, errno := withEditor.ReadDocument(t.Context(), target("file.txt")); errno != tc.want {
 			t.Fatalf("editor capture error %v: errno %v, want %v", tc.err, errno, tc.want)
 		}
+	}
+}
+
+func TestStatDocumentEditorOpenDoesNotCopyText(t *testing.T) {
+	root := t.TempDir()
+	editor := newTestEditorBridge(root)
+	payload := []byte("open draft payload in editor\n")
+	editor.setDraft("notes.md", payload)
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "workspace", Dir: root}}, editor, nil)
+
+	snap, errno := store.StatDocument(t.Context(), pythonruntime.CanonicalTarget{
+		Namespace: pythonruntime.NamespaceWorkspace,
+		RootID:    "workspace",
+		RelPath:   "notes.md",
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("StatDocument: %v", errno)
+	}
+	if snap.Size != int64(len(payload)) {
+		t.Fatalf("Size = %d, want %d", snap.Size, len(payload))
+	}
+	if snap.Text != nil {
+		t.Fatalf("expected StatDocument on editor-open file to leave Text nil, got %+v", snap.Text)
+	}
+	if editor.statCalls != 1 || editor.captureCalls != 0 {
+		t.Fatalf("expected StatDraft=1 CaptureDraft=0, got stat=%d capture=%d", editor.statCalls, editor.captureCalls)
 	}
 }

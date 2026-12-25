@@ -140,6 +140,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		// Editor-only file with neither a backing entry nor a pending create
 		// cannot receive durable file times.
 		if snap.Revision.UnsavedDraft && snap.Revision.Absent {
+			_ = snap.Text.Close()
 			return pythonruntime.ErrnoEINVAL
 		}
 		kind := nodeFile

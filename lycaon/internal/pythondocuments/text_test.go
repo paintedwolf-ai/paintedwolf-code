@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 // Whatever happens to a file while it is read, its reader gets the text that was
@@ -177,11 +180,14 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 		t.Fatalf("move: %v", errno)
 	}
 	changed := open("changed", pythonruntime.OpenRead|pythonruntime.OpenWrite)
-	if unloaded := changed.(pythonruntime.UnloadedGuestFile).Unloaded(); unloaded != size {
-		t.Fatalf("a write would load %d bytes, want %d", unloaded, size)
+	var charged int64
+	n, errno := changed.(pythonruntime.MeteredGuestFile).WriteMetered([]byte("x"), func(d int64) bool { charged += d; return true })
+	if n != 1 || errno != pythonruntime.ErrnoSuccess || charged != size {
+		t.Fatalf("write %d, %v, charged=%d want %d", n, errno, charged, size)
 	}
-	if n, errno := changed.Write([]byte("x")); n != 1 || errno != pythonruntime.ErrnoSuccess || changed.(pythonruntime.UnloadedGuestFile).Unloaded() != 0 {
-		t.Fatalf("write %d, %v", n, errno)
+	charged = 0
+	if n, errno = changed.(pythonruntime.MeteredGuestFile).WriteMetered([]byte("y"), func(d int64) bool { charged += d; return true }); n != 1 || errno != pythonruntime.ErrnoSuccess || charged != 0 {
+		t.Fatalf("second in-place write %d, %v, charged=%d want 0", n, errno, charged)
 	}
 	for _, change := range overlay.SnapshotMutations() {
 		if want := map[string]int{"target": 0, "changed": size}[change.Target.RelPath]; len(change.Data) != want {
@@ -196,5 +202,188 @@ func TestProgramGivesUpTheFilesItRead(t *testing.T) {
 		if _, err := text.Bytes(); !errors.Is(err, os.ErrClosed) {
 			t.Fatalf("snapshot %d remained open after Close: %v", i, err)
 		}
+	}
+}
+
+// Growth through Truncate, Seek+Write, and Pwrite is reserved through the
+// metered bridge before allocation, including sparse gaps and near-MaxInt64.
+func TestMeteredBridgeFileGrowthLimits(t *testing.T) {
+	const limit int64 = 4096
+	for _, tc := range []struct {
+		name      string
+		op        func(experimentalsys.File) experimentalsys.Errno
+		wantErrno experimentalsys.Errno
+		wantStage int64
+	}{
+		{
+			name:      "truncate_under_limit",
+			op:        func(f experimentalsys.File) experimentalsys.Errno { return f.Truncate(limit) },
+			wantErrno: 0, wantStage: limit,
+		},
+		{
+			name:      "truncate_over_limit",
+			op:        func(f experimentalsys.File) experimentalsys.Errno { return f.Truncate(limit + 1) },
+			wantErrno: experimentalsys.EACCES, wantStage: 0,
+		},
+		{
+			name:      "truncate_near_max_int64",
+			op:        func(f experimentalsys.File) experimentalsys.Errno { return f.Truncate(math.MaxInt64 - 1) },
+			wantErrno: experimentalsys.EACCES, wantStage: 0,
+		},
+		{
+			name: "seek_write_under_limit",
+			op: func(f experimentalsys.File) experimentalsys.Errno {
+				if _, e := f.Seek(limit-4, io.SeekStart); e != 0 {
+					return e
+				}
+				_, e := f.Write([]byte("abcd"))
+				return e
+			},
+			wantErrno: 0, wantStage: limit,
+		},
+		{
+			name: "seek_write_over_limit",
+			op: func(f experimentalsys.File) experimentalsys.Errno {
+				if _, e := f.Seek(limit-3, io.SeekStart); e != 0 {
+					return e
+				}
+				_, e := f.Write([]byte("abcd"))
+				return e
+			},
+			wantErrno: experimentalsys.EACCES, wantStage: 0,
+		},
+		{
+			name: "seek_write_near_max_int64",
+			op: func(f experimentalsys.File) experimentalsys.Errno {
+				if _, e := f.Seek(math.MaxInt64-2, io.SeekStart); e != 0 {
+					return e
+				}
+				_, e := f.Write([]byte("abcd"))
+				return e
+			},
+			wantErrno: experimentalsys.EACCES, wantStage: 0,
+		},
+		{
+			name: "pwrite_under_limit",
+			op: func(f experimentalsys.File) experimentalsys.Errno {
+				_, e := f.Pwrite([]byte("xy"), limit-2)
+				return e
+			},
+			wantErrno: 0, wantStage: limit,
+		},
+		{
+			name: "pwrite_over_limit",
+			op: func(f experimentalsys.File) experimentalsys.Errno {
+				_, e := f.Pwrite([]byte("xy"), limit-1)
+				return e
+			},
+			wantErrno: experimentalsys.EACCES, wantStage: 0,
+		},
+		{
+			name: "pwrite_near_max_int64",
+			op: func(f experimentalsys.File) experimentalsys.Errno {
+				_, e := f.Pwrite([]byte("xy"), math.MaxInt64-1)
+				return e
+			},
+			wantErrno: experimentalsys.EACCES, wantStage: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			latch := pythonruntime.NewStopLatch(cancel)
+			meter := pythonruntime.NewWorkMeter(0, 100, limit, latch)
+			store := NewMemoryDocumentStore()
+			overlay := NewOverlayAdapter(OverlayConfig{
+				ExecutionID: "exec-growth-" + tc.name,
+				Store:       store,
+				Roots:       []RootSpec{{ID: "r1", Label: "app", GuestPath: "/app", Default: true}},
+			})
+			defer overlay.Close()
+			wfs := pythonruntime.NewWorkspaceSysFS(pythonruntime.WorkspaceSysFSConfig{
+				Context:     ctx,
+				ExecutionID: "exec-growth-" + tc.name,
+				Adapter:     overlay,
+				Latch:       latch,
+				Meter:       meter,
+			})
+			sf, errno := wfs.OpenFile("/app/grow.bin", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o644)
+			if errno != 0 {
+				t.Fatalf("OpenFile: %v", errno)
+			}
+			defer func() { _ = sf.Close() }()
+			got := tc.op(sf)
+			if got != tc.wantErrno {
+				t.Fatalf("errno = %v, want %v", got, tc.wantErrno)
+			}
+			if meter.StagedBytes() != tc.wantStage {
+				t.Fatalf("StagedBytes = %d, want %d", meter.StagedBytes(), tc.wantStage)
+			}
+			if tc.wantErrno == experimentalsys.EACCES && tc.name != "seek_write_near_max_int64" && tc.name != "pwrite_near_max_int64" {
+				if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+					t.Fatalf("expected PythonWorkLimitExceeded latch, got stopped=%t stop=%+v", latch.Stopped(), latch.Stop())
+				}
+			}
+		})
+	}
+}
+
+// Repeatedly opening a >1 MiB file, unlinking/renaming/replacing it, and
+// closing the reader releases its descriptor immediately each time.
+func TestRemovedRenamedReplacedReaderReleasesDescriptor(t *testing.T) {
+	const size = textBlockBytes + 1
+	for _, action := range []string{"unlink", "rename", "replace"} {
+		t.Run(action, func(t *testing.T) {
+			dir := t.TempDir()
+			store := &recordedTextStore{HostDocumentStore: NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)}
+			overlay := NewOverlayAdapter(OverlayConfig{
+				ExecutionID: "exec-fd-" + action,
+				Store:       store,
+				Roots:       []RootSpec{{ID: "r", Label: "r", GuestPath: "/work", Default: true}},
+			})
+			defer overlay.Close()
+			for i := range 32 {
+				name := fmt.Sprintf("f-%d.bin", i)
+				testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, name), make([]byte, size), 0o600))
+				reader, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{Path: "/work/" + name, Flags: pythonruntime.OpenRead})
+				if errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("iter %d open read: %v", i, errno)
+				}
+				switch action {
+				case "unlink":
+					if errno := overlay.Unlink(t.Context(), "/work/"+name); errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("iter %d unlink: %v", i, errno)
+					}
+				case "rename":
+					src := fmt.Sprintf("src-%d.bin", i)
+					testutil.FailErr(t, "write src", os.WriteFile(filepath.Join(dir, src), []byte("small"), 0o600))
+					if errno := overlay.Rename(t.Context(), "/work/"+src, "/work/"+name); errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("iter %d rename over open reader: %v", i, errno)
+					}
+				case "replace":
+					w, errno := overlay.Open(t.Context(), pythonruntime.OpenRequest{
+						Path:  "/work/" + name,
+						Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate,
+					})
+					if errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("iter %d open write: %v", i, errno)
+					}
+					_ = w.Close()
+				}
+				// Reader can still read its pinned bytes before closing.
+				buf := make([]byte, 1)
+				if n, errno := reader.Read(buf); n != 1 || errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("iter %d read after %s: n=%d errno=%v", i, action, n, errno)
+				}
+				_ = reader.Close()
+				if len(overlay.texts) != 0 {
+					t.Fatalf("iter %d after %s+Close: %d texts still open", i, action, len(overlay.texts))
+				}
+				last := store.texts[len(store.texts)-1]
+				if _, err := last.Bytes(); !errors.Is(err, os.ErrClosed) {
+					t.Fatalf("iter %d after %s+Close: Text file still open (%v)", i, action, err)
+				}
+			}
+		})
 	}
 }
