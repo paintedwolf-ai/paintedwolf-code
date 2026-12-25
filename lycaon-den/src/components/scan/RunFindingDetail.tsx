@@ -15,6 +15,7 @@ import { DetailPane } from "../list/DetailPane.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { FindingDataflow } from "./FindingDataflow.tsx";
+import { FindingUnreadNote } from "./FindingUnreadNote.tsx";
 
 type Props = {
   finding: SecurityFinding;
@@ -100,6 +101,7 @@ export function RunFindingDetail(props: Props) {
           <dd>{guidance()?.fix}</dd>
         </Show>
       </dl>
+      <FindingUnreadNote unread={props.finding.unread} />
       <Show keyed when={props.finding.dataflow}>
         {(flow) => <FindingDataflow flow={flow} repoRoot={props.repoRoot} />}
       </Show>

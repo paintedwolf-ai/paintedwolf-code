@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,6 +44,28 @@ func TestDiffSourceGenerationsDerivesExactUpsertsAndDeletions(t *testing.T) {
 	}
 	if got := generation.DeletedPaths; len(got) != 1 || got[0] != "deleted.go" {
 		t.Fatalf("deletions = %#v", got)
+	}
+}
+
+func TestDiffSourceGenerationsDeletesOnlyWhatWasLookedFor(t *testing.T) {
+	store := NewSQLStore(testdbfixture.Open(t, "store.DB()"))
+	snapshots := testSnapshots(t, store)
+	root := t.TempDir()
+	writeScanSource(t, root, "dir/missing.go", "old")
+	previous, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "publish previous", err)
+	testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "dir", "missing.go")))
+	current, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "publish current", err)
+	for reason, deleted := range map[sandbox.BoundaryReason]bool{
+		sandbox.BoundaryUnreadable: false, sandbox.BoundaryDirectoryCap: false, sandbox.BoundaryScope: true,
+	} {
+		current.Boundaries = []sourcesnapshot.Boundary{{RootPath: current.Roots[0].Path, Path: "dir", Reason: reason}}
+		generation, err := DiffSourceGenerations(t.Context(), snapshots, previous, current)
+		testutil.FailErr(t, "diff generations", err)
+		if (len(generation.DeletedPaths) == 1) != deleted {
+			t.Fatalf("deletions behind a %s boundary = %v, want deleted %t", reason, generation.DeletedPaths, deleted)
+		}
 	}
 }
 

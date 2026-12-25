@@ -79,9 +79,13 @@ func (s *FindingStore) RecordFindingEvents(ctx context.Context, scan *api.CodeSc
 
 // Current presence survives repeated snapshots and includes ignored findings.
 func (s *FindingStore) OpenFindings(ctx context.Context, canonicalPath, scannerID string) (map[string]api.SecurityFinding, error) {
+	return presentFindings(ctx, s.tx.queries, canonicalPath, scannerID)
+}
+
+func presentFindings(ctx context.Context, q *db.Queries, canonicalPath, scannerID string) (map[string]api.SecurityFinding, error) {
 	out := make(map[string]api.SecurityFinding)
 	for offset := int64(0); ; offset += MaxLedgerPageSize {
-		rows, err := s.tx.queries.ListPresentScanFindings(ctx, db.ListPresentScanFindingsParams{
+		rows, err := q.ListPresentScanFindings(ctx, db.ListPresentScanFindingsParams{
 			CanonicalPath: canonicalPath, ScannerID: scannerID, PageLimit: MaxLedgerPageSize, PageOffset: offset,
 		})
 		if err != nil {

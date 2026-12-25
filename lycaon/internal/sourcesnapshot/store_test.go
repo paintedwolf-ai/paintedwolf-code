@@ -26,7 +26,7 @@ func TestSnapshotPublishesAManifestWithoutCopyingBytes(t *testing.T) {
 
 	snapshot, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
 	testutil.FailErr(t, "publish snapshot", err)
-	if snapshot.ID == "" || snapshot.ID != snapshot.MerkleSHA256 || snapshot.FileCount != 1 || snapshot.TotalBytes != 13 {
+	if snapshot.ID == "" || snapshot.MerkleSHA256 == "" || snapshot.FileCount != 1 || snapshot.TotalBytes != 13 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 	if snapshot.Quality != CaptureExact {

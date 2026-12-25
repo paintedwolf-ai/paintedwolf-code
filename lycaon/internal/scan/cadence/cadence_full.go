@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -66,27 +67,61 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, sc
 	if err != nil {
 		return "", err
 	}
-	if open := newestUnfinishedPass(passes); open != nil {
-		if !passStarting(*open, series) {
-			widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
-			if err != nil {
-				return "", err
-			}
-			if widened {
-				return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
-			}
-		}
+	open := newestUnfinishedPass(passes)
+	if open != nil && passStarting(*open, series) {
 		if open.Covers(members) {
 			return open.ID, nil
 		}
+		open = nil
 	}
-	id := uuid.NewString()
-	if err := f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
-		ID: id, CanonicalPath: canonical, Scanners: members, Trigger: trigger, RequestedAt: nowUTC(f.c),
-	}); err != nil {
+	id, err := f.waitingPassLocked(ctx, canonical, open, members, trigger)
+	if err != nil {
 		return "", err
 	}
 	return id, f.oweLocked(ctx, series, members, id, trigger)
+}
+
+// waitingPassLocked adds members to the pass that has not started, or records one.
+func (f fullPassAdmission) waitingPassLocked(ctx context.Context, canonical string, waiting *scanbase.FullPass, members []string, trigger api.ScanTrigger) (string, error) {
+	if waiting != nil {
+		widened, err := f.c.fullPasses.WidenFullPass(ctx, waiting.ID, unionSorted(waiting.ScannerIDs(), members))
+		if err != nil {
+			return "", err
+		}
+		if widened {
+			return waiting.ID, nil
+		}
+	}
+	id := uuid.NewString()
+	return id, f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: id, CanonicalPath: canonical, Scanners: members, Trigger: trigger, RequestedAt: nowUTC(f.c),
+	})
+}
+
+// oweAgainLocked makes a scanner whose full scan was interrupted owe it to the
+// next pass, for the same requesters. Its own pass reads the generation it
+// started with.
+func (f fullPassAdmission) oweAgainLocked(ctx context.Context, row *scanbase.SeriesRow, interrupted scanbase.FullPass) error {
+	series, err := f.c.series.ListSeriesForPath(ctx, row.CanonicalPath)
+	if err != nil {
+		return err
+	}
+	passes, err := f.c.fullPasses.FullPassesForPath(ctx, row.CanonicalPath)
+	if err != nil {
+		return err
+	}
+	open := newestUnfinishedPass(passes)
+	if open != nil && (open.ID == interrupted.ID || passStarting(*open, series)) {
+		open = nil
+	}
+	id, err := f.waitingPassLocked(ctx, row.CanonicalPath, open, []string{row.ScannerID}, interrupted.Trigger)
+	if err != nil {
+		return err
+	}
+	if err := f.c.fullPasses.CopyFullPassRequesters(ctx, interrupted.ID, id); err != nil {
+		return err
+	}
+	return seriesPlanner(f).requestFullLocked(ctx, row, id, interrupted.Trigger)
 }
 
 // members validates named scanners or selects all runnable scanners when unnamed.
@@ -100,21 +135,36 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		for _, id := range named {
 			row, selected := bySeries[id]
 			if !selected {
+				var unread *scancatalog.UnreadSelectionError
+				if _, err := f.resolveExecution(ctx, canonical, scanbase.SeriesRow{ScannerID: id}); errors.As(err, &unread) {
+					return nil, unread
+				}
 				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: "not selected for this project"}
 			}
 			if _, err := f.resolveExecution(ctx, canonical, row); err != nil {
+				var unread *scancatalog.UnreadSelectionError
+				if errors.As(err, &unread) {
+					return nil, unread
+				}
 				return nil, &scancatalog.ErrInvalidScanEngineSelection{ScannerID: id, Reason: err.Error()}
 			}
 		}
 		return named, nil
 	}
 	members := make([]string, 0, len(series))
+	var unread *scancatalog.UnreadSelectionError
 	for _, row := range series {
-		if _, err := f.resolveExecution(ctx, canonical, row); err == nil {
+		_, err := f.resolveExecution(ctx, canonical, row)
+		if err == nil {
 			members = append(members, row.ScannerID)
+		} else {
+			errors.As(err, &unread)
 		}
 	}
 	if len(members) == 0 {
+		if unread != nil {
+			return nil, unread
+		}
 		return nil, scanbase.ErrNoScannerAvailable
 	}
 	return scanbase.UniqueSortedStrings(members), nil

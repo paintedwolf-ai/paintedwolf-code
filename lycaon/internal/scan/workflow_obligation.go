@@ -3,11 +3,11 @@ package scan
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,10 +97,11 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		bind.WorkflowRunID = run.ID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 	}
-	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
-	if len(scanners) == 0 {
-		return fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, parsed.Categories)
+	selection, err := RequireSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	if err != nil {
+		return err
 	}
+	scanners := selection.Scanners(LogUnreadSelection(ctx, projectDir))
 	ids := make([]string, 0, len(scanners))
 	for _, meta := range scanners {
 		ids = append(ids, meta.ID)
@@ -203,6 +204,9 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	)
 	for i := range scans {
 		s := &scans[i]
+		if repeatedByLaterPass(*s, passes) {
+			continue
+		}
 		scanIDs = append(scanIDs, s.ID)
 		row := map[string]any{
 			"id": s.ID, "scanner_id": s.ScannerID, "status": s.Status, "findings_count": s.FindingsCount,
@@ -253,13 +257,13 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	}
 	detail := map[string]any{
 		"findings_count": findings,
-		"scans_total":    len(scans),
+		"scans_total":    len(scanIDs),
 		"scans_terminal": terminal,
 		"scan_ids":       scanIDs,
 		"per_scan":       perScan,
 	}
 	switch {
-	case terminal < len(scans) || len(waitingScanners) > 0:
+	case terminal < len(scanIDs) || len(waitingScanners) > 0:
 		out.Status = api.ObligationStatusPending
 		enginesPending = append(enginesPending, waitingScanners...)
 		sort.Strings(enginesPending)
@@ -278,6 +282,23 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	}
 	out.Detail = detail
 	return out, nil
+}
+
+// repeatedByLaterPass reports an interrupted scan whose scanner a later pass of
+// the run scans again. passes is ordered newest first.
+func repeatedByLaterPass(scan api.CodeScan, passes []FullPass) bool {
+	if len(passes) == 0 || !WorkStillOwed(scan) {
+		return false
+	}
+	for _, pass := range passes {
+		if slices.Contains(pass.ScanIDs(), scan.ID) {
+			return false
+		}
+		if pass.Covers([]string{scan.ScannerID}) {
+			return true
+		}
+	}
+	return false
 }
 
 func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Context, workflowRunID string) string {

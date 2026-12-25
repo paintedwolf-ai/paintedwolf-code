@@ -27,20 +27,15 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if err != nil || row == nil {
 		return err
 	}
-	if selected, known := p.seriesSelected(ctx, *row); known && !selected {
-		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
-	} else if !known {
-		slog.WarnContext(ctx, "scanner selection unreadable; keeping cadence series rather than deleting it",
-			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID)
+	if scanbase.SelectedScanners(ctx, p.c.Registry, row.CanonicalPath).State(row.ScannerID) == scanbase.ScannerNotSelected {
+		return p.retireLocked(ctx, *row)
 	}
-	now := nowUTC(p.c)
-	completedAt := now
+	completedAt := nowUTC(p.c)
 	if scan.CompletedAt != nil {
 		completedAt = scan.CompletedAt.UTC()
 	}
 	row.ActiveScanID = ""
 	row.LastCompletedAt = completedAt
-	row.UpdatedAt = now
 
 	if scan.Status == api.CodeScanStatusComplete {
 		row.ConsecutiveFailures = 0
@@ -53,24 +48,24 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 		}
 		if behind && !row.WantsDispatch() {
 			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
-			p.arm(row, now, 0)
 		}
 	}
-	return p.c.series.UpsertSeries(ctx, *row)
+	if scanbase.WorkStillOwed(scan) {
+		return p.oweAgainLocked(ctx, row, scan)
+	}
+	return p.storeLocked(ctx, row)
 }
 
-// An empty registry result can indicate a read failure; unknown selection preserves the series.
-func (p seriesPlanner) seriesSelected(ctx context.Context, row scanbase.SeriesRow) (selected bool, known bool) {
-	scanners := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath)
-	if len(scanners) == 0 {
-		return false, false
+func (p seriesPlanner) oweAgainLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) error {
+	pass, err := p.c.fullPasses.FullPass(ctx, scan.AssessmentID)
+	if err != nil {
+		return err
 	}
-	for _, scanner := range scanners {
-		if scanner.ID == row.ScannerID {
-			return true, true
-		}
+	if pass != nil {
+		return fullPassAdmission(p).oweAgainLocked(ctx, row, *pass)
 	}
-	return false, true
+	// The comparison with the baseline names what the scan would have covered.
+	return p.requestRefreshLocked(ctx, row, cadenceCfg(p.c).RefreshSettle())
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {

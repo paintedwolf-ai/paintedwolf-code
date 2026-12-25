@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceobservation"
 )
@@ -153,10 +154,10 @@ func (i *identifier) lookup(ctx context.Context, rel string) (string, bool) {
 func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, ref fileRef, verify Verify) (Entry, error) {
 	info, err := ref.stat()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fspath.Gone(err) {
 			return Entry{}, errVanished
 		}
-		return Entry{}, err
+		return Entry{}, treeError(ref.Abs, err)
 	}
 	s.deltas.diag.statChecks.Add(1)
 	if !info.Mode().IsRegular() {
@@ -193,10 +194,10 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 			base.reads++
 			info, err = os.Lstat(ref.Abs)
 			if err != nil {
-				if os.IsNotExist(err) {
+				if fspath.Gone(err) {
 					return Entry{}, errVanished
 				}
-				return Entry{}, err
+				return Entry{}, treeError(ref.Abs, err)
 			}
 			if !info.Mode().IsRegular() {
 				return Entry{}, errSkipped
@@ -208,10 +209,10 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 				}, nil
 			}
 			continue
-		case os.IsNotExist(err):
+		case fspath.Gone(err):
 			return Entry{}, errVanished
 		case err != nil:
-			return Entry{}, err
+			return Entry{}, treeError(ref.Abs, err)
 		}
 		base.reads++
 		s.deltas.diag.contentRead.Add(1)

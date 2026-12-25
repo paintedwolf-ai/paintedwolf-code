@@ -55,9 +55,12 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 		wire := last.Wire()
 		out.LastFull = &wire
 	}
+	selected := scanbase.SelectedScanners(ctx, c.Registry, canonical).Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		out.SelectionUnread = cause.Error()
+	})
 	executions := make(map[string]string)
 	baselineID := ""
-	for _, meta := range scanbase.ListSelectedScanners(ctx, c.Registry, canonical) {
+	for _, meta := range selected {
 		state := api.SecurityScannerState{
 			ID: meta.ID, Label: scannerLabel(meta, labels), Categories: append([]api.ScanCategory(nil), meta.Categories...),
 			Available: true, Running: activeScanners[meta.ID],
@@ -90,7 +93,7 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 		if snapshot, err := store.Get(ctx, baselineID); err == nil {
 			out.Baseline = &api.SecurityBaseline{
 				SnapshotID: snapshot.ID, CreatedAt: snapshot.CreatedAt, FileCount: snapshot.FileCount,
-				UnobservedDirectories: len(snapshot.Unobserved()),
+				UnobservedPaths: len(snapshot.Unobserved()),
 			}
 		}
 	}

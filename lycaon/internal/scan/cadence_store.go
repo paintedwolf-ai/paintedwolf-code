@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -141,6 +142,23 @@ func (s *SeriesStore) ListSeriesForPath(ctx context.Context, canonicalPath strin
 	return out, nil
 }
 
+// ScannerIDsForPath names the scanners stored for the project directory.
+func (s *SeriesStore) ScannerIDsForPath(ctx context.Context, projectDir string) ([]string, error) {
+	canonical, err := CanonicalPath(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.ListSeriesForPath(ctx, canonical)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ScannerID)
+	}
+	return ids, nil
+}
+
 func (s *SeriesStore) ListDueSeries(ctx context.Context, now time.Time) ([]SeriesRow, error) {
 	rows, err := s.tx.queries.ListDueScanSeries(ctx, db.ListDueScanSeriesParams{
 		NowAt: formatCadenceTime(now), RecoverBeforeAt: formatCadenceTime(now.Add(-DispatchClaimTTL)),
@@ -198,12 +216,36 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
 }
 
-func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
+// UpsertSeries stores every row or none.
+func (s *SeriesStore) UpsertSeries(ctx context.Context, rows ...SeriesRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.InTx(ctx, s.tx.db, s.tx.queries, func() {
+		for _, row := range rows {
+			storeSeriesRuntimeState(s, row)
+		}
+		s.Changed.Notify()
+	}, func(q *db.Queries, _ *sql.Tx) error {
+		for _, row := range rows {
+			params, err := seriesParams(row)
+			if err != nil {
+				return err
+			}
+			if err := q.UpsertScanSeries(ctx, params); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func seriesParams(row SeriesRow) (db.UpsertScanSeriesParams, error) {
 	categories, err := categoriesJSON(row.Categories)
 	if err != nil {
-		return err
+		return db.UpsertScanSeriesParams{}, err
 	}
-	err = s.tx.queries.UpsertScanSeries(ctx, db.UpsertScanSeriesParams{
+	return db.UpsertScanSeriesParams{
 		CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID, CategoriesJson: categories,
 		DesiredPassID:    row.DesiredPassID,
 		DesiredPathsJson: seriesPathsJSON(row.DesiredPaths), DesiredTrigger: string(row.DesiredTrigger),
@@ -216,8 +258,7 @@ func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
 		LastCompletedAt: formatCadenceTime(row.LastCompletedAt), LastSuccessfulScanID: row.LastSuccessfulScanID,
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint, UpdatedAt: formatCadenceTime(row.UpdatedAt),
-	})
-	return finishUpsertSeries(s, row, err)
+	}, nil
 }
 
 // DispatchClaimTTL bounds a persisted dispatch lease without a heartbeat.

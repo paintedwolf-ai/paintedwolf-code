@@ -7917,6 +7917,7 @@ export interface components {
             tool: components["schemas"]["ToolDescriptor"];
             properties?: components["schemas"]["SecurityFindingProperties"];
             history?: components["schemas"]["SecurityFindingHistory"];
+            unread?: components["schemas"]["FindingUnread"];
         };
         SecurityFindingLocation: {
             uri: string;
@@ -8086,7 +8087,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             file_count: number;
-            unobserved_directories: number;
+            /** @description Folders and files this generation could not observe. */
+            unobserved_paths: number;
         };
         /** @description One requested full pass. Every member reads every admitted file of the same source generation, so members start together once each scanner has finished earlier work. The pass is finished when no member is waiting and every started member's scan is terminal. */
         SecurityFullPass: {
@@ -8136,6 +8138,8 @@ export interface components {
             baseline?: components["schemas"]["SecurityBaseline"];
             last_full?: components["schemas"]["SecurityFullPass"];
             running?: components["schemas"]["SecurityFullPass"];
+            /** @description Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired. */
+            selection_unread_reason?: string;
             scanners: components["schemas"]["SecurityScannerState"][];
             introduced_since_baseline: number;
             fixed_since_baseline: number;
@@ -17112,6 +17116,12 @@ export interface components {
             intermediates?: components["schemas"]["SecurityFindingLocation"][];
             sink?: components["schemas"]["SecurityFindingCallTrace"];
         };
+        /** @description Why a finding from an earlier scan was not checked again: the generation left its file out. Nothing is known about the file since. */
+        FindingUnread: {
+            /** @description The file, or the folder above it, that was left out. */
+            path: string;
+            reason: components["schemas"]["SourceWindowBoundaryReason"];
+        };
         ScanWarningSummary: {
             kind: components["schemas"]["ScanWarningKind"];
             count: number;
@@ -17195,7 +17205,7 @@ export interface components {
             first_seen_at: string;
             /**
              * Format: date-time
-             * @description The newest observation that still stands behind the row: for an open finding, the completion of the scan whose authoritative set holds it; for one that left, the last time a scanner reported it present.
+             * @description The newest observation that still stands behind the row: for an open finding, the completion of the scan whose authoritative set holds it; for one whose file could not be checked again, its last event; for one that left, the last time a scanner reported it present.
              */
             last_seen_at: string;
             observations: number;
@@ -35926,6 +35936,7 @@ export type ScanProgress = components["schemas"]["ScanProgress"];
 export type ScanGuidanceSeverity = components["schemas"]["ScanGuidanceSeverity"];
 export type SecurityFindingCallTrace = components["schemas"]["SecurityFindingCallTrace"];
 export type SecurityFindingDataflow = components["schemas"]["SecurityFindingDataflow"];
+export type FindingUnread = components["schemas"]["FindingUnread"];
 export type ScanWarningSummary = components["schemas"]["ScanWarningSummary"];
 export type SecurityFullPassMember = components["schemas"]["SecurityFullPassMember"];
 export type FindingLedgerState = components["schemas"]["FindingLedgerState"];

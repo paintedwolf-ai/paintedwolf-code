@@ -21398,6 +21398,7 @@ components:
         - tool
         - properties
         - history
+        - unread
       type: object
       required:
         - rule_id
@@ -21433,6 +21434,9 @@ components:
         history:
           x-go-pointer: true
           $ref: '#/components/schemas/SecurityFindingHistory'
+        unread:
+          x-go-pointer: true
+          $ref: '#/components/schemas/FindingUnread'
     SecurityFindingLocation:
       x-go-generate: true
       type: object
@@ -21860,7 +21864,7 @@ components:
         - snapshot_id
         - created_at
         - file_count
-        - unobserved_directories
+        - unobserved_paths
       additionalProperties: false
       properties:
         snapshot_id:
@@ -21872,8 +21876,9 @@ components:
         file_count:
           type: integer
           minimum: 0
-        unobserved_directories:
+        unobserved_paths:
           type: integer
+          description: Folders and files this generation could not observe.
           minimum: 0
     SecurityFullPass:
       x-go-generate: true
@@ -21982,6 +21987,10 @@ components:
         running:
           x-go-pointer: true
           $ref: '#/components/schemas/SecurityFullPass'
+        selection_unread_reason:
+          x-go-name: SelectionUnread
+          type: string
+          description: Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired.
         scanners:
           type: array
           items:
@@ -42910,6 +42919,20 @@ components:
         sink:
           x-go-pointer: true
           $ref: '#/components/schemas/SecurityFindingCallTrace'
+    FindingUnread:
+      x-go-generate: true
+      type: object
+      description: 'Why a finding from an earlier scan was not checked again: the generation left its file out. Nothing is known about the file since.'
+      required:
+        - path
+        - reason
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          description: The file, or the folder above it, that was left out.
+        reason:
+          $ref: '#/components/schemas/SourceWindowBoundaryReason'
     ScanWarningSummary:
       x-go-generate: true
       type: object
@@ -43103,7 +43126,7 @@ components:
         last_seen_at:
           type: string
           format: date-time
-          description: 'The newest observation that still stands behind the row: for an open finding, the completion of the scan whose authoritative set holds it; for one that left, the last time a scanner reported it present.'
+          description: 'The newest observation that still stands behind the row: for an open finding, the completion of the scan whose authoritative set holds it; for one whose file could not be checked again, its last event; for one that left, the last time a scanner reported it present.'
         observations:
           type: integer
           minimum: 1

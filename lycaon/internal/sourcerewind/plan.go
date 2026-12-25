@@ -123,7 +123,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			continue
 		}
 		if err := matchState(root, file.Expected); err != nil {
-			issue("working_file_changed")
+			issue(pathIssue(err, "working_file_changed"))
 			continue
 		}
 		if file.Expected.State == api.SourceVersionStateContent {
@@ -138,7 +138,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			absent.State = api.SourceVersionStateAbsent
 			absent.SHA256 = ""
 			if err := matchState(root, absent); err != nil {
-				issue("destination_occupied")
+				issue(pathIssue(err, "destination_occupied"))
 				continue
 			}
 		}

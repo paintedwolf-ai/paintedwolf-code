@@ -75,7 +75,8 @@ components:
           description: >-
             The newest observation that still stands behind the row: for an
             open finding, the completion of the scan whose authoritative set
-            holds it; for one that left, the last time a scanner reported it
+            holds it; for one whose file could not be checked again, its last
+            event; for one that left, the last time a scanner reported it
             present.
         observations:
           type: integer

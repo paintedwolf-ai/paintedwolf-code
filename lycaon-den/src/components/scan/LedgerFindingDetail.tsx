@@ -21,6 +21,7 @@ import { DetailPane } from "../list/DetailPane.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { FindingDataflow } from "./FindingDataflow.tsx";
+import { FindingUnreadNote } from "./FindingUnreadNote.tsx";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
 
 type Props = {
@@ -143,6 +144,8 @@ export function LedgerFindingDetail(props: Props) {
           <dd>{props.entry.observations}</dd>
         </dl>
       </section>
+
+      <FindingUnreadNote unread={finding().unread} />
 
       <Show when={ledgerStateIsAbsent(props.entry.state)}>
         <section class="den-ledger-block" data-testid="ledger-detail-absence">

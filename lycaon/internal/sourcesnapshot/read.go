@@ -85,15 +85,11 @@ func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error)
 		out.Roots = append(out.Roots, Root{Path: root.RootPath})
 		manifests = append(manifests, root.ManifestID)
 	}
-	boundaries, err := q.ListSourceSnapshotBoundaries(ctx, row.ID)
-	if err != nil {
+	if out.Boundaries, err = readBoundaries(ctx, q, row.ID); err != nil {
 		return Snapshot{}, nil, err
 	}
-	for _, b := range boundaries {
-		out.Boundaries = append(out.Boundaries, Boundary{
-			RootPath: b.RootPath, Path: b.Path, Reason: sandbox.BoundaryReason(b.Reason), Detail: b.Detail, Entries: int(b.Entries),
-		})
-		if sandbox.BoundaryReason(b.Reason).Budgeted() {
+	for _, b := range out.Boundaries {
+		if b.Reason.Budgeted() {
 			out.AdmissionMode = AdmissionScopeBounded
 		}
 	}
@@ -101,6 +97,20 @@ func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error)
 		out.AdmissionMode = AdmissionScope
 	}
 	return out, manifests, tx.Commit()
+}
+
+func readBoundaries(ctx context.Context, q *db.Queries, snapshotID string) ([]Boundary, error) {
+	rows, err := q.ListSourceSnapshotBoundaries(ctx, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Boundary
+	for _, b := range rows {
+		out = append(out, Boundary{
+			RootPath: b.RootPath, Path: b.Path, Reason: sandbox.BoundaryReason(b.Reason), Detail: b.Detail, Entries: int(b.Entries),
+		})
+	}
+	return out, nil
 }
 
 // Get loads snapshot metadata; entries are read separately.

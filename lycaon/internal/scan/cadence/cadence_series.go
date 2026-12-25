@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,6 +17,8 @@ type seriesPlanner struct {
 	c *Service
 }
 
+// syncLocked matches the root's series to the selected scanners. While the
+// selection can't be read, none is added or retired.
 func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scanbase.SeriesRow, error) {
 	if p.c.roots.isRetired(canonical) {
 		return nil, nil
@@ -24,16 +27,23 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	if refused, _ := confine.AttachedWriteRootRefused(canonical); refused {
 		return nil, nil
 	}
-	selected := scanbase.ListSelectedScanners(ctx, p.c.Registry, canonical)
-	selectedIDs := make(map[string]struct{}, len(selected))
-	for _, scanner := range selected {
-		selectedIDs[scanner.ID] = struct{}{}
-	}
-	if err := p.retireUnselectedLocked(ctx, canonical, selectedIDs); err != nil {
+	selection := scanbase.SelectedScanners(ctx, p.c.Registry, canonical)
+	var unread error
+	selected := selection.Scanners(func(cause *scancatalog.UnreadSelectionError) { unread = cause })
+	stored, err := p.c.series.ListSeriesForPath(ctx, canonical)
+	if err != nil {
 		return nil, err
 	}
+	for i := range stored {
+		if selection.State(stored[i].ScannerID) == scanbase.ScannerNotSelected {
+			if err := p.retireLocked(ctx, stored[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	now := nowUTC(p.c)
-	out := make([]scanbase.SeriesRow, 0, len(selected))
+	rows := make([]*scanbase.SeriesRow, 0, len(selected))
+	var changed []*scanbase.SeriesRow
 	for _, scanner := range selected {
 		row, err := p.c.series.GetSeries(ctx, canonical, scanner.ID)
 		if err != nil {
@@ -41,65 +51,97 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 		}
 		if row == nil {
 			// NoteTree initializes the file-count baseline on its first observation.
-			created := scanbase.SeriesRow{
-				CanonicalPath: canonical, ScannerID: scanner.ID,
-				Categories: scanner.Categories,
-				UpdatedAt:  now,
-			}
-			if err := p.c.series.UpsertSeries(ctx, created); err != nil {
-				return nil, err
-			}
-			row = &created
-		} else if !scanbase.SameCategories(row.Categories, scanner.Categories) {
+			row = &scanbase.SeriesRow{CanonicalPath: canonical, ScannerID: scanner.ID}
+		}
+		recategorized := !scanbase.SameCategories(row.Categories, scanner.Categories)
+		if recategorized {
 			row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
-			row.UpdatedAt = now
-			if err := p.c.series.UpsertSeries(ctx, *row); err != nil {
-				return nil, err
-			}
 		}
 		if _, err := refreshAvailabilityLocked(ctx, p.c, row); err != nil {
 			return nil, err
 		}
+		if p.keepDue(row, now) || recategorized {
+			changed = append(changed, row)
+		}
+		rows = append(rows, row)
+	}
+	if err := p.storeLocked(ctx, changed...); err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, unread
+	}
+	out := make([]scanbase.SeriesRow, 0, len(rows))
+	for _, row := range rows {
 		out = append(out, *row)
 	}
 	return out, nil
 }
 
-func (p seriesPlanner) retireUnselectedLocked(ctx context.Context, canonical string, selected map[string]struct{}) error {
-	rows, err := p.c.series.ListSeriesForPath(ctx, canonical)
+// storeLocked is the only way the schedule writes rows: all or none, each with
+// its due time.
+func (p seriesPlanner) storeLocked(ctx context.Context, rows ...*scanbase.SeriesRow) error {
+	now := nowUTC(p.c)
+	stored := make([]scanbase.SeriesRow, 0, len(rows))
+	for _, row := range rows {
+		p.keepDue(row, now)
+		row.UpdatedAt = now
+		stored = append(stored, *row)
+	}
+	return p.c.series.UpsertSeries(ctx, stored...)
+}
+
+// keepDue makes a scanner with work due, unless it is claimed or has a known
+// fault. A scanner without a baseline or a running scan always has work: it
+// records the baseline.
+func (p seriesPlanner) keepDue(row *scanbase.SeriesRow, now time.Time) bool {
+	owesBaseline := row.LastCoveredSnapshotID == "" && row.ActiveScanID == ""
+	if !row.DueAt.IsZero() || row.DispatchToken != "" || row.Unavailable() || (!owesBaseline && !row.WantsDispatch()) {
+		return false
+	}
+	if owesBaseline {
+		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
+	}
+	p.arm(row, now, 0)
+	return true
+}
+
+// resume makes stored work due that an earlier process held back for a fault
+// only it knew.
+func (p seriesPlanner) resume(ctx context.Context) error {
+	p.c.mu.Lock()
+	defer p.c.mu.Unlock()
+	if p.c.resumed {
+		return nil
+	}
+	roots, err := p.c.series.ListRoots(ctx)
 	if err != nil {
 		return err
 	}
 	now := nowUTC(p.c)
-	for i := range rows {
-		if _, ok := selected[rows[i].ScannerID]; ok {
-			continue
-		}
-		if err := p.retireLocked(ctx, &rows[i], now); err != nil {
+	var held []*scanbase.SeriesRow
+	for _, root := range roots {
+		rows, err := p.c.series.ListSeriesForPath(ctx, root)
+		if err != nil {
 			return err
 		}
+		for i := range rows {
+			if p.keepDue(&rows[i], now) {
+				held = append(held, &rows[i])
+			}
+		}
 	}
+	if err := p.storeLocked(ctx, held...); err != nil {
+		return err
+	}
+	p.c.resumed = true
 	return nil
 }
 
-// retireLocked deletes an idle deselected series or clears its pending demand while active.
-func (p seriesPlanner) retireLocked(ctx context.Context, row *scanbase.SeriesRow, now time.Time) error {
-	if row.ActiveScanID == "" {
-		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
-	}
-	clearSeriesDemand(row)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
-}
-
-func clearSeriesDemand(row *scanbase.SeriesRow) {
-	row.DesiredPassID = ""
-	row.DesiredPaths = nil
-	row.DesiredTrigger = ""
-	row.DirtySinceAt = time.Time{}
-	row.DueAt = time.Time{}
-	row.MaxDueAt = time.Time{}
-	releaseClaim(row)
+// retireLocked deletes a deselected scanner's row, also while its scan runs: that
+// scan keeps its result, and a stored row always means a selected scanner.
+func (p seriesPlanner) retireLocked(ctx context.Context, row scanbase.SeriesRow) error {
+	return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 }
 
 // requestFullLocked makes the series owe passID its full scan and folds in pending paths.
@@ -107,14 +149,12 @@ func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.Seri
 	if row == nil {
 		return nil
 	}
-	now := nowUTC(p.c)
 	row.ClearUnavailable()
 	row.DesiredPassID = passID
 	row.DesiredPaths = nil
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
-	p.arm(row, now, 0)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	p.arm(row, nowUTC(p.c), 0)
+	return p.storeLocked(ctx, row)
 }
 
 // requestRefreshLocked requests a generation delta, or a baseline if none exists.
@@ -122,11 +162,9 @@ func (p seriesPlanner) requestRefreshLocked(ctx context.Context, row *scanbase.S
 	if row == nil {
 		return nil
 	}
-	now := nowUTC(p.c)
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
-	p.arm(row, now, delay)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	p.arm(row, nowUTC(p.c), delay)
+	return p.storeLocked(ctx, row)
 }
 
 func (p seriesPlanner) requestPathsLocked(ctx context.Context, row *scanbase.SeriesRow, paths []string, delay time.Duration) error {
@@ -138,14 +176,12 @@ func (p seriesPlanner) requestPathsLocked(ctx context.Context, row *scanbase.Ser
 		row.DesiredPaths = nil
 		return p.requestRefreshLocked(ctx, row, delay)
 	}
-	now := nowUTC(p.c)
 	if row.DesiredPassID == "" {
 		row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
 		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
 	}
-	p.arm(row, now, delay)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	p.arm(row, nowUTC(p.c), delay)
+	return p.storeLocked(ctx, row)
 }
 
 // Claimed rows retain pending work until the claim is released.
@@ -162,6 +198,10 @@ func (p seriesPlanner) arm(row *scanbase.SeriesRow, now time.Time, delay time.Du
 		due = row.MaxDueAt
 	}
 	if row.ConsecutiveFailures > 0 && !row.DueAt.IsZero() && due.Before(row.DueAt) {
+		due = row.DueAt
+	}
+	// Later changes are compared with the baseline, so a change does not delay it.
+	if row.LastCoveredSnapshotID == "" && !row.DueAt.IsZero() && due.After(row.DueAt) {
 		due = row.DueAt
 	}
 	row.DueAt = due
