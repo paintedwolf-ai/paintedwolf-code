@@ -132,6 +132,15 @@ func (s *Store) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 	return s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
+// BeginReadSnapshot starts a consistent read, on the reader pool of a handle that
+// has one. There it waits for no write, holds none back, and outlives a failed writer.
+func BeginReadSnapshot(ctx context.Context, database Handle) (*sql.Tx, error) {
+	if reader, ok := database.(ReadHandle); ok {
+		return reader.BeginReadTx(ctx)
+	}
+	return database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+}
+
 const (
 	maintenanceWriteStride = 512
 	// Maintenance takes its turn once the writer has been quiet this long,
