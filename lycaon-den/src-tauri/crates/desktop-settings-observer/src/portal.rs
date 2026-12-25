@@ -73,14 +73,15 @@ fn watch(context: &glib::MainContext, stop: Arc<AtomicBool>) -> io::Result<()> {
     let malformed = lost.clone();
     let malformed_loop = loop_.clone();
     let malformed_output = output.clone();
-    connection.signal_subscribe(
+    let _settings = connection.subscribe_to_signal(
         Some(BUS),
         Some(INTERFACE),
         Some("SettingChanged"),
         Some(PATH),
         None,
         gio::DBusSignalFlags::NONE,
-        move |_, _, _, _, _, parameters| {
+        move |signal| {
+            let parameters = signal.parameters;
             if parameters.size() > 64 * 1024 {
                 malformed.set(true);
                 let _ = malformed_output.borrow_mut().send(Status::Failed, vec![]);
@@ -102,14 +103,15 @@ fn watch(context: &glib::MainContext, stop: Arc<AtomicBool>) -> io::Result<()> {
     let owner_lost = lost.clone();
     let owner_loop = loop_.clone();
     let owner_output = output.clone();
-    connection.signal_subscribe(
+    let _owner = connection.subscribe_to_signal(
         Some("org.freedesktop.DBus"),
         Some("org.freedesktop.DBus"),
         Some("NameOwnerChanged"),
         Some("/org/freedesktop/DBus"),
         Some(BUS),
         gio::DBusSignalFlags::NONE,
-        move |_, _, _, _, _, parameters| {
+        move |signal| {
+            let parameters = signal.parameters;
             if let Some((_, old, new)) = parameters.get::<(String, String, String)>() {
                 if !old.is_empty() && old != new {
                     owner_lost.set(true);

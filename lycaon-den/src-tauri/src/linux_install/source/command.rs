@@ -1,8 +1,8 @@
 //! Fixed OS read interfaces share one deadline, output cap and cancellation scope.
 use super::QueryReason;
 #[cfg(target_os = "linux")]
-use std::{io::Read, process::{Command, Stdio}};
-use std::{process::Child, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use std::{io::Read, process::{Child, Command, Stdio}};
+use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
 pub(in crate::linux_install) struct Output {
     pub code: i32,
@@ -29,12 +29,13 @@ impl OsReader {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct OwnedChild(Child, bool);
+#[cfg(target_os = "linux")]
 impl Drop for OwnedChild {
     fn drop(&mut self) {
         // Only this newly created process group belongs to the query.
         if !self.1 {
-            #[cfg(target_os = "linux")]
             unsafe { libc::kill(-(self.0.id() as i32), libc::SIGKILL); }
             let _ = self.0.kill();
             let _ = self.0.wait();

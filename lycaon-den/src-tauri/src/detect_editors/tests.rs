@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use super::catalog::INTELLIJ_IDEA_ENTRY;
 use super::*;
 use std::collections::HashSet;

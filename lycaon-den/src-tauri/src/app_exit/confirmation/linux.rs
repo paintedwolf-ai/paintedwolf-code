@@ -44,18 +44,14 @@ pub(super) async fn show(
             let response = dialog.run();
             let dont_ask_again = dont_ask_check.as_ref().is_some_and(|c| c.is_active());
             dialog.close();
-            Ok(choice_with_options(response, dont_ask_again, prompt.allow_dont_ask_again))
+            Ok(choice(response, dont_ask_again, prompt.allow_dont_ask_again))
         });
         let _ = send.send(result);
     }).map_err(|error| error.to_string())?;
     receive.await.map_err(|_| "Exit confirmation closed before returning its choice.".to_owned())?
 }
 
-fn choice(response: gtk::ResponseType) -> Choice {
-    choice_with_options(response, false, false)
-}
-
-fn choice_with_options(
+fn choice(
     response: gtk::ResponseType,
     dont_ask_again: bool,
     allow_dont_ask_again: bool,
@@ -78,25 +74,25 @@ mod tests {
     #[test]
     fn only_the_explicit_quit_response_approves() {
         assert_eq!(
-            choice(gtk::ResponseType::Ok),
+            choice(gtk::ResponseType::Ok, false, false),
             Choice::Quit { dont_ask_again: false }
         );
         assert_eq!(
-            choice_with_options(gtk::ResponseType::Ok, true, true),
+            choice(gtk::ResponseType::Ok, true, true),
             Choice::Quit { dont_ask_again: true }
         );
         assert_eq!(
-            choice_with_options(gtk::ResponseType::Ok, true, false),
+            choice(gtk::ResponseType::Ok, true, false),
             Choice::Quit { dont_ask_again: false }
         );
         assert_eq!(
-            choice_with_options(gtk::ResponseType::Other(RESPONSE_OPEN_RUNNING), false, true),
+            choice(gtk::ResponseType::Other(RESPONSE_OPEN_RUNNING), false, true),
             Choice::OpenRunning
         );
         for response in [gtk::ResponseType::None, gtk::ResponseType::DeleteEvent,
                          gtk::ResponseType::Cancel, gtk::ResponseType::Close,
                          gtk::ResponseType::Accept, gtk::ResponseType::Yes] {
-            assert_eq!(choice(response), Choice::KeepWorking);
+            assert_eq!(choice(response, false, false), Choice::KeepWorking);
         }
     }
 }

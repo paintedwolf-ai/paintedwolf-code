@@ -25,7 +25,7 @@ pub fn file_manager_name() -> Option<String> {
 }
 
 /// A desktop entry name fit for a menu label.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn usable_name(raw: &str) -> Option<String> {
     let name = raw.trim();
     (!name.is_empty() && name.chars().count() <= 48 && !name.chars().any(char::is_control)).then(|| name.to_owned())

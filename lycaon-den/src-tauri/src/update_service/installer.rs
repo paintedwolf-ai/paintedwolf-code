@@ -4,11 +4,13 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 pub(super) mod archive;
 mod identity;
 pub(super) mod layout;
-pub(super) use identity::{bundle_hash, executable, hash};
+#[cfg(target_os = "macos")]
+pub(super) use identity::bundle_hash;
+pub(super) use identity::{executable, hash};
 use layout::Layout;
 pub struct PreparedIdentity {
     pub executable_hash: String,

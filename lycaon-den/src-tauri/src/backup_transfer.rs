@@ -394,18 +394,6 @@ async fn download_archive_with_policy(
     .map_err(|_| "Backup download did not finish in time".to_string())?
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-async fn receive_archive(
-    response: reqwest::Response,
-    path: &Path,
-    config: &Path,
-    report: impl FnMut(&'static str, u64, Option<u64>),
-) -> Result<serde_json::Value, ReceiveArchiveError> {
-    receive_archive_attempt(response, path, config, report)
-        .await
-        .map_err(crate::http_transport::retry::AttemptError::into_inner)
-}
-
 async fn receive_archive_attempt(
     mut response: reqwest::Response,
     path: &Path,
@@ -489,6 +477,20 @@ async fn receive_archive_attempt(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    async fn receive_archive(
+        response: reqwest::Response,
+        path: &Path,
+        config: &Path,
+        report: impl FnMut(&'static str, u64, Option<u64>),
+    ) -> Result<serde_json::Value, ReceiveArchiveError> {
+        use crate::http_transport::retry::AttemptError;
+        receive_archive_attempt(response, path, config, report)
+            .await
+            .map_err(|failure| match failure {
+                AttemptError::Transient { error, .. } | AttemptError::Permanent(error) => error,
+            })
+    }
 
     #[tokio::test]
     async fn reports_the_engine_error_envelope_message() {

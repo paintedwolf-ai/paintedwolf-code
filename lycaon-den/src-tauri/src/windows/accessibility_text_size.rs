@@ -1,7 +1,7 @@
 //! Host text-size category mapping.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 /// Accessibility text-size payload.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,6 +90,8 @@ pub fn setup(app: AppHandle) -> Result<(), String> {
 mod macos {
     use super::*;
     use std::sync::Mutex;
+
+    use tauri::Emitter;
 
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
