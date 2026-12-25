@@ -252,6 +252,15 @@ func RenderRejectBlock(
 	return guidance.NewRefusal(code, block).WithDetails(data, nil).WithCause(cause)
 }
 
+// Clone returns a refusal whose facts can change without the original's. Its
+// Data is never nil.
+func (e *ToolReject) Clone() *ToolReject {
+	clone := *e
+	clone.Data = map[string]any{}
+	maps.Copy(clone.Data, e.Data)
+	return &clone
+}
+
 // AsToolReject retains the structured cause of a rendered refusal.
 func AsToolReject(err error) *ToolReject {
 	if err == nil {

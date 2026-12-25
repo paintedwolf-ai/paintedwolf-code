@@ -192,9 +192,6 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 			for _, handle := range exact {
 				result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
 				if err != nil {
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {
-						reject.Data["command"] = "wait"
-					}
 					return ownerFailure(err), err
 				}
 				// Only a named job's status is reported; a bare wait is status 0

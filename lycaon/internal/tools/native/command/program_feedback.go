@@ -102,6 +102,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
 		} else if rejection = toolrejection.AsToolReject(evalErr); rejection != nil {
+			rejection = rejection.Clone()
 			rejection = normalizeOrchestrateProgramReject(run.tc, rejection)
 			enrichProgramReject(rejection, "", run.root.Span)
 		} else {
@@ -120,8 +121,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	}
 
 	reject, cause := normalizeOrchestrateProgramCause(run.tc, rejection.cause)
+	reject = reject.Clone()
+	cause = restate(cause, reject)
 	annotateAskModeReject(ctx, run, reject)
-	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
 	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
 	annotateLiveSecretVariables(ctx, reject, run)
 	annotateUnstarted(reject, unstarted)
