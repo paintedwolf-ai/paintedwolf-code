@@ -34,6 +34,7 @@ type Transcript interface {
 	MessageIDsBelowScreenGeneration(ctx context.Context, sessionID string, generation uint64) ([]string, error)
 	MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error)
 	MessageEventsOutboxed() bool
+	ReadTranscriptSnapshot(ctx context.Context, id string, read func(store.TranscriptSnapshot) error) error
 	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
 	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, change store.MessageChange, guard store.PromotionVersionGuard) (api.Message, bool, error)

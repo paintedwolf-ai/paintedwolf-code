@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/workflow"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -95,6 +96,39 @@ phases:
 	_ = result
 	loader := &workflowruntime.CoordinatorFrames{Runs: wfMgr.Store.Runs, Resolver: &wfMgr.Resolver, Snapshots: wfMgr.Snapshots, Policy: wfMgr.Policy, Obligations: wfMgr.Obligations, SessionStore: sessionWF}
 	return loader, sess, wfMgr, sessionWF
+}
+
+type storedDefinition struct {
+	runstate.RunsRepository
+	text string
+}
+
+func (s storedDefinition) RunManifest(context.Context, string) (string, error) { return s.text, nil }
+
+// A run whose workflow cannot be read any more is refused by name.
+func TestCoordinatorTurnFrameNamesARunThatCannotContinue(t *testing.T) {
+	loader, sess, manager, _ := setupCoordinatorTurnFrameLoader(t)
+	run, err := manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read active run", err)
+	other, err := workflowdef.EncodeRunManifest(workflowdef.Manifest{ID: "other", Version: "9.0.0"})
+	testutil.FailErr(t, "encode another workflow", err)
+	for name, resolver := range map[string]workflowcatalog.Resolver{
+		"not in the catalog":       {Overlay: workflowdef.NewRegistry(nil)},
+		"undecodable definition":   {Runs: storedDefinition{text: "{"}},
+		"another run's definition": {Runs: storedDefinition{text: other}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			loader.Resolver = &resolver
+			frame, err := loader.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+			if !runstate.RunCannotContinue(err) {
+				t.Fatalf("frame error = %v, want a run that cannot continue", err)
+			}
+			got := frame.RunContext
+			if got.RunID != run.ID || got.WorkflowID != run.WorkflowID || got.CurrentPhase != run.CurrentPhase || got.RunStatus != string(run.Status) {
+				t.Fatalf("run context = %+v, want run %+v", got, run)
+			}
+		})
+	}
 }
 
 func TestBuildCoordinatorTurnFrameActiveRunAndBrief(t *testing.T) {

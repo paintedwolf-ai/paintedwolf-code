@@ -52,7 +52,6 @@ func (s *sqlTranscript) GetWorkerJobMessages(ctx context.Context, sessionID, wor
 	return out, nil
 }
 
-// GetMessage reads one transcript projection.
 // ToolResultMessageID names the stored result row of a tool call, or
 // ErrMessageNotFound while the call's result is not stored.
 func (s *sqlTranscript) ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error) {
@@ -67,10 +66,14 @@ func (s *sqlTranscript) ToolResultMessageID(ctx context.Context, sessionID, tool
 
 // MessageOrigins returns the stored origin for each matching message ID in sessionID.
 func (s *sqlTranscript) MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error) {
+	return messageOrigins(ctx, s.core.queries, sessionID, ids)
+}
+
+func messageOrigins(ctx context.Context, queries *db.Queries, sessionID string, ids []string) (map[string]api.MessageOrigin, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.core.queries.ListMessageOriginsByIDs(ctx, db.ListMessageOriginsByIDsParams{
+	rows, err := queries.ListMessageOriginsByIDs(ctx, db.ListMessageOriginsByIDsParams{
 		SessionID: sessionID,
 		Ids:       ids,
 	})
@@ -89,6 +92,7 @@ func (s *sqlTranscript) MessageOrigins(ctx context.Context, sessionID string, id
 	return out, nil
 }
 
+// GetMessage reads one stored transcript message.
 func (s *sqlTranscript) GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
@@ -106,27 +110,9 @@ func (s *sqlTranscript) GetMessage(ctx context.Context, sessionID, messageID str
 	return message, tx.Commit()
 }
 
-// GetTranscriptPage reads a consistent transcript window and watermark.
-func (s *sqlTranscript) GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
-	return getTranscriptPageSQL(ctx, s.core, id, q)
-}
-
-func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
-	if err := ctx.Err(); err != nil {
-		return api.SessionTranscriptPage{}, err
-	}
-	if _, err := s.queries.GetSessionTranscriptSeq(ctx, id); err != nil {
-		if db.IsNoRows(err) {
-			return api.SessionTranscriptPage{}, ErrSessionNotFound
-		}
-		return api.SessionTranscriptPage{}, err
-	}
-	tx, err := s.db.BeginReadTx(ctx)
-	if err != nil {
-		return api.SessionTranscriptPage{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := s.queries.WithTx(tx)
+// readTranscriptPage reads one window, with its watermark and bounds, through qtx.
+func readTranscriptPage(ctx context.Context, qtx *db.Queries, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
+	var err error
 	page := api.SessionTranscriptPage{TurnClocks: map[string]api.TurnClock{}, TurnLoads: map[string][]api.TurnLoad{}}
 	page.Watermark, err = qtx.GetSessionTranscriptSeq(ctx, id)
 	if err != nil {
@@ -143,7 +129,7 @@ func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.Tran
 		if err := SetTranscriptPageCursors(id, &page, hasBefore, hasAfter, q); err != nil {
 			return api.SessionTranscriptPage{}, err
 		}
-		return page, tx.Commit()
+		return page, nil
 	}
 	page.Messages, err = loadSessionTranscriptMessages(ctx, qtx, id, q)
 	if err != nil {
@@ -170,7 +156,7 @@ func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.Tran
 	if err := SetTranscriptPageCursors(id, &page, hasBefore, hasAfter, q); err != nil {
 		return api.SessionTranscriptPage{}, err
 	}
-	return page, tx.Commit()
+	return page, nil
 }
 
 func loadSessionTranscriptMessages(
