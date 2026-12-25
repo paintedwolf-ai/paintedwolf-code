@@ -29,9 +29,9 @@ type CopyTool struct {
 }
 
 type copyResult struct {
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Bytes int64  `json:"bytes"`
+	From  string
+	To    string
+	Bytes int64
 }
 
 // CopyInput is one complete copy operation. Recursive copies a directory tree

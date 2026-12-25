@@ -131,7 +131,7 @@ func literalSetsDoNotPadDeclaredVocabularies(r *invariants.Run) {
 	r.Expect(len(vocabs.All()), "declared vocabularies")
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
-	checkPythonPolicyCodeValidations(vocabs, sets)
+	checkPythonPolicyCodeValidations(r, vocabs, sets)
 	verifySchemaConsumers(r, sets)
 	verifyRequestFields(r, sets)
 	workflowMirrors(r, sets)
@@ -154,10 +154,8 @@ func literalSetsDoNotPadDeclaredVocabularies(r *invariants.Run) {
 		}
 	}
 	for _, m := range found {
-		if !r.Exempt(reviewedCount(m.key, counts[m.key])) {
-			s, v := m.site, m.vocab
-			r.Report("%s:%d: %s %s literal set [%s] pads declared vocabulary %s (%s) with [%s] at %q",
-				s.File, s.Line, s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, strings.Join(m.extra, ","), s.Location)
-		}
+		s, v := m.site, m.vocab
+		r.ReportInput(s.site(reviewedCount(m.key, counts[m.key])), "%s %s literal set [%s] pads declared vocabulary %s (%s) with [%s] at %q",
+			s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, strings.Join(m.extra, ","), s.Location)
 	}
 }
