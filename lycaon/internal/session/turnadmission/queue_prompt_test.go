@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,9 +90,8 @@ func TestEndOfATurnIsReportedOnceTheChatIsSettled(t *testing.T) {
 	var locks promptstate.MutexRegistry
 	lock := locks.Acquire("session")
 	lock.Lock()
-	if _, err := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: turnkind.User}, lock); err != nil {
-		t.Fatal(err)
-	}
+	_, err := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: turnkind.User}, lock)
+	testutil.FailErr(t, "run the turn", err)
 	if len(settled) == 0 || !settled[len(settled)-1] {
 		t.Fatalf("reports with the chat settled = %v, want one after it", settled)
 	}
