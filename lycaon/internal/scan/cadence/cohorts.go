@@ -3,7 +3,7 @@ package cadence
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 
 	"github.com/google/uuid"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -69,7 +69,7 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 		}
 		return nil, failures
 	}
-	assessment, err := d.ensureCohortAssessment(ctx, generation, cohort)
+	assessment, err := d.startCohort(ctx, generation, cohort)
 	if err != nil {
 		d.logDispatch(ctx, "requeued", generation.canonical, cohort.rows, err)
 		if cohort.passID != "" && errors.Is(err, scanbase.ErrAssessmentIdentityMismatch) {
@@ -81,11 +81,6 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			claims.requeueDispatches(ctx, cohort.rows)
 		}
 		return nil, []dispatchFailure{newDispatchFailure("", err)}
-	}
-	if cohort.passID != "" {
-		if err := d.c.fullPasses.MarkFullPassStarted(ctx, cohort.passID, nowUTC(d.c)); err != nil {
-			slog.WarnContext(ctx, "mark full pass started", "component", "scan_cadence", "pass_id", cohort.passID, "error", err)
-		}
 	}
 	records := make([]*api.CodeScan, 0, len(cohort.rows))
 	failures := make([]dispatchFailure, 0)
@@ -115,19 +110,24 @@ func (d rootDispatcher) enqueueCohort(ctx context.Context, generation dispatchGe
 			claims.releaseUndispatched(ctx, generation.canonical, row, enqueueErr)
 			continue
 		}
-		if err := claims.finishDispatch(ctx, row, record); err != nil {
+		if err := claims.finishDispatch(ctx, row, record, cohort.passID == "" && selection.BaseSnapshotID == ""); err != nil {
 			failures = append(failures, newDispatchFailure(row.ScannerID, err))
 			continue
-		}
-		if cohort.passID != "" {
-			if err := d.c.fullPasses.BindFullPassScan(ctx, cohort.passID, record.ID); err != nil {
-				slog.WarnContext(ctx, "bind full pass requesters", "component", "scan_cadence",
-					"pass_id", cohort.passID, "scan_id", record.ID, "error", err)
-			}
 		}
 		records = append(records, record)
 	}
 	return records, failures
+}
+
+// startCohort marks a full pass as started before its assessment fixes the
+// scanners and the generation, so no request widens it afterwards.
+func (d rootDispatcher) startCohort(ctx context.Context, generation dispatchGeneration, cohort dispatchCohort) (cohortAssessment, error) {
+	if cohort.passID != "" {
+		if err := d.c.fullPasses.MarkFullPassStarted(ctx, cohort.passID, nowUTC(d.c)); err != nil {
+			return cohortAssessment{}, fmt.Errorf("mark full pass started: %w", err)
+		}
+	}
+	return d.ensureCohortAssessment(ctx, generation, cohort)
 }
 
 // Full-pass assessments cover every requested scanner; delta cohorts get fresh assessments.

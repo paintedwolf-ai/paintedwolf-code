@@ -33,7 +33,7 @@ func (d rootDispatcher) dispatchExecutions(ctx context.Context, canonical string
 }
 
 // dispatchTargetSelections chooses full scans for pass members and deltas
-// for automatic scans. Scanners without a base record one without scanning.
+// for automatic scans. Scanners without a base start from firstSelection.
 func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []scanbase.SeriesRow, snapshot sourcesnapshot.Snapshot, executions map[string]dispatchExecution) (map[string]dispatchSelection, error) {
 	out := make(map[string]dispatchSelection, len(claimed))
 	store := d.c.Coordinator.SnapshotStore()
@@ -48,7 +48,11 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 			continue
 		}
 		if store == nil || row.LastCoveredSnapshotID == "" {
-			out[row.ScannerID] = dispatchSelection{baseline: true}
+			selection, err := firstSelection(ctx, store, snapshot, row.DispatchPaths)
+			if err != nil {
+				return nil, err
+			}
+			out[row.ScannerID] = selection
 			continue
 		}
 		// Execution changes preserve the source baseline for exact deltas.
@@ -57,7 +61,11 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 		if !diffed {
 			previous, err := store.Get(ctx, row.LastCoveredSnapshotID)
 			if errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
-				out[row.ScannerID] = dispatchSelection{baseline: true}
+				selection, err := firstSelection(ctx, store, snapshot, row.DispatchPaths)
+				if err != nil {
+					return nil, err
+				}
+				out[row.ScannerID] = selection
 				continue
 			}
 			if err != nil {
@@ -76,6 +84,20 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 		out[row.ScannerID] = dispatchSelection{target: &selection}
 	}
 	return out, nil
+}
+
+// firstSelection scans what agents changed before there was a base, which its
+// result then establishes. Without such a change the generation becomes the base.
+func firstSelection(ctx context.Context, store *sourcesnapshot.Store, snapshot sourcesnapshot.Snapshot, paths []string) (dispatchSelection, error) {
+	if store == nil {
+		return dispatchSelection{baseline: true}, nil
+	}
+	held, err := scanbase.SnapshotTargets(ctx, store, snapshot, paths)
+	if err != nil || len(held) == 0 {
+		return dispatchSelection{baseline: true}, err
+	}
+	target := scanbase.GenerationTargetSelection(scanbase.SourceGeneration{Snapshot: snapshot, UpsertedPaths: held})
+	return dispatchSelection{target: &target}, nil
 }
 
 // A nil target with baseline set records a delta base without running a scanner.
@@ -108,13 +130,16 @@ func (b claimBook) finishBaselineDispatches(ctx context.Context, rows []scanbase
 	planner := seriesPlanner(b)
 	for _, frozen := range rows {
 		if _, err := b.settleClaim(ctx, frozen, func(row *scanbase.SeriesRow) {
-			releaseClaim(row)
-			row.ConsecutiveFailures = 0
-			row.ClearUnavailable()
 			row.LastCoveredSnapshotID = snapshot.ID
 			row.LastCoveredExecutionFingerprint = executions[row.ScannerID].Fingerprint
 			row.LastFileCount = snapshot.FileCount
+			releaseClaim(row)
+			row.ConsecutiveFailures = 0
+			row.ClearUnavailable()
 			planner.rearmHeldDesireLocked(row)
+			if !row.WantsDispatch() {
+				dropComparablePaths(row)
+			}
 		}); err != nil {
 			slog.WarnContext(ctx, "record scan series base", "scanner_id", frozen.ScannerID, "error", err)
 		}

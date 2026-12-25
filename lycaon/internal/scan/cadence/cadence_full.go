@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -33,11 +34,7 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
-	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger)
-	if err == nil {
-		// Bound before dispatch can start the pass, so its scans carry the binding.
-		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
-	}
+	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger, bind)
 	c.mu.Unlock()
 	if err != nil {
 		return scanbase.FullPass{}, err
@@ -54,8 +51,9 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	return *pass, nil
 }
 
-func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger) (string, error) {
-	series, err := seriesPlanner(f).syncLocked(ctx, canonical)
+func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger, bind scanbase.FullScanContext) (string, error) {
+	planner := seriesPlanner(f)
+	series, err := planner.syncLocked(ctx, canonical)
 	if err != nil {
 		return "", err
 	}
@@ -67,27 +65,71 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, sc
 	if err != nil {
 		return "", err
 	}
-	if open := newestUnfinishedPass(passes); open != nil {
-		if !passStarting(*open, series) {
-			widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
-			if err != nil {
-				return "", err
-			}
-			if widened {
-				return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
-			}
-		}
-		if open.Covers(members) {
-			return open.ID, nil
+	open := newestUnfinishedPass(passes)
+	if open != nil && passStarting(*open, series) && open.Covers(members) {
+		return open.ID, f.c.fullPasses.BindFullPassRequester(ctx, open.ID, bind)
+	}
+	owing := make([]*scanbase.SeriesRow, 0, len(members))
+	for i := range series {
+		if slices.Contains(members, series[i].ScannerID) {
+			owing = append(owing, &series[i])
 		}
 	}
-	id := uuid.NewString()
-	if err := f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
-		ID: id, CanonicalPath: canonical, Scanners: members, Trigger: trigger, RequestedAt: nowUTC(f.c),
-	}); err != nil {
-		return "", err
+	return f.recordLocked(ctx, waitingPass(open, series), scanbase.FullPassRequest{
+		Pass:      scanbase.FullPassDraft{CanonicalPath: canonical, Scanners: members, Trigger: trigger},
+		Requester: bind,
+	}, func(*scanbase.SeriesRow) bool { return true }, owing...)
+}
+
+// waitingPass is the ID of an open pass that has not started.
+func waitingPass(open *scanbase.FullPass, series []scanbase.SeriesRow) string {
+	if open == nil || passStarting(*open, series) {
+		return ""
 	}
-	return id, f.oweLocked(ctx, series, members, id, trigger)
+	return open.ID
+}
+
+// recordLocked is the only way a full pass is asked for. settle changes each row
+// first and reports whether it still owes the pass its scan.
+func (f fullPassAdmission) recordLocked(ctx context.Context, waitingID string, request scanbase.FullPassRequest, settle func(*scanbase.SeriesRow) bool, rows ...*scanbase.SeriesRow) (string, error) {
+	request.WaitingID = waitingID
+	request.Pass.ID = uuid.NewString()
+	request.Pass.RequestedAt = nowUTC(f.c)
+	planner := seriesPlanner(f)
+	return f.c.fullPasses.RecordFullPass(ctx, request, func(row *scanbase.SeriesRow, passID string) bool {
+		return planner.scheduled(func(row *scanbase.SeriesRow) bool {
+			if !settle(row) {
+				return false
+			}
+			planner.wantFull(row, passID, request.Pass.Trigger)
+			return true
+		})(row)
+	}, rows...)
+}
+
+// oweAgainLocked settles a scanner whose full scan was interrupted and makes it
+// owe the scan to the next pass, for the same requesters. Its own pass reads the
+// generation it started with.
+func (f fullPassAdmission) oweAgainLocked(ctx context.Context, row *scanbase.SeriesRow, interrupted scanbase.FullPass, settle func(*scanbase.SeriesRow) bool) error {
+	series, err := f.c.series.ListSeriesForPath(ctx, row.CanonicalPath)
+	if err != nil {
+		return err
+	}
+	passes, err := f.c.fullPasses.FullPassesForPath(ctx, row.CanonicalPath)
+	if err != nil {
+		return err
+	}
+	open := newestUnfinishedPass(passes)
+	if open != nil && open.ID == interrupted.ID {
+		open = nil
+	}
+	_, err = f.recordLocked(ctx, waitingPass(open, series), scanbase.FullPassRequest{
+		Pass: scanbase.FullPassDraft{
+			CanonicalPath: row.CanonicalPath, Scanners: []string{row.ScannerID}, Trigger: interrupted.Trigger,
+		},
+		RequestersOf: interrupted.ID,
+	}, settle, row)
+	return err
 }
 
 // members validates named scanners or selects all runnable scanners when unnamed.
@@ -134,21 +176,6 @@ func (f fullPassAdmission) members(ctx context.Context, canonical string, series
 		return nil, scanbase.ErrNoScannerAvailable
 	}
 	return scanbase.UniqueSortedStrings(members), nil
-}
-
-func (f fullPassAdmission) oweLocked(ctx context.Context, series []scanbase.SeriesRow, members []string, passID string, trigger api.ScanTrigger) error {
-	bySeries := make(map[string]scanbase.SeriesRow, len(series))
-	for _, row := range series {
-		bySeries[row.ScannerID] = row
-	}
-	planner := seriesPlanner(f)
-	for _, id := range members {
-		row := bySeries[id]
-		if err := planner.requestFullLocked(ctx, &row, passID, trigger); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (f fullPassAdmission) resolveExecution(ctx context.Context, canonical string, row scanbase.SeriesRow) (dispatchExecution, error) {

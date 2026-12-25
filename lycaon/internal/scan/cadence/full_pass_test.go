@@ -67,17 +67,6 @@ func requireOneGeneration(t *testing.T, pass scanbase.FullPass) {
 	}
 }
 
-func attachedCadence(t *testing.T) (*Service, *scanbase.SQLStore, string, string) {
-	t.Helper()
-	cadence, store := newTestCadence(t, newTestClock())
-	dir := t.TempDir()
-	seedNonEmptyProject(t, dir)
-	testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
-	canonical, err := scanbase.CanonicalPath(dir)
-	testutil.FailErr(t, "canonical path", err)
-	return cadence, store, dir, canonical
-}
-
 func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 	cadence, store, dir, canonical := attachedCadence(t)
 	busy := occupyScanner(t, store, canonical, "lycaon-sast")

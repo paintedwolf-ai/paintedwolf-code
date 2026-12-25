@@ -271,6 +271,15 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 }
 
 const (
+	// FailureCanceled is a scan a person stopped by turning scanners off.
+	FailureCanceled = "SCAN_CANCELED"
+	// FailurePreempted is a scan stopped because later work covers everything it
+	// would have, or nobody needs its folder any more.
+	FailurePreempted = "SCAN_PREEMPTED"
+	// FailureInterrupted is a scan that ended without anybody wanting it to, for
+	// example because the app quit.
+	FailureInterrupted       = "SCAN_INTERRUPTED"
+	FailureLeaseExpired      = "SCAN_LEASE_EXPIRED"
 	FailurePathsUnavailable  = "SCAN_PATHS_UNAVAILABLE"
 	FailureDefinitionChanged = "SCAN_DEFINITION_CHANGED"
 	FailureSelectionUnread   = "SCAN_SELECTION_UNREAD"
@@ -280,3 +289,14 @@ const (
 	FailureIngest            = "SCAN_INGEST_FAILED"
 	FailureCommit            = "SCAN_RESULT_COMMIT_FAILED"
 )
+
+// WorkStillOwed reports whether the scan ended for a reason that says nothing
+// about its work: neither its scanner failed nor did anybody stop it.
+func WorkStillOwed(scan api.CodeScan) bool {
+	switch scan.FailureCode {
+	case FailureInterrupted, FailureLeaseExpired, FailureSelectionUnread:
+		return true
+	default:
+		return false
+	}
+}

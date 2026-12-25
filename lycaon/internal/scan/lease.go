@@ -44,7 +44,7 @@ func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, er
 			}
 			if err := q.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
 				CoverageStatus: string(api.ScanCoverageUnavailable),
-				FailureCode:    "SCAN_LEASE_EXPIRED", ScanID: id,
+				FailureCode:    FailureLeaseExpired, ScanID: id,
 			}); err != nil {
 				return err
 			}

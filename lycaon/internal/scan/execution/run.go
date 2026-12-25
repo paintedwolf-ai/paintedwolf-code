@@ -29,7 +29,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	defer stopHeartbeat()
 	ctx = claimCtx
 	if r.Settings != nil && !r.Settings.Effective().Enabled {
-		r.cancel(ctx, job, scannersDisabledReason)
+		r.cancel(ctx, job, scanbase.FailureCanceled, scannersDisabledReason)
 		return
 	}
 	livePaths, err := r.reads.LoadPaths(ctx, job.ID)
@@ -67,7 +67,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 		Units:     map[backgroundwork.Resource]int{backgroundwork.ResourceCPU: policy.CPUUnits},
 	})
 	if errors.Is(err, backgroundwork.ErrSuperseded) {
-		r.cancel(ctx, job, "superseded by a newer scan generation")
+		r.cancel(ctx, job, scanbase.FailureInterrupted, "superseded by a newer scan generation")
 		return
 	}
 	if err != nil {
@@ -110,14 +110,7 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	r.reconcileSoftRuntime(ctx, job, policy, startedAt)
 	if ctx.Err() != nil || errors.Is(scanCtx.Err(), context.Canceled) {
-		reason := "scan interrupted"
-		if preempted := r.preemptionReason(job.ID); preempted != "" {
-			reason = preempted
-		}
-		if r.Settings != nil && !r.Settings.Effective().Enabled {
-			reason = scannersDisabledReason
-		}
-		r.cancel(ctx, job, reason)
+		r.cancelStopped(ctx, job)
 		return
 	}
 	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
@@ -126,14 +119,14 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	}
 	if err != nil {
 		if r.Settings != nil && !r.Settings.Effective().Enabled {
-			r.cancel(ctx, job, scannersDisabledReason)
+			r.cancel(ctx, job, scanbase.FailureCanceled, scannersDisabledReason)
 			return
 		}
 		r.failWithCode(ctx, job, scanbase.FailureEngine, err)
 		return
 	}
 	if r.Settings != nil && !r.Settings.Effective().Enabled {
-		r.cancel(ctx, job, scannersDisabledReason)
+		r.cancel(ctx, job, scanbase.FailureCanceled, scannersDisabledReason)
 		return
 	}
 	scanoutput.NormalizeResultPaths(result, source.ProjectDir)

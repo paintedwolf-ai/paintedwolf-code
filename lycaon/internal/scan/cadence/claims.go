@@ -24,6 +24,9 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	if b.c.roots.isRetired(canonical) {
 		return nil, nil
 	}
+	if refused, err := seriesPlanner(b).retireRefusedLocked(ctx, canonical); err != nil || refused {
+		return nil, err
+	}
 	rows, err := b.c.series.ListSeriesForPath(ctx, canonical)
 	if err != nil {
 		return nil, err
@@ -187,11 +190,23 @@ func (b claimBook) heartbeatClaims(ctx context.Context, claimed []scanbase.Serie
 }
 
 func releaseClaim(row *scanbase.SeriesRow) {
+	if row.KeepsPaths() {
+		row.DesiredPaths = unionSorted(row.DesiredPaths, row.DispatchPaths)
+	}
 	row.DispatchToken = ""
 	row.ClaimHeartbeatAt = time.Time{}
 	row.DispatchPassID = ""
 	row.DispatchPaths = nil
 	row.DispatchTrigger = ""
+}
+
+// leaveDispatch releases a claim without a scan. The paths kept for the scanner
+// are asked for again.
+func leaveDispatch(row *scanbase.SeriesRow) {
+	releaseClaim(row)
+	if len(row.DesiredPaths) > 0 {
+		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
+	}
 }
 
 // holdDispatchedDesire restores released claim work unless superseded by a newer pass.
@@ -215,13 +230,16 @@ func restoreFrozenDispatch(row *scanbase.SeriesRow, now time.Time) {
 	row.DueAt = now
 }
 
-func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRow, record *api.CodeScan) error {
+func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRow, record *api.CodeScan, withoutBase bool) error {
 	if record == nil {
 		return fmt.Errorf("scanner %s enqueue returned no scan", claimed.ScannerID)
 	}
 	planner := seriesPlanner(b)
 	b.c.mu.Lock()
 	held, err := b.settleClaim(ctx, claimed, func(row *scanbase.SeriesRow) {
+		if withoutBase {
+			row.LastCoveredSnapshotID = ""
+		}
 		releaseClaim(row)
 		row.ConsecutiveFailures = 0
 		row.ClearUnavailable()
@@ -306,7 +324,7 @@ func (b claimBook) leavePass(ctx context.Context, claimed scanbase.SeriesRow) {
 	defer b.c.mu.Unlock()
 	planner := seriesPlanner(b)
 	if _, err := b.settleClaim(ctx, claimed, func(row *scanbase.SeriesRow) {
-		releaseClaim(row)
+		leaveDispatch(row)
 		planner.rearmHeldDesireLocked(row)
 	}); err != nil {
 		slog.WarnContext(ctx, "release full pass member", "scanner_id", claimed.ScannerID, "error", err)
