@@ -285,18 +285,29 @@ func (g *unixGuard) settledProcesses() int {
 }
 
 // snapshotMembersLocked records the leader's session members while its session
-// ID is still reserved, so members that outlive it can be swept.
+// ID is still reserved, so members that outlive it can be swept. A listing that
+// failed is no empty one: it is repeated for as long as an end may take, unless the
+// command is being stopped, whose end lists again by itself.
 func (g *unixGuard) snapshotMembersLocked() {
 	if g.reaped {
 		return
 	}
 	if g.leader.PID > 0 && !g.supervised {
-		var members []osprocess.Incarnation
-		members, g.snapshotErr = g.ops.sessionMembers(g.leader.PID)
-		for _, inc := range members {
-			if inc.PID != g.leader.PID {
-				g.snapshot = appendIncarnation(g.snapshot, inc)
+		for deadline := time.Now().Add(g.ops.endLimit); ; {
+			var members []osprocess.Incarnation
+			members, g.snapshotErr = g.ops.sessionMembers(g.leader.PID)
+			for _, inc := range members {
+				if inc.PID != g.leader.PID {
+					g.snapshot = appendIncarnation(g.snapshot, inc)
+				}
 			}
+			if g.snapshotErr == nil || g.terminated || time.Now().After(deadline) {
+				break
+			}
+			g.mu.Unlock()
+			workcount.Polled(context.Background(), "exec.listSession")
+			time.Sleep(sessionEndPoll)
+			g.mu.Lock()
 		}
 		if len(g.snapshot) > 0 {
 			trackReaperMembers(g.leader.PID, g.snapshot)
@@ -365,9 +376,6 @@ func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
 func (g *unixGuard) kill(cmd *exec.Cmd) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.timers.released {
-		return
-	}
 	g.terminated = true
 	g.killAttempted = true
 	if g.timers.kill != nil {
@@ -463,8 +471,8 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd, waitDone <-chan struct{}) bool 
 // the scan) are signalled. A SIGKILL then ends the session; before the reap, wait
 // does that once the leader has exited.
 func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelivery {
-	if g.end != nil {
-		return signalDelivery{} // the end signals whom it must
+	if g.timers.released || g.end != nil {
+		return signalDelivery{} // settled, or the end signals whom it must
 	}
 	if g.supervised {
 		if g.reaped {
@@ -603,7 +611,7 @@ func appendIncarnation(list []osprocess.Incarnation, candidate osprocess.Incarna
 func (g *unixGuard) relay(cmd *exec.Cmd, sig syscall.Signal) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.supervised || g.leader.PID <= 0 {
+	if !g.supervised || g.leader.PID <= 0 || g.timers.released {
 		return g.signalLocked(cmd, sig).any
 	}
 	delivered := false

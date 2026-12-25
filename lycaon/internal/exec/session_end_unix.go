@@ -61,7 +61,9 @@ func defaultSessionOps() sessionOps {
 // end between two looks at the process table. So the session is listed once more.
 // Whom that finds is not signalled, since nothing proves that it belongs to the
 // command, and the end reports it instead of success. A supervisor adopts what
-// its programs leave, and asks the kernel in place of that listing.
+// its programs leave, and asks the kernel in place of that listing. Without one a
+// gap stays: a program that starts another and ends while that last listing is
+// read can hide it.
 type sessionEnd struct {
 	ops    sessionOps
 	leader osprocess.Incarnation
@@ -70,6 +72,8 @@ type sessionEnd struct {
 	known   []osprocess.Incarnation
 	refused map[osprocess.Incarnation]error
 	killed  []osprocess.Incarnation
+	// halted is the keeper that was sent SIGSTOP.
+	halted osprocess.Incarnation
 	// unlisted says why the last listing failed, unproven whom the last listing
 	// found without a known member, overdue that the end ran out of time.
 	unlisted, unproven, overdue error
@@ -113,11 +117,13 @@ func (e *sessionEnd) step() bool {
 		e.signalAll(before, syscall.SIGKILL)
 		return len(before) == 0 && e.vacant()
 	}
-	// Only a listing that began when the keeper was stopped has every program it started.
-	stopped := e.ops.phase(keeper) == osprocess.PhaseStopped
+	// Only a listing that began when the keeper was stopped has every program it
+	// started. Stopped by somebody else, such as a debugger, it may be let go.
+	stopped := e.halted == keeper && e.ops.phase(keeper) == osprocess.PhaseStopped
 	listed := e.list(keeper)
 	if !stopped {
 		// Nobody else is killed yet: should the keeper go first, another takes over.
+		e.halted = keeper
 		e.signal(keeper, syscall.SIGSTOP)
 		return false
 	}

@@ -15,7 +15,8 @@ const (
 	PhaseGone Phase = iota
 	// PhaseRunning covers every process that can still run its own code.
 	PhaseRunning
-	// PhaseStopped means a signal holds the process; it starts nothing.
+	// PhaseStopped means a signal or a debugger holds the process. It starts
+	// nothing until it is let go.
 	PhaseStopped
 	// PhaseExited means only the parent's wait is outstanding.
 	PhaseExited

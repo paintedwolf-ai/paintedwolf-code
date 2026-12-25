@@ -22,15 +22,16 @@ var treeOps = defaultTreeOps
 func defaultTreeOps() sessionOps {
 	ops := platformOps().sessionOps
 	ops.sessionMembers = osprocess.Descendants
-	ops.childless = reapAdoptedChildren
+	ops.childless = func() bool { return reapChildren(syscall.WNOHANG) }
 	return ops
 }
 
-// reapAdoptedChildren collects ended children and reports whether none is left.
-func reapAdoptedChildren() bool {
+// reapChildren collects ended children, adopted ones too, and reports whether
+// none is left. Without WNOHANG it waits until that is so.
+func reapChildren(options int) bool {
 	for {
 		var status syscall.WaitStatus
-		pid, err := syscall.Wait4(-1, &status, syscall.WNOHANG, nil)
+		pid, err := syscall.Wait4(-1, &status, options, nil)
 		switch {
 		case errors.Is(err, syscall.EINTR), err == nil && pid > 0:
 		default:
@@ -52,7 +53,9 @@ type supervision struct {
 
 // settle ends the tree once the primary finishes or the engine asks, without
 // further delay on a kill request or engine loss. It returns the primary's
-// outcome and what it could not end.
+// outcome and what it could not end. Without an engine nobody hears of that, so it
+// returns only once everything has ended: until then the engine's companion sees
+// the supervisor and keeps the directories that its programs may use.
 func (s supervision) settle() (result, left error) {
 	// The primary is known without a look at the process table.
 	var known []osprocess.Incarnation
@@ -99,6 +102,15 @@ func (s supervision) settle() (result, left error) {
 		}
 	}
 	left = end.run()
+	select {
+	case <-s.gone:
+		if !collected {
+			result = <-s.finished
+		}
+		reapChildren(0)
+		return result, nil
+	default:
+	}
 	if collected {
 		return result, left
 	}
