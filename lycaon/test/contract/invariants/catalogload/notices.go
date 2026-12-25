@@ -1,7 +1,6 @@
 package catalogload
 
 import (
-	"slices"
 	"sort"
 	"strings"
 
@@ -101,15 +100,12 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
 	},
 }, {
-	// Every notice a stop leaves in the chat has visible copy, and every
-	// transcript notice is one a stop leaves.
+	// The notice a stop leaves in the chat has visible copy, and it is the only
+	// transcript notice.
 	Name:    "user-notice-transcript-closure",
-	Anchors: []invariants.Anchor{invariants.Func("internal/session/stopping", "NoticeCodes")},
+	Anchors: []invariants.Anchor{invariants.Package("internal/session/stopping")},
 	Check: func(r *invariants.Run) {
-		raised := map[string]bool{}
-		for _, code := range stopping.NoticeCodes() {
-			raised[code] = true
-		}
+		raised := map[string]bool{stopping.PromptNotRestoredCode: true}
 		surfaceClosure(r, "transcript", raised, noticeSurfaceCodes(notices(r), "transcript"), func(string) bool { return false })
 	},
 }, {
@@ -148,7 +144,7 @@ var noticeClosure = []invariants.Invariant{{
 				r.Report("the ledger declares %s, which has no user notice", code)
 			}
 		}
-		for _, code := range slices.Concat(turnsettlement.NoticeCodes(), stopping.NoticeCodes()) {
+		for _, code := range append(turnsettlement.NoticeCodes(), stopping.PromptNotRestoredCode) {
 			declared[code] = true
 		}
 		for code := range cfg.UserNotices {
