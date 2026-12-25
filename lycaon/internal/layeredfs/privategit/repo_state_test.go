@@ -596,7 +596,8 @@ func repoRecordPersistedLeasesParticipateInGcBeforeViewReattachmentAndFailClosed
 		t.Fatalf("expected both headA (%s) and headB (%s) to remain in store", headA, headB)
 	}
 
-	// Verify invalid/malformed lease files in <storeRoot>/leases cause both CollectGarbage and store open to fail closed.
+	// Verify invalid/malformed lease files in <storeRoot>/leases allow store open (so startup
+	// does not fail) while CollectGarbage fails closed and nextLease skips the corrupt file's ID.
 	leasesDir := filepath.Join(mgr2.Store().RootDir(), "leases")
 	badLeasePath := filepath.Join(leasesDir, "lease-view-999999.json")
 	for _, badPayload := range []string{
@@ -613,9 +614,19 @@ func repoRecordPersistedLeasesParticipateInGcBeforeViewReattachmentAndFailClosed
 		if _, gcErr := mgr2.Store().CollectGarbage(ctx); !errors.Is(gcErr, ErrCorruptObjectStore) {
 			t.Fatalf("expected ErrCorruptObjectStore from CollectGarbage on bad lease payload %q, got %v", badPayload, gcErr)
 		}
-		if _, openErr := NewRetainedObjectStore(mgr2.Store().RootDir()); !errors.Is(openErr, ErrCorruptObjectStore) {
-			t.Fatalf("expected ErrCorruptObjectStore from NewRetainedObjectStore on bad lease payload %q, got %v", badPayload, openErr)
+		reopened, openErr := NewRetainedObjectStore(mgr2.Store().RootDir())
+		if openErr != nil {
+			t.Fatalf("expected NewRetainedObjectStore to open despite bad lease payload %q, got %v", badPayload, openErr)
 		}
+		if _, gcErr := reopened.CollectGarbage(ctx); !errors.Is(gcErr, ErrCorruptObjectStore) {
+			t.Fatalf("expected ErrCorruptObjectStore from reopened CollectGarbage on bad lease payload %q, got %v", badPayload, gcErr)
+		}
+		nextLeaseID, retainErr := reopened.RetainForCheckpoint("cp-after-bad-lease", []string{headA})
+		testutil.FailErr(t, "retain after bad lease", retainErr)
+		if nextLeaseID != "lease-checkpoint-1000000" {
+			t.Fatalf("nextLeaseID = %q, want lease-checkpoint-1000000 so bad lease 999999 is never overwritten", nextLeaseID)
+		}
+		testutil.FailErr(t, "release next lease", reopened.ReleaseLease(nextLeaseID))
 		testutil.FailErr(t, "remove bad lease file", os.Remove(badLeasePath))
 	}
 }
