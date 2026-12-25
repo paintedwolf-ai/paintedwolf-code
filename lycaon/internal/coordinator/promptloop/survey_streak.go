@@ -102,7 +102,7 @@ func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageI
 			return batchActed, nil, statusCursorInfo{}
 		case contract.SurveyNeutral:
 			continue
-		case name == commandToolName:
+		case name == toolcontract.ToolCommand:
 			if commandHadEffects(msg.ToolResult) {
 				return batchActed, nil, statusCursorInfo{}
 			}
