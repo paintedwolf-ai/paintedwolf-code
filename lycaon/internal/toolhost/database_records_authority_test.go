@@ -261,13 +261,13 @@ func (m *recordsTestCheckpointMgr) SessionApprovalDenied(context.Context, string
 	return false, nil
 }
 
-func newRecordsApprovalStore(t *testing.T, rulesYAML string) (*settings.ApprovalStore, *settings.RuleApprovalGate) {
+func newRecordsApprovalStore(t *testing.T, rulesYAML string) (*settings.ApprovalStore, hitl.ApprovalGate) {
 	t.Helper()
 	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
 	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
 	store, err := settings.NewApprovalStoreAt(rulesPath)
 	testutil.FailErr(t, "approval store", err)
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(store.Close)
 	return store, settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 }
 
