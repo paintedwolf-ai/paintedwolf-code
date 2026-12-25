@@ -56,7 +56,7 @@ type WorkerQueue interface {
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
 	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
-	// round is recorded.
+	// round is recorded, and refuses a canceled one.
 	ReleaseAdmitted(ctx context.Context, id string) error
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
