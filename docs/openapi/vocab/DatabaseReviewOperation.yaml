@@ -1,0 +1,16 @@
+# DatabaseReviewOperation: stored in review payloads' projection edit_plans and
+# carried by DatabasePlan.operation.
+name: DatabaseReviewOperation
+go_package: lycaon/internal/howl/workspace
+openapi: true
+go_type: ReviewOperation
+go_const_prefix: Operation
+description: What a proposal waiting for a person would do.
+values:
+  - id: rename
+    comment: changes the name of one definition in source files.
+  - id: retarget
+    comment: points call sites at another definition.
+  - id: sql
+    go: SQL
+    comment: runs one SQL command again that removes or replaces saved rows.

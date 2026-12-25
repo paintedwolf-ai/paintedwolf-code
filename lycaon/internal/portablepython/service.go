@@ -561,21 +561,30 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 	}
 	// A refused or revoked optional frame must not suppress ordinary
 	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
-	d, err := req.Databases.Open(ctx, execID)
+	d := req.Databases.Open(ctx, execID)
 	if d.Close != nil {
 		defer d.Close()
 	}
-	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx, d.Order[0]) != nil {
+	if d.Fault != nil || len(d.Order) == 0 || d.Validate == nil {
 		return ordinary, ctx.Err()
 	}
-	text, err := req.Databases.Help(ctx, d.Namespace, d.Order[0], d.Writable[d.Order[0]])
-	if err != nil {
-		return "", err
+	for _, basename := range d.Order {
+		if d.Validate(ctx, basename) != nil {
+			continue
+		}
+		text, err := req.Databases.Help(ctx, d.Namespace, basename, d.Writable[basename])
+		if err != nil {
+			return "", err
+		}
+		if text == "" {
+			continue
+		}
+		if d.Validate(ctx, basename) != nil {
+			break
+		}
+		return ordinary + "\n" + text, ctx.Err()
 	}
-	if d.Validate(ctx, d.Order[0]) != nil {
-		return ordinary, ctx.Err()
-	}
-	return ordinary + "\n" + text, ctx.Err()
+	return ordinary, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
@@ -773,10 +782,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	workspace, err := s.settledWorkspaceFor(execCtx, req, rootSpecs, overlay, observer, &inv)
-	if err != nil {
-		return nil, err
-	}
+	workspace := s.settledWorkspaceFor(execCtx, req, rootSpecs, overlay, observer, &inv)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()

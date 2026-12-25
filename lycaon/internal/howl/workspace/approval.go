@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -32,7 +34,8 @@ type WriteChallenge struct {
 // WriteImpact is the entire table-level projection presented for review.
 // SQL, literals, parameter names and values remain solely in the command.
 type WriteImpact struct {
-	Table, Effect string
+	Table         string
+	Effect        schema.WriteEffect
 	Rows          int64
 	ResultingRows int64
 }
@@ -53,8 +56,10 @@ func (f *Frame) withWrites(ctx context.Context, e Entry, peers map[string]int64,
 	if f == nil || f.area.directory == nil || e.root.ReadOnly {
 		return ErrUnavailable
 	}
-	if err := f.holds(e); err != nil {
+	if current, err := f.Lookup(e.Name); err != nil {
 		return err
+	} else if current != e {
+		return ErrStale
 	}
 	keys := append(slices.Sorted(maps.Keys(peers)), e.Key)
 	return f.Guard(ctx, keys, func() error {
@@ -86,7 +91,7 @@ func (f *Frame) peerStamp(peers map[string]int64) string {
 // No SQLite access while holding a queue or registry lock. Reopen peers in
 // read-only mode, revalidate their saved dependencies and compare the exact
 // generations. Historical-only inputs still require current root authority.
-// A peer that could not be read is an error, because the approval still waits.
+// An error means an input could not be read, so the challenge may still hold.
 func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relation.Budget) (bool, error) {
 	if len(c.peers) == 0 {
 		return true, nil
@@ -94,91 +99,94 @@ func (f *Frame) currentPeers(ctx context.Context, c WriteChallenge, budget relat
 	if c.peerAuthority == "" || f.peerStamp(c.peers) != c.peerAuthority {
 		return false, nil
 	}
-	err := f.Guard(ctx, slices.Sorted(maps.Keys(c.peers)), func() error { return nil })
+	if err := f.Guard(ctx, slices.Sorted(maps.Keys(c.peers)), func() error { return nil }); err != nil {
+		return false, peerFailure(err)
+	}
 	for _, e := range f.entries {
-		if err != nil {
-			break
-		}
 		generation, needed := c.peers[e.Key]
 		if !needed || generation < 0 {
 			continue
 		}
-		var in shell.Invocation
-		if in, err = f.ReviewOperand(e, budget, false); err != nil {
-			break
+		in, err := f.ReviewOperand(e, budget, false)
+		if err != nil {
+			return false, peerFailure(err)
 		}
-		var meta shell.Metadata
-		if meta, err = shell.Inspect(ctx, in); err == nil && generation != meta.Generation {
+		meta, err := shell.Inspect(ctx, in)
+		if err != nil {
+			return false, peerFailure(err)
+		}
+		if generation != meta.Generation {
 			return false, nil
 		}
 	}
-	if Withdrawn(err) {
-		return false, nil
-	}
-	return err == nil, err
+	return true, nil
 }
 
-// waiting lists the undecided challenges at one generation, before their peers
-// are checked.
-func (f *Frame) waiting(ctx context.Context, e Entry, generation int64) ([]WriteChallenge, error) {
+// peerFailure keeps a failure to read an input apart from an answer that the
+// input is gone, and from the state of the database being written.
+func peerFailure(err error) error {
+	switch kind := shell.Kind(err); {
+	case kind == shell.UnknownObject || kind == shell.UnknownName || kind == shell.Stale:
+		return nil
+	case kind == shell.Interrupted:
+		return err
+	}
+	return fmt.Errorf("%w: write input: %w", ErrUnreadable, err)
+}
+
+// PendingWrites returns every challenge a person may decide. With an error the
+// returned challenges remain valid, and others could not be checked.
+func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
+	return f.pendingWrites(ctx, e, generation, budget, func(WriteChallenge) bool { return true })
+}
+
+func (f *Frame) pendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget, wanted func(WriteChallenge) bool) ([]WriteChallenge, error) {
 	var items []WriteChallenge
 	err := f.withWrites(ctx, e, nil, func(q *writeQueue) error {
 		for _, c := range q.items {
-			if c.authority == f.writeAuthority(e) && c.Generation == generation && !c.granted {
+			if c.authority == f.writeAuthority(e) && c.Generation == generation && !c.granted && wanted(c) {
 				c.Impacts = slices.Clone(c.Impacts)
 				items = append(items, c)
 			}
 		}
 		return nil
 	})
-	return items, err
-}
-
-func (f *Frame) PendingWrites(ctx context.Context, e Entry, generation int64, budget relation.Budget) ([]WriteChallenge, error) {
-	items, err := f.waiting(ctx, e, generation)
 	if err != nil {
 		return nil, err
 	}
 	live := items[:0]
 	keys := map[string]int64{}
+	var unread error
 	for _, c := range items {
 		current, err := f.currentPeers(ctx, c, budget)
-		if err != nil {
+		if shell.Kind(err) == shell.Interrupted {
 			return nil, err
 		}
+		unread = errors.Join(unread, err)
 		if current {
 			live = append(live, c)
 			maps.Copy(keys, c.peers)
 		}
 	}
 	if len(live) == 0 {
-		return nil, nil
+		return nil, unread
 	}
 	if err := f.withWrites(ctx, e, keys, func(*writeQueue) error { return nil }); err != nil {
 		return nil, err
 	}
-	return live, nil
+	return live, unread
 }
 
 func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, digest string, allow bool, budget relation.Budget) (WriteChallenge, error) {
 	var out WriteChallenge
-	items, err := f.waiting(ctx, e, generation)
+	live, err := f.pendingWrites(ctx, e, generation, budget, func(c WriteChallenge) bool { return c.ID == id && c.Digest == digest })
 	if err != nil {
 		return out, err
 	}
-	i := slices.IndexFunc(items, func(c WriteChallenge) bool { return c.ID == id && c.Digest == digest })
-	if i < 0 {
+	if len(live) == 0 {
 		return out, ErrUnavailable
 	}
-	selected := items[i]
-	current, err := f.currentPeers(ctx, selected, budget)
-	if err != nil {
-		return out, err
-	}
-	if !current {
-		return out, ErrUnavailable
-	}
-	err = f.withWrites(ctx, e, selected.peers, func(q *writeQueue) error {
+	err = f.withWrites(ctx, e, live[0].peers, func(q *writeQueue) error {
 		for i, c := range q.items {
 			if c.authority != f.writeAuthority(e) || c.Generation != generation || c.ID != id || c.Digest != digest || c.granted {
 				continue
@@ -202,13 +210,14 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 type WriteGate struct {
 	frame   *Frame
 	entry   Entry
+	budget  relation.Budget
 	chain   string
 	claimed []WriteChallenge
-	stopped bool
 }
 
-func (f *Frame) WriteGate(e Entry, args []string) *WriteGate {
-	return &WriteGate{frame: f, entry: e, chain: opaque(args...)}
+// WriteGate reads the databases that waiting changes depend on within budget.
+func (f *Frame) WriteGate(e Entry, args []string, budget relation.Budget) *WriteGate {
+	return &WriteGate{frame: f, entry: e, budget: budget, chain: opaque(args...)}
 }
 
 func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
@@ -242,7 +251,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		}
 		impacts = append(impacts, WriteImpact{
 			Table:         strings.Clone(name),
-			Effect:        strings.Clone(effect),
+			Effect:        effect,
 			Rows:          w.PriorRows[name],
 			ResultingRows: w.ResultingRows[name],
 		})
@@ -253,7 +262,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		reviewCopy = &cp
 	}
 	f, e := g.frame, g.entry
-	return f.withWrites(ctx, e, w.Peers, func(q *writeQueue) error {
+	admit := func(q *writeQueue) error {
 		authority := f.writeAuthority(e)
 		digest := opaque(authority, peerAuthority, g.chain)
 		for i, c := range q.items {
@@ -265,31 +274,79 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 				q.items = append(q.items[:i], q.items[i+1:]...)
 				return nil
 			}
-			g.stopped = true
-			return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewPending)
+			return ErrReviewRequired
 		}
 		var nonce [32]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return ErrUnavailable
 		}
-		q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, Review: reviewCopy, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority})
-		g.stopped = true
-		return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewPending)
+		if err := q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, Review: reviewCopy, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority}); err != nil {
+			return err
+		}
+		return ErrReviewRequired
+	}
+	err := f.withWrites(ctx, e, w.Peers, admit)
+	if !errors.Is(err, ErrReviewsFull) {
+		return err
+	}
+	if err := f.forgetOutdated(ctx, e, g.budget); err != nil {
+		return err
+	}
+	return f.withWrites(ctx, e, w.Peers, admit)
+}
+
+// maxWriteChallenges bounds what one database asks a person at a time.
+const maxWriteChallenges = 32
+
+// add queues a change for review. Changes to an earlier generation can no
+// longer happen and make room, and an approved one waits for nobody. One that a
+// person can still decide never gives way.
+func (q *writeQueue) add(c WriteChallenge) error {
+	q.items = slices.DeleteFunc(q.items, func(old WriteChallenge) bool { return old.key == c.key && old.Generation < c.Generation })
+	waiting := 0
+	for _, old := range q.items {
+		if old.key == c.key && !old.granted {
+			waiting++
+		}
+	}
+	if waiting >= maxWriteChallenges {
+		return ErrReviewsFull
+	}
+	q.items = append(q.items, c)
+	return nil
+}
+
+// forgetOutdated drops the waiting changes whose other databases moved on. Those
+// can no longer happen. One whose databases could not be read stays.
+func (f *Frame) forgetOutdated(ctx context.Context, e Entry, budget relation.Budget) error {
+	var waiting []WriteChallenge
+	if err := f.withWrites(ctx, e, nil, func(q *writeQueue) error {
+		for _, c := range q.items {
+			if c.key == e.Key && !c.granted {
+				waiting = append(waiting, c)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	outdated := map[string]bool{}
+	for _, c := range waiting {
+		current, err := f.currentPeers(ctx, c, budget)
+		if shell.Kind(err) == shell.Interrupted {
+			return err
+		}
+		outdated[c.ID] = err == nil && !current
+	}
+	return f.withWrites(ctx, e, nil, func(q *writeQueue) error {
+		q.items = slices.DeleteFunc(q.items, func(c WriteChallenge) bool { return outdated[c.ID] })
+		return nil
 	})
 }
 
-func (q *writeQueue) add(c WriteChallenge) {
-	if len(q.items) >= 32 {
-		q.items = q.items[1:]
-	}
-	q.items = append(q.items, c)
-}
-
-// Challenged reports whether the gate observed or posted a challenge,
-// not whether it is still pending when the rejection is delivered.
-func (g *WriteGate) Challenged() bool { return g.stopped }
-
-// Finish gives an approval back when the change it was for did not happen.
+// Finish gives back the approvals of a run that saved nothing. An approval
+// covers one saved change, and its digest still allows no other. Without a
+// known outcome it stays spent.
 func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr error) {
 	if len(result.Commits) > 0 || shell.Kind(runErr) == shell.Uncertain {
 		return
@@ -301,18 +358,9 @@ func (g *WriteGate) restore(ctx context.Context) {
 	if len(g.claimed) == 0 {
 		return
 	}
-	_ = g.frame.withWrites(ctx, g.entry, nil, func(q *writeQueue) error {
+	_ = g.frame.withWrites(context.WithoutCancel(ctx), g.entry, nil, func(q *writeQueue) error {
 		for _, prior := range g.claimed {
-			found := false
-			for _, c := range q.items {
-				if c.Digest == prior.Digest {
-					found = true
-					break
-				}
-			}
-			if !found {
-				q.add(prior)
-			}
+			q.items = append(slices.DeleteFunc(q.items, func(c WriteChallenge) bool { return c.Digest == prior.Digest }), prior)
 		}
 		return nil
 	})
@@ -337,7 +385,7 @@ func (f *Frame) StagedGate(program string) *StagedGate {
 func (s *StagedGate) Admit(ctx context.Context, e Entry, w shell.Write) error {
 	g := s.gates[e.Key]
 	if g == nil {
-		g = s.frame.WriteGate(e, []string{s.program})
+		g = s.frame.WriteGate(e, []string{s.program}, nil)
 		s.gates[e.Key] = g
 	}
 	return g.Admit(ctx, w)
@@ -350,6 +398,8 @@ func (s *StagedGate) Restore(ctx context.Context) {
 	}
 }
 
+// refresh drops what the caller's present access no longer covers. While a
+// database cannot be written, its changes keep waiting and approvals end.
 func (q *writeQueue) refresh(f *Frame) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -360,10 +410,17 @@ func (q *writeQueue) refresh(f *Frame) {
 			continue
 		}
 		for _, e := range f.entries {
-			if e.Key == c.key && !e.root.ReadOnly && !e.root.Frozen && f.writeAuthority(e) == c.authority && f.peerStamp(c.peers) == c.peerAuthority {
-				keep = append(keep, c)
-				break
+			if e.Key != c.key || f.writeAuthority(e) != c.authority {
+				continue
 			}
+			if e.root.ReadOnly || e.root.Frozen {
+				if !c.granted {
+					keep = append(keep, c)
+				}
+			} else if f.peerStamp(c.peers) == c.peerAuthority {
+				keep = append(keep, c)
+			}
+			break
 		}
 	}
 	clear(q.items[len(keep):])

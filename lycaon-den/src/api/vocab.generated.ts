@@ -84,6 +84,14 @@ import type {
   CostScope,
   CoverageDisposition,
   CredentialIndexingStepReason,
+  DatabaseFileResult,
+  DatabaseGapReason,
+  DatabaseGapScope,
+  DatabaseReviewAction,
+  DatabaseReviewOperation,
+  DatabaseReviewReason,
+  DatabaseReviewState,
+  DatabaseWriteEffect,
   DetectionPackRejectCode,
   DraftStatus,
   EditorActionPreset,
@@ -819,6 +827,13 @@ export const API_ERROR_CODE = {
   WATCH_NOT_PERSON_OWNED: "watch_not_person_owned",
   WATCH_KEEP_UNAVAILABLE: "watch_keep_unavailable",
   WATCH_CONDITION_INVALID: "watch_condition_invalid",
+  DATABASE_ACCESS_CHANGED: "database_access_changed",
+  DATABASE_BUSY: "database_busy",
+  DATABASE_LIMIT_REACHED: "database_limit_reached",
+  DATABASE_DAMAGED: "database_damaged",
+  DATABASE_COMMIT_UNCONFIRMED: "database_commit_unconfirmed",
+  DATABASE_SOURCE_REFUSED: "database_source_refused",
+  DATABASE_UNREADABLE: "database_unreadable",
   WATCH_CAPACITY_REACHED: "watch_capacity_reached",
 } as const satisfies Record<string, ApiErrorCode>;
 
@@ -1384,6 +1399,100 @@ export const CREDENTIAL_INDEXING_STEP_REASON = {
   DELTA_REFRESH: "delta_refresh",
   FULL_REFRESH: "full_refresh",
 } as const satisfies Record<string, CredentialIndexingStepReason>;
+
+export const DATABASE_FILE_RESULT = {
+  SAVED: "saved",
+  NOT_SAVED: "not_saved",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, DatabaseFileResult>;
+
+export const DATABASE_GAP_REASON = {
+  RECOVERY: "recovery",
+  LIMIT: "limit",
+  BUSY: "busy",
+  WRITING: "writing",
+  CHANGED: "changed",
+  UNAVAILABLE: "unavailable",
+} as const satisfies Record<string, DatabaseGapReason>;
+
+export const DATABASE_GAP_SCOPE = {
+  DATABASE: "database",
+  PLANS: "plans",
+} as const satisfies Record<string, DatabaseGapScope>;
+
+export const DATABASE_REVIEW_ACTION = {
+  INSPECT: "inspect",
+  APPLY: "apply",
+  CANCEL: "cancel",
+  RECONCILE: "reconcile",
+  AUTHORIZE: "authorize",
+  DECLINE: "decline",
+} as const satisfies Record<string, DatabaseReviewAction>;
+
+export const DATABASE_REVIEW_OPERATION = {
+  RENAME: "rename",
+  RETARGET: "retarget",
+  SQL: "sql",
+} as const satisfies Record<string, DatabaseReviewOperation>;
+
+export const DATABASE_REVIEW_REASON = {
+  STALE_SNAPSHOT: "stale_snapshot",
+  INCOMPLETE_INVENTORY: "incomplete_inventory",
+  INCOMPLETE_SOURCE: "incomplete_source",
+  UNSAFE_RENAME: "unsafe_rename",
+  UNSAFE_RETARGET: "unsafe_retarget",
+  RESULT_TOO_LARGE: "result_too_large",
+  BINDING_CHANGED: "binding_changed",
+  INCOMPLETE_RECHECK: "incomplete_recheck",
+  PREVIEW_TOO_LARGE: "preview_too_large",
+  REVIEWS_FULL: "reviews_full",
+  CANNOT_VALIDATE_SOURCE: "cannot_validate_source",
+  DESTINATION_SCOPE: "destination_scope",
+  DESTINATION_READ_ONLY: "destination_read_only",
+  DESTINATION_TOO_LARGE: "destination_too_large",
+  DESTINATION_UNAVAILABLE: "destination_unavailable",
+  SOURCE_CHANGED: "source_changed",
+  NO_PUBLICATION: "no_publication",
+  INSPECT_SOURCE_LEDGER: "inspect_source_ledger",
+} as const satisfies Record<string, DatabaseReviewReason>;
+
+export const DATABASE_REVIEW_STATE = {
+  PENDING: "pending",
+  READY: "ready",
+  REFUSED: "refused",
+  CANCELED: "canceled",
+  APPLYING: "applying",
+  APPLIED: "applied",
+  PARTIAL: "partial",
+  UNCONFIRMED: "unconfirmed",
+  FAILED: "failed",
+  AWAITING_APPROVAL: "awaiting_approval",
+  AUTHORIZED: "authorized",
+  DECLINED: "declined",
+} as const satisfies Record<string, DatabaseReviewState>;
+
+export const DATABASE_WRITE_EFFECT = {
+  DROP_TABLE: "drop_table",
+  DROP_VIEW: "drop_view",
+  DROP_INDEX: "drop_index",
+  DROP_COLUMN: "drop_column",
+  ALTER_TABLE: "alter_table",
+  CREATE_TABLE: "create_table",
+  CREATE_VIEW: "create_view",
+  CREATE_INDEX: "create_index",
+  INSERT_OR_UPDATE: "insert_or_update",
+  REPLACE: "replace",
+  DELETE_OR_UPDATE: "delete_or_update",
+  DELETE_ALL: "delete_all",
+  DELETE_FILTERED: "delete_filtered",
+  DELETE: "delete",
+  UPDATE_OR_REPLACE: "update_or_replace",
+  UPDATE_ALL: "update_all",
+  UPDATE_FILTERED: "update_filtered",
+  UPDATE: "update",
+  INSERT: "insert",
+  SCHEMA_CHANGE: "schema_change",
+} as const satisfies Record<string, DatabaseWriteEffect>;
 
 export const DETECTION_PACK_REJECT_CODE = {
   PROJECT_UNKNOWN_ID: "project_unknown_id",

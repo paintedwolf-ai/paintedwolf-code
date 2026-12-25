@@ -36,7 +36,8 @@ func (f *Folders) BindDatabases(ctx context.Context, restore func(session, name,
 			continue
 		}
 		id, found, err := f.SessionFor(ctx, entry.Name())
-		if errors.Is(err, ErrMigrationPending) {
+		// Both speak of this one chat, whose own requests report them.
+		if errors.Is(err, ErrMigrationPending) || errors.Is(err, ErrInvalidSessionID) {
 			continue
 		}
 		if err != nil {

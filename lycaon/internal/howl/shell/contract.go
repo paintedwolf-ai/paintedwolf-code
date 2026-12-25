@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -174,6 +175,9 @@ type Result struct {
 	LimitedFiles    int64
 	LimitedUnscoped bool
 	Commits         []Commit
+	// DamagedRequests counts saved edit requests that could not be read back
+	// and were removed. Each is counted by the run that removed it.
+	DamagedRequests int
 	Evidence        []Source
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
@@ -214,8 +218,7 @@ func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncate
 
 type Commit struct {
 	// Affected records direct user DML changes only. DDL and host work do not count.
-	Affected      int64
-	AffectedKnown bool
+	Affected int64
 	// Ordinal distinguishes independent commits within a retried operation.
 	inputs      string
 	Ordinal     int
@@ -227,7 +230,7 @@ type Commit struct {
 // Write is the actual prepared operation. Admission is synchronous and
 // noninteractive. No lock may be held while awaiting user approval.
 type Write struct {
-	Effects map[string]string
+	Effects map[string]schema.WriteEffect
 	// Prefix binds preceding SQL, dot commands, parameter directives, attachments
 	// and consumed evidence. Peers uses -1 for a detached historical dependency.
 	Prefix              string
@@ -243,11 +246,15 @@ type Write struct {
 	Review              *StagedReviewRecord
 }
 
-// Previews belongs to the host. Enqueue must deduplicate by PlanID across
-// process restarts and may only queue preview preparation. Catalog returns
-// authorized edit_plans and edit_hunks rows in public schema order.
+// Previews belongs to the host. waiting is every request the database still
+// holds, in the order it was made. Admit refuses the newest one, before it
+// commits, when there is no room for them all. Enqueue takes them over,
+// deduplicating by PlanID across process restarts, and returns the cause of
+// each one it could not settle yet. Catalog returns authorized edit_plans and
+// edit_hunks rows in public schema order.
 type Previews interface {
-	Enqueue(context.Context, relation.Intent) error
+	Admit(ctx context.Context, waiting []relation.Intent) error
+	Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error
 	Catalog(ctx context.Context, rootID string) (map[string][][]any, error)
 }
 

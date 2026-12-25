@@ -2,7 +2,6 @@ package projectpaths
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -30,7 +29,7 @@ func (p *ProgramPaths) printWorkingDirectory(ctx context.Context, physical bool,
 			return err
 		}
 		if physical {
-			return invalidOperand("pwd", "no physical database directory")
+			return databaseRefusal(p, ".", DatabaseResolve)
 		}
 		_, err = io.WriteString(output, dir.Resolved.Abs+"\n")
 		return err
@@ -66,7 +65,7 @@ func (p *ProgramPaths) changeDirectory(ctx context.Context, operand string, phys
 			return err
 		}
 		if !os.SameFile(info, p.initialInfo) {
-			return invalidOperand("cd", "initial invocation directory identity changed")
+			return invalidOperand(p.initial.Resolved.DisplayPath, OperandFolderChanged)
 		}
 		p.moveTo(p.initial, info)
 		return nil
@@ -92,7 +91,7 @@ func (p *ProgramPaths) Chdir(ctx context.Context, operand string, physical bool)
 			return err
 		}
 		if physical {
-			return invalidOperand("cd", "no physical database directory")
+			return databaseRefusal(p, operand, DatabaseResolve)
 		}
 		p.moveTo(dir, nil)
 		return nil
@@ -138,6 +137,3 @@ func (e *UtilityError) Error() string {
 	}
 	return e.Operand + ": " + e.Message
 }
-
-// errNotDirectory marks a bound directory operand that names another entry.
-var errNotDirectory = errors.New("directory required")

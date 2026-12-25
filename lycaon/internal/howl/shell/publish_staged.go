@@ -476,10 +476,7 @@ func orderedStoredColumns(ctx context.Context, c *sql.Conn, ti tableInfo) ([]str
 	if err != nil {
 		return nil, "", err
 	}
-	if alias, _ := observableRowIDAlias(ti); alias != "" {
-		return cols[:len(cols)-1], alias, nil
-	}
-	return cols, "", nil
+	return cols.names, cols.rowid, nil
 }
 
 // keptUnderNewName recognizes a renamed table by its rows. An empty table
@@ -501,15 +498,15 @@ func (in *stagedInspect) keptUnderNewName(ctx context.Context, dt tableInfo) (bo
 }
 
 func buildStagedWrite(summary StagedChangeSummary) Write {
-	effects := map[string]string{}
+	effects := map[string]schema.WriteEffect{}
 	for _, name := range summary.Created {
-		effects[name] = "create"
+		effects[name] = schema.EffectCreateTable
 	}
 	for _, name := range summary.Changed {
-		effects[name] = "update"
+		effects[name] = schema.EffectUpdate
 	}
 	for _, name := range summary.Dropped {
-		effects[name] = "drop"
+		effects[name] = schema.EffectDropTable
 	}
 	peers := map[string]int64{}
 	for id, gen := range summary.Review.InvocationBases {

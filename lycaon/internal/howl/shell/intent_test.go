@@ -15,19 +15,26 @@ type queue struct {
 	plans      map[string]relation.Intent
 	fail       bool
 	err        error
+	full       error
 	deliveries int
 }
 
-func (q *queue) Enqueue(ctx context.Context, intent relation.Intent) error {
-	q.plans[intent.PlanID] = intent
-	q.deliveries++
-	if q.err != nil {
-		return q.err
+func (q *queue) Admit(context.Context, []relation.Intent) error { return q.full }
+
+func (q *queue) Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error {
+	left := map[string]error{}
+	for _, intent := range waiting {
+		q.plans[intent.PlanID] = intent
+		q.deliveries++
+		if q.err != nil {
+			left[intent.PlanID] = q.err
+			continue
+		}
+		if q.fail {
+			left[intent.PlanID] = errors.New("interrupted acknowledgement")
+		}
 	}
-	if q.fail {
-		return errors.New("interrupted acknowledgement")
-	}
-	return nil
+	return left
 }
 func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]any, error) {
 	catalog := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}
@@ -197,7 +204,7 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 	// Retry on reopen with reversed mixed wrapped join (storage first): outbox must still remain.
 	q.err = fmt.Errorf("delivery: %w", errors.Join(storageErr, durableA))
 	_, err = Run(t.Context(), Invocation{
-		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-storage-first", Previews: q, AdmitWrite: admit,
+		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "mixed-durable-first", Previews: q, AdmitWrite: admit,
 	})
 	if err == nil || IsDurableOutcome(err) {
 		t.Fatalf("mixed wrapped join (storage first) = %v, want non-durable error", err)
@@ -206,13 +213,14 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 		t.Fatalf("howl_outbox deleted on mixed wrapped join (storage first): count=%d", n)
 	}
 
-	// Retry on reopen with all-durable wrapped join: outbox drains cleanly.
+	// Retry on reopen with all-durable wrapped join: outbox drains cleanly
+	// without blocking an unrelated operation.
 	q.err = fmt.Errorf("delivery: %w", errors.Join(durableA, durableB))
 	_, err = Run(t.Context(), Invocation{
 		Args: []string{mainPath, "SELECT 1;"}, Broker: h, Budget: h, OperationID: "all-durable", Previews: q, AdmitWrite: admit,
 	})
-	if !IsDurableOutcome(err) {
-		t.Fatalf("all-durable wrapped join = %v, want durable outcome", err)
+	if err != nil {
+		t.Fatalf("all-durable wrapped join = %v, want nil for unrelated operation", err)
 	}
 	if n := countOutbox(); n != 0 {
 		t.Fatalf("howl_outbox not drained on all-durable wrapped join: count=%d", n)

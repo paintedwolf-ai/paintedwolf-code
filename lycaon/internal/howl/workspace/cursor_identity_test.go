@@ -124,18 +124,17 @@ func TestHeldCursorIdentity(t *testing.T) {
 				cleanup = func() { must(os.Remove(side)) }
 			}
 			defer cleanup()
-			stale := func(err error) bool {
-				return errors.Is(err, workspace.ErrStale) || errors.Is(err, workspace.ErrUnavailable)
-			}
+			// The files changed, not the caller's permission.
+			refused := func(err error) bool { return errors.Is(err, workspace.ErrUnreadable) }
 			copied := false
-			if err := c.Guard(func() error { copied = true; return nil }); !stale(err) || copied {
+			if err := c.Guard(func() error { copied = true; return nil }); !refused(err) || copied {
 				t.Error("authorized buffered page")
 			}
 			next, err := c.Next()
-			if !stale(err) || next != nil {
+			if !refused(err) || next != nil {
 				t.Error("second row escaped stale cursor")
 			}
-			if err := db.Close(); !stale(err) {
+			if err := db.Close(); !refused(err) {
 				t.Fatalf("close must recheck the same revoked lease: %v", err)
 			}
 			if !bytes.Equal(read(held), original) {

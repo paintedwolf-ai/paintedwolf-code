@@ -305,9 +305,7 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				result, err := source.Load(ctx, []string{"definitions"})
 				want := graph.ErrRevoked
 				switch phase {
-				case "authority":
-					want = workspace.ErrUnavailable
-				case "reassigned":
+				case "authority", "reassigned":
 					want = workspace.ErrStale
 				case "frozen":
 					want = workspace.ErrBusy

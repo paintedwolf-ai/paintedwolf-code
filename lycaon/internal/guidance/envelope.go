@@ -3,8 +3,10 @@ package guidance
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -37,7 +39,7 @@ func EnvelopeHintMessage(ctx context.Context, cfg *HintConfig, resolve NextSteps
 
 func renderHintMessage(ctx context.Context, code string, entry HintEntry, data map[string]any, resolve NextStepsResolver) string {
 	view := NormalizeRejectCodeView(code, entry)
-	data = withHintNextSteps(ctx, code, view, data, resolve)
+	data = withPackWords(entry, view, withHintNextSteps(ctx, code, view, data, resolve))
 	var parts []string
 	seen := map[string]bool{}
 	for _, field := range []string{view.What, view.Cause, view.Why, view.Fix, view.Instead} {
@@ -57,7 +59,7 @@ func renderHintMessage(ctx context.Context, code string, entry HintEntry, data m
 // it, without mutating the caller's data.
 func withHintNextSteps(ctx context.Context, code string, view RejectCodeView, data map[string]any, resolve NextStepsResolver) map[string]any {
 	data = withHintReachFacts(ctx, data)
-	if resolve == nil || !viewBindsNextSteps(view) {
+	if resolve == nil || !viewBindsFact(view, nextStepsFact) {
 		return data
 	}
 	next := resolve(ctx, code, data)
@@ -66,6 +68,28 @@ func withHintNextSteps(ctx context.Context, code string, view RejectCodeView, da
 		out = map[string]any{}
 	}
 	out[nextStepsFact] = next
+	return out
+}
+
+// withPackWords binds the pack's words for this occurrence: those the entry
+// gives its reason and the shared passages its copy shows.
+func withPackWords(entry HintEntry, view RejectCodeView, data map[string]any) map[string]any {
+	passages, _ := oarcopy.LoadPassages()
+	bound := slices.DeleteFunc(slices.Collect(maps.Keys(passages)), func(fact string) bool { return !viewBindsFact(view, fact) })
+	if entry.Reasons != nil {
+		bound = append(bound, oarcopy.ReasonCauseFact, oarcopy.ReasonFixFact)
+	}
+	if len(bound) == 0 {
+		return data
+	}
+	words := oarcopy.BindWords(entry.Reasons, oarcopy.FactsFromData(data))
+	out := maps.Clone(data)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for _, fact := range bound {
+		out[fact] = words[fact]
+	}
 	return out
 }
 
@@ -88,10 +112,10 @@ func withHintReachFacts(ctx context.Context, data map[string]any) map[string]any
 	return out
 }
 
-// viewBindsNextSteps reports whether the rendered hint copy displays the fact.
-func viewBindsNextSteps(view RejectCodeView) bool {
+// viewBindsFact reports whether the rendered hint copy displays the fact.
+func viewBindsFact(view RejectCodeView, fact string) bool {
 	for _, text := range []string{view.What, view.Cause, view.Why, view.Fix, view.Instead} {
-		if copyBindsFact(text, nextStepsFact) {
+		if copyBindsFact(text, fact) {
 			return true
 		}
 	}

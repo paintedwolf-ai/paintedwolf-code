@@ -41,6 +41,7 @@ type Parameters struct {
 }
 
 func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
+	in.Previews = nil
 	return openReader(ctx, in, true)
 }
 
@@ -50,23 +51,25 @@ func OpenStaged(ctx context.Context, in Invocation) (*Reader, error) {
 	return openReader(ctx, in, false)
 }
 
-func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, error) {
+func openReader(ctx context.Context, in Invocation, readonly bool) (_ *Reader, err error) {
+	in.AdmitWrite = nil
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
+	defer report(ctx, &err)
 	in.Stdout, in.Stderr = io.Discard, io.Discard
 	in.AdmitWrite = nil
 	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {
-		return nil, &diagnostic{err}
+		return nil, err
 	}
 	if !readonly && !s.store.isStaged() {
-		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
+		return nil, errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))
 	}
 	if !readonly {
 		if err := s.store.deliverIntents(ctx); err != nil {
 			if !IsDurableOutcome(err) {
-				return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+				return nil, errors.Join(err, s.close(ctx))
 			}
 		}
 	}
@@ -75,7 +78,7 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
 	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {
 		cancel()
-		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+		return nil, errors.Join(err, s.close(ctx))
 	}
 	return r, nil
 }
@@ -100,27 +103,23 @@ func (r *Reader) Close() error {
 	}
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
-	if err != nil {
-		return &diagnostic{err}
-	}
-	return nil
+	report(r.parent, &err)
+	return err
 }
 
 // Rollback implements DB-API rollback, which is a no-op in autocommit.
 // Requests are serialized with the same validation and SQL controls.
-func (r *Reader) Rollback() error {
+func (r *Reader) Rollback() (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.s == nil || r.active != nil {
 		return fail(Admission, "reader unavailable")
 	}
+	defer report(r.ctx, &err)
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	if err := r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}); err != nil {
-		return &diagnostic{err}
-	}
-	return nil
+	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"})
 }
 
 // Commit implements DB-API commit. On a staged connection it commits to the
@@ -259,12 +258,13 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
 		if err := s.statement(r.ctx, text, toks); err != nil {
-			cur.err = &diagnostic{err}
+			cur.err = err
+			report(r.ctx, &cur.err)
 			return
 		}
-		cur.LastRowID = s.rowID
+		cur.LastRowID = s.connected.rowID
 		if cur.isDML {
-			cur.RowCount = s.changes
+			cur.RowCount = s.connected.changes
 		}
 	}()
 	select {
@@ -332,7 +332,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	defer func() { c.captureCoverage(c.owner.s.records.StatementCoverage()) }()
 	if !c.isDML {
 		c.HasRows = true
-		c.LastRowID = c.owner.s.rowID
+		c.LastRowID = c.owner.s.connected.rowID
 		close(c.ready)
 		for {
 			select {
@@ -371,7 +371,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return c.Guard(func() error { return nil })
 	}
 	c.HasRows = true
-	c.LastRowID = c.owner.s.rowID
+	c.LastRowID = c.owner.s.connected.rowID
 	if c.isDML {
 		c.RowCount = 0
 	}
@@ -450,7 +450,7 @@ func (c *Cursor) Guard(copyPage func() error) error {
 		}
 	default:
 	}
-	return classify(UnknownObject, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
+	return stopped(c.owner.ctx, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
 }
 func (c *Cursor) captureCoverage(records []recordsql.CoverageRecord) {
 	if len(records) == 0 {

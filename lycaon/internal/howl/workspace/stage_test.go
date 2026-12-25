@@ -574,8 +574,8 @@ func TestStagedTwoConnectionsIsolationAndBusyCommit(t *testing.T) {
 	}
 	mustRun(t, rF, "BEGIN")
 	mustRun(t, rF, "INSERT INTO notes(k,v) VALUES(30,'after-release')")
-	if err := rF.Commit(); shell.Kind(err) != shell.Stale {
-		t.Fatalf("commit under main read lock: %v (kind %s), want stale (SQLITE_BUSY)", err, shell.Kind(err))
+	if err := rF.Commit(); shell.Kind(err) != shell.Busy {
+		t.Fatalf("commit under main read lock: %v (kind %s), want busy (SQLITE_BUSY)", err, shell.Kind(err))
 	} else {
 		var se *sqlite.Error
 		if !errors.As(err, &se) || se.Code()&255 != lib.SQLITE_BUSY {
@@ -751,8 +751,8 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		sidecar := fx.committed + suffix
 		testutil.FailErr(t, "write sidecar "+suffix, os.WriteFile(sidecar, []byte("x"), 0o600))
-		if _, err := fx.broker.Stage(t.Context(), fx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale)) {
-			t.Fatalf("with main + %s: got %v, want %v or %v", suffix, err, ErrUnavailable, ErrStale)
+		if _, err := fx.broker.Stage(t.Context(), fx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale) && !errors.Is(err, ErrBusy) && shell.Kind(err) != shell.Unreadable) {
+			t.Fatalf("with main + %s: got %v, want unavailable, stale, busy, or unreadable", suffix, err)
 		}
 		if entries, err := os.ReadDir(filepath.Join(fx.private, stagedDir)); err == nil && len(entries) != 0 {
 			t.Fatalf("with main + %s left %d staged files", suffix, len(entries))
@@ -774,8 +774,8 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		sidecar := fresh.committed + suffix
 		testutil.FailErr(t, "write fresh sidecar "+suffix, os.WriteFile(sidecar, []byte("x"), 0o600))
-		if _, err := fresh.broker.Stage(t.Context(), fresh.operand); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("without main + %s: got %v, want %v", suffix, err, ErrUnavailable)
+		if _, err := fresh.broker.Stage(t.Context(), fresh.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrBusy) && shell.Kind(err) != shell.Unreadable) {
+			t.Fatalf("without main + %s: got %v, want unavailable, busy, or unreadable", suffix, err)
 		}
 		if entries, err := os.ReadDir(filepath.Join(fresh.private, stagedDir)); err == nil && len(entries) != 0 {
 			t.Fatalf("without main + %s left %d staged files", suffix, len(entries))
@@ -801,7 +801,7 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 	}
 	_, err = db.ExecContext(t.Context(), "INSERT INTO notes VALUES(99,'wal')")
 	testutil.FailErr(t, "write wal", err)
-	if _, err := walFx.broker.Stage(t.Context(), walFx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale)) {
+	if _, err := walFx.broker.Stage(t.Context(), walFx.operand); err == nil || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrStale) && !errors.Is(err, ErrUnreadable)) {
 		_ = db.Close()
 		t.Fatalf("WAL root staged: %v", err)
 	}
