@@ -217,7 +217,7 @@ var languageShapeMatrix = []languageShapes{
 	{"html", "<h1>Title</h1>\n<div class=\"a\"><span>hi</span></div>\n", []shapePattern{
 		{"type", `<span>$$$BODY</span>`, nil},
 	}},
-	{"vue", "<template><div>{{ msg }}</div></template>\n", []shapePattern{
+	{"vue", "<script>\nfunction greet() { return 1 }\n</script>\n<template><div>{{ msg }}</div></template>\n", []shapePattern{
 		{"type", `<div>$$$BODY</div>`, nil},
 	}},
 }

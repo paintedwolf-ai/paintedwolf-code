@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestReferenceFollowsItsSources(t *testing.T) {
 			t.Errorf("missing or duplicate %s", o.Qualified())
 		}
 	}
-	added := append(source, "  - id: another_reason\n    comment: means a value added later.\n"...)
+	added := slices.Concat(source, []byte("  - id: another_reason\n    comment: means a value added later.\n"))
 	testutil.FailErr(t, "add a reason", os.WriteFile(filepath.Join(root, vocab), added, 0o600))
 	if run(root, true) == nil {
 		t.Error("a reference without the added reason passed the check")

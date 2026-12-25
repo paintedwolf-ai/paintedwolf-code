@@ -163,9 +163,6 @@ func narrowCPPLiteral(options []decl, args argShape) []decl {
 // bindDeferred resolves a deferred reference against any origins store using
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
 func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule string, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
-	if ref.kind == deferNamed {
-		return bindByName(o, ref)
-	}
 	found, basis := bindOrigin(o, noteLeftOut, callerModule, ref)
 	if len(found) == 0 && basis == relation.ReasonImportBinding && callform.Apart(ref.lang, ref.runs) {
 		return bindByName(o, ref)
@@ -177,6 +174,8 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), callerModule stri
 	switch ref.kind {
 	case deferNone:
 		return nil, relation.ReasonUnresolvedTarget
+	case deferNamed:
+		return bindByName(o, ref)
 	case deferGoPackage:
 		fns, cert, set := o.goPackageFunctions(ref.dir, ref.pkg, ref.name)
 		if cert == uncertainLeftOut {
