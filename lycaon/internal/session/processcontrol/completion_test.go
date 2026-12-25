@@ -596,7 +596,7 @@ func TestWorkerCommandCompletionAndRefusalNotices(t *testing.T) {
 	}
 	service := New(database, f, base, base, base)
 	service.SetLoop(base, base)
-	watches := watch.NewStore(database)
+	watches := watch.NewStore(database, nil, watch.ProjectRootAuthority(database))
 	service.SetWatches(watches)
 	now := time.Now()
 
