@@ -139,6 +139,13 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 	return n, start, err
 }
 
+// incomplete reports whether the stream lost a part of its output.
+func (s *programStream) incomplete() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.truncated
+}
+
 func (s *programStream) snapshotInput() (io.Reader, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

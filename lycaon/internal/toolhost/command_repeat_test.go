@@ -1,0 +1,143 @@
+//go:build unix
+
+package toolhost
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/pathreads"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/watch/commandrun"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+var repeatKey = []byte("key of one command")
+
+type repeatFixture struct {
+	*programtest.Fixture
+	clock *programtest.ManualClock
+}
+
+func newRepeatFixture(t *testing.T) repeatFixture {
+	t.Helper()
+	f := repeatFixture{newComposedProgramFixture(t), programtest.NewManualClock()}
+	f.Runtime.Clock = f.clock
+	testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(f.Dir, "b.txt"), []byte("two\none\n"), 0o600))
+	return f
+}
+
+func (f repeatFixture) repeat(t *testing.T, ctx context.Context, source string) commandrun.Ran {
+	t.Helper()
+	var ran commandrun.Ran
+	_, err := f.Invoke(t, ctx, "command", map[string]any{"command": source}, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		ran = f.Runtime.Repeat(ctx, repeatKey, source, "", tc)
+		return "", nil
+	})
+	testutil.FailErr(t, "open a receipt", err)
+	return ran
+}
+
+// A run that starts by itself ends as the agent's own run of the same command.
+func TestRepeatedCommandEndsAsTheAgentsOwnRun(t *testing.T) {
+	for _, source := range []string{
+		"cat b.txt",
+		"sort < b.txt | head -n 1",
+		"cat missing.txt",
+		"grep -q three b.txt || echo none; exit 3",
+		"for f in *.txt; do wc -l \"$f\"; done",
+	} {
+		t.Run(source, func(t *testing.T) {
+			f := newRepeatFixture(t)
+			own, _ := f.RunToCompletion(t, source)
+			ran := f.repeat(t, t.Context(), source)
+			if ran.Outcome != commandrun.OutcomeCompleted {
+				t.Fatalf("outcome = %s, want completed", ran.Outcome)
+			}
+			want := commandrun.Result{ExitStatus: own.Status}
+			var err error
+			want.StdoutDigest, err = commandrun.Digest(repeatKey, commandrun.Stdout, strings.NewReader(own.Stdout), int64(len(own.Stdout)))
+			testutil.FailErr(t, "digest stdout", err)
+			want.StderrDigest, err = commandrun.Digest(repeatKey, commandrun.Stderr, strings.NewReader(own.Stderr), int64(len(own.Stderr)))
+			testutil.FailErr(t, "digest stderr", err)
+			if *ran.Result != want {
+				t.Fatalf("result = %+v, want %+v for the agent's %+v", *ran.Result, want, own)
+			}
+		})
+	}
+}
+
+// Whatever a repeated command holds, it changes no file, leaves nothing
+// running, and has no result unless it ran to its end.
+func TestRepeatedCommandOnlyReads(t *testing.T) {
+	for _, tt := range []struct {
+		name, source string
+		want         commandrun.Outcome
+		// during happens when the command reads b.txt.
+		during func(f repeatFixture, cancel context.CancelFunc)
+	}{
+		{name: "redirection", source: "cat b.txt > new.txt", want: commandrun.OutcomeCeiling},
+		{name: "removal", source: "rm b.txt", want: commandrun.OutcomeCeiling},
+		{name: "installed program", source: "./tool", want: commandrun.OutcomeCeiling},
+		{name: "after a refusal it could ignore", source: "rm b.txt || true; cat b.txt", want: commandrun.OutcomeCeiling},
+		{name: "syntax", source: "cat 'b.txt", want: commandrun.OutcomeRefused},
+		{name: "job left behind", source: "sleep 60 & cat b.txt", want: commandrun.OutcomeCompleted},
+		{
+			name: "too long", source: "cat b.txt; sleep 60", want: commandrun.OutcomeResourceLimit,
+			during: func(f repeatFixture, _ context.CancelFunc) { f.clock.Advance(toolcontract.ProgramInlineWait) },
+		},
+		{
+			name: "canceled", source: "cat b.txt; sleep 60", want: commandrun.OutcomeCanceled,
+			during: func(_ repeatFixture, cancel context.CancelFunc) { cancel() },
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRepeatFixture(t)
+			testutil.FailErr(t, "write tool", os.WriteFile(filepath.Join(f.Dir, "tool"), []byte("#!/bin/sh\ntouch ran\n"), 0o700)) //nolint:gosec // The test needs a program to refuse.
+			before := folderContent(t, f.Dir)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ran := f.repeat(t, pathreads.WithObserver(ctx, func(_ pathreads.Kind, path string) error {
+				if tt.during != nil && filepath.Base(path) == "b.txt" {
+					tt.during(f, cancel)
+				}
+				return nil
+			}), tt.source)
+			if ran.Outcome != tt.want || (ran.Result != nil) != (tt.want == commandrun.OutcomeCompleted) {
+				t.Fatalf("run = %+v, want %s", ran, tt.want)
+			}
+			if after := folderContent(t, f.Dir); !slices.EqualFunc(before, after, bytes.Equal) {
+				t.Fatalf("folder = %q, want %q", after, before)
+			}
+			for _, state := range f.Programs(t) {
+				if state == string(api.CommandProgramStateRunning) {
+					t.Fatal("a program is still running")
+				}
+			}
+			if stopped := f.Runtime.Supervisor.Stop(f.Session); len(stopped) > 0 {
+				t.Fatalf("programs %v are still supervised", stopped)
+			}
+		})
+	}
+}
+
+func folderContent(t *testing.T, dir string) [][]byte {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	testutil.FailErr(t, "list folder", err)
+	var out [][]byte
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		testutil.FailErr(t, "read "+entry.Name(), err)
+		out = append(out, append([]byte(entry.Name()+"\n"), data...))
+	}
+	return out
+}

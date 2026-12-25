@@ -130,6 +130,8 @@ type programLaunch struct {
 // programRun is one invocation's frozen frame, surface and ledger bindings.
 type programRun struct {
 	tool string
+	// repeated marks a run the host started because its inputs changed.
+	repeated bool
 	// sessions reads the owning session, for Ask refusals that name its mode.
 	sessions SessionOwners
 	// windows holds source windows its operations returned, until output delivery.
@@ -174,23 +176,33 @@ type programRun struct {
 	provenance          programProvenanceState
 }
 
-// Run parses and validates the whole submitted program before any effect,
-// freezes frame and surface, records the program, evaluates it under
-// supervision, settles it and returns the bounded owner projection.
+// Run evaluates a submitted program under supervision, settles it and returns
+// the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
-	source, tc, err := validateProgramCall(tool, args, tc)
+	e, err := r.begin(ctx, tool, args, tc, false)
 	if err != nil {
 		return "", err
 	}
+	return r.attend(e)
+}
+
+// begin parses and validates the whole program before any effect, freezes
+// frame and surface and records the program. A repeated run may only read, and
+// its failures say nothing about what the agent tries.
+func (r *ProgramRuntime) begin(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, repeated bool) (*programEvaluation, error) {
+	source, tc, err := validateProgramCall(tool, args, tc)
+	if err != nil {
+		return nil, err
+	}
+	tc.Source.ReadOnly = tc.Source.ReadOnly || repeated
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
-		return "", fmt.Errorf("command program runtime is not configured")
+		return nil, fmt.Errorf("command program runtime is not configured")
 	}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	callCtx := ctx
 	ctx, call := r.newProgramCall(ctx)
 	handedOff := false
 	defer func() {
@@ -201,19 +213,19 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}()
 	commands, err := compiledCommandIndex()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	memory, err := toolcontract.NewProgramMemory(limits)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	parsed, snapshot, err := parseProgram(ctx, memory, tool, source)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	// Open a socket scope for the whole program call so sockets captured during
 	// the call-level capability review remain retained through every child step.
@@ -229,32 +241,32 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 
 	ctx, args, tc, requestedWriteRoots, pendingBinding, progressUpdate, err := admitProgramCall(ctx, r, tool, source, args, tc)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	run := &programRun{tool: tool, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, repeated: repeated, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	assignObjectiveProgramID(pendingBinding, run.root.Identity.ProgramID)
 	releasePlan := release
 	release = func() { run.frame.Close(); releasePlan() }
 	preparedProgress, progressStore, progressReconciler, err := prepareProgramProgress(ctx, r, run, parsed, progressUpdate)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if preparedProgress != nil {
 		defer preparedProgress.Close()
 	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
 	}
 	ctx, owners, failureAttempt, verification, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := r.bindProgramCapture(ctx, run); err != nil {
-		return "", err
+		return nil, err
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
@@ -263,12 +275,12 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		ToolContext: tc, reviewPathRefusals: r.PathRefusals,
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	call.ctx = ctx
 	dispatcher, publication, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if releaseSurface != nil {
 		releaseBefore := release
@@ -276,10 +288,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 
 	if err := beginProgramWithObjective(ctx, r, run, outputs, snapshot.Plan, scope, screening, pendingBinding); err != nil {
-		return "", err
+		return nil, err
 	}
 	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
-		return "", err
+		return nil, err
 	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
@@ -294,7 +306,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	run.launch.environment, err = programEnvironment(tc)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
@@ -305,11 +317,11 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	ports.Waits = park
 	untilComplete, _ := args["until_complete"].(bool)
 	handedOff = true
-	return r.attend(callCtx, &programEvaluation{
+	return &programEvaluation{
 		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, objectiveBinding: pendingBinding, failureAttempt: failureAttempt, release: release, callTC: callTC,
-	})
+	}, nil
 }
 
 func validateProgramCall(tool string, args map[string]any, tc tools.ToolContext) (string, tools.ToolContext, error) {
@@ -646,7 +658,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 
 	run.surface = surface
-	if tc.Source.AskMode {
+	if tc.Source.AskMode || run.repeated {
 		run.surface = surface.ReadOnly()
 	}
 	complete = true
@@ -732,8 +744,8 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 		Sources: []toolcontract.ProgramSource{{UnitID: "submitted", Pin: toolcontract.SourcePin{SourceID: "submitted", Revision: plan.SourceDigest, Representation: toolcontract.UTF8SourceBytes, SHA256: plan.SourceDigest, EndByte: int64(len(run.source))}, DetailReference: sourceRef}},
 		Nodes:   nodes,
 	}
-	if err := outputs.BeginProgram(ctx, start, spill, redacted); err != nil {
-		return err
+	if err := outputs.BeginProgram(ctx, start, spill, redacted); err != nil || run.repeated {
+		return err // A repeated run publishes no output.
 	}
 	return r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 }

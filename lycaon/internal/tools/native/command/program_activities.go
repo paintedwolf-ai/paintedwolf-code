@@ -81,7 +81,11 @@ func bindProgramRunOwners(
 		run.observeProvenanceFileRead(ctx, root, path)
 		return nil
 	})
-	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
+	failures := r.FailureTracker
+	if run.repeated {
+		failures = nil
+	}
+	failureAttempt, verification, err := beginProgramAttempt(ctx, failures, tc, args, paths.Cwd().Abs)
 	if err != nil {
 		return ctx, ProgramOwners{}, nil, nil, err
 	}
