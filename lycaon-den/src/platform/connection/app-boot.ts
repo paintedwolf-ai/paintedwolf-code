@@ -210,7 +210,7 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
       stores.appStore,
       client,
       stores.projects.state.projects,
-      { resumeVisible: true, shouldApply: () => !signal?.aborted },
+      { shouldApply: () => !signal?.aborted },
     );
   } catch (err) {
     if (isSessionNotFoundError(err)) {

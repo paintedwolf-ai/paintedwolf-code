@@ -183,7 +183,6 @@ export function createConnectionEvents(ports: EventPorts) {
       if (appStore.state.currentSession?.id) {
         await reconcileActiveScope(appStore, client, projects, {
           onSessionGone: ports.reconcile.handleSessionGone,
-          resumeVisible: true,
           resumeEvents: false,
           shouldApply: () => generation === ports.host.generation && ports.host.client === client,
         });

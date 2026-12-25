@@ -1,3 +1,4 @@
+import { completeChatHydrationAndReplay } from "../chat/transcript/projection/message-events.ts";
 import * as entry from "../chat/transcript/presentation/transcript-entry.ts";
 import {
   describe,
@@ -58,7 +59,7 @@ describe("createAppStore", () => {
     expect(store.state.board).toBeUndefined();
     expect(store.state.workerTranscripts).toEqual({});
     expect(store.state.chatHydrationLock).toBe("sess-1");
-    store.actions.completeChatSessionHydration();
+    completeChatHydrationAndReplay(store);
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
 
@@ -92,7 +93,7 @@ describe("createAppStore", () => {
     ]);
     expect(store.state.board?.summary).toBe("old board");
     expect(store.state.chatHydrationLock).toBe("sess-1");
-    store.actions.completeChatSessionHydration();
+    completeChatHydrationAndReplay(store);
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
 

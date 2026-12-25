@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { completeChatHydrationAndReplay } from "../transcript/projection/message-events.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DenAppStateV1 } from "../../../shared/app-state-types.ts";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
@@ -112,7 +113,7 @@ function makeDeps(appStore: ReturnType<typeof createAppStore>, shell: ReturnType
     returnToHome: () => shell.clearToHome(),
     clearChatForSessionSwitch: (lock?: string) => appStore.actions.clearChatForSessionSwitch(lock),
     beginSessionResumeSwitch: (lock?: string) => appStore.actions.beginSessionResumeSwitch(lock),
-    completeChatSessionHydration: () => appStore.actions.completeChatSessionHydration(),
+    completeChatSessionHydration: () => completeChatHydrationAndReplay(appStore),
     resetChat: () => appStore.actions.resetChatForSessionSwitch(),
     reportError: vi.fn(),
     openSession: (scope: { projectId: string; sessionId: string }) => shell.commitStageScope(scope),

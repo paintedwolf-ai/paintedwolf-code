@@ -11,7 +11,7 @@ import {
 import { spanFromWireBounds } from "../transcript/layout/transcript-window.ts";
 import { noteTranscriptAnnouncementBaseline } from "../transcript/presentation/transcript-live-announcement.ts";
 
-/** Install a transcript and its workflow state atomically. */
+/** Install a transcript and its workflow state atomically, unless a newer read took over meanwhile. */
 export async function applySessionTranscriptSnapshot(
   appStore: AppStore,
   client: LycaonClient,
@@ -19,6 +19,7 @@ export async function applySessionTranscriptSnapshot(
   projectDir: string,
   transcript: SessionTranscriptPage,
   projects: readonly Project[],
+  shouldApply: () => boolean = () => true,
 ): Promise<void> {
   const epoch = appStore.state.sessionViewEpoch;
   const workflowEpoch = appStore.state.workflowEventEpoch;
@@ -43,6 +44,7 @@ export async function applySessionTranscriptSnapshot(
     [...authoritativeRuns.values()],
   );
   if (
+    !shouldApply() ||
     !isSameBackend() ||
     appStore.state.currentSession?.id?.trim() !== sessionId.trim() ||
     appStore.state.sessionViewEpoch !== epoch

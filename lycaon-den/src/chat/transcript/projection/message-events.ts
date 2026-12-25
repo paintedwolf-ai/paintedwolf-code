@@ -52,10 +52,7 @@ export function applyMessageEvent(appStore: AppStore, event: MessageEvent): bool
 
 /** Finish hydration and replay buffered rows. */
 export function completeChatHydrationAndReplay(appStore: AppStore): void {
-  appStore.actions.completeChatSessionHydration();
-  for (const event of appStore.actions.takeHydrationBuffer()) {
-    applyMessageEvent(appStore, event);
-  }
+  appStore.actions.completeChatSessionHydration((event) => applyMessageEvent(appStore, event));
 }
 
 /** Replay buffered rows when a session enters the foreground. */

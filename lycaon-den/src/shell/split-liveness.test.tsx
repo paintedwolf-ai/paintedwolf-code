@@ -1,3 +1,4 @@
+import { completeChatHydrationAndReplay } from "../chat/transcript/projection/message-events.ts";
 import { render } from "@solidjs/testing-library";
 import { createEffect, createMemo, createRoot, flush, Show } from "solid-js";
 import { describe, expect, it } from "vitest";
@@ -74,7 +75,7 @@ describe("split liveness across a chat switch", () => {
       flush();
       expect(column()).toEqual(LIVE);
       appStore.actions.setCurrentSession(session("s2", "p1"));
-      appStore.actions.completeChatSessionHydration();
+      completeChatHydrationAndReplay(appStore);
       flush();
       expect(column()).toEqual(LIVE);
     });
@@ -99,7 +100,7 @@ describe("split liveness across a chat switch", () => {
       expect(column()).toEqual(LIVE);
       shell.commitStageScope({ projectId: "p1", sessionId: "s2" });
       appStore.actions.setCurrentSession(session("s2", "p1"));
-      appStore.actions.completeChatSessionHydration();
+      completeChatHydrationAndReplay(appStore);
       flush();
       expect(column()).toEqual(LIVE);
     });
@@ -150,7 +151,7 @@ describe("split liveness across a chat switch", () => {
     appStore.actions.beginSessionResumeSwitch("s2");
     shell.commitStageScope({ projectId: "p1", sessionId: "s2" });
     appStore.actions.setCurrentSession(session("s2", "p1"));
-    appStore.actions.completeChatSessionHydration();
+    completeChatHydrationAndReplay(appStore);
     flush();
     expect(mounts).toBe(1);
 
@@ -162,7 +163,7 @@ describe("split liveness across a chat switch", () => {
     });
     shell.commitStageScope({ projectId: "p1", sessionId: "s3" });
     appStore.actions.setCurrentSession(session("s3", "p1"));
-    appStore.actions.completeChatSessionHydration();
+    completeChatHydrationAndReplay(appStore);
     flush();
     expect(mounts).toBe(1);
   });
