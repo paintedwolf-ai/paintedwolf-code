@@ -232,10 +232,10 @@ var transfers = map[string]func(*testing.T, *testHost) func(context.Context) err
 	},
 	"import": func(t *testing.T, h *testHost) func(context.Context) error {
 		var image bytes.Buffer
-		sent, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, transferKey)
+		_, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, transferKey)
 		testutil.FailErr(t, "export", err)
 		return func(ctx context.Context) error {
-			_, err := Import(ctx, transferOwner(h, "import", peer), &image, transferKey, sent, 0)
+			_, err := Import(ctx, transferOwner(h, "import", peer), &image, transferKey, 0)
 			return err
 		}
 	},
